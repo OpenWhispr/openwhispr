@@ -12,6 +12,9 @@ export interface ReasoningConfig {
   customApiKey?: string;
   provider?: string;
   disableThinking?: boolean;
+  // Prompt contract marker read by ReasoningService.processText to wrap/unwrap
+  // the transcript with delimiters — not an INFERENCE_SCOPES key.
+  scope?: "cleanup";
 }
 
 export abstract class BaseReasoningService {

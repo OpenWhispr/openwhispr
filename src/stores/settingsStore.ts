@@ -279,11 +279,11 @@ function migrateCustomPrompts() {
     try {
       const parsed = JSON.parse(legacyUnified);
       if (typeof parsed === "string" && parsed.length > 0) {
+        // Only the cleanup scope inherits the legacy unified prompt. Unified-era
+        // prompts are cleanup-oriented ("output the text, don't act on it"), which
+        // would instruct the dictation agent NOT to follow instructions.
         if (!localStorage.getItem("customPrompt.cleanup")) {
           localStorage.setItem("customPrompt.cleanup", parsed);
-        }
-        if (!localStorage.getItem("customPrompt.dictationAgent")) {
-          localStorage.setItem("customPrompt.dictationAgent", parsed);
         }
       }
     } catch {}
@@ -300,6 +300,25 @@ function migrateCustomPrompts() {
 }
 
 migrateCustomPrompts();
+
+// One-time repair: migrateCustomPrompts used to blanket-copy the legacy unified
+// prompt into the dictation-agent scope. That prompt tells the model to output
+// the text without acting on it, which silently breaks agent instructions. When
+// the agent prompt is an identical copy of the cleanup prompt, drop it so the
+// purpose-built agent default applies again.
+function repairDictationAgentPrompt() {
+  if (!isBrowser) return;
+  if (localStorage.getItem("_agentPromptRepaired") === "1") return;
+
+  const agentPrompt = localStorage.getItem("customPrompt.dictationAgent");
+  const cleanupPrompt = localStorage.getItem("customPrompt.cleanup");
+  if (agentPrompt && agentPrompt === cleanupPrompt) {
+    localStorage.removeItem("customPrompt.dictationAgent");
+  }
+  localStorage.setItem("_agentPromptRepaired", "1");
+}
+
+repairDictationAgentPrompt();
 
 // One-time migration of legacy LLM-scope localStorage keys. Safe to delete
 // after a few releases.

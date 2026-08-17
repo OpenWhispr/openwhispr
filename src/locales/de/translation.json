@@ -452,6 +452,10 @@
         "title": "Kein Audio erkannt",
         "description": "Die Aufnahme enthielt kein erkennbares Audio. Bitte versuchen Sie es erneut."
       },
+      "agentNoModel": {
+        "title": "Der Agent hat kein KI-Modell",
+        "description": "Sie haben {{agentName}} angesprochen, aber es ist kein KI-Modell konfiguriert, daher wurde der Text unverändert eingefügt. Wählen Sie ein Modell unter Einstellungen → Diktier-Agent."
+      },
       "errorDescriptions": {
         "sessionExpired": "Deine OpenWhispr-Cloud-Sitzung ist nicht verfügbar. Bitte melde dich erneut über die Einstellungen an.",
         "offline": "Du bist offline. Die Cloud-Transkription benötigt eine Internetverbindung.",

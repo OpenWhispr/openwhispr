@@ -15,6 +15,7 @@ import { getAIModel } from "./ai/providers";
 import { PROVIDER_REGISTRY, type ProviderContext } from "./ai/inferenceProviders";
 import { getConfiguredOpenAIBase } from "./ai/openaiBase";
 import { applyThinkingSuppression } from "./ai/thinkingSuppression";
+import { wrapTranscript, unwrapTranscript } from "../utils/cleanupTranscriptWrapper";
 
 export type AgentStreamChunk =
   | { type: "content"; text: string }
@@ -288,12 +289,19 @@ class ReasoningService extends BaseReasoningService {
       throw new Error("No reasoning model selected");
     }
 
+    // Delimit the transcript so a cleanup-scope model treats it as text to
+    // clean, not a question to answer. Managed cloud (openwhispr) owns its
+    // own server-side prompt and is excluded.
+    const shouldWrap = config.scope === "cleanup" && providerId !== "openwhispr";
+    const effectiveText = shouldWrap ? wrapTranscript(text) : text;
+
     logger.logReasoning("PROVIDER_SELECTION", {
       provider: providerId,
       model: trimmedModel,
       agentName,
       isLanCleanup,
       textLength: text.length,
+      wrapped: shouldWrap,
     });
 
     const handler = PROVIDER_REGISTRY[providerId];
@@ -304,21 +312,24 @@ class ReasoningService extends BaseReasoningService {
     const startTime = Date.now();
     try {
       const result = await handler.call({
-        text,
+        text: effectiveText,
         model: trimmedModel,
         agentName,
         config,
         ctx: this.providerContext,
       });
 
+      const unwrappedResult = shouldWrap ? unwrapTranscript(result) : result;
+
       logger.logReasoning("PROVIDER_SUCCESS", {
         provider: providerId,
         model: trimmedModel,
         processingTimeMs: Date.now() - startTime,
-        resultLength: result.length,
+        resultLength: unwrappedResult.length,
+        unwrapped: shouldWrap,
       });
 
-      return result;
+      return unwrappedResult;
     } catch (error) {
       logger.logReasoning("PROVIDER_ERROR", {
         provider: providerId,

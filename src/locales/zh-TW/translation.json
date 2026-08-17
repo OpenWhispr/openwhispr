@@ -452,6 +452,10 @@
         "title": "未偵測到音訊",
         "description": "錄音中未偵測到聲音。請再試一次。"
       },
+      "agentNoModel": {
+        "title": "代理程式沒有 AI 模型",
+        "description": "您呼叫了 {{agentName}}，但未設定任何 AI 模型，因此文字已按原樣輸入。請在設定 → 聽寫代理程式中選擇模型。"
+      },
       "errorDescriptions": {
         "sessionExpired": "OpenWhispr Cloud 工作階段無法使用。請至「設定」重新登入。",
         "offline": "你目前離線。雲端轉錄需要網際網路連線。",

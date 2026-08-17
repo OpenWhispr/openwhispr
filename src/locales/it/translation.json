@@ -452,6 +452,10 @@
         "title": "Nessun audio rilevato",
         "description": "La registrazione non contiene audio rilevabile. Riprova."
       },
+      "agentNoModel": {
+        "title": "L'agente non ha un modello IA",
+        "description": "Hai chiamato {{agentName}}, ma nessun modello IA è configurato, quindi il testo è stato inserito così com'è. Scegli un modello in Impostazioni → Agente di dettatura."
+      },
       "errorDescriptions": {
         "sessionExpired": "La tua sessione OpenWhispr Cloud non è disponibile. Effettua di nuovo l'accesso dalle Impostazioni.",
         "offline": "Sei offline. La trascrizione cloud richiede una connessione Internet.",

@@ -452,6 +452,10 @@
         "title": "Aucun audio détecté",
         "description": "L'enregistrement ne contient pas d'audio détectable. Réessayez."
       },
+      "agentNoModel": {
+        "title": "L'agent n'a pas de modèle d'IA",
+        "description": "Vous avez appelé {{agentName}}, mais aucun modèle d'IA n'est configuré, le texte a donc été saisi tel quel. Choisissez un modèle dans Paramètres → Agent de dictée."
+      },
       "errorDescriptions": {
         "sessionExpired": "Votre session OpenWhispr Cloud est indisponible. Reconnectez-vous depuis Paramètres.",
         "offline": "Vous êtes hors ligne. La transcription cloud nécessite une connexion Internet.",

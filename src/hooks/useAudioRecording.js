@@ -120,6 +120,17 @@ export const useAudioRecording = (toast, options = {}) => {
           setPartialTranscript("");
         }
       },
+      onWarning: (warning) => {
+        if (warning?.code === "AGENT_NO_MODEL") {
+          toast({
+            title: t("hooks.audioRecording.agentNoModel.title"),
+            description: t("hooks.audioRecording.agentNoModel.description", {
+              agentName: warning.agentName,
+            }),
+            variant: "default",
+          });
+        }
+      },
       onError: (error) => {
         clearMaxDurationTimer();
         if (error?.title !== "Paste Error") {

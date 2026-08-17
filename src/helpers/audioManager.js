@@ -19,19 +19,79 @@ import { syncService } from "../services/SyncService.js";
 import { matchesDictionaryPrompt } from "../utils/dictionaryEchoFilter.js";
 import { detectHallucination } from "../utils/hallucinationFilter.js";
 import { getDictionaryHintWords } from "../utils/snippets";
+import { evaluateCleanupOutput } from "../utils/cleanupOutputGuard.js";
 
 const REASONING_CACHE_TTL = 30000; // 30 seconds
 const REALTIME_MODELS = new Set(["gpt-4o-mini-transcribe", "gpt-4o-transcribe"]);
 
+// Cleanup output may shrink (fillers removed) or gain punctuation, but should
+// never balloon. Growth past bounds means the model replied to the text
+// instead of cleaning it. See src/utils/cleanupOutputGuard.js for the actual
+// growth/novelty rules.
+function applyCleanupGuard(input, candidate, path) {
+  const evaluation = evaluateCleanupOutput(input, candidate);
+  if (!evaluation.accepted) {
+    logger.logReasoning("CLEANUP_OUTPUT_REJECTED", {
+      reason: evaluation.reason,
+      path,
+      inputLength: evaluation.metrics.inputLength,
+      resultLength: evaluation.metrics.outputLength,
+      maxAllowedLength: evaluation.metrics.maxAllowedLength,
+      noveltyRatio: evaluation.metrics.noveltyRatio,
+      resultPreview:
+        typeof candidate === "string" ? candidate.slice(0, 100) : String(candidate).slice(0, 100),
+    });
+    return input;
+  }
+  return candidate;
+}
+
+// The cleanup LLM config is usable when a model is picked or managed cloud
+// handles model selection.
+function cleanupConfigAvailable(settings) {
+  return !!settings.cleanupModel?.trim() || isCloudCleanupMode();
+}
+
+// The dictation agent may borrow the cleanup LLM config only while cleanup is
+// still enabled. Turning cleanup off must not keep routing dictation through
+// the provider the user just disabled — under managed cloud that would send the
+// transcript off-device after an explicit opt-out.
+function agentCanBorrowCleanupConfig(settings) {
+  return !!settings.useCleanupModel && cleanupConfigAvailable(settings);
+}
+
 function resolveReasoningRoute(text, settings, agentName) {
-  const cleanupReachable =
-    !!settings.useCleanupModel && (!!settings.cleanupModel?.trim() || isCloudCleanupMode());
+  const cleanupReachable = !!settings.useCleanupModel && cleanupConfigAvailable(settings);
   const agentModel = settings.dictationAgentModel?.trim() || "";
-  const agentReachable = !!settings.useDictationAgent && agentModel.length > 0;
+  // The dictation-agent scope falls back to the cleanup LLM config when no
+  // agent model was ever picked (e.g. settings migrated from the single-model
+  // era only populate the cleanup scope).
+  const agentUsesCleanupConfig = !agentModel && agentCanBorrowCleanupConfig(settings);
+  const agentReachable =
+    !!settings.useDictationAgent && (agentModel.length > 0 || agentUsesCleanupConfig);
   if (!cleanupReachable && !agentReachable) return { kind: "skip" };
 
   const invoked = !!agentName && detectAgentName(text, agentName);
   if (agentReachable && invoked) {
+    const systemPrompt = resolvePrompt("dictationAgent", {
+      agentName,
+      language: settings.preferredLanguage,
+      customDictionary: getDictionaryHintWords(settings),
+      uiLanguage: settings.uiLanguage,
+    });
+    if (agentUsesCleanupConfig) {
+      // Borrow the cleanup provider config wholesale — ReasoningService
+      // resolves cleanup-scope cloud/self-hosted/custom routing internally,
+      // so only the system prompt differs from the cleanup route.
+      return {
+        kind: "agent",
+        model: getEffectiveCleanupModel(),
+        config: {
+          disableThinking: settings.dictationAgentDisableThinking,
+          systemPrompt,
+        },
+      };
+    }
     const provider = settings.dictationAgentProvider?.trim() || undefined;
     const isSelfHostedAgent =
       settings.dictationAgentMode === "self-hosted" && !!settings.dictationAgentRemoteUrl;
@@ -48,19 +108,14 @@ function resolveReasoningRoute(text, settings, agentName) {
             ? settings.dictationAgentCustomApiKey || undefined
             : undefined,
         disableThinking: settings.dictationAgentDisableThinking,
-        systemPrompt: resolvePrompt("dictationAgent", {
-          agentName,
-          language: settings.preferredLanguage,
-          customDictionary: getDictionaryHintWords(settings),
-          uiLanguage: settings.uiLanguage,
-        }),
+        systemPrompt,
       },
     };
   }
   if (cleanupReachable) {
     return {
       kind: "cleanup",
-      config: { disableThinking: settings.cleanupDisableThinking },
+      config: { disableThinking: settings.cleanupDisableThinking, scope: "cleanup" },
     };
   }
   return { kind: "skip" };
@@ -136,6 +191,7 @@ class AudioManager {
     this.isProcessing = false;
     this.onStateChange = null;
     this.onError = null;
+    this.onWarning = null;
     this.onTranscriptionComplete = null;
     this.onPartialTranscript = null;
     this.cachedApiKey = null;
@@ -242,12 +298,14 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   setCallbacks({
     onStateChange,
     onError,
+    onWarning = null,
     onTranscriptionComplete,
     onPartialTranscript,
     onStreamingCommit,
   }) {
     this.onStateChange = onStateChange;
     this.onError = onError;
+    this.onWarning = onWarning;
     this.onTranscriptionComplete = onTranscriptionComplete;
     this.onPartialTranscript = onPartialTranscript;
     this.onStreamingCommit = onStreamingCommit;
@@ -1067,7 +1125,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
     const s = getSettings();
     const useReasoning =
-      !!s.useCleanupModel || (!!s.useDictationAgent && !!s.dictationAgentModel?.trim());
+      !!s.useCleanupModel ||
+      (!!s.useDictationAgent &&
+        (!!s.dictationAgentModel?.trim() || agentCanBorrowCleanupConfig(s)));
     const now = Date.now();
     const cacheValid =
       this.reasoningAvailabilityCache &&
@@ -1163,12 +1223,26 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     const cleanupProvider = settings.cleanupProvider || "auto";
     const hasAgentModel = !!settings.dictationAgentModel?.trim();
     const cleanupReachable = !!settings.useCleanupModel && (!!cleanupModel || isCloud);
-    const agentReachable = !!settings.useDictationAgent && hasAgentModel;
+    const agentReachable =
+      !!settings.useDictationAgent && (hasAgentModel || agentCanBorrowCleanupConfig(settings));
     const agentName =
       typeof window !== "undefined" && window.localStorage
         ? localStorage.getItem("agentName") || null
         : null;
     if (!cleanupReachable && !agentReachable) {
+      // The user addressed their agent but there is no model anywhere to run
+      // it — surface it instead of silently pasting the literal transcription.
+      if (
+        !!settings.useDictationAgent &&
+        !!agentName &&
+        detectAgentName(normalizedText, agentName)
+      ) {
+        logger.logReasoning("AGENT_INVOKED_NO_MODEL", {
+          agentName,
+          textPreview: normalizedText.substring(0, 80),
+        });
+        this.onWarning?.({ code: "AGENT_NO_MODEL", agentName });
+      }
       logger.logReasoning("REASONING_SKIPPED", {
         reason: "No cleanup or dictation-agent model available",
       });
@@ -1206,6 +1280,18 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           agentName,
           reasoningConfig
         );
+
+        // Cleanup must return roughly the same text. Chat-tuned models
+        // sometimes answer question-like phrases instead of cleaning them,
+        // despite the system prompt — the output balloons (a reply/elaboration)
+        // or duplicates the phrase. Agent output is exempt: it legitimately
+        // differs from the input.
+        if (route.kind === "cleanup") {
+          const guarded = applyCleanupGuard(normalizedText, result, "processTranscription");
+          if (guarded !== result) {
+            return normalizedText;
+          }
+        }
 
         logger.logReasoning("REASONING_SUCCESS", {
           resultLength: result.length,
@@ -1469,7 +1555,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         });
 
         if (reasonResult.success) {
-          processedText = reasonResult.text;
+          processedText = applyCleanupGuard(processedText, reasonResult.text, "cloudReason:batch");
         }
       } else if (route.kind === "cleanup") {
         const effectiveModel = getEffectiveCleanupModel();
@@ -1480,7 +1566,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
             agentName,
             route.config
           );
-          if (reasoned) processedText = reasoned;
+          if (reasoned) processedText = applyCleanupGuard(processedText, reasoned, "byok:batch");
         }
       }
       timings.reasoningProcessingDurationMs = Math.round(performance.now() - reasoningStart);
@@ -2784,7 +2870,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           });
 
           if (reasonResult.success && reasonResult.text) {
-            finalText = reasonResult.text;
+            finalText = applyCleanupGuard(finalText, reasonResult.text, "cloudReason:streaming");
           }
           usedCloudReasoning = true;
 
@@ -2805,7 +2891,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
               agentName,
               route.config
             );
-            if (reasoned) finalText = reasoned;
+            if (reasoned) finalText = applyCleanupGuard(finalText, reasoned, "byok:streaming");
             logger.info(
               "Streaming BYOK reasoning complete",
               { reasoningDurationMs: Math.round(performance.now() - reasoningStart) },
@@ -3033,6 +3119,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     }
     this.onStateChange = null;
     this.onError = null;
+    this.onWarning = null;
     this.onTranscriptionComplete = null;
     this.onPartialTranscript = null;
     this.onStreamingCommit = null;

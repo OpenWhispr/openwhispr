@@ -452,6 +452,10 @@
         "title": "未检测到音频",
         "description": "录音中未检测到音频，请重试。"
       },
+      "agentNoModel": {
+        "title": "智能体没有 AI 模型",
+        "description": "您呼叫了 {{agentName}}，但未配置任何 AI 模型，因此文本按原样输入。请在设置 → 听写智能体中选择模型。"
+      },
       "errorDescriptions": {
         "sessionExpired": "OpenWhispr Cloud 会话不可用。请到「设置」中重新登录。",
         "offline": "你目前离线。云端转录需要互联网连接。",
