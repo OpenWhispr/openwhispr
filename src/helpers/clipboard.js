@@ -5,6 +5,7 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const debugLogger = require("./debugLogger");
+const { writeTextVerified, shouldRestoreClipboard } = require("./clipboardWriteVerifier");
 
 const CACHE_TTL_MS = 30000;
 
@@ -53,10 +54,13 @@ const PASTE_DELAYS = {
   linux: 50,
 };
 
+// Windows restores wait 500ms: the previous 80ms fired before the target app
+// had finished reading CF_UNICODETEXT, which pasted the restored (stale) text.
 const RESTORE_DELAYS = {
   darwin: 450,
-  win32_nircmd: 80,
-  win32_pwsh: 80,
+  win32_fast: 500,
+  win32_nircmd: 500,
+  win32_pwsh: 500,
   linux: 200,
   linux_kde_wayland: 600,
 };
@@ -617,8 +621,33 @@ class ClipboardManager {
     }
   }
 
-  _restoreClipboard(original) {
-    if (!original) return;
+  /**
+   * Restore the pre-paste clipboard snapshot.
+   *
+   * `expectedText` is optional. Callers that omit it (macOS, Linux) keep the
+   * historical unconditional restore; Windows callers pass what they wrote so
+   * the guard can skip the restore when a third party now owns the clipboard.
+   */
+  _restoreClipboard(original, expectedText) {
+    if (!original) return { restored: false, reason: "no_original" };
+
+    // Only the guarded (Windows) callers pay for the re-read; the 1-arg macOS/Linux
+    // sites resolve to "unguarded" regardless, so they keep their exact old cost.
+    let currentText = null;
+    if (expectedText !== undefined) {
+      try {
+        currentText = clipboard.readText();
+      } catch {
+        currentText = null;
+      }
+    }
+
+    const { restore, reason } = shouldRestoreClipboard({ expectedText, currentText });
+    if (!restore) {
+      this.safeLog("⏭️ Clipboard restore skipped", { reason });
+      return { restored: false, reason };
+    }
+
     if (original.type === "image") {
       if (!original.data.isEmpty()) clipboard.writeImage(original.data);
     } else if (original.type === "html") {
@@ -627,6 +656,7 @@ class ClipboardManager {
       clipboard.writeText(original.data);
     }
     this.safeLog("🔄 Clipboard restored");
+    return { restored: true, reason };
   }
 
   safeLog(...args) {
@@ -671,6 +701,7 @@ class ClipboardManager {
     const startTime = Date.now();
     const platform = process.platform;
     let method = "unknown";
+    let writeResult = null;
     const webContents = options.webContents;
     const allowClipboardFallback = options.allowClipboardFallback === true;
 
@@ -690,6 +721,15 @@ class ClipboardManager {
           clipboard.writeText(text);
         }
         this._writePrimarySelection(text);
+      } else if (platform === "win32") {
+        // A locked or contended Windows clipboard accepts writeText() silently,
+        // so read the value back and retry before trusting it.
+        writeResult = await writeTextVerified({
+          text,
+          write: (t) => clipboard.writeText(t),
+          read: () => clipboard.readText(),
+          sleep: (ms) => new Promise((res) => setTimeout(res, ms)),
+        });
       } else {
         clipboard.writeText(text);
       }
@@ -728,7 +768,21 @@ class ClipboardManager {
           const nircmdPath = this.getNircmdPath();
           method = nircmdPath ? "nircmd" : "powershell";
         }
-        await this.pasteWindows(originalClipboard);
+        const ctx = { text, writeResult, startTime };
+        await this.pasteWindows(originalClipboard, ctx);
+        debugLogger.debug(
+          "Windows paste",
+          {
+            method,
+            writeVerified: writeResult ? writeResult.verified : null,
+            writeAttempts: writeResult ? writeResult.attempts : null,
+            writeMismatchKind: writeResult ? writeResult.mismatchKind : null,
+            exitCode: ctx.exitCode ?? null,
+            restoreDelayMs: ctx.restoreDelayMs ?? null,
+            totalMs: Date.now() - startTime,
+          },
+          "clipboard"
+        );
       } else {
         method =
           (await this.pasteLinux(originalClipboard, { ...options, originalPrimary })) ||
@@ -880,17 +934,17 @@ class ClipboardManager {
     });
   }
 
-  async pasteWindows(originalClipboard) {
+  async pasteWindows(originalClipboard, ctx = {}) {
     const fastPastePath = this.resolveWindowsFastPasteBinary();
 
     if (fastPastePath) {
-      return this.pasteWithFastPaste(fastPastePath, originalClipboard);
+      return this.pasteWithFastPaste(fastPastePath, originalClipboard, ctx);
     }
 
-    return this.pasteWithNircmdOrPowerShell(originalClipboard);
+    return this.pasteWithNircmdOrPowerShell(originalClipboard, ctx);
   }
 
-  async pasteWithFastPaste(fastPastePath, originalClipboard) {
+  async pasteWithFastPaste(fastPastePath, originalClipboard, ctx = {}) {
     return new Promise((resolve, reject) => {
       setTimeout(() => {
         let hasTimedOut = false;
@@ -920,6 +974,7 @@ class ClipboardManager {
 
           const elapsed = Date.now() - startTime;
           const output = stdoutData.trim();
+          ctx.exitCode = code;
 
           if (code === 0) {
             this.safeLog("✅ Windows fast-paste success", {
@@ -927,9 +982,10 @@ class ClipboardManager {
               output,
             });
             if (originalClipboard != null) {
+              ctx.restoreDelayMs = RESTORE_DELAYS.win32_fast;
               setTimeout(() => {
-                this._restoreClipboard(originalClipboard);
-              }, RESTORE_DELAYS.win32_nircmd);
+                this._restoreClipboard(originalClipboard, ctx.text);
+              }, RESTORE_DELAYS.win32_fast);
             }
             resolve();
           } else {
@@ -937,7 +993,7 @@ class ClipboardManager {
               `❌ Windows fast-paste failed (code ${code}), falling back to nircmd/PowerShell`,
               { elapsedMs: elapsed, stderr: stderrData.trim() }
             );
-            this.pasteWithNircmdOrPowerShell(originalClipboard).then(resolve).catch(reject);
+            this.pasteWithNircmdOrPowerShell(originalClipboard, ctx).then(resolve).catch(reject);
           }
         });
 
@@ -948,7 +1004,7 @@ class ClipboardManager {
             elapsedMs: Date.now() - startTime,
             error: error.message,
           });
-          this.pasteWithNircmdOrPowerShell(originalClipboard).then(resolve).catch(reject);
+          this.pasteWithNircmdOrPowerShell(originalClipboard, ctx).then(resolve).catch(reject);
         });
 
         const timeoutId = setTimeout(() => {
@@ -956,21 +1012,21 @@ class ClipboardManager {
           this.safeLog("⏱️ Windows fast-paste timeout, falling back to nircmd/PowerShell");
           killProcess(pasteProcess, "SIGKILL");
           pasteProcess.removeAllListeners();
-          this.pasteWithNircmdOrPowerShell(originalClipboard).then(resolve).catch(reject);
+          this.pasteWithNircmdOrPowerShell(originalClipboard, ctx).then(resolve).catch(reject);
         }, 2000);
       }, PASTE_DELAYS.win32_fast);
     });
   }
 
-  async pasteWithNircmdOrPowerShell(originalClipboard) {
+  async pasteWithNircmdOrPowerShell(originalClipboard, ctx = {}) {
     const nircmdPath = this.getNircmdPath();
     if (nircmdPath) {
-      return this.pasteWithNircmd(nircmdPath, originalClipboard);
+      return this.pasteWithNircmd(nircmdPath, originalClipboard, ctx);
     }
-    return this.pasteWithPowerShell(originalClipboard);
+    return this.pasteWithPowerShell(originalClipboard, ctx);
   }
 
-  async pasteWithNircmd(nircmdPath, originalClipboard) {
+  async pasteWithNircmd(nircmdPath, originalClipboard, ctx = {}) {
     return new Promise((resolve, reject) => {
       const pasteDelay = PASTE_DELAYS.win32_nircmd;
       const restoreDelay = RESTORE_DELAYS.win32_nircmd;
@@ -994,6 +1050,7 @@ class ClipboardManager {
           clearTimeout(timeoutId);
 
           const elapsed = Date.now() - startTime;
+          ctx.exitCode = code;
 
           if (code === 0) {
             this.safeLog(`✅ nircmd paste success`, {
@@ -1001,8 +1058,9 @@ class ClipboardManager {
               restoreDelayMs: restoreDelay,
             });
             if (originalClipboard != null) {
+              ctx.restoreDelayMs = restoreDelay;
               setTimeout(() => {
-                this._restoreClipboard(originalClipboard);
+                this._restoreClipboard(originalClipboard, ctx.text);
               }, restoreDelay);
             }
             resolve();
@@ -1011,7 +1069,7 @@ class ClipboardManager {
               elapsedMs: elapsed,
               stderr: errorOutput,
             });
-            this.pasteWithPowerShell(originalClipboard).then(resolve).catch(reject);
+            this.pasteWithPowerShell(originalClipboard, ctx).then(resolve).catch(reject);
           }
         });
 
@@ -1023,7 +1081,7 @@ class ClipboardManager {
             elapsedMs: elapsed,
             error: error.message,
           });
-          this.pasteWithPowerShell(originalClipboard).then(resolve).catch(reject);
+          this.pasteWithPowerShell(originalClipboard, ctx).then(resolve).catch(reject);
         });
 
         const timeoutId = setTimeout(() => {
@@ -1032,13 +1090,13 @@ class ClipboardManager {
           this.safeLog(`⏱️ nircmd timeout, falling back to PowerShell`, { elapsedMs: elapsed });
           killProcess(pasteProcess, "SIGKILL");
           pasteProcess.removeAllListeners();
-          this.pasteWithPowerShell(originalClipboard).then(resolve).catch(reject);
+          this.pasteWithPowerShell(originalClipboard, ctx).then(resolve).catch(reject);
         }, 2000);
       }, pasteDelay);
     });
   }
 
-  async pasteWithPowerShell(originalClipboard) {
+  async pasteWithPowerShell(originalClipboard, ctx = {}) {
     return new Promise((resolve, reject) => {
       const pasteDelay = PASTE_DELAYS.win32_pwsh;
       const restoreDelay = RESTORE_DELAYS.win32_pwsh;
@@ -1071,6 +1129,7 @@ class ClipboardManager {
           clearTimeout(timeoutId);
 
           const elapsed = Date.now() - startTime;
+          ctx.exitCode = code;
 
           if (code === 0) {
             this.safeLog(`✅ PowerShell paste success`, {
@@ -1078,8 +1137,9 @@ class ClipboardManager {
               restoreDelayMs: restoreDelay,
             });
             if (originalClipboard != null) {
+              ctx.restoreDelayMs = restoreDelay;
               setTimeout(() => {
-                this._restoreClipboard(originalClipboard);
+                this._restoreClipboard(originalClipboard, ctx.text);
               }, restoreDelay);
             }
             resolve();

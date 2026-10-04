@@ -1,0 +1,266 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const {
+  normalizeForCompare,
+  classifyMismatch,
+  writeTextVerified,
+  shouldRestoreClipboard,
+} = require("../../src/helpers/clipboardWriteVerifier");
+
+// Trailing space is load-bearing: applySmartSpacing append mode deliberately
+// appends one, so a verifier that trims would be blind to a truncating clipboard.
+const MULTILINE_LF = "Line one.\nLine two, with a comma.\nLine three ends here. ";
+const MULTILINE_CRLF = "Line one.\r\nLine two, with a comma.\r\nLine three ends here. ";
+
+const FOREIGN_TEXT = "some other app put this on the clipboard";
+
+/**
+ * Deterministic clipboard double with no real timers.
+ *
+ * `script` is a per-attempt behaviour list. The last entry repeats for any
+ * further attempt, so a short script degrades the same way the backoff does.
+ */
+function fakeClipboard(script) {
+  const state = { attempts: 0, stored: null, sleeps: [] };
+
+  const behaviourFor = (index) => script[Math.min(index, script.length - 1)];
+
+  return {
+    get attempts() {
+      return state.attempts;
+    },
+    sleeps: state.sleeps,
+    write(text) {
+      state.attempts += 1;
+      const behaviour = behaviourFor(state.attempts - 1);
+      if (behaviour === "throw-write") {
+        throw new Error("clipboard write failed");
+      }
+      if (behaviour === "empty") {
+        state.stored = "";
+        return;
+      }
+      if (behaviour === "crlf") {
+        state.stored = String(text).replace(/\n/g, "\r\n");
+        return;
+      }
+      if (behaviour === "foreign") {
+        state.stored = FOREIGN_TEXT;
+        return;
+      }
+      state.stored = text;
+    },
+    read() {
+      const behaviour = behaviourFor(Math.max(state.attempts - 1, 0));
+      if (behaviour === "throw-read") {
+        throw new Error("clipboard read failed");
+      }
+      return state.stored;
+    },
+    sleep(ms) {
+      state.sleeps.push(ms);
+      return Promise.resolve();
+    },
+  };
+}
+
+const runVerified = (fake, overrides = {}) =>
+  writeTextVerified({
+    text: MULTILINE_LF,
+    write: (t) => fake.write(t),
+    read: () => fake.read(),
+    sleep: (ms) => fake.sleep(ms),
+    ...overrides,
+  });
+
+// --- normalizeForCompare ----------------------------------------------------
+
+test("normalizeForCompare: leaves LF text untouched", () => {
+  assert.equal(normalizeForCompare(MULTILINE_LF), MULTILINE_LF);
+});
+
+test("normalizeForCompare: converts CRLF to LF", () => {
+  assert.equal(normalizeForCompare(MULTILINE_CRLF), MULTILINE_LF);
+});
+
+test("normalizeForCompare: converts a lone CR to LF", () => {
+  assert.equal(normalizeForCompare("a\rb"), "a\nb");
+});
+
+test("normalizeForCompare: preserves a trailing space", () => {
+  assert.equal(normalizeForCompare("trailing space "), "trailing space ");
+});
+
+test("normalizeForCompare: strips trailing NUL characters", () => {
+  assert.equal(normalizeForCompare("text\u0000"), "text");
+  assert.equal(normalizeForCompare("text\u0000\u0000"), "text");
+});
+
+test("normalizeForCompare: maps a non-string to the empty string", () => {
+  assert.equal(normalizeForCompare(null), "");
+  assert.equal(normalizeForCompare(undefined), "");
+  assert.equal(normalizeForCompare(42), "");
+});
+
+// --- classifyMismatch -------------------------------------------------------
+
+test("classifyMismatch: identical text is none", () => {
+  assert.equal(classifyMismatch(MULTILINE_LF, MULTILINE_LF), "none");
+});
+
+test("classifyMismatch: CRLF round-trip is eol_only", () => {
+  assert.equal(classifyMismatch(MULTILINE_LF, MULTILINE_CRLF), "eol_only");
+});
+
+test("classifyMismatch: empty actual is empty", () => {
+  assert.equal(classifyMismatch(MULTILINE_LF, ""), "empty");
+});
+
+test("classifyMismatch: unrelated actual is content", () => {
+  assert.equal(classifyMismatch(MULTILINE_LF, FOREIGN_TEXT), "content");
+});
+
+// --- writeTextVerified ------------------------------------------------------
+
+test("writeTextVerified: happy path verifies on the first attempt", async () => {
+  const fake = fakeClipboard(["ok"]);
+  const result = await runVerified(fake);
+
+  assert.equal(result.verified, true);
+  assert.equal(result.attempts, 1);
+  assert.equal(result.mismatchKind, "none");
+  assert.deepEqual(fake.sleeps, []);
+});
+
+test("writeTextVerified: CRLF read-back verifies without a wasted retry", async () => {
+  const fake = fakeClipboard(["crlf"]);
+  const result = await runVerified(fake);
+
+  assert.equal(result.verified, true);
+  assert.equal(result.attempts, 1);
+  assert.equal(result.mismatchKind, "eol_only");
+  assert.deepEqual(fake.sleeps, []);
+});
+
+test("writeTextVerified: a locked clipboard exhausts the attempts", async () => {
+  const fake = fakeClipboard(["empty"]);
+  const result = await runVerified(fake);
+
+  assert.equal(result.verified, false);
+  assert.equal(result.attempts, 3);
+  assert.equal(result.mismatchKind, "empty");
+  assert.deepEqual(fake.sleeps, [15, 30]);
+});
+
+test("writeTextVerified: a transient lock recovers on the second attempt", async () => {
+  const fake = fakeClipboard(["empty", "ok"]);
+  const result = await runVerified(fake);
+
+  assert.equal(result.verified, true);
+  assert.equal(result.attempts, 2);
+  assert.equal(result.mismatchKind, "none");
+  assert.deepEqual(fake.sleeps, [15]);
+});
+
+test("writeTextVerified: persistent foreign content never verifies", async () => {
+  const fake = fakeClipboard(["foreign"]);
+  const result = await runVerified(fake);
+
+  assert.equal(result.verified, false);
+  assert.equal(result.attempts, 3);
+  assert.equal(result.mismatchKind, "content");
+});
+
+test("writeTextVerified: transient foreign content recovers", async () => {
+  const fake = fakeClipboard(["foreign", "ok"]);
+  const result = await runVerified(fake);
+
+  assert.equal(result.verified, true);
+  assert.equal(result.attempts, 2);
+});
+
+test("writeTextVerified: a throwing write resolves as io_error", async () => {
+  const fake = fakeClipboard(["throw-write"]);
+  await assert.doesNotReject(async () => {
+    const result = await runVerified(fake);
+    assert.equal(result.verified, false);
+    assert.equal(result.mismatchKind, "io_error");
+  });
+});
+
+test("writeTextVerified: a throwing read resolves as io_error", async () => {
+  const fake = fakeClipboard(["throw-read"]);
+  const result = await runVerified(fake);
+
+  assert.equal(result.verified, false);
+  assert.equal(result.mismatchKind, "io_error");
+});
+
+test("writeTextVerified: missing write/read resolves as io_error", async () => {
+  const sleeps = [];
+  const result = await writeTextVerified({
+    text: MULTILINE_LF,
+    sleep: (ms) => {
+      sleeps.push(ms);
+      return Promise.resolve();
+    },
+  });
+
+  assert.equal(result.verified, false);
+  assert.equal(result.mismatchKind, "io_error");
+  assert.equal(typeof result.elapsedMs, "number");
+});
+
+test("writeTextVerified: maxAttempts 1 tries once and never sleeps", async () => {
+  const fake = fakeClipboard(["empty"]);
+  const result = await runVerified(fake, { maxAttempts: 1 });
+
+  assert.equal(result.verified, false);
+  assert.equal(result.attempts, 1);
+  assert.deepEqual(fake.sleeps, []);
+});
+
+// --- shouldRestoreClipboard -------------------------------------------------
+
+test("shouldRestoreClipboard: no expectedText stays unguarded (macOS/Linux)", () => {
+  assert.deepEqual(shouldRestoreClipboard({ currentText: FOREIGN_TEXT }), {
+    restore: true,
+    reason: "unguarded",
+  });
+});
+
+test("shouldRestoreClipboard: our own text restores", () => {
+  assert.deepEqual(
+    shouldRestoreClipboard({ expectedText: MULTILINE_LF, currentText: MULTILINE_LF }),
+    { restore: true, reason: "ours" }
+  );
+});
+
+test("shouldRestoreClipboard: a CRLF round-trip is still our text", () => {
+  assert.deepEqual(
+    shouldRestoreClipboard({ expectedText: MULTILINE_LF, currentText: MULTILINE_CRLF }),
+    { restore: true, reason: "ours" }
+  );
+});
+
+test("shouldRestoreClipboard: foreign content is the only skip", () => {
+  assert.deepEqual(
+    shouldRestoreClipboard({ expectedText: MULTILINE_LF, currentText: FOREIGN_TEXT }),
+    { restore: false, reason: "foreign" }
+  );
+});
+
+test("shouldRestoreClipboard: a cleared clipboard restores", () => {
+  assert.deepEqual(
+    shouldRestoreClipboard({ expectedText: MULTILINE_LF, currentText: "" }),
+    { restore: true, reason: "cleared" }
+  );
+});
+
+test("shouldRestoreClipboard: an unreadable clipboard fails open", () => {
+  assert.deepEqual(
+    shouldRestoreClipboard({ expectedText: MULTILINE_LF, currentText: null }),
+    { restore: true, reason: "unknown" }
+  );
+});
