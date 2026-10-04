@@ -336,10 +336,45 @@
       "name": "Google Gemini",
       "models": [
         {
+          "id": "gemini-3.8-flash",
+          "name": "Gemini 3.8 Flash",
+          "description": "Most intelligent Flash model for agents and complex tasks",
+          "descriptionKey": "models.descriptions.cloud.gemini_gemini_3_8_flash",
+          "supportsThinking": true
+        },
+        {
+          "id": "gemini-3.7-flash",
+          "name": "Gemini 3.7 Flash",
+          "description": "Previous-gen Flash for coding and agentic workflows",
+          "descriptionKey": "models.descriptions.cloud.gemini_gemini_3_7_flash",
+          "supportsThinking": true
+        },
+        {
+          "id": "gemini-3.6-flash",
+          "name": "Gemini 3.6 Flash",
+          "description": "Balanced speed and multimodal capabilities",
+          "descriptionKey": "models.descriptions.cloud.gemini_gemini_3_6_flash",
+          "supportsThinking": true
+        },
+        {
           "id": "gemini-3.5-flash",
           "name": "Gemini 3.5 Flash",
-          "description": "Latest fast, high-capability Gemini model",
+          "description": "Fast baseline for high-throughput workloads",
           "descriptionKey": "models.descriptions.cloud.gemini_gemini_3_5_flash",
+          "supportsThinking": true
+        },
+        {
+          "id": "gemini-3.5-flash-lite",
+          "name": "Gemini 3.5 Flash-Lite",
+          "description": "Fastest and most cost-effective 3.5 model",
+          "descriptionKey": "models.descriptions.cloud.gemini_gemini_3_5_flash_lite",
+          "supportsThinking": true
+        },
+        {
+          "id": "gemini-3.1-flash-lite",
+          "name": "Gemini 3.1 Flash-Lite",
+          "description": "Frontier-class quality at a fraction of the cost",
+          "descriptionKey": "models.descriptions.cloud.gemini_gemini_3_1_flash_lite",
           "supportsThinking": true
         },
         {
