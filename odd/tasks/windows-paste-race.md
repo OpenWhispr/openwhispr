@@ -65,8 +65,13 @@ Exactly 5 files across two slices:
     `node -e "require('./src/helpers/clipboardWriteVerifier')"` loads without Electron (NR-4);
     grep confirms `clipboard.js` is still the only file naming the six touched functions.
   - Commit: `fix(clipboard): verify Windows clipboard write and guard the restore`
-  - [ ] work-unit commit recorded: _pending (parent orchestrator owns the commit)_
-  - [ ] `gentle-ai review assess` on that commit recorded: _pending_
+  - [x] work-unit commit recorded: `8355ffb1`
+  - [x] `gentle-ai review assess` recorded: risk **high** (`process_boundary` / `shell_process`
+        on `clipboardWriteVerifier.js` — a false positive; the module has zero `require`s and
+        spawns nothing), `review_due: true` / `high_risk`, 4 paths / 678 lines. Review granted
+        by the user, lineage `review-69f2be12cdf1371e`, 4 lenses, state **approved**,
+        authority **burned** via `review.acknowledge-approved`. Reviewed boundary advances
+        to `8355ffb1`.
 
 - [ ] **T2 — Slice B: Windows paste telemetry** (TM-1..TM-6)
   - Route: delegated direct (3 files).
@@ -116,6 +121,51 @@ manually on Windows after both slices land.
   pre-existing `extractArchive` environmental failures); typecheck clean; i18n:check clean;
   NR-4 module load clean.
 
+
+## Review findings — T1 (all non-blocking, carried forward as separate work)
+
+The approved receipt stands; none of these opened a correction. Ordered by what actually
+matters:
+
+1. **R4-restore-window-snapshot-race** (WARNING, *worsened by this change*,
+   `clipboard.js:61-63`). Two dictations starting within ~500 ms: the second `pasteText`
+   snapshots while the first restore timer is still pending, so its "original" is the FIRST
+   transcript. The first restore sees the second transcript, calls it `foreign` and correctly
+   skips; the second restore then writes the first transcript back as the user's clipboard.
+   The user's pre-dictation clipboard is lost permanently. The guard cannot detect this — the
+   snapshot is already poisoned. Widening 80 ms → 500 ms made this likelier.
+2. **R3-restore-guard-nontext-foreign** (WARNING, `clipboardWriteVerifier.js:172-174`).
+   The guard only reads `clipboard.readText()`. If the user copies an IMAGE or FILES during
+   the restore window, `readText()` returns `""`, the guard classifies it `cleared`, and the
+   restore overwrites exactly the third-party content the feature exists to protect. The
+   500 ms delay widens this window too. No test covers non-text foreign content.
+3. **R2-001** (WARNING, `clipboard.js:771-785`). `method` is chosen before `pasteWindows`
+   runs, but `ctx.exitCode` / `ctx.restoreDelayMs` are overwritten last-writer-wins by each
+   fallback stage. On a fallback the record pairs the ORIGINAL method with the FALLBACK's
+   exit code — the diagnostic can attribute the outcome to the wrong paste path. Slice B's
+   record builder should fix this, not inherit it.
+4. **R4-telemetry-skipped-on-failure** (WARNING, `clipboard.js:771-785`). The record is only
+   emitted after `pasteWindows` RESOLVES. If every fallback fails and PowerShell rejects, no
+   record is written — precisely the field failure this change exists to diagnose. Slice B
+   should emit from a `finally`/`catch` path.
+5. **R3-clipboard-wiring-untested** (WARNING, `clipboard.js:631-649`). All 26 tests cover the
+   pure helpers; nothing exercises the wiring. Unproved: `ctx.text` threading on all three
+   Windows paths, the `readText()` skip for macOS/Linux (the NR-1 "same work" claim), the
+   `foreign` skip returning `{restored, reason}`, and fail-open on a throwing `readText`.
+   Cheapest fix: unit-test `ClipboardManager._restoreClipboard` with a stubbed clipboard.
+6. **R2-003** (SUGGESTION, `clipboard.js:636-645`). `_restoreClipboard` guards on
+   `expectedText !== undefined` while `shouldRestoreClipboard` tests
+   `typeof expectedText !== "string"`. A `null` expectedText pays for the re-read and then
+   resolves `unguarded` anyway, contradicting the adjacent comment. Use one check.
+7. **R1-001 / R3-unverified-write-still-pastes / R4-unverified-write-still-pastes**
+   (SUGGESTIONS, `clipboard.js:724-732`). Nothing branches on `writeResult.verified`: an
+   unverified write still sends the keystroke, so the Outlook/Teams symptom still occurs —
+   now merely diagnosable. NR-5 forbids auto-RETRYING the keystroke; it does not forbid
+   SKIPPING it. Worth a product decision.
+8. **R2-002** (SUGGESTION, `clipboard.js:724-732`). The comment says "before trusting it"
+   but nothing gates on the result; a maintainer could misread it as gating.
+
 ## Next step
-Commit T1 as `fix(clipboard): verify Windows clipboard write and guard the restore`, run
-`gentle-ai review assess` on that commit, then T2 — Slice B.
+T1 is shipped and reviewed. Before T2, decide whether findings 1, 2 and 7 become their own
+task (they are behaviour, not telemetry) — T2 as specified does not address any of them.
+Findings 3 and 4 are Slice B's to fix rather than inherit.
