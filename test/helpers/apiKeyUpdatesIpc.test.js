@@ -117,6 +117,10 @@ class FakeStreaming {
     this.warmToken = null;
     return { text: "" };
   }
+  resetWarmIdleTimer(timeoutMs) {
+    this.idleTimerResets = (this.idleTimerResets || 0) + 1;
+    this.lastIdleTimeoutMs = timeoutMs;
+  }
 }
 FakeStreaming.normalizeLanguage =
   require("../../src/helpers/openaiRealtimeStreaming").normalizeLanguage;
@@ -1026,6 +1030,20 @@ test("gemini: live registry IDs reach the selected connection without a prefix r
   assert.equal(result.success, true);
   assert.equal(target.geminiStreaming.currentModel, "registry-google-live");
   await invoke("gemini-streaming-stop");
+});
+
+test("assemblyai: a warmup while already warm resets the warm idle timer", async () => {
+  target.assemblyAiStreaming = null;
+  invoke("save-assemblyai-key", "A");
+  await invoke("assemblyai-streaming-warmup", { mode: "byok" });
+  assert.equal(target.assemblyAiStreaming.hasWarmConnection(), true);
+  const result = await invoke("assemblyai-streaming-warmup", {
+    mode: "byok",
+    idleTimeoutMs: 60000,
+  });
+  assert.equal(result.alreadyWarm, true);
+  assert.equal(target.assemblyAiStreaming.idleTimerResets, 1);
+  assert.equal(target.assemblyAiStreaming.lastIdleTimeoutMs, 60000);
 });
 
 test("gemini: a warm socket never crosses between managed and BYOK", async (t) => {

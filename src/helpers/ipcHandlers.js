@@ -16347,6 +16347,7 @@ class IPCHandlers {
         if (byok) dropStaleReadyWarmConnection(streaming);
 
         if (streaming.hasWarmConnection()) {
+          streaming.resetWarmIdleTimer?.(options.idleTimeoutMs);
           debugLogger.debug("AssemblyAI connection already warm", {}, "streaming");
           return { success: true, alreadyWarm: true };
         }
