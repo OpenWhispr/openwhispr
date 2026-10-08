@@ -146,6 +146,46 @@ async function writeTextVerified({
 }
 
 /**
+ * Clipboard formats that a plain-text read-back fully accounts for.
+ *
+ * `text/html` is deliberately NOT in this set. When `readText()` comes back
+ * empty but HTML is on the clipboard, the HTML is not ours — our own write is
+ * plain text, so an empty text read with HTML present means a third party (a
+ * browser, Word, a clipboard manager) owns the clipboard now. Restoring over
+ * it would destroy exactly the content this guard exists to protect.
+ */
+const PLAIN_TEXT_FORMATS = ["text/plain"];
+
+/**
+ * True only on positive evidence that the clipboard carries content a plain
+ * text read-back cannot see (an image, files, HTML, …).
+ *
+ * Deliberately fail-open: a missing, empty or non-array format list, and any
+ * non-string entry inside it, is absence of evidence, never evidence of
+ * foreign content.
+ *
+ * @param {unknown} formats
+ * @returns {boolean}
+ */
+function hasNonTextFormat(formats) {
+  if (!Array.isArray(formats) || formats.length === 0) {
+    return false;
+  }
+  return formats.some((format) => {
+    if (typeof format !== "string") {
+      return false;
+    }
+    // Electron reports bare media types, but a `text/plain;charset=utf-8`
+    // variant must not read as a foreign format.
+    const mediaType = format.split(";")[0].trim().toLowerCase();
+    if (mediaType === "") {
+      return false;
+    }
+    return !PLAIN_TEXT_FORMATS.includes(mediaType);
+  });
+}
+
+/**
  * Decide whether the pre-paste clipboard snapshot may be restored.
  *
  * The guard removes a restore ONLY on positive evidence that a third party
@@ -156,9 +196,10 @@ async function writeTextVerified({
  * @param {object} options
  * @param {string} [options.expectedText] What we wrote before pasting.
  * @param {unknown} [options.currentText] What the clipboard holds now.
+ * @param {unknown} [options.currentFormats] `clipboard.availableFormats()` now.
  * @returns {{restore: boolean, reason: "unguarded"|"ours"|"cleared"|"foreign"|"unknown"}}
  */
-function shouldRestoreClipboard({ expectedText, currentText } = {}) {
+function shouldRestoreClipboard({ expectedText, currentText, currentFormats } = {}) {
   if (typeof expectedText !== "string") {
     return { restore: true, reason: "unguarded" };
   }
@@ -170,9 +211,54 @@ function shouldRestoreClipboard({ expectedText, currentText } = {}) {
     return { restore: true, reason: "ours" };
   }
   if (normalizedCurrent === "") {
+    // An empty text read-back is normally our own text being cleared, which is
+    // safe to restore over. It is NOT safe when a non-text payload is present:
+    // that payload is third-party content `readText()` simply cannot see.
+    if (hasNonTextFormat(currentFormats)) {
+      return { restore: false, reason: "foreign" };
+    }
     return { restore: true, reason: "cleared" };
   }
   return { restore: false, reason: "foreign" };
+}
+
+/**
+ * Decide which clipboard snapshot a starting paste should treat as "the
+ * user's original".
+ *
+ * Two dictations inside one restore window used to lose the user's clipboard
+ * permanently: the second paste snapshotted while the first restore was still
+ * pending, so its "original" was the FIRST transcript, and that transcript was
+ * later written back as if it were the user's content. Carrying the pending
+ * snapshot forward keeps the real pre-dictation clipboard across the whole
+ * chain of overlapping pastes.
+ *
+ * Carrying forward is also correct when the user copied something legitimately
+ * between the two dictations: the pending restore would have put that same
+ * older content back anyway.
+ *
+ * Total by construction — any malformed input resolves to a fresh snapshot,
+ * because taking a redundant snapshot is harmless while throwing here would
+ * abort a paste.
+ *
+ * @param {unknown} options
+ * @returns {{reuse: boolean, original: unknown, reason: "fresh"|"carry_forward"}}
+ */
+function planClipboardSnapshot(options) {
+  const fresh = { reuse: false, original: null, reason: "fresh" };
+
+  if (!options || typeof options !== "object") {
+    return fresh;
+  }
+  const pendingRestore = options.pendingRestore;
+  if (!pendingRestore || typeof pendingRestore !== "object") {
+    return fresh;
+  }
+  const original = pendingRestore.original;
+  if (original === null || original === undefined) {
+    return fresh;
+  }
+  return { reuse: true, original, reason: "carry_forward" };
 }
 
 module.exports = {
@@ -180,4 +266,5 @@ module.exports = {
   classifyMismatch,
   writeTextVerified,
   shouldRestoreClipboard,
+  planClipboardSnapshot,
 };

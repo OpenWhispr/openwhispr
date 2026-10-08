@@ -5,7 +5,11 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const debugLogger = require("./debugLogger");
-const { writeTextVerified, shouldRestoreClipboard } = require("./clipboardWriteVerifier");
+const {
+  writeTextVerified,
+  shouldRestoreClipboard,
+  planClipboardSnapshot,
+} = require("./clipboardWriteVerifier");
 
 const CACHE_TTL_MS = 30000;
 
@@ -87,6 +91,9 @@ class ClipboardManager {
     this.linuxFastPasteChecked = false;
     this.portalDenied = false;
     this._kwinScriptPath = null;
+    // Windows only: the still-pending restore of a previous paste, as
+    // `{ timeoutId, original, expectedText }`. See `planClipboardSnapshot`.
+    this._pendingRestore = null;
 
     process.on("exit", () => {
       if (this._kwinScriptPath) {
@@ -633,16 +640,31 @@ class ClipboardManager {
 
     // Only the guarded (Windows) callers pay for the re-read; the 1-arg macOS/Linux
     // sites resolve to "unguarded" regardless, so they keep their exact old cost.
+    // This condition must stay identical to the one `shouldRestoreClipboard` uses
+    // to return "unguarded", or a non-string expectedText would pay for the reads
+    // and then be ignored anyway.
     let currentText = null;
-    if (expectedText !== undefined) {
+    let currentFormats = null;
+    if (typeof expectedText === "string") {
       try {
         currentText = clipboard.readText();
       } catch {
         currentText = null;
       }
+      // Formats disambiguate an empty read-back: it is our cleared text, or it is
+      // a third party's image/files/HTML that readText() cannot see.
+      try {
+        currentFormats = clipboard.availableFormats();
+      } catch {
+        currentFormats = null;
+      }
     }
 
-    const { restore, reason } = shouldRestoreClipboard({ expectedText, currentText });
+    const { restore, reason } = shouldRestoreClipboard({
+      expectedText,
+      currentText,
+      currentFormats,
+    });
     if (!restore) {
       this.safeLog("⏭️ Clipboard restore skipped", { reason });
       return { restored: false, reason };
@@ -707,7 +729,23 @@ class ClipboardManager {
 
     try {
       const shouldRestore = options.restoreClipboard !== false;
-      const originalClipboard = shouldRestore ? this._saveClipboard() : null;
+      let originalClipboard = null;
+      if (shouldRestore) {
+        // Windows only (NR-1): when a restore from a previous dictation is still
+        // pending, the clipboard currently holds OUR last transcript, so a fresh
+        // snapshot here would capture it and later hand it back to the user as
+        // their "original". Cancel that pending restore and inherit its snapshot.
+        if (platform === "win32" && this._pendingRestore) {
+          const pending = this._pendingRestore;
+          this._pendingRestore = null;
+          clearTimeout(pending.timeoutId);
+          const plan = planClipboardSnapshot({ pendingRestore: pending });
+          originalClipboard = plan.reuse ? plan.original : this._saveClipboard();
+          this.safeLog("🧷 Clipboard snapshot plan", { reason: plan.reason });
+        } else {
+          originalClipboard = this._saveClipboard();
+        }
+      }
       const originalPrimary =
         platform === "linux" && shouldRestore ? this._readPrimarySelection() : null;
       if (shouldRestore) {
@@ -983,9 +1021,17 @@ class ClipboardManager {
             });
             if (originalClipboard != null) {
               ctx.restoreDelayMs = RESTORE_DELAYS.win32_fast;
-              setTimeout(() => {
+              const restoreTimeoutId = setTimeout(() => {
+                this._pendingRestore = null;
                 this._restoreClipboard(originalClipboard, ctx.text);
               }, RESTORE_DELAYS.win32_fast);
+              // Published so a dictation starting inside this window inherits the
+              // snapshot instead of capturing our own transcript as the original.
+              this._pendingRestore = {
+                timeoutId: restoreTimeoutId,
+                original: originalClipboard,
+                expectedText: ctx.text,
+              };
             }
             resolve();
           } else {
@@ -1059,9 +1105,17 @@ class ClipboardManager {
             });
             if (originalClipboard != null) {
               ctx.restoreDelayMs = restoreDelay;
-              setTimeout(() => {
+              const restoreTimeoutId = setTimeout(() => {
+                this._pendingRestore = null;
                 this._restoreClipboard(originalClipboard, ctx.text);
               }, restoreDelay);
+              // Published so a dictation starting inside this window inherits the
+              // snapshot instead of capturing our own transcript as the original.
+              this._pendingRestore = {
+                timeoutId: restoreTimeoutId,
+                original: originalClipboard,
+                expectedText: ctx.text,
+              };
             }
             resolve();
           } else {
@@ -1138,9 +1192,17 @@ class ClipboardManager {
             });
             if (originalClipboard != null) {
               ctx.restoreDelayMs = restoreDelay;
-              setTimeout(() => {
+              const restoreTimeoutId = setTimeout(() => {
+                this._pendingRestore = null;
                 this._restoreClipboard(originalClipboard, ctx.text);
               }, restoreDelay);
+              // Published so a dictation starting inside this window inherits the
+              // snapshot instead of capturing our own transcript as the original.
+              this._pendingRestore = {
+                timeoutId: restoreTimeoutId,
+                original: originalClipboard,
+                expectedText: ctx.text,
+              };
             }
             resolve();
           } else {

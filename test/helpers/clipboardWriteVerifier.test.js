@@ -6,6 +6,7 @@ const {
   classifyMismatch,
   writeTextVerified,
   shouldRestoreClipboard,
+  planClipboardSnapshot,
 } = require("../../src/helpers/clipboardWriteVerifier");
 
 // Trailing space is load-bearing: applySmartSpacing append mode deliberately
@@ -263,4 +264,173 @@ test("shouldRestoreClipboard: an unreadable clipboard fails open", () => {
     shouldRestoreClipboard({ expectedText: MULTILINE_LF, currentText: null }),
     { restore: true, reason: "unknown" }
   );
+});
+
+// --- shouldRestoreClipboard: non-text formats --------------------------------
+
+test("shouldRestoreClipboard: an empty read-back with an image on the clipboard is foreign", () => {
+  assert.deepEqual(
+    shouldRestoreClipboard({
+      expectedText: MULTILINE_LF,
+      currentText: "",
+      currentFormats: ["image/png"],
+    }),
+    { restore: false, reason: "foreign" }
+  );
+});
+
+test("shouldRestoreClipboard: an empty read-back with files on the clipboard is foreign", () => {
+  assert.deepEqual(
+    shouldRestoreClipboard({
+      expectedText: MULTILINE_LF,
+      currentText: "",
+      currentFormats: ["Files", "text/uri-list"],
+    }),
+    { restore: false, reason: "foreign" }
+  );
+});
+
+test("shouldRestoreClipboard: an empty read-back with HTML present is foreign", () => {
+  assert.deepEqual(
+    shouldRestoreClipboard({
+      expectedText: MULTILINE_LF,
+      currentText: "",
+      currentFormats: ["text/html"],
+    }),
+    { restore: false, reason: "foreign" }
+  );
+});
+
+test("shouldRestoreClipboard: an empty read-back with only text/plain stays cleared", () => {
+  assert.deepEqual(
+    shouldRestoreClipboard({
+      expectedText: MULTILINE_LF,
+      currentText: "",
+      currentFormats: ["text/plain"],
+    }),
+    { restore: true, reason: "cleared" }
+  );
+});
+
+test("shouldRestoreClipboard: a text/plain format with a charset parameter is still text", () => {
+  assert.deepEqual(
+    shouldRestoreClipboard({
+      expectedText: MULTILINE_LF,
+      currentText: "",
+      currentFormats: ["text/plain;charset=utf-8"],
+    }),
+    { restore: true, reason: "cleared" }
+  );
+});
+
+test("shouldRestoreClipboard: an empty formats array stays cleared (fail open)", () => {
+  assert.deepEqual(
+    shouldRestoreClipboard({ expectedText: MULTILINE_LF, currentText: "", currentFormats: [] }),
+    { restore: true, reason: "cleared" }
+  );
+});
+
+test("shouldRestoreClipboard: a missing formats array stays cleared (fail open)", () => {
+  assert.deepEqual(
+    shouldRestoreClipboard({ expectedText: MULTILINE_LF, currentText: "" }),
+    { restore: true, reason: "cleared" }
+  );
+});
+
+test("shouldRestoreClipboard: a non-array formats value stays cleared (fail open)", () => {
+  assert.deepEqual(
+    shouldRestoreClipboard({
+      expectedText: MULTILINE_LF,
+      currentText: "",
+      currentFormats: "image/png",
+    }),
+    { restore: true, reason: "cleared" }
+  );
+  assert.deepEqual(
+    shouldRestoreClipboard({ expectedText: MULTILINE_LF, currentText: "", currentFormats: null }),
+    { restore: true, reason: "cleared" }
+  );
+});
+
+test("shouldRestoreClipboard: non-empty foreign text is foreign whatever the formats say", () => {
+  for (const currentFormats of [undefined, [], ["text/plain"], ["image/png"]]) {
+    assert.deepEqual(
+      shouldRestoreClipboard({
+        expectedText: MULTILINE_LF,
+        currentText: FOREIGN_TEXT,
+        currentFormats,
+      }),
+      { restore: false, reason: "foreign" }
+    );
+  }
+});
+
+test("shouldRestoreClipboard: ours and unguarded ignore currentFormats entirely", () => {
+  for (const currentFormats of [undefined, [], ["image/png"], ["text/html"]]) {
+    assert.deepEqual(
+      shouldRestoreClipboard({
+        expectedText: MULTILINE_LF,
+        currentText: MULTILINE_CRLF,
+        currentFormats,
+      }),
+      { restore: true, reason: "ours" }
+    );
+    assert.deepEqual(shouldRestoreClipboard({ currentText: "", currentFormats }), {
+      restore: true,
+      reason: "unguarded",
+    });
+  }
+});
+
+// --- planClipboardSnapshot --------------------------------------------------
+
+test("planClipboardSnapshot: nothing pending takes a fresh snapshot", () => {
+  assert.deepEqual(planClipboardSnapshot({ pendingRestore: null }), {
+    reuse: false,
+    original: null,
+    reason: "fresh",
+  });
+  assert.deepEqual(planClipboardSnapshot({ pendingRestore: undefined }), {
+    reuse: false,
+    original: null,
+    reason: "fresh",
+  });
+});
+
+test("planClipboardSnapshot: a pending restore carries its original forward", () => {
+  const original = { type: "text", data: "the user's own clipboard" };
+  assert.deepEqual(
+    planClipboardSnapshot({ pendingRestore: { timeoutId: 7, original, expectedText: "ours" } }),
+    { reuse: true, original, reason: "carry_forward" }
+  );
+});
+
+test("planClipboardSnapshot: the carried original is the same object, not a copy", () => {
+  const original = { type: "image", data: { marker: Symbol("native image") } };
+  const plan = planClipboardSnapshot({ pendingRestore: { original } });
+
+  assert.equal(plan.original, original);
+});
+
+test("planClipboardSnapshot: a pending restore without an original falls back to fresh", () => {
+  assert.deepEqual(planClipboardSnapshot({ pendingRestore: { timeoutId: 7, original: null } }), {
+    reuse: false,
+    original: null,
+    reason: "fresh",
+  });
+  assert.deepEqual(planClipboardSnapshot({ pendingRestore: { timeoutId: 7 } }), {
+    reuse: false,
+    original: null,
+    reason: "fresh",
+  });
+});
+
+test("planClipboardSnapshot: malformed input resolves to fresh and never throws", () => {
+  for (const input of [undefined, null, 42, "pending", {}, [], { pendingRestore: 42 }]) {
+    assert.deepEqual(
+      planClipboardSnapshot(input),
+      { reuse: false, original: null, reason: "fresh" },
+      `input ${JSON.stringify(input)} should be fresh`
+    );
+  }
 });

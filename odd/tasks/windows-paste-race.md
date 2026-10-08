@@ -73,6 +73,51 @@ Exactly 5 files across two slices:
         authority **burned** via `review.acknowledge-approved`. Reviewed boundary advances
         to `8355ffb1`.
 
+- [x] **T1b — close the two clipboard data-loss paths the review found** (findings 1, 2, 6)
+  - Route: delegated direct (writer trigger: 3 non-trivial files).
+  - User decision 2026-10-08: fix these before T2. Both are data loss this change made more
+    likely, and Slice B's telemetry addresses neither.
+  - **B1 — snapshot carry-forward.** `pasteText` must not snapshot our own transcript when a
+    restore from a previous dictation is still pending. Add a new pure
+    `planClipboardSnapshot({ pendingRestore, takeFresh })` so the decision stays testable
+    without Electron, and a `_pendingRestore` slot on `ClipboardManager` holding
+    `{ timeoutId, original, expectedText }`. On a new win32 paste with a pending restore:
+    clear that timer and carry its `original` forward instead of calling `_saveClipboard()`.
+    Gate on `platform === "win32"` so NR-1 holds.
+  - **B2 — formats-aware guard.** `shouldRestoreClipboard` takes `currentFormats`. An empty
+    text read-back with non-text formats present (image, files) is `foreign`, not `cleared`,
+    so the restore is skipped. `_restoreClipboard` passes `clipboard.availableFormats()` on
+    the guarded path only.
+  - **B3 — finding 6.** Align `_restoreClipboard`'s `expectedText !== undefined` with
+    `shouldRestoreClipboard`'s `typeof expectedText !== "string"`. One check, one meaning.
+  - TDD: RED observed first — after extending `test/helpers/clipboardWriteVerifier.test.js`
+    with 15 new cases, `node --test test/helpers/clipboardWriteVerifier.test.js` reported
+    tests 41 / pass 33 / **fail 8**: five `planClipboardSnapshot is not a function` and three
+    `shouldRestoreClipboard` format cases returning `{restore:true, reason:"cleared"}` where
+    `{restore:false, reason:"foreign"}` was expected. The other 7 new cases are fail-open
+    locks that already held. GREEN at 41/41 after implementation.
+  - Delivered `planClipboardSnapshot` and the internal `hasNonTextFormat` /
+    `PLAIN_TEXT_FORMATS` in `clipboardWriteVerifier.js` (still zero `require`s); added
+    `currentFormats` to `shouldRestoreClipboard`; added the `_pendingRestore` slot to
+    `ClipboardManager`, the win32-gated carry-forward in `pasteText`, the
+    `_pendingRestore` register/clear on all three Windows restore timers, and
+    `clipboard.availableFormats()` on the guarded path of `_restoreClipboard`.
+  - B3: `_restoreClipboard`'s re-read gate is now `typeof expectedText === "string"`,
+    identical to `shouldRestoreClipboard`'s `unguarded` test; the adjacent comment states
+    the two must stay in lockstep.
+  - Verification observed: focused suite 41/41 pass; `node --test` 169 tests / 167 pass /
+    2 fail — both the pre-existing `test/helpers/extractArchive.test.js` environmental
+    failures (PowerShell cannot autoload `Microsoft.PowerShell.Archive` on this host);
+    `npm run typecheck` clean; `npm run i18n:check` clean;
+    `node -e "require('./src/helpers/clipboardWriteVerifier')"` loads without Electron (NR-4,
+    `grep -c "require("` on the module returns 0).
+  - Est. ~150-200 authored lines; actual ~209 (verifier +81, test +174, clipboard.js +47/-9).
+    The overage is comment-carrying: the `text/html`-is-foreign decision and the
+    carry-forward rationale are both non-obvious and would otherwise be "simplified" away.
+  - Commit: `fix(clipboard): stop losing the user's clipboard across overlapping dictations`
+  - [ ] work-unit commit recorded: _pending_
+  - [ ] `gentle-ai review assess` recorded: _pending_
+
 - [ ] **T2 — Slice B: Windows paste telemetry** (TM-1..TM-6)
   - Route: delegated direct (3 files).
   - TDD: RED first in `test/helpers/windowsPasteTelemetry.test.js`.
@@ -122,6 +167,20 @@ manually on Windows after both slices land.
   NR-4 module load clean.
 
 
+- 2026-10-08: T1b implemented under strict TDD (RED 41/33/8 → GREEN 41/41). Closes review
+  findings 1 (R4-restore-window-snapshot-race), 2 (R3-restore-guard-nontext-foreign) and
+  6 (R2-003). Four files changed: `src/helpers/clipboardWriteVerifier.js`,
+  `test/helpers/clipboardWriteVerifier.test.js`, `src/helpers/clipboard.js` and this
+  document. NR-1..NR-5 held: the carry-forward is gated on `platform === "win32"` and the
+  formats read sits behind the same `typeof expectedText === "string"` guard, so
+  `pasteMacOS`, `pasteMacOSWithOsascript`, `pasteLinux`, `_saveClipboard`,
+  `_writeClipboardWayland`, `_writePrimarySelection` and `_readPrimarySelection` are
+  untouched and the three 1-arg `_restoreClipboard` call sites (877, 943, 1293) stay 1-arg
+  and still perform zero clipboard reads; no settings/toasts/locales;
+  `resources/windows-fast-paste.c` and its scripts untouched; no paste-success claim and no
+  keystroke auto-retry. Findings 3, 4, 5, 7 and 8 remain open and are explicitly out of
+  T1b's scope. Uncommitted — the parent orchestrator owns the work-unit commit.
+
 ## Review findings — T1 (all non-blocking, carried forward as separate work)
 
 The approved receipt stands; none of these opened a correction. Ordered by what actually
@@ -166,6 +225,9 @@ matters:
    but nothing gates on the result; a maintainer could misread it as gating.
 
 ## Next step
-T1 is shipped and reviewed. Before T2, decide whether findings 1, 2 and 7 become their own
-task (they are behaviour, not telemetry) — T2 as specified does not address any of them.
-Findings 3 and 4 are Slice B's to fix rather than inherit.
+T1 is shipped and reviewed. T1b is implemented and awaiting its work-unit commit and
+`gentle-ai review assess`; it closed findings 1, 2 and 6. Finding 7 (skipping the keystroke
+on an unverified write) is still an open product decision. Findings 3 and 4 are Slice B's to
+fix rather than inherit; finding 5 (untested `clipboard.js` wiring) is still unaddressed —
+T1b added no `ClipboardManager` test either, since the decidable logic went into the pure
+module instead. Then T2.
