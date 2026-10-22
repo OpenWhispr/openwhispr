@@ -3151,6 +3151,8 @@ declare global {
         language?: string;
         keyterms?: string[];
       }) => Promise<ProxyTranscriptionResult<{ acceptedKeyterms: string[] }>>;
+      getOpenAICompatibleRealtimeKey?: () => Promise<string | null>;
+      saveOpenAICompatibleRealtimeKey?: (key: string) => Promise<void>;
 
       // Custom endpoint API keys
       getSelfHostedSttHeaders?: () => Promise<string | null>;
