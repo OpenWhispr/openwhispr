@@ -63,6 +63,7 @@ const MEETING_ERROR_KEYS: Record<string, string> = {
   workspaceChanged: "notes.meeting.stoppedWorkspaceChanged",
   selfHostedRealtimeUrlMissing: "notes.meeting.selfHostedRealtimeUrlMissing",
   selfHostedRealtimeUrlInvalid: "notes.meeting.selfHostedRealtimeUrlInvalid",
+  selfHostedRealtimeModelMissing: "notes.meeting.selfHostedRealtimeModelMissing",
   unsupportedProvider: "notes.meeting.unsupportedProvider",
   noProviderSelected: "notes.meeting.noProviderSelected",
   // The connection retries ran out while the note wasn't open to say so in place.
