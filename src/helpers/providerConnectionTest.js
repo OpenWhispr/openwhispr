@@ -568,7 +568,12 @@ async function testProviderConnection(
   if (provider === "elevenlabs") return testElevenLabsKey(request, fetchImpl);
   if (provider === "cohere") return testCohereKey(request, config.model, fetchImpl);
 
-  const model = String(config?.model || "").trim();
+  // xAI's /v1/stt takes no model and /v1/models never lists one for it, so the
+  // transcription check is the key alone (#3006).
+  const model =
+    provider === "xai" && config?.scope === "transcription"
+      ? ""
+      : String(config?.model || "").trim();
   let failure = null;
   let everyListMissing = true;
   for (const endpoint of request.endpoints) {
