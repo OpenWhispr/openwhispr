@@ -5,6 +5,7 @@ const {
   listRunnableLocalModels,
 } = require("../models/registryData.js");
 const { isLocalModelPolicyRefusal } = require("./localModelPolicyGate");
+const { transcribeWithDictionary } = require("./localWhisperDictionary");
 const { OrukeetStreaming, MANAGED_STREAM_OPTIONS } = require("./orukeetStreaming");
 const { connectManagedOrukeet, relayCleanupUsage } = require("./orukeetCloudSession");
 const { WARM_IDLE_TIMEOUT_MS } = require("./warmConnectionIdleTimer");
@@ -1609,11 +1610,12 @@ class IPCHandlers {
       const audioBuffer = fs.readFileSync(filePath);
       const result = isSherpaLocalProvider(options.provider)
         ? await this.parakeetManager.transcribeLocalParakeet(audioBuffer, { ...options, signal })
-        : await this.whisperManager.transcribeLocalWhisper(audioBuffer, {
-            ...options,
-            ...this._resolveWhisperVadOptions("noteRecording"),
-            signal,
-          });
+        : await transcribeWithDictionary(
+            this.whisperManager,
+            audioBuffer,
+            { ...options, ...this._resolveWhisperVadOptions("noteRecording"), signal },
+            this._getDictionarySafe()
+          );
       return controller.signal.aborted
         ? policyBlockedFailure(this.effectivePolicyManager.getCurrent())
         : result;
@@ -10748,12 +10750,12 @@ class IPCHandlers {
             });
           } else if (this.whisperManager?.serverManager?.isAvailable?.()) {
             const vadOptions = this._resolveWhisperVadOptions("noteRecording");
-            result = await this.whisperManager.transcribeLocalWhisper(buffer, {
-              model: settings.whisperModel,
-              language,
-              ...vadOptions,
-              signal,
-            });
+            result = await transcribeWithDictionary(
+              this.whisperManager,
+              buffer,
+              { model: settings.whisperModel, language, ...vadOptions, signal },
+              this._getDictionarySafe()
+            );
           }
         } else if (usesCloud) {
           const win = BrowserWindow.fromWebContents(event.sender);
@@ -13329,11 +13331,13 @@ class IPCHandlers {
           });
         } else {
           const vadOptions = this._resolveWhisperVadOptions("dictation");
-          result = await this.whisperManager.transcribeLocalWhisper(wav, {
-            model,
-            language,
-            ...vadOptions,
-          });
+          result = await transcribeWithDictionary(
+            this.whisperManager,
+            wav,
+            { model, language, ...vadOptions },
+            this._getDictionarySafe(),
+            { onEcho: "discard" }
+          );
         }
 
         if (gen !== dictationPreviewGen) return;
