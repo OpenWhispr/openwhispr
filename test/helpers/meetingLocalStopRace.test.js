@@ -105,6 +105,7 @@ function harness({
     let meetingLocalTimer = null;
     let meetingLocalWin = null;
     let meetingLocalBuffers = { mic: [], system: [] };
+    const meetingLocalPromptContext = { get: () => "", remember() {}, reset() {} };
     let meetingLocalTranscript = "";
     let meetingLocalProvider = null;
     let meetingLocalModel = null;
@@ -378,6 +379,7 @@ function chunkHarness({ entries = [localBufferEntry(Buffer.alloc(4), { capturedA
     suppressionWindows,
     entries,
     describeLocalChunk,
+    remembered: [],
     debugLogger: { debug() {}, error() {} },
     Buffer,
     isLocalModelPolicyRefusal: (error) => error?.code?.startsWith("POLICY_"),
@@ -390,6 +392,7 @@ function chunkHarness({ entries = [localBufferEntry(Buffer.alloc(4), { capturedA
     `
     const meetingConnectionOptions = { language: "en" };
     const meetingLocalBuffers = { mic: [], system: [] };
+    const meetingLocalPromptContext = { get: () => "", remember: (source, text) => remembered.push([source, text]), reset() {} };
     const meetingLocalWin = { isDestroyed: () => false, webContents: { send: (channel, payload) => finals.push({ channel, payload }) } };
     const meetingLocalProvider = "nvidia";
     const meetingLocalModel = "parakeet";
@@ -425,7 +428,14 @@ function chunkHarness({ entries = [localBufferEntry(Buffer.alloc(4), { capturedA
     `,
     context
   );
-  return { context, decode, finals, finalSegments, suppressionWindows };
+  return {
+    context,
+    decode,
+    finals,
+    remembered: context.remembered,
+    finalSegments,
+    suppressionWindows,
+  };
 }
 
 const T = 1_700_000_000_000;
@@ -823,4 +833,12 @@ test("a decode with segments delivers each segment as its own final", async () =
   });
   await pending;
   assert.deepEqual(plain(finals), ["Erster Satz.", "Zweiter Satz."]);
+});
+
+test("a delivered decode primes the next chunk of its source", async () => {
+  const { context, decode, remembered } = chunkHarness();
+  const pending = context.transcribe();
+  decode.resolve({ success: true, text: " Erster Satz. " });
+  await pending;
+  assert.deepEqual(plain(remembered), [["system", "Erster Satz."]]);
 });

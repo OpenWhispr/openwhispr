@@ -304,6 +304,7 @@ function localHarness({ language, text }) {
     self: {
       _audioFeaturePolicy: { activeFailure: () => null },
       _resolveWhisperVadOptions: () => ({}),
+      _getDictionarySafe: () => [],
       whisperManager: { transcribeLocalWhisper: async () => ({ success: true, text }) },
     },
     meetingConnectionOptions: { language },
@@ -319,6 +320,8 @@ function localHarness({ language, text }) {
     shouldSkipDuplicateMicSegment: () => false,
     hasRiskyMicDuplicateProfile: () => false,
     ...require("../../src/helpers/meetingLocalChunking"),
+    meetingLocalPromptContext: { get: () => "", remember() {} },
+    transcribeMeetingChunkWithPrompt: (manager, wav) => manager.transcribeLocalWhisper(wav),
     meetingLocalProvider: "whisper",
     meetingLocalModel: "base",
     meetingLocalLanguage: language,

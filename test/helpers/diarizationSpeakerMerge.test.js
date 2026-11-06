@@ -280,6 +280,7 @@ function meetingRowsHarness({ holdMic = false } = {}) {
     meetingLocalBuffers: { mic: [], system: [] },
     meetingLocalWin: win,
     ...require("../../src/helpers/meetingLocalChunking"),
+    meetingLocalPromptContext: { get: () => "", remember() {} },
     meetingLocalProvider: "nvidia",
     meetingLocalModel: "parakeet",
     meetingLocalLanguage: "en",
