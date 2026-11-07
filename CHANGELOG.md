@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **OpenCode Go and Zen as reasoning providers.** Use an OpenCode subscription for the AI agent, voice assistant and note actions: pick a model in AI Models settings with your OpenCode API key. The model list is fetched live from OpenCode so new models appear without an app update, with a built-in set covering you offline. If a model you picked is later removed, your selection moves to a replacement and says what changed.
+
+### Dictionary
+
 ## [1.12.2] - 2026-11-25
 
 Subfolders in the notes sidebar, a mic mute during note recordings, and date and time variables in snippets. Organizations can block transcription of meetings with outside guests. This release fixes Windows PCs with Smart App Control that couldn't start the app, Linux apps that crashed from leaked file handles after many dictations, the voice assistant failing on every take with Gemini Live, and lost words in ElevenLabs Note Recording.
