@@ -4198,3 +4198,4 @@ test("_ensureClipboardText retries until the clipboard matches (#829)", async ()
   } finally {
     fakeClipboard.writeText = originalWrite;
   }
+});
