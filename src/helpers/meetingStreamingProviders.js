@@ -32,9 +32,10 @@ const getMeetingStreamingClient = (provider) => {
   return StreamingClient;
 };
 
-// The self-hosted entry also opens with its saved (optional) key whatever the
-// mode says, but policy judges it as self-hosted, not bring-your-own-key, so it
-// joins the connection identity here and not the policy set.
+// These authenticate with saved credentials whatever the mode says: the policy set
+// (bring-your-own-key) plus the self-hosted entry's optional key. Membership ties a
+// connection to key saves; productPolicy.js decides the policy mode (Self-Hosted for
+// openai-compatible-realtime, bring-your-own-key for the rest).
 const SAVED_KEY_PROVIDERS = new Set([...POLICY_SAVED_KEY_PROVIDERS, "openai-compatible-realtime"]);
 
 // A connection that authenticates with a saved key also records the count of key
@@ -63,6 +64,7 @@ const getMeetingConnectionKey = (options = {}, credentialGeneration = null) =>
 module.exports = {
   STREAMING_CLIENT_BY_PROVIDER,
   ALLOWED_MEETING_PROVIDERS,
+  SAVED_KEY_PROVIDERS,
   getMeetingStreamingClient,
   getMeetingConnectionKey,
 };

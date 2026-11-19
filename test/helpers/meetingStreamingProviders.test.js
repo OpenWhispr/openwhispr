@@ -261,7 +261,12 @@ test("connection identity follows key saves exactly when the token comes from a 
         return "key";
       };
       // The self-hosted entry releases its key only for a connection naming its server.
-      const options = { provider, mode, purpose: "meeting", url: "ws://127.0.0.1:9000/v1/realtime" };
+      const options = {
+        provider,
+        mode,
+        purpose: "meeting",
+        url: "ws://127.0.0.1:9000/v1/realtime",
+      };
       const token = fetchRealtimeTokenForProvider(
         provider,
         {
@@ -354,4 +359,19 @@ test("enterprise meeting reuse is scoped to workspace, profile and credential ge
       1
     )
   );
+});
+
+test("policy never judges a saved-key provider as OpenWhispr cloud, whatever mode the start names", async () => {
+  const { SAVED_KEY_PROVIDERS } = await load();
+  const { realtimeSelection } = require("../../src/helpers/productPolicy");
+
+  assert.ok(SAVED_KEY_PROVIDERS.has("elevenlabs-realtime"));
+  for (const provider of SAVED_KEY_PROVIDERS) {
+    // Bring-your-own-key, except a self-hosted server's optional key, which is judged Self-Hosted.
+    const expected =
+      provider === "openai-compatible-realtime"
+        ? { mode: "self-hosted", provider: "openai-compatible" }
+        : { mode: "providers", provider: provider.replace(/-realtime$/, "") };
+    assert.deepEqual(realtimeSelection({ provider, mode: "openwhispr" }), expected, provider);
+  }
 });
