@@ -17,8 +17,7 @@ const STREAMING_CLIENT_BY_PROVIDER = {
   "elevenlabs-realtime": ElevenLabsStreaming,
   "tinfoil-realtime": TinfoilRealtimeStreaming,
   "sarvam-realtime": SarvamMeetingStreaming,
-  // Self-hosted servers speaking the OpenAI Realtime protocol; reached only
-  // from Note Recording's Self-Hosted mode, with the user's own WebSocket URL.
+  // Note Recording's Self-Hosted mode only.
   "openai-compatible-realtime": OpenAICompatibleRealtimeStreaming,
 };
 
