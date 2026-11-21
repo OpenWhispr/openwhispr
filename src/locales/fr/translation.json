@@ -4669,7 +4669,14 @@
       },
       "muteMic": "Couper le microphone",
       "unmuteMic": "Réactiver le microphone",
-      "micMuted": "Microphone coupé"
+      "micMuted": "Microphone coupé",
+      "recordSource": {
+        "menuLabel": "Choisir ce qu’il faut enregistrer",
+        "both": "Microphone + audio système",
+        "system": "Audio système uniquement",
+        "systemUnavailable": "La capture de l’audio système n’est pas disponible sur cet appareil"
+      },
+      "systemAudioOnly": "Audio système uniquement"
     },
     "participants": {
       "attendee": "participant",
@@ -4839,7 +4846,8 @@
         "title": "Enregistrement déplacé dans une nouvelle note",
         "description": "« {{title}} » a été supprimée pendant l'enregistrement. La transcription est enregistrée dans une nouvelle note dans Privé.",
         "open": "Ouvrir la note"
-      }
+      },
+      "systemAudioOnlyUnavailable": "L'audio système n'a pas pu être capturé, l'enregistrement de l'audio système seul n'a donc pas démarré. Vérifiez l'accès à l'audio système et réessayez."
     },
     "meetingPill": {
       "returnToNote": "Revenir à l'enregistrement",

@@ -173,6 +173,8 @@ interface MeetingRecordingState {
   micCaptureStatus: "inactive" | "active" | "reconnecting" | "unavailable";
   /** The user muted the microphone for this recording; system audio keeps going. */
   micMuted: boolean;
+  /** What the live recording captures; "system" never opens the microphone. */
+  recordingAudioSource: MeetingAudioSource;
   windowWidth: number;
   /** The new note a recording went on in after its note vanished, for the notes view to announce
    * (it clears this once shown). `lostTitle` names the vanished note. */
@@ -635,6 +637,7 @@ export const useMeetingRecordingStore = create<MeetingRecordingState>()(() => ({
   currentMicLevel: 0,
   micCaptureStatus: "inactive",
   micMuted: false,
+  recordingAudioSource: "both",
   windowWidth: typeof window !== "undefined" ? window.innerWidth : SIDE_PANEL_BREAKPOINT_PX,
   recordingCopy: null,
 }));
@@ -778,7 +781,8 @@ const applyMicMuted = (stream: MediaStream | null, muted: boolean): void => {
 
 export function setMicMuted(muted: boolean): void {
   if (!isRecordingFlag) return;
-  if (useMeetingRecordingStore.getState().micMuted === muted) return;
+  const { micMuted, recordingAudioSource } = useMeetingRecordingStore.getState();
+  if (recordingAudioSource === "system" || micMuted === muted) return;
   applyMicMuted(micStream, muted);
   useMeetingRecordingStore.setState(
     muted ? { micMuted: true, micPartial: "", currentMicLevel: 0 } : { micMuted: false }
@@ -1210,7 +1214,11 @@ export interface StartRecordingArgs {
   startSource?: MeetingStartSource;
   noteSessionId?: string;
   canAutoStart?: () => boolean;
+  /** "system" records system audio only and never opens the microphone. */
+  audioSource?: MeetingAudioSource;
 }
+
+export type MeetingAudioSource = "both" | "system";
 
 export type StartRecordingResult = boolean | "cancelled";
 
@@ -1387,6 +1395,8 @@ async function startRecordingAttempt(
       }
       return;
     }
+    let audioSource: MeetingAudioSource = args.audioSource ?? "both";
+    let systemAudioOnly = audioSource === "system";
     const adoptSeed = (seed: TranscriptSegment[]): boolean => {
       if (!startOperation.isCurrent()) return false;
       if (args.canAutoStart && !args.canAutoStart()) {
@@ -1410,7 +1420,7 @@ async function startRecordingAttempt(
         Math.min(MAX_SPEAKER_COUNT, args.expectedCount ?? DEFAULT_EXPECTED_SPEAKER_COUNT)
       );
 
-      logger.info("Meeting transcription starting...", {}, "meeting");
+      logger.info("Meeting transcription starting...", { audioSource }, "meeting");
       for (const pending of seedByDiarizationSession.values()) {
         if (pending.noteId === args.noteId && pending.savedRowCount === null) {
           // A failed stop write may have left only the last periodic save on
@@ -1478,6 +1488,7 @@ async function startRecordingAttempt(
         systemAudioInterrupted: null,
         micCaptureStatus: "inactive",
         micMuted: false,
+        recordingAudioSource: audioSource,
       });
       void captureRecordingOwner(args.noteId);
 
@@ -1544,6 +1555,9 @@ async function startRecordingAttempt(
           break;
         }
         args = resolved.args;
+        // A record-button press can replace an automatic request while it waits.
+        audioSource = args.audioSource ?? "both";
+        systemAudioOnly = audioSource === "system";
         const { noteId, seedSegments, noteTranscript } = args;
         const adopted =
           isResumingNote &&
@@ -1620,7 +1634,7 @@ async function startRecordingAttempt(
       setupSystemCaptureResult = { stream: null, error: null };
       isRecordingFlag = false;
       isStartingFlag = false;
-      useMeetingRecordingStore.setState({ micMuted: false });
+      useMeetingRecordingStore.setState({ micMuted: false, recordingAudioSource: "both" });
       await teardownFailedMeetingRecordingSetup({
         stopBarrier: meetingRecordingStopBarrier,
         cleanup,
@@ -1673,6 +1687,15 @@ async function startRecordingAttempt(
       });
 
       const startTime = performance.now();
+      if (systemAudioOnly && initialSystemAudioAccess.mode === "unsupported") {
+        logger.warn("System-audio-only recording is unsupported on this device", {}, "meeting");
+        reportMeetingError("systemAudioOnlyUnavailable", {
+          isRecording: false,
+          isTranscribing: false,
+        });
+        await teardownStart();
+        return;
+      }
       const meetingTranscriptionOptions = readyStart.options;
       const { initialSystemAudioStrategy, initialDisplayCaptureStrategy, systemCapturePromise } =
         prepareMeetingSystemAudioCapture(initialSystemAudioAccess, beginCapture);
@@ -1684,7 +1707,8 @@ async function startRecordingAttempt(
 
       const micCapturePromise = getMeetingMicConstraints()
         .then(async (constraints) => {
-          if (!beginCapture()) return null;
+          // A system-audio-only recording never opens the mic, so no prompt or indicator.
+          if (systemAudioOnly || !beginCapture()) return null;
           try {
             return await navigator.mediaDevices.getUserMedia(constraints);
           } catch (err) {
@@ -1872,6 +1896,7 @@ async function startRecordingAttempt(
           isRecording: false,
           isTranscribing: false,
           micMuted: false,
+          recordingAudioSource: "both",
         });
         releaseSession();
         stopMediaStream(setupSystemCaptureResult.stream);
@@ -1913,16 +1938,26 @@ async function startRecordingAttempt(
       }
       const systemCaptureError = systemAudioHandledInMain ? null : systemCaptureResult.error;
 
-      if (!micResult && (systemAudioHandledInMain || systemCaptureResult.stream)) {
+      if (
+        !micResult &&
+        !systemAudioOnly &&
+        (systemAudioHandledInMain || systemCaptureResult.stream)
+      ) {
         reportMeetingError("Microphone capture failed. Continuing with system audio only.");
       }
 
       if (!micResult && !systemCaptureResult.stream && !systemAudioHandledInMain) {
-        logger.error("Meeting transcription has no available audio source", {}, "meeting");
+        logger.error(
+          "Meeting transcription has no available audio source",
+          { systemAudioOnly },
+          "meeting"
+        );
         reportMeetingError(
-          systemAudioMode === "unsupported"
-            ? "No microphone is available and system audio capture is unsupported on this device."
-            : systemCaptureError?.message ||
+          systemAudioOnly
+            ? systemCaptureError?.message || "systemAudioOnlyUnavailable"
+            : systemAudioMode === "unsupported"
+              ? "No microphone is available and system audio capture is unsupported on this device."
+              : systemCaptureError?.message ||
                 "No microphone is available and system audio capture could not be started.",
           { isRecording: false, isTranscribing: false }
         );
@@ -2696,6 +2731,7 @@ export async function stopRecording(
       systemAudioInterrupted: null,
       currentMicLevel: 0,
       micMuted: false,
+      recordingAudioSource: "both",
       recordingStartedAt: null,
     });
     return { diarizationSessionId: null, stopped: false, cancelledStart: true };
@@ -2852,6 +2888,7 @@ export async function stopRecording(
       systemAudioInterrupted: null,
       currentMicLevel: 0,
       micMuted: false,
+      recordingAudioSource: "both",
       recordingStartedAt: null,
     });
 

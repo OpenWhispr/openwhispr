@@ -4103,7 +4103,14 @@
       },
       "muteMic": "静音麦克风",
       "unmuteMic": "取消麦克风静音",
-      "micMuted": "麦克风已静音"
+      "micMuted": "麦克风已静音",
+      "recordSource": {
+        "menuLabel": "选择录制内容",
+        "both": "麦克风 + 系统音频",
+        "system": "仅系统音频",
+        "systemUnavailable": "此设备无法捕获系统音频"
+      },
+      "systemAudioOnly": "仅系统音频"
     },
     "participants": {
       "attendee": "位参会者",
@@ -4273,7 +4280,8 @@
         "title": "录制已移到新笔记",
         "description": "“{{title}}”在录制期间被删除。转录内容已保存到“私密”中的一条新笔记。",
         "open": "打开笔记"
-      }
+      },
+      "systemAudioOnlyUnavailable": "无法捕获系统音频，因此仅系统音频的录制未能开始。请检查系统音频访问权限后重试。"
     },
     "meetingPill": {
       "returnToNote": "返回到录音",

@@ -3993,7 +3993,14 @@
       },
       "muteMic": "マイクをミュート",
       "unmuteMic": "マイクのミュートを解除",
-      "micMuted": "マイクはミュート中"
+      "micMuted": "マイクはミュート中",
+      "recordSource": {
+        "menuLabel": "録音する音声を選択",
+        "both": "マイク + システム音声",
+        "system": "システム音声のみ",
+        "systemUnavailable": "このデバイスではシステム音声を取り込めません"
+      },
+      "systemAudioOnly": "システム音声のみ"
     },
     "participants": {
       "attendee": "名の参加者",
@@ -4357,7 +4364,8 @@
         "title": "録音を新しいメモに移しました",
         "description": "「{{title}}」は録音中に削除されました。文字起こしはプライベートの新しいメモに保存されます。",
         "open": "メモを開く"
-      }
+      },
+      "systemAudioOnlyUnavailable": "システム音声を取り込めなかったため、システム音声のみの録音は開始されませんでした。システム音声へのアクセスを確認して、もう一度お試しください。"
     },
     "meetingPill": {
       "returnToNote": "録音に戻る",

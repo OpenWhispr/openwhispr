@@ -4662,7 +4662,14 @@
       },
       "muteMic": "Mute microphone",
       "unmuteMic": "Unmute microphone",
-      "micMuted": "Microphone muted"
+      "micMuted": "Microphone muted",
+      "recordSource": {
+        "menuLabel": "Choose what to record",
+        "both": "Microphone + system audio",
+        "system": "System audio only",
+        "systemUnavailable": "System audio capture isn't available on this device"
+      },
+      "systemAudioOnly": "System audio only"
     },
     "participants": {
       "attendee": "attendee",
@@ -4832,7 +4839,8 @@
         "title": "Recording moved to a new note",
         "description": "“{{title}}” was deleted during the recording. The transcript is saved in a new note in Private.",
         "open": "Open note"
-      }
+      },
+      "systemAudioOnlyUnavailable": "System audio couldn't be captured, so the system-audio-only recording didn't start. Check system audio access and try again."
     },
     "meetingPill": {
       "returnToNote": "Return to recording",

@@ -10,6 +10,7 @@ import {
 import {
   startRecording,
   useMeetingRecordingStore,
+  type MeetingAudioSource,
   type StartRecordingResult,
 } from "../stores/meetingRecordingStore";
 import { useTranscriptionContextAllowed } from "./usePolicy";
@@ -21,7 +22,8 @@ export function startRecordingForNote(
   recorderName: string | undefined,
   startSource: MeetingStartSource,
   canAutoStart?: () => boolean,
-  noteSessionId?: string
+  noteSessionId?: string,
+  audioSource?: MeetingAudioSource
 ): Promise<StartRecordingResult> {
   return startRecording({
     ...getMeetingNoteRecordingArgs(note),
@@ -29,6 +31,7 @@ export function startRecordingForNote(
     noteSessionId,
     startSource,
     canAutoStart,
+    audioSource,
   });
 }
 

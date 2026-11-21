@@ -4156,7 +4156,14 @@
       },
       "muteMic": "Silenciar micrófono",
       "unmuteMic": "Activar micrófono",
-      "micMuted": "Micrófono silenciado"
+      "micMuted": "Micrófono silenciado",
+      "recordSource": {
+        "menuLabel": "Elegir qué grabar",
+        "both": "Micrófono + audio del sistema",
+        "system": "Solo audio del sistema",
+        "systemUnavailable": "La captura del audio del sistema no está disponible en este dispositivo"
+      },
+      "systemAudioOnly": "Solo audio del sistema"
     },
     "participants": {
       "attendee": "asistente",
@@ -4326,7 +4333,8 @@
         "title": "La grabación pasó a una nota nueva",
         "description": "“{{title}}” se eliminó durante la grabación. La transcripción se guarda en una nota nueva en Privado.",
         "open": "Abrir nota"
-      }
+      },
+      "systemAudioOnlyUnavailable": "No se pudo capturar el audio del sistema, así que la grabación solo de audio del sistema no se inició. Revisa el acceso al audio del sistema e inténtalo de nuevo."
     },
     "meetingPill": {
       "returnToNote": "Volver a la grabación",
