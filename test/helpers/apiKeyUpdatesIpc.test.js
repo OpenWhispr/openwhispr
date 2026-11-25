@@ -129,6 +129,7 @@ const streamingModules = [
   "./assemblyAiStreaming",
   "./deepgramStreaming",
   "./cortiStreaming",
+  "./elevenLabsStreaming",
   "./openaiRealtimeStreaming",
 ];
 const originalLoad = Module._load;
@@ -494,6 +495,8 @@ test("local-only device policy refuses direct remote IPC despite saved keys and 
     "proxy-gemini-transcription",
     "proxy-xai-transcription",
     "proxy-mistral-transcription",
+    "proxy-assemblyai-transcription",
+    "proxy-elevenlabs-transcription",
   ]) {
     assert.equal((await invoke(channel, {})).code, "DEVICE_POLICY_BLOCKED", channel);
   }
@@ -1176,16 +1179,18 @@ test("an unknown realtime provider still fails closed", async () => {
 });
 
 // provider, the saver of the key both meeting streams authenticate with, the mode,
-// and the session token that key mints. Corti and Tinfoil read their saved
-// credentials whatever the mode says.
+// and the session token that key mints. Corti, Tinfoil and ElevenLabs read their
+// saved credentials whatever the mode says.
 const MEETING = [
   ["openai-realtime", "save-openai-key", "byok", (key) => key],
   ["assemblyai-realtime", "save-assemblyai-key", "byok", (key) => `token-${key}`],
   ["deepgram-realtime", "save-deepgram-key", "byok", (key) => key],
   ["corti-realtime", "save-corti-client-secret", "byok", (key) => `token-${key}`],
   ["tinfoil-realtime", "save-tinfoil-key", "byok", (key) => key],
+  ["elevenlabs-realtime", "save-elevenlabs-key", "byok", (key) => key],
   ["corti-realtime", "save-corti-client-secret", "openwhispr", (key) => `token-${key}`],
   ["tinfoil-realtime", "save-tinfoil-key", "openwhispr", (key) => key],
+  ["elevenlabs-realtime", "save-elevenlabs-key", "openwhispr", (key) => key],
 ];
 const meetingStreams = () => [target._meetingMicStreaming, target._meetingSystemStreaming];
 const assertMeetingStreams = ([mic, system]) => {
@@ -1330,9 +1335,9 @@ for (const [provider, saveChannel, mode] of MEETING.filter(([name]) =>
   });
 }
 
-// Corti and Tinfoil never open a managed connection.
+// Corti, Tinfoil and ElevenLabs never open a managed connection.
 for (const [provider, saveChannel] of MEETING.filter(
-  ([name]) => !["corti-realtime", "tinfoil-realtime"].includes(name)
+  ([name]) => !["corti-realtime", "tinfoil-realtime", "elevenlabs-realtime"].includes(name)
 )) {
   test(`${provider}: a key save leaves a managed prepared meeting in place`, async (t) => {
     withManagedApi(t);
@@ -1375,6 +1380,26 @@ test("a prepare after a mid-meeting renewal leaves the live meeting alone", asyn
     alreadyPrepared: true,
   });
   assertMeetingStreams(renewed);
+});
+
+test("a fatal provider error ends the meeting once without reconnecting", async (t) => {
+  resetMeeting(t);
+  invoke("save-deepgram-key", "A");
+  const options = { provider: "deepgram-realtime", mode: "byok" };
+  await invoke("meeting-transcription-start", options);
+  const live = meetingStreams();
+  const notified = notifications.length;
+  // A used-up quota sits behind both sockets.
+  const error = Object.assign(new Error("Quota used up"), { fatal: true });
+  for (const streaming of live) streaming.onConnectionLost(error);
+  await new Promise(setImmediate);
+  assertMeetingStreams(live);
+  assert.deepEqual(
+    notifications
+      .slice(notified)
+      .filter(([, channel]) => channel === "meeting-transcription-fatal-error"),
+    [[2, "meeting-transcription-fatal-error", "Quota used up"]]
+  );
 });
 
 // Main's base (past the note's stored ids), not the renderer's, numbers the live
@@ -1574,6 +1599,7 @@ test("a sign-out or account switch during a meeting prepare leaves no warm conne
         setActiveAccountId() {},
         claimSignedOutLocalRows() {},
         claimLegacyRowsOfOnlyAccount() {},
+        ensureAccountDefaultFolders() {},
       };
       await handlers.get("set-active-account-scope")({}, "another-account", authGeneration);
       delete target.databaseManager;
@@ -1618,14 +1644,14 @@ test("valid inference restrictions retire active provider streams without disabl
   assert.equal(current.policy.features.webSearchEnabled, true);
   assert.equal(current.policy.features.connectorsEnabled, true);
   assert.equal(current.policy.dataRetention.cloudBackupAllowed, true);
-  for (const channel of [
-    "proxy-xai-transcription",
-    "proxy-mistral-transcription",
-    "proxy-corti-transcription",
-    "proxy-tinfoil-transcription",
-    "proxy-gemini-transcription",
-  ])
-    assert.equal((await invoke(channel, {})).code, "DEVICE_POLICY_BLOCKED");
+  // Read from the registered handlers, so a provider added without its policy rule fails here.
+  const proxyChannels = [...handlers.keys()].filter((channel) =>
+    /^proxy-.+-transcription$/.test(channel)
+  );
+  assert.ok(proxyChannels.includes("proxy-elevenlabs-transcription"));
+  assert.ok(proxyChannels.includes("proxy-assemblyai-transcription"));
+  for (const channel of proxyChannels)
+    assert.equal((await invoke(channel, {})).code, "DEVICE_POLICY_BLOCKED", channel);
   for (const path of [
     "/api/reason",
     "/api/transcribe",
@@ -1896,4 +1922,182 @@ test("provider connection revocation aborts its probe and prevents fallback tran
   assert.equal(result.code, "DEVICE_POLICY_BLOCKED");
   assert.equal(requests.length, 1);
   assert.equal(requests[0].signal.aborted, true);
+});
+
+// #3029: main writes each meeting start, stop and refusal to the local audit log.
+test("meeting starts, stops and refusals reach the audit log with their source and reason", async (t) => {
+  resetMeeting(t);
+  const audit = [];
+  target.meetingAuditLog = {
+    recordingStarted: (entry) => audit.push(["started", entry]),
+    recordingStopped: (entry) => audit.push(["stopped", entry]),
+    recordingRefused: (entry) => audit.push(["refused", entry]),
+  };
+  t.after(() => {
+    delete target.meetingAuditLog;
+  });
+  invoke("save-deepgram-key", "A");
+  const options = {
+    provider: "deepgram-realtime",
+    mode: "byok",
+    noteId: 12,
+    startSource: "record-button",
+  };
+
+  const start = (sessionId) => invoke("meeting-transcription-start", { ...options, sessionId });
+  assert.equal((await start("audit-1")).success, true);
+  await invoke("meeting-transcription-stop", "audit-1", "auto-end");
+  assert.equal((await start("audit-1b")).success, true);
+  await invoke("meeting-transcription-stop", "audit-1b", "app-quit");
+  assert.equal((await start("audit-1c")).success, true);
+  await invoke("meeting-transcription-stop", "audit-1c", "window-lost");
+  assert.equal((await start("audit-1d")).success, true);
+  target._stopMeetingForPolicy("accountChanged");
+  await invoke("meeting-transcription-stop", "audit-1d");
+  assert.equal((await start("audit-1e")).success, true);
+  target._stopMeetingForPolicy("workspaceChanged");
+  await invoke("meeting-transcription-stop", "audit-1e");
+  assert.equal((await start("audit-2")).success, true);
+  setWorkspacePolicy(REVOKED_MEETINGS);
+  await invoke("meeting-transcription-stop", "audit-2");
+  assert.equal((await start("audit-3")).code, "POLICY_MEETING_RECORDING_DISABLED");
+  await invoke("start-manual-meeting");
+  await invoke("meeting-recording-refused", {
+    noteId: 3,
+    startSource: "new-note",
+    reason: "policyRestricted",
+  });
+
+  const disabled = "POLICY_MEETING_RECORDING_DISABLED";
+  assert.deepEqual(audit, [
+    ["started", { sessionId: "audit-1", noteId: 12, trigger: "record-button" }],
+    ["stopped", { sessionId: "audit-1", reason: "auto-end" }],
+    ["started", { sessionId: "audit-1b", noteId: 12, trigger: "record-button" }],
+    ["stopped", { sessionId: "audit-1b", reason: null }],
+    ["started", { sessionId: "audit-1c", noteId: 12, trigger: "record-button" }],
+    ["stopped", { sessionId: "audit-1c", reason: null }],
+    ["started", { sessionId: "audit-1d", noteId: 12, trigger: "record-button" }],
+    ["stopped", { sessionId: "audit-1d", reason: "account-change" }],
+    ["started", { sessionId: "audit-1e", noteId: 12, trigger: "record-button" }],
+    ["stopped", { sessionId: "audit-1e", reason: "account-change" }],
+    ["started", { sessionId: "audit-2", noteId: 12, trigger: "record-button" }],
+    ["stopped", { sessionId: "audit-2", reason: "policy" }],
+    ["refused", { noteId: 12, trigger: "record-button", reason: disabled }],
+    ["refused", { noteId: undefined, trigger: "pill", reason: disabled }],
+    ["refused", { noteId: 3, trigger: "new-note", reason: "policyRestricted" }],
+  ]);
+});
+
+// #3029: a start main refuses for a provider the policy doesn't allow is a
+// policy block too, so it reaches the audit log with its code.
+test("a meeting start the policy blocks for its provider reaches the audit log", async (t) => {
+  resetMeeting(t);
+  const audit = [];
+  target.meetingAuditLog = {
+    recordingStarted: (entry) => audit.push(["started", entry]),
+    recordingStopped: (entry) => audit.push(["stopped", entry]),
+    recordingRefused: (entry) => audit.push(["refused", entry]),
+  };
+  t.after(() => {
+    delete target.meetingAuditLog;
+  });
+  invoke("save-deepgram-key", "A");
+  const policy = defaultDevicePolicy();
+  policy.transcription.allowedByokProviders = ["openai"];
+  setWorkspacePolicy({ success: true, managed: true, policy });
+
+  const result = await invoke("meeting-transcription-start", {
+    provider: "deepgram-realtime",
+    mode: "byok",
+    noteId: 5,
+    startSource: "hotkey",
+    sessionId: "audit-blocked",
+  });
+
+  assert.equal(result.code, "DEVICE_POLICY_BLOCKED");
+  assert.deepEqual(audit, [
+    ["refused", { noteId: 5, trigger: "hotkey", reason: "DEVICE_POLICY_BLOCKED" }],
+  ]);
+});
+
+test("a calendar guest revokes the admitted recording and the backend refuses a direct restart", async (t) => {
+  resetMeeting(t);
+  const invite = { attendees: '[{"email":"member@internal.test"}]', attendees_count: 1 };
+  const policy = defaultDevicePolicy();
+  policy.meetings = { externalAttendees: "blocked", internalDomains: ["internal.test"] };
+  setWorkspacePolicy({ success: true, managed: true, policy });
+  // Only note/event lookups are real inputs to this policy. Other meeting
+  // setup calls use the same stand-ins as the provider lifecycle tests.
+  target.databaseManager = new Proxy(
+    {
+      getNote: () => ({ calendar_event_id: "invite" }),
+      getCalendarEventById: () => invite,
+    },
+    { get: (value, property) => (property in value ? value[property] : anything()) }
+  );
+  const notices = [];
+  editor.send = (channel, payload) => notices.push([channel, payload]);
+  t.after(() => {
+    delete target.databaseManager;
+    delete editor.send;
+  });
+  invoke("save-deepgram-key", "A");
+  const options = {
+    provider: "deepgram-realtime",
+    mode: "byok",
+    sessionId: "guest-check",
+    noteId: 37,
+  };
+  assert.deepEqual(await invoke("check-meeting-recording-start", options), { success: true });
+  assert.equal((await invoke("meeting-transcription-start", options)).success, true);
+  const streams = meetingStreams();
+  invite.attendees = '[{"email":"guest@other.test"}]';
+  target._meetingAdmission.recheck();
+  target._meetingAdmission.recheck();
+  assert.ok(streams.every((stream) => !stream.isConnected));
+  assert.deepEqual(
+    notices.filter(([channel]) => channel === "meeting-recording-admission-revoked"),
+    [
+      [
+        "meeting-recording-admission-revoked",
+        { sessionId: "guest-check", code: "POLICY_EXTERNAL_ATTENDEES" },
+      ],
+    ]
+  );
+  await invoke("meeting-transcription-stop", options.sessionId, "policy");
+  assert.equal(
+    (await invoke("check-meeting-recording-start", options)).code,
+    "POLICY_EXTERNAL_ATTENDEES"
+  );
+  assert.equal((await invoke("meeting-transcription-start", options)).success, false);
+});
+
+test("an in-person confirmation surfaces the control panel before asking", async (t) => {
+  const policy = defaultDevicePolicy();
+  policy.meetings = { externalAttendees: "blocked", internalDomains: ["internal.test"] };
+  setWorkspacePolicy({ success: true, managed: true, policy });
+  const calls = [];
+  target.databaseManager = { getNote: () => ({ calendar_event_id: null }) };
+  // The meeting hotkey leaves the panel behind the call it was pressed in.
+  target.windowManager = {
+    controlPanelWindow: windows[1],
+    showControlPanel: (options) => calls.push(["panel", options]),
+  };
+  electron.dialog.showMessageBox = async (parent) => {
+    calls.push(["sheet", parent.id]);
+    return { response: 1 };
+  };
+  t.after(() => {
+    delete target.databaseManager;
+    delete target.windowManager;
+    delete electron.dialog.showMessageBox;
+  });
+  assert.equal(
+    (await invoke("check-meeting-recording-start", { sessionId: "in-person", noteId: 41 })).code,
+    "AUDIO_OPERATION_CANCELLED"
+  );
+  assert.deepEqual(calls, [
+    ["panel", undefined],
+    ["sheet", 2],
+  ]);
 });

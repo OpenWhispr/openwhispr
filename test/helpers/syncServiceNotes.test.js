@@ -18,7 +18,7 @@ const {
   window: windowStub,
 } = require("./harness/browserGlobals.js");
 const { createElectronApi } = require("./harness/electronApiBridge.js");
-const { createFakeCloud, createAccountCloud } = require("./harness/fakeCloud.js");
+const { createFakeCloud, createAccountCloud, deltaSince } = require("./harness/fakeCloud.js");
 const { TEAM_SPACE, joinTeamSpace, saveNoteIn } = require("./harness/teamSpace.js");
 const { assertNoContentRegression, snapshotNotes } = require("./harness/invariants.js");
 const { SyncService } = require("../../src/services/SyncService.ts");
@@ -306,7 +306,8 @@ test("a cloud tombstone hard-deletes the local note", async (t) => {
     updated_at: LOCAL_EARLY,
   });
 
-  // Tombstones only travel on the delta page, so the cursor must already exist.
+  // Tombstones only travel on the delta page, so this account must own its cursor.
+  localStorageStub.setItem("lastSyncedAt.accountId", "user-harness");
   localStorageStub.setItem("lastSyncedAt.notes", "2026-07-01T00:00:00.000Z");
   await cloud.request({ method: "DELETE", path: "/api/notes/delete", body: { id: cloudRow.id } });
   const mark = cloud.log.length;
@@ -317,7 +318,7 @@ test("a cloud tombstone hard-deletes the local note", async (t) => {
   assert.ok(listCalls.length > 0);
   assert.equal(
     queryParam(listCalls[0].path, "since"),
-    "2026-07-01T00:00:00.000Z",
+    deltaSince("2026-07-01T00:00:00.000Z"),
     "the delta page must be requested with the stored cursor"
   );
   assert.equal(db.getNoteByClientId("client-tombstoned"), null, "the local row must be removed");
@@ -365,6 +366,7 @@ test("a cloud note that fails to save is retried without blocking the rest of th
   const errors = silenceConsoleErrors(t);
 
   const cursor = "2026-07-01T00:00:00.000Z";
+  localStorageStub.setItem("lastSyncedAt.accountId", "user-harness");
   localStorageStub.setItem("lastSyncedAt.notes", cursor);
   const failing = cloud.seedNote({
     client_note_id: "client-failing",
@@ -436,6 +438,55 @@ test("a pending local delete issues the DELETE and then hard-deletes locally", a
   assert.deepEqual(deletes[0].body, { id: cloudRow.id });
   assert.equal(db.getNote(local.id), null, "the local row is only removed after the cloud ack");
   assert.ok(cloud.note(cloudRow.id).deleted_at, "the cloud row is tombstoned");
+});
+
+test("a cloud tombstone keeps an unsent edit as a new note, but not this device's own delete", async (t) => {
+  const ctx = await setup(t);
+  if (!ctx) return;
+  const { db, cloud, service } = ctx;
+
+  const seedDeletedElsewhere = async (clientNoteId, fields) => {
+    const cloudRow = cloud.seedNote({
+      client_note_id: clientNoteId,
+      title: clientNoteId,
+      content: "from the cloud",
+      created_at: "2026-07-20T08:00:00.000Z",
+      updated_at: "2026-07-20T08:00:00.000Z",
+    });
+    const local = db.saveNote(clientNoteId, "edited here", "personal").note;
+    updateNote(db, local.id, {
+      client_note_id: clientNoteId,
+      cloud_id: cloudRow.id,
+      created_at: LOCAL_EARLY,
+      updated_at: LOCAL_EARLY,
+      ...fields,
+    });
+    await cloud.request({ method: "DELETE", path: "/api/notes/delete", body: { id: cloudRow.id } });
+    return local;
+  };
+  const edited = await seedDeletedElsewhere("client-edited", { sync_status: "pending" });
+  const failed = await seedDeletedElsewhere("client-failed", { sync_status: "error" });
+  const mine = await seedDeletedElsewhere("client-mine", {
+    sync_status: "pending",
+    deleted_at: LOCAL_LATE,
+  });
+
+  // Tombstones only travel on the delta page, so this account must own its cursor.
+  localStorageStub.setItem("lastSyncedAt.accountId", "user-harness");
+  localStorageStub.setItem("lastSyncedAt.notes", "2026-07-01T00:00:00.000Z");
+  await service.syncAll(true);
+
+  for (const { id, clientNoteId } of [
+    { id: edited.id, clientNoteId: "client-edited" },
+    { id: failed.id, clientNoteId: "client-failed" },
+  ]) {
+    assert.equal(db.getNoteByClientId(clientNoteId), null, "the deleted identity is gone");
+    const kept = db.getNote(id);
+    assert.equal(kept.content, "edited here", "the unsent edit survives");
+    assert.equal(kept.deleted_at, null);
+  }
+  assert.equal(db.getNoteByClientId("client-mine"), null);
+  assert.equal(db.getNote(mine.id) ?? null, null, "this device's own delete stands");
 });
 
 test("a 500 on the delete leaves the tombstone pending and the local row intact", async (t) => {
@@ -684,7 +735,7 @@ test("an account returning after another account synced gets its cursors back", 
   const secondA = await signInAs(t, db, cloudA, "account-a");
   await secondA.syncAll(true);
   const pulls = cloudA.logFor("/api/notes/list");
-  assert.equal(queryParam(pulls[pulls.length - 1].path, "since"), cursorA);
+  assert.equal(queryParam(pulls[pulls.length - 1].path, "since"), deltaSince(cursorA));
   assert.deepEqual(
     db.getNotes(null, 100, null).map((note) => note.title),
     [],
@@ -827,7 +878,7 @@ test("unowned cursors on a device another account used get one snapshot pull", a
   assert.equal(snapshotPulls.length, 1, "the snapshot runs once");
 });
 
-test("unowned cursors on a device only one account used download nothing extra", async (t) => {
+test("unowned personal cursors replay tombstones once without an extra live snapshot", async (t) => {
   const db = createDb(t);
   if (!db) return;
   resetBrowserGlobals();
@@ -848,12 +899,12 @@ test("unowned cursors on a device only one account used download nothing extra",
     ["2026-06-01T00:00:00.000Z"],
     "conversations pull once, from the inherited cursor"
   );
-  // The second read is the note feed's one-time replay, which every upgraded
-  // device runs; the unowned cursors add no snapshot pull of their own.
+  // No recorded owner proves these cursors are this account's. One feed read
+  // includes deleted rows even if the old replay budget was already exhausted.
   assert.deepEqual(
     sinces("/api/notes/list"),
-    ["2026-06-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z"],
-    "notes pull from the inherited cursor, with no snapshot"
+    ["1970-01-01T00:00:00.000Z"],
+    "notes replay the full feed, with no extra live snapshot"
   );
 });
 
@@ -1798,7 +1849,15 @@ for (const refresh of [false, true]) {
     await cloud.request({ method: "DELETE", path: "/api/notes/delete", body: { id: row.id } });
     await service.pullNotes(false);
     assert.equal(copiesOf(db, row.id).length, 0);
-    assert.equal(noteCount(db), 0, "the original cloud note has no remaining ghost");
+    if (refresh) {
+      assert.equal(noteCount(db), 0, "the original cloud note has no remaining ghost");
+    } else {
+      // The copy's unsent unlink has no other copy, so it stays as a new note.
+      const notes = db.db.prepare("SELECT * FROM notes").all();
+      assert.equal(notes.length, 1);
+      assert.equal(notes[0].cloud_id, null, "it no longer stands for the deleted cloud note");
+      assert.equal(notes[0].calendar_event_id, "");
+    }
   });
 }
 
@@ -2587,6 +2646,7 @@ for (const backup of [true, false]) {
     const { db, cloud, service } = ctx;
     silenceConsoleErrors(t);
     localStorageStub.setItem("cloudBackupEnabled", String(backup));
+    localStorageStub.setItem("lastSyncedAt.accountId", "user-harness");
     db.setActiveAccountId("user-harness");
     const api = createElectronApi(db, { cloud });
     windowStub.electronAPI = api;
