@@ -13,9 +13,11 @@ const serialize = (segments) => segments.map((s) => s.text).join("|");
 test("captured segments are written before the stop is awaited", async () => {
   const { persistFinalTranscriptAroundStop } = await load();
   const events = [];
+  const captured = [segment("a", "hello"), segment("b", "world")];
 
   const result = await persistFinalTranscriptAroundStop({
-    segments: [segment("a", "hello"), segment("b", "world")],
+    segments: captured,
+    settledSegments: () => captured,
     seedLength: 0,
     serializeSegments: serialize,
     persist: async (transcript) => {
@@ -38,9 +40,11 @@ test("a segment-less recording writes main's final transcript after the stop", a
   const { persistFinalTranscriptAroundStop } = await load();
   const events = [];
   let stopped = false;
+  const none = [];
 
   await persistFinalTranscriptAroundStop({
-    segments: [],
+    segments: none,
+    settledSegments: () => none,
     seedLength: 0,
     serializeSegments: () => {
       throw new Error("must not serialize an empty segment list");
@@ -63,9 +67,11 @@ test("a segment-less recording writes main's final transcript after the stop", a
 test("nothing is written when there are neither segments nor a fallback transcript", async () => {
   const { persistFinalTranscriptAroundStop } = await load();
   let persisted = 0;
+  const none = [];
 
   await persistFinalTranscriptAroundStop({
-    segments: [],
+    segments: none,
+    settledSegments: () => none,
     seedLength: 0,
     serializeSegments: serialize,
     persist: async () => {
@@ -86,8 +92,11 @@ test("the stop result is only returned once the early write has settled", async 
   });
   let settled = false;
 
+  const captured = [segment("a", "hello")];
+
   const pending = persistFinalTranscriptAroundStop({
-    segments: [segment("a", "hello")],
+    segments: captured,
+    settledSegments: () => captured,
     seedLength: 0,
     serializeSegments: serialize,
     persist: () => write,
@@ -107,4 +116,30 @@ test("the stop result is only returned once the early write has settled", async 
 
   releaseWrite();
   assert.equal(await pending, "stopped");
+});
+
+test("segments the stop added are written after it, once the early write has landed", async () => {
+  const { persistFinalTranscriptAroundStop } = await load();
+  const events = [];
+  const captured = [segment("a", "hello")];
+  let current = captured;
+
+  await persistFinalTranscriptAroundStop({
+    segments: captured,
+    settledSegments: () => current,
+    seedLength: 0,
+    serializeSegments: serialize,
+    persist: async (transcript) => {
+      events.push(`persist:${transcript}`);
+    },
+    stop: async () => {
+      events.push("stop");
+      current = [...captured, segment("b", "world")];
+    },
+    fallbackTranscript: () => {
+      throw new Error("main's transcript must not be consulted when segments exist");
+    },
+  });
+
+  assert.deepEqual(events, ["persist:hello", "stop", "persist:hello|world"]);
 });
