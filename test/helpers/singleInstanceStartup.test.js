@@ -44,6 +44,7 @@ function runStartup({ lockAvailable, hidden, extraArgs = [], expectExit = false 
     "./src/helpers/linuxUrlSchemeHandler": {
       registerLinuxUrlSchemeHandler: () => ({ registered: true }),
     },
+    "./src/helpers/protocolAppPath": { resolveProtocolAppPath: () => "/fixture/app" },
   };
   const context = {
     require: (name) => {
