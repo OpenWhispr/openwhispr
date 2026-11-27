@@ -30,7 +30,18 @@ export default class FakeAudioManager {
 const NOOP = () => {};
 const SOUND_SETTINGS = "hooks.audioRecording.errorActions.openSoundSettings";
 
-async function micInUsePill(t, platform) {
+async function micInUsePill(
+  t,
+  platform,
+  error = {
+    code: "MIC_IN_USE",
+    title: "Microphone In Use",
+    messageKey:
+      platform === "win32"
+        ? "hooks.audioRecording.errorDescriptions.micInUseWindows"
+        : "hooks.audioRecording.errorDescriptions.micInUse",
+  }
+) {
   let root = null;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
@@ -84,16 +95,7 @@ async function micInUsePill(t, platform) {
   root = createRoot(container);
   await React.act(async () => root.render(React.createElement(Harness)));
 
-  await React.act(async () =>
-    globalThis.__micInUseManager.callbacks.onError({
-      code: "MIC_IN_USE",
-      title: "Microphone In Use",
-      messageKey:
-        platform === "win32"
-          ? "hooks.audioRecording.errorDescriptions.micInUseWindows"
-          : "hooks.audioRecording.errorDescriptions.micInUse",
-    })
-  );
+  await React.act(async () => globalThis.__micInUseManager.callbacks.onError(error));
   const pill = toasts.find((entry) => entry.presentation === "dictation-error");
   assert.ok(pill, "the error reaches the dictation pill");
   return { pill, settingsOpened: () => settingsOpened };
@@ -126,4 +128,17 @@ test("on macOS and Linux the pill keeps Retry alone", async (t) => {
       assert.equal(pill.duration, undefined, "the usual timer");
     });
   }
+});
+
+test("on Windows other microphone errors keep Retry alone", async (t) => {
+  const { pill } = await micInUsePill(t, "win32", {
+    code: "MIC_NOT_FOUND",
+    title: "No Microphone Found",
+    messageKey: "hooks.audioRecording.errorDescriptions.micNotFound",
+  });
+  assert.deepEqual(
+    pill.actions.map((action) => action.label),
+    ["common.retry"]
+  );
+  assert.equal(pill.duration, undefined, "the usual timer");
 });
