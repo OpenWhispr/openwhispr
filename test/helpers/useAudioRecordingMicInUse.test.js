@@ -35,7 +35,6 @@ async function micInUsePill(
   platform,
   error = {
     code: "MIC_IN_USE",
-    title: "Microphone In Use",
     messageKey:
       platform === "win32"
         ? "hooks.audioRecording.errorDescriptions.micInUseWindows"
@@ -133,7 +132,6 @@ test("on macOS and Linux the pill keeps Retry alone", async (t) => {
 test("on Windows other microphone errors keep Retry alone", async (t) => {
   const { pill } = await micInUsePill(t, "win32", {
     code: "MIC_NOT_FOUND",
-    title: "No Microphone Found",
     messageKey: "hooks.audioRecording.errorDescriptions.micNotFound",
   });
   assert.deepEqual(

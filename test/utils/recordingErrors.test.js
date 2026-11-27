@@ -62,17 +62,3 @@ test("each microphone error code has its own translated title", async () => {
     );
   }
 });
-
-test("a microphone error is translated by its code and message key", async () => {
-  const { getRecordingErrorTitle, getRecordingErrorDescription } = await load();
-  const report = {
-    title: "Microphone In Use",
-    code: "MIC_IN_USE",
-    messageKey: "hooks.audioRecording.errorDescriptions.micInUseWindows",
-  };
-  assert.equal(getRecordingErrorTitle(report, t), "hooks.audioRecording.errorTitles.micInUse");
-  assert.equal(
-    getRecordingErrorDescription(report, t),
-    "hooks.audioRecording.errorDescriptions.micInUseWindows"
-  );
-});

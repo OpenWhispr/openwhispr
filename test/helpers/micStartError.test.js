@@ -9,7 +9,6 @@ test("a microphone another app holds is MIC_IN_USE, with the exclusive-mode advi
   for (const name of ["NotReadableError", "TrackStartError"]) {
     assert.deepEqual(describeMicStartError(named(name), "win32"), {
       code: "MIC_IN_USE",
-      title: "Microphone In Use",
       messageKey: "hooks.audioRecording.errorDescriptions.micInUseWindows",
     });
     for (const platform of ["darwin", "linux"]) {

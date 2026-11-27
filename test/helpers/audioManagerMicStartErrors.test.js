@@ -50,7 +50,6 @@ test("a batch start on a microphone another app holds reports MIC_IN_USE", async
   assert.deepEqual(errors, [
     {
       code: "MIC_IN_USE",
-      title: "Microphone In Use",
       messageKey: "hooks.audioRecording.errorDescriptions.micInUseWindows",
     },
   ]);
@@ -67,7 +66,6 @@ test("a streaming start on a microphone another app holds reports MIC_IN_USE too
   assert.deepEqual(errors, [
     {
       code: "MIC_IN_USE",
-      title: "Microphone In Use",
       messageKey: "hooks.audioRecording.errorDescriptions.micInUseWindows",
     },
   ]);
