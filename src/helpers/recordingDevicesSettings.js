@@ -9,25 +9,17 @@ const controlPanelPath = () =>
 // holds the exclusive-mode checkbox (#1138). Windows only.
 function openRecordingDevicesSettings({ platform = process.platform, spawnProcess = spawn } = {}) {
   if (platform !== "win32") return Promise.resolve({ success: false });
-  return new Promise((resolve) => {
-    const fail = (error) => resolve({ success: false, error: error.message });
-    let child;
-    try {
-      child = spawnProcess(controlPanelPath(), ["mmsys.cpl,,1"], {
-        detached: true,
-        stdio: "ignore",
-      });
-    } catch (error) {
-      // spawn throws synchronously for some errors (EPERM, for example).
-      fail(error);
-      return;
-    }
-    child.once("error", fail);
+  return new Promise((resolve, reject) => {
+    const child = spawnProcess(controlPanelPath(), ["mmsys.cpl,,1"], {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.once("error", reject);
     child.once("spawn", () => {
       child.unref();
       resolve({ success: true });
     });
-  });
+  }).catch((error) => ({ success: false, error: error.message }));
 }
 
 module.exports = { openRecordingDevicesSettings };
