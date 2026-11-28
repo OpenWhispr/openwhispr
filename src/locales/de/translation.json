@@ -2859,7 +2859,7 @@
             "rebootTitle": "Falls das Neuladen nicht geholfen hat, starten Sie neu",
             "rebootDesc": "Bei einigen Distributionen werden udev-Änderungen erst nach einem vollständigen Neustart wirksam. Starten Sie Ihren Computer neu und prüfen Sie erneut.",
             "step1Title": "Eine udev-Regel erstellen",
-            "step1Desc": "Diese Regel gewährt Benutzern der Gruppe input Zugriff auf /dev/uinput.",
+            "step1Desc": "Diese Regel gewährt zum Einfügen Zugriff auf /dev/uinput.",
             "step2Title": "udev-Regeln neu laden",
             "step2Desc": "Die neue Regel ohne Neustart anwenden."
           },

@@ -3320,7 +3320,7 @@ export default function SettingsPage({
                                   "settingsPage.general.waylandPaste.guide.uinput.step1Desc",
                                   {
                                     defaultValue:
-                                      "This rule grants access to /dev/uinput for users in the input group.",
+                                      "This rule grants access to /dev/uinput for pasting.",
                                   }
                                 ),
                                 cmds: [
@@ -3349,34 +3349,6 @@ export default function SettingsPage({
                                 ],
                               },
                             ],
-                    },
-                    {
-                      key: "hasGroup",
-                      label: t("settingsPage.general.waylandPaste.inputGroup", {
-                        defaultValue: "input group",
-                      }),
-                      ok: ydotoolStatus.hasGroup,
-                      required: !ydotoolStatus.isWlroots,
-                      desc: t("settingsPage.general.waylandPaste.inputGroupDesc", {
-                        defaultValue: "User must be in the input group (requires re-login)",
-                      }),
-                      steps: [
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.group.step1Title", {
-                            defaultValue: "Add your user to the input group",
-                          }),
-                          cmds: [{ cmd: "sudo usermod -aG input $USER" }],
-                        },
-                        {
-                          title: t("settingsPage.general.waylandPaste.guide.group.step2Title", {
-                            defaultValue: "Log out and back in",
-                          }),
-                          desc: t("settingsPage.general.waylandPaste.guide.group.step2Desc", {
-                            defaultValue:
-                              "Group changes only take effect after a new login session. Log out of your desktop and log back in, then reopen OpenWhispr.",
-                          }),
-                        },
-                      ],
                     },
                     {
                       key: "hasService",

@@ -2104,7 +2104,7 @@
             "rebootTitle": "如果重新加载无效，请重启",
             "rebootDesc": "在某些发行版上，udev 的更改只有在完全重启后才会生效。重启计算机后回来重新检查。",
             "step1Title": "创建 udev 规则",
-            "step1Desc": "此规则为 input 组用户授予 /dev/uinput 的访问权限。",
+            "step1Desc": "此规则授予粘贴所需的 /dev/uinput 访问权限。",
             "step2Title": "重新加载 udev 规则",
             "step2Desc": "无需重启即可应用新规则。"
           },

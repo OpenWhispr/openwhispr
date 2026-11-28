@@ -2156,7 +2156,7 @@
             "rebootTitle": "Si recargar no funcionó, reinicia",
             "rebootDesc": "En algunas distribuciones, los cambios de udev solo se aplican tras un reinicio completo. Reinicia tu ordenador y vuelve aquí para comprobar.",
             "step1Title": "Crear una regla udev",
-            "step1Desc": "Esta regla concede acceso a /dev/uinput a los usuarios del grupo input.",
+            "step1Desc": "Esta regla permite acceder a /dev/uinput para pegar texto.",
             "step2Title": "Recargar las reglas udev",
             "step2Desc": "Aplica la nueva regla sin reiniciar."
           },

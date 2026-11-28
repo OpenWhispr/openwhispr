@@ -2104,7 +2104,7 @@
             "rebootTitle": "如果重新載入無效，請重新開機",
             "rebootDesc": "在某些發行版上，udev 的變更只有在完全重新開機後才會生效。重新啟動電腦後回來重新檢查。",
             "step1Title": "建立 udev 規則",
-            "step1Desc": "此規則為 input 群組使用者授予 /dev/uinput 的存取權限。",
+            "step1Desc": "此規則授予貼上所需的 /dev/uinput 存取權限。",
             "step2Title": "重新載入 udev 規則",
             "step2Desc": "無需重新開機即可套用新規則。"
           },
