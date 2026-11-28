@@ -3052,7 +3052,11 @@
     },
     "noteFormatting": {
       "autoGenerateTitle": "Auto-generate note titles",
-      "autoGenerateTitleDescription": "Use AI to generate a short title for notes after transcription or enhancement"
+      "autoGenerateTitleDescription": "Use AI to generate a short title for notes after transcription or enhancement",
+      "outputLimit": "Summary length limit",
+      "outputLimitDescription": "The most an AI summary can hold, in tokens (about ¾ of a word each). Raise it if summaries of long meetings stop mid-sentence. Cloud providers bill only what the model writes; local models stay limited by their context window.",
+      "outputLimitDefault": "{{value}} tokens (default)",
+      "outputLimitOption": "{{value}} tokens"
     },
     "transcription": {
       "customSetup": "Custom Setup",

@@ -5,7 +5,11 @@ import {
 } from "../helpers/selfHostedSttHeaders.js";
 import { RETIRED_TINFOIL_MODEL_NAMES } from "../config/retiredCloudModelPolicy.js";
 import { create } from "zustand";
-import { GENERATE_NOTES_KEY } from "../helpers/builtinActions";
+import {
+  GENERATE_NOTES_KEY,
+  NOTE_OUTPUT_MAX_TOKENS,
+  snapNoteOutputTokens,
+} from "../helpers/builtinActions";
 import { API_ENDPOINTS } from "../config/constants";
 import i18n, { normalizeUiLanguage } from "../i18n";
 import { readStoredAccountScopeUserId } from "../lib/authAccountScope";
@@ -602,6 +606,7 @@ const ARRAY_SETTINGS = new Set([
 
 const NUMERIC_SETTINGS = new Set([
   "micWarmHoldSeconds",
+  "noteOutputMaxTokens",
   "audioRetentionDays",
   "transcriptRetentionDays",
   "whisperVadThreshold",
@@ -1439,6 +1444,7 @@ export interface SettingsState
   applySnippetsFromExternal: (snippets: Snippet[]) => void;
   setAssemblyAiStreaming: (value: boolean) => void;
   setAutoGenerateNoteTitle: (value: boolean) => void;
+  setNoteOutputMaxTokens: (value: number) => void;
   setUseCleanupModel: (value: boolean) => void;
   setUseDictationAgent: (value: boolean) => void;
   setCleanupModel: (value: string) => void;
@@ -1869,6 +1875,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   assemblyAiStreaming: readBoolean("assemblyAiStreaming", true),
 
   autoGenerateNoteTitle: readBoolean("autoGenerateNoteTitle", true),
+  noteOutputMaxTokens: snapNoteOutputTokens(
+    readNumber("noteOutputMaxTokens", NOTE_OUTPUT_MAX_TOKENS)
+  ),
   useCleanupModel: readBoolean("useCleanupModel", true),
   useDictationAgent: readBoolean("useDictationAgent", true),
   cleanupModel: readString("cleanupModel", ""),
@@ -2450,6 +2459,11 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setCleanupCloudBaseUrl: createStringSetter("cleanupCloudBaseUrl"),
   setAssemblyAiStreaming: createBooleanSetter("assemblyAiStreaming"),
   setAutoGenerateNoteTitle: createBooleanSetter("autoGenerateNoteTitle"),
+  setNoteOutputMaxTokens: (value: number) => {
+    const snapped = snapNoteOutputTokens(value);
+    if (isBrowser) localStorage.setItem("noteOutputMaxTokens", String(snapped));
+    set({ noteOutputMaxTokens: snapped });
+  },
   setUseCleanupModel: createBooleanSetter("useCleanupModel"),
   setUseDictationAgent: createBooleanSetter("useDictationAgent"),
   setCleanupProvider: createStringSetter("cleanupProvider"),
@@ -4681,6 +4695,8 @@ export async function initializeSettings(): Promise<void> {
         // Same whitelist as the setter — a hand-edited localStorage value
         // synced from another window must not exceed the offered durations.
         value = snapMicWarmHold(parsed);
+      } else if (key === "noteOutputMaxTokens") {
+        value = snapNoteOutputTokens(parsed);
       } else {
         value = parsed;
       }

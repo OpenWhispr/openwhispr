@@ -1,5 +1,9 @@
 import { create } from "zustand";
-import { NOTE_OUTPUT_MAX_TOKENS, NOTHING_TO_SUMMARIZE } from "../helpers/builtinActions";
+import {
+  NOTE_OUTPUT_MAX_TOKENS,
+  NOTHING_TO_SUMMARIZE,
+  snapNoteOutputTokens,
+} from "../helpers/builtinActions";
 import { stripThinkingTags } from "../helpers/stripThinking";
 import { compileSummaryActionPrompt, compileTemplatePrompt } from "../helpers/templatePrompts";
 import reasoningService from "../services/ReasoningService";
@@ -299,7 +303,8 @@ async function runEnhancement(run: EnhancementRun): Promise<string> {
       return await reasoningService
         .processText(run.noteContent, run.modelId, null, {
           ...run.requestConfig,
-          maxTokens: REASONING_MODEL_MIN_OUTPUT_TOKENS,
+          // Never below the cap the user picked, which can exceed the floor.
+          maxTokens: Math.max(REASONING_MODEL_MIN_OUTPUT_TOKENS, run.requestConfig.maxTokens ?? 0),
         })
         .catch((retryError) => {
           // A server that refuses the bigger cap, or a model still thinking at the
@@ -463,6 +468,9 @@ async function runInParts(
     try {
       return await reasoningService.processText(mergeContent, run.modelId, null, {
         ...run.requestConfig,
+        // Only a local model splits a note, and its window is the limit there:
+        // the merge keeps the reservation `allowanceFor` planned the parts with.
+        maxTokens: NOTE_OUTPUT_MAX_TOKENS,
         systemPrompt: mergeSystemPrompt,
         // There is no better route left once the note is in parts: a clipped
         // merge is saved as it was before #2155, not refused after minutes.
@@ -584,10 +592,13 @@ export function runBackgroundAction(
           : undefined,
         settings.uiLanguage
       );
+      // The cap picked in Settings → Note formatting, NOTE_OUTPUT_MAX_TOKENS by
+      // default (#2367); a long meeting can need more room than the default.
+      const outputCap = snapNoteOutputTokens(getSettings().noteOutputMaxTokens);
       const requestConfig: ReasoningConfig = {
         systemPrompt,
-        // A rewrite repeats a summary written under NOTE_OUTPUT_MAX_TOKENS, plus its edit.
-        maxTokens: rewritesSummary ? 2 * NOTE_OUTPUT_MAX_TOKENS : NOTE_OUTPUT_MAX_TOKENS,
+        // A rewrite repeats a summary written under that cap, plus its edit.
+        maxTokens: rewritesSummary ? 2 * outputCap : outputCap,
         temperature: 0.3,
         disableThinking: settings.noteFormattingDisableThinking,
         reasoningEffort: settings.noteFormattingReasoningEffort,

@@ -56,6 +56,8 @@ export interface TranscriptionSettings {
 
 export interface CleanupSettings {
   autoGenerateNoteTitle: boolean;
+  /** Output cap for an AI summary, one of NOTE_OUTPUT_TOKEN_CHOICES (#2367). */
+  noteOutputMaxTokens: number;
   useCleanupModel: boolean;
   useDictationAgent: boolean;
   cleanupModel: string;
@@ -328,6 +330,8 @@ function useSettingsInternal() {
     setAssemblyAiStreaming: store.setAssemblyAiStreaming,
     autoGenerateNoteTitle: store.autoGenerateNoteTitle,
     setAutoGenerateNoteTitle: store.setAutoGenerateNoteTitle,
+    noteOutputMaxTokens: store.noteOutputMaxTokens,
+    setNoteOutputMaxTokens: store.setNoteOutputMaxTokens,
     useCleanupModel: store.useCleanupModel,
     useDictationAgent: store.useDictationAgent,
     cleanupModel: store.cleanupModel,
