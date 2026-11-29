@@ -6968,10 +6968,11 @@ class IPCHandlers {
       return getTinfoilChatModels(this._productRequestContext.getStore().signal);
     });
 
-    ipcMain.handle("get-opencode-models", async (_event, providerId) => {
+    handleRemoteProduct("get-opencode-models", async (_event, providerId) => {
       const provider = getOpencodeProvider(providerId);
       return getOpencodeModels(provider.id, {
         apiKey: this.environmentManager[provider.keyGetter](),
+        signal: this._productRequestContext.getStore().signal,
         fetch: (url, init) => net.fetch(url, { ...init, useSessionCookies: false }),
       });
     });
@@ -7853,7 +7854,7 @@ class IPCHandlers {
     // Responses, Messages, Generate Content) at its own inference base URL,
     // which travels in the caller's config. Go carries a per-conversation
     // session header on every protocol, Zen does not.
-    ipcMain.handle(
+    handleRemoteProduct(
       "process-opencode-reasoning",
       async (_event, providerId, text, modelId, _agentName, config) => {
         let label = "OpenCode";
@@ -7886,13 +7887,20 @@ class IPCHandlers {
           // Registry entries state whether a model takes `temperature`; unknown
           // models default to sending it, which Chat Completions accepts.
           const useTemperature = config?.supportsTemperature !== false;
+          const signal = AbortSignal.any([
+            this._productRequestContext.getStore().signal,
+            AbortSignal.timeout(config?.timeoutMs || 60000),
+          ]);
           const result = await generateText({
             model,
             system: config?.systemPrompt || "",
             prompt: text,
             maxOutputTokens: config?.maxTokens || Math.max(100, Math.min(text.length * 2, 4096)),
             ...(useTemperature ? { temperature: config?.temperature ?? 0.3 } : {}),
-            abortSignal: AbortSignal.timeout(config?.timeoutMs || 60000),
+            ...(config?.protocol === "responses"
+              ? { providerOptions: { openai: { store: false } } }
+              : {}),
+            abortSignal: signal,
             maxRetries: 0,
           });
 
@@ -7926,7 +7934,7 @@ class IPCHandlers {
     // Runs doStream for the renderer's OpenCode chat model shim; parts are
     // relayed verbatim over opencode-stream-part, ending with {done}/{error}.
     this.opencodeStreamAborts = new Map();
-    ipcMain.handle("opencode-stream-start", async (event, payload) => {
+    handleRemoteProduct("opencode-stream-start", async (event, payload) => {
       const { streamId, provider: providerId, modelId, options } = payload || {};
       const route = payload?.config && typeof payload.config === "object" ? payload.config : {};
       const sessionId =
@@ -7935,11 +7943,15 @@ class IPCHandlers {
           : undefined;
       let label = "OpenCode";
       const send = (message) => {
-        if (!event.sender.isDestroyed()) {
+        if (!signal.aborted && !event.sender.isDestroyed()) {
           event.sender.send("opencode-stream-part", { streamId, ...message });
         }
       };
       const abortController = new AbortController();
+      const signal = AbortSignal.any([
+        abortController.signal,
+        this._productRequestContext.getStore().signal,
+      ]);
       this.opencodeStreamAborts.set(streamId, abortController);
       const abortOnGone = (_event, _url, isInPlace, isMainFrame) => {
         if (isMainFrame && !isInPlace) abortController.abort();
@@ -7970,12 +7982,13 @@ class IPCHandlers {
         });
         const { stream } = await model.doStream({
           ...options,
-          abortSignal: abortController.signal,
+          abortSignal: signal,
         });
         const reader = stream.getReader();
         try {
           for (;;) {
             const { done, value } = await reader.read();
+            signal.throwIfAborted();
             if (done) break;
             if (event.sender.isDestroyed()) {
               abortController.abort();
@@ -7984,6 +7997,7 @@ class IPCHandlers {
             send({ part: value });
           }
         } finally {
+          if (signal.aborted) await reader.cancel(signal.reason).catch(() => {});
           reader.releaseLock();
         }
         send({ done: true });

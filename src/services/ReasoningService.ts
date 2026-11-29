@@ -1907,6 +1907,8 @@ class ReasoningService extends BaseReasoningService {
       const openrouterKey = await window.electronAPI?.getOpenrouterKey?.();
       const tinfoilKey = await window.electronAPI?.getTinfoilKey?.();
       const cortiKey = await window.electronAPI?.getCortiKey?.();
+      const opencodeGoKey = await window.electronAPI?.getOpencodeGoKey?.();
+      const opencodeZenKey = await window.electronAPI?.getOpencodeZenKey?.();
       const localAvailable = await window.electronAPI?.checkLocalReasoningAvailable?.();
 
       logger.logReasoning("API_KEY_CHECK", {
@@ -1917,6 +1919,8 @@ class ReasoningService extends BaseReasoningService {
         hasOpenrouter: !!openrouterKey,
         hasTinfoil: !!tinfoilKey,
         hasCorti: !!cortiKey,
+        hasOpencodeGo: !!opencodeGoKey,
+        hasOpencodeZen: !!opencodeZenKey,
         hasLocal: !!localAvailable,
       });
 
@@ -1928,6 +1932,8 @@ class ReasoningService extends BaseReasoningService {
         openrouterKey ||
         tinfoilKey ||
         cortiKey ||
+        opencodeGoKey ||
+        opencodeZenKey ||
         localAvailable
       );
     } catch (error) {

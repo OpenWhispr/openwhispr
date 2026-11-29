@@ -1,6 +1,14 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
+const { AsyncLocalStorage } = require("node:async_hooks");
+const { withDevicePolicy } = require("./harness/devicePolicy");
+const { defaultDevicePolicy } = require("../../src/helpers/managedDevicePolicy");
+const {
+  createEffectivePolicyManager,
+  resolveEffectivePolicy,
+} = require("../../src/helpers/effectivePolicyManager");
+const { normalizeDeviceValues } = require("../../src/helpers/managedDevicePolicy");
 
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const factoryModulePath = require.resolve("../../src/helpers/opencodeLanguageModel");
@@ -14,6 +22,16 @@ let generateBehavior = async () => ({ text: "hello", finishReason: "stop" });
 let streamBehavior = null;
 let keys = { go: "sk-go-test", zen: "sk-zen-test" };
 let handlerContext;
+let policySnapshot = {
+  success: true,
+  managed: false,
+  status: "unmanaged",
+  policy: null,
+  accountId: null,
+  authGeneration: 0,
+  deviceReady: true,
+  localOnly: false,
+};
 
 const electronStub = {
   app: {
@@ -142,10 +160,16 @@ function buildFakeThis() {
       getOpencodeGoKey: () => keys.go,
       getOpencodeZenKey: () => keys.zen,
     },
+    effectivePolicyManager: { getCurrent: () => policySnapshot },
+    refreshEffectivePolicy: async () => policySnapshot,
+    _productRequestContext: new AsyncLocalStorage(),
+    _productRequests: new Map(),
   };
-  return new Proxy(target, {
-    get: (value, property) => (property in value ? value[property] : anything()),
-  });
+  return withDevicePolicy(
+    new Proxy(target, {
+      get: (value, property) => (property in value ? value[property] : anything()),
+    })
+  );
 }
 
 function sender(id) {
@@ -184,6 +208,13 @@ test.before(() => {
   const Ctor = IPCHandlers.default || IPCHandlers;
   handlerContext = buildFakeThis();
   Ctor.prototype.setupHandlers.call(handlerContext);
+  handlerContext.effectivePolicyManager = createEffectivePolicyManager({
+    devicePolicy: handlerContext.managedDevicePolicy,
+    workspacePolicyManager: { heldPolicy: async () => null, getPolicy: async () => null },
+    getScope: () => ({ accountId: null, authGeneration: 0, authenticated: false }),
+    broadcast: () => {},
+    logger: { debug() {}, warn() {}, error() {}, info() {} },
+  });
   assert.ok(handlers.get("process-opencode-reasoning"));
   assert.ok(handlers.get("opencode-stream-start"));
   assert.ok(handlers.get("opencode-stream-cancel"));
@@ -234,6 +265,37 @@ test("the live model list refuses an unknown product before any request", async 
     handlers.get("get-opencode-models")({}, "opencode"),
     /Unsupported OpenCode provider/
   );
+});
+
+test("local-only policy refuses OpenCode remote channels before any provider work", async () => {
+  const policy = defaultDevicePolicy();
+  policy.llm.allowedModes = ["local"];
+  policy.llm.allowedByokProviders = [];
+  const blocked = resolveEffectivePolicy(
+    normalizeDeviceValues({ Policy: JSON.stringify(policy), RequireSignIn: false }),
+    null,
+    { accountId: null, authGeneration: 0, authenticated: false }
+  );
+  handlerContext.effectivePolicyManager.updateWorkspace(blocked);
+  try {
+    assert.deepEqual(handlerContext.effectivePolicyManager.getCurrent().policy.llm.allowedModes, [
+      "local",
+    ]);
+    for (const [channel, args] of [
+      ["get-opencode-models", ["opencode-go"]],
+      ["process-opencode-reasoning", ["opencode-go", "hi", "glm-5.3", null, {}]],
+      [
+        "opencode-stream-start",
+        [{ streamId: "blocked", provider: "opencode-go", modelId: "glm-5.3", options: {} }],
+      ],
+    ]) {
+      const result = await handlers.get(channel)({ sender: sender(1) }, ...args);
+      assert.equal(result.code, "DEVICE_POLICY_BLOCKED", channel);
+    }
+    assert.equal(generateCalls.length, 0);
+  } finally {
+    handlerContext.effectivePolicyManager.updateWorkspace(policySnapshot);
+  }
 });
 
 test.beforeEach(() => {
@@ -330,6 +392,23 @@ test("a cleanup passes the registry's temperature fact and the caller's timeout"
   assert.equal(call.temperature, 0.2);
   assert.ok(call.abortSignal, "a deadline is set");
   assert.equal(call.maxRetries, 0);
+});
+
+test("Responses one-shots disable provider-side storage", async () => {
+  await handlers.get("process-opencode-reasoning")(
+    { sender: sender(1) },
+    "opencode-go",
+    "hi",
+    "gpt-5.6-luna",
+    null,
+    {
+      systemPrompt: "Answer.",
+      protocol: "responses",
+      baseUrl: "https://opencode.ai/inference/openai/v1",
+    }
+  );
+
+  assert.deepEqual(generateCalls[0].providerOptions, { openai: { store: false } });
 });
 
 test("a temperature-rejecting model gets no temperature", async () => {
@@ -552,6 +631,38 @@ test("streaming a model failure reports it once and stops", async () => {
   assert.equal(event.sender.sent.length, 1);
   assert.equal(event.sender.sent[0].channel, "opencode-stream-part");
   assert.ok(event.sender.sent[0].payload.error, "the renderer hears why the stream failed");
+});
+
+test("policy cancellation aborts an active OpenCode stream", async () => {
+  let signal;
+  let markStarted;
+  const started = new Promise((resolve) => {
+    markStarted = resolve;
+  });
+  streamBehavior = ({ options }) => {
+    signal = options.abortSignal;
+    markStarted();
+    return {
+      stream: new ReadableStream({
+        start(controller) {
+          signal.addEventListener("abort", () => controller.close(), { once: true });
+        },
+      }),
+    };
+  };
+  const event = { sender: sender(10) };
+  const running = handlers.get("opencode-stream-start")(event, {
+    streamId: "policy-stream",
+    provider: "opencode-go",
+    modelId: "glm-5.3",
+    options: { prompt: [] },
+  });
+  await started;
+  const controller = [...handlerContext._productRequests.keys()][0];
+  controller.abort();
+  await running;
+
+  assert.equal(signal.aborted, true);
 });
 
 test("a cancelled stream aborts the provider request", async () => {

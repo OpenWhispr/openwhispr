@@ -57,6 +57,26 @@ const policy = {
   minAppVersion: null,
 };
 
+test("managed LLM allowlists recognize the code-shell OpenCode providers", async () => {
+  const { isProviderAllowedByPolicy } = await load();
+  const snapshot = {
+    status: "managed",
+    appVersion: "1.12.2",
+    policy: {
+      ...policy,
+      llm: {
+        ...policy.llm,
+        allowedModes: ["providers"],
+        allowedByokProviders: ["opencode-go"],
+      },
+    },
+  };
+
+  assert.equal(isProviderAllowedByPolicy(snapshot, "llm", "opencode-go"), true);
+  assert.equal(isProviderAllowedByPolicy(snapshot, "llm", "opencode-zen"), false);
+  assert.equal(isProviderAllowedByPolicy(snapshot, "llm", "openai"), false);
+});
+
 test("personal API access names its restriction only once a policy has resolved", async () => {
   const { apiAccessRestriction } = await load();
   // Idle and loading show nothing: the API refuses keys itself while access is off.

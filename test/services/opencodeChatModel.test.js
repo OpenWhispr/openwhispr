@@ -117,6 +117,40 @@ test("a stream failure surfaces as a rejected read", async () => {
   await assert.rejects(stream.getReader().read(), /quota exhausted/);
 });
 
+test("Responses steps disable provider-side storage", async () => {
+  const { started } = installBridge();
+  const { applyOpencodeModels } = await import("../../src/models/ModelRegistry.ts");
+  applyOpencodeModels("opencode-go", [
+    {
+      id: "gpt-5.6-luna",
+      name: "GPT 5.6 Luna",
+      description: "",
+      protocol: "responses",
+      baseUrl: "https://opencode.ai/inference/openai/v1",
+    },
+  ]);
+  const { createOpencodeChatModel } = await import("../../src/services/ai/opencodeChatModel.ts");
+  const model = createOpencodeChatModel("opencode-go", "gpt-5.6-luna");
+
+  await model.doStream({ prompt: [], abortSignal: new AbortController().signal });
+
+  assert.deepEqual(started[0].options.providerOptions.openai, { store: false });
+});
+
+test("Chat Completions steps keep their existing provider options", async () => {
+  const { started } = installBridge();
+  const { createOpencodeChatModel } = await import("../../src/services/ai/opencodeChatModel.ts");
+  const model = createOpencodeChatModel("opencode-go", "glm-5.3");
+
+  await model.doStream({
+    prompt: [],
+    abortSignal: new AbortController().signal,
+    providerOptions: { openai: { reasoningEffort: "high" } },
+  });
+
+  assert.deepEqual(started[0].options.providerOptions.openai, { reasoningEffort: "high" });
+});
+
 test("non-streaming generation is refused explicitly", async () => {
   installBridge();
   const { createOpencodeChatModel } = await import("../../src/services/ai/opencodeChatModel.ts");

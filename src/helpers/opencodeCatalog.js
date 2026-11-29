@@ -15,14 +15,16 @@ const REQUEST_TIMEOUT_MS = 10_000;
 
 const catalogs = new Map();
 
-async function fetchCatalog(providerId, { apiKey, fetch }) {
+async function fetchCatalog(providerId, { apiKey, fetch, signal }) {
   const provider = getOpencodeProvider(providerId);
   // The key picks the subscription, so its list can differ from the public one.
   const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
   const response = await fetch(`${provider.baseUrl}${MODELS_PATH}`, {
     method: "GET",
     headers,
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+      : AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new Error(`OpenCode models request failed: ${response.status}`);
@@ -49,7 +51,7 @@ async function fetchCatalog(providerId, { apiKey, fetch }) {
   return models;
 }
 
-async function getOpencodeModels(providerId, { apiKey, fetch }) {
+async function getOpencodeModels(providerId, { apiKey, fetch, signal }) {
   getOpencodeProvider(providerId);
   let catalog = catalogs.get(providerId);
   if (!catalog) {
@@ -62,7 +64,7 @@ async function getOpencodeModels(providerId, { apiKey, fetch }) {
   }
 
   if (!catalog.inFlight) {
-    catalog.inFlight = fetchCatalog(providerId, { apiKey, fetch })
+    catalog.inFlight = fetchCatalog(providerId, { apiKey, fetch, signal })
       .then((models) => {
         catalog.lastFailureAt = 0;
         return models;

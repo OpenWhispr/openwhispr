@@ -107,13 +107,29 @@ export function createOpencodeChatModel(
             api.opencodeStreamCancel?.(streamId);
           });
 
+          // ZDR Responses models cannot look up stored items on the next tool
+          // step. Keep every step self-contained, as the direct OpenAI route does.
+          const streamOptions =
+            route.protocol === "responses"
+              ? {
+                  ...options,
+                  providerOptions: {
+                    ...options.providerOptions,
+                    openai: {
+                      ...(options.providerOptions?.openai ?? {}),
+                      store: false,
+                    },
+                  },
+                }
+              : options;
+
           api.opencodeStreamStart!({
             streamId,
             sessionId,
             provider,
             modelId,
             config: { protocol: route.protocol, baseUrl: route.baseUrl },
-            options: pickSerializableOptions(options),
+            options: pickSerializableOptions(streamOptions),
           })
             .then((result) => {
               if (result && !result.success) fail(result.error || "OpenCode stream failed");
