@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, type ReactElement } from "react";
+import { useMeetingModelRecovery } from "../stores/meetingModelRecovery";
 import { useTranslation } from "react-i18next";
 import { useToast } from "./ui/useToast";
 import {
@@ -20,6 +21,12 @@ import {
 } from "../stores/policyRules";
 import { providerErrorActions } from "../utils/describeProviderError";
 import { requestSignIn } from "../utils/requestSignIn";
+
+const MeetingModelRecoveryDialog = lazy(() =>
+  import("./notes/MeetingModelRecoveryDialog").then((module) => ({
+    default: module.MeetingModelRecoveryDialog,
+  }))
+);
 
 const EMA_PREV = 0.5;
 const EMA_NEXT = 0.5;
@@ -54,7 +61,8 @@ const MEETING_ERROR_KEYS: Record<string, string> = {
   signInExpired: "notes.meeting.signInExpired",
 };
 
-export default function MeetingRecordingMount(): null {
+export default function MeetingRecordingMount(): ReactElement | null {
+  const request = useMeetingModelRecovery((state) => state.request);
   const { t } = useTranslation();
   const { toast, dismiss } = useToast();
   const policy = usePolicySnapshot();
@@ -265,5 +273,9 @@ export default function MeetingRecordingMount(): null {
     };
   }, [isRecording]);
 
-  return null;
+  return request ? (
+    <Suspense fallback={null}>
+      <MeetingModelRecoveryDialog key={request.sessionId} request={request} />
+    </Suspense>
+  ) : null;
 }

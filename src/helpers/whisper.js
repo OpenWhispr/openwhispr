@@ -24,6 +24,7 @@ const { createAbortError } = require("./abortError");
 const {
   getCacheRoot,
   getModelsDirForService,
+  isModelFileReadable,
   pathHasProblematicChars,
 } = require("./modelDirUtils");
 
@@ -311,7 +312,7 @@ class WhisperManager extends EventEmitter {
   }
 
   isModelDownloaded(modelName) {
-    return fs.existsSync(this.getModelPath(modelName));
+    return isModelFileReadable(this.getModelPath(modelName));
   }
 
   getVadModelPath() {
@@ -1033,7 +1034,7 @@ class WhisperManager extends EventEmitter {
       totalBytes: activeDownload ? this.currentDownloadProcess.totalBytes : 0,
     };
 
-    if (fs.existsSync(modelPath)) {
+    if (isModelFileReadable(modelPath)) {
       const stats = await fsPromises.stat(modelPath);
       return {
         model: modelName,

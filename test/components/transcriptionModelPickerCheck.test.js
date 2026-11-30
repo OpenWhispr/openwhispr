@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { act } = require("react");
 const { mountSettingsPanel } = require("../lib/settingsPanelHarness");
 const {
   managedPolicy,
@@ -564,6 +565,33 @@ const managedSpeech = (allowedLocalModels) =>
   managedTranscription({ allowedModes: ["local", "providers"], allowedLocalModels });
 const localTabs = (panel) => panel.find((node) => node.props?.selectedId !== undefined)[0];
 const tabIds = (panel) => localTabs(panel).props.providers.map((tab) => tab.id);
+
+test("opening Note Recording leaves a missing Whisper selection for the user to replace", async (t) => {
+  const selections = [];
+  const panel = await mount(t, {
+    overrides: {
+      transcriptionContext: "meeting",
+      mode: "local",
+      selectedLocalProvider: "whisper",
+      selectedLocalModel: "base",
+      onLocalModelSelect: (model) => selections.push(model),
+    },
+    electronAPI: {
+      ...DOWNLOADS,
+      listWhisperModels: async () => ({
+        success: true,
+        models: [
+          { model: "base", downloaded: false },
+          { model: "tiny", downloaded: true },
+        ],
+      }),
+    },
+  });
+  assert.deepEqual(selections, []);
+  const replacement = panel.find((node) => node.props?.modelId === "tiny")[0];
+  await act(async () => replacement.props.onSelect());
+  assert.deepEqual(selections, ["tiny"]);
+});
 
 test("a restricted member sees only families with an approved or installed model", async (t) => {
   const panel = await localPicker(t, {

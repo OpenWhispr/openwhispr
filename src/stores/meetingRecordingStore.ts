@@ -1,6 +1,13 @@
 import { refreshEnterpriseIdentityForUse } from "./enterpriseIdentityStore";
 import { getManagedTranscriptionResolution } from "../services/managedTranscription";
 import { create } from "zustand";
+import {
+  canUseMeetingRecoveryCloud,
+  checkMeetingModel,
+  recoverMeetingModel,
+  showMeetingModelRecovery,
+  type MeetingModelIssue,
+} from "./meetingModelRecovery";
 import i18n from "../i18n";
 import { getSettings, selectResolvedMeetingTranscription } from "./settingsStore";
 import { useStreamingProvidersStore } from "./streamingProvidersStore";
@@ -38,6 +45,7 @@ import {
 import logger from "../utils/logger";
 import {
   isAudioFeatureAllowed,
+  canChooseMeetingModel,
   isTranscriptionContextAllowed,
   meetingRecordingRefusal,
   transcriptionChoiceRefusal,
@@ -66,6 +74,7 @@ import {
   createMeetingRecordingStopBarrier,
   createMeetingRecordingSessionId,
   teardownFailedMeetingRecordingSetup,
+  type MeetingRecordingStartOperation,
 } from "../helpers/meetingRecordingSession";
 import { persistFinalTranscriptAroundStop } from "../helpers/meetingTranscriptPersistence";
 
@@ -203,7 +212,7 @@ const describeMeetingSetupError = (err: unknown): string => {
   return message || error || "Failed to start meeting transcription";
 };
 
-const getMeetingTranscriptionOptions = () => {
+const getMeetingTranscriptionOptions = (cloudForThisRecording = false) => {
   const { accountId, authGeneration } = usePolicyStore.getState();
   const workspaceId = useWorkspaceStore.getState().activeWorkspaceId;
   const enterpriseIdentity =
@@ -232,7 +241,7 @@ const getMeetingTranscriptionOptions = () => {
 
   return {
     ...resolveMeetingTranscriptionOptions({
-      transcriptionMode: resolved.transcriptionMode,
+      transcriptionMode: cloudForThisRecording ? "openwhispr" : resolved.transcriptionMode,
       language,
       localProvider: resolved.localTranscriptionProvider,
       whisperModel: resolved.whisperModel,
@@ -247,7 +256,9 @@ const getMeetingTranscriptionOptions = () => {
       keyterms: getKeytermDictionaryWords(state).filter(Boolean),
     }),
     // A model revoked mid-start stays blank for main to refuse, not the default chosen above.
-    ...(state.policyBlockedLocalScopes?.includes("meeting") ? { localModel: "" } : {}),
+    ...(!cloudForThisRecording && state.policyBlockedLocalScopes?.includes("meeting")
+      ? { localModel: "" }
+      : {}),
     enterpriseIdentity,
     enterpriseSetupMode: state.enterpriseTranscriptionSetupMode,
     spokenLanguages: state.spokenLanguages,
@@ -524,6 +535,7 @@ let stoppingSeed: {
 } | null = null;
 let preparePromise: Promise<void> | null = null;
 let awaitingMeetingAdmission: {
+  background: boolean;
   noteId: number | null;
   sessionId: string;
   result: Promise<StartRecordingResult>;
@@ -632,10 +644,48 @@ function meetingPolicyRefusalError(policy: PolicyDecisionSnapshot): string {
 // route, since a batch-only deployment leaves meetings on the personal one.
 function isMeetingAllowedByPolicy(policy: PolicyDecisionSnapshot): boolean {
   if (!isAudioFeatureAllowed(policy, "meeting")) return false;
+  const settings = getSettings();
   return (
     !!getManagedTranscriptionResolution("realtime") ||
-    isTranscriptionContextAllowed(policy, getSettings(), "meeting")
+    canChooseMeetingModel(policy, settings) ||
+    isTranscriptionContextAllowed(policy, settings, "meeting")
   );
+}
+
+async function resolveReadyMeetingOptions(
+  operation: MeetingRecordingStartOperation,
+  args: StartRecordingArgs,
+  previousIssue?: MeetingModelIssue
+): Promise<ReturnType<typeof getMeetingTranscriptionOptions> | null> {
+  const options = getMeetingTranscriptionOptions();
+  if (options.provider !== "local" || !("localProvider" in options)) return options;
+
+  const removed = getSettings().meetingRemovedLocalModel;
+  const modelId = removed || options.localModel;
+  // A deliberately blank, policy-revoked model is refused by main.
+  if (!modelId) return options;
+  const issue =
+    previousIssue?.modelId === modelId
+      ? previousIssue
+      : await checkMeetingModel(options.localProvider, modelId);
+  if (!issue && !removed) return options;
+  const choice = await recoverMeetingModel(
+    operation,
+    issue ?? { modelId, inventoryError: false, modelAvailable: true },
+    options.localProvider,
+    awaitingMeetingAdmission?.background ?? false,
+    args.canAutoStart
+  );
+  if (choice === "cancel") return null;
+  if (
+    choice === "cloud"
+      ? !canUseMeetingRecoveryCloud()
+      : !isMeetingAllowedByPolicy(usePolicyStore.getState())
+  )
+    return null;
+  const confirmed = getMeetingTranscriptionOptions(choice === "cloud");
+  if (choice === "cloud") return confirmed.mode === "openwhispr" ? confirmed : null;
+  return confirmed.provider === "local" ? confirmed : null;
 }
 
 function reportMeetingError(error: string, extra: Partial<MeetingRecordingState> = {}): void {
@@ -938,14 +988,19 @@ export async function prepareTranscription(): Promise<void> {
   if (isPrepared || isRecordingFlag || isStartingFlag) return;
   if (!isMeetingAllowedByPolicy(usePolicyStore.getState())) return;
   if (preparePromise) return preparePromise;
+  if (
+    getSettings().meetingTranscriptionMode === "local" &&
+    getSettings().meetingRemovedLocalModel &&
+    !getManagedTranscriptionResolution("realtime")
+  )
+    return;
 
   logger.info("Meeting transcription preparing (pre-warming WebSockets)...", {}, "meeting");
 
   const promise = (async () => {
     try {
-      const result = await window.electronAPI?.meetingTranscriptionPrepare?.(
-        getMeetingTranscriptionOptions()
-      );
+      const options = getMeetingTranscriptionOptions();
+      const result = await window.electronAPI?.meetingTranscriptionPrepare?.(options);
 
       if (result?.success) {
         isPrepared = true;
@@ -994,20 +1049,35 @@ export type StartRecordingResult = boolean | "cancelled";
 // available, reports "cancelled" so its note session can be released without
 // restoring the layout. Setup failures remain accepted and are reported through
 // the store.
-export async function startRecording(args: StartRecordingArgs): Promise<StartRecordingResult> {
+export function startRecording(args: StartRecordingArgs): Promise<StartRecordingResult> {
+  return startRecordingAttempt(args);
+}
+
+async function startRecordingAttempt(
+  args: StartRecordingArgs,
+  previousIssue?: MeetingModelIssue
+): Promise<StartRecordingResult> {
   if (isRecordingFlag && !isStartingFlag) return true;
   // An automatic request must observe a pending start's outcome before its own
   // note session can be released. Live recordings and explicit starts stay accepted.
   if (isStartingFlag && !args.canAutoStart) return true;
   if (args.canAutoStart && !args.canAutoStart()) return false;
+  const background = args.startSource === "prompt" || args.startSource === "calendar-join";
   if (awaitingMeetingAdmission) {
-    if (awaitingMeetingAdmission.noteId === args.noteId) return awaitingMeetingAdmission.result;
+    if (awaitingMeetingAdmission.noteId === args.noteId) {
+      if (!background) {
+        awaitingMeetingAdmission.background = false;
+        showMeetingModelRecovery(awaitingMeetingAdmission.sessionId);
+      }
+      return awaitingMeetingAdmission.result;
+    }
     void meetingRecordingStartCoordinator.cancelActiveStart(awaitingMeetingAdmission.sessionId);
   }
   const sessionId = createMeetingRecordingSessionId();
   let automaticStartSuppressed = false;
   let automaticStartCancelled = false;
   let recordingDisabled = false;
+  let failedLocalStart: MeetingModelIssue | undefined;
   const setup = meetingRecordingStartCoordinator.runStart(sessionId, async (startOperation) => {
     if (isRecordingFlag || isStartingFlag) return;
     const refresh = refreshEnterpriseIdentityForUse();
@@ -1096,7 +1166,6 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
       : required
         ? { success: false as const, code: "POLICY_ATTENDEES_UNVERIFIABLE" }
         : { success: true as const };
-    if (awaitingMeetingAdmission?.sessionId === sessionId) awaitingMeetingAdmission = null;
     if (
       admission.success === false ||
       !startOperation.isCurrent() ||
@@ -1120,6 +1189,30 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
       } else {
         automaticStartSuppressed = true;
       }
+      return;
+    }
+    // Validate the model before publishing the timer or requesting either device.
+    // Admission stays revocable while the user is deciding.
+    let initialSystemAudioAccess: SystemAudioAccessResult;
+    let readyOptions: ReturnType<typeof getMeetingTranscriptionOptions> | null = null;
+    try {
+      initialSystemAudioAccess =
+        (await (api?.checkSystemAudioAccess?.() ?? DEFAULT_SYSTEM_AUDIO_ACCESS)) ??
+        getFallbackSystemAudioAccess();
+      if (startOperation.isCurrent() && (!args.canAutoStart || args.canAutoStart())) {
+        readyOptions = await resolveReadyMeetingOptions(startOperation, args, previousIssue);
+        if (!readyOptions) automaticStartCancelled = true;
+      } else if (startOperation.isCurrent()) {
+        automaticStartSuppressed = true;
+      }
+    } catch (error) {
+      reportMeetingError(describeMeetingSetupError(error));
+    }
+    if (awaitingMeetingAdmission?.sessionId === sessionId) awaitingMeetingAdmission = null;
+    if (!startOperation.isCurrent()) automaticStartCancelled = true;
+    if (!readyOptions || automaticStartCancelled) {
+      unsubscribeAdmission?.();
+      releaseAdmission();
       return;
     }
     ipcCleanups.push(() => {
@@ -1303,21 +1396,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
       });
 
       const startTime = performance.now();
-      const initialSystemAudioAccess =
-        (await (window.electronAPI?.checkSystemAudioAccess?.() ??
-          Promise.resolve(DEFAULT_SYSTEM_AUDIO_ACCESS))) ?? getFallbackSystemAudioAccess();
-      if (args.canAutoStart && !args.canAutoStart()) {
-        automaticStartSuppressed = true;
-        await endSuppressedStart();
-        return;
-      }
-      if (!isCurrentStart()) {
-        await teardownStart();
-        return;
-      }
-      // Resolved before any capture starts: a selection that cannot transcribe must fail
-      // here, not after the user has already shared a screen that would stay live.
-      const meetingTranscriptionOptions = getMeetingTranscriptionOptions();
+      const meetingTranscriptionOptions = readyOptions;
       const { initialSystemAudioStrategy, initialDisplayCaptureStrategy, systemCapturePromise } =
         prepareMeetingSystemAudioCapture(initialSystemAudioAccess, beginCapture);
 
@@ -1488,6 +1567,22 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
         return;
       }
       if (!startResult?.success) {
+        if (
+          meetingTranscriptionOptions.provider === "local" &&
+          "localModel" in meetingTranscriptionOptions &&
+          (startResult?.code === "MEETING_LOCAL_MODEL_MISSING" ||
+            startResult?.code === "MEETING_LOCAL_MODEL_CHECK_FAILED")
+        ) {
+          const issue = {
+            modelId: meetingTranscriptionOptions.localModel,
+            inventoryError: startResult.code === "MEETING_LOCAL_MODEL_CHECK_FAILED",
+          };
+          // Permission may arrive while native stop is pending. Discard that stream immediately.
+          releaseSession();
+          await endSuppressedStart();
+          if (startOperation.isCurrent()) failedLocalStart = issue;
+          return;
+        }
         recordingDisabled =
           startResult?.code === "POLICY_EXTERNAL_ATTENDEES" ||
           startResult?.code === "POLICY_ATTENDEES_UNVERIFIABLE";
@@ -2007,15 +2102,23 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
     }
   });
   const result = setup
-    .then((): StartRecordingResult => {
+    .then((): StartRecordingResult | Promise<StartRecordingResult> => {
+      if (failedLocalStart) {
+        // A new start can queue for another note while the failed capture releases its devices.
+        if (awaitingMeetingAdmission || isStartingFlag || isRecordingFlag) return "cancelled";
+        return startRecordingAttempt(args, failedLocalStart);
+      }
       if (recordingDisabled) return false;
       return automaticStartCancelled ? "cancelled" : !automaticStartSuppressed;
     })
     .finally(() => {
       if (awaitingMeetingAdmission?.sessionId === sessionId) awaitingMeetingAdmission = null;
     });
-  if (window.electronAPI?.checkMeetingRecordingStart) {
-    awaitingMeetingAdmission = { sessionId, noteId: args.noteId, result };
+  if (
+    window.electronAPI?.checkMeetingRecordingStart ||
+    getSettings().meetingTranscriptionMode === "local"
+  ) {
+    awaitingMeetingAdmission = { sessionId, noteId: args.noteId, result, background };
   }
   return result;
 }

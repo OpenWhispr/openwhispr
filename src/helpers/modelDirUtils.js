@@ -137,8 +137,21 @@ function getModelsDirForService(service) {
   return path.join(getCacheRoot(), `${service}-models`);
 }
 
+// Only missing paths mean the model was removed. Permission and I/O failures
+// must reach callers that can retry checking storage.
+function isModelFileReadable(filePath) {
+  try {
+    fs.accessSync(filePath, fs.constants.R_OK);
+    return true;
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+    throw error;
+  }
+}
+
 module.exports = {
   getCacheRoot,
   getModelsDirForService,
+  isModelFileReadable,
   pathHasProblematicChars,
 };

@@ -26,7 +26,7 @@ const {
   forgetInstalledModels,
   pruneInstalledModels,
 } = require("./installedModels");
-const { getModelsDirForService } = require("./modelDirUtils");
+const { getModelsDirForService, isModelFileReadable } = require("./modelDirUtils");
 const { assertParakeetSupported, getParakeetCapability } = require("./parakeetCapability");
 
 const {
@@ -88,7 +88,8 @@ class ParakeetManager {
   }
 
   isModelDownloaded(modelName) {
-    return this.serverManager.isModelDownloaded(modelName);
+    this.validateModelName(modelName);
+    return this.serverManager.isModelDownloaded(modelName, isModelFileReadable);
   }
 
   // Cohere models keep their weights in encoder.int8.onnx.data; transducers in
@@ -220,8 +221,9 @@ class ParakeetManager {
   }
 
   async checkInstallation() {
-    const binaryPath =
-      this.serverManager.getBinaryPath("offline") || this.serverManager.getBinaryPath("online");
+    const offlinePath = this.serverManager.getBinaryPath("offline");
+    const onlinePath = this.serverManager.getBinaryPath("online");
+    const binaryPath = offlinePath || onlinePath;
     const capability = getParakeetCapability();
 
     if (!capability.supported) {
@@ -236,7 +238,13 @@ class ParakeetManager {
       return { installed: false, working: false, supported: true };
     }
 
-    return { installed: true, working: true, supported: true, path: binaryPath };
+    return {
+      installed: true,
+      working: true,
+      supported: true,
+      runtimes: { offline: Boolean(offlinePath), online: Boolean(onlinePath) },
+      path: binaryPath,
+    };
   }
 
   async startServer(modelName, language) {
@@ -775,7 +783,7 @@ class ParakeetManager {
       totalBytes: activeDownload ? this.currentDownloadProcess.totalBytes : 0,
     };
 
-    if (this.serverManager.isModelDownloaded(modelName)) {
+    if (this.serverManager.isModelDownloaded(modelName, isModelFileReadable)) {
       const sizeBytes = this._getModelWeightsSize(modelPath);
       return {
         model: modelName,

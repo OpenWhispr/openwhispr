@@ -15,7 +15,13 @@ import ModelCardList from "./ui/ModelCardList";
 import { DownloadProgressBar } from "./ui/DownloadProgressBar";
 import { ConfirmDialog } from "./ui/dialog";
 import { useDialogs } from "../hooks/useDialogs";
-import { useModelDownload, type DownloadProgress } from "../hooks/useModelDownload";
+import {
+  getModelDeleteConfirmation,
+  LOCAL_MODELS_CHANGED_EVENT,
+  useModelDownload,
+  type DownloadProgress,
+  type LocalModelsChange,
+} from "../hooks/useModelDownload";
 import {
   getDictationTranscriptionProviders,
   getTranscriptionProviders,
@@ -77,7 +83,7 @@ import {
 import { getCachedPlatform } from "../utils/platform";
 import { pickWhisperGpuBackend } from "../utils/whisperGpuPack";
 import logger from "../utils/logger";
-import type { ParakeetCheckResult } from "../types/electron";
+import type { LocalTranscriptionProvider, ParakeetCheckResult } from "../types/electron";
 
 interface LocalModel {
   model: string;
@@ -279,7 +285,7 @@ interface TranscriptionModelPickerProps {
   selectedCloudModel: string;
   onCloudModelSelect: (modelId: string) => void;
   selectedLocalModel: string;
-  onLocalModelSelect: (modelId: string, providerId?: string) => void;
+  onLocalModelSelect: (modelId: string, providerId: LocalTranscriptionProvider) => void;
   selectedLocalProvider?: string;
   onLocalProviderSelect?: (providerId: string) => void;
   useLocalWhisper: boolean;
@@ -761,7 +767,7 @@ export default function TranscriptionModelPicker({
         const result = await window.electronAPI?.listWhisperModels();
         if (result?.success) {
           setLocalModels(result.models);
-          validateAndSelectModel(result.models);
+          if (transcriptionContext !== "meeting") validateAndSelectModel(result.models);
         }
       } catch (error) {
         logger.error("Failed to load models", { error }, "models");
@@ -772,7 +778,7 @@ export default function TranscriptionModelPicker({
     const queuedLoad = localModelsLoadQueueRef.current.then(load);
     localModelsLoadQueueRef.current = queuedLoad;
     return queuedLoad;
-  }, [validateAndSelectModel]);
+  }, [transcriptionContext, validateAndSelectModel]);
 
   const loadParakeetModels = useCallback(() => {
     const load = async () => {
@@ -976,12 +982,19 @@ export default function TranscriptionModelPicker({
   }, [effectiveLocal]);
 
   useEffect(() => {
-    const handleModelsCleared = () => {
-      loadLocalModels();
-      loadParakeetModels();
+    const refresh = (event: Event) => {
+      const change = (event as CustomEvent<LocalModelsChange>).detail;
+      // Each download hook already refreshes its family when the transfer settles.
+      if (change?.action === "download") return;
+      if (!change || change.modelType === "whisper") void loadLocalModels();
+      if (!change || change.modelType === "parakeet") void loadParakeetModels();
     };
-    window.addEventListener("openwhispr-models-cleared", handleModelsCleared);
-    return () => window.removeEventListener("openwhispr-models-cleared", handleModelsCleared);
+    window.addEventListener("openwhispr-models-cleared", refresh);
+    window.addEventListener(LOCAL_MODELS_CHANGED_EVENT, refresh);
+    return () => {
+      window.removeEventListener("openwhispr-models-cleared", refresh);
+      window.removeEventListener(LOCAL_MODELS_CHANGED_EVENT, refresh);
+    };
   }, [loadLocalModels, loadParakeetModels]);
 
   const readGpuStatus = useCallback(async () => {
@@ -1281,23 +1294,14 @@ export default function TranscriptionModelPicker({
   ]);
 
   const handleDelete = useCallback(
-    (modelId: string) => {
+    (modelType: "whisper" | "parakeet", modelId: string) => {
       showConfirmDialog({
-        title: t("transcription.deleteModel.title"),
-        description: t("transcription.deleteModel.description"),
-        onConfirm: async () => {
-          await deleteModel(modelId, async () => {
-            const result = await window.electronAPI?.listWhisperModels();
-            if (result?.success) {
-              setLocalModels(result.models);
-              validateAndSelectModel(result.models);
-            }
-          });
-        },
-        variant: "destructive",
+        ...getModelDeleteConfirmation(t, modelType, modelId),
+        onConfirm: () =>
+          modelType === "whisper" ? deleteModel(modelId) : deleteParakeetModel(modelId),
       });
     },
-    [showConfirmDialog, deleteModel, validateAndSelectModel, t]
+    [showConfirmDialog, deleteModel, deleteParakeetModel, t]
   );
 
   const currentCloudProvider = useMemo<TranscriptionProviderData | undefined>(
@@ -1552,7 +1556,7 @@ export default function TranscriptionModelPicker({
                 recommended={info.recommended}
                 provider="whisper"
                 onSelect={() => handleWhisperModelSelect(modelId)}
-                onDelete={() => handleDelete(modelId)}
+                onDelete={() => handleDelete("whisper", modelId)}
                 onDownload={() =>
                   downloadModel(modelId, (downloadedId) => {
                     setLocalModels((prev) =>
@@ -1569,25 +1573,6 @@ export default function TranscriptionModelPicker({
       </div>
     );
   };
-
-  const handleParakeetDelete = useCallback(
-    (modelId: string) => {
-      showConfirmDialog({
-        title: t("transcription.deleteModel.title"),
-        description: t("transcription.deleteModel.description"),
-        onConfirm: async () => {
-          await deleteParakeetModel(modelId, async () => {
-            const result = await window.electronAPI?.listParakeetModels();
-            if (result?.success) {
-              setParakeetModels(result.models);
-            }
-          });
-        },
-        variant: "destructive",
-      });
-    },
-    [showConfirmDialog, deleteParakeetModel, t]
-  );
 
   // Organization tabs share the sherpa-onnx inventory and installation backend.
   const renderParakeetModels = () => {
@@ -1643,7 +1628,7 @@ export default function TranscriptionModelPicker({
                 provider={getASRModelOrganization(modelId)}
                 modelCardUrl={info.modelCardUrl}
                 onSelect={() => handleParakeetModelSelect(modelId)}
-                onDelete={() => handleParakeetDelete(modelId)}
+                onDelete={() => handleDelete("parakeet", modelId)}
                 onDownload={() =>
                   downloadParakeetModel(modelId, (downloadedId) => {
                     setParakeetModels((prev) =>

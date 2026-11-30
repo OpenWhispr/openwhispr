@@ -12,6 +12,7 @@ import {
 } from "../stores/settingsStore";
 import {
   apiAccessRestriction,
+  canChooseMeetingModel,
   filterModeOptionsByPolicy,
   getTranscriptionSelection,
   isByokTranscriptionAllowed,
@@ -102,7 +103,12 @@ export function useMeetingAutoTranscriptionCheck({
     if (isMeetingTranscriptionStartManual(policy)) return false;
     // A recording these checks refuse never captures. Let it reach startRecording,
     // which tells the member why and restores the layout.
-    if (!isTranscriptionContextAllowed(policy, getSettings(), "meeting")) return true;
+    const settings = getSettings();
+    if (
+      !isTranscriptionContextAllowed(policy, settings, "meeting") &&
+      !canChooseMeetingModel(policy, settings)
+    )
+      return true;
     // A sign-in in progress or a stale offline profile also reads as a guest, but
     // holds a credential whose policy hasn't resolved yet.
     const hasCredential = hasUsableCredential();
@@ -128,6 +134,9 @@ export function useTranscriptionContextAllowed(context: TranscriptionPolicyConte
       getTranscriptionSelection(selectPolicyEffectiveSettings(settings, snapshot), context)
     )
   );
+  const canChooseModel = useSettingsStore(
+    (settings) => context === "meeting" && canChooseMeetingModel(snapshot, settings)
+  );
   const setupMode = useSettingsStore((settings) => settings.enterpriseTranscriptionSetupMode);
   const managed = useManagedScopeResolution(
     "transcription",
@@ -140,7 +149,7 @@ export function useTranscriptionContextAllowed(context: TranscriptionPolicyConte
     managed.kind === "managed" || (context === "meeting" && managed.kind === "error");
   return (
     isAudioFeatureAllowed(snapshot, context) &&
-    (usesManagedRoute || isTranscriptionSelectionAllowed(snapshot, selection))
+    (usesManagedRoute || canChooseModel || isTranscriptionSelectionAllowed(snapshot, selection))
   );
 }
 

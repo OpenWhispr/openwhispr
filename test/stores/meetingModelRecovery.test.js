@@ -1,0 +1,299 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {
+  createRendererServer,
+  installBrowserGlobals,
+  installMicCaptureGlobals,
+} = require("../lib/rendererTestHarness");
+
+const removed = "orukeet-v0.1.0";
+const installed = "nemotron-3.5-asr-streaming-0.6b";
+const startArgs = { noteId: 17, noteTitle: "Standup", folderId: null, autoEndEligible: false };
+
+async function setup(t) {
+  const checked = Promise.withResolvers();
+  const starts = [];
+  let micRequests = 0;
+  installMicCaptureGlobals(t);
+  const acquire = navigator.mediaDevices.getUserMedia;
+  navigator.mediaDevices.getUserMedia = (...args) => {
+    micRequests++;
+    return acquire(...args);
+  };
+  const api = {
+    checkParakeetModelStatus: async (model) => {
+      checked.resolve();
+      return { model, success: true, downloaded: model === installed };
+    },
+    checkParakeetInstallation: async () => ({ working: true, supported: true }),
+    checkMeetingRecordingStart: async () => ({ success: true }),
+    meetingTranscriptionStart: async (options) => {
+      starts.push(options);
+      return { success: false, error: "Test connection closed" };
+    },
+  };
+  installBrowserGlobals(t, { window: { electronAPI: api } });
+  const vite = await createRendererServer(t, { cachePrefix: "ow-meeting-model-recovery-" });
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const store = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
+  useSettingsStore.setState({
+    isSignedIn: true,
+    meetingTranscriptionMode: "local",
+    meetingLocalTranscriptionProvider: "nvidia",
+    meetingParakeetModel: removed,
+    parakeetModel: installed,
+    preferredLanguage: "en",
+  });
+  t.after(() => store.stopRecording());
+  return { vite, store, starts, micRequests: () => micRequests, api, checked, useSettingsStore };
+}
+
+async function nextRequest(recovery) {
+  const request = recovery.useMeetingModelRecovery.getState().request;
+  if (request) return request;
+  return new Promise((resolve) => {
+    const unsubscribe = recovery.useMeetingModelRecovery.subscribe(({ request }) => {
+      if (request) {
+        unsubscribe();
+        resolve(request);
+      }
+    });
+  });
+}
+
+test("missing model pauses the original note before media or timer, then records with its confirmed replacement", async (t) => {
+  const { vite, store, starts, micRequests, checked, useSettingsStore } = await setup(t);
+  const starting = store.startRecording(startArgs);
+  await Promise.race([starting, checked.promise]);
+  assert.equal(starts.length, 0, "missing model never starts main");
+  assert.equal(micRequests(), 0);
+  assert.equal(store.useMeetingRecordingStore.getState().recordingStartedAt, null);
+  const recovery = await vite.ssrLoadModule("/stores/meetingModelRecovery.ts");
+  const request = await nextRequest(recovery);
+  assert.equal(request.modelId, removed);
+  const duplicate = store.startRecording(startArgs);
+  recovery.answerMeetingModelRecovery(request.sessionId, {
+    kind: "local",
+    provider: "nvidia",
+    modelId: installed,
+  });
+  await Promise.all([starting, duplicate]);
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].localModel, installed);
+  assert.equal(starts[0].noteId, startArgs.noteId);
+  assert.equal(useSettingsStore.getState().meetingParakeetModel, installed);
+});
+
+test("a cloud recovery is scoped to one recording and cancelling the next request leaves capture idle", async (t) => {
+  const { vite, store, starts, micRequests, api, useSettingsStore } = await setup(t);
+  const recovery = await vite.ssrLoadModule("/stores/meetingModelRecovery.ts");
+  assert.equal(recovery.canUseMeetingRecoveryCloud(), false, "a cached sign-in is insufficient");
+  const auth = await vite.ssrLoadModule("/lib/authRequestContext.ts");
+  globalThis.window.location = { origin: "https://desktop.openwhispr.test" };
+  const credential = { token: "fixture", generation: 1 };
+  api.authGetTokenState = async () => credential;
+  await auth.handleAuthRequestSuccess({
+    data: { user: { id: "member" }, session: { id: "session" } },
+    response: new Response("{}"),
+    request: {
+      url: "/get-session",
+      headers: new Headers({ Authorization: "Bearer fixture" }),
+      openWhisprAuthGeneration: 1,
+    },
+  });
+  assert.equal(auth.commitValidatedAuthContext(1, "member"), true);
+  assert.equal(recovery.canUseMeetingRecoveryCloud(), true);
+  const first = store.startRecording(startArgs);
+  const request = await nextRequest(recovery);
+  recovery.answerMeetingModelRecovery(request.sessionId, { kind: "cloud" });
+  await first;
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].mode, "openwhispr");
+  assert.equal(useSettingsStore.getState().meetingTranscriptionMode, "local");
+  const second = store.startRecording(startArgs);
+  const next = await nextRequest(recovery);
+  assert.notEqual(next.sessionId, request.sessionId);
+  const before = micRequests();
+  recovery.answerMeetingModelRecovery(next.sessionId, { kind: "cancel" });
+  assert.equal(await second, "cancelled");
+  assert.equal(micRequests(), before);
+  assert.equal(starts.length, 1);
+});
+
+test("a later note supersedes a pending choice and a stale answer cannot start either note", async (t) => {
+  const { vite, store, starts, micRequests } = await setup(t);
+  const recovery = await vite.ssrLoadModule("/stores/meetingModelRecovery.ts");
+  const first = store.startRecording(startArgs);
+  const previous = await nextRequest(recovery);
+  const second = store.startRecording({ ...startArgs, noteId: 18, startSource: "calendar-join" });
+  assert.equal(await first, "cancelled");
+  const current = await nextRequest(recovery);
+  assert.equal(current.background, true);
+  recovery.answerMeetingModelRecovery(previous.sessionId, { kind: "cloud" });
+  assert.equal(recovery.useMeetingModelRecovery.getState().request.sessionId, current.sessionId);
+  await store.stopRecording();
+  assert.equal(await second, "cancelled");
+  assert.equal(recovery.useMeetingModelRecovery.getState().request, null);
+  assert.equal(micRequests(), 0);
+  assert.deepEqual(starts, []);
+});
+
+test("a model disappearing at native start returns to the chooser and releases capture", async (t) => {
+  const { vite, store, api } = await setup(t);
+  api.checkParakeetModelStatus = async (model) => ({ model, success: true, downloaded: true });
+  let starts = 0;
+  api.meetingTranscriptionStart = async () => {
+    starts++;
+    return { success: false, code: "MEETING_LOCAL_MODEL_MISSING" };
+  };
+  const recovery = await vite.ssrLoadModule("/stores/meetingModelRecovery.ts");
+  const starting = store.startRecording(startArgs);
+  const request = await nextRequest(recovery);
+  assert.equal(starts, 1);
+  assert.equal(request.modelId, removed);
+  assert.equal(store.useMeetingRecordingStore.getState().isRecording, false);
+  assert.equal(store.useMeetingRecordingStore.getState().recordingStartedAt, null);
+  recovery.answerMeetingModelRecovery(request.sessionId, { kind: "cancel" });
+  assert.equal(await starting, "cancelled");
+});
+
+test("an unreadable inventory can be retried and signed-out recovery cannot use cloud", async (t) => {
+  const { vite, store, starts, micRequests, api, useSettingsStore } = await setup(t);
+  useSettingsStore.setState({ isSignedIn: false });
+  api.checkParakeetModelStatus = async () => {
+    throw new Error("unreadable");
+  };
+  const recovery = await vite.ssrLoadModule("/stores/meetingModelRecovery.ts");
+  const starting = store.startRecording(startArgs);
+  const request = await nextRequest(recovery);
+  assert.equal(request.inventoryError, true);
+  recovery.answerMeetingModelRecovery(request.sessionId, { kind: "retry" });
+  const unreadable = await nextRequest(recovery);
+  assert.equal(unreadable.inventoryError, true, "Retry verifies the exact file again");
+  api.checkParakeetModelStatus = async (model) => ({ model, downloaded: true, success: true });
+  recovery.answerMeetingModelRecovery(unreadable.sessionId, { kind: "retry" });
+  const refreshed = await nextRequest(recovery);
+  assert.equal(refreshed.inventoryError, false);
+  assert.equal(refreshed.modelAvailable, true, "a recovered file can be chosen explicitly");
+  assert.equal(recovery.canUseMeetingRecoveryCloud(), false);
+  useSettingsStore.setState({ isSignedIn: true });
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  usePolicyStore.setState({ localOnly: true });
+  assert.equal(recovery.canUseMeetingRecoveryCloud(), false, "device requires local processing");
+  recovery.answerMeetingModelRecovery(refreshed.sessionId, { kind: "cloud" });
+  const stillPending = await nextRequest(recovery);
+  recovery.answerMeetingModelRecovery(stillPending.sessionId, { kind: "cancel" });
+  assert.equal(await starting, "cancelled");
+  assert.equal(micRequests(), 0);
+  assert.deepEqual(starts, []);
+});
+
+test("valid legacy inheritance works, while a missing default and an explicitly removed model prompt", async (t) => {
+  const { vite, store, starts, useSettingsStore } = await setup(t);
+  const recovery = await vite.ssrLoadModule("/stores/meetingModelRecovery.ts");
+  useSettingsStore.setState({ meetingParakeetModel: "" });
+  await store.startRecording(startArgs);
+  assert.equal(starts[0].localModel, installed);
+  useSettingsStore.setState({ parakeetModel: "" });
+  const missingDefault = store.startRecording(startArgs);
+  let request = await nextRequest(recovery);
+  assert.equal(request.modelId, "parakeet-tdt-0.6b-v3");
+  recovery.answerMeetingModelRecovery(request.sessionId, { kind: "cancel" });
+  await missingDefault;
+  useSettingsStore.setState({ meetingRemovedLocalModel: removed, parakeetModel: installed });
+  const afterDeletion = store.startRecording(startArgs);
+  request = await nextRequest(recovery);
+  assert.equal(request.modelId, removed);
+  recovery.answerMeetingModelRecovery(request.sessionId, { kind: "cancel" });
+  await afterDeletion;
+  assert.equal(starts.length, 1);
+});
+
+test("a newer note wins while a failed native model start is releasing its session", async (t) => {
+  const { vite, store, starts, api } = await setup(t);
+  const stopping = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  api.checkParakeetModelStatus = async (model) => ({ model, success: true, downloaded: true });
+  api.meetingTranscriptionStart = async (options) => {
+    starts.push(options);
+    return options.noteId === startArgs.noteId
+      ? { success: false, code: "MEETING_LOCAL_MODEL_MISSING" }
+      : { success: false, error: "Test connection closed" };
+  };
+  api.meetingTranscriptionStop = async () => {
+    stopping.resolve();
+    await release.promise;
+    return { success: true };
+  };
+  const recovery = await vite.ssrLoadModule("/stores/meetingModelRecovery.ts");
+  const first = store.startRecording(startArgs);
+  await stopping.promise;
+  const second = store.startRecording({ ...startArgs, noteId: 42 });
+  release.resolve();
+  await second;
+  const oldRequest = recovery.useMeetingModelRecovery.getState().request;
+  if (oldRequest) recovery.answerMeetingModelRecovery(oldRequest.sessionId, { kind: "cancel" });
+  assert.deepEqual(
+    starts.map(({ noteId }) => noteId),
+    [17, 42],
+    "native retry never supersedes newer user intent"
+  );
+  assert.equal(await first, "cancelled");
+});
+
+test("a microphone granted while a failed model is releasing never belongs to the chooser", async (t) => {
+  const { vite, store, api } = await setup(t);
+  const permission = Promise.withResolvers();
+  const requested = Promise.withResolvers();
+  const releasing = Promise.withResolvers();
+  const finishStop = Promise.withResolvers();
+  const stopTrack = t.mock.fn();
+  navigator.mediaDevices.getUserMedia = () => {
+    requested.resolve();
+    return permission.promise;
+  };
+  api.checkParakeetModelStatus = async (model) => ({ model, success: true, downloaded: true });
+  api.meetingTranscriptionStart = async () => {
+    await requested.promise;
+    return { success: false, code: "MEETING_LOCAL_MODEL_MISSING" };
+  };
+  api.meetingTranscriptionStop = async () => {
+    releasing.resolve();
+    await finishStop.promise;
+    return { success: true };
+  };
+  const recovery = await vite.ssrLoadModule("/stores/meetingModelRecovery.ts");
+  const starting = store.startRecording(startArgs);
+  await releasing.promise;
+  permission.resolve({ getTracks: () => [{ stop: stopTrack }], getAudioTracks: () => [] });
+  await new Promise((resolve) => setImmediate(resolve));
+  finishStop.resolve();
+  const request = await nextRequest(recovery);
+  recovery.answerMeetingModelRecovery(request.sessionId, { kind: "cancel" });
+  await starting;
+  assert.equal(stopTrack.mock.callCount(), 1, "late microphone grant was discarded");
+});
+
+test("Record in the same note brings a background recovery to the foreground", async (t) => {
+  const { vite, store, api, micRequests } = await setup(t);
+  const recovery = await vite.ssrLoadModule("/stores/meetingModelRecovery.ts");
+  for (const duringLookup of [false, true]) {
+    const reading = Promise.withResolvers();
+    const answer = Promise.withResolvers();
+    api.checkParakeetModelStatus = async (model) => {
+      reading.resolve();
+      if (duringLookup) await answer.promise;
+      return { model, success: true, downloaded: false };
+    };
+    const detected = store.startRecording({ ...startArgs, startSource: "calendar-join" });
+    await reading.promise;
+    if (!duringLookup) assert.equal((await nextRequest(recovery)).background, true);
+    const explicit = store.startRecording({ ...startArgs, startSource: "record-button" });
+    answer.resolve();
+    const request = await nextRequest(recovery);
+    recovery.answerMeetingModelRecovery(request.sessionId, { kind: "cancel" });
+    await Promise.all([detected, explicit]);
+    assert.equal(request.background, false);
+    assert.equal(micRequests(), 0);
+  }
+});

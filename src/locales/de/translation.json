@@ -948,7 +948,8 @@
     "modelCard": "Modellkarte",
     "deleteModel": {
       "title": "Modell löschen",
-      "description": "Möchten Sie dieses Modell wirklich löschen? Sie müssen es erneut herunterladen, wenn Sie es wieder verwenden möchten."
+      "description": "Möchten Sie dieses Modell wirklich löschen? Sie müssen es erneut herunterladen, wenn Sie es wieder verwenden möchten.",
+      "usedByNoteRecording": "Die Notizaufnahme verwendet {{model}}. Wenn Sie das Modell löschen, wählen Sie vor Ihrer nächsten Aufnahme eine andere Transkriptionsoption."
     },
     "parakeet": {
       "multilingual": "25 Sprachen",
@@ -4747,6 +4748,21 @@
       "disabledByOrg": "Das Hochladen von Audiodateien wurde von Ihrer Organisation deaktiviert."
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "Transkription für diese Notiz auswählen",
+        "missing": "{{model}} ist nicht mehr installiert. Die Aufnahme wurde noch nicht gestartet.",
+        "availableAgain": "{{model}} ist wieder verfügbar. Die Aufnahme wurde noch nicht gestartet.",
+        "inventoryError": "Die installierten Modelle konnten nicht überprüft werden. Die Aufnahme wurde noch nicht gestartet.",
+        "installedModels": "Installierte Modelle",
+        "languages": "Unterstützte Sprachen: {{total}}",
+        "recordWith": "Mit {{model}} aufnehmen",
+        "dictation": "Bereits installiert und für das Diktat im Einsatz. Dieses Modell wird für Ihre Notizaufnahmen verwendet.",
+        "local": "Bereits installiert. Dieses Modell wird für Ihre Notizaufnahmen verwendet.",
+        "cloud": "Cloud für diese Aufnahme verwenden",
+        "cloudDisclosure": "Das Audio dieser Aufnahme wird zur Transkription an OpenWhispr gesendet.",
+        "download": "Lokales Modell herunterladen",
+        "choose": "Transkription auswählen"
+      },
       "title": "Besprechungsnotizen",
       "description": "Transkriptionen und strukturierte Zusammenfassungen",
       "back": "Zurück",

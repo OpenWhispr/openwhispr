@@ -948,7 +948,8 @@
     "modelCard": "模型卡",
     "deleteModel": {
       "title": "刪除模型",
-      "description": "確定要刪除此模型嗎？如果之後要使用，需要重新下載。"
+      "description": "確定要刪除此模型嗎？如果之後要使用，需要重新下載。",
+      "usedByNoteRecording": "筆記錄音使用 {{model}}。刪除後，你需要在下次錄音前選擇其他轉錄方式。"
     },
     "parakeet": {
       "multilingual": "25 種語言",
@@ -4188,6 +4189,21 @@
       "disabledByOrg": "您的組織已停用音訊上傳。"
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "選擇這篇筆記的轉錄方式",
+        "missing": "{{model}} 已解除安裝。錄音尚未開始。",
+        "availableAgain": "{{model}} 已恢復可用。錄音尚未開始。",
+        "inventoryError": "無法檢查已安裝的模型。錄音尚未開始。",
+        "installedModels": "已安裝的模型",
+        "languages": "支援的語言數：{{total}}",
+        "recordWith": "使用 {{model}} 錄音",
+        "dictation": "已安裝並用於聽寫。往後的筆記錄音將使用這個模型。",
+        "local": "已安裝。往後的筆記錄音將使用這個模型。",
+        "cloud": "這次錄音使用雲端轉錄",
+        "cloudDisclosure": "這次錄音的音訊將傳送至 OpenWhispr 進行轉錄。",
+        "download": "下載本機模型",
+        "choose": "選擇轉錄方式"
+      },
       "title": "會議筆記",
       "description": "轉錄與結構化摘要",
       "back": "返回",

@@ -1468,6 +1468,7 @@ export interface LocalModelDownloadStatus {
 }
 
 export interface ParakeetCheckResult {
+  runtimes?: { offline: boolean; online: boolean };
   installed: boolean;
   working: boolean;
   supported?: boolean;

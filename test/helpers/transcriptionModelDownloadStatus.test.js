@@ -61,6 +61,14 @@ test("Parakeet reports its packaged runtime as unsupported on macOS below 15.5",
   });
 });
 
+test("Parakeet reports which packaged runtimes can run installed models", async (t) => {
+  stubMacosVersion(t, "15.5");
+  const manager = new ParakeetManager();
+  manager.serverManager.getBinaryPath = (runtime) => (runtime === "offline" ? "/offline/ws" : null);
+  const status = await manager.checkInstallation();
+  assert.deepEqual(status.runtimes, { offline: true, online: false });
+});
+
 test("Parakeet refuses explicit server startup on unsupported macOS", async (t) => {
   stubMacosVersion(t, "12.7.6");
   const manager = new ParakeetManager();
@@ -338,6 +346,37 @@ test("an Orukeet directory without the sherpa ONNX files is not downloaded", asy
   await fs.writeFile(path.join(modelDirectory, "tokens.txt"), "<blk> 0");
   assert.equal((await manager.checkModelStatus(modelName)).downloaded, true);
 });
+
+for (const [name, Manager, files] of [
+  ["base", WhisperManager, ["ggml-base.bin"]],
+  [
+    "orukeet-v0.1.0",
+    ParakeetManager,
+    ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"],
+  ],
+]) {
+  test(`${name} presence and status distinguish unreadable files from a missing model`, async (t) => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "openwhispr-model-permissions-"));
+    t.after(() => fs.rm(directory, { recursive: true, force: true }));
+    const manager = new Manager();
+    manager.getModelsDir = () => directory;
+    manager.serverManager.getModelsDir = () => directory;
+    const modelDir = Manager === ParakeetManager ? path.join(directory, name) : directory;
+    await fs.mkdir(modelDir, { recursive: true });
+    for (const file of files) await fs.writeFile(path.join(modelDir, file), "fixture");
+    const unreadableFile = path.join(modelDir, files.at(-1));
+    const nativeFs = require("node:fs");
+    const access = nativeFs.accessSync;
+    t.mock.method(nativeFs, "accessSync", (candidate, mode) => {
+      if (candidate === unreadableFile && mode === nativeFs.constants.R_OK) {
+        throw Object.assign(new Error("Permission denied"), { code: "EACCES" });
+      }
+      return access(candidate, mode);
+    });
+    assert.throws(() => manager.isModelDownloaded(name), { code: "EACCES" });
+    await assert.rejects(manager.checkModelStatus(name), { code: "EACCES" });
+  });
+}
 
 test("Orukeet inherits the packaged sherpa macOS floor before download or startup", async (t) => {
   stubMacosVersion(t, "14.8");

@@ -27,6 +27,7 @@ const debugLogger = require("./debugLogger");
 const { ANALYTICS_HISTORY_BACKFILL_VERSION } = require("./analytics");
 const { PARAKEET_UNSUPPORTED_OS_CODE } = require("./parakeetCapability");
 const { getModelType, isSherpaLocalProvider } = require("./parakeetModelInfo");
+const { resolveMeetingLocalModel } = require("./meetingTranscriptionRouting");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { isFromWindow } = require("./ipcSender");
 const { openExternalUrl } = require("./externalUrlOpener");
@@ -10805,6 +10806,9 @@ class IPCHandlers {
     };
 
     const resolveEnterpriseMeetingOptions = async (event, options) => {
+      if (options.provider === "local" && options.localModel == null) {
+        options = { ...options, localModel: resolveMeetingLocalModel(options) };
+      }
       const policy = this.effectivePolicyManager.getCurrent();
       const state = productPolicyState(policy, app.getVersion());
       if (state.status === "error" || (policy.localOnly && options.provider !== "local")) {
@@ -10869,6 +10873,35 @@ class IPCHandlers {
           credentialGeneration: runtime.credentialGeneration,
         },
       };
+    };
+    const assertLocalMeetingModelInstalled = ({ localModel, localProvider }) => {
+      const manager = isSherpaLocalProvider(localProvider)
+        ? this.parakeetManager
+        : this.whisperManager;
+      try {
+        if (manager.isModelDownloaded(localModel)) return;
+      } catch (cause) {
+        throw Object.assign(
+          new Error(`Could not check local meeting model "${localModel}"`, { cause }),
+          {
+            code: "MEETING_LOCAL_MODEL_CHECK_FAILED",
+          }
+        );
+      }
+      throw Object.assign(new Error(`Local meeting model "${localModel}" is not installed`), {
+        code: "MEETING_LOCAL_MODEL_MISSING",
+      });
+    };
+    const acquireLocalMeetingLease = async (options) => {
+      const lease = await this._localModelPolicy?.authorize("transcription", options.localModel);
+      try {
+        if (lease) this._localModelPolicy.assertCurrent(lease);
+        assertLocalMeetingModelInstalled(options);
+        return lease;
+      } catch (error) {
+        if (lease) this._localModelPolicy.release(lease);
+        throw error;
+      }
     };
     const enterpriseMeetingConnectOptions = async (event, options) => {
       if (options.provider !== "enterprise-realtime") return {};
@@ -12345,6 +12378,8 @@ class IPCHandlers {
       }
 
       if (options.provider === "local") {
+        const lease = await acquireLocalMeetingLease(options);
+        if (lease) this._localModelPolicy.release(lease);
         return { success: true };
       }
 
@@ -12413,18 +12448,10 @@ class IPCHandlers {
       }
 
       meetingTranscriptionStartInProgress = true;
-      if (options.provider === "local" && this._localModelPolicy) {
+      if (options.provider === "local") {
         try {
-          this._activeLocalMeetingLease = await this._localModelPolicy.authorize(
-            "transcription",
-            options.localModel
-          );
-          this._localModelPolicy.assertCurrent(this._activeLocalMeetingLease);
+          this._activeLocalMeetingLease = await acquireLocalMeetingLease(options);
         } catch (error) {
-          if (this._activeLocalMeetingLease) {
-            this._localModelPolicy.release(this._activeLocalMeetingLease);
-            this._activeLocalMeetingLease = null;
-          }
           meetingTranscriptionStartInProgress = false;
           return toPolicyFailure(error);
         }

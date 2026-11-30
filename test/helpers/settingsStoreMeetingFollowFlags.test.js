@@ -61,6 +61,38 @@ const meetingRoute = (mod, state) => {
   });
 };
 
+test("a removed inherited or default note model survives restart until an explicit local choice", async (t) => {
+  const { storage } = installBrowserGlobals(t);
+  const vite = await createRendererServer(t);
+  for (const [provider, modelType, dictationKey, inherited, removed] of [
+    ["nvidia", "parakeet", "parakeetModel", "orukeet-v0.1.0", "orukeet-v0.1.0"],
+    ["cohere", "parakeet", "cohereModel", "", "cohere-transcribe-03-2026"],
+    ["whisper", "whisper", "whisperModel", "small", "small"],
+  ]) {
+    storage.clear();
+    storage.setItem("meetingFollowsTranscription", "false");
+    storage.setItem("meetingTranscriptionMode", "local");
+    storage.setItem("meetingLocalTranscriptionProvider", provider);
+    storage.setItem(dictationKey, inherited);
+    vite.moduleGraph.invalidateAll();
+    const settings = await vite.ssrLoadModule("/stores/settingsStore.ts");
+    const wrongManager = modelType === "whisper" ? "parakeet" : "whisper";
+    settings.recordMeetingLocalModelDeletion(wrongManager, removed);
+    assert.equal(settings.getSettings().meetingRemovedLocalModel, "");
+    settings.recordMeetingLocalModelDeletion(modelType, removed);
+    assert.equal(settings.getSettings().meetingRemovedLocalModel, removed);
+    assert.equal(settings.getSettings()[dictationKey], inherited, "deletion preserves Dictation");
+    vite.moduleGraph.invalidateAll();
+    const restarted = await vite.ssrLoadModule("/stores/settingsStore.ts");
+    assert.equal(restarted.getSettings().meetingRemovedLocalModel, removed);
+    restarted.selectMeetingLocalModel("tiny", "whisper");
+    assert.equal(restarted.getSettings().meetingRemovedLocalModel, "");
+    assert.equal(storage.getItem("meetingRemovedLocalModel"), "");
+    assert.equal(storage.getItem("meetingWhisperModel"), "tiny");
+    assert.equal(storage.getItem("meetingLocalTranscriptionProvider"), "whisper");
+  }
+});
+
 test("Note Recording modes survive the follow-flag migration", async (t) => {
   const { storage } = installBrowserGlobals(t);
   const vite = await createRendererServer(t, {

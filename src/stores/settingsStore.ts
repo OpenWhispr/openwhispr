@@ -68,7 +68,10 @@ import { OPENROUTER_DEFAULT_MODEL } from "../utils/openRouterModels";
 // cycle.
 import { readCachedTinfoilModels } from "../models/tinfoilModelCache";
 import { queueRetiredModelSwitch, recordRetiredModelSwitch } from "./retiredModelSwitchStore";
-import { MEETING_STREAMING_PROVIDER_IDS } from "../helpers/meetingTranscriptionRouting";
+import {
+  MEETING_STREAMING_PROVIDER_IDS,
+  resolveMeetingLocalModel,
+} from "../helpers/meetingTranscriptionRouting";
 import { STREAMING_ONLY_PROVIDERS } from "../helpers/transcriptionRoute";
 import {
   isUploadOnlyTranscriptionModel,
@@ -1234,6 +1237,7 @@ export interface SettingsState
   meetingLocalTranscriptionProvider: LocalTranscriptionProvider;
   meetingParakeetModel: string;
   meetingCohereModel: string;
+  meetingRemovedLocalModel: string;
   meetingCloudTranscriptionProvider: string;
   meetingCloudTranscriptionModel: string;
   meetingCloudTranscriptionBaseUrl: string;
@@ -2071,6 +2075,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   meetingLocalTranscriptionProvider: readScopedLocalProvider("meetingLocalTranscriptionProvider"),
   meetingParakeetModel: readString("meetingParakeetModel", ""),
   meetingCohereModel: readString("meetingCohereModel", ""),
+  meetingRemovedLocalModel: readString("meetingRemovedLocalModel", ""),
   meetingCloudTranscriptionProvider: readString("meetingCloudTranscriptionProvider", ""),
   meetingCloudTranscriptionModel: readString("meetingCloudTranscriptionModel", ""),
   meetingCloudTranscriptionBaseUrl: readString("meetingCloudTranscriptionBaseUrl", ""),
@@ -3748,6 +3753,60 @@ export function selectPolicyEffectiveSettings(
 
 export function getSettings(): SettingsState {
   return selectPolicyEffectiveSettings(useSettingsStore.getState(), usePolicyStore.getState());
+}
+
+const MEETING_MODEL_KEYS = {
+  whisper: "meetingWhisperModel",
+  nvidia: "meetingParakeetModel",
+  cohere: "meetingCohereModel",
+} as const;
+
+export function selectSavedMeetingLocalModel(state: SettingsState): string {
+  return state.meetingRemovedLocalModel
+    ? ""
+    : state[MEETING_MODEL_KEYS[state.meetingLocalTranscriptionProvider]];
+}
+
+export function meetingUsesLocalModel(modelType: "whisper" | "parakeet", modelId: string): boolean {
+  const state = getSettings();
+  if (
+    state.meetingTranscriptionMode !== "local" ||
+    state.meetingRemovedLocalModel ||
+    state.policyBlockedLocalScopes?.includes("meeting") ||
+    getManagedScopeResolution("transcription", state.enterpriseTranscriptionSetupMode, "realtime")
+      .kind !== "manual"
+  )
+    return false;
+  const resolved = selectResolvedMeetingTranscription(state);
+  const localProvider = resolved.localTranscriptionProvider;
+  const manager = localProvider === "whisper" ? "whisper" : "parakeet";
+  return (
+    modelType === manager && modelId === resolveMeetingLocalModel({ ...resolved, localProvider })
+  );
+}
+
+export function recordMeetingLocalModelDeletion(
+  modelType: "whisper" | "parakeet",
+  modelId: string
+): void {
+  if (!meetingUsesLocalModel(modelType, modelId)) return;
+  const state = useSettingsStore.getState();
+  const key = MEETING_MODEL_KEYS[state.meetingLocalTranscriptionProvider];
+  // The marker also protects an inherited choice: clearing a field alone would
+  // immediately route the next note to Dictation's model or an engine default.
+  setStringSetting("meetingRemovedLocalModel", modelId);
+  if (state[key] === modelId) setStringSetting(key, "");
+}
+
+export function selectMeetingLocalModel(
+  modelId: string,
+  provider: LocalTranscriptionProvider
+): void {
+  const state = useSettingsStore.getState();
+  setStringSetting(MEETING_MODEL_KEYS[provider], modelId);
+  if (state.meetingLocalTranscriptionProvider !== provider)
+    state.setMeetingLocalTranscriptionProvider(provider);
+  if (state.meetingRemovedLocalModel) setStringSetting("meetingRemovedLocalModel", "");
 }
 
 /**

@@ -51,7 +51,9 @@ function harness({
   };
   const engine = {
     endRecordingSession: () => undefined,
-    setUserRecording() {},
+    setUserRecording(recording) {
+      if (recording) events.push("recording");
+    },
     beginRecordingSession: async () => {},
   };
   const context = {
@@ -62,7 +64,12 @@ function harness({
     app: { getVersion: () => "1.11.1" },
     effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
     ...require("../../src/helpers/productPolicy"),
+    ...require("../../src/helpers/parakeetModelInfo"),
+    ...require("../../src/helpers/policyResponseError"),
+    ...require("../../src/helpers/meetingTranscriptionRouting"),
     _audioFeaturePolicy: { failure: () => null, activeFailure: () => null },
+    _activeLocalMeetingLease: null,
+    whisperManager: { isModelDownloaded: () => true },
     chunkGates,
     lateStreamingFinals,
     systemAudioWarningWindows,
@@ -81,7 +88,10 @@ function harness({
     LOCAL_MEETING_CHUNK_INTERVAL_MS: 5000,
     credentialGeneration: 0,
     getEnterpriseAudioRequest: async () => null,
-    setInterval: () => "local-timer",
+    setInterval: () => {
+      events.push("chunk-timer");
+      return "local-timer";
+    },
     clearInterval: () => {},
   };
   vm.createContext(context);
@@ -106,6 +116,7 @@ function harness({
     let meetingReconnectCount = 0;
     let meetingFatalErrorSent = false;
     let meetingTranscriptionPreparePromise = null;
+    let meetingTranscriptionPrepareInProgress = false;
     let meetingTranscriptionStartInProgress = false;
     let meetingOneOnOneAttendee = null;
     let meetingOneOnOneProfileBound = false;
@@ -137,11 +148,10 @@ function harness({
     const isMeetingStreamingConnected = () => false;
     const getMeetingConnectionKey = () => "local";
     const getMeetingSystemAudioPlan = async () => plannedSystemAudio;
-    const startMeetingSystemAudio = async (_event, systemAudioMode) => ({
-      systemAudioMode,
-      systemAudioStrategy: startedStrategy,
-    });
-    const toPolicyFailure = (error) => ({ success: false, error: error.message });
+    const startMeetingSystemAudio = async (_event, systemAudioMode) => {
+      events.push("system-audio");
+      return { systemAudioMode, systemAudioStrategy: startedStrategy };
+    };
     const buildOrderedTranscriptText = (segments) =>
       segments.map((segment) => segment.text).join(" ").trim();
 
@@ -198,6 +208,7 @@ function harness({
     ${sliceBetween("const transcribeAllLocalBuffers =", "const dropMeetingMicDiarizationCapture =")}
     ${sliceBetween("const rollbackMeetingTranscriptionStart =", "const setupDictationCallbacks =")}
     ${sliceBetween("const assertMeetingAllowed =", "const fetchRealtimeToken =")}
+    ${sliceBetween("const prepareMeetingTranscription =", 'handleAudioFeature("meeting-transcription-prepare"')}
     ${sliceBetween("const startMeetingTranscription =", "const sendMeetingAudio =")}
     ${sliceBetween("const stopMeetingTranscription =", "const meetingTranscriptionLifecycle =")}
 
@@ -210,7 +221,9 @@ function harness({
       timerTick: () => transcribeAllLocalBuffers(),
       stop: (sessionId) => stopMeetingTranscription(sessionId),
       rollback: () => rollbackMeetingTranscriptionStart(),
+      prepare: (options) => prepareMeetingTranscription({ sender: {} }, options).catch(toPolicyFailure),
       start: (options) => startMeetingTranscription({ sender: {} }, options),
+      get startedAt() { return meetingStartedAt; },
       get segments() {
         return meetingDiarizationSegments;
       },
@@ -458,6 +471,73 @@ test("a local meeting lease invalidated during admission is released before retu
   );
   assert.equal(released, 1);
   assert.equal(context._activeLocalMeetingLease, null);
+});
+
+for (const [localProvider, localModel, expectedModel, manager] of [
+  ["whisper", undefined, "base", "whisperManager"],
+  ["nvidia", "orukeet-v0.1.0", "orukeet-v0.1.0", "parakeetManager"],
+  ["cohere", undefined, "cohere-transcribe-03-2026", "parakeetManager"],
+]) {
+  test(`local ${localProvider} prepare and start check the effective model before capture`, async () => {
+    const { api, context, events } = harness();
+    const options = { provider: "local", localProvider, localModel, sessionId: "missing" };
+    let installed = false;
+    const leases = new Set();
+    context._localModelPolicy = {
+      authorize: async (_scope, modelId) => {
+        const lease = { modelId };
+        leases.add(lease);
+        return lease;
+      },
+      assertCurrent(lease) {
+        assert.equal(lease.modelId, expectedModel);
+      },
+      release: (lease) => leases.delete(lease),
+    };
+    context[manager] = { isModelDownloaded: (model) => installed && model === expectedModel };
+    assert.equal((await api.prepare(options)).code, "MEETING_LOCAL_MODEL_MISSING");
+    installed = true;
+    assert.equal((await api.prepare(options)).success, true);
+    assert.equal(leases.size, 0, "preparing must not keep a lease");
+    installed = false;
+    assert.equal((await api.start(options)).code, "MEETING_LOCAL_MODEL_MISSING");
+    assert.equal(leases.size, 0, "a late removal must release the start's lease");
+    assert.equal(context._activeLocalMeetingLease, null);
+    assert.equal(api.startedAt, null);
+    assert.deepEqual(events, [], "the failed start must never reach capture setup");
+    installed = true;
+    assert.equal((await api.start(options)).success, true, "a failed check must permit a retry");
+  });
+}
+
+test("an unreadable local model returns a distinct retryable failure before capture", async () => {
+  const { api, context, events } = harness();
+  context.whisperManager.isModelDownloaded = () => {
+    throw Object.assign(new Error("Permission denied"), { code: "EACCES" });
+  };
+  const options = { provider: "local", localModel: "base", sessionId: "unreadable" };
+  for (const run of [api.prepare, api.start]) {
+    const result = await run(options);
+    assert.equal(result.success, false);
+    assert.equal(result.code, "MEETING_LOCAL_MODEL_CHECK_FAILED");
+  }
+  assert.deepEqual(events, []);
+});
+
+test("a policy-blocked blank model is refused before checking any fallback on disk", async () => {
+  const { api, context, events } = harness();
+  context._localModelPolicy = {
+    authorize: async (_scope, modelId) => {
+      if (modelId === "")
+        throw Object.assign(new Error("Model blocked"), { code: "POLICY_MODEL_BLOCKED" });
+    },
+  };
+  context.whisperManager.isModelDownloaded = () => assert.fail("unexpected storage check");
+  const options = { provider: "local", localModel: "", sessionId: "denied" };
+  for (const run of [api.prepare, api.start]) {
+    assert.equal((await run(options)).code, "POLICY_MODEL_BLOCKED");
+  }
+  assert.deepEqual(events, []);
 });
 
 test("model policy refresh stops only the active local meeting selection before its first native load", () => {

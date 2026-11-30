@@ -18,7 +18,13 @@ import {
   type PolicyDecisionSnapshot,
 } from "../stores/policyRules";
 import type { PolicyScope } from "../types/policy";
-import { clearMissingLocalModelSelections } from "../stores/settingsStore";
+import {
+  clearMissingLocalModelSelections,
+  meetingUsesLocalModel,
+  recordMeetingLocalModelDeletion,
+} from "../stores/settingsStore";
+import { getRunnableSpeechModel } from "../models/registryData.js";
+import type { ConfirmDialogState } from "./useDialogs";
 import { forgetPendingLocalModelById } from "../components/onboarding/pendingLocalModels";
 import "../types/electron";
 
@@ -31,8 +37,17 @@ const PROGRESS_THROTTLE_MS = 100;
  */
 export const LOCAL_MODELS_CHANGED_EVENT = "openwhispr-local-models-changed";
 
-function notifyLocalModelsChanged(): void {
-  window.dispatchEvent(new Event(LOCAL_MODELS_CHANGED_EVENT));
+export interface LocalModelsChange {
+  modelType: ModelType;
+  action: "download" | "delete";
+}
+
+function notifyLocalModelsChanged(modelType: ModelType, action: LocalModelsChange["action"]): void {
+  window.dispatchEvent(
+    new CustomEvent<LocalModelsChange>(LOCAL_MODELS_CHANGED_EVENT, {
+      detail: { modelType, action },
+    })
+  );
 }
 
 export interface DownloadProgress {
@@ -44,6 +59,30 @@ export interface DownloadProgress {
 }
 
 export type ModelType = "whisper" | "llm" | "parakeet";
+
+export function getModelDeleteConfirmation(
+  t: TFunction,
+  modelType: ModelType,
+  modelId: string
+): Omit<ConfirmDialogState, "open" | "onConfirm"> {
+  let description = t("transcription.deleteModel.description");
+  if (modelType !== "llm" && meetingUsesLocalModel(modelType, modelId)) {
+    const model =
+      modelType === "whisper"
+        ? getRunnableSpeechModel("whisperModels", modelId)
+        : getRunnableSpeechModel("parakeetModels", modelId);
+    description = t("transcription.deleteModel.usedByNoteRecording", {
+      model: model?.name ?? modelId,
+    });
+  }
+  return {
+    title: t("transcription.deleteModel.title"),
+    description,
+    confirmText: t("common.delete"),
+    cancelText: t("common.cancel"),
+    variant: "destructive",
+  };
+}
 
 interface UseModelDownloadOptions {
   modelType: ModelType;
@@ -282,7 +321,7 @@ export function useModelDownload({
         ownedRequestsRef.current.set(modelId, { type, error, code, sequence });
         return;
       }
-      if (type === "complete") notifyLocalModelsChanged();
+      if (type === "complete") notifyLocalModelsChanged(modelType, "download");
       if (type === "error" && !isCancellation(error, code)) {
         const message = getDownloadErrorMessage(
           t,
@@ -293,7 +332,7 @@ export function useModelDownload({
       }
       await settleDownload(modelId, sequence);
     },
-    [reportError, settleDownload, t]
+    [modelType, reportError, settleDownload, t]
   );
 
   const handleNativeProgress = useCallback(
@@ -429,7 +468,7 @@ export function useModelDownload({
 
         if (result?.success) {
           succeeded = true;
-          notifyLocalModelsChanged();
+          notifyLocalModelsChanged(modelType, "download");
           const currentPolicy = usePolicyStore.getState();
           // Only the account matters: a rotated token is the same member.
           if (
@@ -500,26 +539,19 @@ export function useModelDownload({
   const deleteModel = useCallback(
     async (modelId: string, onComplete?: () => void) => {
       try {
-        if (modelType === "whisper") {
-          const result = await window.electronAPI?.deleteWhisperModel(modelId);
-          if (result?.success) {
-            toast({
-              title: t("hooks.modelDownload.modelDeleted.title"),
-              description: t("hooks.modelDownload.modelDeleted.descriptionWithSpace", {
-                sizeMb: result.freed_mb,
-              }),
-            });
-          }
-        } else if (modelType === "parakeet") {
-          const result = await window.electronAPI?.deleteParakeetModel(modelId);
-          if (result?.success) {
-            toast({
-              title: t("hooks.modelDownload.modelDeleted.title"),
-              description: t("hooks.modelDownload.modelDeleted.descriptionWithSpace", {
-                sizeMb: result.freed_mb,
-              }),
-            });
-          }
+        if (modelType !== "llm") {
+          const result =
+            modelType === "whisper"
+              ? await window.electronAPI?.deleteWhisperModel(modelId)
+              : await window.electronAPI?.deleteParakeetModel(modelId);
+          if (!result?.success) throw new Error(result?.error ?? "");
+          recordMeetingLocalModelDeletion(modelType, modelId);
+          toast({
+            title: t("hooks.modelDownload.modelDeleted.title"),
+            description: t("hooks.modelDownload.modelDeleted.descriptionWithSpace", {
+              sizeMb: result.freed_mb,
+            }),
+          });
         } else {
           // model-delete reports failure by resolving, not throwing — leaving the
           // model on disk, so the scopes pointing at it must stay untouched.
@@ -531,7 +563,7 @@ export function useModelDownload({
             description: t("hooks.modelDownload.modelDeleted.description"),
           });
         }
-        notifyLocalModelsChanged();
+        notifyLocalModelsChanged(modelType, "delete");
         onComplete?.();
       } catch (error: unknown) {
         const errorMessage = error instanceof Error ? error.message : String(error);

@@ -11,9 +11,13 @@ const {
 } = require("../lib/rendererTestHarness");
 
 const noop = () => {};
-async function renderer(t) {
+async function renderer(t, windowProps = {}) {
   installBrowserGlobals(t, {
-    window: { location: { search: "" }, electronAPI: { getPlatform: () => "darwin" } },
+    window: {
+      location: { search: "" },
+      electronAPI: { getPlatform: () => "darwin" },
+      ...windowProps,
+    },
   });
   return createRendererServer(t, {
     cachePrefix: "openwhispr-oruk-organization-",
@@ -47,6 +51,162 @@ test("all three model pickers restore the Oruk tab from the persisted Orukeet ch
     assert.match(markup, />Orukeet</, transcriptionContext);
     assert.doesNotMatch(markup, />Parakeet TDT/, transcriptionContext);
   }
+});
+
+function findElement(tree, predicate) {
+  if (Array.isArray(tree)) return tree.map((node) => findElement(node, predicate)).find(Boolean);
+  if (!React.isValidElement(tree)) return undefined;
+  return predicate(tree) ? tree : findElement(tree.props.children, predicate);
+}
+
+test("deleting Orukeet warns about notes and refreshes both open speech pickers", async (t) => {
+  let root;
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+  });
+  const orukeet = "orukeet-v0.1.0";
+  const nemotron = "nemotron-speech-streaming-en-0.6b";
+  const events = new EventTarget();
+  const installed = new Set([orukeet, nemotron]);
+  let reads = 0;
+  let finishDelete;
+  const vite = await renderer(t, {
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    dispatchEvent: events.dispatchEvent.bind(events),
+    electronAPI: {
+      onWhisperDownloadProgress: () => noop,
+      onParakeetDownloadProgress: () => noop,
+      listWhisperModels: async () => ({
+        success: true,
+        models: [{ model: "tiny", downloaded: true }],
+      }),
+      listParakeetModels: async () => {
+        reads += 1;
+        return {
+          success: true,
+          models: [orukeet, nemotron].map((model) => ({ model, downloaded: installed.has(model) })),
+        };
+      },
+      deleteParakeetModel: (id) =>
+        new Promise((resolve) => {
+          finishDelete = () => {
+            installed.delete(id);
+            resolve({ success: true });
+          };
+        }),
+    },
+  });
+  const container = installHookDom(t);
+  const { default: Picker } = await vite.ssrLoadModule("/components/TranscriptionModelPicker.tsx");
+  const { MeetingTranscriptionPanel } = await vite.ssrLoadModule(
+    "/components/settings/MeetingSettings.tsx"
+  );
+  const { ToastContext } = await vite.ssrLoadModule("/components/ui/useToast.ts");
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const settings = useSettingsStore.getState;
+  settings().setMeetingTranscriptionMode("local");
+  settings().setMeetingLocalTranscriptionProvider("nvidia");
+  settings().setMeetingParakeetModel(orukeet);
+  settings().setParakeetModel(nemotron);
+  const trees = {};
+  function Dictation() {
+    const model = useSettingsStore((state) => state.parakeetModel);
+    trees.dictation = Picker({
+      transcriptionContext: "dictation",
+      selectedLocalProvider: "nvidia",
+      selectedLocalModel: model,
+      useLocalWhisper: true,
+      onLocalModelSelect: noop,
+      onModeChange: noop,
+    });
+    return null;
+  }
+  function Meeting() {
+    const panel = MeetingTranscriptionPanel();
+    const picker = findElement(panel, (node) => node.type === Picker);
+    trees.meeting = Picker(picker.props);
+    return null;
+  }
+  root = createRoot(container);
+  await React.act(async () =>
+    root.render(
+      React.createElement(
+        ToastContext.Provider,
+        {
+          value: { toast: noop },
+        },
+        React.createElement(Dictation),
+        React.createElement(Meeting)
+      )
+    )
+  );
+  const card = (context, id) => findElement(trees[context], (node) => node.props.modelId === id);
+  const dialog = () =>
+    findElement(trees.dictation, (node) => typeof node.props.onConfirm === "function");
+  const browseOruk = (context) =>
+    findElement(trees[context], (node) =>
+      node.props.providers?.some((provider) => provider.id === "oruk")
+    ).props.onSelect("oruk");
+  assert.equal(card("meeting", orukeet).props.isSelected, true);
+  await React.act(async () => card("dictation", nemotron).props.onDelete());
+  assert.match(dialog().props.description, /re-download/);
+  await React.act(async () => dialog().props.onOpenChange(false));
+  await React.act(async () => browseOruk("dictation"));
+  await React.act(async () => card("dictation", orukeet).props.onDelete());
+  assert.match(dialog().props.description, /Note Recording.*Orukeet|Orukeet.*Note Recording/i);
+  await React.act(async () => dialog().props.onOpenChange(false));
+  assert.equal(finishDelete, undefined);
+  assert.equal(settings().meetingParakeetModel, orukeet);
+
+  // Choosing another model while the IPC is in flight takes precedence.
+  await React.act(async () => card("dictation", orukeet).props.onDelete());
+  let deletion;
+  await React.act(async () => {
+    deletion = dialog().props.onConfirm();
+    settings().setMeetingParakeetModel(nemotron);
+  });
+  const readsBefore = reads;
+  await React.act(async () => {
+    finishDelete();
+    await deletion;
+  });
+  assert.equal(settings().meetingParakeetModel, nemotron);
+  assert.equal(settings().meetingRemovedLocalModel, "");
+  assert.equal(reads - readsBefore, 2, "one inventory read per mounted picker");
+  await React.act(async () => browseOruk("meeting"));
+  for (const context of ["dictation", "meeting"])
+    assert.equal(card(context, orukeet).props.isDownloaded, false);
+
+  // Delete the Note Recording selection without switching away this time.
+  await React.act(async () => {
+    installed.add(orukeet);
+    settings().setMeetingParakeetModel(orukeet);
+    events.dispatchEvent(new Event("openwhispr-local-models-changed"));
+  });
+  await React.act(async () => card("dictation", orukeet).props.onDelete());
+  await React.act(async () => {
+    deletion = dialog().props.onConfirm();
+    finishDelete();
+    await deletion;
+  });
+  assert.equal(settings().meetingRemovedLocalModel, orukeet);
+  assert.equal(localStorage.getItem("meetingRemovedLocalModel"), orukeet);
+  assert.equal(settings().meetingParakeetModel, "");
+  assert.equal(settings().parakeetModel, nemotron);
+  await React.act(async () => browseOruk("meeting"));
+  for (const context of ["dictation", "meeting"])
+    assert.equal(card(context, orukeet).props.isDownloaded, false);
+
+  // The compatibility fallback can switch the provider to one with a remembered model.
+  await React.act(async () => {
+    settings().setMeetingWhisperModel("tiny");
+    settings().setMeetingLocalTranscriptionProvider("whisper");
+  });
+  assert.equal(card("meeting", "tiny").props.isSelected, false);
+  await React.act(async () => card("meeting", "tiny").props.onSelect());
+  assert.equal(settings().meetingRemovedLocalModel, "");
+  assert.equal(card("meeting", "tiny").props.isSelected, true);
 });
 
 test("a saved stock Parakeet choice opens NVIDIA while retaining Oruk as a selectable organization", async (t) => {

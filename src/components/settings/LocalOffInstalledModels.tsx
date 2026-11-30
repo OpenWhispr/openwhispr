@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDialogs } from "../../hooks/useDialogs";
-import { useModelDownload, type ModelType } from "../../hooks/useModelDownload";
+import {
+  getModelDeleteConfirmation,
+  useModelDownload,
+  type ModelType,
+} from "../../hooks/useModelDownload";
 import { usePolicySnapshot } from "../../hooks/usePolicy";
 import { getParakeetModels, getWhisperModels } from "../../models/ModelRegistry";
 import {
@@ -78,10 +82,8 @@ function InstalledModelsOfType({
           onDownload={() => {}}
           onDelete={(modelId) =>
             showConfirmDialog({
-              title: t("transcription.deleteModel.title"),
-              description: t("transcription.deleteModel.description"),
+              ...getModelDeleteConfirmation(t, modelType, modelId),
               onConfirm: () => deleteModel(modelId, refresh),
-              variant: "destructive",
             })
           }
         />

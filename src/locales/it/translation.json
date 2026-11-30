@@ -948,7 +948,8 @@
     "modelCard": "Scheda del modello",
     "deleteModel": {
       "title": "Elimina modello",
-      "description": "Vuoi davvero eliminare questo modello? Per usarlo di nuovo dovrai riscaricarlo."
+      "description": "Vuoi davvero eliminare questo modello? Per usarlo di nuovo dovrai riscaricarlo.",
+      "usedByNoteRecording": "La registrazione note usa {{model}}. Se lo elimini, dovrai scegliere un’altra opzione di trascrizione prima della prossima registrazione."
     },
     "parakeet": {
       "multilingual": "25 lingue",
@@ -4189,6 +4190,21 @@
       "disabledByOrg": "Il caricamento di audio è disattivato dalla tua organizzazione."
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "Scegli come trascrivere questa nota",
+        "missing": "{{model}} non è più installato. La registrazione non è iniziata.",
+        "availableAgain": "{{model}} è di nuovo disponibile. La registrazione non è iniziata.",
+        "inventoryError": "Impossibile verificare i modelli installati. La registrazione non è iniziata.",
+        "installedModels": "Modelli installati",
+        "languages": "Lingue supportate: {{total}}",
+        "recordWith": "Registra con {{model}}",
+        "dictation": "Già installato e in uso per la dettatura. Sarà il modello per la registrazione delle note.",
+        "local": "Già installato. Sarà il modello per la registrazione delle note.",
+        "cloud": "Usa il cloud per questa registrazione",
+        "cloudDisclosure": "L’audio di questa registrazione verrà inviato a OpenWhispr per la trascrizione.",
+        "download": "Scarica un modello locale",
+        "choose": "Scegli la trascrizione"
+      },
       "title": "Note delle riunioni",
       "description": "Trascrizioni e riassunti strutturati",
       "back": "Indietro",

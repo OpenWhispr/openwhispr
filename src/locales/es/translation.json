@@ -948,7 +948,8 @@
     "modelCard": "Ficha del modelo",
     "deleteModel": {
       "title": "Eliminar modelo",
-      "description": "¿Seguro que quieres eliminar este modelo? Tendrás que descargarlo otra vez para usarlo."
+      "description": "¿Seguro que quieres eliminar este modelo? Tendrás que descargarlo otra vez para usarlo.",
+      "usedByNoteRecording": "La grabación de notas usa {{model}}. Si lo eliminas, tendrás que elegir otra opción de transcripción antes de tu próxima grabación."
     },
     "parakeet": {
       "multilingual": "25 idiomas",
@@ -4241,6 +4242,21 @@
       "disabledByOrg": "Tu organización ha desactivado la carga de audio."
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "Elige cómo transcribir esta nota",
+        "missing": "{{model}} ya no está instalado. La grabación aún no ha comenzado.",
+        "availableAgain": "{{model}} vuelve a estar disponible. La grabación aún no ha comenzado.",
+        "inventoryError": "No se han podido comprobar los modelos instalados. La grabación aún no ha comenzado.",
+        "installedModels": "Modelos instalados",
+        "languages": "Idiomas compatibles: {{total}}",
+        "recordWith": "Grabar con {{model}}",
+        "dictation": "Ya está instalado y se usa para el dictado. Será tu modelo para la grabación de notas.",
+        "local": "Ya está instalado. Será tu modelo para la grabación de notas.",
+        "cloud": "Usar la nube para esta grabación",
+        "cloudDisclosure": "El audio de esta grabación se enviará a OpenWhispr para su transcripción.",
+        "download": "Descargar un modelo local",
+        "choose": "Elegir transcripción"
+      },
       "title": "Notas de reunión",
       "description": "Transcripciones y resúmenes estructurados",
       "back": "Atrás",
