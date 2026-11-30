@@ -16,6 +16,16 @@ let policy;
 let prompt;
 let choiceLog;
 
+async function checkCandidate(provider, modelId) {
+  const { checkMeetingRecoveryInstallation, isMeetingRecoveryCandidateEligible } =
+    await vite.ssrLoadModule("/helpers/meetingRecoveryCandidates.ts");
+  return isMeetingRecoveryCandidateEligible(
+    provider,
+    modelId,
+    await checkMeetingRecoveryInstallation(provider, modelId)
+  );
+}
+
 test.before(async (t) => {
   ({ happyWindow: browser, createRoot } = await installHappyDom());
   Object.defineProperty(globalThis, "localStorage", {
@@ -58,6 +68,7 @@ test.beforeEach(() => {
     useLocalWhisper: true,
     transcriptionMode: "local",
     preferredLanguage: "en",
+    spokenLanguages: [],
     localTranscriptionProvider: "nvidia",
     parakeetModel: NEMOTRON,
   });
@@ -78,8 +89,9 @@ test.beforeEach(() => {
 });
 
 test("ranks Dictation before registry recommendations and excludes incompatible or blocked models", async () => {
-  const { loadMeetingRecoveryCandidates, isMeetingRecoveryCandidateEligible } =
-    await vite.ssrLoadModule("/helpers/meetingRecoveryCandidates.ts");
+  const { loadMeetingRecoveryCandidates } = await vite.ssrLoadModule(
+    "/helpers/meetingRecoveryCandidates.ts"
+  );
   const ids = async () =>
     (await loadMeetingRecoveryCandidates()).map((candidate) => candidate.modelId);
   assert.deepEqual((await ids()).slice(0, 2), [NEMOTRON, "base"]);
@@ -103,14 +115,48 @@ test("ranks Dictation before registry recommendations and excludes incompatible 
     model,
     downloaded: false,
   });
-  assert.equal(await isMeetingRecoveryCandidateEligible("whisper", "small"), false);
+  assert.equal(await checkCandidate("whisper", "small"), false);
   browser.electronAPI.checkModelStatus = async () => ({ success: false });
-  await assert.rejects(isMeetingRecoveryCandidateEligible("whisper", "small"));
+  await assert.rejects(checkCandidate("whisper", "small"));
+});
+
+test("Auto recovery checks every spoken language against the decoder that will run", async () => {
+  const { loadMeetingRecoveryCandidates } = await vite.ssrLoadModule(
+    "/helpers/meetingRecoveryCandidates.ts"
+  );
+  const multilingual = "nemotron-3.5-asr-streaming-0.6b";
+  const list = browser.electronAPI.listParakeetModels;
+  browser.electronAPI.listParakeetModels = async () => {
+    const inventory = await list();
+    inventory.models.push({ model: multilingual, downloaded: true, success: true });
+    return inventory;
+  };
+  browser.electronAPI.checkParakeetModelStatus = async (model) => ({
+    model,
+    downloaded: true,
+    success: true,
+  });
+  settings.setState({ preferredLanguage: "auto", spokenLanguages: ["ja-JP", "ko"] });
+  const candidates = await loadMeetingRecoveryCandidates();
+  assert.deepEqual(
+    candidates.map(({ modelId }) => modelId),
+    ["base", "small", multilingual]
+  );
+  assert.equal(await checkCandidate("nvidia", NEMOTRON), false);
+  assert.equal(await checkCandidate("cohere", COHERE), false);
+
+  settings.setState({ spokenLanguages: ["en-GB"] });
+  const cohere = (await loadMeetingRecoveryCandidates()).find(({ modelId }) => modelId === COHERE);
+  assert.deepEqual(cohere.languages, ["en"], "Auto starts this decoder in English");
+  settings.setState({ preferredLanguage: "ja-JP" });
+  assert.equal(await checkCandidate("cohere", COHERE), true);
+  assert.equal(await checkCandidate("nvidia", NEMOTRON), false);
 });
 
 test("a working offline Sherpa binary cannot qualify a streaming model", async () => {
-  const { loadMeetingRecoveryCandidates, isMeetingRecoveryCandidateEligible } =
-    await vite.ssrLoadModule("/helpers/meetingRecoveryCandidates.ts");
+  const { loadMeetingRecoveryCandidates } = await vite.ssrLoadModule(
+    "/helpers/meetingRecoveryCandidates.ts"
+  );
   browser.electronAPI.checkParakeetInstallation = async () => ({
     working: true,
     supported: true,
@@ -127,7 +173,7 @@ test("a working offline Sherpa binary cannot qualify a streaming model", async (
     candidates.some((candidate) => candidate.modelId === NEMOTRON),
     false
   );
-  assert.equal(await isMeetingRecoveryCandidateEligible("nvidia", NEMOTRON), false);
+  assert.equal(await checkCandidate("nvidia", NEMOTRON), false);
 });
 
 async function mountChooser(t, request = {}) {
@@ -338,8 +384,9 @@ test("retired saved models omitted from the picker inventory remain available fo
   };
   browser.electronAPI.checkModelStatus = status("whisper");
   browser.electronAPI.checkParakeetModelStatus = status("parakeet");
-  const { loadMeetingRecoveryCandidates, isMeetingRecoveryCandidateEligible } =
-    await vite.ssrLoadModule("/helpers/meetingRecoveryCandidates.ts");
+  const { loadMeetingRecoveryCandidates } = await vite.ssrLoadModule(
+    "/helpers/meetingRecoveryCandidates.ts"
+  );
   const candidates = await loadMeetingRecoveryCandidates("tiny");
   assert.deepEqual(
     candidates.slice(0, 2).map((candidate) => [candidate.modelId, candidate.usedForDictation]),
@@ -352,8 +399,8 @@ test("retired saved models omitted from the picker inventory remain available fo
     ["parakeet", NEMOTRON],
     ["whisper", "tiny"],
   ]);
-  assert.ok(await isMeetingRecoveryCandidateEligible("nvidia", NEMOTRON));
-  assert.ok(await isMeetingRecoveryCandidateEligible("whisper", "tiny"));
+  assert.ok(await checkCandidate("nvidia", NEMOTRON));
+  assert.ok(await checkCandidate("whisper", "tiny"));
   probes.length = 0;
   await loadMeetingRecoveryCandidates(NEMOTRON);
   assert.deepEqual(probes, [["parakeet", NEMOTRON]], "the same saved model is checked once");

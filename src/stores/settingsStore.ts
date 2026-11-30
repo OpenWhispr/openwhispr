@@ -3804,8 +3804,8 @@ export function selectMeetingLocalModel(
 ): void {
   const state = useSettingsStore.getState();
   setStringSetting(MEETING_MODEL_KEYS[provider], modelId);
-  if (state.meetingLocalTranscriptionProvider !== provider)
-    state.setMeetingLocalTranscriptionProvider(provider);
+  // Even a matching provider may only be inherited from Dictation until saved.
+  state.setMeetingLocalTranscriptionProvider(provider);
   if (state.meetingRemovedLocalModel) setStringSetting("meetingRemovedLocalModel", "");
 }
 

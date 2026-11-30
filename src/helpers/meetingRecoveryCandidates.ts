@@ -1,5 +1,6 @@
 import { getRunnableSpeechModel } from "../models/registryData";
 import { resolveMeetingLocalModel } from "./meetingTranscriptionRouting";
+import { resolveSherpaModelLanguage } from "./sherpaModelLanguage.js";
 import { getManagedTranscriptionResolution } from "../services/managedTranscription";
 import {
   isAudioFeatureAllowed,
@@ -59,8 +60,18 @@ function describeCandidate(
   if (!isLocalModelAllowedByPolicy(policy, "transcription", modelId)) return null;
 
   const language = getBaseLanguageCode(settings.preferredLanguage);
-  const languages = sherpa?.supportedLanguages ?? whisperLanguages;
-  if (language && !languages.includes(language)) return null;
+  const fixedLanguage = resolveSherpaModelLanguage(sherpa, language);
+  const languages: readonly string[] = fixedLanguage
+    ? [fixedLanguage]
+    : (sherpa?.supportedLanguages ?? whisperLanguages);
+  const expectedLanguages = language ? [language] : settings.spokenLanguages;
+  if (
+    expectedLanguages.some((code) => {
+      const base = typeof code === "string" && getBaseLanguageCode(code.toLowerCase());
+      return base && !languages.includes(base);
+    })
+  )
+    return null;
   const provider = sherpa
     ? sherpa.modelType === "cohere-transcribe"
       ? "cohere"
@@ -138,10 +149,12 @@ export async function loadMeetingRecoveryCandidates(
   );
 }
 
-export async function isMeetingRecoveryCandidateEligible(
+type MeetingEngineCapability = Pick<ParakeetCheckResult, "working" | "supported" | "runtimes">;
+
+export async function checkMeetingRecoveryInstallation(
   provider: LocalTranscriptionProvider,
   modelId: string
-): Promise<boolean> {
+): Promise<MeetingEngineCapability | null> {
   const api = window.electronAPI;
   const whisper = provider === "whisper";
   const [status, engine] = await Promise.all(
@@ -149,12 +162,25 @@ export async function isMeetingRecoveryCandidateEligible(
       ? ([api.checkModelStatus(modelId), api.checkWhisperInstallation()] as const)
       : ([api.checkParakeetModelStatus(modelId), api.checkParakeetInstallation()] as const)
   );
-  if (!installed(status)) return false;
+  return installed(status) ? engine : null;
+}
+
+export function isMeetingRecoveryCandidateEligible(
+  provider: LocalTranscriptionProvider,
+  modelId: string,
+  capability: MeetingEngineCapability | null
+): boolean {
+  if (!capability) return false;
   const policy = usePolicyStore.getState();
   if (!isAudioFeatureAllowed(policy, "meeting") || getManagedTranscriptionResolution("realtime"))
     return false;
   return (
-    describeCandidate(whisper ? "whisper" : "parakeet", modelId, engine, getSettings(), policy)
-      ?.provider === provider
+    describeCandidate(
+      provider === "whisper" ? "whisper" : "parakeet",
+      modelId,
+      capability,
+      getSettings(),
+      policy
+    )?.provider === provider
   );
 }

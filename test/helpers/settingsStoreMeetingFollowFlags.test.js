@@ -93,6 +93,28 @@ test("a removed inherited or default note model survives restart until an explic
   }
 });
 
+test("confirming a replacement keeps its inherited provider after Dictation switches", async (t) => {
+  installBrowserGlobals(t, {
+    initialStorage: {
+      meetingFollowsTranscription: "false",
+      meetingTranscriptionMode: "local",
+      localTranscriptionProvider: "nvidia",
+      parakeetModel: "orukeet-v0.1.0",
+    },
+  });
+  const vite = await createRendererServer(t);
+  const settings = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  settings.recordMeetingLocalModelDeletion("parakeet", "orukeet-v0.1.0");
+  settings.selectMeetingLocalModel("nemotron-speech-streaming-en-0.6b", "nvidia");
+  settings.getSettings().setLocalTranscriptionProvider("whisper");
+
+  vite.moduleGraph.invalidateAll();
+  const restarted = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const route = meetingRoute(restarted, restarted.getSettings());
+  assert.equal(route.localProvider, "nvidia");
+  assert.equal(route.localModel, "nemotron-speech-streaming-en-0.6b");
+});
+
 test("Note Recording modes survive the follow-flag migration", async (t) => {
   const { storage } = installBrowserGlobals(t);
   const vite = await createRendererServer(t, {

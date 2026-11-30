@@ -76,6 +76,7 @@ import {
   teardownFailedMeetingRecordingSetup,
   type MeetingRecordingStartOperation,
 } from "../helpers/meetingRecordingSession";
+import { getMeetingNoteRecordingArgs } from "../helpers/meetingRecordingNote";
 import { persistFinalTranscriptAroundStop } from "../helpers/meetingTranscriptPersistence";
 
 export interface TranscriptSegment {
@@ -652,40 +653,54 @@ function isMeetingAllowedByPolicy(policy: PolicyDecisionSnapshot): boolean {
   );
 }
 
-async function resolveReadyMeetingOptions(
+async function resolveReadyMeetingStart(
   operation: MeetingRecordingStartOperation,
   args: StartRecordingArgs,
   previousIssue?: MeetingModelIssue
-): Promise<ReturnType<typeof getMeetingTranscriptionOptions> | null> {
+): Promise<{
+  options: ReturnType<typeof getMeetingTranscriptionOptions>;
+  args: StartRecordingArgs;
+} | null> {
   const options = getMeetingTranscriptionOptions();
-  if (options.provider !== "local" || !("localProvider" in options)) return options;
+  const start = { args, options };
+  if (options.provider !== "local" || !("localProvider" in options)) return start;
 
   const removed = getSettings().meetingRemovedLocalModel;
   const modelId = removed || options.localModel;
+  // A saved deletion names the model, even if the selected provider has since changed.
+  const modelProvider = removed ? undefined : options.localProvider;
   // A deliberately blank, policy-revoked model is refused by main.
-  if (!modelId) return options;
+  if (!modelId) return start;
   const issue =
     previousIssue?.modelId === modelId
       ? previousIssue
-      : await checkMeetingModel(options.localProvider, modelId);
-  if (!issue && !removed) return options;
+      : await checkMeetingModel(modelProvider, modelId);
+  if (!issue && !removed) return start;
+  // Release suppression of unrelated reminders while this note waits for a user choice.
+  if (args.noteSessionId) {
+    await window.electronAPI.meetingNoteOpenedWithoutRecording?.(args.noteSessionId);
+    if (!operation.isCurrent()) return null;
+  }
   const choice = await recoverMeetingModel(
     operation,
     issue ?? { modelId, inventoryError: false, modelAvailable: true },
-    options.localProvider,
+    modelProvider,
     awaitingMeetingAdmission?.background ?? false,
-    args.canAutoStart
-  );
-  if (choice === "cancel") return null;
-  if (
-    choice === "cloud"
-      ? !canUseMeetingRecoveryCloud()
-      : !isMeetingAllowedByPolicy(usePolicyStore.getState())
-  )
+    args
+  ).catch((error: unknown) => {
+    if (operation.isCurrent()) reportMeetingError(describeMeetingSetupError(error));
     return null;
-  const confirmed = getMeetingTranscriptionOptions(choice === "cloud");
-  if (choice === "cloud") return confirmed.mode === "openwhispr" ? confirmed : null;
-  return confirmed.provider === "local" ? confirmed : null;
+  });
+  if (!choice) return null;
+  const cloud = choice.mode === "cloud";
+  if (cloud ? !canUseMeetingRecoveryCloud() : !isMeetingAllowedByPolicy(usePolicyStore.getState()))
+    return null;
+  const confirmed = getMeetingTranscriptionOptions(cloud);
+  if (cloud ? confirmed.mode !== "openwhispr" : confirmed.provider !== "local") return null;
+  return {
+    options: confirmed,
+    args: choice.note ? { ...args, ...getMeetingNoteRecordingArgs(choice.note) } : args,
+  };
 }
 
 function reportMeetingError(error: string, extra: Partial<MeetingRecordingState> = {}): void {
@@ -1038,6 +1053,7 @@ export interface StartRecordingArgs {
   expectedCountIsExplicit?: boolean;
   autoEndEligible: boolean;
   startSource?: MeetingStartSource;
+  noteSessionId?: string;
   canAutoStart?: () => boolean;
 }
 
@@ -1194,14 +1210,14 @@ async function startRecordingAttempt(
     // Validate the model before publishing the timer or requesting either device.
     // Admission stays revocable while the user is deciding.
     let initialSystemAudioAccess: SystemAudioAccessResult;
-    let readyOptions: ReturnType<typeof getMeetingTranscriptionOptions> | null = null;
+    let readyStart: Awaited<ReturnType<typeof resolveReadyMeetingStart>> = null;
     try {
       initialSystemAudioAccess =
         (await (api?.checkSystemAudioAccess?.() ?? DEFAULT_SYSTEM_AUDIO_ACCESS)) ??
         getFallbackSystemAudioAccess();
       if (startOperation.isCurrent() && (!args.canAutoStart || args.canAutoStart())) {
-        readyOptions = await resolveReadyMeetingOptions(startOperation, args, previousIssue);
-        if (!readyOptions) automaticStartCancelled = true;
+        readyStart = await resolveReadyMeetingStart(startOperation, args, previousIssue);
+        if (!readyStart) automaticStartCancelled = true;
       } else if (startOperation.isCurrent()) {
         automaticStartSuppressed = true;
       }
@@ -1210,11 +1226,12 @@ async function startRecordingAttempt(
     }
     if (awaitingMeetingAdmission?.sessionId === sessionId) awaitingMeetingAdmission = null;
     if (!startOperation.isCurrent()) automaticStartCancelled = true;
-    if (!readyOptions || automaticStartCancelled) {
+    if (!readyStart || automaticStartCancelled) {
       unsubscribeAdmission?.();
       releaseAdmission();
       return;
     }
+    args = readyStart.args;
     ipcCleanups.push(() => {
       unsubscribeAdmission?.();
       releaseAdmission();
@@ -1396,7 +1413,7 @@ async function startRecordingAttempt(
       });
 
       const startTime = performance.now();
-      const meetingTranscriptionOptions = readyOptions;
+      const meetingTranscriptionOptions = readyStart.options;
       const { initialSystemAudioStrategy, initialDisplayCaptureStrategy, systemCapturePromise } =
         prepareMeetingSystemAudioCapture(initialSystemAudioAccess, beginCapture);
 
@@ -2159,6 +2176,9 @@ export function markRecordingNoteDeletedByUser(noteId: number): () => void {
 // The recording's note was deleted, on its own or with its folder. Saves to it stop at
 // once; unless the user deleted it here, the recording goes on in a copy.
 function noteLeftRecording(noteId: number): void {
+  if (awaitingMeetingAdmission?.noteId === noteId) {
+    void meetingRecordingStartCoordinator.cancelActiveStart(awaitingMeetingAdmission.sessionId);
+  }
   if (!isRecordingFlag || noteId !== useMeetingRecordingStore.getState().recordingNoteId) return;
   recordingNoteDeleted = true;
   if (!recordingNoteDeletedByUser) void startRecordingRescue(noteId);

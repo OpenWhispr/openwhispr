@@ -10,6 +10,7 @@ const fs = require("fs");
 const fsPromises = require("fs").promises;
 const path = require("path");
 const debugLogger = require("./debugLogger");
+const { listSpeechModelInventory } = require("./localTranscriptionModels");
 const { warnGpuFallback } = require("./gpuFallbackLog");
 const {
   downloadFile,
@@ -1051,19 +1052,7 @@ class WhisperManager extends EventEmitter {
   }
 
   async listWhisperModels() {
-    const models = getValidModelNames();
-    const modelInfo = [];
-
-    for (const model of models) {
-      const status = await this.checkModelStatus(model);
-      modelInfo.push(status);
-    }
-
-    return {
-      models: modelInfo,
-      cache_dir: this.getModelsDir(),
-      success: true,
-    };
+    return listSpeechModelInventory(this, getValidModelNames());
   }
 
   async deleteWhisperModel(modelName) {

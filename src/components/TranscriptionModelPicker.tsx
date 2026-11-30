@@ -87,6 +87,7 @@ import type { LocalTranscriptionProvider, ParakeetCheckResult } from "../types/e
 
 interface LocalModel {
   model: string;
+  success?: boolean;
   size_mb?: number;
   downloaded?: boolean;
 }
@@ -751,7 +752,7 @@ export default function TranscriptionModelPicker({
     // committed selection can be a foreign id (a Parakeet model while nvidia
     // is committed) — only replace ids this list owns.
     const currentEntry = loadedModels.find((m) => m.model === current);
-    if (!currentEntry || currentEntry.downloaded) return;
+    if (!currentEntry || currentEntry.success === false || currentEntry.downloaded) return;
 
     const downloaded = loadedModels.filter(
       (m) =>
@@ -1509,7 +1510,7 @@ export default function TranscriptionModelPicker({
   }, [effectiveLocal, whisperDownloads, parakeetDownloads]);
 
   const renderLocalModels = () => {
-    const modelsToRender =
+    const modelsToRender: LocalModel[] =
       localModels.length === 0
         ? Object.entries(WHISPER_MODEL_INFO).map(([modelId, info]) => ({
             model: modelId,
@@ -1550,6 +1551,7 @@ export default function TranscriptionModelPicker({
                 policyBlocked={!isLocalModelAllowedByPolicy(policyState, "transcription", modelId)}
                 policyRefusal={localModelRowRefusal(policyState, "transcription")}
                 isDownloaded={model.downloaded ?? false}
+                unavailable={model.success === false}
                 isDownloading={isDownloadingModel(modelId)}
                 isCancelling={isCancellingModel(modelId)}
                 isInstalling={whisperDownloads[modelId]?.phase === "installing"}
@@ -1576,7 +1578,7 @@ export default function TranscriptionModelPicker({
 
   // Organization tabs share the sherpa-onnx inventory and installation backend.
   const renderParakeetModels = () => {
-    const modelsToRender = (
+    const modelsToRender: LocalModel[] = (
       parakeetModels.length === 0
         ? Object.entries(PARAKEET_MODEL_INFO).map(([modelId, info]) => ({
             model: modelId,
@@ -1619,7 +1621,7 @@ export default function TranscriptionModelPicker({
                 }
                 policyBlocked={!isLocalModelAllowedByPolicy(policyState, "transcription", modelId)}
                 policyRefusal={localModelRowRefusal(policyState, "transcription")}
-                unavailable={parakeetCapability?.supported === false}
+                unavailable={model.success === false || parakeetCapability?.supported === false}
                 isDownloaded={model.downloaded ?? false}
                 isDownloading={isDownloadingParakeetModel(modelId)}
                 isCancelling={isCancellingParakeetModel(modelId)}

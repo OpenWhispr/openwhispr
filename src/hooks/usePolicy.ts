@@ -129,14 +129,6 @@ export function useMeetingAutoTranscriptionCheck({
 /** Reactive to both stores — updates when the policy or the relevant settings change. */
 export function useTranscriptionContextAllowed(context: TranscriptionPolicyContext): boolean {
   const snapshot = usePolicySnapshot();
-  const selection = useSettingsStore(
-    useShallow((settings) =>
-      getTranscriptionSelection(selectPolicyEffectiveSettings(settings, snapshot), context)
-    )
-  );
-  const canChooseModel = useSettingsStore(
-    (settings) => context === "meeting" && canChooseMeetingModel(snapshot, settings)
-  );
   const setupMode = useSettingsStore((settings) => settings.enterpriseTranscriptionSetupMode);
   const managed = useManagedScopeResolution(
     "transcription",
@@ -147,10 +139,16 @@ export function useTranscriptionContextAllowed(context: TranscriptionPolicyConte
   // may refuse. A meeting's setup error still reaches the start, which reports it.
   const usesManagedRoute =
     managed.kind === "managed" || (context === "meeting" && managed.kind === "error");
-  return (
-    isAudioFeatureAllowed(snapshot, context) &&
-    (usesManagedRoute || canChooseModel || isTranscriptionSelectionAllowed(snapshot, selection))
-  );
+  const featureAllowed = isAudioFeatureAllowed(snapshot, context);
+  return useSettingsStore((settings) => {
+    if (!featureAllowed) return false;
+    if (usesManagedRoute) return true;
+    const effective = selectPolicyEffectiveSettings(settings, snapshot);
+    return (
+      (context === "meeting" && canChooseMeetingModel(snapshot, effective)) ||
+      isTranscriptionSelectionAllowed(snapshot, getTranscriptionSelection(effective, context))
+    );
+  });
 }
 
 /** Why the personal selection is refused, when choosing another local model would fix it. */

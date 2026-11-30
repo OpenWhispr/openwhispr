@@ -366,15 +366,33 @@ for (const [name, Manager, files] of [
     for (const file of files) await fs.writeFile(path.join(modelDir, file), "fixture");
     const unreadableFile = path.join(modelDir, files.at(-1));
     const nativeFs = require("node:fs");
-    const access = nativeFs.accessSync;
-    t.mock.method(nativeFs, "accessSync", (candidate, mode) => {
-      if (candidate === unreadableFile && mode === nativeFs.constants.R_OK) {
+    const open = nativeFs.openSync;
+    t.mock.method(nativeFs, "openSync", (candidate, ...args) => {
+      // NTFS can allow attribute checks while denying an actual read handle.
+      if (candidate === unreadableFile) {
         throw Object.assign(new Error("Permission denied"), { code: "EACCES" });
       }
-      return access(candidate, mode);
+      return open(candidate, ...args);
     });
     assert.throws(() => manager.isModelDownloaded(name), { code: "EACCES" });
     await assert.rejects(manager.checkModelStatus(name), { code: "EACCES" });
+    const sibling = Manager === WhisperManager ? "tiny" : "parakeet-tdt-110m-en";
+    if (Manager === WhisperManager) {
+      await fs.writeFile(path.join(directory, "ggml-tiny.bin"), "fixture");
+    } else {
+      const siblingDir = path.join(directory, sibling);
+      await fs.mkdir(siblingDir);
+      for (const file of files) await fs.writeFile(path.join(siblingDir, file), "fixture");
+    }
+    const inventory =
+      Manager === WhisperManager
+        ? await manager.listWhisperModels()
+        : await manager.listParakeetModels();
+    assert.equal(inventory.success, true);
+    const failed = inventory.models.find((row) => row.model === name);
+    assert.equal(failed.success, false);
+    assert.equal(failed.code, "EACCES");
+    assert.equal(inventory.models.find((row) => row.model === sibling).downloaded, true);
   });
 }
 

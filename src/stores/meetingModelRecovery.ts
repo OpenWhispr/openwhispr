@@ -1,9 +1,13 @@
 import { create } from "zustand";
 import { hasValidatedAuthContext } from "../lib/authRequestContext";
+import { getRunnableSpeechModel, isCatalogPending } from "../models/registryData";
 import { getManagedTranscriptionResolution } from "../services/managedTranscription";
-import { isMeetingRecoveryCandidateEligible } from "../helpers/meetingRecoveryCandidates";
+import {
+  checkMeetingRecoveryInstallation,
+  isMeetingRecoveryCandidateEligible,
+} from "../helpers/meetingRecoveryCandidates";
 import type { MeetingRecordingStartOperation } from "../helpers/meetingRecordingSession";
-import type { LocalTranscriptionProvider } from "../types/electron";
+import type { LocalTranscriptionProvider, NoteItem } from "../types/electron";
 import { getSettings, selectMeetingLocalModel } from "./settingsStore";
 import { isAudioFeatureAllowed, isModeAllowedByPolicy } from "./policyRules";
 import { usePolicyStore } from "./policyStore";
@@ -61,15 +65,20 @@ export function canUseMeetingRecoveryCloud(): boolean {
 }
 
 export async function checkMeetingModel(
-  provider: LocalTranscriptionProvider,
+  provider: LocalTranscriptionProvider | undefined,
   modelId: string
 ): Promise<MeetingModelIssue | null> {
   try {
     const api = window.electronAPI;
-    const result =
-      provider === "whisper"
-        ? await api.checkModelStatus(modelId)
-        : await api.checkParakeetModelStatus(modelId);
+    const whisper = provider
+      ? provider === "whisper"
+      : Boolean(getRunnableSpeechModel("whisperModels", modelId));
+    if (!provider && !whisper && !getRunnableSpeechModel("parakeetModels", modelId)) {
+      return { modelId, inventoryError: isCatalogPending() };
+    }
+    const result = whisper
+      ? await api.checkModelStatus(modelId)
+      : await api.checkParakeetModelStatus(modelId);
     if (result?.success && result.downloaded) return null;
     return { modelId, inventoryError: !result?.success };
   } catch {
@@ -80,10 +89,10 @@ export async function checkMeetingModel(
 export async function recoverMeetingModel(
   operation: MeetingRecordingStartOperation,
   issue: MeetingModelIssue,
-  provider: LocalTranscriptionProvider,
+  provider: LocalTranscriptionProvider | undefined,
   background: boolean,
-  canAutoStart?: () => boolean
-): Promise<"local" | "cloud" | "cancel"> {
+  { noteId, canAutoStart }: { noteId: number | null; canAutoStart?: () => boolean }
+): Promise<{ mode: "local" | "cloud"; note: NoteItem | null } | null> {
   const { sessionId } = operation;
   const accountId = usePolicyStore.getState().accountId;
   const workspaceId = useWorkspaceStore.getState().activeWorkspaceId;
@@ -111,21 +120,29 @@ export async function recoverMeetingModel(
       };
       continue;
     }
-    if (choice.kind === "cloud" && canUseMeetingRecoveryCloud()) return "cloud";
+    let capability: Awaited<ReturnType<typeof checkMeetingRecoveryInstallation>> = null;
     if (choice.kind === "local") {
       try {
-        if (await isMeetingRecoveryCandidateEligible(choice.provider, choice.modelId)) {
-          if (!current()) break;
-          selectMeetingLocalModel(choice.modelId, choice.provider);
-          return "local";
-        }
+        capability = await checkMeetingRecoveryInstallation(choice.provider, choice.modelId);
       } catch {
         issue = { ...issue, inventoryError: true };
         continue;
       }
+      if (!current()) break;
+    }
+    // Read last so a speaker edit or a deletion during the model check is observed.
+    const note = noteId == null ? null : await window.electronAPI.getNote(noteId);
+    if ((noteId != null && (!note || note.deleted_at)) || !current()) break;
+    if (choice.kind === "cloud" && canUseMeetingRecoveryCloud()) return { mode: "cloud", note };
+    if (
+      choice.kind === "local" &&
+      isMeetingRecoveryCandidateEligible(choice.provider, choice.modelId, capability)
+    ) {
+      selectMeetingLocalModel(choice.modelId, choice.provider);
+      return { mode: "local", note };
     }
     // Refresh the options when the inventory changes under the user's click.
     issue = { ...issue, inventoryError: false };
   }
-  return "cancel";
+  return null;
 }

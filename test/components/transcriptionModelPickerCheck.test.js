@@ -566,6 +566,32 @@ const managedSpeech = (allowedLocalModels) =>
 const localTabs = (panel) => panel.find((node) => node.props?.selectedId !== undefined)[0];
 const tabIds = (panel) => localTabs(panel).props.providers.map((tab) => tab.id);
 
+test("an unreadable Whisper row preserves the saved selection and leaves healthy rows usable", async (t) => {
+  const selections = [];
+  const panel = await mount(t, {
+    overrides: {
+      mode: "local",
+      selectedLocalProvider: "whisper",
+      selectedLocalModel: "base",
+      onLocalModelSelect: (model) => selections.push(model),
+    },
+    electronAPI: {
+      ...DOWNLOADS,
+      listWhisperModels: async () => ({
+        success: true,
+        models: [
+          { model: "base", downloaded: false, success: false, code: "EACCES" },
+          { model: "tiny", downloaded: true, success: true },
+        ],
+      }),
+    },
+  });
+  assert.deepEqual(selections, []);
+  assert.equal(panel.find((node) => node.props?.modelId === "base")[0].props.unavailable, true);
+  await act(async () => panel.find((node) => node.props?.modelId === "tiny")[0].props.onSelect());
+  assert.deepEqual(selections, ["tiny"]);
+});
+
 test("opening Note Recording leaves a missing Whisper selection for the user to replace", async (t) => {
   const selections = [];
   const panel = await mount(t, {

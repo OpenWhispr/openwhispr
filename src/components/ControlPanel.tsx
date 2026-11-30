@@ -522,7 +522,8 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                   note,
                   recordingRecorderName(note, recordingUser, translate),
                   "prompt",
-                  args.canAutoStart
+                  args.canAutoStart,
+                  data.noteSessionId
                 ),
               restoreFromMeetingMode: () => window.electronAPI?.restoreFromMeetingMode?.(),
               onSuppressed: () =>
