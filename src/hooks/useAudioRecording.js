@@ -14,7 +14,7 @@ import {
   dismissPastePermissionNotice,
 } from "../utils/permissions";
 import { needsSttConfigBeforeStart } from "../helpers/sttConfigPolicy";
-import { isManagedOrukeetStream } from "../helpers/transcriptionFallback";
+import { isByokAssemblyAiStream, isManagedOrukeetStream } from "../helpers/transcriptionFallback";
 import {
   effectiveLocalHistoryEnabled,
   isAgentAllowed,
@@ -346,7 +346,7 @@ export const useAudioRecording = (toast, options = {}) => {
         const { cloudTranscriptionMode } = getSettings();
         const managedOrukeet = isManagedOrukeetStream({ providerName, cloudTranscriptionMode });
         const startEffectsOnReport =
-          managedOrukeet || (providerName === "assemblyai" && cloudTranscriptionMode === "byok");
+          managedOrukeet || isByokAssemblyAiStream({ providerName, cloudTranscriptionMode });
         startEffectsOnReportRef.current = startEffectsOnReport;
         startCuePendingRef.current = startEffectsOnReport;
         const didStart = usesStreaming
@@ -361,7 +361,9 @@ export const useAudioRecording = (toast, options = {}) => {
           return false;
         }
         recordingStarted = didStart;
-        if (didStart) {
+        // A stop during the connect can finish the dictation inside the start;
+        // its result pill stays.
+        if (didStart && (manager.getState().isRecording || !stopRequestedDuringStartRef.current)) {
           dictationErrorGenerationRef.current += 1;
           dismissDictationError?.();
         }

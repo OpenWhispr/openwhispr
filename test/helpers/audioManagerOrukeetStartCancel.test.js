@@ -313,7 +313,9 @@ test("another provider's audio still goes to main as it is captured", async (t) 
   assert.equal(calls.sent.length, 1);
 });
 
-test("AssemblyAI paces startup PCM before forwarding live audio in order", async (t) => {
+// A paced replay never catches up, so live audio and the stop would trail the
+// connect wait for the whole take.
+test("AssemblyAI sends the opening audio at once when ready, then live audio as captured", async (t) => {
   const { manager, connect, calls, vite } = await load(t, { providerName: "assemblyai" });
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   useSettingsStore.setState({ cloudTranscriptionMode: "byok" });
@@ -327,15 +329,9 @@ test("AssemblyAI paces startup PCM before forwarding live audio in order", async
 
   connect.resolve({ success: true });
   assert.equal(await starting, true);
-  speak(manager, live);
-  assert.deepEqual(calls.sent, [first], "start must not burst the buffered frames");
-  t.mock.timers.tick(49);
-  assert.deepEqual(calls.sent, [first]);
-  t.mock.timers.tick(1);
   assert.deepEqual(calls.sent, [first, second]);
-  t.mock.timers.tick(50);
+  speak(manager, live);
   assert.deepEqual(calls.sent, [first, second, live]);
-  t.mock.timers.tick(50);
 });
 
 test("stopping AssemblyAI during connection closes capture before sending opening audio", async (t) => {
@@ -370,14 +366,10 @@ test("stopping AssemblyAI during connection closes capture before sending openin
   assert.equal(trackStopped, true);
   receiveFrame({ data: new Int16Array(800).fill(111).buffer });
   connect.resolve({ success: true });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(calls.sent, [opening]);
 
-  t.mock.timers.tick(50);
+  // No timer advances: the stop must not wait on a replay backlog.
   const paddedTail = new Int16Array(800);
   paddedTail[0] = 67;
-  assert.deepEqual(calls.sent, [opening, paddedTail.buffer]);
-  t.mock.timers.tick(50);
   assert.deepEqual(await finalized.promise, [opening, paddedTail.buffer]);
   assert.equal(await starting, true);
 });

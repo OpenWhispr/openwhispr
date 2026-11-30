@@ -106,6 +106,7 @@ import {
   resolveSelfHostedTranscriptionModel,
 } from "./selfHostedTranscription";
 import {
+  isByokAssemblyAiStream,
   isManagedOrukeetStream,
   isTranscriptionPolicyRefusal,
   resolveStreamingFallbackTarget,
@@ -234,18 +235,8 @@ const MIN_UNIQUE_WORD_GAIN = 2;
 function createAssemblyAiAudioQueue(send) {
   const frames = [];
   let state = "pending";
-  let timer = null;
-  let resolveDrain = null;
 
-  const sendNext = () => {
-    if (state !== "active" || timer !== null) return;
-    const frame = frames.shift();
-    if (!frame) {
-      resolveDrain?.();
-      resolveDrain = null;
-      return;
-    }
-
+  const sendFrame = (frame) => {
     // The last worklet frame can be shorter than the transport's minimum.
     let payload = frame;
     if (frame.byteLength < STREAMING_PCM_FRAME_BYTES) {
@@ -253,41 +244,23 @@ function createAssemblyAiAudioQueue(send) {
       padded.set(new Uint8Array(frame));
       payload = padded.buffer;
     }
-    // Use the actual send time. After a stall, catching up would burst audio
-    // faster than AssemblyAI's realtime rate limit.
-    const samples = payload.byteLength / Int16Array.BYTES_PER_ELEMENT;
-    timer = setTimeout(
-      () => {
-        timer = null;
-        sendNext();
-      },
-      Math.ceil((samples * 1000) / STREAMING_PCM_SAMPLE_RATE)
-    );
     send(payload);
   };
 
   return {
     enqueue(frame) {
-      if (state === "cancelled") return;
-      frames.push(frame);
-      sendNext();
+      if (state === "active") sendFrame(frame);
+      else if (state === "pending") frames.push(frame);
     },
+    // Sends the opening audio at once, as main's own connect buffer does.
     start() {
       if (state === "cancelled") return;
       state = "active";
-      sendNext();
-    },
-    drain() {
-      if (timer === null) return Promise.resolve();
-      return new Promise((resolve) => (resolveDrain = resolve));
+      frames.splice(0).forEach(sendFrame);
     },
     cancel() {
       state = "cancelled";
-      clearTimeout(timer);
-      timer = null;
       frames.length = 0;
-      resolveDrain?.();
-      resolveDrain = null;
     },
   };
 }
@@ -5704,10 +5677,12 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       this._activeStreamingSessionId = sessionId;
       providerName = this.getStreamingProviderName();
       const provider = this.getStreamingProvider(providerName);
-      const assemblyAiAudioQueue =
-        providerName === "assemblyai" && getSettings().cloudTranscriptionMode === "byok"
-          ? createAssemblyAiAudioQueue((frame) => provider.send(frame))
-          : null;
+      const assemblyAiAudioQueue = isByokAssemblyAiStream({
+        providerName,
+        cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
+      })
+        ? createAssemblyAiAudioQueue((frame) => provider.send(frame))
+        : null;
       this._assemblyAiAudioQueue = assemblyAiAudioQueue;
       this._activeStreamingProviderName = providerName;
       this._activeStreamingConfig = { ...this.sttConfig };
@@ -5796,7 +5771,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       const managedOrukeet = isManagedOrukeetStream({ providerName, cloudTranscriptionMode });
       const failsOver = Boolean(this.streamingFallbackRecorder) && managedOrukeet;
       // These routes cue before the session exists. Hold opening audio across
-      // retries, and pace AssemblyAI's replay and live frames on the same queue.
+      // retries; AssemblyAI's waits in its queue.
       let heldFrames = managedOrukeet ? [] : null;
       let workletFlushed = false;
 
@@ -6479,10 +6454,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     }
 
     // 2. Wait for flushed buffer to travel: port -> main thread -> IPC -> WebSocket -> server.
-    //    Then mark streaming done so no further audio is forwarded.
-    if (this._assemblyAiAudioQueue) {
-      await this._assemblyAiAudioQueue.drain();
-    } else if (!provider.finalizeAcknowledged) {
+    //    Then mark streaming done so no further audio is forwarded. AssemblyAI's
+    //    capture already awaited the worklet flush and sent it.
+    if (!this._assemblyAiAudioQueue && !provider.finalizeAcknowledged) {
       await new Promise((resolve) => setTimeout(resolve, 120));
     }
     if (wasCancelled()) return abandonFinalization();
