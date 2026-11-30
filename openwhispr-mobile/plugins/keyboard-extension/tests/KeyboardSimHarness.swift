@@ -371,6 +371,7 @@ private enum SimHarness {
     }
     if arguments.contains("--tests") {
       var checks = TouchChecks()
+      KeyboardTouchTests.checkHostLayout(&checks)
       checkTypingHelp(&checks)
       checkEmojiButtonActivation(&checks)
       log("Typing UI checks on iOS \(UIDevice.current.systemVersion): \(checks.count - checks.failures.count)/\(checks.count) passed")

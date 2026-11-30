@@ -2449,6 +2449,9 @@ class IPCHandlers {
     ipcMain.on("agent-window-drag", (event, dragging) =>
       this.windowManager.agentWindow?.setDragging(event, dragging)
     );
+    ipcMain.on("agent-window-request-started", (event) =>
+      this.windowManager.agentWindow?.requestStarted(event)
+    );
     ipcMain.handle(
       "agent-window-set-layout",
       (event, request) => this.windowManager.agentWindow?.setLayout(event, request) ?? false
@@ -8969,6 +8972,8 @@ class IPCHandlers {
             ...tokenStore.getState(),
             binding: accountScopeBinding.read(),
           }),
+        getSlackWindowTitle: (event) =>
+          this.windowManager?.agentWindow?.slackWindowTitle(event) ?? null,
         findContacts: (query) =>
           searchContacts(this.databaseManager.getContactLookupSources(), query),
         noteAttendees: createNoteAttendeesLookup({
@@ -14516,15 +14521,34 @@ class IPCHandlers {
             if (route.transport === "proxied" && route.provider === "elevenlabs") {
               // No language hint, as for the other uploads: a file is often not
               // in the dictation language.
-              const { text } = await transcribeElevenLabsSpeech({
+              const { text, segments: grouped } = await transcribeElevenLabsSpeech({
                 audioBuffer: fs.readFileSync(realByok),
                 signal,
                 model: route.model,
                 fileName: path.basename(realByok),
                 contentType: providerContentType(realByok),
+                diarize,
+                timestamps,
                 apiKey: apiKey || this.environmentManager.getElevenlabsKey(),
               });
-              return { success: true, text };
+              // The saved segments replace the transcript text, so validate coverage
+              // before accepting either timed or speaker-labelled segments.
+              const segments = mapVerboseSegments(
+                { text, segments: grouped },
+                { preserveSpeakers: diarize }
+              );
+              if (diarize && segments?.some((segment) => segment.speaker)) {
+                return {
+                  success: true,
+                  text: formatSpeakerTranscript(segments),
+                  diarized: true,
+                  segments,
+                };
+              }
+              if (diarize) {
+                debugLogger.warn("ElevenLabs diarization returned no usable speaker segments");
+              }
+              return { success: true, text, ...(segments ? { segments } : {}) };
             }
 
             if (!apiKey && route.provider !== "custom") {
@@ -16155,6 +16179,13 @@ class IPCHandlers {
         if (typeof prefs.meetingProcessDetection === "boolean") {
           this.meetingProcessDetection = prefs.meetingProcessDetection;
         }
+        if (Array.isArray(prefs.meetingDetectionIgnoredApps)) {
+          this.meetingDetectionEngine?.setIgnoredApps(
+            prefs.meetingDetectionIgnoredApps
+              .map((app) => app?.id)
+              .filter((id) => typeof id === "string")
+          );
+        }
         this._syncMeetingDetectorPolicy();
         return { success: true };
       } catch (error) {
@@ -16244,7 +16275,8 @@ class IPCHandlers {
         return { success: false, code: "STALE_NOTIFICATION" };
       const respond = () =>
         this.meetingDetectionEngine.handleNotificationResponse(detectionId, action, options, owner);
-      if (action === "dismiss" || action === "open") return respond();
+      // None of these record, so the recording policy has no say in them.
+      if (action === "dismiss" || action === "open" || action === "ignore") return respond();
       // Join opens the meeting even when the org refuses to let it be recorded;
       // only the recording is subject to the policy.
       if (action === "join") this.meetingDetectionEngine.openNotificationJoinUrl(owner);

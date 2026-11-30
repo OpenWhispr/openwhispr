@@ -2792,6 +2792,9 @@
         "disableAllDescription": "Silence everything except error messages",
         "meetingDetection": "Meeting detection",
         "meetingDetectionDescription": "Notify when a meeting is detected so you can start recording",
+        "ignoredApps": "Ignored apps",
+        "ignoredAppsDescription": "Meeting detection doesn't prompt when these apps use the microphone",
+        "stopIgnoringApp": "Stop ignoring",
         "calendarReminders": "Calendar reminders",
         "calendarRemindersDescription": "Notify when a scheduled meeting is about to start"
       },
@@ -5613,7 +5616,8 @@
       "transcriptionFailed": "Couldn't transcribe that",
       "micUnavailable": "Couldn't open the mic",
       "regenerateFailed": "Couldn't regenerate that answer",
-      "dictationActive": "Dictation is using the mic"
+      "dictationActive": "Dictation is using the mic",
+      "answerAgain": "Answer this question again"
     },
     "composer": {
       "placeholder": "Dictate or type your question…",
@@ -6922,6 +6926,7 @@
     "start": "Take notes",
     "join": "Join and transcribe",
     "joinOnly": "Join meeting",
+    "ignoreApp": "Not a meeting? Don't ask for {{app}}",
     "folders": {
       "choose": "Choose meeting folder",
       "search": "Search folders",

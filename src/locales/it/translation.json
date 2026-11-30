@@ -2037,6 +2037,9 @@
         "disableAllDescription": "Silenzia tutto tranne i messaggi di errore",
         "meetingDetection": "Rilevamento riunioni",
         "meetingDetectionDescription": "Avvisa quando viene rilevata una riunione per avviare la registrazione",
+        "ignoredApps": "App ignorate",
+        "ignoredAppsDescription": "Il rilevamento delle riunioni non avvisa quando queste app usano il microfono",
+        "stopIgnoringApp": "Non ignorare più",
         "calendarReminders": "Promemoria calendario",
         "calendarRemindersDescription": "Avvisa quando una riunione programmata sta per iniziare"
       },
@@ -5275,7 +5278,8 @@
       "transcriptionFailed": "Impossibile trascrivere",
       "micUnavailable": "Microfono non disponibile",
       "regenerateFailed": "Impossibile rigenerare la risposta",
-      "dictationActive": "La dettatura sta usando il microfono"
+      "dictationActive": "La dettatura sta usando il microfono",
+      "answerAgain": "Rispondi di nuovo a questa domanda"
     },
     "composer": {
       "placeholder": "Detta o scrivi la tua domanda…",
@@ -6944,6 +6948,7 @@
     "start": "Prendi appunti",
     "join": "Partecipa e trascrivi",
     "joinOnly": "Partecipa alla riunione",
+    "ignoreApp": "Non è una riunione? Non chiedere per {{app}}",
     "folders": {
       "choose": "Scegli cartella della riunione",
       "search": "Cerca cartelle",
