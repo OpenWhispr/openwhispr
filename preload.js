@@ -91,6 +91,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   agentWindowSetLayout: (request) => ipcRenderer.invoke("agent-window-set-layout", request),
   agentWindowHide: () => ipcRenderer.invoke("agent-window-hide"),
   agentWindowSetDragging: (dragging) => ipcRenderer.send("agent-window-drag", dragging),
+  agentWindowRequestStarted: () => ipcRenderer.send("agent-window-request-started"),
   agentWindowSetVoiceState: (state, attempt) =>
     ipcRenderer.invoke("agent-window-voice-state", state, attempt),
   openAgentWindow: () => ipcRenderer.invoke("open-agent-window"),
@@ -916,6 +917,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   requestSystemAudioAccess: () => ipcRenderer.invoke("request-system-audio-access"),
   openMicrophoneSettings: () => ipcRenderer.invoke("open-microphone-settings"),
   openSoundInputSettings: () => ipcRenderer.invoke("open-sound-input-settings"),
+  openRecordingDevicesSettings: () => ipcRenderer.invoke("open-recording-devices-settings"),
   openAccessibilitySettings: () => ipcRenderer.invoke("open-accessibility-settings"),
   openSystemAudioSettings: () => ipcRenderer.invoke("open-system-audio-settings"),
   openScreenRecordingSettings: () => ipcRenderer.invoke("open-screen-recording-settings"),

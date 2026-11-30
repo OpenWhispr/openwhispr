@@ -29,6 +29,7 @@ export interface ProviderCallParams {
   agentName: string | null;
   config: ReasoningConfig;
   ctx: ProviderContext;
+  onManagedCleanupApplied?: () => void;
 }
 
 export interface InferenceProvider {

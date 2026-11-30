@@ -45,6 +45,11 @@ export function isManagedOrukeetStream({ providerName, cloudTranscriptionMode })
   return providerName === "orukeet" && cloudTranscriptionMode === "openwhispr";
 }
 
+// AssemblyAI with the user's own key, whose opening audio waits in the renderer.
+export function isByokAssemblyAiStream({ providerName, cloudTranscriptionMode }) {
+  return providerName === "assemblyai" && cloudTranscriptionMode === "byok";
+}
+
 // Routes that open a session per recording. The pill, start cue and Escape act while
 // it connects, and the audio spoken meanwhile is held for it.
 export function holdsAudioUntilConnected({ providerName, cloudTranscriptionMode }) {

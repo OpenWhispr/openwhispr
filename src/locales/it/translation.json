@@ -1006,14 +1006,20 @@
         "screenContextSkipped": "Contesto dello schermo ignorato",
         "cloudLimitReached": "Limite cloud settimanale raggiunto",
         "providerRateLimited": "Limite di velocità del provider",
-        "outOfCredits": "Crediti esauriti"
+        "outOfCredits": "Crediti esauriti",
+        "micPermissionDenied": "Accesso al microfono negato",
+        "micNotFound": "Nessun microfono trovato",
+        "micInUse": "Microfono in uso",
+        "micMuted": "Microfono disattivato"
       },
       "fallback": {
         "title": "Modalità fallback",
         "description": "Whisper locale non riuscito. Utilizzata l'API OpenAI."
       },
       "errorActions": {
-        "viewTranscript": "Visualizza trascrizione"
+        "viewTranscript": "Visualizza trascrizione",
+        "openSoundSettings": "Impostazioni audio",
+        "soundSettingsFailed": "Apertura non riuscita"
       },
       "noAudio": {
         "title": "Non abbiamo capito",
@@ -1057,7 +1063,12 @@
         "providerKeyMissing": "Nessuna chiave API impostata per il tuo provider di trascrizione. Aggiungila in Impostazioni → Riconoscimento vocale.",
         "cleanupTruncated": "Il modello IA ha esaurito lo spazio prima di finire la pulizia della dettatura.",
         "cleanupDuplicated": "La pulizia con IA ha ripetuto la trascrizione. Il testo originale è stato conservato.",
-        "cleanupEmptyReply": "Il modello IA ha restituito una risposta vuota invece della dettatura pulita."
+        "cleanupEmptyReply": "Il modello IA ha restituito una risposta vuota invece della dettatura pulita.",
+        "micPermissionDenied": "Concedi l'autorizzazione al microfono nelle impostazioni di sistema e riprova.",
+        "micNotFound": "Nessun microfono rilevato. Collega un microfono e riprova.",
+        "micInUse": "Il microfono è in uso da parte di un'altra applicazione. Chiudi le altre app e riprova.",
+        "micInUseWindows": "Chiudi l’app che usa il microfono e riprova. Per impedire il controllo esclusivo, apri Impostazioni → Sistema → Audio → Altre impostazioni audio (Pannello di controllo audio in Windows 10) → Registrazione. Nelle proprietà del microfono, apri Avanzate e deseleziona «Consenti alle applicazioni di assumere il controllo esclusivo del dispositivo». Applica la modifica, chiudi la finestra Audio e torna al campo di testo prima di riprovare.",
+        "micMuted": "I tuoi microfoni sono rimasti disattivati e non hanno registrato audio. Controlla le impostazioni di ingresso audio e riprova."
       },
       "translationFallback": {
         "unreachableTitle": "Traduzione non disponibile",
@@ -2047,6 +2058,9 @@
         "disableAllDescription": "Silenzia tutto tranne i messaggi di errore",
         "meetingDetection": "Rilevamento riunioni",
         "meetingDetectionDescription": "Avvisa quando viene rilevata una riunione per avviare la registrazione",
+        "ignoredApps": "App ignorate",
+        "ignoredAppsDescription": "Il rilevamento delle riunioni non avvisa quando queste app usano il microfono",
+        "stopIgnoringApp": "Non ignorare più",
         "calendarReminders": "Promemoria calendario",
         "calendarRemindersDescription": "Avvisa quando una riunione programmata sta per iniziare"
       },
@@ -4468,6 +4482,7 @@
         "finalizing": "Finalizzazione dei partecipanti…",
         "justYou": "Solo tu",
         "assumedHint": "si presumono 2 — modifica se sono di più",
+        "assumedHintAuto": "si presumono 2 — gli altri vengono rilevati automaticamente",
         "speakersLabel": "Partecipanti",
         "labelToggle": "Etichetta i partecipanti",
         "toggleAria": "Attiva/disattiva l'identificazione dei partecipanti per questa registrazione",
@@ -5287,7 +5302,8 @@
       "transcriptionFailed": "Impossibile trascrivere",
       "micUnavailable": "Microfono non disponibile",
       "regenerateFailed": "Impossibile rigenerare la risposta",
-      "dictationActive": "La dettatura sta usando il microfono"
+      "dictationActive": "La dettatura sta usando il microfono",
+      "answerAgain": "Rispondi di nuovo a questa domanda"
     },
     "composer": {
       "placeholder": "Detta o scrivi la tua domanda…",
@@ -6870,6 +6886,7 @@
     "start": "Prendi appunti",
     "join": "Partecipa e trascrivi",
     "joinOnly": "Partecipa alla riunione",
+    "ignoreApp": "Non è una riunione? Non chiedere per {{app}}",
     "folders": {
       "choose": "Scegli cartella della riunione",
       "search": "Cerca cartelle",

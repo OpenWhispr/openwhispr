@@ -13,8 +13,9 @@ import {
   isPastePermissionNoticeDismissed,
   dismissPastePermissionNotice,
 } from "../utils/permissions";
+import { getCachedPlatform } from "../utils/platform";
 import { needsSttConfigBeforeStart } from "../helpers/sttConfigPolicy";
-import { holdsAudioUntilConnected } from "../helpers/transcriptionFallback";
+import { holdsAudioUntilConnected, isByokAssemblyAiStream } from "../helpers/transcriptionFallback";
 import {
   effectiveLocalHistoryEnabled,
   isAgentAllowed,
@@ -53,6 +54,7 @@ const WAYLAND_CLIPBOARD_REASON_KEYS = {
   "wl-copy-failed": "wlCopyFailed",
 };
 const DEMO_AUDIO_LEVEL_INTERVAL_MS = 80;
+const EXCLUSIVE_MODE_STEPS_DURATION_MS = 15000;
 
 function isDictationRecordingAllowed(policyState = usePolicyStore.getState()) {
   return (
@@ -344,12 +346,13 @@ export const useAudioRecording = (toast, options = {}) => {
         const usesStreaming = manager.shouldUseStreaming();
         const providerName = usesStreaming ? manager.getStreamingProviderName?.() : null;
         if (providerName === "sarvam" && stopRequestedDuringStartRef.current) return false;
+        const streamRoute = {
+          providerName,
+          cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
+        };
         const connectsPerRecording =
           usesStreaming &&
-          holdsAudioUntilConnected({
-            providerName,
-            cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
-          });
+          (holdsAudioUntilConnected(streamRoute) || isByokAssemblyAiStream(streamRoute));
         startEffectsOnReportRef.current = connectsPerRecording;
         startCuePendingRef.current = connectsPerRecording;
         const didStart = usesStreaming
@@ -364,7 +367,9 @@ export const useAudioRecording = (toast, options = {}) => {
           return false;
         }
         recordingStarted = didStart;
-        if (didStart) {
+        // A stop during the connect can finish the dictation inside the start;
+        // its result pill stays.
+        if (didStart && (manager.getState().isRecording || !stopRequestedDuringStartRef.current)) {
           dictationErrorGenerationRef.current += 1;
           dismissDictationError?.();
         }
@@ -435,6 +440,10 @@ export const useAudioRecording = (toast, options = {}) => {
         if (!state.isRecording) return manager.cancelStreamingRecording();
         void playStopCue();
         return manager.stopStreamingRecording();
+      }
+      const wasRecording = wasRecordingRef.current;
+      if (audioManagerRef.current?.stopStreamingCaptureDuringStart?.() && wasRecording) {
+        void playStopCue();
       }
       return true;
     }
@@ -617,6 +626,23 @@ export const useAudioRecording = (toast, options = {}) => {
 
       actions.push(...providerErrorActions({ settingsTarget, technicalDetails }, t, isCurrent));
 
+      // The Recording tab is where a mic's exclusive-mode checkbox lives (#1138).
+      const showsExclusiveModeSteps = code === "MIC_IN_USE" && getCachedPlatform() === "win32";
+      if (showsExclusiveModeSteps) {
+        actions.push({
+          label: t("hooks.audioRecording.errorActions.openSoundSettings"),
+          icon: "settings",
+          // Opening the dialog leaves the pill and its steps up.
+          dismissOnClick: false,
+          feedback: {
+            successLabel: t("hooks.audioRecording.errorActions.openSoundSettings"),
+            failureLabel: t("hooks.audioRecording.errorActions.soundSettingsFailed"),
+          },
+          onClick: async () =>
+            (await window.electronAPI?.openRecordingDevicesSettings?.())?.success === true,
+        });
+      }
+
       if (recoverableTranscript) {
         actions.push({
           label: t("hooks.audioRecording.errorActions.viewTranscript"),
@@ -632,7 +658,8 @@ export const useAudioRecording = (toast, options = {}) => {
         description,
         variant: "destructive",
         presentation: "dictation-error",
-        duration,
+        // Long enough to follow the steps into the Sound dialog, still timed.
+        duration: showsExclusiveModeSteps ? EXCLUSIVE_MODE_STEPS_DURATION_MS : duration,
         actions,
       });
     };
@@ -647,6 +674,13 @@ export const useAudioRecording = (toast, options = {}) => {
       }) => {
         // A cancelled start may finish opening the mic just before its caller disposes it.
         if (isRecording && recordingAttemptRef.current?.abandoned) return;
+        if (
+          isRecording &&
+          stopRequestedDuringStartRef.current &&
+          audioManagerRef.current?.stopStreamingCaptureDuringStart?.()
+        ) {
+          return;
+        }
         reportLifecycle(
           isRecording
             ? "recording"
@@ -656,10 +690,8 @@ export const useAudioRecording = (toast, options = {}) => {
                 ? "preparing"
                 : "idle"
         );
-        // Managed Orukeet and Sarvam act with the pill, not when the start resolves: the
-        // start stays pending on a cold connect for seconds while audio already buffers.
-        // A fallback to batch reports recording again after its not-recording report
-        // released these, so only the cue is once per start.
+        // These routes act at capture start. A fallback can report recording again
+        // after releasing media and Escape, but the cue still plays once per start.
         if (
           isRecording &&
           !wasRecordingRef.current &&

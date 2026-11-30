@@ -115,7 +115,12 @@ import {
   hasTextContent,
   shouldRunTranslateStep,
 } from "../helpers/translationChain";
-import { applyChineseScript, resolveChineseScriptTarget } from "../utils/chineseScript";
+import {
+  applyChineseScript,
+  applyChineseScriptAfterCleanup,
+  getCleanupLanguageContext,
+  resolveChineseScriptTarget,
+} from "../utils/chineseScript";
 import { getAgentName } from "../utils/agentName";
 import HistoryView from "./HistoryView";
 import BackgroundActionToastListener from "./notes/BackgroundActionToastListener";
@@ -882,6 +887,11 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
           // A translation dictation must re-run cleanup-then-translate on retry, not plain cleanup.
           let handledTranslation = false;
           let outputLanguage = transcriptLanguage;
+          let scriptHandledText: string | undefined;
+          let cleanupHandledScript = false;
+          const markScriptHandled = (): void => {
+            cleanupHandledScript = true;
+          };
           if (translationRequested) {
             handledTranslation = true;
             try {
@@ -898,7 +908,7 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
               const agentName = getAgentName();
               const route = resolveReasoningRoute(rawText, settings, agentName, false, true);
               if (route.kind === "translation") {
-                const { text, translated } = await executeTranslationChain({
+                const { text, translated, cleanupRetained } = await executeTranslationChain({
                   text: rawText,
                   cleanupReachable: route.cleanupReachable,
                   runCleanup: (currentText: string) =>
@@ -906,7 +916,11 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                       currentText,
                       getEffectiveCleanupModel(),
                       agentName,
-                      { ...route.cleanupConfig, language: transcriptLanguage }
+                      {
+                        ...route.cleanupConfig,
+                        ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                      },
+                      markScriptHandled
                     ),
                   runTranslate: (currentText: string) =>
                     ReasoningService.processText(currentText, route.model, agentName, route.config),
@@ -941,6 +955,7 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                       "transcription"
                     ),
                 });
+                if (cleanupRetained && cleanupHandledScript) scriptHandledText = text;
                 if (text !== rawText) {
                   const updated = await window.electronAPI.updateTranscriptionText(
                     id,
@@ -988,12 +1003,19 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
               if (providerCleanedText || model || isCloud) {
                 const reasonedText =
                   providerCleanedText ||
-                  (await ReasoningService.processText(rawText, model, getAgentName(), {
-                    language: transcriptLanguage,
-                    disableThinking: getSettings().cleanupDisableThinking,
-                    reasoningEffort: getSettings().cleanupReasoningEffort,
-                    requireCompleteOutput: true,
-                  }));
+                  (await ReasoningService.processText(
+                    rawText,
+                    model,
+                    getAgentName(),
+                    {
+                      ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                      disableThinking: getSettings().cleanupDisableThinking,
+                      reasoningEffort: getSettings().cleanupReasoningEffort,
+                      requireCompleteOutput: true,
+                    },
+                    markScriptHandled
+                  ));
+                if (cleanupHandledScript) scriptHandledText = reasonedText;
                 if (hasTextContent(reasonedText) && reasonedText !== rawText) {
                   const updated = await window.electronAPI.updateTranscriptionText(
                     id,
@@ -1016,20 +1038,22 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
             }
           }
 
-          // Deterministic Chinese script pass, mirroring dictation (#975). Runs last so
-          // it covers the cleaned/translated text, or the raw transcript when neither ran.
+          // An accepted cleanup reply keeps its script unless characters of the other
+          // script remain. Other text uses the same source or target fallback as live
+          // dictation, including a raw row retained after a failed write.
           // Same rule as audioManager.getEffectiveOutputLanguage: only a completed
           // translate step moves the text into the target language, so anything else
           // still has to be scripted as the language that was dictated.
           try {
-            const scripted = await applyChineseScript(
-              finalTranscription.text,
-              resolveChineseScriptTarget(
-                outputLanguage,
-                s.chineseScriptPreference,
-                finalTranscription.text
-              )
+            const target = resolveChineseScriptTarget(
+              outputLanguage,
+              s.chineseScriptPreference,
+              finalTranscription.text
             );
+            const scripted =
+              finalTranscription.text === scriptHandledText
+                ? await applyChineseScriptAfterCleanup(finalTranscription.text, target)
+                : await applyChineseScript(finalTranscription.text, target);
             if (scripted !== finalTranscription.text) {
               const updated = await window.electronAPI.updateTranscriptionText(
                 id,

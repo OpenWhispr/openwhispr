@@ -100,6 +100,7 @@ export function mergeSessionDiarization(params: {
   segments: Array<Omit<TranscriptSegment, "id"> & { id?: string }>;
   removedSegments?: RemovedTranscriptSegment[];
   splitLiveSpeakers?: SplitLiveSpeakers;
+  reconciledLiveSpeakerIds?: Record<string, string>;
 }): { segments: TranscriptSegment[]; removedCount: number } {
   const { existing, seedLength, fallbackTranscript, segments, removedSegments, splitLiveSpeakers } =
     params;
@@ -126,7 +127,12 @@ export function mergeSessionDiarization(params: {
     };
   }
   const keptRows = withoutRemovedSegments(sessionRows, removedSegments);
-  const mergedRows = mergeTranscriptSegments(keptRows, incoming, splitLiveSpeakers);
+  const mergedRows = mergeTranscriptSegments(
+    keptRows,
+    incoming,
+    splitLiveSpeakers,
+    params.reconciledLiveSpeakerIds
+  );
   return {
     segments: [...existing.slice(0, seededCount), ...mergedRows, ...laterRows],
     removedCount: sessionRows.length - mergedRows.length,
