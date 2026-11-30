@@ -158,7 +158,8 @@ export default function LanguageSelector({
     }
   };
 
-  const selected = items.find((l) => l.value === value);
+  const selected = items.find((language) => language.value === value);
+  const selectedLabel = selected?.label ?? (value || placeholder);
 
   return (
     <div className={`relative ${className}`} ref={setContainerNode}>
@@ -181,13 +182,13 @@ export default function LanguageSelector({
               : "border-border/70 bg-surface-1/80 hover:border-border-hover hover:bg-surface-2/70 hover:shadow active:scale-[0.985]"
           }
         `}
-        aria-label={ariaLabel}
+        aria-label={ariaLabel && selectedLabel ? `${ariaLabel}, ${selectedLabel}` : ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
       >
         <span className={`truncate ${selected ? "text-foreground" : "text-muted-foreground"}`}>
           <span className="me-1.5">{selected?.flag ?? "\uD83C\uDF10"}</span>
-          {selected?.label ?? (value || placeholder || "")}
+          {selectedLabel}
         </span>
         <ChevronDown
           className={`w-3.5 h-3.5 shrink-0 text-muted-foreground transition-[color,transform] duration-200 ${

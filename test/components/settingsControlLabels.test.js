@@ -34,7 +34,7 @@ test("shared controls keep explicit names, native labels and multi-control actio
   );
   let switched = 0;
   let submitted = 0;
-  const render = (label, compact = false) =>
+  const render = (label, compact = false, language = "en") =>
     React.act(async () =>
       root.render(
         React.createElement(
@@ -81,10 +81,13 @@ test("shared controls keep explicit names, native labels and multi-control actio
               label: "Secret Access Key",
             }),
             React.createElement(LanguageSelector, {
-              value: "en",
+              value: language,
               onChange() {},
               ariaLabel: label,
-              options: [{ value: "en", label: "English", flag: "" }],
+              options: [
+                { value: "en", label: "English", flag: "" },
+                { value: "fr", label: "Français", flag: "" },
+              ],
             })
           )
         )
@@ -117,14 +120,13 @@ test("shared controls keep explicit names, native labels and multi-control actio
     input.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
   );
   assert.equal(container.querySelector("input"), null);
-  await render("Langue", true);
+  const language = container.querySelector('[aria-haspopup="listbox"]');
+  assert.equal(language.getAttribute("aria-label"), "Language, English");
+  await render("Langue", true, "fr");
   assert.equal(select.labels[0].textContent, "Langue");
   assert.ok(select.closest(".flex-col"), "compact rows retain the stacked layout");
   assert.equal(switches[0].getAttribute("aria-label"), "Langue");
-  assert.equal(
-    container.querySelector('[aria-haspopup="listbox"]').getAttribute("aria-label"),
-    "Langue"
-  );
+  assert.equal(language.getAttribute("aria-label"), "Langue, Français");
 });
 
 test("Enterprise and GPU names distinguish fields and retained instances", async (t) => {
