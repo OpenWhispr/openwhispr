@@ -612,16 +612,12 @@ const MANAGED_TRANSCRIPTION_SPEC = {
   }),
 };
 
-// Rejects a transcript that only recites the accepted keyterms and strips a recital
-// after the speech. Main returns the keyterms the transcript was made with: a request
-// refused over its keyterms goes again without them, and then nothing can be recited.
-// Fewer than two accepted keyterms are never an echo, nor is speech that stays inside
-// one of them. The user's own words are checked on their own only when shared words
-// were accepted beside them (see isDictionaryEcho).
-function rejectOrStripElevenLabsEcho(text, acceptedKeyterms, settings) {
+// One spoken keyterm is valid dictation. Check a personal-only recital when the
+// request also included shared hints, using only terms the provider received.
+function rejectOrStripKeytermEcho(text, acceptedKeyterms, settings, sanitizeKeyterms) {
   if (acceptedKeyterms.length < 2 || isSingleKeytermUtterance(text, acceptedKeyterms)) return text;
   const sentPrompt = acceptedKeyterms.join(", ");
-  const personal = new Set(sanitizeElevenLabsKeyterms(getPersonalDictionaryWords(settings)));
+  const personal = new Set(sanitizeKeyterms(getPersonalDictionaryWords(settings)));
   const personalKeyterms = acceptedKeyterms.filter((term) => personal.has(term));
   if (
     matchesDictionaryPrompt(text, sentPrompt) ||
@@ -672,8 +668,8 @@ const PROXY_TRANSCRIPTION_PROVIDERS = {
         keyterms: sarvamKeyterms(getEffectiveDictionaryWords(apiSettings)),
       }),
     }),
-    echoPrompt: ({ apiSettings }) =>
-      sarvamKeyterms(getEffectiveDictionaryWords(apiSettings)).join(", "),
+    rejectOrStripEcho: ({ text }, { keyterms = [] }, settings) =>
+      rejectOrStripKeytermEcho(text, keyterms, settings, sarvamKeyterms),
   },
   mistral: {
     displayName: "Mistral",
@@ -714,8 +710,9 @@ const PROXY_TRANSCRIPTION_PROVIDERS = {
       language,
       keyterms: sanitizeElevenLabsKeyterms(getEffectiveDictionaryWords(apiSettings)),
     }),
-    rejectOrStripEcho: ({ text, acceptedKeyterms = [] }, { apiSettings }) =>
-      rejectOrStripElevenLabsEcho(text, acceptedKeyterms, apiSettings),
+    // Scribe can retry without refused hints. Only its final request could leave an echo.
+    rejectOrStripEcho: ({ text, acceptedKeyterms = [] }, _payload, settings) =>
+      rejectOrStripKeytermEcho(text, acceptedKeyterms, settings, sanitizeElevenLabsKeyterms),
   },
   xai: {
     displayName: "xAI",
@@ -4360,7 +4357,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           audioBuffer,
           durationSeconds,
           model,
-          language: getProviderLanguageHint(provider, language),
+          language: getProviderLanguageHint(managedResolution?.provider ?? provider, language),
           apiSettings,
           managedResolution,
           mimeType: optimizedAudio.type || "audio/webm",
@@ -4392,7 +4389,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         }
         let proxyText = result?.text;
         if (proxySpec.rejectOrStripEcho) {
-          proxyText = proxySpec.rejectOrStripEcho(result, proxyArgs);
+          proxyText = proxySpec.rejectOrStripEcho(result, proxyPayload, apiSettings);
         } else if (payloadSendsDictionaryBias(proxyPayload)) {
           const proxyEchoPrompt = proxySpec.echoPrompt?.(proxyArgs) ?? proxyDictionaryPrompt;
           proxyText = this.stripTrailingDictionaryEcho(proxyText, proxyEchoPrompt);

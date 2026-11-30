@@ -1265,6 +1265,7 @@ test("Sarvam file uploads preserve phrase times across audio cuts and silent pie
   fetchResponse = () => Response.json(replies.shift());
   fetches.length = 0;
   const result = await invokeUpload({ provider: "sarvam", timestamps: true }, wav);
+  assert.equal(result.provider, "sarvam");
   assert.equal(result.text, "Good morning. Welcome.");
   assert.deepEqual(result.segments, [
     { text: "Good", start: 1, end: 1.5 },
@@ -1274,7 +1275,33 @@ test("Sarvam file uploads preserve phrase times across audio cuts and silent pie
   assert.ok(fetches.every(({ init }) => init.body.get("with_timestamps") === "true"));
 });
 
-test("a silent Sarvam upload returns empty text as other providers do; a retry still reports no speech", async (t) => {
+test("a partial Sarvam history retry saves the surviving text and reports the missing audio", async (t) => {
+  if (!require("../../src/helpers/ffmpegUtils").getFFmpegPath())
+    return t.skip("ffmpeg unavailable");
+  const { pcm16ToWav } = require("../../src/utils/audioUtils");
+  const wav = pcm16ToWav(Buffer.alloc(61 * 32000));
+  t.mock.method(fakeThis.audioStorageManager, "getAudioBuffer", () => wav);
+  const previousResponse = fetchResponse;
+  t.after(() => {
+    fetchResponse = previousResponse;
+  });
+  const replies = [
+    Response.json({ transcript: "First." }),
+    Response.json({ transcript: "Second." }),
+    Response.json({ error: { code: "invalid_request_error" } }, { status: 400 }),
+  ];
+  fetchResponse = () => replies.shift();
+  const result = await invoke({
+    cloudTranscriptionProvider: "sarvam",
+    cloudTranscriptionMode: "byok",
+    transcriptionMode: "providers",
+  });
+  assert.equal(result.success, true);
+  assert.equal(textUpdates.at(-1).text, "First. Second. [missing audio 0:58-1:01]");
+  assert.equal(result.warning, "1 of 3 chunks failed");
+});
+
+test("silent Sarvam uploads and retries report no speech while a chat take returns empty text", async (t) => {
   if (!require("../../src/helpers/ffmpegUtils").getFFmpegPath())
     return t.skip("ffmpeg unavailable");
   const { pcm16ToWav } = require("../../src/utils/audioUtils");
@@ -1287,8 +1314,16 @@ test("a silent Sarvam upload returns empty text as other providers do; a retry s
   fetchResponse = () => Response.json({ transcript: " " });
 
   const upload = await invokeUpload({ provider: "sarvam", transcriptionMode: "providers" }, wav);
-  assert.equal(upload.success, true);
-  assert.equal(upload.text, "");
+  const { path: filePath } = await handlers.get("save-temp-audio")({}, wav);
+  t.after(() => handlers.get("delete-temp-audio")({}, filePath));
+  const draft = await handlers.get("transcribe-audio-file-byok")(
+    { sender: { send() {} } },
+    { filePath, provider: "sarvam", transcriptionMode: "providers", purpose: "dictation" }
+  );
+  assert.equal(draft.success, true);
+  assert.equal(draft.text, "");
+  assert.equal(upload.code, "NO_SPEECH_DETECTED");
+  assert.equal(upload.success, false);
   const retry = await invoke({
     cloudTranscriptionProvider: "sarvam",
     cloudTranscriptionMode: "byok",

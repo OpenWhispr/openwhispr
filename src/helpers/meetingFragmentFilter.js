@@ -1,3 +1,5 @@
+const { resolveSarvamInputLanguage } = require("../utils/sarvam");
+
 /**
  * Drops the tiny wrong-language rows transcription models invent from noise and
  * crosstalk (어., Да., うん。), 83% of which are four characters or fewer.
@@ -58,11 +60,13 @@ function isWrongScriptFragment(text, languages) {
 
 // The meeting's language when one is set; for "auto", the languages the user speaks.
 function fragmentFilterLanguages(options) {
+  if (options?.provider === "sarvam-realtime") {
+    // The socket auto-detects an unsupported preference, including for a short reply.
+    const hint = resolveSarvamInputLanguage(options.language);
+    return hint === "auto" ? [] : [hint];
+  }
   const language = options?.language;
   if (language && language !== "auto") return [language];
-  // Sarvam transcribes only Indian languages and English, so on auto there is no
-  // wrong script to drop, and a short reply such as "हाँ" is real speech.
-  if (options?.provider === "sarvam-realtime") return [];
   return Array.isArray(options?.spokenLanguages) ? options.spokenLanguages : [];
 }
 

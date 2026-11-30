@@ -276,10 +276,9 @@ export const SARVAM_MODE_KEYS = {
   upload: "uploadSarvamMode",
 } as const satisfies Record<TranscriptionPolicyContext, string>;
 
-// A mode chosen before meetings and uploads had their own keeps applying to them.
-// Seeded once, so a later dictation change leaves them alone. Someone who never
-// chose a mode stores nothing and follows the default.
-if (isBrowser) {
+// Only a choice from before the modes were split applies to all three contexts.
+// Mark fresh profiles too, leaving their unset modes free to follow the default.
+if (isBrowser && localStorage.getItem("sarvamModesMigrated") !== "true") {
   const previousMode = localStorage.getItem(SARVAM_MODE_KEYS.dictation);
   if (previousMode !== null) {
     for (const key of [SARVAM_MODE_KEYS.meeting, SARVAM_MODE_KEYS.upload]) {
@@ -287,6 +286,7 @@ if (isBrowser) {
         localStorage.setItem(key, resolveSarvamMode(previousMode));
     }
   }
+  localStorage.setItem("sarvamModesMigrated", "true");
 }
 
 // Literal rather than an import from ModelRegistry: ModelRegistry imports this

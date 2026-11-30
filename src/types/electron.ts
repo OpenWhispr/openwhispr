@@ -3550,6 +3550,7 @@ declare global {
         };
       }) => Promise<{
         success: boolean;
+        provider?: string;
         text?: string;
         error?: string;
         code?: string;

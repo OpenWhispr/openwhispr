@@ -259,7 +259,7 @@ function reconnectHarness(Streaming, options, overrides = {}) {
     meetingConnectionWin: { isDestroyed: () => false, webContents: { send() {} } },
     meetingConnectionKey: "key",
     meetingReconnectAudioBytes: { mic: 0, system: 0 },
-    meetingReplayIncomplete: false,
+    meetingTranscriptIncomplete: false,
     MEETING_STOP_REPLAY_TIMEOUT_MS: 100,
     setTimeout,
     clearTimeout,
@@ -333,6 +333,32 @@ test("reconnects that keep failing right after they succeed run out; ones that h
   // Sockets that stayed up past the stability window earn a fresh set of attempts.
   now += 10000;
   assert.equal(await dropAndReconnect(), true);
+});
+
+test("a user stop reports an interrupted Sarvam final and keeps the accepted words", async () => {
+  const { EventEmitter } = require("node:events");
+  const { SarvamMeetingStreaming } = require("../../src/helpers/sarvamRealtimeStreaming");
+  class Socket extends EventEmitter {
+    send() {}
+    close() {}
+    receive(event) {
+      this.emit("message", JSON.stringify(event));
+    }
+  }
+  const options = { provider: "sarvam-realtime", model: "saaras:v4", mode: "byok" };
+  const { disconnect, target } = reconnectHarness(SarvamMeetingStreaming, options);
+  const stream = new SarvamMeetingStreaming(Socket);
+  target._meetingMicStreaming = stream;
+  const ready = stream.connect({ ...options, apiKey: "saved" });
+  stream.ws.receive({ event: "session.begin" });
+  await ready;
+  stream.sendAudio(Buffer.alloc(4800), 1000);
+  stream.ws.receive({ event: "transcript.final", utterance_idx: 0, text: "Opening." });
+  stream.ws.receive({ event: "transcript.partial", utterance_idx: 1, text: "Last words." });
+  const stopping = disconnect({ replayQueued: true });
+  stream.ws.emit("close", 1006);
+  assert.equal(await stopping, true);
+  assert.deepEqual(stream.completedSegments, ["Opening."]);
 });
 
 for (const timing of ["before", "after"]) {
@@ -661,7 +687,7 @@ function reconnectReplayHarness({ mic, system }) {
       Buffer,
       cancelMeetingReconnect: null,
       drainingMeetingStreams: new Map(),
-      meetingReplayIncomplete: false,
+      meetingTranscriptIncomplete: false,
       withMeetingSourceConnectOpts: (options) => options,
       meetingReconnectPromise: null,
       meetingLocalMode: false,

@@ -9987,7 +9987,7 @@ class IPCHandlers {
           });
           result = { text, source: "corti", model: route.model };
         } else if (route.transport === "proxied" && route.provider === "sarvam") {
-          const { text } = await transcribeWithSarvam({
+          const { text, warning } = await transcribeWithSarvam({
             sarvamMode: settings.sarvamMode,
             audioBuffer: buffer,
             model: route.model,
@@ -9997,7 +9997,7 @@ class IPCHandlers {
             signal,
             fetchImpl: proxyFetch,
           });
-          result = { text, source: "sarvam", model: route.model };
+          result = { text, warning, source: "sarvam", model: route.model };
         } else if (route.transport === "proxied" && route.provider === "gemini") {
           if (route.sizeCapBytes && buffer.byteLength > route.sizeCapBytes) {
             throw new Error(byokSizeCapError(route.sizeCapBytes));
@@ -10718,7 +10718,7 @@ class IPCHandlers {
         queue.length > 1
       ) {
         meetingReconnectAudioBytes[source] -= queue.shift().buffer.length;
-        meetingReplayIncomplete = true;
+        meetingTranscriptIncomplete = true;
       }
     };
 
@@ -10940,7 +10940,7 @@ class IPCHandlers {
             meetingConnectionKey = null;
           }
           if (meetingReconnectAudioBytes.mic || meetingReconnectAudioBytes.system) {
-            meetingReplayIncomplete = true;
+            meetingTranscriptIncomplete = true;
           }
           resetMeetingReconnectAudio();
           if (!win.isDestroyed()) {
@@ -11322,7 +11322,7 @@ class IPCHandlers {
     let meetingReconnectAudioBuffers = { mic: [], system: [] };
     let meetingReconnectAudioBytes = { mic: 0, system: 0 };
     let meetingReconnectReplaySources = new Set();
-    let meetingReplayIncomplete = false;
+    let meetingTranscriptIncomplete = false;
 
     const fs = require("fs");
     let meetingDiarizationStream = null;
@@ -12223,7 +12223,12 @@ class IPCHandlers {
     // A replaced socket can still owe a final when the recording stops.
     const drainMeetingStream = (stream) => {
       if (!stream || drainingMeetingStreams.has(stream)) return;
-      const drained = stream.disconnect().catch(() => {});
+      const drained = stream
+        .disconnect()
+        .then((result) => {
+          if (result?.partialTranscript) meetingTranscriptIncomplete = true;
+        })
+        .catch(() => {});
       drainingMeetingStreams.set(stream, drained);
       void drained.then(() => drainingMeetingStreams.delete(stream));
     };
@@ -12246,7 +12251,7 @@ class IPCHandlers {
       meetingConnectionOptions = null;
       meetingConnectionWin = null;
       meetingConnectionKey = null;
-      meetingReplayIncomplete = false;
+      meetingTranscriptIncomplete = false;
       resetMeetingReconnectAudio();
     };
 
@@ -12276,9 +12281,9 @@ class IPCHandlers {
           const stillQueued =
             meetingConnectionOptions &&
             (meetingReconnectAudioBytes.mic || meetingReconnectAudioBytes.system);
-          if (!replayed || stillQueued) meetingReplayIncomplete = true;
+          if (!replayed || stillQueued) meetingTranscriptIncomplete = true;
         } catch {
-          meetingReplayIncomplete = true;
+          meetingTranscriptIncomplete = true;
         } finally {
           clearTimeout(timeout);
         }
@@ -12292,7 +12297,7 @@ class IPCHandlers {
         flushPendingMicFinals(true);
       }
 
-      const partialTranscript = replayQueued && meetingReplayIncomplete;
+      const partialTranscript = replayQueued && meetingTranscriptIncomplete;
       resetMeetingStreamingState();
       return partialTranscript;
     };
@@ -14835,8 +14840,6 @@ class IPCHandlers {
 
             if (route.transport === "proxied" && route.provider === "sarvam") {
               providerErrorContext = byokErrorContext;
-              // Other providers answer a silent file with empty text, which the upload view
-              // and the chat mic each report in their own way.
               const transcription = await transcribeWithSarvam({
                 sarvamMode,
                 filePath: sourcePath,
@@ -14852,10 +14855,12 @@ class IPCHandlers {
                 onProgress: (payload) =>
                   event.sender.send("upload-transcription-progress", payload),
               }).catch((error) => {
-                if (error.code === "NO_SPEECH_DETECTED") return { text: "" };
+                // The chat mic uses an empty success for silence. Uploads display the error code.
+                if (resolvedPurpose === "dictation" && error.code === "NO_SPEECH_DETECTED")
+                  return { text: "" };
                 throw error;
               });
-              return { success: true, ...transcription };
+              return { success: true, ...transcription, provider: route.provider };
             }
 
             const upload = await prepareProviderUpload(sourcePath, { signal });

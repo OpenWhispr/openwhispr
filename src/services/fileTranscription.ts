@@ -14,9 +14,15 @@ import {
 import { getTranscriptionProviders } from "../models/ModelRegistry";
 import type { LocalTranscriptionProvider } from "../types/electron";
 import type { SarvamMode } from "../utils/sarvam.js";
+import {
+  consolidateSpeakerTurns,
+  formatSpeakerTranscript,
+  mergeSpeakersWithText,
+} from "../helpers/speakerMerge.js";
 
 export interface FileTranscriptionResult {
   success: boolean;
+  provider?: string;
   text?: string;
   error?: string;
   code?: string;
@@ -295,20 +301,39 @@ type SpeakerSpan = { start: number; end: number; speaker: string };
 
 function assignSpeakers(
   segments: NonNullable<FileTranscriptionResult["segments"]>,
-  speakerSpans: SpeakerSpan[]
+  speakerSpans: SpeakerSpan[],
+  splitPhrases = false
 ): NonNullable<FileTranscriptionResult["segments"]> {
-  return segments.map((segment) => {
+  return segments.flatMap((segment) => {
     let best = speakerSpans[0];
     let bestScore = Number.NEGATIVE_INFINITY;
+    const overlaps: SpeakerSpan[] = [];
     for (const span of speakerSpans) {
       // Positive: seconds of overlap. Negative: the gap to a span that doesn't overlap.
       const score = Math.min(segment.end, span.end) - Math.max(segment.start, span.start);
+      if (splitPhrases && score > 0) overlaps.push(span);
       if (score > bestScore) {
         best = span;
         bestScore = score;
       }
     }
-    return { ...segment, speaker: best.speaker };
+    if (overlaps.some((span) => span.speaker !== best.speaker)) {
+      const turns = mergeSpeakersWithText(
+        overlaps,
+        segment.text,
+        segment.end - segment.start,
+        segment.start
+      );
+      // A word can straddle a boundary. Keep its timing unless the phrase
+      // contains sentences that the diarizer can actually assign to different speakers.
+      if (turns.length > 1)
+        return turns.map((turn) => ({
+          ...turn,
+          start: Math.max(segment.start, turn.start),
+          end: Math.min(segment.end, turn.end),
+        }));
+    }
+    return [{ ...segment, speaker: best.speaker }];
   });
 }
 
@@ -355,15 +380,20 @@ export async function transcribeFileWithSpeakers(
   }
 
   try {
+    if (result.provider === "sarvam" && result.segments?.length) {
+      const segments = assignSpeakers(result.segments, diar.segments, true);
+      return {
+        ...result,
+        text: formatSpeakerTranscript(consolidateSpeakerTurns(segments)),
+        segments,
+      };
+    }
     const merged = await window.electronAPI.mergeSpeakerText?.(
       diar.segments,
       result.text,
       measuredDuration || 0
     );
     if (merged?.success && merged.text) {
-      // The transcript keeps who spoke when: the provider's timed segments get
-      // the speaker they overlap most, and without them the merged turns
-      // (placed by their share of the text) stand in.
       return {
         ...result,
         text: merged.text,

@@ -80,6 +80,11 @@ test("the meeting language wins, and spoken languages stand in for auto", () => 
   assert.deepEqual(fragmentFilterLanguages(null), []);
 });
 
+test("an unsupported Sarvam language uses auto detection for short replies", () => {
+  const options = { provider: "sarvam-realtime", language: "fr", spokenLanguages: ["en"] };
+  assert.equal(isWrongScriptFragment("हाँ", fragmentFilterLanguages(options)), false);
+});
+
 // Runs the real streaming final handler from ipcHandlers.js with its
 // collaborators stubbed, so the wiring is tested and not just the helper.
 const source = fs.readFileSync(path.join(__dirname, "../../src/helpers/ipcHandlers.js"), "utf8");
@@ -121,7 +126,7 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     removeRacingMicEntriesFor: () => [],
     cancelMeetingReconnect: null,
     meetingReconnectPromise: null,
-    meetingReplayIncomplete: false,
+    meetingTranscriptIncomplete: false,
     drainingMeetingStreams: new Map(),
     clearMeetingSystemAudioSilenceTimer() {},
     stopMeetingSystemAudioWatchdog() {},

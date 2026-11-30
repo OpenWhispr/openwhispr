@@ -421,6 +421,90 @@ test("a note-backed resume honors deletion and cancellation while explicit rows 
   await store.stopRecording();
 });
 
+test("a resume waits for a late final being saved during admission", async (t) => {
+  const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "first" });
+  const store = await loadStore(t, api);
+  const note = notes.get(NOTE_ID);
+  const live = (text, timestamp) =>
+    state.segmentCallback({ type: "final", source: "system", text, timestamp });
+  await store.startRecording(START_ARGS);
+  live("Opening.", 1760000000000);
+  await store.stopRecording();
+
+  const admission = deferred();
+  const admissionRequested = deferred();
+  api.checkMeetingRecordingStart = () => {
+    admissionRequested.resolve();
+    return admission.promise;
+  };
+  const starting = store.startRecording({ ...START_ARGS, noteTranscript: note.transcript });
+  await admissionRequested.promise;
+  const saving = deferred();
+  const saved = deferred();
+  const update = api.updateNote;
+  api.updateNote = async (id, patch) => {
+    api.updateNote = update;
+    saving.resolve();
+    await saved.promise;
+    return update(id, patch);
+  };
+  state.diarizationCallback({
+    noteId: NOTE_ID,
+    sessionId: "first",
+    segments: [diarized("Opening.", 0, "Carol"), diarized("Late final.", 1, "Carol")],
+  });
+  await saving.promise;
+  admission.resolve({ success: true });
+  await settle();
+  saved.resolve();
+  await starting;
+  live("Resumed.", 1760000100000);
+  state.stopDiarizationSessionId = "second";
+  await store.stopRecording();
+  assert.deepEqual(rowsOf(note).slice(0, 2), [
+    ["Opening.", 0, "Carol"],
+    ["Late final.", 1, "Carol"],
+  ]);
+  assert.equal(rowsOf(note)[2][0], "Resumed.");
+});
+
+test("a late final arriving during a resume read survives the next save", async (t) => {
+  const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "first" });
+  const store = await loadStore(t, api);
+  const note = notes.get(NOTE_ID);
+  await store.startRecording(START_ARGS);
+  state.segmentCallback({ type: "final", source: "system", text: "Opening.", timestamp: 1000 });
+  await store.stopRecording();
+
+  const reading = deferred();
+  const finishRead = deferred();
+  const getNote = api.getNote;
+  api.getNote = async (id) => {
+    api.getNote = getNote;
+    const snapshot = { ...(await getNote(id)) };
+    reading.resolve();
+    await finishRead.promise;
+    return snapshot;
+  };
+  const resuming = store.startRecording({ ...START_ARGS, noteTranscript: note.transcript });
+  await reading.promise;
+  state.diarizationCallback({
+    noteId: NOTE_ID,
+    sessionId: "first",
+    segments: [diarized("Opening.", 0, "Carol"), diarized("Late final.", 1, "Carol")],
+  });
+  finishRead.resolve();
+  await resuming;
+  await settle();
+  state.segmentCallback({ type: "final", source: "system", text: "Resumed.", timestamp: 10000 });
+  await store.stopRecording();
+  assert.deepEqual(
+    rowsOf(note).map(([text]) => text),
+    ["Opening.", "Late final.", "Resumed."]
+  );
+  assert.equal(rowsOf(note)[1][2], "Carol");
+});
+
 for (const timing of ["during the next start", "after a failed stop write"]) {
   test(`a resumed note preserves both repeated utterances ${timing}`, async (t) => {
     const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "first" });

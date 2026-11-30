@@ -64,6 +64,7 @@ class SarvamRealtimeStreaming {
     this.isConnected = false;
     this.audioBytesSent = 0;
     this.utterances = new Map();
+    this.pendingUtterances = new Set();
   }
 
   async connect({ apiKey, model, language, keyterms, sarvamMode, returnTimestamps = false }) {
@@ -140,14 +141,23 @@ class SarvamRealtimeStreaming {
         this.keepalive.unref?.();
         this.ready.resolve();
         break;
+      case "vad.speech_start":
+      case "vad.speech_end":
+        // Both identify an utterance even if its partial transcript never arrives.
+        this.markPendingUtterance(message.utterance_idx);
+        break;
       case "transcript.partial":
-        if (typeof message.text === "string") this.onPartialTranscript?.(message.text);
+        if (typeof message.text === "string") {
+          if (message.text.trim()) this.markPendingUtterance(message.utterance_idx);
+          this.onPartialTranscript?.(message.text);
+        }
         break;
       case "transcript.final":
         if (!Number.isInteger(message.utterance_idx) || typeof message.text !== "string") {
           throw new Error("Invalid Sarvam final transcript");
         }
         if (this.utterances.has(message.utterance_idx)) break;
+        this.pendingUtterances.delete(message.utterance_idx);
         this.utterances.set(message.utterance_idx, message.text.trim());
         this.emitFinal(message.text.trim(), message.start_s);
         break;
@@ -169,6 +179,10 @@ class SarvamRealtimeStreaming {
         });
         break;
     }
+  }
+
+  markPendingUtterance(index) {
+    if (Number.isInteger(index) && !this.utterances.has(index)) this.pendingUtterances.add(index);
   }
 
   fullText() {
@@ -282,19 +296,24 @@ class SarvamMeetingStreaming extends SarvamRealtimeStreaming {
   }
 
   async disconnect({ commit = true } = {}) {
-    if (commit && this.isConnected && this.audioBytesSent) {
-      // The meeting is ending either way, so a lost tail is not reported as an error.
+    if (!commit) return super.disconnect();
+    let result;
+    if (this.isConnected && this.audioBytesSent) {
+      // Stop reports a partial transcript for the whole meeting after both tracks drain.
       this.onError = null;
       const giveUp = setTimeout(() => super.disconnect(), MEETING_STOP_WAIT_MS);
-      try {
-        return await this.finalize();
-      } catch {
-        // The finals delivered so far stand.
-      } finally {
-        clearTimeout(giveUp);
-      }
+      result = await this.finalize().catch(() => undefined);
+      clearTimeout(giveUp);
     }
-    return super.disconnect();
+    result ??= await super.disconnect();
+    // A dropped socket may have accepted audio before even its first VAD event.
+    // A local timeout on silence has no failed socket or unfinished utterance.
+    const interrupted = this.audioBytesSent > 0 && Boolean(this.failure);
+    return {
+      ...result,
+      text: this.fullText(),
+      ...((interrupted || this.pendingUtterances.size > 0) && { partialTranscript: true }),
+    };
   }
 }
 

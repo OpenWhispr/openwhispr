@@ -308,26 +308,69 @@ test("the mic and system clients can recover the origin of an initial capture ba
   await stream.disconnect({ commit: false });
 });
 
-test("a meeting stop gives up on a missing last final after 5 s without reporting an error", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-  const stream = new SarvamMeetingStreaming(Socket);
-  const ready = stream.connect({ apiKey: "saved", model: "saaras:v4" });
-  stream.ws.receive({ event: "session.begin" });
-  await ready;
-  stream.sendAudio(Buffer.alloc(960));
-  const errors = [];
-  stream.onError = (error) => errors.push(error);
-  let stopped = false;
-  const stop = stream.disconnect().then((result) => {
-    stopped = true;
-    return result;
-  });
-  t.mock.timers.tick(4999);
-  await Promise.resolve();
-  assert.equal(stopped, false);
-  t.mock.timers.tick(1);
-  const result = await stop;
-  assert.equal(result.text, "");
-  assert.equal(stream.ws.readyState, 3);
-  assert.deepEqual(errors, []);
+test("a socket lost before the meeting drains reports the audio already sent", async () => {
+  for (const audioSent of [false, true]) {
+    const stream = new SarvamMeetingStreaming(Socket);
+    const ready = stream.connect({ apiKey: "saved", model: "saaras:v4" });
+    stream.ws.receive({ event: "session.begin" });
+    await ready;
+    if (audioSent) stream.sendAudio(Buffer.alloc(4800, 1));
+    stream.ws.emit("close", 1006);
+    assert.equal(Boolean((await stream.disconnect()).partialTranscript), audioSent);
+  }
 });
+
+for (const [tail, events, incomplete, finalWords] of [
+  ["silence", [], false, []],
+  ["pending partial", ["transcript.partial"], true, ["Opening."]],
+  [
+    "matching final",
+    ["transcript.partial", "transcript.final"],
+    false,
+    ["Opening.", "Last words."],
+  ],
+  ["speech start before partial", ["vad.speech_start"], true, ["Opening."]],
+  ["speech end before final", ["vad.speech_end"], true, ["Opening."]],
+  [
+    "final after VAD",
+    ["vad.speech_start", "vad.speech_end", "transcript.final"],
+    false,
+    ["Opening.", "Last words."],
+  ],
+]) {
+  test(`a meeting stop reports only unfinished speech after a 5 s timeout: ${tail}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const stream = new SarvamMeetingStreaming(Socket);
+    const ready = stream.connect({ apiKey: "saved", model: "saaras:v4" });
+    stream.ws.receive({ event: "session.begin" });
+    await ready;
+    stream.sendAudio(Buffer.alloc(960));
+    for (const [index, event] of events.entries()) {
+      stream.ws.receive({
+        event,
+        utterance_idx: 1,
+        ...(event.startsWith("transcript.") && { text: "Last words." }),
+      });
+      if (index === 0) {
+        // A final for another utterance cannot clear this one.
+        stream.ws.receive({ event: "transcript.final", utterance_idx: 0, text: "Opening." });
+      }
+    }
+    const errors = [];
+    stream.onError = (error) => errors.push(error);
+    let stopped = false;
+    const stop = stream.disconnect().then((result) => {
+      stopped = true;
+      return result;
+    });
+    t.mock.timers.tick(4999);
+    await Promise.resolve();
+    assert.equal(stopped, false);
+    t.mock.timers.tick(1);
+    const result = await stop;
+    assert.equal(Boolean(result.partialTranscript), incomplete);
+    assert.deepEqual(stream.completedSegments, finalWords);
+    assert.equal(stream.ws.readyState, 3);
+    assert.deepEqual(errors, []);
+  });
+}

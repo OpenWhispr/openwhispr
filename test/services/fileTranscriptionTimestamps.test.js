@@ -230,3 +230,89 @@ test("local diarization labels the provider's timed segments by overlap", async 
     { text: "Gap.", start: 20, end: 21, speaker: "speaker_1" },
   ]);
 });
+
+test("a Sarvam upload keeps local speaker turns when one timed phrase covers both voices", async (t) => {
+  const { window } = installBrowserGlobals(t);
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-sarvam-speaker-turns-",
+    mockModules: { "/lib/auth": "export const withSessionRefresh = (fn) => fn();" },
+  });
+  const { transcribeFileWithSpeakers } = await vite.ssrLoadModule("/services/fileTranscription.ts");
+  const {
+    mergeSpeakersWithText,
+    formatSpeakerTranscript,
+  } = require("../../src/helpers/speakerMerge");
+  const text = "My name is Alice. And my name is Bob.";
+  const diarized = [
+    { start: 0, end: 9, speaker: "alice" },
+    { start: 9, end: 20, speaker: "bob" },
+  ];
+  window.electronAPI.diarizeAudioFile = async () => ({
+    success: true,
+    durationSeconds: 20,
+    segments: diarized,
+  });
+  window.electronAPI.mergeSpeakerText = async (spans, words, duration) => {
+    const segments = mergeSpeakersWithText(spans, words, duration);
+    return { success: true, text: formatSpeakerTranscript(segments), segments };
+  };
+  const transcribe = async (segments) => {
+    window.electronAPI.transcribeAudioFileByok = async () => ({
+      success: true,
+      provider: "sarvam",
+      text: segments.map((segment) => segment.text).join(" "),
+      segments,
+    });
+    return transcribeFileWithSpeakers(
+      "/tmp/audio.wav",
+      {
+        ...byokConfig(),
+        cloudTranscriptionProvider: "sarvam",
+        cloudTranscriptionModel: "saaras:v4",
+      },
+      { enabled: true, localModelsReady: true, numSpeakers: null },
+      null,
+      { timestamps: true }
+    );
+  };
+  const coarse = await transcribe([{ text, start: 0, end: 20 }]);
+  assert.deepEqual(coarse.segments, [
+    { text: "My name is Alice.", start: 0, end: 9, speaker: "alice" },
+    { text: "And my name is Bob.", start: 9, end: 20, speaker: "bob" },
+  ]);
+  const distinct = await transcribe([
+    { text: "My name is Alice.", start: 1, end: 8 },
+    { text: "And my name is Bob.", start: 10, end: 19 },
+  ]);
+  assert.deepEqual(distinct.segments, [
+    { text: "My name is Alice.", start: 1, end: 8, speaker: "alice" },
+    { text: "And my name is Bob.", start: 10, end: 19, speaker: "bob" },
+  ]);
+  await t.test("a slight overlap keeps the provider's timestamps", async () => {
+    const result = await transcribe([
+      { text: "Hello.", start: 7, end: 9.05 },
+      { text: "Hi.", start: 10, end: 11 },
+    ]);
+    assert.deepEqual(result.segments, [
+      { text: "Hello.", start: 7, end: 9.05, speaker: "alice" },
+      { text: "Hi.", start: 10, end: 11, speaker: "bob" },
+    ]);
+  });
+  await t.test("only the coarse phrase in a mixed recording takes local turns", async () => {
+    const result = await transcribe([
+      { text: "First.", start: 0.75, end: 1.5 },
+      { text: "That's Alice. This is Bob.", start: 4, end: 14 },
+      { text: "That's it.", start: 16, end: 19 },
+    ]);
+    assert.deepEqual(result.segments, [
+      { text: "First.", start: 0.75, end: 1.5, speaker: "alice" },
+      { text: "That's Alice.", start: 4, end: 9, speaker: "alice" },
+      { text: "This is Bob.", start: 9, end: 14, speaker: "bob" },
+      { text: "That's it.", start: 16, end: 19, speaker: "bob" },
+    ]);
+    assert.equal(
+      result.text,
+      "[Speaker 1] 0:00 - 0:09\nFirst. That's Alice.\n\n[Speaker 2] 0:09 - 0:19\nThis is Bob. That's it."
+    );
+  });
+});

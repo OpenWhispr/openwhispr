@@ -1100,3 +1100,20 @@ test("each Sarvam picker preserves its own output mode after upgrading a shared 
   assert.equal(localStorage.getItem("meetingSarvamMode"), "codemix");
   assert.equal(localStorage.getItem("uploadSarvamMode"), "verbatim");
 });
+
+test("a new dictation mode stays in dictation when Settings reopens", async (t) => {
+  const panel = await mount(t, {
+    overrides: { selectedCloudProvider: "sarvam", selectedCloudModel: "saaras:v4" },
+  });
+  await panel.choose("translate");
+  await panel.unmount();
+
+  panel.vite.moduleGraph.invalidateAll();
+  const { useSettingsStore } = await panel.vite.ssrLoadModule("/stores/settingsStore.ts");
+  const settings = useSettingsStore.getState();
+  assert.equal(settings.sarvamMode, "translate");
+  assert.equal(settings.meetingSarvamMode, "codemix");
+  assert.equal(settings.uploadSarvamMode, "codemix");
+  assert.equal(localStorage.getItem("meetingSarvamMode"), null);
+  assert.equal(localStorage.getItem("uploadSarvamMode"), null);
+});
