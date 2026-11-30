@@ -52,6 +52,9 @@ let vadSpeaking = false;
 // Mic frames are read in arrival order; a reset drops the ones still waiting.
 let vadQueue = Promise.resolve();
 let vadGeneration = 0;
+// The call the turn state belongs to, named on its speech events: one already on its
+// way to main when a reset starts the next call is dropped there.
+let turnSessionId = null;
 // The renderer paused a reply for the user's speech: a short turn ends at its first pause.
 let replyHeld = false;
 let endpointer = null;
@@ -120,7 +123,8 @@ async function loadSmartTurn(smartTurnConfig, vadConfig) {
   }
 }
 
-function resetTurnState() {
+function resetTurnState({ sessionId = null } = {}) {
+  turnSessionId = sessionId;
   vadGeneration += 1;
   vad?.reset();
   vadSpeaking = false;
@@ -131,6 +135,7 @@ function resetTurnState() {
 }
 
 async function configure({
+  sessionId,
   tts: ttsConfig,
   numSteps: steps,
   vad: requestedVadConfig,
@@ -154,7 +159,7 @@ async function configure({
     maxTurnMs,
     threshold,
   });
-  resetTurnState();
+  resetTurnState({ sessionId });
   log("info", "configured", {
     loadMs: Date.now() - started,
     sampleRate: tts.sampleRate,
@@ -230,6 +235,7 @@ function applyTurnActions(actions) {
       classify(action);
     } else if (action.type === "commit") {
       emit("speech-segment", {
+        sessionId: turnSessionId,
         samples: withPreRoll({
           ring: micRing,
           turnStartSample: action.turnStartSample,
@@ -252,7 +258,7 @@ async function readMicFrame(samples, generation) {
   if (generation !== vadGeneration) return;
   const detected = vad.isDetected();
   if (detected && !vadSpeaking) {
-    emit("speech-start", {});
+    emit("speech-start", { sessionId: turnSessionId });
     applyTurnActions(endpointer.onSpeechStart());
   }
   vadSpeaking = detected;

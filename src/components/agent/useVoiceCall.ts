@@ -314,6 +314,9 @@ export function useVoiceCall({
   const finishUtteranceIfDrained = useCallback(() => {
     if (!utteranceRef.current || !responseDoneRef.current) return;
     if (pendingSpeaksRef.current > 0 || playerRef.current?.isPlaying()) return;
+    // Nothing of it heard and the user is talking: their words decide it, as over a
+    // reply still playing (they may finish the request a pause cut).
+    if (heldForSpeechRef.current && !replyHeardRef.current) return;
     utteranceRef.current = null;
     resolveHeardRef.current();
     if (heldForSpeechRef.current) {
@@ -356,7 +359,7 @@ export function useVoiceCall({
         })
         .finally(() => {
           pendingSpeaksRef.current -= 1;
-          if (utteranceRef.current !== utteranceId) return;
+          // Also for an earlier reply's chunk: the current reply may have been waiting on it.
           if (pendingSpeaksRef.current === 0 && !playerRef.current?.isPlaying()) setSpeaking(false);
           finishUtteranceIfDrained();
         });
@@ -492,7 +495,8 @@ export function useVoiceCall({
       replyHeardRef.current = true;
       resolveHeardRef.current();
     }
-  }, [holdForSpeech]);
+    finishUtteranceIfDrained();
+  }, [finishUtteranceIfDrained, holdForSpeech]);
 
   const releaseMic = useCallback(async () => {
     const mic = micRef.current;
@@ -590,6 +594,7 @@ export function useVoiceCall({
         return;
       }
       if (harnessRef.current) return;
+      const sessionId = sessionIdRef.current;
       try {
         const mic = await openMic();
         // Muted again, the call ended, or a later unmute's device opened first.
@@ -604,7 +609,16 @@ export function useVoiceCall({
           { error: (error as Error).message },
           "voice-call"
         );
-        endOnItsOwn("mic-lost");
+        // Only the call that asked, still unmuted with no mic: not a later call, nor one
+        // a later unmute already gave a mic.
+        if (
+          activeRef.current &&
+          sessionIdRef.current === sessionId &&
+          !micMutedRef.current &&
+          !micRef.current
+        ) {
+          endOnItsOwn("mic-lost");
+        }
       }
     },
     [endOnItsOwn, openMic, pauseInput, releaseHold, releaseMic]
@@ -937,7 +951,12 @@ export function useVoiceCall({
         releaseVoiceState();
         return refuse({
           ready: false,
-          reason: failed?.name === "NotAllowedError" ? "mic-denied" : "start-failed",
+          reason:
+            failed?.name === "NotAllowedError"
+              ? "mic-denied"
+              : String(failed?.message).includes("meeting-recording")
+                ? "meeting-recording"
+                : "start-failed",
         });
       }
     },

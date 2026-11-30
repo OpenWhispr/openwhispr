@@ -5351,6 +5351,7 @@
           "voice-models-missing": "語音通話需要在這台電腦上下載 {{size}} MB 的語音模型。",
           "speech-model-missing": "語音通話需要本機語音模型才能聽到你說話。請在設定中下載一個。",
           "language-model-missing": "這台電腦上沒有能辨識通話語言（{{language}}）的語音模型。請在設定中下載，或選擇其他語言。",
+          "auto-model-missing": "自動偵測需要能自行辨識語言的語音模型，而這台電腦上的模型做不到。請選擇一種語言，或在設定中下載模型。",
           "language-unsupported": "此語言尚不支援通話。",
           "brain-not-downloaded": "語音助理的模型尚未下載。",
           "brain-sign-in-required": "請登入以使用 OpenWhispr Cloud 接聽通話，或選擇其他模型。",

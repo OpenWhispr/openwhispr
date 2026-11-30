@@ -15,10 +15,12 @@ const MAX_LOOKS_PER_TURN = 2;
 // How long a screenshot waits on the capture before it counts as not taken.
 const SCREEN_CAPTURE_WAIT_MS = 3000;
 
-export async function captureScreenNow(): Promise<ChatImageAttachment | null> {
+export async function captureScreenNow(options?: {
+  atCursor?: boolean;
+}): Promise<ChatImageAttachment | null> {
   try {
     const image = await Promise.race([
-      window.electronAPI?.captureScreenContext?.(),
+      window.electronAPI?.captureScreenContext?.(options),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), SCREEN_CAPTURE_WAIT_MS)),
     ]);
     return image ? { image: image.data, mediaType: image.mediaType } : null;

@@ -149,3 +149,16 @@ test("a write that throws is reported as a failed run", async () => {
   await assert.rejects(registry.get("update_note").execute({ id: 1 }));
   assert.deepEqual(runs, [["update_note", false]]);
 });
+
+test("identical writes running at once share one retry of a failed first run", async () => {
+  const { calls, tool } = countingTool("create_note", [failed, created]);
+  const note = registryWith(tool).get("create_note");
+  const args = { title: "Groceries", content: "Milk" };
+
+  const results = await Promise.all([note.execute(args), note.execute(args), note.execute(args)]);
+
+  assert.equal(calls.length, 2, "the failed run and one retry: never a second note");
+  assert.deepEqual(results[0], failed);
+  assert.deepEqual(results[1], created);
+  assert.equal(results[2].data.notRunAgain, true);
+});

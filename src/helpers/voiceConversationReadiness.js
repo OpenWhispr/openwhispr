@@ -14,6 +14,7 @@ function checkVoiceConversationReadiness({
   recognizer,
   refusal = null,
   language,
+  otherLanguageHeard = false,
   brain,
 }) {
   // A meeting recording holds the mic, and the assistant would answer the meeting.
@@ -31,6 +32,11 @@ function checkVoiceConversationReadiness({
     };
   }
   if (!recognizer) {
+    // Auto needs a model that detects the language; one that only hears set languages
+    // (a Whisper model) can still take the call in one of them.
+    if (language === "auto" && otherLanguageHeard) {
+      return { ready: false, reason: "auto-model-missing" };
+    }
     // English and Auto take any local Parakeet model; another language needs one that knows it.
     return {
       ready: false,

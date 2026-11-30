@@ -5739,6 +5739,7 @@
           "voice-models-missing": "Les appels vocaux nécessitent {{size}} Mo de modèles vocaux sur cet ordinateur.",
           "speech-model-missing": "Les appels vocaux nécessitent un modèle vocal local pour vous entendre. Téléchargez-en un dans les réglages.",
           "language-model-missing": "Aucun modèle vocal de cet ordinateur ne comprend la langue de l'appel ({{language}}). Téléchargez-en un dans les réglages ou choisissez une autre langue.",
+          "auto-model-missing": "La détection automatique nécessite un modèle vocal qui reconnaît la langue seul, ce que ne font pas ceux de cet ordinateur. Choisissez une langue ou téléchargez-en un dans les réglages.",
           "language-unsupported": "Les appels ne sont pas encore disponibles dans cette langue.",
           "brain-not-downloaded": "Le modèle de l'Assistant vocal n'est pas encore téléchargé.",
           "brain-sign-in-required": "Connectez-vous pour répondre aux appels avec OpenWhispr Cloud, ou choisissez un autre modèle.",

@@ -55,13 +55,19 @@ function guardRepeats(tool: ToolDefinition): ToolDefinition {
     ...tool,
     execute: async (args, context) => {
       const key = stableKey(args);
-      const earlier = calls.get(key);
+      let earlier = calls.get(key);
       if (!earlier) return run(key, () => tool.execute(args, context), 1);
-      const first = await earlier.result.catch((error: Error): ToolResult => ({
-        success: false,
-        data: null,
-        displayText: error.message,
-      }));
+      let first: ToolResult;
+      // Calls that waited on the same failed run share one retry: the first to wake
+      // starts it, and the others wait for it rather than starting their own.
+      do {
+        earlier = calls.get(key)!;
+        first = await earlier.result.catch((error: Error): ToolResult => ({
+          success: false,
+          data: null,
+          displayText: error.message,
+        }));
+      } while (calls.get(key) !== earlier);
       if (!first.success && earlier.runs < MAX_RUNS_AFTER_FAILURE) {
         return run(key, () => tool.execute(args, context), earlier.runs + 1);
       }

@@ -744,7 +744,13 @@ export default function AgentWindow() {
                   void heard.then(() => deliverToCaret(caretSessionId, press, false)(result)),
               }
             : {}),
-          voice: { replyLanguage, speech, dryRunWrites, interrupts: interrupts && !joinedRequest },
+          voice: {
+            replyLanguage,
+            speech,
+            dryRunWrites,
+            interrupts: interrupts && !joinedRequest,
+            isCurrent,
+          },
         };
         // A request a pause cut short is answered whole, in place of its first half.
         const sent = await (joinedRequest
@@ -900,7 +906,12 @@ export default function AgentWindow() {
       useSettingsStore.subscribe((settings, previous) => {
         const reason = voiceCallRef.current.failure?.reason;
         if (settings.voiceCallLanguage === previous.voiceCallLanguage) return;
-        if (reason !== "language-model-missing" && reason !== "language-unsupported") return;
+        if (
+          reason !== "language-model-missing" &&
+          reason !== "auto-model-missing" &&
+          reason !== "language-unsupported"
+        )
+          return;
         voiceCallRef.current.clearFailure();
         dispatch({ type: "callSettings", open: false });
         void voiceCallRef.current.start();

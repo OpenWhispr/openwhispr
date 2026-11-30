@@ -17,6 +17,7 @@ const { checkVoiceConversationReadiness } = require("./voiceConversationReadines
 const { BYOK_API_KEYS } = require("../config/secretKeys");
 const { createDownloadSignal } = require("./downloadUtils");
 const { registryData, listRunnableLocalModels } = require("../models/registryData.js");
+const { getParakeetCapability } = require("./parakeetCapability");
 
 const WORKER_IDLE_STOP_MS = 5 * 60 * 1000;
 const VOICE_LICENSE_FILE = path.join("assets", "licenses", "supertonic-3-LICENSE.txt");
@@ -73,7 +74,9 @@ function registerVoiceConversationIpc({
         modelType: model.modelType,
       })),
       preferredParakeet,
-      isParakeetDownloaded: (name) => usable(parakeetManager, name),
+      // Below macOS 15.5 sherpa-onnx refuses every decode, so a model on disk can't hear.
+      isParakeetDownloaded: (name) =>
+        getParakeetCapability().supported && usable(parakeetManager, name),
       whisperModels: [
         preferredWhisper,
         ...WHISPER_PREFERENCE.filter((name) => Object.hasOwn(registryData.whisperModels, name)),
@@ -138,21 +141,25 @@ function registerVoiceConversationIpc({
     return result?.text?.trim() || "";
   };
 
-  voiceWorker.on("speech-start", () => {
-    if (session && !session.inputPaused) {
+  // Events name the session the worker's turn state was reset for: one already on its
+  // way when the next call started belongs to the call before.
+  voiceWorker.on("speech-start", ({ sessionId } = {}) => {
+    if (session && !session.inputPaused && sessionId === session.id) {
       send({ type: "speech-start", sessionId: session.id, at: Date.now() });
     }
   });
 
-  voiceWorker.on("speech-segment", ({ samples, endpoint }) => {
+  voiceWorker.on("speech-segment", ({ samples, endpoint, sessionId }) => {
     const turnSession = session;
-    if (!turnSession || turnSession.inputPaused) return;
+    if (!turnSession || turnSession.inputPaused || sessionId !== turnSession.id) return;
+    // Heard by the model of the language it was spoken in, even if the language changes while it waits.
+    const { recognizer } = turnSession;
     const endedAt = Date.now();
     const speechMs = Math.round((samples.length / VAD_SAMPLE_RATE) * 1000);
     turnSession.turns = turnSession.turns.then(async () => {
       try {
         const wav = pcm16ToWav(float32ToPcm16Buffer(samples), VAD_SAMPLE_RATE);
-        const text = await transcribe(wav, turnSession.recognizer);
+        const text = await transcribe(wav, recognizer);
         // A session stopped (or replaced) while this decoded never hears about it.
         if (session !== turnSession) return;
         send({
@@ -225,6 +232,8 @@ function registerVoiceConversationIpc({
     sender = event.sender;
     // A worker still shutting down would take the new session down with it when it exits.
     if (workerStopping) await workerStopping;
+    // Checked again here: a meeting that started after the call's readiness check holds the mic.
+    if (isMeetingRecording?.()) throw new Error("meeting-recording");
     const config = buildVoiceWorkerConfig({ modelPaths: voiceModels.getVoiceModelPaths() });
     const configKey = JSON.stringify([config.vad.sileroVad.model, config.smartTurn]);
     // The session begins before the worker loads; a stop during the load ends it and wins.
@@ -239,7 +248,7 @@ function registerVoiceConversationIpc({
     if (configuredKey !== configKey || !voiceWorker.running) {
       let result;
       try {
-        result = await voiceWorker.request("configure", config);
+        result = await voiceWorker.request("configure", { ...config, sessionId });
       } catch (error) {
         if (session === starting) endSession();
         throw error;
@@ -250,7 +259,7 @@ function registerVoiceConversationIpc({
       starting.sampleRate = result.sampleRate;
       configuredSampleRate = result.sampleRate;
     } else {
-      voiceWorker.notify("vad-reset", {});
+      voiceWorker.notify("vad-reset", { sessionId });
     }
     const { sampleRate } = starting;
     const info = { sessionId, sampleRate, loadMs, smartTurn: configuredSmartTurn };
@@ -302,7 +311,7 @@ function registerVoiceConversationIpc({
   ipcMain.handle("voice-conversation:pause-input", (event, sessionId, paused) => {
     if (!session || event.sender !== sender || sessionId !== session.id) return false;
     session.inputPaused = paused === true;
-    voiceWorker.notify("vad-reset", {});
+    voiceWorker.notify("vad-reset", { sessionId });
     return true;
   });
 
@@ -374,6 +383,12 @@ function registerVoiceConversationIpc({
       recognizer,
       refusal,
       language: request.language,
+      otherLanguageHeard:
+        !recognizer &&
+        request.language === "auto" &&
+        CALL_LANGUAGES.some(
+          (language) => language !== "auto" && recognizerFor({ ...request, language })
+        ),
       brain: {
         mode: brain.mode,
         model: brain.model,

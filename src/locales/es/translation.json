@@ -5425,6 +5425,7 @@
           "voice-models-missing": "Las llamadas de voz necesitan {{size}} MB de modelos de voz en este equipo.",
           "speech-model-missing": "Las llamadas de voz necesitan un modelo de voz local para oírte. Descarga uno en Ajustes.",
           "language-model-missing": "Ningún modelo de voz de este equipo entiende el idioma de la llamada ({{language}}). Descarga uno en Ajustes o elige otro idioma.",
+          "auto-model-missing": "La detección automática necesita un modelo de voz que reconozca el idioma por sí solo, y los de este equipo no lo hacen. Elige un idioma o descarga uno en Ajustes.",
           "language-unsupported": "Las llamadas aún no están disponibles en este idioma.",
           "brain-not-downloaded": "El modelo del Asistente de voz aún no está descargado.",
           "brain-sign-in-required": "Inicia sesión para responder llamadas con OpenWhispr Cloud o elige otro modelo.",

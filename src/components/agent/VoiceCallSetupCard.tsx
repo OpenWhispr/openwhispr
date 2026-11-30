@@ -16,6 +16,7 @@ const ACTIONS: Record<VoiceCallStartFailure["reason"], Action | null> = {
   "speech-model-missing": "settings",
   "speech-model-refused": "settings",
   "language-model-missing": "language",
+  "auto-model-missing": "language",
   "language-unsupported": "language",
   "brain-not-downloaded": "llmSettings",
   "brain-sign-in-required": "llmSettings",
@@ -150,7 +151,8 @@ export function VoiceCallSetupCard({
           ) : (
             <>
               {/* A model that hears the language is a download in Settings. */}
-              {failure.reason === "language-model-missing" && (
+              {(failure.reason === "language-model-missing" ||
+                failure.reason === "auto-model-missing") && (
                 <button type="button" onClick={() => run("settings")} className={PILL_BUTTON}>
                   {t(ACTION_LABELS.settings)}
                 </button>

@@ -194,6 +194,21 @@ test("a stopped spoken request ends as stopped, and a failed one says why", asyn
   assert.deepEqual(await sendJoined(true), [["end", "stopped"]], "a stop says nothing");
 });
 
+test("a spoken request the call dropped while its message was saved never starts", async (t) => {
+  const fixture = await setup(t);
+  const stream = t.mock.method(fixture.service, "processTextStreamingAI", async function* () {
+    yield { type: "done", finishReason: "stop" };
+  });
+  const { events, voice } = speechLog();
+  // End landed while the request was being saved: the turn is no longer the call's.
+  await fixture.engine.send("Create a reminder", [], {
+    voice: { ...voice, isCurrent: () => false },
+  });
+
+  assert.equal(stream.mock.callCount(), 0);
+  assert.deepEqual(events, [["end", "stopped"]]);
+});
+
 test("a withdrawn answer keeps the reply spoken before its step", async (t) => {
   const fixture = await setup(t);
   t.mock.method(fixture.service, "processTextStreamingAI", async function* () {

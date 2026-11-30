@@ -5711,6 +5711,7 @@
           "voice-models-missing": "Sprachanrufe brauchen {{size}} MB Sprachmodelle auf diesem Computer.",
           "speech-model-missing": "Sprachanrufe brauchen ein lokales Sprachmodell, um dich zu hören. Lade eins in den Einstellungen herunter.",
           "language-model-missing": "Kein Sprachmodell auf diesem Computer versteht {{language}}. Lade eins in den Einstellungen herunter oder wähle eine andere Sprache.",
+          "auto-model-missing": "Automatisch erkennen braucht ein Sprachmodell, das die Sprache selbst erkennt, und die Modelle auf diesem Computer können das nicht. Wähle eine Sprache oder lade eins in den Einstellungen herunter.",
           "language-unsupported": "Anrufe sind in dieser Sprache noch nicht verfügbar.",
           "brain-not-downloaded": "Das Modell des Sprachassistenten ist noch nicht heruntergeladen.",
           "brain-sign-in-required": "Melde dich an, um Anrufe mit OpenWhispr Cloud zu beantworten, oder wähle ein anderes Modell.",

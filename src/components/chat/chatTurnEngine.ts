@@ -10,7 +10,10 @@ import {
 } from "../../models/ModelRegistry";
 import { providerSupportsImages } from "../../services/ai/inferenceProviders";
 import { getSettings, selectCalendarConnected, useSettingsStore } from "../../stores/settingsStore";
-import { resolveChatStreamingInference } from "../../helpers/dictationAgentInference.js";
+import {
+  resolveChatStreamingInference,
+  resolveDictationAgentVisionInference,
+} from "../../helpers/dictationAgentInference.js";
 import { describeProviderError } from "../../utils/describeProviderError";
 import {
   asProviderError,
@@ -434,6 +437,8 @@ export interface SendToAIOptions {
     speech: TurnSpeechObserver;
     dryRunWrites?: boolean;
     interrupts?: boolean;
+    /** False once the call dropped the request (End, a stop word) while its message was saved. */
+    isCurrent?: () => boolean;
   };
 }
 
@@ -526,7 +531,11 @@ export function createChatTurnEngine(
       speech?.onEnd("refused");
       return;
     }
-    if (sendNumber !== latestSend || stops !== stopsAtStart) {
+    if (
+      sendNumber !== latestSend ||
+      stops !== stopsAtStart ||
+      options?.voice?.isCurrent?.() === false
+    ) {
       // A newer send holds the same claim now, and gives it back when it ends.
       if (sendNumber === latestSend) await claim?.release();
       speech?.onEnd("stopped");
@@ -808,11 +817,19 @@ export function createChatTurnEngine(
           ? currentOpenNote
           : undefined;
       const policy = usePolicyStore.getState();
+      // A separate vision model takes the agent's screenshots; a look (or an access card)
+      // would hand the screen to this turn's model instead, so with one set the turn
+      // doesn't look, nor ask in place of looking.
+      const visionModelSet =
+        llmConfig.scope === "dictationAgent" &&
+        resolveDictationAgentVisionInference(settings, { isSignedIn: !!settings.isSignedIn })
+          .active;
       // A request that already carries a screenshot (taken at the press) has no need to look.
       const lookAtScreen =
         screenOnRequest &&
         supportsTools &&
         !requestedAttachment &&
+        !visionModelSet &&
         settings.voiceAgentScreenContext &&
         isScreenContextAllowed(policy) &&
         (isCloudAgent ||
@@ -849,6 +866,7 @@ export function createChatTurnEngine(
               // look_at_screen already sees it: the user turned screen context on.
               screenAccess:
                 !lookAtScreen &&
+                !(visionModelSet && settings.voiceAgentScreenContext) &&
                 !isCloudAgent &&
                 isScreenContextAllowed(policy) &&
                 providerSupportsImages(llmConfig.provider) &&
@@ -916,7 +934,15 @@ export function createChatTurnEngine(
         if (lookAtScreen) {
           registry.register(
             createLookAtScreenTool({
-              capture: captureScreenNow,
+              // Asked again when the tool runs: screen context can be turned off mid-turn.
+              capture: async () => {
+                const allowed = () =>
+                  getSettings().voiceAgentScreenContext &&
+                  isScreenContextAllowed(usePolicyStore.getState());
+                if (!allowed()) return null;
+                const screen = await captureScreenNow({ atCursor: true });
+                return allowed() ? screen : null;
+              },
               describe: isCloudAgent
                 ? (question, screen, signal) =>
                     ReasoningService.askAboutScreen(

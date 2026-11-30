@@ -5,6 +5,9 @@ const { EventEmitter } = require("node:events");
 
 const handlers = new Map();
 const listeners = new Map();
+// Parakeet runs on this OS (sherpa-onnx needs macOS 15.5).
+let parakeetSupported = true;
+let meetingRecording = false;
 
 class FakeVoiceWorker extends EventEmitter {
   constructor() {
@@ -13,6 +16,8 @@ class FakeVoiceWorker extends EventEmitter {
     this.notified = [];
     this.configure = null;
     this.requests = [];
+    // As the real worker does: its speech events name the session its turn state was reset for.
+    this.turnSessionId = null;
   }
   request(method, payload) {
     if (method !== "configure") {
@@ -22,7 +27,10 @@ class FakeVoiceWorker extends EventEmitter {
     return new Promise((resolve, reject) => {
       this.configure = {
         resolve: () => {
+          // Once loaded it isn't loaded again: a later start resets it instead.
+          this.configure = null;
           this.running = true;
+          this.turnSessionId = payload.sessionId ?? null;
           resolve({ smartTurn: true, loadMs: 5, sampleRate: 24000 });
         },
         reject,
@@ -31,6 +39,7 @@ class FakeVoiceWorker extends EventEmitter {
   }
   notify(method, payload) {
     this.notified.push({ method, payload });
+    if (method === "vad-reset") this.turnSessionId = payload.sessionId ?? null;
   }
   stop() {
     return new Promise((resolve) => {
@@ -67,6 +76,9 @@ Module._load = function loadVoiceIpcWithStubs(request, parent, isMain) {
     };
   }
   if (request === "./downloadUtils") return { createDownloadSignal: () => ({}) };
+  if (request === "./parakeetCapability") {
+    return { getParakeetCapability: () => ({ supported: parakeetSupported }) };
+  }
   if (request === "../models/registryData.js") {
     const parakeetModels = {
       "parakeet-tdt-0.6b-v3": { supportedLanguages: ["en", "es", "fr", "de"] },
@@ -111,6 +123,7 @@ const voiceConversation = registerVoiceConversationIpc({
       new Promise((resolve) => whisperTranscriptions.push({ resolve, options })),
   },
   isFromCallWindow: (event) => event.sender === callWindow,
+  isMeetingRecording: () => meetingRecording,
 });
 
 function fakeRenderer() {
@@ -144,7 +157,8 @@ function hearsMic(webContents) {
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-const speak = () => voiceWorker.emit("speech-segment", { samples: new Float32Array(1600) });
+const speak = (sessionId = voiceWorker.turnSessionId) =>
+  voiceWorker.emit("speech-segment", { samples: new Float32Array(1600), sessionId });
 const sentOfType = (webContents, type) =>
   webContents.sent.map(({ payload }) => payload).filter((payload) => payload.type === type);
 
@@ -394,7 +408,7 @@ test("paused input never becomes a turn, and the pause resets turn detection", a
 
   assert.equal(await pause(sessionId - 1, true), false, "a pause names its session");
   assert.equal(await pause(sessionId, true), true);
-  assert.deepEqual(voiceWorker.notified, [{ method: "vad-reset", payload: {} }]);
+  assert.deepEqual(voiceWorker.notified, [{ method: "vad-reset", payload: { sessionId } }]);
   assert.equal(hearsMic(webContents), false);
   speak();
   await settle();
@@ -504,4 +518,84 @@ test("a language changed mid-call is heard by a model that knows it from the nex
     downloadedWhisper.add("base");
   }
   await stop();
+});
+
+test("speech the worker heard before the next call's reset never reaches that call", async () => {
+  const first = fakeRenderer();
+  const started = start(first);
+  voiceWorker.configure?.resolve();
+  const { sessionId: firstId } = await started;
+  await stop(firstId);
+  const second = await startSession();
+  voiceWorker.emit("speech-start", { sessionId: firstId });
+  speak(firstId);
+  await settle();
+
+  assert.equal(transcriptions.length, 0);
+  assert.deepEqual(sentOfType(second, "speech-start"), []);
+  speak();
+  await settle();
+  assert.equal(transcriptions.length, 1, "the call's own speech is still heard");
+  await stop();
+});
+
+test("speech waiting to be decoded keeps the language it was spoken in", async () => {
+  const webContents = fakeRenderer();
+  const started = start(webContents, { language: "en" });
+  voiceWorker.configure?.resolve();
+  const { sessionId } = await started;
+  speak();
+  speak();
+  await settle();
+  await handlers.get("voice-conversation:set-language")({ sender: webContents }, sessionId, {
+    language: "hi",
+  });
+  transcriptions[0].resolve({ success: true, text: "first" });
+  await settle();
+
+  assert.equal(
+    transcriptions.length,
+    2,
+    "the second segment, said in English, stays with Parakeet"
+  );
+  assert.equal(whisperTranscriptions.length, 0);
+  await stop();
+});
+
+test("a meeting that started after readiness keeps a call from opening", async () => {
+  meetingRecording = true;
+  try {
+    callWindow = fakeRenderer();
+    await assert.rejects(start(callWindow), /meeting-recording/);
+    assert.equal(hearsMic(callWindow), false);
+  } finally {
+    meetingRecording = false;
+  }
+});
+
+test("Parakeet isn't picked where the OS can't run it", async () => {
+  parakeetSupported = false;
+  try {
+    await startSession({ language: "en" });
+    assert.deepEqual(startedServers, ["whisper:base"]);
+    await stop();
+  } finally {
+    parakeetSupported = true;
+  }
+});
+
+test("Auto with only models for set languages offers another language", async () => {
+  const saved = [...downloadedParakeet];
+  downloadedParakeet.clear();
+  try {
+    callWindow = fakeRenderer();
+    const readiness = (language) =>
+      handlers.get("voice-conversation:get-readiness")({ sender: callWindow }, { language });
+    assert.deepEqual(await readiness("auto"), { ready: false, reason: "auto-model-missing" });
+    downloadedWhisper.clear();
+    assert.deepEqual(await readiness("auto"), { ready: false, reason: "speech-model-missing" });
+  } finally {
+    for (const name of saved) downloadedParakeet.add(name);
+    downloadedWhisper.add("base");
+  }
 });

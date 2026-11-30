@@ -2110,7 +2110,10 @@ class IPCHandlers {
       whisperManager: this.whisperManager,
       isFromCallWindow: (event) => isFromWindow(event, this.windowManager.agentWindow?.window),
       warmSemanticSearch: () => this.getSemanticSearch?.()?.warmUp(),
-      isMeetingRecording: () => Boolean(this.meetingDetectionEngine?.isRecordingMeeting()),
+      // A meeting still starting holds the mic as one recording does.
+      isMeetingRecording: () =>
+        meetingTranscriptionStartInProgress ||
+        Boolean(this.meetingDetectionEngine?.isRecordingMeeting()),
     });
 
     this._remoteStreamPolicies = new Map();
@@ -8150,7 +8153,7 @@ class IPCHandlers {
     ipcMain.handle("open-screen-recording-settings", () => openSystemSettings("screenRecording"));
     ipcMain.handle("open-login-items-settings", () => openSystemSettings("loginItems"));
 
-    ipcMain.handle("capture-screen-context", async (event) => {
+    ipcMain.handle("capture-screen-context", async (event, options) => {
       // A verdict still on its way is waited for below.
       const held = this.effectivePolicyManager.getCurrent();
       if (held.status === "error" || isScreenContextBlocked(held)) return null;
@@ -8177,7 +8180,9 @@ class IPCHandlers {
         // A failed rect read falls back to the cursor rather than rejecting: the
         // policy branch below can abandon this promise, and capture's contract is
         // to yield null, never to throw.
-        const targetPid = this.textEditMonitor?.lastTargetPid;
+        // A look the assistant takes mid-turn (atCursor) has no press of its own: the last
+        // press's target may be on another display by now, so the cursor's display is used.
+        const targetPid = options?.atCursor ? null : this.textEditMonitor?.lastTargetPid;
         const capturePromise = Promise.resolve(
           panelBounds ??
             (targetPid ? this.textEditMonitor.getTargetWindowBounds?.(targetPid) : null)

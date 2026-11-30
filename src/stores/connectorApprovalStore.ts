@@ -578,14 +578,17 @@ async function commitDraft(key: string): Promise<void> {
 
   const userEdits = userEditsOf(entry);
   // Where it went, when that isn't where the first prepare said: as main
-  // reports it, or as the card showed it after a reconnect prepared it again.
+  // reports it, or else as the card showed it (a channel picked on it, or a
+  // reconnect that prepared it again). A Send whose answer was lost reports nothing.
+  const shownDestination =
+    channel && entry.preview.channel !== undefined ? channel.label : entry.preview.destinationLabel;
   const reported =
     (result.state === "sent" || result.state === "unknown") &&
     typeof result.destinationLabel === "string" &&
     result.destinationLabel !== ""
       ? result.destinationLabel
-      : entry.preview.destinationLabel !== resolutions.get(key)?.preparedDestination
-        ? entry.preview.destinationLabel
+      : shownDestination !== resolutions.get(key)?.preparedDestination
+        ? shownDestination
         : undefined;
   const destination = reported ? { destinationLabel: reported } : {};
   // What a sent commit reports about the send: what it created ("ENG-124"),

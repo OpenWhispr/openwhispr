@@ -47,6 +47,7 @@ export type VoiceConversationReadiness =
         | "voice-models-missing"
         | "speech-model-missing"
         | "language-model-missing"
+        | "auto-model-missing"
         | "brain-not-downloaded"
         | "brain-sign-in-required"
         | "meeting-recording"

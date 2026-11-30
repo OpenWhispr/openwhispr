@@ -2551,3 +2551,115 @@ test("real local SSE completion controls whether a caret answer can be pasted", 
     assert.equal(getMessages().at(-1).content, "Monday works.");
   }
 });
+
+// The agent window on Cloud, with screen context on: its turns can look at the screen.
+const LOOKING_AGENT = { inferenceScope: "dictationAgent", screenOnRequest: true };
+const LOOKING_SETTINGS = {
+  useDictationAgent: true,
+  dictationAgentMode: "openwhispr",
+  voiceAgentScreenContext: true,
+};
+
+test("with a separate vision model set, a turn doesn't look at the screen with its own model", async (t) => {
+  const cloud = await renderChatStreaming(t, LOOKING_AGENT, { settings: LOOKING_SETTINGS });
+  await cloud.captured.sendToAI("What's on my screen?", []);
+  assert.equal(cloud.offeredTools[0].includes("look_at_screen"), true);
+
+  const withVision = await renderChatStreaming(t, LOOKING_AGENT, {
+    settings: {
+      ...LOOKING_SETTINGS,
+      useDictationAgentVisionModel: true,
+      dictationAgentVisionMode: "providers",
+      dictationAgentVisionProvider: "gemini",
+      dictationAgentVisionModel: "gemini-3.6-flash",
+    },
+  });
+  await withVision.captured.sendToAI("What's on my screen?", []);
+  assert.equal(withVision.offeredTools[0].includes("look_at_screen"), false);
+
+  // On the user's own key, the access card would hand the screen to that model just the same.
+  const byok = await renderChatStreaming(
+    t,
+    { ...LOOKING_AGENT, allowInteractions: true },
+    {
+      settings: {
+        ...BYOK_SETTINGS,
+        ...LOOKING_SETTINGS,
+        dictationAgentMode: "providers",
+        dictationAgentProvider: "openai",
+        dictationAgentModel: "gpt-5-mini",
+        useDictationAgentVisionModel: true,
+        dictationAgentVisionMode: "providers",
+        dictationAgentVisionProvider: "gemini",
+        dictationAgentVisionModel: "gemini-3.6-flash",
+      },
+    }
+  );
+  await byok.captured.sendToAI("What's on my screen?", []);
+  assert.deepEqual(
+    byok.offeredTools[0].filter((name) => name === "look_at_screen" || name === "request_access"),
+    []
+  );
+
+  // Screen context off: the access card is offered as it always was.
+  const { useSettingsStore } = await byok.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({ voiceAgentScreenContext: false });
+  await byok.captured.sendToAI("What's on my screen?", []);
+  assert.equal(byok.offeredTools[1].includes("request_access"), true);
+});
+
+test("a look checks screen context again when it runs, and captures the cursor's display", async (t) => {
+  const captures = [];
+  const { captured, reasoningService, vite } = await renderChatStreaming(t, LOOKING_AGENT, {
+    settings: LOOKING_SETTINGS,
+    electronAPI: {
+      captureScreenContext: async (options) => {
+        captures.push(options);
+        return { data: "screen", mediaType: "image/jpeg" };
+      },
+    },
+  });
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  t.mock.method(reasoningService, "askAboutScreen", async () => "A spreadsheet is open.");
+  const results = [];
+  reasoningService.processTextStreamingCloud.mock.mockImplementation((_messages, config) =>
+    (async function* () {
+      results.push(await config.executeToolCall("look_at_screen", '{"question":"What?"}', "c1"));
+      // Turned off in Settings while the turn runs.
+      useSettingsStore.setState({ voiceAgentScreenContext: false });
+      results.push(await config.executeToolCall("look_at_screen", '{"question":"Now?"}', "c2"));
+      yield { type: "done", finishReason: "stop" };
+    })()
+  );
+  await captured.sendToAI("What's on my screen?", []);
+
+  assert.deepEqual(captures, [{ atCursor: true }], "the second look takes no screenshot");
+  assert.equal(results[0].isError, false);
+  assert.equal(results[1].isError, true);
+});
+
+test("a screenshot taken as screen context was turned off never reaches a model", async (t) => {
+  let store;
+  const { captured, reasoningService, vite } = await renderChatStreaming(t, LOOKING_AGENT, {
+    settings: LOOKING_SETTINGS,
+    electronAPI: {
+      captureScreenContext: async () => {
+        store.setState({ voiceAgentScreenContext: false });
+        return { data: "screen", mediaType: "image/jpeg" };
+      },
+    },
+  });
+  store = (await vite.ssrLoadModule("/stores/settingsStore.ts")).useSettingsStore;
+  const asked = t.mock.method(reasoningService, "askAboutScreen", async () => "A spreadsheet.");
+  let result;
+  reasoningService.processTextStreamingCloud.mock.mockImplementation((_messages, config) =>
+    (async function* () {
+      result = await config.executeToolCall("look_at_screen", '{"question":"What?"}', "c1");
+      yield { type: "done", finishReason: "stop" };
+    })()
+  );
+  await captured.sendToAI("What's on my screen?", []);
+
+  assert.equal(asked.mock.callCount(), 0);
+  assert.equal(result.isError, true);
+});

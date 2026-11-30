@@ -1137,3 +1137,96 @@ test("a turn the engine failed or refused is reported as such, not as spoken", a
 
   assert.equal(calls.reports.at(-1).outcome, "error");
 });
+
+test("a meeting that started while the call was starting is its own reason", async (t) => {
+  const { hook, pending, act, begin } = await mountVoiceCall(t);
+  await begin();
+  await act(() => pending.readiness[0].resolve({ ready: true }));
+  await act(() =>
+    pending.start[0].reject(
+      new Error("Error invoking remote method 'voice-conversation:start': Error: meeting-recording")
+    )
+  );
+
+  assert.equal(hook.current.failure.reason, "meeting-recording");
+});
+
+test("a microphone reopen that fails after its call ended leaves the next call running", async (t) => {
+  const { hook, calls, pending, act, begin, openMic, startListening } = await mountVoiceCall(t);
+  await startListening();
+  await act(() => hook.current.setMicMuted(true));
+  await act(() => void hook.current.setMicMuted(false));
+  const reopen = pending.mic.at(-1);
+  await act(() => hook.current.end());
+
+  await begin();
+  await act(() => pending.readiness.at(-1).resolve({ ready: true }));
+  await act(() => pending.start.at(-1).resolve({ sessionId: 8, sampleRate: 44100 }));
+  await act(() => pending.mic.at(-1).resolve(openMic()));
+  await act(() => reopen.reject(new Error("Requested device not found")));
+
+  assert.deepEqual(calls.ended, []);
+  assert.equal(hook.current.session, "active");
+});
+
+test("a reply with nothing to hear waits while the user is talking, so their words still join it", async (t) => {
+  const { act, events, startListening, say, lastTurn } = await mountVoiceCall(t);
+  await startListening();
+  await say("Write a haiku about", 100);
+  const first = lastTurn();
+  let heard = false;
+  void first.heard.then(() => {
+    heard = true;
+  });
+  await act(() => events.emit({ type: "speech-start", sessionId: 7, at: 200 }));
+  // Its speech produced no audio (synthesis failed), and the turn ended.
+  await act(() => first.speech.onText("Leaves drift down. "));
+  await act(() => first.speech.onEnd("complete"));
+  assert.equal(heard, false, "the user's words may still finish the request");
+
+  await say("autumn leaves.", 300);
+  assert.equal(lastTurn().joinedRequest, "Write a haiku about autumn leaves.");
+  assert.equal(heard, false, "a replaced reply is never typed at the cursor");
+});
+
+test("a silent reply held for a noise finishes once the noise is heard as one", async (t) => {
+  const { act, events, startListening, say, lastTurn } = await mountVoiceCall(t);
+  await startListening();
+  await say("Write a haiku", 100);
+  const first = lastTurn();
+  let heard = false;
+  void first.heard.then(() => {
+    heard = true;
+  });
+  await act(() => events.emit({ type: "speech-start", sessionId: 7, at: 200 }));
+  await act(() => first.speech.onText("Leaves drift down. "));
+  await act(() => first.speech.onEnd("complete"));
+
+  await say("Ha.", 300);
+  assert.equal(heard, true);
+});
+
+test("a reply cut off mid-synthesis doesn't keep the next turn from finishing", async (t) => {
+  const { calls, pending, state, act, events, startListening, say, lastTurn } =
+    await mountVoiceCall(t);
+  await startListening();
+  state.holdSpeak = true;
+  await say("tell me a story", 100);
+  await act(() => lastTurn().speech.onText("Once upon a time. "));
+  await act(() => events.emit({ type: "speech-start", sessionId: 7, at: 200 }));
+  await say("what time is it in Tokyo", 300);
+  const second = lastTurn();
+  let heard = false;
+  void second.heard.then(() => {
+    heard = true;
+  });
+  // The next turn fails before it says anything, while the first reply still synthesizes.
+  await act(() => second.speech.onEnd("error"));
+  await act(() => {
+    for (const next of pending.speak) next.resolve();
+  });
+
+  assert.equal(heard, true, "the failed turn finished once the old speech settled");
+  await say("Thanks.", 400);
+  assert.equal(calls.turns.length, 3, "a word said next is a request, not talk over a reply");
+});
