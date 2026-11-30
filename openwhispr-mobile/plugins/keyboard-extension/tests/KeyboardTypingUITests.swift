@@ -357,6 +357,9 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     let (strip, _, _) = makeTypingKeyboard()
     let (row, _, _) = makeTypingKeyboard(barStyle: .row)
     checks.check("row style is one row taller", abs(row.uiTestContentHeight - strip.uiTestContentHeight - 36) < 0.5)
+    let rowTop = row.uiTestBarFrame.minY
+    checks.check("suggestion row keeps the same top padding as the dictation pill",
+                 rowTop > 0 && abs(rowTop - strip.uiTestPillFrame.minY) < 0.5)
     let restPill = row.uiTestPillFrame
     row.uiTestType("Hel")
     row.view.layoutIfNeeded()

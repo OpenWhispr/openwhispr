@@ -225,7 +225,6 @@ private extension KeyboardViewController {
   var touchTestIsTablet: Bool { metrics == .tablet }
   var touchTestLandscapeKeyHeight: CGFloat { KeyboardMetrics.landscape.keyHeight }
   var touchTestKeyboardHeight: CGFloat { metrics.keyboardHeight }
-  var touchTestStripTop: CGFloat { metrics.stripTop }
   var touchTestReviewExtraHeight: CGFloat { Metrics.agentReviewExtraHeight }
   var touchTestHeightConstant: CGFloat? { keyboardHeightConstraint?.constant }
   var touchTestLetters: [KeyButton] { characterButtons }
@@ -642,6 +641,14 @@ private enum KeyboardTouchTests {
     // Layout rounds a half-point margin (6.5pt) to the pixel grid: half a pixel either way.
     // These views have no screen, so a pixel is a whole point here.
     let rounding = 0.5 / max(root.contentScaleFactor, 1) + 0.01
+    if !landscape && !controller.touchTestIsTablet {
+      let pill = controller.uiTestPillFrame
+      let gapBelow = rows.convert(rows.bounds, to: root).minY - pill.maxY
+      checks.check(
+        "\(layout): dictation pill has a row gap above and below (\(pill.minY), \(gapBelow))",
+        gapBelow > 0 && abs(pill.minY - gapBelow) <= rounding
+      )
+    }
     checks.check(
       "\(layout): rows keep the keyboard's padding",
       abs(rows.frame.minX - padding.side) <= rounding
@@ -824,7 +831,7 @@ private enum KeyboardTouchTests {
     // A docked iPad keyboard keeps the height it had before the rebuild.
     TestEnvironment.tablet = true
     let tablet = KeyboardViewController.makeLaidOutKeyboard(width: 1024)
-    checks.check("iPad: 309pt, with a gap above the toolbar", tablet.touchTestIsTablet && tablet.touchTestKeyboardHeight == 309 && tablet.touchTestStripTop > 0)
+    checks.check("iPad: 309pt, with a gap above the toolbar", tablet.touchTestIsTablet && tablet.touchTestKeyboardHeight == 309 && tablet.uiTestPillFrame.minY > 0)
     let floating = KeyboardViewController.makeLaidOutKeyboard(width: 320)
     checks.check("floating iPad keyboard: phone metrics", !floating.touchTestIsTablet)
   }
