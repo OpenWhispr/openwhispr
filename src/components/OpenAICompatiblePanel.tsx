@@ -108,7 +108,7 @@ export default function OpenAICompatiblePanel({
     setBaseUrlRef.current = setBaseUrl;
   }, [model, setBaseUrl]);
   const normalizedBase = normalizeBaseUrl(baseUrl);
-  const effectiveKey = savedApiKey.trim();
+  const effectiveKey = apiKey.trim();
   // Memory-only ownership; never persisted, logged or used as an allowlist.
   const owner = JSON.stringify([normalizedBase, effectiveKey, lockedBaseUrl]);
   const modelOptions = catalog.owner === owner ? catalog.options : EMPTY_MODEL_OPTIONS;
@@ -304,9 +304,14 @@ export default function OpenAICompatiblePanel({
   // Automatic discovery synchronizes the committed configuration with a
   // remote catalog. Explicit Apply/Reset/Refresh requests stay in their events.
   useEffect(() => {
-    if (!visible || isDraftDirty || apiKey.trim() !== effectiveKey) return;
+    if (!visible || isDraftDirty || savedApiKey.trim() !== effectiveKey) return;
     if (completedOwnerRef.current !== owner && activeRequestRef.current?.owner !== owner)
       void loadRemoteModels();
+  }, [owner, loadRemoteModels, visible, isDraftDirty, savedApiKey, effectiveKey]);
+
+  // Committing the draft can reuse an explicit request with the same endpoint and key.
+  useEffect(() => {
+    if (!visible || isDraftDirty) return;
     const requests = requestRef;
     return () => {
       const active = activeRequestRef.current;
@@ -319,7 +324,7 @@ export default function OpenAICompatiblePanel({
         );
       }
     };
-  }, [owner, loadRemoteModels, visible, isDraftDirty, apiKey, effectiveKey]);
+  }, [owner, loadRemoteModels, visible, isDraftDirty]);
 
   const applyBase = () => {
     const normalized = trimmedDraft ? normalizeBaseUrl(trimmedDraft) : trimmedDraft;

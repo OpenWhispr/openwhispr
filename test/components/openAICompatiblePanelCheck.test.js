@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { deferred } = require("../helpers/harness/deferred");
 const { mountSettingsPanel } = require("../lib/settingsPanelHarness");
 
 const PANEL = "/components/OpenAICompatiblePanel.tsx";
@@ -388,3 +389,56 @@ test("OpenRouter lists only the tested models the scope's requests can use", asy
     });
   }
 });
+
+for (const action of ["apply", "reset", "refresh"]) {
+  test(`explicit ${action} uses the current credential while its check is pending`, async (t) => {
+    const saved = [];
+    const newBase = "https://replacement.test/v1";
+    const live = Object.assign(savingKey(saved), {
+      apiKey: "previous-key",
+      defaultBaseUrl: newBase,
+      setBaseUrl(value) {
+        live.baseUrl = value;
+      },
+    });
+    const catalog = deferred();
+    const panel = await mount(t, {
+      props: live,
+      fetch: () => (globalThis.fetch.mock.callCount() === 0 ? modelList() : catalog.promise),
+    });
+    await panel.wait(0);
+    await panel.answer({ success: true });
+    const draftKey = action === "refresh" ? "replacement-key" : "";
+    await panel.type(OPTIONAL_KEY, draftKey);
+    await panel.wait(500);
+    if (action === "apply") {
+      await panel.type(ENDPOINT, newBase);
+      await panel.blur(ENDPOINT);
+    } else {
+      await panel.click(action === "reset" ? "common.reset" : "common.refresh");
+    }
+    assert.deepEqual(saved, [], "the pending check still owns the draft");
+    const requests = globalThis.fetch.mock.calls.map(({ arguments: [url, options] }) => [
+      url,
+      options.headers.Authorization,
+    ]);
+    assert.deepEqual(requests, [
+      [BASE + "/models", "Bearer previous-key"],
+      [
+        (action === "refresh" ? BASE : newBase) + "/models",
+        draftKey ? "Bearer " + draftKey : undefined,
+      ],
+    ]);
+    await panel.wait(0);
+    await panel.answer({ success: true });
+    assert.deepEqual(saved, [draftKey]);
+    assert.equal(
+      globalThis.fetch.mock.callCount(),
+      2,
+      "saving the draft reuses the in-flight request"
+    );
+    assert.equal(globalThis.fetch.mock.calls[1].arguments[1].signal.aborted, false);
+    catalog.resolve(await modelList());
+    await panel.wait(0);
+  });
+}
