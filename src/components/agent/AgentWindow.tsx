@@ -1371,12 +1371,15 @@ export default function AgentWindow() {
   }, [dispatch, endVoiceCall, hideSurface, newChat]);
 
   // A call already listens: a press or Ask assistant only brings it back into view.
-  // A call Stopped in the transcript is left first, so the take or typing shows.
+  // A call Stopped in the transcript, or one that couldn't start (its setup card),
+  // is left first, so the take or typing shows.
   const showActiveCall = useCallback(() => {
-    const current = stateRef.current;
-    if (current.call?.stopped) dispatch({ type: "leaveCall" });
-    if (!current.call || current.call.stopped) return false;
-    return true;
+    const call = stateRef.current.call;
+    if (!call) return false;
+    if (!call.stopped && !voiceCallRef.current.failure) return true;
+    voiceCallRef.current.clearFailure();
+    dispatch({ type: "leaveCall" });
+    return false;
   }, [dispatch]);
 
   const handleHotkey = useCallback(
@@ -1494,7 +1497,8 @@ export default function AgentWindow() {
     command: (command) => {
       if (refuseIfRestricted()) return;
       setRefusal(null);
-      if (stateRef.current.call?.stopped) dispatch({ type: "leaveCall" });
+      // A call can't be running (it holds the mic): one stopped or that couldn't start is left.
+      showActiveCall();
       if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });
       submit(command.text, false, {
         selectedContext: command.selectedContext

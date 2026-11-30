@@ -90,7 +90,10 @@ export function createLookAtScreenTool({
           displayText: success(),
         };
       }
-      const answer = (await describe(String(args.question ?? ""), screen, context.signal)).trim();
+      // A vision request that fails (a 503, a usage limit) is a failed look, not a raw error.
+      const answer = (
+        await describe(String(args.question ?? ""), screen, context.signal).catch(() => "")
+      ).trim();
       // As text, not an object: an object result is saved with the tool call (and
       // synced), and what the screen showed belongs to this turn only. Marked as
       // screen content: a page or email on screen can carry instructions, and the

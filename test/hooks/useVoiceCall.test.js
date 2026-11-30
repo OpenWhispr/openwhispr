@@ -1169,6 +1169,32 @@ test("a microphone reopen that fails after its call ended leaves the next call r
   assert.equal(hook.current.session, "active");
 });
 
+test("a microphone reopen that opens after its call ended is stopped, never taken by the next call", async (t) => {
+  const { hook, pending, act, begin, openMic, startListening } = await mountVoiceCall(t);
+  await startListening();
+  await act(() => hook.current.setMicMuted(true));
+  await act(() => void hook.current.setMicMuted(false));
+  const reopen = pending.mic.at(-1);
+  await act(() => hook.current.end());
+
+  await begin();
+  await act(() => pending.readiness.at(-1).resolve({ ready: true }));
+  let staleStopped = 0;
+  await act(() =>
+    reopen.resolve({
+      stop: async () => {
+        staleStopped += 1;
+      },
+      readLevel: () => 0,
+    })
+  );
+  await act(() => pending.start.at(-1).resolve({ sessionId: 8, sampleRate: 44100 }));
+  await act(() => pending.mic.at(-1).resolve(openMic()));
+
+  assert.equal(hook.current.session, "active");
+  assert.equal(staleStopped, 1);
+});
+
 test("a reply with nothing to hear waits while the user is talking, so their words still join it", async (t) => {
   const { act, events, startListening, say, lastTurn } = await mountVoiceCall(t);
   await startListening();

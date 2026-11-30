@@ -98,6 +98,7 @@ Module._load = originalLoad;
 const startedServers = [];
 const transcriptions = [];
 const whisperTranscriptions = [];
+const whisperStartOptions = [];
 const downloadedParakeet = new Set(["parakeet-tdt-0.6b-v3", "parakeet-unified-en-0.6b"]);
 const downloadedWhisper = new Set(["base"]);
 // Models the organization's local-model policy refuses.
@@ -118,7 +119,12 @@ const voiceConversation = registerVoiceConversationIpc({
   whisperManager: {
     localModelPolicy,
     isModelDownloaded: (name) => downloadedWhisper.has(name),
-    startServer: async (model) => void startedServers.push(`whisper:${model}`),
+    // The GPU pack dictation's whisper-server runs on, which a call's warm-up keeps.
+    resolveGpuStartOptions: () => ({ useCuda: true, useVulkan: false }),
+    startServer: async (model, options) => {
+      startedServers.push(`whisper:${model}`);
+      whisperStartOptions.push(options);
+    },
     transcribeLocalWhisper: (_wav, options) =>
       new Promise((resolve) => whisperTranscriptions.push({ resolve, options })),
   },
@@ -332,6 +338,7 @@ test("each call language is heard by a model that knows it", async () => {
   // No Parakeet model here knows Hindi: the downloaded Whisper model hears it.
   const webContents = await startSession({ language: "hi" });
   assert.deepEqual(startedServers.at(-1), "whisper:base");
+  assert.deepEqual(whisperStartOptions.at(-1), { useCuda: true, useVulkan: false });
   speak();
   await settle();
   assert.deepEqual(whisperTranscriptions[0].options, { model: "base", language: "hi" });
@@ -394,6 +401,30 @@ test("a model the organization blocks never hears a call, in Auto or a fixed lan
     );
   } finally {
     blockedModels.clear();
+  }
+});
+
+test("a speech model the organization refuses is reported before any download", async () => {
+  const parakeet = [...downloadedParakeet];
+  downloadedParakeet.clear();
+  downloadedWhisper.clear();
+  try {
+    callWindow = fakeRenderer();
+    const readiness = () =>
+      handlers.get("voice-conversation:get-readiness")({ sender: callWindow }, { language: "en" });
+    // One model that hears English is allowed: downloading it helps.
+    for (const name of ["parakeet-unified-en-0.6b", "base", "turbo"]) blockedModels.add(name);
+    assert.equal((await readiness()).reason, "speech-model-missing");
+    blockedModels.add("parakeet-tdt-0.6b-v3");
+    assert.deepEqual(await readiness(), {
+      ready: false,
+      reason: "speech-model-refused",
+      code: "POLICY_MODEL_BLOCKED",
+    });
+  } finally {
+    blockedModels.clear();
+    for (const name of parakeet) downloadedParakeet.add(name);
+    downloadedWhisper.add("base");
   }
 });
 

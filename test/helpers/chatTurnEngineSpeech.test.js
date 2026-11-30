@@ -209,6 +209,25 @@ test("a spoken request the call dropped while its message was saved never starts
   assert.deepEqual(events, [["end", "stopped"]]);
 });
 
+test("a spoken request leaves out an earlier one the call dropped before its reply started", async (t) => {
+  const fixture = await setup(t);
+  const stream = t.mock.method(fixture.service, "processTextStreamingAI", async function* () {
+    yield { type: "content", text: "Soleado." };
+    yield { type: "done", finishReason: "stop" };
+  });
+  const { voice } = speechLog();
+  const dropped = { id: "u1", role: "user", content: "Create a reminder", isStreaming: false };
+  const request = { id: "u2", role: "user", content: "What's the weather?", isStreaming: false };
+  await fixture.engine.send(request.content, [dropped, request], { voice });
+
+  const sent = stream.mock.calls[0].arguments[0].map((message) => message.content);
+  assert.equal(
+    sent.some((content) => String(content).includes("Create a reminder")),
+    false
+  );
+  assert.ok(sent.at(-1).includes("What's the weather?"));
+});
+
 test("a withdrawn answer keeps the reply spoken before its step", async (t) => {
   const fixture = await setup(t);
   t.mock.method(fixture.service, "processTextStreamingAI", async function* () {

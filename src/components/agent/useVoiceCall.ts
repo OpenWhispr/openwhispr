@@ -597,8 +597,14 @@ export function useVoiceCall({
       const sessionId = sessionIdRef.current;
       try {
         const mic = await openMic();
-        // Muted again, the call ended, or a later unmute's device opened first.
-        if (!activeRef.current || micMutedRef.current || micRef.current) {
+        // Muted again, the call ended (a later call is not this one), or a later
+        // unmute's device opened first.
+        if (
+          !activeRef.current ||
+          sessionIdRef.current !== sessionId ||
+          micMutedRef.current ||
+          micRef.current
+        ) {
           await mic.stop().catch(() => {});
         } else {
           micRef.current = mic;

@@ -58,14 +58,14 @@ function registerVoiceConversationIpc({
   let configuredSmartTurn = false;
   const conversationEvents = new EventEmitter();
 
-  // A model the organization's policy refuses would refuse every turn; `onRefused`
-  // hears its refusal code, so readiness can tell it from a missing model.
-  const recognizerFor = ({ language, preferredParakeet, preferredWhisper } = {}, onRefused) => {
+  // A model the organization's policy refuses would refuse every turn; `onPolicy`
+  // hears each fitting model's refusal code (null when allowed, downloaded or not),
+  // so readiness can tell a refused model from one that a download would bring.
+  const recognizerFor = ({ language, preferredParakeet, preferredWhisper } = {}, onPolicy) => {
     const usable = (manager, name) => {
-      if (!manager.isModelDownloaded(name)) return false;
       const refusal = manager.localModelPolicy?.failure("transcription", name);
-      if (refusal) onRefused?.(refusal.code);
-      return !refusal;
+      onPolicy?.(refusal?.code ?? null);
+      return !refusal && manager.isModelDownloaded(name);
     };
     return resolveCallRecognizer(language, {
       parakeetModels: listRunnableLocalModels("parakeetModels").map(([id, model]) => ({
@@ -268,7 +268,7 @@ function registerVoiceConversationIpc({
     // Warm the speech model now: a cold server start (~3 s) would otherwise land on the first turn.
     const warm =
       recognizer.engine === "whisper"
-        ? whisperManager.startServer(recognizer.model)
+        ? whisperManager.startServer(recognizer.model, whisperManager.resolveGpuStartOptions())
         : parakeetManager.startServer(recognizer.model, recognizer.language);
     Promise.resolve(warm).catch((error) => {
       debugLogger.warn("voice conversation speech model warm-up failed", { error: error?.message });
@@ -330,7 +330,7 @@ function registerVoiceConversationIpc({
     session.recognizer = recognizer;
     const warm =
       recognizer.engine === "whisper"
-        ? whisperManager.startServer(recognizer.model)
+        ? whisperManager.startServer(recognizer.model, whisperManager.resolveGpuStartOptions())
         : parakeetManager.startServer(recognizer.model, recognizer.language);
     Promise.resolve(warm).catch((error) => {
       debugLogger.warn("voice conversation speech model warm-up failed", { error: error?.message });
@@ -373,15 +373,18 @@ function registerVoiceConversationIpc({
     // The standard BYOK providers keep their key in the environment; custom and
     // enterprise providers have their own credentials, so they aren't checked here.
     const byokKey = BYOK_API_KEYS.find((entry) => entry.base === brain.provider);
+    // Refused only when no model that fits is allowed: an allowed one can still be downloaded.
     let refusal = null;
+    let allowed = false;
     const recognizer = recognizerFor(request, (code) => {
-      refusal ??= code;
+      if (code) refusal ??= code;
+      else allowed = true;
     });
     return checkVoiceConversationReadiness({
       meetingRecording: Boolean(isMeetingRecording?.()),
       modelStatus: voiceModels.getVoiceModelStatus(),
       recognizer,
-      refusal,
+      refusal: allowed ? null : refusal,
       language: request.language,
       otherLanguageHeard:
         !recognizer &&

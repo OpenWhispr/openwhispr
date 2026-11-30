@@ -126,6 +126,7 @@ export function useAgentChat({
     conversationId,
     getSessionVersion,
     setMessages,
+    claimConversation,
   } = persistence;
 
   // A message the user wrote. A fork starts with its parent's title; the first
@@ -154,41 +155,56 @@ export function useAgentChat({
   // and its history hold the request once; otherwise it is sent as it is.
   const sendJoined = useCallback(
     (requestText: string, options?: SendToAIOptions): Promise<boolean> => {
-      const messages = messagesRef.current;
-      const replied = messages.at(-1)?.role === "assistant";
-      const reply = replied ? messages.at(-1) : undefined;
-      const request = messages.at(replied ? -2 : -1);
-      if (
-        request?.role !== "user" ||
-        !requestText.startsWith(`${request.content} `) ||
-        conversationId == null
-      ) {
+      const joinedRequest = (messages: Message[]): Message | null => {
+        const request = messages.at(messages.at(-1)?.role === "assistant" ? -2 : -1);
+        return request?.role === "user" && requestText.startsWith(`${request.content} `)
+          ? request
+          : null;
+      };
+      if (conversationId == null || !joinedRequest(messagesRef.current)) {
         return send(requestText, options);
       }
-      const joined: Message = { ...request, content: requestText };
-      setMessages((prev) => prev.map((m) => (m.id === request.id ? joined : m)));
-      if (request.dbId != null) {
-        const { selectedContext, selectedContextSource } = request;
-        void window.electronAPI
-          ?.updateAgentMessage?.(
-            request.dbId,
-            requestText,
-            selectedContext
-              ? { selectedContext, ...(selectedContextSource ? { selectedContextSource } : {}) }
-              : undefined
-          )
-          .catch(noop);
-      }
       return track(
-        sendToAI(requestText, [...messages.slice(0, replied ? -2 : -1), joined], {
-          ...skillSendOptions(),
-          ...options,
-          conversationId,
-          replaceMessage: reply,
-        }).then(() => true)
+        (async () => {
+          // Claimed before the request is rewritten, as a send claims before saving: a
+          // conversation another window holds stays as saved. A claim this window didn't
+          // hold brings the conversation as it is saved now.
+          const claim = await claimConversation(conversationId);
+          if (claim === false) return false;
+          const messages = claim.messages ?? messagesRef.current;
+          const request = joinedRequest(messages);
+          if (!request) {
+            // Sent as a new request: its own claim brings the conversation as saved.
+            await claim.release();
+            return send(requestText, options);
+          }
+          const replied = messages.at(-1)?.role === "assistant";
+          const reply = replied ? messages.at(-1) : undefined;
+          const joined: Message = { ...request, content: requestText };
+          setMessages((prev) => prev.map((m) => (m.id === request.id ? joined : m)));
+          if (request.dbId != null) {
+            const { selectedContext, selectedContextSource } = request;
+            void window.electronAPI
+              ?.updateAgentMessage?.(
+                request.dbId,
+                requestText,
+                selectedContext
+                  ? { selectedContext, ...(selectedContextSource ? { selectedContextSource } : {}) }
+                  : undefined
+              )
+              .catch(noop);
+          }
+          await sendToAI(requestText, [...messages.slice(0, replied ? -2 : -1), joined], {
+            ...skillSendOptions(),
+            ...options,
+            conversationId,
+            replaceMessage: reply,
+          });
+          return true;
+        })()
       );
     },
-    [conversationId, send, sendToAI, setMessages, skillSendOptions, track]
+    [claimConversation, conversationId, send, sendToAI, setMessages, skillSendOptions, track]
   );
 
   const switchChat = useCallback(

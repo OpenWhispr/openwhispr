@@ -1804,6 +1804,15 @@ test("look_at_screen takes a new screenshot each look, at most twice a turn, and
   const blank = createLookAtScreenTool({ capture: async () => null });
   const failed = await blank.execute({ question: "What's shown?" }, context);
   assert.equal(failed.success, false, "a screenshot that couldn't be taken is a failed look");
+
+  const unread = createLookAtScreenTool({
+    capture,
+    describe: async () => {
+      throw new Error("API error: 503");
+    },
+  });
+  const refused = await unread.execute({ question: "What's shown?" }, context);
+  assert.equal(refused.success, false, "a vision request that fails is a failed look");
 });
 
 test("cloud caret delivery follows the real IPC completion and recovers a rejected first screenshot", async (t) => {

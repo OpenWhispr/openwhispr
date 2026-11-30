@@ -152,6 +152,9 @@ const STOP_WORDS = new Set(
   ].map((word) => word.normalize("NFC"))
 );
 
+// Backchannels a recognizer writes as two words ("Uh-huh.", "Mm-hmm"): one sound.
+const TWO_WORD_BACKCHANNELS = new Set(["uh-huh", "mm-hmm"]);
+
 /**
  * What words said over a reply mean: nothing (a backchannel or noise), stop it,
  * or a new request. A single word is never a request on its own.
@@ -162,6 +165,7 @@ export function interruptionKind(text: string): "ignore" | "stop" | "request" {
       .normalize("NFC")
       .toLowerCase()
       .match(/[\p{L}\p{M}'’]+/gu) ?? [];
+  if (TWO_WORD_BACKCHANNELS.has(words.join("-"))) return "ignore";
   if (words.length >= 2) return "request";
   return words.length === 1 && STOP_WORDS.has(words[0]) ? "stop" : "ignore";
 }

@@ -37,6 +37,9 @@ async function mountChat(t, { messages, ...electronAPI } = {}) {
           getSessionVersion: () => 1,
           handleNewChat() {}, async forkConversation() { return 2; },
           saveAssistantMessage() {},
+          async claimConversation(id) {
+            return globalThis.__agentSkillCalls.claim?.(id) ?? { release() {} };
+          },
         }; }
       `,
       "/chat/useChatStreaming": `
@@ -181,6 +184,44 @@ test("a request a pause cut short replaces its first half and answers in place o
 
   await React.act(async () => view.chat().sendJoined("Plan my week", { voice }));
   assert.equal(view.calls.sends.at(-1).text, "Plan my week", "anything else is sent as it is");
+});
+
+test("a request a pause cut short leaves a conversation another window holds as saved", async (t) => {
+  const view = await mountChat(t);
+  const updates = [];
+  globalThis.window.electronAPI.updateAgentMessage = async (...args) => updates.push(args);
+  view.calls.claim = async () => false;
+  let sent;
+  await React.act(async () => {
+    sent = await view.chat().sendJoined("Prep my meeting with Dana", { voice: { replyLanguage: null } });
+  });
+  assert.equal(sent, false);
+  assert.deepEqual(view.calls.rewrites, []);
+  assert.deepEqual(updates, []);
+  assert.equal(view.calls.regenerated.length, 0);
+});
+
+test("a request a pause cut short is sent as new once the saved chat moved on, its claim given back first", async (t) => {
+  const view = await mountChat(t);
+  const order = [];
+  const sends = view.calls.sends;
+  view.calls.sends = { push: (entry) => (order.push("send"), sends.push(entry)) };
+  view.calls.claim = async () => ({
+    release: async () => void order.push("release"),
+    // Another window ran a turn after this one let go.
+    messages: [
+      { id: "u1", role: "user", content: "Prep my meeting", isStreaming: false, dbId: 7 },
+      { id: "a1", role: "assistant", content: "Your prep", isStreaming: false },
+      { id: "u2", role: "user", content: "Plan my week", isStreaming: false, dbId: 8 },
+      { id: "a2", role: "assistant", content: "Your week", isStreaming: false },
+    ],
+  });
+  await React.act(async () =>
+    view.chat().sendJoined("Prep my meeting with Dana", { voice: { replyLanguage: null } })
+  );
+  assert.deepEqual(order, ["release", "send"]);
+  assert.equal(sends.at(-1).text, "Prep my meeting with Dana");
+  assert.deepEqual(view.calls.rewrites, []);
 });
 
 test("a first half stopped before its reply started is still replaced, never left as a fragment", async (t) => {

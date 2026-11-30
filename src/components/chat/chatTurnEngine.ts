@@ -1146,10 +1146,10 @@ export function createChatTurnEngine(
       // request; swapped before the history is built, so a note the history
       // opens the request with (sends it left out) stays.
       const requestText = options?.requestText;
-      // A spoken request leaves out those the user stopped before any reply (End,
-      // Stop, a stop word): read beside it, one was answered as if asked again.
-      // The one it talked over stays, as it may be this request's start; typed
-      // chat keeps them all, noted.
+      // A spoken request leaves out those left with no reply, saved empty or none
+      // (End, Stop, a stop word): read beside it, one was answered as if asked
+      // again. The one it talked over stays, as it may be this request's start;
+      // typed chat keeps them all, noted.
       const roles = allMessages.map((message) => message.role);
       const talkedOver = options?.voice?.interrupts
         ? roles.lastIndexOf("user", roles.length - 2)
@@ -1157,7 +1157,9 @@ export function createChatTurnEngine(
       const asked = options?.voice
         ? allMessages.filter(
             (message, i) =>
-              message.role !== "user" || i === talkedOver || !stoppedBeforeReply(allMessages[i + 1])
+              message.role !== "user" ||
+              i === talkedOver ||
+              !(stoppedBeforeReply(allMessages[i + 1]) || allMessages[i + 1]?.role === "user")
           )
         : allMessages;
       const requestIndex = asked.map((message) => message.role).lastIndexOf("user");

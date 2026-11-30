@@ -68,12 +68,20 @@ const MOCKS = {
     const listeners = new Set();
     let session = "off";
     const set = (next) => { session = next; listeners.forEach((listener) => listener()); };
+    let failure = null;
     globalThis.__call = { starts: 0 };
     const call = {
       readLevel: () => 0,
-      start: async () => { globalThis.__call.starts += 1; set("active"); return true; },
+      start: async () => {
+        globalThis.__call.starts += 1;
+        // failWith: the call can't start, and its setup card says why.
+        failure = globalThis.__call.failWith ?? null;
+        set(failure ? "off" : "active");
+        return !failure;
+      },
       end: async () => set("off"),
-      stopReply() {}, stopSpeech() {}, announce() {}, setMicMuted() {}, setInputHeld() {}, clearFailure() {},
+      stopReply() {}, stopSpeech() {}, announce() {}, setMicMuted() {}, setInputHeld() {},
+      clearFailure() { failure = null; },
     };
     export function useVoiceCall(options) {
       globalThis.__call.options = options;
@@ -81,7 +89,7 @@ const MOCKS = {
         (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
         () => session
       );
-      return { ...call, session: current, micMuted: false, speaking: false, failure: null, harnessAvailable: false };
+      return { ...call, session: current, micMuted: false, speaking: false, failure, harnessAvailable: false };
     }
   `,
   "/useAgentVoice": `
@@ -2400,6 +2408,46 @@ test("Call on a take still listening drops it and starts once the take lets go o
   );
   await view.settle();
   assert.equal(globalThis.__chat.newChats, 0, "the chat stays");
+});
+
+// A call whose setup card says why it couldn't start (its voice models are missing).
+async function callThatCouldNotStart(t) {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await view.settle();
+  globalThis.__call.failWith = { ready: false, reason: "voice-models-missing", missingBytes: 1e8 };
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+  assert.match(view.host.textContent, /Download/);
+  globalThis.__voice.events.length = 0;
+  return view;
+}
+
+test("a hotkey press over a call that couldn't start starts a take", async (t) => {
+  const view = await callThatCouldNotStart(t);
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await view.settle();
+
+  assert.ok(globalThis.__voice.events.includes("start"));
+  assert.doesNotMatch(view.host.textContent, /Download/, "its setup card is gone");
+});
+
+test("a wake-word command over a call that couldn't start shows its reply", async (t) => {
+  const view = await callThatCouldNotStart(t);
+  await React.act(async () =>
+    view.main.handlers.command({ text: "What's the weather?", selectedContext: null, attachment: null })
+  );
+  await view.chat({
+    busy: false,
+    messages: [
+      { id: "u9", role: "user", content: "What's the weather?", isStreaming: false },
+      { id: "a9", role: "assistant", content: "Sunny and 20 degrees.", isStreaming: false },
+    ],
+  });
+  await view.settle();
+
+  assert.deepEqual(globalThis.__chat.sent, ["What's the weather?"]);
+  assert.ok(view.host.textContent.includes("Sunny and 20 degrees."));
 });
 
 test("an answer stopped on its way to the caret stays in the pill", async (t) => {

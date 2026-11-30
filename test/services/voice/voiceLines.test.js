@@ -42,6 +42,9 @@ test("over a reply, one word is a backchannel or a stop, never a request", () =>
   const { interruptionKind } = require("../../../src/services/voice/voiceLines");
   assert.equal(interruptionKind("Please."), "ignore");
   assert.equal(interruptionKind("okay"), "ignore");
+  assert.equal(interruptionKind("Uh-huh."), "ignore");
+  assert.equal(interruptionKind("Mm-hmm"), "ignore");
+  assert.equal(interruptionKind("Tais-toi !"), "request");
   assert.equal(interruptionKind("Stop."), "stop");
   assert.equal(interruptionKind("Arrête !"), "stop");
   assert.equal(interruptionKind("रुको"), "stop");
