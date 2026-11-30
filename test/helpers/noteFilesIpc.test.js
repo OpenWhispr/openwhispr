@@ -1481,6 +1481,7 @@ for (const mode of ["normal", "update", "held delete"]) {
       "hotkeyManager",
       "globeKeyManager",
       "windowsKeyManager",
+      "windowsLayoutProbe",
       "linuxKeyManager",
       "meetingDetectionEngine",
       "googleCalendarManager",
