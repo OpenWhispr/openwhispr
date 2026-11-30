@@ -53,11 +53,17 @@ function createEngine(engineOptions) {
   audioDetector.dismissals = 0;
   audioDetector.dismiss = () => audioDetector.dismissals++;
   audioDetector.resetPrompt = () => {};
+  audioDetector.releases = 0;
+  audioDetector.releasePrompt = () => audioDetector.releases++;
   audioDetector.getExternalMicState = () => ({ reliable: true, externalMicActive: true });
   audioDetector.setUserRecording = () => {};
   audioDetector.setMicWarmHold = () => {};
   audioDetector.meetingAppNotifications = 0;
   audioDetector.notifyMeetingAppsChanged = () => audioDetector.meetingAppNotifications++;
+  audioDetector.ignoredApps = null;
+  audioDetector.setIgnoredApps = (appIds) => {
+    audioDetector.ignoredApps = appIds;
+  };
   audioDetector.running = false;
   audioDetector.start = () => {
     audioDetector.running = true;
@@ -122,6 +128,69 @@ test("explicitly dismissing an audio prompt still starts the mic cooldown", asyn
   await engine.handleNotificationResponse(shown[0].detectionId, "dismiss", {}, owner);
 
   assert.equal(audioDetector.dismissals, 1, "an explicit decline must keep its cooldown");
+});
+
+test("ignoring the app behind an audio prompt closes it without a mic cooldown", async () => {
+  const { engine, audioDetector, shown } = createEngine();
+  const app = { id: "orca.exe", name: "Orca" };
+
+  engine.setPreferences({ audioDetection: true, processDetection: true });
+  audioDetector.emit("sustained-audio-detected", { durationMs: 2000, detectedAt: 0, apps: [app] });
+  assert.deepEqual(shown[0].apps, [app], "the card must know which app to offer");
+  // The card's "Don't ask for Orca": the list syncs, then the card answers.
+  engine.setIgnoredApps(["orca.exe"]);
+  assert.deepEqual(audioDetector.ignoredApps, ["orca.exe"]);
+  const owner = { prompt: shown[0], detection: engine.activeDetections.get(shown[0].detectionId) };
+  const result = await engine.handleNotificationResponse(shown[0].detectionId, "ignore", {}, owner);
+
+  assert.equal(result.success, true);
+  assert.equal(audioDetector.dismissals, 0, "a real meeting right after must still prompt");
+  assert.equal(audioDetector.releases, 1, "a call held back by this prompt must get its own");
+  assert.equal(engine.activeDetections.size, 0);
+});
+
+test("an audio prompt matched to a calendar event offers no app to ignore", () => {
+  const { engine, audioDetector, shown } = createEngine();
+  engine.reminderScheduler.getActiveMeetingState = () => ({
+    activeMeeting: {
+      id: "evt-1",
+      summary: "Weekly standup",
+      start_time: new Date(Date.now() - 60_000).toISOString(),
+    },
+    activeEvents: [],
+    upcomingEvents: [],
+  });
+
+  engine.setPreferences({ audioDetection: true, processDetection: true });
+  audioDetector.emit("sustained-audio-detected", {
+    durationMs: 2000,
+    detectedAt: 0,
+    apps: [{ id: "orca.exe", name: "Orca" }],
+  });
+
+  assert.equal(shown[0].variant, "underway");
+  assert.equal(shown[0].apps, undefined, "the calendar says this is a meeting");
+});
+
+test("an audio prompt from a browser or calling app offers no app to ignore", () => {
+  const { engine, audioDetector, shown } = createEngine();
+
+  engine.setPreferences({ audioDetection: true, processDetection: true });
+  audioDetector.emit("sustained-audio-detected", {
+    durationMs: 2000,
+    detectedAt: 0,
+    apps: [{ id: "google chrome", name: "Google Chrome" }],
+  });
+  engine.handleDetectionNotificationClosed(shown[0].detectionId);
+  audioDetector.emit("sustained-audio-detected", {
+    durationMs: 2000,
+    detectedAt: 1,
+    apps: [{ id: "zoom.us", name: "zoom.us" }],
+  });
+
+  assert.equal(shown.length, 2);
+  assert.equal(shown[0].apps, undefined, "ignoring Chrome would silence every Meet call in it");
+  assert.equal(shown[1].apps, undefined);
 });
 
 test("a detection card closed without a response allows the next prompt", () => {
@@ -1227,4 +1296,64 @@ test("a mic detection queued before its note opened doesn't prompt either", asyn
   t.mock.timers.tick(2500);
   assert.equal(shown.length, 0);
   engine.stop();
+});
+
+test("a calendar prompt offers Join for an outside guest and rechecks a stale Join before scheduling recording", async () => {
+  const refused = [];
+  const { engine, windowManager, shown, meetingNavigations } = createEngine({
+    onStartRefused: (code, startSource) => refused.push([code, startSource]),
+  });
+  const external = {
+    id: "evt",
+    calendar_id: "cal",
+    hangout_link: "https://meet.example/join",
+    attendees: '[{"email":"outside@guest.com"}]',
+    attendees_count: 1,
+  };
+  windowManager.getMeetingAttendeePolicy = () => ({
+    externalAttendees: "blocked",
+    internalDomains: ["corp.com"],
+  });
+  engine.databaseManager.getCalendarEventById = () => external;
+  windowManager.updateMeetingNotificationPause = () => {};
+  engine.handleCalendarReminder(external);
+  assert.equal(shown[0].recordingRefusal, "POLICY_EXTERNAL_ATTENDEES");
+  const detectionId = shown[0].detectionId;
+  const owner = {
+    prompt: { ...shown[0], recordingRefusal: undefined },
+    detection: { source: "calendar", event: { ...external, attendees: "[]" } },
+  };
+  openedUrls.length = 0;
+  const result = await engine.handleNotificationResponse(detectionId, "join", {}, owner);
+  assert.equal(result.success, false);
+  assert.equal(result.code, "POLICY_EXTERNAL_ATTENDEES");
+  assert.deepEqual(openedUrls, [external.hangout_link]);
+  // Once this card becomes Join-only, an obsolete Start must never schedule
+  // recording, even if the policy relaxes before the overlay finishes closing.
+  windowManager.getMeetingAttendeePolicy = () => ({ externalAttendees: "allowed" });
+  const retry = await engine.handleNotificationResponse(detectionId, "start", {}, owner);
+  assert.equal(retry.code, "POLICY_EXTERNAL_ATTENDEES");
+  assert.deepEqual(meetingNavigations, []);
+  // The prompt IPC's policy wrapper audits these refusals; a second entry here
+  // would log each click twice.
+  assert.deepEqual(refused, []);
+});
+
+test("a linkless outside meeting opens an editable note without requesting recording", async () => {
+  const { engine, windowManager, meetingNavigations, noteNavigations } = createEngine();
+  const { databaseManager } = createJoinDatabase({ id: 41, space_id: 1, folder_id: 7 });
+  engine.databaseManager = databaseManager;
+  engine.databaseManager.getCalendarEventById = () => ({
+    id: "evt",
+    attendees: '[{"email":"a@outside.com"}]',
+    attendees_count: 1,
+  });
+  windowManager.getMeetingAttendeePolicy = () => ({
+    externalAttendees: "blocked",
+    internalDomains: [],
+  });
+  const result = await engine.joinCalendarMeeting("evt");
+  assert.equal(result?.code, "POLICY_EXTERNAL_ATTENDEES");
+  assert.equal(noteNavigations[0].noteId, 41);
+  assert.deepEqual(meetingNavigations, []);
 });

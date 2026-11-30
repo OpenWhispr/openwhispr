@@ -3,6 +3,53 @@ const assert = require("node:assert/strict");
 const React = require("react");
 const { createRendererServer } = require("../lib/rendererTestHarness");
 const { mountAuditDom, deferred } = require("../lib/settingsAuditHarness");
+const { mountDialogFixture } = require("../lib/dialogMountFixture");
+
+test("a leaderboard refresh after creating a workspace keeps the form locked", async (t) => {
+  const { dom, render, vite } = await mountDialogFixture(t, {
+    mockModules: {
+      "react-i18next": `export const useTranslation = () => ({ t: key => key }); export const initReactI18next = { type: "3rdParty", init() {} };`,
+      "/ui/useToast": "export const useToast = () => ({ toast() {} });",
+    },
+  });
+  const { default: CreateWorkspaceDialog } = await vite.ssrLoadModule(
+    "/components/CreateWorkspaceDialog.tsx"
+  );
+  const { WorkspacesService } = await vite.ssrLoadModule("/services/WorkspacesService.ts");
+  const { subscribeToInsightsCacheInvalidation } =
+    await vite.ssrLoadModule("/lib/insightsCache.ts");
+  const create = t.mock.method(WorkspacesService, "create", async (name) => ({
+    id: "created",
+    name,
+    role: "owner",
+  }));
+  const refresh = deferred();
+  function Leaderboard() {
+    const [open, setOpen] = React.useState(true);
+    const [suggestion, setSuggestion] = React.useState("Acme");
+    React.useEffect(() => subscribeToInsightsCacheInvalidation(() => setSuggestion("")), []);
+    return React.createElement(CreateWorkspaceDialog, {
+      open,
+      defaultName: suggestion,
+      onOpenChange: setOpen,
+      onReconciled: () => refresh.promise,
+    });
+  }
+  await render(React.createElement(Leaderboard));
+  const form = dom.document.querySelector("form");
+  const submit = () =>
+    React.act(async () =>
+      form.dispatchEvent(new dom.Event("submit", { bubbles: true, cancelable: true }))
+    );
+  await submit();
+  assert.equal(create.mock.callCount(), 1);
+  assert.equal(form.querySelector("button[type=submit]").disabled, true);
+  assert.equal(form.querySelector("input").value, "Acme");
+  await submit();
+  assert.equal(create.mock.callCount(), 1);
+  await React.act(async () => refresh.resolve());
+  assert.equal(dom.document.querySelector("form"), null);
+});
 
 // Main's redesigned team and invite dialogs replaced the fenced ones these cases
 // pinned; their own tests (createTeamDialog, inviteTeammateDialog) cover them now.

@@ -24,6 +24,7 @@ import {
 import SidebarModal, { type SidebarItem } from "./ui/SidebarModal";
 import SettingsPage from "./SettingsPage";
 import WorkspaceSwitcher from "./WorkspaceSwitcher";
+import { usePlansBillingRequest } from "./settings/billing/usePlansBillingRequest";
 import { useAuth } from "../hooks/useAuth";
 import { workspaceCan } from "../lib/capabilities";
 import { settingsWorkspace } from "../lib/workspaceSwitcher";
@@ -103,6 +104,7 @@ export default function SettingsModal({ navigation, onOpenChange }: SettingsModa
   );
 
   const [initialSubTab, setInitialSubTab] = useState<string | undefined>(undefined);
+  const [billingRequest, setBillingRequest] = usePlansBillingRequest(navigation);
 
   // The open section can disappear (manage_settings revoked, the last workspace left or
   // deleted, signed out); land on the nearest page that still exists.
@@ -117,7 +119,7 @@ export default function SettingsModal({ navigation, onOpenChange }: SettingsModa
   }, [activeSection, requestedSection, openSettings]);
 
   const handleSectionChange = (section: SettingsSectionType, subTab?: string): void => {
-    openSettings(section);
+    if (section !== requestedSection) openSettings(section);
     setInitialSubTab(subTab);
   };
 
@@ -151,6 +153,8 @@ export default function SettingsModal({ navigation, onOpenChange }: SettingsModa
         onNavigateToSection={handleSectionChange}
         initialSubTab={initialSubTab}
         onOpenTeamspace={onOpenTeamspace}
+        billingRequest={billingRequest}
+        onBillingRequestChange={setBillingRequest}
       />
     </SidebarModal>
   );

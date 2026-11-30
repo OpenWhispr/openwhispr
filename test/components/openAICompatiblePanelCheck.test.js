@@ -103,6 +103,24 @@ test("a server that refuses a keyless check says it wants a key", async (t) => {
   assert.equal(panel.field(ENDPOINT).props.failureReason, undefined, "with a key, a rejection");
 });
 
+test("an empty endpoint draft can be applied while the old catalog request is pending", async (t) => {
+  const applied = [];
+  const panel = await mount(t, {
+    fetch: (_url, { signal }) =>
+      new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })
+      ),
+    overrides: { setBaseUrl: (value) => applied.push(value) },
+  });
+  await panel.type(ENDPOINT, "");
+  await panel.blur(ENDPOINT);
+  const label = "reasoning.custom.applyAndRefresh";
+  const apply = panel.find((node) => node.props?.children === label)[0];
+  assert.ok(apply && !apply.props.disabled, "clearing a saved endpoint enables Apply");
+  await panel.click(label);
+  assert.deepEqual(applied, [""]);
+});
+
 test("the list's error line gives way to the check's reason", async (t) => {
   const panel = await mount(t, { fetch: respond(401) });
   await panel.wait(0); // the list loads and the check goes out

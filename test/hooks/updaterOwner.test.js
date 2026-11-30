@@ -62,7 +62,7 @@ test("update hook shares listeners, but each mounted owner reads initial status"
   assert.equal(calls.dispose, 1);
 });
 
-test("late StrictMode update snapshots cannot undo a downloaded event", async (t) => {
+test("a late status snapshot fills in policy while preserving a newer download", async (t) => {
   const statusReplies = [];
   const infoReplies = [];
   let downloadedListener;
@@ -102,14 +102,21 @@ test("late StrictMode update snapshots cannot undo a downloaded event", async (t
   await React.act(async () => {
     for (const reply of statusReplies) {
       reply({
-        updateAvailable: false,
+        updateAvailable: true,
         updateDownloaded: false,
         isDevelopment: false,
         isSupported: true,
+        policyReady: true,
+        updateMode: "always_on",
+        effectiveAutoUpdatesEnabled: true,
       });
     }
   });
   assert.equal(current.status.updateDownloaded, true, "late status must not roll back the event");
+  assert.equal(current.status.updateAvailable, true, "downloaded events only set updateDownloaded");
+  assert.equal(current.status.policyReady, true);
+  assert.equal(current.status.updateMode, "always_on");
+  assert.equal(current.status.effectiveAutoUpdatesEnabled, true);
   assert.equal(infoReplies.length, 1, "an unmounted setup must not chain another request");
   await React.act(async () => infoReplies[0]({ version: "old" }));
   assert.equal(current.info.version, "new", "late info must not replace event info");

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "./ui/button";
 import ModelCardList from "./ui/ModelCardList";
@@ -23,6 +31,8 @@ interface ModelOption {
   ownedBy?: string;
   eligibleForScope: boolean;
 }
+
+const EMPTY_MODEL_OPTIONS: ModelOption[] = [];
 
 interface OpenAICompatiblePanelProps {
   baseUrl: string;
@@ -101,7 +111,7 @@ export default function OpenAICompatiblePanel({
   const effectiveKey = savedApiKey.trim();
   // Memory-only ownership; never persisted, logged or used as an allowlist.
   const owner = JSON.stringify([normalizedBase, effectiveKey, lockedBaseUrl]);
-  const modelOptions = catalog.owner === owner ? catalog.options : [];
+  const modelOptions = catalog.owner === owner ? catalog.options : EMPTY_MODEL_OPTIONS;
   const modelsLoading = catalog.owner === owner && catalog.loading;
   const modelsError =
     catalog.owner === owner && catalog.error
@@ -304,6 +314,9 @@ export default function OpenAICompatiblePanel({
         active.controller.abort();
         activeRequestRef.current = null;
         requests.current++;
+        setCatalog((previous) =>
+          previous.owner === owner && previous.loading ? { ...previous, loading: false } : previous
+        );
       }
     };
   }, [owner, loadRemoteModels, visible, isDraftDirty, apiKey, effectiveKey]);
@@ -337,18 +350,22 @@ export default function OpenAICompatiblePanel({
   };
 
   // Preserve an incompatible saved pick only while it is selected, without reloading the catalog.
-  const displayedModels = isDraftDirty
-    ? []
-    : modelOptions
-        .filter((option) => option.eligibleForScope || option.value === model)
-        .map((option) => ({
-          ...option,
-          description:
-            option.description ||
-            (option.ownedBy
-              ? t("reasoning.custom.ownerLabel", { owner: option.ownedBy })
-              : undefined),
-        }));
+  const displayedModels = useMemo(
+    () =>
+      isDraftDirty
+        ? EMPTY_MODEL_OPTIONS
+        : modelOptions
+            .filter((option) => option.eligibleForScope || option.value === model)
+            .map((option) => ({
+              ...option,
+              description:
+                option.description ||
+                (option.ownedBy
+                  ? t("reasoning.custom.ownerLabel", { owner: option.ownedBy })
+                  : undefined),
+            })),
+    [isDraftDirty, modelOptions, model, t]
+  );
   const queryUrl = buildApiUrl(hasBase ? normalizedBase : baseUrlPlaceholder, "/models");
 
   return (

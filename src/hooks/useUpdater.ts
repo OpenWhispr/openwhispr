@@ -34,6 +34,7 @@ let globalState: UpdateState = {
   installStalled: false,
 };
 let installTimeout: ReturnType<typeof setTimeout> | null = null;
+const statusVersions = { snapshot: 0, available: 0, downloaded: 0 };
 
 const stateListeners = new Set<(state: UpdateState) => void>();
 let listenersRegistered = false;
@@ -65,6 +66,7 @@ function registerEventListeners() {
 
   if (window.electronAPI.onUpdateStatusChanged) {
     const dispose = window.electronAPI.onUpdateStatusChanged((status) => {
+      statusVersions.snapshot++;
       const wasBlocked = isBlocked(globalState.status);
       const blocked = isBlocked(status);
       updateGlobalState({
@@ -93,6 +95,7 @@ function registerEventListeners() {
 
   if (window.electronAPI.onUpdateAvailable) {
     const dispose = window.electronAPI.onUpdateAvailable((_event, info) => {
+      statusVersions.available++;
       updateGlobalState({
         status: { ...globalState.status, updateAvailable: true },
         info: info || globalState.info,
@@ -103,6 +106,7 @@ function registerEventListeners() {
 
   if (window.electronAPI.onUpdateNotAvailable) {
     const dispose = window.electronAPI.onUpdateNotAvailable(() => {
+      statusVersions.available++;
       // Preserve downloaded state — don't nuke a pending install
       const keepDownloaded = globalState.status.updateDownloaded;
       updateGlobalState({
@@ -120,6 +124,7 @@ function registerEventListeners() {
 
   if (window.electronAPI.onUpdateDownloaded) {
     const dispose = window.electronAPI.onUpdateDownloaded((_event, info) => {
+      statusVersions.downloaded++;
       updateGlobalState({
         status: { ...globalState.status, updateDownloaded: true },
         info: info || globalState.info,
@@ -176,15 +181,26 @@ export function useUpdater() {
     stateListeners.add(setState);
     registerEventListeners();
     let active = true;
-    const initialStatus = globalState.status;
     const initialInfo = globalState.info;
 
     const initializeUpdateStatus = async () => {
       try {
         if (window.electronAPI?.getUpdateStatus) {
+          const versionsAtRead = { ...statusVersions };
           const status = await window.electronAPI.getUpdateStatus();
           if (!active) return;
-          if (globalState.status === initialStatus) updateGlobalState({ status });
+          if (statusVersions.snapshot === versionsAtRead.snapshot) {
+            // Availability and download events each supersede only their own field.
+            statusVersions.snapshot++;
+            const merged = { ...status };
+            if (statusVersions.available !== versionsAtRead.available) {
+              merged.updateAvailable = globalState.status.updateAvailable;
+            }
+            if (statusVersions.downloaded !== versionsAtRead.downloaded) {
+              merged.updateDownloaded = globalState.status.updateDownloaded;
+            }
+            updateGlobalState({ status: merged });
+          }
         }
 
         if (window.electronAPI?.getUpdateInfo) {

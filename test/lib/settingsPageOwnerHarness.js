@@ -19,7 +19,6 @@ const STUBBED_SURFACES = [
   "/settings/WorkspacePeopleSection",
   "/settings/WorkspaceTeamspacesSection",
   "/settings/WorkspaceDeveloperSection",
-  "/settings/WorkspaceBillingOverview",
   "/settings/EnterpriseCheckoutDialog",
   "/CreateWorkspaceDialog",
   "/SelfHostedPanel",
@@ -37,7 +36,7 @@ const SPEECH_MOCKS = {
   "/stores/settingsStore": `
     import { create } from "zustand";
     export const useSettingsStore = create(set => ({
-      isSignedIn: true, customDictionary: [], activationMode: "tap",
+      isSignedIn: true, customDictionary: [], meetingDetectionIgnoredApps: [], activationMode: "tap",
       dictationKey: "F8", meetingKey: "F7", voiceAgentKey: "F6", translationKey: "F5",
       meetingHotkeyLayoutMode: "side-panel",
       setActivationMode: value => set({activationMode: value}),
@@ -193,7 +192,7 @@ async function mountSettingsPageOwner(
     "/hooks/usePolicy": `export const usePolicySnapshot = () => ({status: "unmanaged", policy: null}); export const usePolicyModeOptions = modes => ({modes});`,
     "/stores/policyStore": `const state = {status: "unmanaged", policy: null}; export const usePolicyStore = select => select(state); usePolicyStore.getState = () => state;`,
     "/stores/enterpriseIdentityStore": `export const useManagedScopeResolution = () => ({kind: "manual"}); export const getManagedScopeResolution = () => ({kind: "manual"});`,
-    "/stores/workspaceStore": `const state = {workspaces: [], loaded: false}; export const useWorkspaceStore = select => select(state);`,
+    "/stores/workspaceStore": `const state = {workspaces: [], loaded: false, refresh: async () => {}}; export const useWorkspaceStore = select => select(state);`,
     "/stores/noteStore.js": `export const useMigration = () => null; export const startMigration = async () => {}; export const loadFolders = () => {}; export const initializeNotesTree = () => {};`,
     "/stores/meetingRecordingStore": `export const stopRecording = async () => {}; export const useMeetingRecordingStore = {getState: () => ({isRecording: false})};`,
     "/services/SyncService.js": `export const syncService = {purgeTeamSpacesForSignOut: async () => {}, scheduleSettingsPush() {}};`,
@@ -204,7 +203,7 @@ async function mountSettingsPageOwner(
       export const updateDisplayName = name => globalThis.__settingsPageOwner.updateDisplayName(name);
       export const changePassword = values => globalThis.__settingsPageOwner.changePassword(values);
     `,
-    "/lib/authRequestContext": `export const getValidatedAuthGeneration = () => globalThis.__settingsPageOwner.authGeneration ?? null; export const getBoundSessionGeneration = id => id === globalThis.__settingsPageOwner.auth.getState().user?.id ? getValidatedAuthGeneration() : null;`,
+    "/lib/authRequestContext": `export const subscribeAuthRequestContext = listener => globalThis.__settingsPageOwner.auth.subscribe(listener); export const getValidatedAuthGeneration = () => globalThis.__settingsPageOwner.authGeneration ?? null; export const getBoundSessionGeneration = id => id === globalThis.__settingsPageOwner.auth.getState().user?.id ? getValidatedAuthGeneration() : null;`,
     "/hooks/useSettings": `export const useAutoLearnCorrections = () => ({});`,
     "/hooks/usePermissions": `export const usePermissions = () => ({});`,
     "/hooks/useSystemAudioPermission": `export const useSystemAudioPermission = () => ({});`,

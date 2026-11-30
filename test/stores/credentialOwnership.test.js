@@ -130,6 +130,41 @@ test("failed secure migration keeps the legacy copy recoverable", async (t) => {
   assert.equal(localStorage.getItem("openaiApiKey"), null, "migrated stale copies are swept");
 });
 
+test("header publications preserve local empty rows and apply peer edits per speech surface", async (t) => {
+  let notify;
+  let published = "";
+  const api = {
+    onSecretKeyChanged: (callback) => {
+      notify = callback;
+      return () => {};
+    },
+    getSelfHostedSttHeaders: async () => published,
+    saveSelfHostedSttHeaders: async (value) => {
+      published = value;
+      return { success: true };
+    },
+  };
+  const { useSettingsStore: store, initializeSettings } = await load(t, api);
+  await initializeSettings();
+  const refresh = async (version) => {
+    notify({ key: "selfHostedSttHeaders", version });
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const blank = { name: "", value: "" };
+  const header = { name: "X-Dictation", value: "initial" };
+  const upload = [{ name: "X-Upload", value: "new" }];
+  store.getState().setSelfHostedSttHeaders("dictation", [header, blank]);
+  await refresh(1);
+  assert.deepEqual(JSON.parse(published), { dictation: [header], upload: [] });
+  assert.deepEqual(store.getState().selfHostedSttHeaders.dictation, [header, blank]);
+  published = JSON.stringify({ dictation: [header], upload });
+  await refresh(2);
+  assert.deepEqual(store.getState().selfHostedSttHeaders, { dictation: [header, blank], upload });
+  published = "";
+  await refresh(3);
+  assert.deepEqual(store.getState().selfHostedSttHeaders, { dictation: [], upload: [] });
+});
+
 test("metadata refresh accepts only current field/version/read ownership and never persists secrets in localStorage", async (t) => {
   let listener;
   const api = {

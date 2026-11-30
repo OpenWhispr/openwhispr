@@ -31,32 +31,34 @@ export default function CreateWorkspaceDialog({
   onOpenChange,
   onCreated,
   onReconciled,
-}: Props) {
+}: Props): React.JSX.Element {
   const { t } = useTranslation();
   const { toast } = useToast();
   const createWorkspace = useWorkspaceStore((s) => s.createWorkspace);
   const setActive = useWorkspaceStore((s) => s.setActiveWorkspaceId);
-  const [name, setName] = useState("");
+  const { sessionKey, capture, invalidate, bindSession } = useDialogSession(open);
+  const [previousSession, setPreviousSession] = useState(sessionKey);
+  const [draftName, setDraftName] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const showSpinner = useDelayedFlag(submitting);
-  const { sessionKey, capture, invalidate, bindSession } = useDialogSession(open);
-  const draftOwner = JSON.stringify([sessionKey, defaultName]);
-  const [previousOwner, setPreviousOwner] = useState("");
-  if (previousOwner !== draftOwner) {
-    setPreviousOwner(draftOwner);
-    setName(open ? (defaultName ?? "") : "");
+  if (previousSession !== sessionKey) {
+    setPreviousSession(sessionKey);
+    setDraftName(null);
     setSubmitting(false);
   }
+  const name = draftName ?? defaultName ?? "";
 
   const handleOpenChange = (next: boolean) => {
     if (!next) invalidate();
     onOpenChange(next);
   };
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     if (!name.trim() || submitting) return;
     const completion = capture();
+    // Creating the workspace invalidates the leaderboard's suggested name.
+    setDraftName(name);
     setSubmitting(true);
     try {
       const workspace = await createWorkspace(name.trim());
@@ -101,7 +103,7 @@ export default function CreateWorkspaceDialog({
               id="workspace-name"
               autoFocus
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => setDraftName(e.target.value)}
               placeholder={t("workspaces.create.namePlaceholder")}
               maxLength={80}
             />

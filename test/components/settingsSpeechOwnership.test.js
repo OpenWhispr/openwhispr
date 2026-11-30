@@ -29,27 +29,30 @@ test("Settings checkout controls render pending progress and surface current fai
   const button = (label) =>
     Array.from(container.querySelectorAll("button")).find((node) => node.textContent === label);
   const upgrade = () => button("settingsPage.account.checkout.upgradeToPro");
-  const card = () => button("settingsPage.account.pricing.pro.cta");
+  const subscribe = () => button("settingsPage.billing.personal.actions.subscribePro");
   const click = (node) => React.act(async () => node.click());
   const settle = (result) => React.act(async () => requests.at(-1).reply.resolve(result));
   const failure = {
     title: "settingsPage.account.checkout.couldNotOpenTitle",
     description: "settingsPage.account.checkout.couldNotOpenDescription",
+    variant: "destructive",
   };
 
-  // Each control renders pending progress from the generation-keyed checkoutProgress and surfaces a current failure.
-  await click(upgrade());
-  assert.ok(button("settingsPage.account.checkout.opening").disabled);
+  const upgradeButton = upgrade();
+  await click(upgradeButton);
+  assert.equal(upgradeButton.getAttribute("aria-busy"), "true");
+  assert.equal(upgradeButton.disabled, true);
   await settle({ success: false, error: "current checkout failure" });
-  assert.deepEqual(observed.toasts, [{ ...failure, variant: "destructive" }]);
+  assert.deepEqual(observed.toasts, [failure]);
   assert.equal(upgrade().disabled, false);
 
-  const cardControl = card();
-  await click(cardControl);
-  assert.equal(cardControl.disabled, true);
+  const subscribeButton = subscribe();
+  await click(subscribeButton);
+  assert.equal(subscribeButton.getAttribute("aria-busy"), "true");
+  assert.equal(subscribeButton.disabled, true);
   await settle({ success: false, error: "current checkout failure" });
-  assert.deepEqual(observed.toasts, [{ ...failure, variant: "destructive" }, failure]);
-  assert.equal(card().disabled, false);
+  assert.deepEqual(observed.toasts, [failure, failure]);
+  assert.equal(subscribe().disabled, false);
   assert.ok(requests.every(({ options }) => options.plan === "annual" && options.tier === "pro"));
 });
 

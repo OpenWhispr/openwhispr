@@ -102,7 +102,7 @@ async function setup(t) {
     noExternal: ["react-i18next"],
     resolveAlias: { "@": path.resolve(__dirname, "../../src") },
     mockModules: {
-      "react-i18next": `const t = key => key; export const useTranslation = () => ({t});`,
+      "react-i18next": `const t = (key, options) => ["gpu.readyBackend", "gpu.activeBackend"].includes(key) ? key + " " + options.backend : key; export const useTranslation = () => ({t});`,
       "/ui/button": `import React from "react"; export function Button({children, onClick}) { globalThis.__gpuActions[children] = onClick; return React.createElement("button", {onClick}, children); }`,
       "/ui/ProviderTabs": `export function ProviderTabs({providers, onSelect}) { if (providers.some(p => p.id === "dictationCleanup")) globalThis.__gpuLlmTab = onSelect; if (providers.some(p => p.id === "noteRecording")) globalThis.__gpuSpeechTab = onSelect; if (providers.some(p => p.id === "whisper")) globalThis.__gpuProvider = onSelect; return null; }`,
       "/ui/ModelCardList": `export default function ModelCardList() { return null; }`,
@@ -396,6 +396,63 @@ test("routine replies are ignored after hide, supersession, rejection, provider/
   await h.close();
   await React.act(async () => pending[4].resolve({ gpuAccelerated: false }));
   assert.equal(h.intervals.size, 0);
+});
+
+test("removing the active Whisper GPU pack reveals the other installed pack", async (t) => {
+  const h = await setup(t);
+  for (const deleteRepliesFirst of [true, false]) {
+    const cudaGpu = { hasNvidiaGpu: true, cudaSupported: true };
+    const installedCuda = { downloaded: true, inUse: true, gpuInfo: cudaGpu };
+    const staleRead = deferred();
+    const refreshed = deferred();
+    const deletion = deferred();
+    let deleted = false;
+    let notifyPackChange;
+    h.api.onWhisperGpuStatusChanged = (callback) => {
+      notifyPackChange = callback;
+      return () => {};
+    };
+    h.api.getCudaWhisperStatus = async () => installedCuda;
+    h.api.getVulkanWhisperStatus = async () => ({
+      downloaded: true,
+      inUse: deleted,
+      vulkan: { available: true },
+    });
+    h.api.deleteCudaWhisperBinary = () => {
+      deleted = true;
+      h.api.getCudaWhisperStatus = () => refreshed.promise;
+      notifyPackChange();
+      return deletion.promise;
+    };
+    h.api.whisperServerStatus = async () => ({ gpuAccelerated: deleted && !deleteRepliesFirst });
+    const picker = React.createElement(h.Picker, {
+      ...h.props,
+      settingsNavigation: h.navigation,
+      key: String(deleteRepliesFirst),
+    });
+    await h.renderSpeech(true, { dictation: picker });
+    assert.match(h.container.textContent, /gpu.readyBackend CUDA/);
+
+    h.api.getCudaWhisperStatus = () => staleRead.promise;
+    void notifyPackChange();
+    let removal;
+    await React.act(async () => {
+      removal = globalThis.__gpuActions["gpu.remove"]();
+    });
+    if (deleteRepliesFirst) await React.act(async () => deletion.resolve({ success: true }));
+    await React.act(async () =>
+      refreshed.resolve({ downloaded: false, inUse: false, gpuInfo: cudaGpu })
+    );
+    const expected = deleteRepliesFirst ? /gpu.readyBackend Vulkan/ : /gpu.activeBackend Vulkan/;
+    assert.match(h.container.textContent, expected);
+    await React.act(async () => {
+      staleRead.resolve(installedCuda);
+      if (!deleteRepliesFirst) deletion.resolve({ success: true });
+      await removal;
+    });
+    assert.match(h.container.textContent, expected);
+  }
+  await h.close();
 });
 
 test("Whisper hidden activation, progress, completion and fallback remain live", async (t) => {

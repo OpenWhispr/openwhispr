@@ -1,6 +1,12 @@
 import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
-import { LEGACY_SUB_TAB, SECTION_ALIASES, type SettingsSectionType } from "../lib/settingsNav";
+import {
+  LEGACY_SUB_TAB,
+  SECTION_ALIASES,
+  parsePlansBillingTarget,
+  type PlansBillingRequest,
+  type SettingsSectionType,
+} from "../lib/settingsNav";
 
 export type { SettingsSectionType };
 export const SPEECH_TABS = ["dictation", "noteRecording", "upload"] as const;
@@ -35,6 +41,7 @@ const ALIASES = SECTION_ALIASES;
 const ALIAS_TABS = LEGACY_SUB_TAB;
 const LLM_KEY = "settings.llmsTab";
 const SPEECH_KEY = "settings.speechToTextTab";
+const PERSONAL_BILLING: PlansBillingRequest = { kind: "personal" };
 
 function readTab(key: string): unknown {
   try {
@@ -67,6 +74,8 @@ interface NavigationState {
   section: SettingsSectionType | null;
   speechTab: SpeechTab | null;
   llmTab: LlmTab | null;
+  billingRequest: PlansBillingRequest;
+  setBillingRequest: (request: PlansBillingRequest) => void;
   gpuBannerDismissed: boolean;
   dismissGpuBanner: () => void;
   openSettings: (section?: string) => void;
@@ -88,15 +97,18 @@ export function createSettingsNavigationStore(
 ) {
   const resolve = (request: string): SettingsSectionType =>
     ALIASES[request] ?? (SECTIONS.has(request) ? (request as SettingsSectionType) : "account");
-  const initial: Pick<NavigationState, "section" | "speechTab" | "llmTab"> = {
-    section: initialSection ? resolve(initialSection) : null,
+  const initial: Pick<NavigationState, "section" | "speechTab" | "llmTab" | "billingRequest"> = {
+    section: null,
     speechTab: null,
     llmTab: null,
+    billingRequest: PERSONAL_BILLING,
   };
   const prepare = (current: typeof initial, request: string): typeof initial => {
-    const section = resolve(request);
+    const billingTarget = parsePlansBillingTarget(request);
+    const section = billingTarget ? "plansBilling" : resolve(request);
     return {
       section,
+      billingRequest: billingTarget ?? PERSONAL_BILLING,
       speechTab:
         section === "speechToText"
           ? speechTab(ALIAS_TABS[request] ?? current.speechTab ?? readTab(SPEECH_KEY))
@@ -110,6 +122,7 @@ export function createSettingsNavigationStore(
   const state = initialSection ? prepare(initial, initialSection) : initial;
   return createStore<NavigationState>()((set, get) => ({
     ...state,
+    setBillingRequest: (billingRequest) => set({ billingRequest }),
     openTeamspace: null,
     openIntegrations: null,
     gpuBannerDismissed: (() => {
@@ -131,7 +144,7 @@ export function createSettingsNavigationStore(
     },
     setSettingsOpen: (open) => {
       if (open) get().openSettings();
-      else set({ section: null, speechTab: null, llmTab: null });
+      else set(initial);
     },
     selectSpeechTab: (requested) => {
       if (get().section === null) return;
