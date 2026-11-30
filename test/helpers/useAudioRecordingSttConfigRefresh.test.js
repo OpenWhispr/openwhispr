@@ -136,7 +136,7 @@ export default class FakeAudioManager {
   setCallbacks(callbacks) { this.callbacks = callbacks; }
   getState() {
     const recording = Boolean(globalThis.__sttSwitchRecording);
-    return { isRecording: recording, isProcessing: false, isStreaming: recording };
+    return { isRecording: recording, isProcessing: Boolean(this.finishCancellation), isStreaming: recording };
   }
   isSttConfigStale() { return true; }
   setSttConfig(config) { this.sttConfig = config; }
@@ -147,6 +147,12 @@ export default class FakeAudioManager {
   setVoiceAgentRequested() {}
   setTranslationRequested() {}
   async startStreamingRecording() { globalThis.__sttSwitchRecording = true; return true; }
+  async cancelStreamingRecording() {
+    globalThis.__sttSwitchRecording = false;
+    await new Promise((resolve) => { this.finishCancellation = resolve; });
+    this.finishCancellation = null;
+    this.callbacks.onStateChange(this.getState());
+  }
   cleanup() {}
 }
 `;
@@ -251,11 +257,15 @@ test("an account change replaces the STT config and drops the old account's late
   assert.equal(
     globalThis.__sttSwitchWarms.length,
     warmsBeforeSwitch,
-    "a switch during a recording leaves its stream alone"
+    "the new account does not warm a stream while the old stream is closing"
   );
 
+  assert.equal(globalThis.__sttSwitchRecording, false);
+  assert.equal(typeof manager().finishCancellation, "function");
+  await React.act(async () => {
+    manager().finishCancellation();
+  });
   // Once idle, a switch warms the stream for the new account without opening the mic.
-  globalThis.__sttSwitchRecording = false;
   await React.act(async () => {
     broadcastScope({ accountId: "account-c", authGeneration: 3 });
     await new Promise((resolve) => setTimeout(resolve, 0));

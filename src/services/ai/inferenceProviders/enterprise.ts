@@ -1,8 +1,9 @@
 import type { InferenceProvider } from "./types";
 import {
   getOpenAiApiConfig,
+  getCloudModel,
   isEnterpriseProvider,
-  type EnterpriseProvider as EnterpriseProviderId,
+  type EnterpriseTextProvider,
 } from "../../../models/ModelRegistry";
 import { getSettings } from "../../../stores/settingsStore";
 import { getEnterpriseCallSettings } from "../enterpriseSettings";
@@ -18,16 +19,19 @@ export const enterpriseProvider: InferenceProvider = {
     }
 
     const provider = config.provider || getSettings().cleanupProvider;
-    if (!isEnterpriseProvider(provider)) {
+    if (provider !== "anthropic" && !isEnterpriseProvider(provider)) {
       throw new Error(`Unsupported enterprise provider: ${provider}`);
     }
-    const enterpriseId = provider as EnterpriseProviderId;
+    const enterpriseId = provider as EnterpriseTextProvider;
 
     logger.logReasoning("ENTERPRISE_START", { provider: enterpriseId, model, agentName });
 
     const systemPrompt = config.systemPrompt || ctx.getSystemPrompt(agentName, config.toneStyle);
     const userContent = config.systemPrompt ? text : wrapCleanupTranscript(text);
-    const { supportsTemperature } = getOpenAiApiConfig(model);
+    const supportsTemperature =
+      provider === "anthropic"
+        ? getCloudModel(model)?.supportsTemperature === true
+        : getOpenAiApiConfig(model).supportsTemperature;
 
     const startTime = Date.now();
     const result = await window.electronAPI.processEnterpriseReasoning(

@@ -969,6 +969,49 @@ function startingOrukeetProvider(overrides = {}) {
   };
 }
 
+test("a stream drops audio, final text and fallback when its recording owner changes", async (t) => {
+  const { AudioManager, vite } = await loadAudioManager(t, {
+    cachePrefix: "openwhispr-stream-owner-",
+    settingsKey: "__streamingOwnerSettings",
+    settings: { transcriptionMode: "providers", cloudTranscriptionMode: "byok" },
+  });
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  installCapture(t);
+  useEnterpriseIdentityStore.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+  });
+  let final;
+  const provider = startingOrukeetProvider({
+    finalizeAcknowledged: false,
+    onFinal: (listener) => {
+      final = listener;
+      return () => {};
+    },
+  });
+  const { manager, completions, uploads } = createStartingManager(AudioManager, {
+    providerName: "openai",
+    provider,
+  });
+  assert.equal(await manager.startStreamingRecording(), true);
+  const port = manager.streamingProcessor.port;
+  port.onmessage({ data: speechPcm() });
+  assert.equal(provider.sent.length, 1);
+  // A sign-out and sign-in to the same account/workspace replaces the recording owner.
+  useEnterpriseIdentityStore.setState({ authGeneration: 2 });
+  port.onmessage({ data: speechPcm() });
+  final("old session transcript");
+  assert.equal(provider.sent.length, 1);
+  assert.equal(manager.streamingFinalText, "");
+  await manager.stopStreamingRecording();
+  assert.deepEqual(completions, []);
+  assert.deepEqual(uploads, []);
+  assert.equal(manager.isProcessing, false);
+});
+
 // One 50 ms worklet chunk (800 PCM16 samples at 16 kHz).
 const speechPcm = () => new Int16Array(800).fill(8000).buffer;
 const silentPcm = () => new Int16Array(800).buffer;

@@ -132,6 +132,7 @@ async function mountRecording(t, fixture = {}) {
         onPrepareDictation: listen("PrepareDictation"),
         onCancelDictationPreparation: listen("CancelDictationPreparation"),
         onStopDictation: listen("StopDictation"),
+        onActiveAccountScopeChanged: listen("ActiveAccountScopeChanged"),
         onAgentRecordingChanged: (callback) => {
           listeners.agentRecording = callback;
           return () => {};
@@ -290,6 +291,50 @@ test("stale lifecycle releases cannot revoke a newer owner", () => {
   agent.setVoiceState(sender, "recording", "a2");
   agent.setVoiceState(sender, "idle", "a1");
   assert.equal(agent.isRecording(), true);
+});
+
+test("workspace changes stop an active recording and invalidate a pending microphone admission", async (t) => {
+  const h = await mountRecording(t, { startResult: true });
+  const { useEnterpriseIdentityStore } = await h.vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const enter = (workspaceId) =>
+    useEnterpriseIdentityStore.setState({
+      accountId: "member",
+      authGeneration: 1,
+      workspaceId,
+    });
+  enter("a");
+  const capturing = deferred();
+  const target = deferred();
+  globalThis.window.electronAPI.captureDictationTarget = () => {
+    capturing.resolve();
+    return target.promise;
+  };
+  await React.act(async () => {
+    const pending = h.api().startRecording();
+    await capturing.promise;
+    enter("b");
+    enter("a");
+    target.resolve();
+    assert.equal(await pending, false);
+  });
+  assert.equal(h.fixture.starts, 0);
+  await React.act(async () => {
+    assert.equal(await h.api().startRecording(), true);
+  });
+  assert.equal(h.main.isDictationActive(), true);
+  await React.act(async () => {
+    enter("b");
+  });
+  assert.equal(h.main.isDictationActive(), false);
+
+  h.fixture.manager.invalidateSttConfig = () => {};
+  await React.act(async () => {
+    assert.equal(await h.api().startRecording(), true);
+    h.listeners.ActiveAccountScopeChanged({ accountId: "another-account", authGeneration: 2 });
+  });
+  assert.equal(h.main.isDictationActive(), false);
 });
 
 test("a held dictation target reserves ownership before real AudioManager capture", async (t) => {

@@ -2,7 +2,8 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import type { Message, ToolCallInfo } from "./types";
 import type { TurnDetails } from "./useChatStreaming";
 import type { ContainerScope } from "../../types/chat";
-import { getAuthRequestContextSnapshot, subscribeAuthBoundary } from "../../lib/authRequestContext";
+import { getAuthRequestContextSnapshot } from "../../lib/authRequestContext";
+import { subscribeInferenceBoundary } from "../../stores/enterpriseIdentityStore";
 import {
   decodeChatMessages,
   forkOriginOf,
@@ -391,7 +392,7 @@ export function useChatPersistence(options: UseChatPersistenceOptions = {}): Cha
 
   useEffect(
     () =>
-      subscribeAuthBoundary(() => {
+      subscribeInferenceBoundary(() => {
         accountVersionRef.current += 1;
         handleNewChat();
         savedRowsRef.current.clear();

@@ -87,11 +87,15 @@ async function boot(t, { electronAPI = {}, initialStorage = {} } = {}) {
   installBrowserGlobals(t, { initialStorage, window: { electronAPI } });
   const vite = await createRendererServer(t, { cachePrefix: "openwhispr-identity-enforcement-" });
   const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  const { useEnterpriseIdentityStore, getManagedScopeResolution } = await vite.ssrLoadModule(
-    "/stores/enterpriseIdentityStore.ts"
-  );
+  const { useEnterpriseIdentityStore, getManagedScopeResolution, setManagedAnthropicModel } =
+    await vite.ssrLoadModule("/stores/enterpriseIdentityStore.ts");
   usePolicyStore.setState({ status: "managed", appVersion: "1.10.0", policy });
-  return { useEnterpriseIdentityStore, getManagedScopeResolution };
+  return {
+    useEnterpriseIdentityStore,
+    getManagedScopeResolution,
+    usePolicyStore,
+    setManagedAnthropicModel,
+  };
 }
 
 test("an LLM-only enforced workspace never fails transcription closed on a config outage", async (t) => {
@@ -530,4 +534,62 @@ test("a workspace downgraded from Enterprise releases its managed audio setup; a
     });
     assert.equal(getManagedScopeResolution("transcription", "managed").code, expected, code);
   }
+});
+
+test("Anthropic-only policy and workspace model choices survive refresh and fail closed after removal", async (t) => {
+  const config = structuredClone(bedrockRequired);
+  config.providers[0] = {
+    ...config.providers[0],
+    provider: "anthropic",
+    config: {
+      allowedModels: ["m", "n"],
+      scopeDefaults: Object.fromEntries(SCOPES.map((scope) => [scope, "m"])),
+    },
+  };
+  const {
+    useEnterpriseIdentityStore,
+    usePolicyStore,
+    getManagedScopeResolution,
+    setManagedAnthropicModel,
+  } = await boot(t, {
+    electronAPI: {
+      getManagedEnterpriseConfig: async (accountId, workspaceId, authGeneration) => ({
+        success: true,
+        accountId,
+        workspaceId,
+        authGeneration,
+        config,
+      }),
+    },
+  });
+  usePolicyStore.setState({
+    policy: {
+      ...policy,
+      llm: {
+        ...policy.llm,
+        allowedModes: ["enterprise"],
+        allowedEnterpriseProviders: ["anthropic"],
+      },
+    },
+  });
+  assert.equal(
+    getManagedScopeResolution("chatIntelligence", "manual").code,
+    "MANAGED_CONFIG_UNAVAILABLE"
+  );
+  await useEnterpriseIdentityStore.getState().refresh("account-a", config.workspaceId, 1);
+  assert.equal(getManagedScopeResolution("dictationAgentVision", "manual").model, "m");
+  setManagedAnthropicModel("dictationAgentVision", "n");
+  assert.throws(() => setManagedAnthropicModel("dictationAgent", "outside"), /not allowed/);
+  assert.equal(getManagedScopeResolution("dictationAgent", "manual").model, "n");
+  assert.equal(getManagedScopeResolution("chatIntelligence", "manual").model, "m");
+  await useEnterpriseIdentityStore.getState().refresh("account-a", config.workspaceId, 1, true);
+  assert.equal(getManagedScopeResolution("dictationAgent", "manual").model, "n");
+  useEnterpriseIdentityStore.getState().clear();
+  await useEnterpriseIdentityStore.getState().refresh("account-b", config.workspaceId, 2);
+  assert.equal(getManagedScopeResolution("dictationAgent", "manual").model, "m");
+  config.providers = [];
+  await useEnterpriseIdentityStore.getState().refresh("account-b", config.workspaceId, 2, true);
+  for (const scope of SCOPES)
+    assert.equal(getManagedScopeResolution(scope, "auto").code, "MANAGED_CONFIG_UNAVAILABLE");
+  assert.equal(getManagedScopeResolution("transcription", "auto").kind, "manual");
 });

@@ -486,6 +486,13 @@ function mapVertexError(error, config = {}) {
  * @returns {{ message: string, action?: string, copyCommand?: string, retryable?: boolean }}
  */
 function mapEnterpriseError(provider, error, config = {}) {
+  // SDK errors can contain request bodies, headers and upstream error details.
+  if (provider === "anthropic") {
+    return {
+      message: "Managed Anthropic access is unavailable. Retry or contact your administrator.",
+      messageKey: "common.managedConfigUnavailable",
+    };
+  }
   const managed = mapManagedIdentityError(error, provider);
   if (managed) return managed;
   switch (provider) {
@@ -500,7 +507,7 @@ function mapEnterpriseError(provider, error, config = {}) {
   }
 }
 
-const ENTERPRISE_PROVIDERS = ["bedrock", "azure", "vertex"];
+const ENTERPRISE_PROVIDERS = ["bedrock", "azure", "vertex", "anthropic"];
 
 function isEnterpriseProvider(value) {
   return typeof value === "string" && ENTERPRISE_PROVIDERS.includes(value);

@@ -266,3 +266,58 @@ test("a non-voice-agent recording clears a stale screen capture", async (t) => {
   manager.translationRequested = false;
   assert.equal(manager.getEffectiveSttLanguage({ preferredLanguage: "en" }), "en");
 });
+
+test("a screenshot rejection after an ownership change never retries the transcript", async (t) => {
+  const { setProcessText, createManager } = await loadAudioManager(t, {
+    cachePrefix: "openwhispr-screen-workspace-switch-",
+    settingsKey: "__screenWorkspaceSettings",
+    reasoningKey: "__screenWorkspaceReasoning",
+  });
+  let cancelled = false;
+  const requests = [];
+  setProcessText(async (_text, _model, _agent, config) => {
+    requests.push(config);
+    cancelled = true;
+    throw new Error("image rejected");
+  });
+  const manager = createManager();
+  await assert.rejects(
+    manager.processWithReasoningModel(
+      "workspace A selection",
+      "claude-haiku-4-5",
+      "Assistant",
+      { screenContext: { mediaType: "image/jpeg", data: "image" } },
+      () => cancelled
+    ),
+    { name: "AbortError" }
+  );
+  assert.equal(requests.length, 1);
+  assert.ok(requests[0].screenContext);
+});
+
+test("a translation cannot send the previous workspace's cleanup result", async (t) => {
+  const { setProcessText, createManager } = await loadAudioManager(t, {
+    cachePrefix: "openwhispr-translation-owner-",
+    settingsKey: "__translationOwnerSettings",
+    reasoningKey: "__translationOwnerReasoning",
+  });
+  let cancelled = false;
+  const models = [];
+  setProcessText(async (_text, model) => {
+    models.push(model);
+    cancelled = true;
+    return "cleaned words";
+  });
+  await assert.rejects(
+    createManager().runTranslationChain({
+      text: "workspace A words",
+      settings: { translationSourceLanguage: "en", translationTargetLanguage: "fr" },
+      agentName: "Assistant",
+      route: { cleanupReachable: true, model: "translator", config: {}, cleanupConfig: {} },
+      cleanup: { mode: "model", model: "cleanup" },
+      wasCancelled: () => cancelled,
+    }),
+    { name: "AbortError" }
+  );
+  assert.deepEqual(models, ["cleanup"]);
+});

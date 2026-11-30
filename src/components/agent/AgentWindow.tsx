@@ -4,8 +4,11 @@ import { cn } from "../lib/utils";
 import { BrandMarkIcon } from "../dictation/BrandMarkIcon";
 import AssistantNoteUndoListener from "../notes/AssistantNoteUndoListener";
 import { mirrorActiveAccountScope } from "../../lib/accountScopeMirror";
-import { subscribeAuthBoundary } from "../../lib/authRequestContext";
 import { usePolicyStore } from "../../stores/policyStore";
+import {
+  subscribeInferenceBoundary,
+  useEnterpriseIdentityStore,
+} from "../../stores/enterpriseIdentityStore";
 import { isAgentAllowed, isScreenContextAllowed } from "../../stores/policyRules";
 import { getSettings, isCloudDictationAgentMode } from "../../stores/settingsStore";
 import { resolveAgentAccessRefusal } from "../../helpers/agentAccessPolicy";
@@ -899,7 +902,7 @@ export default function AgentWindow() {
   }, [cancelCaretDelivery, cancelTurn, dropTake, replyId]);
   useEffect(
     () =>
-      subscribeAuthBoundary(() => {
+      subscribeInferenceBoundary(() => {
         dropTake();
         stopReading();
         dispatch({ type: "setDraft", draft: "" });
@@ -1016,6 +1019,11 @@ export default function AgentWindow() {
       dispatch({ type: "show", layout, input: "keyboard" });
     },
     command: (command) => {
+      if (
+        command.workspaceId !== undefined &&
+        command.workspaceId !== useEnterpriseIdentityStore.getState().workspaceId
+      )
+        return;
       if (refuseIfRestricted()) return;
       setRefusal(null);
       if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });

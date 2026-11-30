@@ -479,3 +479,116 @@ test("manual enterprise requests follow the desktop provider catalog without era
     }
   );
 });
+
+test("managed Anthropic dispatches every text scope through enterprise IPC", async (t) => {
+  const { window } = installBrowserGlobals(t);
+  const vite = await createRendererServer(t, { cachePrefix: "managed-anthropic-text-" });
+  const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
+  t.after(() => service.destroy());
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { useSettingsStore, selectIsCloudCleanupMode } = await vite.ssrLoadModule(
+    "/stores/settingsStore.ts"
+  );
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const model = "claude-company-model";
+  const config = managedBedrockConfig();
+  config.providers[0] = {
+    ...config.providers[0],
+    provider: "anthropic",
+    config: {
+      allowedModels: [model],
+      scopeDefaults: Object.fromEntries(SCOPES.map((scope) => [scope, model])),
+    },
+  };
+  useSettingsStore.setState({
+    isSignedIn: true,
+    cleanupMode: "openwhispr",
+    cleanupCloudMode: "openwhispr",
+    enterpriseSetupMode: "auto",
+  });
+  usePolicyStore.setState({
+    status: "managed",
+    appVersion: "1.12.3",
+    policy: buildPolicy({ llmModes: ["enterprise"], llmEnterpriseProviders: ["anthropic"] }),
+  });
+  useEnterpriseIdentityStore.setState({
+    accountId: "account-a",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "ready",
+    config,
+    managedScopes: SCOPES,
+    enforcedScopes: SCOPES,
+  });
+  const ipc = t.mock.fn(async () => ({ success: true, text: "Company response" }));
+  window.electronAPI.processEnterpriseReasoning = ipc;
+  window.electronAPI.processAnthropicReasoning = () => assert.fail("personal Anthropic IPC");
+  assert.equal(selectIsCloudCleanupMode(useSettingsStore.getState()), false);
+  for (const scope of SCOPES) {
+    assert.equal(
+      await service.processText("Synthetic", "personal-model", null, {
+        inferenceScope: scope,
+        provider: "anthropic",
+        systemPrompt: "Format text",
+        baseUrl: "https://example.invalid",
+        customApiKey: "fixture",
+      }),
+      "Company response"
+    );
+    const [, dispatchedModel, , options] = ipc.mock.calls.at(-1).arguments;
+    assert.equal(dispatchedModel, model);
+    assert.equal(options.managedContext.inferenceScope, scope);
+    assert.equal(options.managedContext.workspaceId, "workspace-a");
+    assert.equal(options.customApiKey, undefined);
+    assert.equal(options.baseUrl, undefined);
+    assert.equal(options.bedrockSecretAccessKey, undefined);
+  }
+  useEnterpriseIdentityStore.setState({ status: "ready", config: { ...config, providers: [] } });
+  const readPersonalKey = t.mock.fn(() => {
+    throw new Error("Unexpected credential read");
+  });
+  window.electronAPI.getAnthropicKey = readPersonalKey;
+  window.electronAPI.getOpenAIKey = readPersonalKey;
+  assert.equal(await service.isAvailable(), false);
+  assert.equal(readPersonalKey.mock.callCount(), 0);
+});
+
+test("enterprise chat cancellation never starts an aborted request and releases the active stream", async (t) => {
+  let subscribed = 0;
+  const started = t.mock.fn(() => new Promise(() => {}));
+  const cancel = t.mock.fn(async () => {});
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        enterpriseStreamStart: started,
+        enterpriseStreamCancel: cancel,
+        onEnterpriseStreamPart: () => {
+          subscribed++;
+          return () => {
+            subscribed--;
+          };
+        },
+      },
+    },
+  });
+  const vite = await createRendererServer(t, { cachePrefix: "managed-stream-cancel-" });
+  const { createEnterpriseChatModel } = await vite.ssrLoadModule(
+    "/services/ai/enterpriseChatModel.ts"
+  );
+  const model = createEnterpriseChatModel("bedrock", "fixture");
+  await assert.rejects(model.doStream({ prompt: [], abortSignal: AbortSignal.abort() }), {
+    name: "AbortError",
+  });
+  assert.equal(subscribed, 0);
+  assert.equal(started.mock.callCount(), 0);
+  const controller = new AbortController();
+  const { stream } = await model.doStream({ prompt: [], abortSignal: controller.signal });
+  const pending = stream.getReader().read();
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(subscribed, 0);
+  assert.equal(cancel.mock.callCount(), 1);
+  assert.equal(cancel.mock.calls[0].arguments[0], started.mock.calls[0].arguments[0].streamId);
+});

@@ -3,7 +3,7 @@ import { useChatPersistence } from "../chat/useChatPersistence";
 import { useChatStreaming } from "../chat/useChatStreaming";
 import { useChatMessageSender } from "../chat/useChatMessageSender";
 import { useInterruptedInteractions } from "../chat/useInterruptedInteractions";
-import { subscribeAuthBoundary } from "../../lib/authRequestContext";
+import { subscribeInferenceBoundary } from "../../stores/enterpriseIdentityStore";
 import type { SendToAIOptions } from "../chat/useChatStreaming";
 import type { Message } from "../chat/types";
 import { isConversationInScope, resolveAssistantScopeSpaceIds } from "../../lib/assistantNoteScope";
@@ -35,7 +35,7 @@ export function useAgentChat({
   // themselves; the skill chosen for the chat that ended goes with it.
   useEffect(
     () =>
-      subscribeAuthBoundary(() => {
+      subscribeInferenceBoundary(() => {
         setPickedSkill(null);
         setSkillPickOff(false);
       }),

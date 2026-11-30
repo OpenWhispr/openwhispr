@@ -1196,11 +1196,17 @@ test("simultaneous recovery exposes one answer and peers reload its saved outcom
   );
 });
 
-test("account and credential boundaries stop a live question without writing its continuation", async (t) => {
-  for (const boundary of ["account", "generation", "scopeGeneration", "signout"]) {
+test("workspace, account and credential boundaries stop a live question without writing its continuation", async (t) => {
+  for (const boundary of ["workspace", "account", "generation", "scopeGeneration", "signout"]) {
     await t.test(boundary, async (t) => {
       const h = await mountPersistence(t, { streaming: true, senderConversationId: 100 });
       const auth = await h.vite.ssrLoadModule("/lib/authRequestContext.ts");
+      const { useEnterpriseIdentityStore } = await h.vite.ssrLoadModule(
+        "/stores/enterpriseIdentityStore.ts"
+      );
+      if (boundary === "workspace") {
+        await h.act(() => useEnterpriseIdentityStore.setState({ workspaceId: "workspace-a" }));
+      }
       await h.act(() => auth.observeAuthTokenStateEvent({ generation: 1, hasToken: true }));
       let signal;
       h.service.processTextStreamingAI = async function* (_m, _model, _p, _config, tools, stream) {
@@ -1230,7 +1236,9 @@ test("account and credential boundaries stop a live question without writing its
       assert.equal(h.current().getSessionVersion(), version);
       const writes = h.db.writes.length;
       await h.act(async () => {
-        if (boundary === "generation")
+        if (boundary === "workspace")
+          useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
+        else if (boundary === "generation")
           auth.observeAuthTokenStateEvent({ generation: 2, hasToken: true });
         else if (boundary === "scopeGeneration")
           h.db.emitScope({ accountId: "account-a", authGeneration: 2 });

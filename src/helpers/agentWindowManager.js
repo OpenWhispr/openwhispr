@@ -130,6 +130,7 @@ class AgentWindowManager {
       "agent-window-command",
       {
         text,
+        ...(command.workspaceId !== undefined ? { workspaceId: command.workspaceId } : {}),
         attachment,
         selectedContext: selectedText.trim() ? { text: selectedText, source: "external" } : null,
       },

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { subscribeAuthBoundary } from "../lib/authRequestContext";
 import { NOTE_OUTPUT_MAX_TOKENS, NOTHING_TO_SUMMARIZE } from "../helpers/builtinActions";
 import { stripThinkingTags } from "../helpers/stripThinking";
 import { compileSummaryActionPrompt, compileTemplatePrompt } from "../helpers/templatePrompts";
@@ -8,6 +9,11 @@ import {
   selectResolvedNoteFormatting,
   type ResolvedNoteFormatting,
 } from "./settingsStore";
+import {
+  captureInferenceOwner,
+  getManagedScopeResolution,
+  useEnterpriseIdentityStore,
+} from "./enterpriseIdentityStore";
 import { localModelRefusal } from "./policyRules";
 import { usePolicyStore } from "./policyStore";
 import { appendDictionarySuffix } from "../config/prompts";
@@ -528,9 +534,15 @@ export function runBackgroundAction(
 ): void {
   if (processingFlags.get(noteId)) return;
 
-  const modelId = options.modelId;
+  const settings = getSettings();
+  const managed = getManagedScopeResolution("noteFormatting", settings.enterpriseSetupMode);
+  if (managed.kind === "error") {
+    pushErrorEvent({ noteId, message: managed.message, messageKey: managed.messageKey });
+    return;
+  }
+  const modelId = managed.kind === "managed" ? managed.model : options.modelId;
   if (!modelId && !options.isCloudMode) {
-    const blocked = getSettings().policyBlockedLocalScopes?.includes("noteFormatting");
+    const blocked = settings.policyBlockedLocalScopes?.includes("noteFormatting");
     pushErrorEvent({
       noteId,
       message: labels.noModel,
@@ -544,7 +556,6 @@ export function runBackgroundAction(
     return;
   }
 
-  const settings = getSettings();
   const noteFormatting = selectResolvedNoteFormatting(settings);
   // A self-hosted config without a URL would fall through to a cloud provider.
   if (!options.isCloudMode && noteFormatting.mode === "self-hosted" && !noteFormatting.remoteUrl) {
@@ -555,12 +566,22 @@ export function runBackgroundAction(
   const runId = crypto.randomUUID();
   activeRuns.set(noteId, runId);
   const releaseRequests = trackRequest(runId);
+  const sameOwner = captureInferenceOwner();
+  const cancelOwnedRun = (): void => {
+    if (activeRuns.get(noteId) === runId) cancelAction(noteId);
+  };
+  const unsubscribeAuth = subscribeAuthBoundary(cancelOwnedRun);
+  const unsubscribeOwner = useEnterpriseIdentityStore.subscribe(() => {
+    if (!sameOwner()) cancelOwnedRun();
+  });
   const isCancelled = () => activeRuns.get(noteId) !== runId;
   processingFlags.set(noteId, true);
   setNoteState(noteId, { status: "processing", actionName: action.name, progress: null });
 
   (async () => {
     try {
+      const writeGuard = await window.electronAPI.getNoteWriteGuard?.();
+      if (isCancelled()) return;
       // Only summary actions reach the runner; chat actions run in the note chat.
       const editsSummary = action.kind === "action";
       // A summary action with no summary yet writes a first one, like a template.
@@ -633,6 +654,7 @@ export function runBackgroundAction(
         if (generated) title = generated;
       }
 
+      if (isCancelled()) return;
       const before = await window.electronAPI.getNote(noteId);
       if (isCancelled()) return;
       // The note was deleted while the action ran, so there is nothing to write to.
@@ -659,7 +681,12 @@ export function runBackgroundAction(
           ? { enhanced_content: enhancedContent }
           : { enhanced_content: enhancedContent, enhanced_at_content_hash: contentHash };
       if (title) updates.title = title;
-      const result = await window.electronAPI.updateNote(noteId, updates);
+      const result = await window.electronAPI.updateNote(
+        noteId,
+        updates,
+        writeGuard ? { writeGuard } : undefined
+      );
+      if (isCancelled()) return;
       if (!result?.success) throw new Error(labels.actionFailed);
       const previousSummary = before?.enhanced_content ?? null;
       pushAppliedEvent({
@@ -713,6 +740,8 @@ export function runBackgroundAction(
         technicalDetails,
       });
     } finally {
+      unsubscribeAuth();
+      unsubscribeOwner();
       releaseRequests();
       if (activeRuns.get(noteId) === runId) activeRuns.delete(noteId);
     }

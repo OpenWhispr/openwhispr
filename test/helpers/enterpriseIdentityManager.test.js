@@ -758,3 +758,85 @@ test("eviction reports which audio operations a required record enforced", async
     assert.deepEqual(snapshots.at(-1).enforcedAudioOperations, operations);
   }
 });
+
+test("Anthropic dispatch binds the session, scope, model and generation to the workspace relay", async (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-anthropic-"));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  const config = managedConfig();
+  const scopeDefaults = config.providers[0].config.scopeDefaults;
+  config.providers = [
+    {
+      provider: "anthropic",
+      mode: "managed_required",
+      allowManualSetup: false,
+      version: 1,
+      config: { allowedModels: ["deployment-a", "deployment-b"], scopeDefaults },
+    },
+  ];
+  const sent = [];
+  let status = 200;
+  let refusalCode;
+  const manager = createEnterpriseIdentityManager({
+    cachePath: path.join(tempDir, "config.json"),
+    getApiUrl: () => "https://api.example.com",
+    getAppVersion: () => "1.12.3",
+    tokenStore: { getState: () => ({ token: "openwhispr-session", generation: 4 }) },
+    proxyFetch: async (url, init) => {
+      if (init.method === "GET") return jsonResponse({ data: config });
+      sent.push({ url, ...init });
+      return jsonResponse(
+        status === 200 ? {} : { error: "secret upstream details", code: refusalCode },
+        status
+      );
+    },
+  });
+  const getRuntime = () => manager.resolveProvider(request({ inferenceScope: "chatIntelligence" }));
+  const { anthropicRelay, tokenProvider, credentialProvider } = await getRuntime();
+  assert.equal(tokenProvider, undefined);
+  assert.equal(credentialProvider, undefined);
+  const body = {
+    model: "deployment-b",
+    messages: [{ role: "user", content: "synthetic" }],
+    max_tokens: 16,
+  };
+  await assert.rejects(anthropicRelay.send({ ...body, model: "personal" }), /not allowed/);
+  assert.equal(sent.length, 0);
+  await anthropicRelay.send(body);
+  assert.equal(
+    sent[0].url,
+    `https://api.example.com/api/workspaces/${workspaceId}/enterprise-providers/anthropic/messages`
+  );
+  assert.deepEqual(JSON.parse(sent[0].body), {
+    ...body,
+    generation: 1,
+    inferenceScope: "chatIntelligence",
+  });
+  assert.equal(sent[0].redirect, "error");
+  assert.deepEqual(sent[0].headers.Authorization, "Bearer openwhispr-session");
+  assert.ok(sent[0].headers["x-openwhispr-capabilities"].split(",").includes("managed-anthropic"));
+  assert.equal(sent[0].headers["x-api-key"], undefined);
+  assert.ok(!JSON.stringify(await manager.getConfig(request())).includes("openwhispr-session"));
+
+  const cancelled = new AbortController();
+  cancelled.abort();
+  await assert.rejects(anthropicRelay.send(body, cancelled.signal), { name: "AbortError" });
+  assert.equal(sent.length, 1);
+  status = 403;
+  refusalCode = "FEATURE_BLOCKED";
+  await assert.rejects(anthropicRelay.send(body), { status });
+  assert.equal(sent[0].signal.aborted, false);
+  refusalCode = undefined;
+  status = 409;
+  await assert.rejects(anthropicRelay.send(body), { status });
+  assert.ok(sent[0].signal.aborted, "revocation cancels accepted streams");
+  await assert.rejects(anthropicRelay.send(body), { name: "AbortError" });
+  assert.equal(sent.length, 3, "a stale tool follow-up never dispatches again");
+
+  status = 200;
+  const next = await getRuntime();
+  await next.anthropicRelay.send(body);
+  manager.clear();
+  assert.ok(sent[3].signal.aborted);
+  await assert.rejects(next.anthropicRelay.send(body), { name: "AbortError" });
+  assert.equal(sent.length, 4);
+});

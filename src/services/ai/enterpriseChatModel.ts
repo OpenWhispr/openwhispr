@@ -3,7 +3,7 @@ import type {
   LanguageModelV3CallOptions,
   LanguageModelV3StreamPart,
 } from "@ai-sdk/provider";
-import type { EnterpriseProvider } from "../../models/ModelRegistry";
+import type { EnterpriseTextProvider } from "../../models/ModelRegistry";
 import { getEnterpriseCallSettings } from "./enterpriseSettings";
 import type { InferenceScope } from "../../config/inferenceScopes";
 
@@ -40,10 +40,12 @@ function pickSerializableOptions(options: LanguageModelV3CallOptions) {
 }
 
 export function createEnterpriseChatModel(
-  provider: EnterpriseProvider,
+  provider: EnterpriseTextProvider,
   modelId: string,
   inferenceScope: InferenceScope = "chatIntelligence"
 ): LanguageModelV3 {
+  // A tool follow-up belongs to the workspace that started this conversation turn.
+  const config = getEnterpriseCallSettings(provider, inferenceScope);
   return {
     specificationVersion: "v3",
     provider: `enterprise.${provider}`,
@@ -60,10 +62,13 @@ export function createEnterpriseChatModel(
         throw new Error("Enterprise streaming is not available in this environment");
       }
 
+      options.abortSignal?.throwIfAborted();
       const streamId = crypto.randomUUID();
-      const config = getEnterpriseCallSettings(provider, inferenceScope);
+      let removeAbortListener: (() => void) | undefined;
       let unsubscribe: (() => void) | undefined;
-      const stopListening = () => {
+      const stopListening = (): void => {
+        removeAbortListener?.();
+        removeAbortListener = undefined;
         unsubscribe?.();
         unsubscribe = undefined;
       };
@@ -92,9 +97,15 @@ export function createEnterpriseChatModel(
             }
           });
 
-          options.abortSignal?.addEventListener("abort", () => {
-            api.enterpriseStreamCancel?.(streamId);
-          });
+          const abort = (): void => {
+            if (settled) return;
+            settled = true;
+            stopListening();
+            void api.enterpriseStreamCancel?.(streamId);
+            controller.error(options.abortSignal?.reason);
+          };
+          options.abortSignal?.addEventListener("abort", abort, { once: true });
+          removeAbortListener = () => options.abortSignal?.removeEventListener("abort", abort);
 
           api.enterpriseStreamStart!({
             streamId,

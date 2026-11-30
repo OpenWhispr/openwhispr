@@ -30,7 +30,10 @@ import { enterpriseProviderName } from "../../models/ModelRegistry";
 import { AUTO_REASONING_EFFORT, isReasoningEffortSupported } from "../../models/reasoningEffort";
 import { selectableReasoningEffort } from "../../services/ai/chatRequestBody";
 import { offersThinkingToggle } from "../../services/ai/thinkingSuppression";
-import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
+import {
+  setManagedAnthropicModel,
+  useManagedScopeResolution,
+} from "../../stores/enterpriseIdentityStore";
 import { modeSwitchPatch } from "../../utils/llmModeSwitch";
 import { requestSignIn } from "../../utils/requestSignIn";
 import TestConnectionButton from "../TestConnectionButton";
@@ -221,13 +224,31 @@ export default function InferenceConfigEditor({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-3">
-          <TestConnectionButton
-            provider={managed.provider}
-            getConfig={() => ({
-              ...getEnterpriseCallSettings(managed.provider, scope),
-              model: managed.model,
-            })}
-          />
+          {managed.provider === "anthropic" ? (
+            <Select
+              value={managed.model}
+              onValueChange={(model) => setManagedAnthropicModel(scope, model)}
+            >
+              <SelectTrigger aria-label={t("common.model")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {managed.record.config.allowedModels?.map((model) => (
+                  <SelectItem key={model} value={model}>
+                    {model}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <TestConnectionButton
+              provider={managed.provider}
+              getConfig={() => ({
+                ...getEnterpriseCallSettings(managed.provider, scope),
+                model: managed.model,
+              })}
+            />
+          )}
           {managed.mode !== "managed_required" && managed.allowManualSetup && (
             <Button
               type="button"

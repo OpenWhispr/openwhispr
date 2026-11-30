@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { act } = require("react");
 const { managedPolicy } = require("../helpers/harness/policyFixtures");
 const { mountSettingsPanel } = require("../lib/settingsPanelHarness");
 
@@ -11,6 +12,75 @@ const props = {
   setLocalReasoningProvider: () => {},
 };
 const tabs = (panel) => panel.find((node) => Array.isArray(node.props?.providers))[0]?.props;
+
+test("Anthropic-only members can select approved models and never see a key setup", async (t) => {
+  const models = ["claude-haiku-4-5", "claude-sonnet-4-5"];
+  const workspaceId = "test-workspace";
+  const panel = await mountSettingsPanel(t, {
+    module: "/components/settings/InferenceConfigEditor.tsx",
+    props: { scope: "dictationCleanup" },
+    secrets: { anthropicApiKey: "saved-personal-value" },
+    policy: {
+      status: "managed",
+      policy: managedPolicy({
+        llm: { allowedModes: ["enterprise"], allowedEnterpriseProviders: ["anthropic"] },
+      }),
+    },
+  });
+  const { useEnterpriseIdentityStore } = await panel.vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const config = {
+    workspaceId,
+    version: 1,
+    generation: 3,
+    providers: [
+      {
+        provider: "anthropic",
+        mode: "managed_required",
+        allowManualSetup: false,
+        version: 2,
+        config: { allowedModels: models, scopeDefaults: { dictationCleanup: models[0] } },
+      },
+    ],
+  };
+  const picker = () => panel.find((node) => typeof node.props?.onValueChange === "function");
+  const setupControls = () =>
+    panel.find(
+      (node) =>
+        node.type === "input" || node.props?.getConfig || node.props?.setLocalReasoningProvider
+    );
+  await act(() =>
+    useEnterpriseIdentityStore.setState({
+      accountId: "member",
+      authGeneration: 1,
+      workspaceId,
+      status: "ready",
+      config,
+    })
+  );
+  assert.deepEqual(
+    picker().map((node) => node.props.value),
+    [models[0]]
+  );
+  assert.deepEqual(
+    panel
+      .find(
+        (node) => node.props?.children === node.props?.value && models.includes(node.props?.value)
+      )
+      .map((node) => node.props.value),
+    models
+  );
+  await panel.choose(models[1]);
+  assert.equal(picker()[0].props.value, models[1]);
+  assert.deepEqual(setupControls(), []);
+  assert.deepEqual(panel.requests(), []);
+
+  await act(() => useEnterpriseIdentityStore.setState({ config: { ...config, providers: [] } }));
+  assert.equal(panel.find((node) => node.props?.role === "alert").length, 1);
+  assert.deepEqual(picker(), []);
+  assert.deepEqual(setupControls(), []);
+});
 
 test("managed workspaces only offer enterprise providers supported by desktop policy", async (t) => {
   const panel = await mountSettingsPanel(t, {

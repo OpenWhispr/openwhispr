@@ -1,5 +1,6 @@
 import type { InferenceScope } from "../config/inferenceScopes";
 import { create } from "zustand";
+import { getAuthRequestContextSnapshot, subscribeAuthBoundary } from "../lib/authRequestContext";
 import {
   clearManagedEnterpriseIdentity,
   type ClearEnterpriseIdentityOptions,
@@ -17,7 +18,11 @@ import {
   resolveManagedEnterpriseScope,
   managedScopesForConfig,
 } from "../helpers/enterpriseManagedConfig.mjs";
-import { isLlmSelectionAllowed, isTranscriptionSelectionAllowed } from "./policyRules";
+import {
+  isLlmSelectionAllowed,
+  isTranscriptionSelectionAllowed,
+  requiresManagedAnthropic,
+} from "./policyRules";
 import { usePolicyStore } from "./policyStore";
 
 interface EnterpriseIdentityState {
@@ -27,6 +32,7 @@ interface EnterpriseIdentityState {
   status: "idle" | "loading" | "ready" | "error";
   config: ManagedEnterpriseConfig | null;
   error: string | null;
+  anthropicModels: AnthropicModels;
   managedScopes: ManagedEnterpriseScope[];
   enforcedScopes: ManagedEnterpriseScope[];
   // Which audio operations the transcription entries above cover.
@@ -39,6 +45,39 @@ interface EnterpriseIdentityState {
     forceRefresh?: boolean
   ) => Promise<void>;
   clear: (options?: ClearEnterpriseIdentityOptions) => void;
+}
+
+type AnthropicModels = Partial<Record<InferenceScope, string>>;
+type AnthropicIdentity = Pick<EnterpriseIdentityState, "accountId" | "config">;
+function anthropicModelsKey({ accountId, config }: AnthropicIdentity): string | null {
+  return accountId &&
+    config?.providers.some(
+      (record) => record.provider === "anthropic" && record.mode !== "disabled"
+    )
+    ? `managedAnthropicModels:${accountId}:${config.workspaceId}:${config.generation}`
+    : null;
+}
+
+function readAnthropicModels(identity: AnthropicIdentity): AnthropicModels {
+  const key = anthropicModelsKey(identity);
+  if (!key) return {};
+  try {
+    const models: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
+    return models && typeof models === "object" && !Array.isArray(models)
+      ? (models as AnthropicModels)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function forgetAnthropicModels(identity: AnthropicIdentity): void {
+  const key = anthropicModelsKey(identity);
+  try {
+    if (key) localStorage.removeItem(key);
+  } catch {
+    // The in-memory selections are cleared when the identity changes.
+  }
 }
 
 type AudioOperation = "batch" | "realtime";
@@ -148,6 +187,7 @@ export const useEnterpriseIdentityStore = create<EnterpriseIdentityState>((set, 
   authGeneration: null,
   status: "idle",
   config: null,
+  anthropicModels: {},
   error: null,
   managedScopes: [],
   enforcedScopes: [],
@@ -164,9 +204,11 @@ export const useEnterpriseIdentityStore = create<EnterpriseIdentityState>((set, 
       current.accountId === accountId &&
       current.workspaceId === workspaceId &&
       current.authGeneration === authGeneration;
+    if (!sameIdentity) forgetAnthropicModels(current);
     set({
       accountId,
       workspaceId,
+      anthropicModels: sameIdentity ? current.anthropicModels : {},
       authGeneration,
       status: sameIdentity && current.config ? "ready" : "loading",
       config: sameIdentity ? current.config : null,
@@ -203,11 +245,15 @@ export const useEnterpriseIdentityStore = create<EnterpriseIdentityState>((set, 
             }
           );
         }
+        const identity = { accountId, config: result.config ?? null };
+        if (anthropicModelsKey(get()) !== anthropicModelsKey(identity))
+          forgetAnthropicModels(get());
         const summary = summarize(result.config ?? null);
         persistScopes(accountId, workspaceId, summary);
         set({
           status: "ready",
           config: result.config ?? null,
+          anthropicModels: readAnthropicModels(identity),
           error: null,
           managedScopes: summary.managed,
           enforcedScopes: [],
@@ -227,9 +273,11 @@ export const useEnterpriseIdentityStore = create<EnterpriseIdentityState>((set, 
           accountId,
           workspaceId
         );
+        forgetAnthropicModels(get());
         set({
           status: "error",
           config: null,
+          anthropicModels: {},
           error: message,
           managedScopes: lastKnown.managed,
           enforcedScopes: enforcedScopesOnError(
@@ -261,6 +309,7 @@ export const useEnterpriseIdentityStore = create<EnterpriseIdentityState>((set, 
     requestSequence += 1;
     inFlightKey = null;
     inFlightPromise = null;
+    forgetAnthropicModels(get());
     clearManagedEnterpriseIdentity(options);
     set({
       accountId: null,
@@ -268,6 +317,7 @@ export const useEnterpriseIdentityStore = create<EnterpriseIdentityState>((set, 
       authGeneration: null,
       status: "idle",
       config: null,
+      anthropicModels: {},
       error: null,
       managedScopes: [],
       enforcedScopes: [],
@@ -296,10 +346,11 @@ function nonEnterpriseAge(): number | undefined {
 export function refreshEnterpriseIdentityForUse(): Promise<void> | undefined {
   if (usePolicyStore.getState().localOnly) return;
   const age = nonEnterpriseAge();
-  if (age === undefined) return;
   const { accountId, workspaceId, authGeneration } = useEnterpriseIdentityStore.getState();
+  // On first sign-in the new workspace can require a managed provider before
+  // the renderer has any persisted hint about its routing policy.
   let pending = inFlightPromise;
-  if (!pending && (age < 0 || age >= CONFIG_REFRESH_MS)) {
+  if (!pending && age !== undefined && (age < 0 || age >= CONFIG_REFRESH_MS)) {
     pending = refreshCurrentManagedIdentity() ?? null;
   }
   if (!pending) return;
@@ -339,6 +390,11 @@ function ensureLifecycleListeners(): void {
   if (lifecycleListenersReady || typeof window === "undefined") return;
   lifecycleListenersReady = true;
   window.addEventListener("focus", refreshOnFocus);
+  window.addEventListener("storage", (event) => {
+    const state = useEnterpriseIdentityStore.getState();
+    if (event.key && event.key === anthropicModelsKey(state))
+      useEnterpriseIdentityStore.setState({ anthropicModels: readAnthropicModels(state) });
+  });
   let expiryTimer: number | undefined;
   const poll = (): void => {
     if (expiryTimer !== undefined) window.clearTimeout(expiryTimer);
@@ -377,6 +433,8 @@ function ensureLifecycleListeners(): void {
     const currentGeneration = state.config?.generation ?? -1;
     if (snapshot.config && snapshot.config.generation < currentGeneration) return;
     if (snapshot.config) {
+      const identity = { accountId: state.accountId, config: snapshot.config };
+      if (anthropicModelsKey(state) !== anthropicModelsKey(identity)) forgetAnthropicModels(state);
       const summary = summarize(snapshot.config);
       if (state.accountId && state.workspaceId) {
         persistScopes(state.accountId, state.workspaceId, summary);
@@ -384,6 +442,7 @@ function ensureLifecycleListeners(): void {
       useEnterpriseIdentityStore.setState({
         status: "ready",
         config: snapshot.config,
+        anthropicModels: readAnthropicModels(identity),
         error: null,
         managedScopes: summary.managed,
         enforcedScopes: [],
@@ -398,9 +457,11 @@ function ensureLifecycleListeners(): void {
       state.accountId,
       state.workspaceId
     );
+    forgetAnthropicModels(state);
     useEnterpriseIdentityStore.setState({
       status: "error",
       config: null,
+      anthropicModels: {},
       error: snapshot.code,
       managedScopes: lastKnown.managed,
       enforcedScopes: enforcedScopesOnError(
@@ -425,6 +486,27 @@ function ensureLifecycleListeners(): void {
 const MANAGED_SCOPE_ALIASES: Partial<Record<ManagedEnterpriseScope, ManagedEnterpriseScope>> = {
   dictationAgentVision: "dictationAgent",
 };
+
+export function setManagedAnthropicModel(requestedScope: InferenceScope, model: string): void {
+  const scope = requestedScope === "dictationAgentVision" ? "dictationAgent" : requestedScope;
+  const state = useEnterpriseIdentityStore.getState();
+  const resolution = getManagedScopeResolution(scope, "managed");
+  const key = anthropicModelsKey(state);
+  if (
+    !key ||
+    resolution.kind !== "managed" ||
+    resolution.provider !== "anthropic" ||
+    !resolution.record.config.allowedModels?.includes(model)
+  )
+    throw new Error("Model is not allowed by workspace policy.");
+  const anthropicModels = { ...state.anthropicModels, [scope]: model };
+  try {
+    localStorage.setItem(key, JSON.stringify(anthropicModels));
+  } catch {
+    // Keep this window's selection when browser storage is unavailable.
+  }
+  useEnterpriseIdentityStore.setState({ anthropicModels });
+}
 
 function isManagedSelectionAllowedByPolicy(
   scope: ManagedEnterpriseScope,
@@ -486,6 +568,28 @@ function resolveScope(
           messageKey: "common.managedPolicyConflict",
         }
       : { kind: "manual" };
+  }
+  if (scope !== "transcription") {
+    if (resolution.kind === "managed" && resolution.provider === "anthropic") {
+      const selected = useEnterpriseIdentityStore.getState().anthropicModels[scope];
+      if (selected && resolution.record.config.allowedModels?.includes(selected))
+        return { ...resolution, model: selected };
+    }
+    // Removing the connection does not reopen a personal route. The explicit
+    // enterprise-only policy survives removal, even on a fresh installation.
+    const { status, policy } = usePolicyStore.getState();
+    if (
+      resolution.kind === "manual" &&
+      status === "managed" &&
+      requiresManagedAnthropic(policy?.llm)
+    )
+      return {
+        kind: "error",
+        code: "MANAGED_CONFIG_UNAVAILABLE",
+        message:
+          "Managed enterprise access is unavailable. Sign in again or contact your administrator.",
+        messageKey: "common.managedConfigUnavailable",
+      };
   }
   return resolution;
 }
@@ -550,7 +654,7 @@ function scopeFailsClosed(
 type TextScopeResolution =
   | Exclude<ManagedEnterpriseScopeResolution, { kind: "managed" }>
   | (Extract<ManagedEnterpriseScopeResolution, { kind: "managed" }> & {
-      provider: "bedrock" | "azure";
+      provider: "bedrock" | "azure" | "anthropic";
     });
 
 /** Imperative reads (services, stores). Components should use useManagedScopeResolution. */
@@ -594,8 +698,41 @@ export function useManagedScopeResolution(
   operation: "batch" | "realtime" = "batch"
 ): ManagedEnterpriseScopeResolution {
   const config = useEnterpriseIdentityStore((state) => state.config);
+  useEnterpriseIdentityStore((state) => state.anthropicModels);
+  usePolicyStore((state) => state.policy);
   const scopeHold = useEnterpriseIdentityStore((state) =>
     scopeFailsClosed(state, scope, setupMode, operation)
   );
   return resolveScope(config, scope, setupMode, scopeHold, operation);
+}
+
+let inferenceOwnerGeneration = 0;
+useEnterpriseIdentityStore.subscribe((current, previous) => {
+  if (
+    current.accountId !== previous.accountId ||
+    current.workspaceId !== previous.workspaceId ||
+    current.authGeneration !== previous.authGeneration
+  ) {
+    inferenceOwnerGeneration++;
+  }
+});
+
+/** A turn stays cancelled even if its original workspace is selected again. */
+export function captureInferenceOwner(): () => boolean {
+  const generation = inferenceOwnerGeneration;
+  const credentials = getAuthRequestContextSnapshot().observedGeneration;
+  return () =>
+    generation === inferenceOwnerGeneration &&
+    credentials === getAuthRequestContextSnapshot().observedGeneration;
+}
+
+export function subscribeInferenceBoundary(listener: () => void): () => void {
+  const offAuth = subscribeAuthBoundary(listener);
+  const offWorkspace = useEnterpriseIdentityStore.subscribe((current, previous) => {
+    if (previous.workspaceId !== null && current.workspaceId !== previous.workspaceId) listener();
+  });
+  return () => {
+    offAuth();
+    offWorkspace();
+  };
 }

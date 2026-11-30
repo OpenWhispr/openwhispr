@@ -62,7 +62,7 @@ async function renderHook(
         dictationLifecycleStateChanged: () => {},
         accountChangedSince: async (occurredAt) => {
           checkedTimes.push(occurredAt);
-          return accountChanged;
+          return typeof accountChanged === "function" ? accountChanged() : accountChanged;
         },
         submitAgentCommand: (command) => commands.push(command),
       },
@@ -91,7 +91,19 @@ async function renderHook(
     root.render(React.createElement(Harness));
   });
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  return { manager: managers.at(-1), commands, checkedTimes, toasts, demoEvents, useSettingsStore };
+  const { useEnterpriseIdentityStore, captureInferenceOwner } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  return {
+    manager: managers.at(-1),
+    commands,
+    checkedTimes,
+    toasts,
+    demoEvents,
+    useSettingsStore,
+    useEnterpriseIdentityStore,
+    captureInferenceOwner,
+  };
 }
 
 const voiceCommandResult = {
@@ -161,14 +173,50 @@ for (const [surface, onboarded] of [
   });
 }
 
-test("the agent window command carries when it was spoken, so main can check the account again", async (t) => {
-  const { manager, commands } = await renderHook(t, false);
+test("the agent window command carries the time and workspace under which it was spoken", async (t) => {
+  const { manager, commands, useEnterpriseIdentityStore, captureInferenceOwner } = await renderHook(
+    t,
+    false
+  );
+  useEnterpriseIdentityStore.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+  });
 
   await React.act(async () => {
-    await manager.callbacks.onTranscriptionComplete({ ...voiceCommandResult });
+    await manager.callbacks.onTranscriptionComplete(
+      { ...voiceCommandResult },
+      captureInferenceOwner()
+    );
   });
 
   assert.equal(commands[0].spokenAt, voiceCommandResult.analyticsOccurredAt);
+  assert.equal(commands[0].workspaceId, "workspace-a");
+});
+
+test("a workspace switch during the account check drops the old spoken command", async (t) => {
+  let switchWorkspace;
+  const { manager, commands, useEnterpriseIdentityStore, captureInferenceOwner } = await renderHook(
+    t,
+    () => {
+      switchWorkspace();
+      return false;
+    }
+  );
+  useEnterpriseIdentityStore.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+  });
+  switchWorkspace = () => useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
+  await React.act(async () => {
+    await manager.callbacks.onTranscriptionComplete(
+      { ...voiceCommandResult },
+      captureInferenceOwner()
+    );
+  });
+  assert.deepEqual(commands, []);
 });
 
 test("a dropped onboarding command ends the demo's processing state", async (t) => {

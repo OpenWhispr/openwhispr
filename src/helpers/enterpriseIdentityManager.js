@@ -166,9 +166,13 @@ function createEnterpriseIdentityManager({
   const configRequests = new Map();
   const cloudCredentials = new Map();
   const cloudCredentialRequests = new Map();
+  const relayControllers = new Map();
+  let sessionController = new AbortController();
   let credentialEpoch = 0;
 
   function clearIdentityCredentials(identity) {
+    relayControllers.get(identity.cacheKey)?.abort();
+    relayControllers.delete(identity.cacheKey);
     credentialEpoch += 1;
     const prefix = `${identity.cacheKey}\n`;
     for (const key of cloudCredentials.keys()) {
@@ -236,6 +240,7 @@ function createEnterpriseIdentityManager({
     return {
       accountId,
       workspaceId,
+      sessionSignal: sessionController.signal,
       apiUrl,
       apiOrigin,
       authHeaders,
@@ -246,6 +251,7 @@ function createEnterpriseIdentityManager({
   }
 
   function assertIdentityCurrent(identity) {
+    identity.sessionSignal.throwIfAborted();
     const current = tokenStore.getState();
     if (
       current.generation !== identity.authGeneration ||
@@ -380,6 +386,7 @@ function createEnterpriseIdentityManager({
     }
     const pending = fetchConfig(identity)
       .catch((error) => {
+        assertIdentityCurrent(identity);
         if (isAuthorizationError(error) || error?.code === "MANAGED_CONFIG_INVALID") {
           const prior = configs.get(identity.cacheKey)?.config || cachedConfig(cachePath, identity);
           recordPriorEnforcement(error, prior);
@@ -518,8 +525,71 @@ function createEnterpriseIdentityManager({
     return pending;
   }
 
+  function createAnthropicRelay(identity, resolution) {
+    const baseURL = `${identity.apiUrl}/api/workspaces/${encodeURIComponent(identity.workspaceId)}/enterprise-providers/anthropic`;
+    let controller = relayControllers.get(identity.cacheKey);
+    if (!controller) {
+      controller = new AbortController();
+      relayControllers.set(identity.cacheKey, controller);
+    }
+    const identitySignal = AbortSignal.any([controller.signal, identity.sessionSignal]);
+    return {
+      baseURL,
+      signal: identitySignal,
+      send: async (body, requestSignal) => {
+        assertIdentityCurrent(identity);
+        const signal = AbortSignal.any(
+          [identitySignal, requestSignal, AbortSignal.timeout(60_000)].filter(Boolean)
+        );
+        signal.throwIfAborted();
+        if (!resolution.record.config.allowedModels.includes(body.model))
+          throw Object.assign(new Error("Model is not allowed by workspace policy"), {
+            code: "MODEL_NOT_ALLOWED",
+          });
+        const response = await proxyFetch(`${baseURL}/messages`, {
+          method: "POST",
+          redirect: "error",
+          headers: requestHeaders(identity, true),
+          body: JSON.stringify({
+            ...body,
+            generation: resolution.generation,
+            inferenceScope: resolution.inferenceScope,
+          }),
+          signal,
+        });
+        signal.throwIfAborted();
+        assertIdentityCurrent(identity);
+        if (response.ok) return response;
+        // A feature or model refusal affects this call only. Retiring the
+        // workspace envelope would also stop its independently authorized audio.
+        const refusal = await response.json().catch(() => null);
+        signal.throwIfAborted();
+        if (
+          [401, 403, 404, 409].includes(response.status) &&
+          !["FEATURE_BLOCKED", "MODEL_NOT_ALLOWED"].includes(refusal?.code)
+        ) {
+          const code = response.status === 409 ? "MANAGED_CONFIG_CHANGED" : "PROVIDER_NOT_ALLOWED";
+          const prior = configs.get(identity.cacheKey)?.config;
+          const summary = managedScopesForConfig(prior);
+          evictIdentity(
+            identity,
+            code,
+            requiresEnforcedManagedAccess(prior),
+            summary.enforced,
+            summary.enforcedAudioOperations
+          );
+        }
+        throw Object.assign(new Error("The workspace Anthropic request was declined."), {
+          status: response.status,
+        });
+      },
+    };
+  }
+
   function managedProviderFunctions(identity, resolution) {
     const record = resolution.record;
+    if (record.provider === "anthropic")
+      return { anthropicRelay: createAnthropicRelay(identity, resolution) };
     const tokenScope =
       resolution.operation === "realtime"
         ? (record.config.realtime?.tokenScope ??
@@ -624,6 +694,7 @@ function createEnterpriseIdentityManager({
   async function resolveProvider(request) {
     const identity = captureIdentity(request);
     const { config } = await resolveConfig(identity);
+    assertIdentityCurrent(identity);
     const resolution = resolveManagedEnterpriseScope(
       config,
       request.inferenceScope,
@@ -659,6 +730,9 @@ function createEnterpriseIdentityManager({
   }
 
   function clear() {
+    sessionController.abort();
+    sessionController = new AbortController();
+    relayControllers.clear();
     credentialEpoch += 1;
     configs.clear();
     configRequests.clear();

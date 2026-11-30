@@ -854,3 +854,132 @@ test("a run blocked by policy says why and where to choose, not that no model is
   assert.equal(event.settingsTarget, "noteFormatting");
   assert.equal(calls.length, 0);
 });
+
+test("managed note settings avoid personal keys and an unavailable connection explains the policy", async (t) => {
+  const { managedPolicy } = require("../helpers/harness/policyFixtures");
+  const { store, calls, updates, vite } = await loadStore(t);
+  const { useSettingsStore, selectResolvedLLMConfig, selectResolvedNoteFormatting } =
+    await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  usePolicyStore.setState({
+    status: "managed",
+    appVersion: "1.12.3",
+    policy: managedPolicy({
+      llm: { allowedModes: ["enterprise"], allowedEnterpriseProviders: ["anthropic"] },
+    }),
+  });
+  const scopes = [
+    "dictationCleanup",
+    "dictationAgent",
+    "noteFormatting",
+    "chatIntelligence",
+    "dictationTranslation",
+  ];
+  useEnterpriseIdentityStore.setState({
+    accountId: "owner-a",
+    workspaceId: "a",
+    authGeneration: 1,
+    status: "ready",
+    config: {
+      workspaceId: "a",
+      generation: 1,
+      providers: [
+        {
+          provider: "anthropic",
+          mode: "managed_required",
+          allowManualSetup: false,
+          version: 1,
+          config: {
+            allowedModels: ["managed"],
+            scopeDefaults: Object.fromEntries(scopes.map((scope) => [scope, "managed"])),
+          },
+        },
+      ],
+    },
+  });
+  const settings = new Proxy(useSettingsStore.getState(), {
+    get(target, key) {
+      if (typeof key === "string" && /CustomApiKey|CloudBaseUrl|RemoteUrl/.test(key))
+        assert.fail("Read personal setting: " + key);
+      return Reflect.get(target, key);
+    },
+  });
+  for (const scope of [...scopes, "dictationAgentVision"]) {
+    assert.equal(selectResolvedLLMConfig(settings, scope).model, "managed");
+  }
+  assert.equal(selectResolvedNoteFormatting(settings).customApiKey, "");
+  useEnterpriseIdentityStore.setState({ config: null });
+  assert.equal(selectResolvedLLMConfig(settings, "noteFormatting").model, "");
+  store.runBackgroundAction(
+    401,
+    "Retain the original transcript",
+    "hash",
+    ACTION,
+    { modelId: "", isCloudMode: false, isMeetingNote: true },
+    LABELS
+  );
+  const [error] = store.consumeErrorEvents();
+  assert.equal(error.messageKey, "common.managedConfigUnavailable");
+  assert.equal(error.settingsTarget, undefined);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(updates, []);
+});
+
+test("switching workspace cancels a pending summary before title generation and persistence", async (t) => {
+  const { store, calls, updates, vite } = await loadStore(t);
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  useEnterpriseIdentityStore.setState({ accountId: "owner", workspaceId: "a", authGeneration: 1 });
+  let finish;
+  globalThis.__processTextResult = new Promise((resolve) => {
+    finish = resolve;
+  });
+  store.runBackgroundAction(
+    402,
+    "Workspace A transcript",
+    "hash",
+    ACTION,
+    { modelId: "m", isCloudMode: false, allowTitleGeneration: true },
+    LABELS
+  );
+  await waitFor(() => calls.length === 1, "summary request");
+  useEnterpriseIdentityStore.setState({ workspaceId: "b" });
+  finish("Workspace A summary");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(globalThis.__titleRequests, 0);
+  assert.deepEqual(updates, []);
+  assert.deepEqual(store.consumeAppliedEvents(), []);
+  assert.deepEqual(store.consumeErrorEvents(), []);
+  assert.equal(store.useActionProcessingStore.getState().noteStates[402], undefined);
+});
+
+test("the note database write uses the account guard captured before summary inference", async (t) => {
+  const { store, calls } = await loadStore(t);
+  const guard = { accountId: "owner-a", authGeneration: 3 };
+  let checkCount = 0;
+  globalThis.window.electronAPI.getNoteWriteGuard = async () => {
+    assert.equal(calls.length, 0);
+    checkCount++;
+    return guard;
+  };
+  let received;
+  globalThis.window.electronAPI.updateNote = async (_id, _updates, options) => {
+    received = options;
+    return { success: true };
+  };
+  store.runBackgroundAction(
+    403,
+    "A note",
+    "hash",
+    ACTION,
+    { modelId: "m", isCloudMode: false },
+    LABELS
+  );
+  await waitFor(() => received, "guarded note update");
+  assert.equal(checkCount, 1);
+  assert.deepEqual(received, { writeGuard: guard });
+});

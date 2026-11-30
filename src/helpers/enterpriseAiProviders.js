@@ -12,6 +12,8 @@ const { isAllowedAzureEndpoint } = require("./enterpriseManagedConfig.mjs");
 
 async function getEnterpriseAIModel(provider, model, apiKey, enterprise) {
   switch (provider) {
+    case "anthropic":
+      return createManagedAnthropicModel(model, enterprise);
     case "bedrock":
       return createBedrockModel(model, enterprise);
     case "azure":
@@ -21,6 +23,43 @@ async function getEnterpriseAIModel(provider, model, apiKey, enterprise) {
     default:
       throw new Error(`Unsupported enterprise provider: ${provider}`);
   }
+}
+
+function createManagedAnthropicModel(model, enterprise) {
+  const relay = enterprise?.anthropicRelay;
+  if (!relay) throw new Error("Managed Anthropic requires an active workspace connection.");
+  const { createAnthropic } = require("@ai-sdk/anthropic");
+  return createAnthropic({
+    baseURL: relay.baseURL,
+    // The SDK requires an explicit credential to bypass its environment lookup.
+    // Only the main-process session headers are attached by relay.send.
+    authToken: "workspace-relay",
+    fetch: async (_url, init) => {
+      const { messages, system, max_tokens, temperature, stream, tools } = JSON.parse(init.body);
+      const localTools = tools?.map(({ type, name, description, input_schema }) => {
+        if (type || input_schema?.type !== "object")
+          throw new Error("Managed Anthropic supports local function tools only.");
+        const { properties, required, additionalProperties } = input_schema;
+        return {
+          name,
+          description,
+          input_schema: { type: "object", properties, required, additionalProperties },
+        };
+      });
+      return relay.send(
+        {
+          model,
+          messages,
+          system,
+          max_tokens: Math.min(max_tokens, 32768),
+          temperature,
+          stream,
+          tools: localTools,
+        },
+        AbortSignal.any([init.signal, enterprise.workspaceSignal].filter(Boolean))
+      );
+    },
+  })(model);
 }
 
 async function createBedrockModel(model, enterprise) {

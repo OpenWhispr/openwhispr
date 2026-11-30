@@ -1,4 +1,8 @@
-import { refreshEnterpriseIdentityForUse } from "../stores/enterpriseIdentityStore";
+import {
+  captureInferenceOwner,
+  refreshEnterpriseIdentityForUse,
+  useEnterpriseIdentityStore,
+} from "../stores/enterpriseIdentityStore";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import AudioManager from "../helpers/audioManager";
@@ -122,6 +126,7 @@ export const useAudioRecording = (toast, options = {}) => {
   const onDemoEventRef = useRef(options.onDemoEvent);
   const reportedLifecycleRef = useRef(null);
   const recordingAttemptRef = useRef(null);
+  const accountBoundaryRef = useRef(0);
   const lastStartOptionsRef = useRef({
     voiceAgentRequested: false,
     translationRequested: false,
@@ -197,7 +202,14 @@ export const useAudioRecording = (toast, options = {}) => {
       recordingAttemptRef.current.abandoned = false;
       return recordingAttemptRef.current;
     }
-    const attempt = { id: crypto.randomUUID(), abandoned: false, admission: null };
+    const sameIdentity = captureInferenceOwner();
+    const accountBoundary = accountBoundaryRef.current;
+    const attempt = {
+      id: crypto.randomUUID(),
+      abandoned: false,
+      admission: null,
+      sameOwner: () => accountBoundaryRef.current === accountBoundary && sameIdentity(),
+    };
     recordingAttemptRef.current = attempt;
     reportedLifecycleRef.current = null;
     attempt.admission = reportLifecycle("preparing", attempt);
@@ -256,6 +268,7 @@ export const useAudioRecording = (toast, options = {}) => {
           recordingAttemptRef.current === attempt &&
           audioManagerRef.current === manager &&
           preparationGeneration === preparationGenerationRef.current &&
+          attempt.sameOwner() &&
           !attempt.abandoned;
         setIsStopping(false);
         setIsPreparing(true);
@@ -353,11 +366,13 @@ export const useAudioRecording = (toast, options = {}) => {
         startEffectsOnReportRef.current = managedOrukeet;
         startCuePendingRef.current = managedOrukeet;
         const didStart = usesStreaming
-          ? await manager.startStreamingRecording()
-          : await manager.startRecording();
+          ? await manager.startStreamingRecording(false, attempt.sameOwner)
+          : await manager.startRecording(false, attempt.sameOwner);
         if (!current()) {
           if (manager.getState().isStreaming || manager.getState().isStreamingStartInProgress) {
             await manager.cancelStreamingRecording();
+          } else if (!attempt.sameOwner()) {
+            if (manager.getState().isRecording) manager.stopRecording();
           } else {
             manager.cancelRecording();
           }
@@ -805,7 +820,7 @@ export const useAudioRecording = (toast, options = {}) => {
             );
         }
       },
-      onTranscriptionComplete: async (result) => {
+      onTranscriptionComplete: async (result, sameOwner) => {
         if (result.success) {
           dictationErrorGenerationRef.current += 1;
           dismissDictationError?.();
@@ -827,6 +842,8 @@ export const useAudioRecording = (toast, options = {}) => {
           const outlivedAccount =
             (result.assistantConversation || getSettings().snippets?.length > 0) &&
             (await window.electronAPI?.accountChangedSince?.(result.analyticsOccurredAt));
+
+          if (sameOwner && !sameOwner()) return;
 
           // A selection edit must replace the model's exact result. Snippet
           // expansion is a dictation convenience and can otherwise mutate a
@@ -886,6 +903,7 @@ export const useAudioRecording = (toast, options = {}) => {
               void window.electronAPI?.submitAgentCommand?.({
                 ...command,
                 spokenAt: result.analyticsOccurredAt,
+                workspaceId: useEnterpriseIdentityStore.getState().workspaceId,
                 selectedContext: selectedContext
                   ? { text: selectedContext.text, source: "external" }
                   : null,
@@ -1222,6 +1240,28 @@ export const useAudioRecording = (toast, options = {}) => {
     const unsubscribePolicy = usePolicyStore.subscribe(() => {
       window.electronAPI.setScreenContextEnabled?.(getSettings().voiceAgentScreenContext);
     });
+    const stopIfRecordingOwnerChanged = () => {
+      const attempt = recordingAttemptRef.current;
+      if (!attempt || attempt.abandoned || attempt.sameOwner()) return;
+      attempt.abandoned = true;
+      const manager = audioManagerRef.current;
+      const state = manager.getState();
+      if (state.isStreaming || state.isStreamingStartInProgress) {
+        void manager.cancelStreamingRecording().catch((error) => {
+          logger.warn("Failed to stop the previous recording session", { error: error?.message });
+        });
+      } else if (state.isProcessing) {
+        manager.cancelProcessing();
+      } else if (state.isRecording) {
+        // Normal finalization releases the microphone and discards stale audio before transcription.
+        manager.stopRecording();
+      } else {
+        manager.cancelPreparedMicCapture?.();
+      }
+    };
+    const unsubscribeRecordingOwner = useEnterpriseIdentityStore.subscribe(
+      stopIfRecordingOwnerChanged
+    );
     const loadAndWarmSttConfig = (warmOptions) => {
       const manager = audioManagerRef.current;
       loadSttConfig(manager).then((installed) => {
@@ -1246,6 +1286,9 @@ export const useAudioRecording = (toast, options = {}) => {
     // instead of keeping the previous account's copy for the rest of its TTL.
     // An account change is no reason to open the mic.
     const unsubscribeAuthBoundary = subscribeAuthBoundary(() => {
+      // Main can announce an account switch before the renderer has refreshed its identity.
+      accountBoundaryRef.current++;
+      stopIfRecordingOwnerChanged();
       audioManagerRef.current.invalidateSttConfig();
       loadAndWarmSttConfig({ warmMic: false });
     });
@@ -1302,7 +1345,7 @@ export const useAudioRecording = (toast, options = {}) => {
       const attempt = reserveRecording();
       setIsAssistantVoice(false);
       setIsPreparing(true);
-      if (!(await attempt.admission)) {
+      if (!(await attempt.admission) || !attempt.sameOwner()) {
         if (generation === preparationGenerationRef.current) setIsPreparing(false);
         reportManagerLifecycle(manager, attempt);
         return;
@@ -1356,6 +1399,7 @@ export const useAudioRecording = (toast, options = {}) => {
       if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
       unsubscribePolicy();
       unsubscribeAuthBoundary();
+      unsubscribeRecordingOwner();
       disposeToggle?.();
       disposeVoiceAgentToggle?.();
       disposeTranslationToggle?.();

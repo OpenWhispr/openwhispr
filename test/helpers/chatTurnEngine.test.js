@@ -8,6 +8,9 @@ async function setup(t, { electronAPI, initialStorage, options } = {}) {
   const vite = await createRendererServer(t);
   const { createChatTurnEngine } = await vite.ssrLoadModule("/components/chat/chatTurnEngine.ts");
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
   (await vite.ssrLoadModule("/stores/policyStore.ts")).usePolicyStore.setState({
     status: "unmanaged",
     policy: null,
@@ -46,6 +49,7 @@ async function setup(t, { electronAPI, initialStorage, options } = {}) {
   return {
     engine,
     service,
+    identity: useEnterpriseIdentityStore,
     writes,
     messages: () => messages,
     state: () => state,
@@ -114,6 +118,36 @@ test("a replaced account prevents a late response from persisting or reaching th
     fixture.messages().some((message) => message.content.includes("Old account")),
     false
   );
+});
+
+test("switching workspaces during a conversation claim releases it before inference", async (t) => {
+  let completeClaim;
+  let released = 0;
+  const fixture = await setup(t, {
+    options: {
+      claimConversation: () =>
+        new Promise((resolve) => {
+          completeClaim = resolve;
+        }),
+    },
+  });
+  fixture.identity.setState({ accountId: "member", workspaceId: "workspace-a", authGeneration: 1 });
+  const inference = t.mock.method(fixture.service, "processTextStreamingAI", async function* () {});
+
+  const pending = fixture.engine.send("Workspace A text", [], { conversationId: 17 });
+  fixture.identity.setState({ workspaceId: "workspace-b" });
+  fixture.identity.setState({ workspaceId: "workspace-a" });
+  completeClaim({
+    release: async () => {
+      released++;
+    },
+  });
+  await pending;
+
+  assert.equal(inference.mock.callCount(), 0);
+  assert.equal(released, 1);
+  assert.deepEqual(fixture.writes, []);
+  assert.deepEqual(fixture.messages(), []);
 });
 
 test("a superseded send cannot set its replacement idle", async (t) => {

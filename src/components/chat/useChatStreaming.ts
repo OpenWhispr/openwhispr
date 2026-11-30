@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useAuth } from "../../hooks/useAuth";
-import { getAuthRequestContextSnapshot, subscribeAuthBoundary } from "../../lib/authRequestContext";
+import { getAuthRequestContextSnapshot } from "../../lib/authRequestContext";
+import { subscribeInferenceBoundary } from "../../stores/enterpriseIdentityStore";
 import {
   createChatTurnEngine,
   type ChatTurnEngine,
@@ -64,7 +65,7 @@ export function useChatStreaming(options: UseChatStreamingOptions): ChatStreamin
       setToolStatus("");
       setActiveToolName("");
     };
-    const unsubscribe = subscribeAuthBoundary(replaceEngine);
+    const unsubscribe = subscribeInferenceBoundary(replaceEngine);
     // The boundary counts changes from now, so one since the engine was made replaces it here.
     if (engineGenerationRef.current !== getAuthRequestContextSnapshot().observedGeneration)
       replaceEngine();

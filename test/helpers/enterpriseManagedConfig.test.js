@@ -412,3 +412,36 @@ test("a gateway batch upload limit outside the API's bounds rejects the envelope
     );
   }
 });
+
+test("managed Anthropic accepts only member metadata and owns all five text scopes", () => {
+  const config = { allowedModels: ["model-a", "model-b"], scopeDefaults: scopes };
+  const record = provider({
+    provider: "anthropic",
+    mode: "managed_required",
+    allowManualSetup: false,
+    config,
+  });
+  const checked = validateManagedEnterpriseEnvelope(
+    { ...envelope([record]), generation: 7 },
+    "workspace-a"
+  );
+  assert.equal(validateManagedEnterpriseEnvelope(envelope([record]), "workspace-a"), null);
+  assert.ok(checked);
+  for (const scope of Object.keys(scopes)) {
+    const selected = resolveManagedEnterpriseScope(checked, scope, "manual");
+    assert.equal(selected.provider, "anthropic");
+    assert.equal(selected.model, scopes[scope]);
+  }
+  assert.equal(resolveManagedEnterpriseScope(checked, "transcription").kind, "manual");
+  for (const invalid of [
+    { ...record, allowManualSetup: true },
+    { ...record, config: { ...config, endpoint: "https://custom.example" } },
+    { ...record, config: { ...config, serviceAccountId: "binding" } },
+    { ...record, assertion: "private" },
+    { ...record, config: { ...config, allowedModels: ["model-b"] } },
+  ])
+    assert.equal(
+      validateManagedEnterpriseEnvelope({ ...envelope([invalid]), generation: 7 }, "workspace-a"),
+      null
+    );
+});

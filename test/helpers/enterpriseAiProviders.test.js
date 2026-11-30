@@ -557,3 +557,132 @@ test("manual Azure setup preserves legacy endpoints and API-key auth", async (t)
   assert.equal(request.url, "https://legacy.example.com/custom/openai/responses");
   assert.equal(request.headers["api-key"], "legacy-api-key");
 });
+
+test("workspace Anthropic streams local tool calls and submits their results with the SDK", async (t) => {
+  const previousKey = process.env.ANTHROPIC_API_KEY;
+  const previousHost = process.env.ANTHROPIC_BASE_URL;
+  process.env.ANTHROPIC_API_KEY = "personal-for-test";
+  process.env.ANTHROPIC_BASE_URL = "https://personal.invalid";
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = previousKey;
+    if (previousHost === undefined) delete process.env.ANTHROPIC_BASE_URL;
+    else process.env.ANTHROPIC_BASE_URL = previousHost;
+  });
+  t.mock.method(global, "fetch", () => assert.fail("workspace requests must use the relay"));
+  const calls = [];
+  const start = {
+    id: "msg_1",
+    type: "message",
+    role: "assistant",
+    model: "claude-test",
+    content: [],
+    stop_reason: null,
+    stop_sequence: null,
+    usage: { input_tokens: 5, output_tokens: 0 },
+  };
+  const model = await getEnterpriseAIModel("anthropic", "claude-test", "ignored", {
+    anthropicRelay: {
+      baseURL: "https://api.example.test/workspace/enterprise-providers/anthropic",
+      send: async (body) => {
+        calls.push(body);
+        if (!body.stream)
+          return Response.json({
+            ...start,
+            content: [{ type: "text", text: "Resolved." }],
+            stop_reason: "end_turn",
+          });
+        const events = [
+          { type: "message_start", message: start },
+          {
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "tool_use", id: "t1", name: "note", input: {} },
+          },
+          {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "input_json_delta", partial_json: '{"id":"n1"}' },
+          },
+          { type: "content_block_stop", index: 0 },
+          {
+            type: "message_delta",
+            delta: { stop_reason: "tool_use", stop_sequence: null },
+            usage: { output_tokens: 6 },
+          },
+          { type: "message_stop" },
+        ];
+        return new Response(
+          events
+            .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+            .join(""),
+          {
+            headers: { "content-type": "text/event-stream" },
+          }
+        );
+      },
+    },
+  });
+  const tools = [
+    {
+      type: "function",
+      name: "note",
+      description: "Look up a local note",
+      inputSchema: {
+        type: "object",
+        properties: { id: { type: "string" } },
+        required: ["id"],
+        additionalProperties: false,
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+      },
+    },
+  ];
+  const prompt = [{ role: "user", content: [{ type: "text", text: "Look up the note" }] }];
+  const { stream } = await model.doStream({ prompt, tools });
+  const parts = await Array.fromAsync(stream);
+  assert.equal(parts.find((part) => part.type === "tool-call").toolCallId, "t1");
+  assert.equal(parts.at(-1).finishReason.unified, "tool-calls");
+  assert.deepEqual(calls[0].tools, [
+    {
+      name: "note",
+      description: tools[0].description,
+      input_schema: {
+        type: "object",
+        properties: { id: { type: "string" } },
+        required: ["id"],
+        additionalProperties: false,
+      },
+    },
+  ]);
+  const result = await model.doGenerate({
+    prompt: [
+      ...prompt,
+      {
+        role: "assistant",
+        content: [{ type: "tool-call", toolCallId: "t1", toolName: "note", input: { id: "n1" } }],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "t1",
+            toolName: "note",
+            output: { type: "text", value: "local result" },
+          },
+        ],
+      },
+    ],
+    tools,
+  });
+  assert.equal(result.content[0].text, "Resolved.");
+  assert.deepEqual(calls[1].messages.at(-1).content[0], {
+    type: "tool_result",
+    tool_use_id: "t1",
+    content: "local result",
+  });
+  await assert.rejects(
+    getEnterpriseAIModel("anthropic", "test", "personal-for-test", {}),
+    /active workspace/
+  );
+});

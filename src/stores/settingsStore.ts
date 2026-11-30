@@ -139,7 +139,7 @@ export const LLM_POLICY_PROVIDER_IDS = [
 ] as const;
 
 // Azure and Vertex remain intentionally unavailable in the desktop picker.
-export const LLM_ENTERPRISE_POLICY_PROVIDER_IDS = ["bedrock"] as const;
+export const LLM_ENTERPRISE_POLICY_PROVIDER_IDS = ["bedrock", "anthropic"] as const;
 
 // Managed transcription is Azure-only in this phase.
 export const TRANSCRIPTION_ENTERPRISE_POLICY_PROVIDER_IDS = ["azure", "openai-compatible"] as const;
@@ -3185,7 +3185,10 @@ if (isBrowser) {
 // Route cleanup to Cloud on this, never on cleanupCloudMode alone: picking a local
 // model or the notes onboarding mode toggle sets cleanupMode and leaves that field stale.
 export const selectIsCloudCleanupMode = (state: SettingsState) =>
-  state.isSignedIn && state.cleanupMode === "openwhispr" && state.cleanupCloudMode === "openwhispr";
+  state.isSignedIn &&
+  state.cleanupMode === "openwhispr" &&
+  state.cleanupCloudMode === "openwhispr" &&
+  getManagedScopeResolution("dictationCleanup", state.enterpriseSetupMode).kind === "manual";
 
 // The calendar tools read the shared provider-deduped events table, so any
 // connected provider enables them.
@@ -3198,17 +3201,20 @@ export const selectEffectiveCleanupProvider = (state: SettingsState) =>
 export const selectIsCloudChatAgentMode = (state: SettingsState) =>
   state.isSignedIn &&
   state.chatAgentMode === "openwhispr" &&
-  state.chatAgentCloudMode === "openwhispr";
+  state.chatAgentCloudMode === "openwhispr" &&
+  getManagedScopeResolution("chatIntelligence", state.enterpriseSetupMode).kind === "manual";
 
 export const selectIsCloudDictationAgentMode = (state: SettingsState) =>
   state.isSignedIn &&
   state.dictationAgentMode === "openwhispr" &&
-  state.dictationAgentCloudMode === "openwhispr";
+  state.dictationAgentCloudMode === "openwhispr" &&
+  getManagedScopeResolution("dictationAgent", state.enterpriseSetupMode).kind === "manual";
 
 export const selectIsCloudTranslationMode = (state: SettingsState) =>
   state.isSignedIn &&
   state.translationMode === "openwhispr" &&
-  state.translationCloudMode === "openwhispr";
+  state.translationCloudMode === "openwhispr" &&
+  getManagedScopeResolution("dictationTranslation", state.enterpriseSetupMode).kind === "manual";
 
 export const selectIsCloudNoteFormattingMode = (state: SettingsState) => {
   const cfg = selectResolvedNoteFormatting(state);
@@ -3323,17 +3329,22 @@ export interface ResolvedNoteFormatting {
 
 export const selectResolvedNoteFormatting = (state: SettingsState): ResolvedNoteFormatting => {
   const cfg = selectResolvedLLMConfig(state, "noteFormatting");
-  const cleanup = selectResolvedLLMConfig(state, "dictationCleanup");
+  const cleanup =
+    cfg.mode === "providers" || cfg.mode === "self-hosted"
+      ? selectResolvedLLMConfig(state, "dictationCleanup")
+      : undefined;
   // The endpoint falls back to dictation cleanup, so the key that opens it must too,
   // or an inherited endpoint gets called with no credential.
-  const borrowsEndpoint = inheritsFallbackEndpoint(
-    {
-      mode: cfg.mode,
-      cloudBaseUrl: state.noteFormattingCloudBaseUrl,
-      remoteUrl: state.noteFormattingRemoteUrl,
-    },
-    cleanup.mode
-  );
+  const borrowsEndpoint =
+    cleanup &&
+    inheritsFallbackEndpoint(
+      {
+        mode: cfg.mode,
+        cloudBaseUrl: state.noteFormattingCloudBaseUrl,
+        remoteUrl: state.noteFormattingRemoteUrl,
+      },
+      cleanup.mode
+    );
   return {
     provider: cfg.provider,
     model: cfg.model,
@@ -3363,6 +3374,26 @@ export const selectResolvedLLMConfig = (
   scope: InferenceScope
 ): ResolvedLLMConfig => {
   const def: InferenceScopeDefinition = INFERENCE_SCOPES[scope];
+  const read = (field: keyof InferenceScopeStoreKeys): string | undefined => {
+    const key = def.storeKeys[field];
+    if (!key) return undefined;
+    return (state[key] as string | undefined) || undefined;
+  };
+
+  const disableThinkingKey = def.storeKeys.disableThinking;
+  const disableThinking = disableThinkingKey ? (state[disableThinkingKey] as boolean) : true;
+  const reasoningEffort = read("reasoningEffort");
+  const managed = getManagedScopeResolution(scope, state.enterpriseSetupMode);
+  if (managed.kind !== "manual") {
+    return {
+      scope,
+      mode: "enterprise",
+      provider: managed.kind === "managed" ? managed.provider : "",
+      model: managed.kind === "managed" ? managed.model : "",
+      disableThinking,
+      reasoningEffort,
+    };
+  }
   const mode = state[def.storeKeys.mode] as InferenceMode;
   const parent = def.fallbackScope
     ? selectResolvedLLMConfig(state, def.fallbackScope as InferenceScope)
@@ -3374,16 +3405,7 @@ export const selectResolvedLLMConfig = (
       ? undefined
       : parent;
 
-  const read = (field: keyof InferenceScopeStoreKeys): string | undefined => {
-    const key = def.storeKeys[field];
-    if (!key) return undefined;
-    return (state[key] as string | undefined) || undefined;
-  };
-
-  const disableThinkingKey = def.storeKeys.disableThinking;
-  const disableThinking = disableThinkingKey ? (state[disableThinkingKey] as boolean) : true;
-
-  const localConfig: ResolvedLLMConfig = {
+  return {
     scope,
     mode,
     provider: read("provider") || fallback?.provider || "",
@@ -3398,18 +3420,7 @@ export const selectResolvedLLMConfig = (
     // belongs on the request path — see selectResolvedNoteFormatting.
     customApiKey: read("customApiKey"),
     disableThinking,
-    reasoningEffort: read("reasoningEffort"),
-  };
-  const managed = getManagedScopeResolution(scope, state.enterpriseSetupMode);
-  if (managed.kind === "error") {
-    return { ...localConfig, mode: "enterprise", provider: "", model: "" };
-  }
-  if (managed.kind !== "managed") return localConfig;
-  return {
-    ...localConfig,
-    mode: "enterprise",
-    provider: managed.provider,
-    model: managed.model,
+    reasoningEffort,
   };
 };
 

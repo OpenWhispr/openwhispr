@@ -11,7 +11,7 @@ const ENTERPRISE_INFERENCE_SCOPES = [
 /** The managed speech-to-text scope; resolved from the Azure `transcription` config section. */
 const ENTERPRISE_TRANSCRIPTION_SCOPE = "transcription";
 
-const ENTERPRISE_PROVIDERS = ["bedrock", "azure", "openai-compatible"];
+const ENTERPRISE_PROVIDERS = ["bedrock", "azure", "openai-compatible", "anthropic"];
 const PROVIDER_MODES = ["disabled", "managed_default", "managed_required"];
 const AWS_ROLE_ARN = /^arn:(aws|aws-us-gov):iam::\d{12}:role\/[A-Za-z0-9+=,.@_/-]{1,512}$/;
 const AWS_REGION = /^[a-z]{2}(?:-gov)?-[a-z]+-\d$/;
@@ -104,6 +104,18 @@ function isValidProviderConfig(record) {
   if (!Number.isSafeInteger(record.version) || record.version < 1) return false;
   const config = record.config;
   if (!config || typeof config !== "object") return false;
+  if (record.provider === "anthropic") {
+    // The member envelope carries only approved model metadata. Never persist
+    // a server-side federation binding or a caller-controlled destination.
+    return (
+      (record.mode !== "managed_required" || !record.allowManualSetup) &&
+      Object.keys(record).every((key) =>
+        ["provider", "mode", "allowManualSetup", "config", "version", "updatedAt"].includes(key)
+      ) &&
+      Object.keys(config).every((key) => key === "allowedModels" || key === "scopeDefaults") &&
+      isValidLlmSection(config.allowedModels, config.scopeDefaults)
+    );
+  }
   if (config.network !== undefined && !isValidAudioNetwork(config.network)) return false;
   if (record.provider === "openai-compatible") {
     return (
@@ -164,6 +176,8 @@ function validateManagedEnterpriseEnvelope(value, expectedWorkspaceId) {
     return null;
   }
   if (!value.providers.every(isValidProviderConfig)) return null;
+  if (value.providers.some((record) => record.provider === "anthropic") && value.generation == null)
+    return null;
   if (
     value.refreshAfter !== undefined &&
     (typeof value.refreshAfter !== "string" || Number.isNaN(Date.parse(value.refreshAfter)))

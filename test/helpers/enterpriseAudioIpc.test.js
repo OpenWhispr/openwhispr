@@ -257,6 +257,119 @@ test("token exchanges whose network Electron can express stay on Electron's stac
 });
 
 test(
+  "changing the active workspace cancels managed Anthropic and rejects a stale tool turn",
+  { timeout: 5000 },
+  async (t) => {
+    const { EventEmitter } = require("node:events");
+    configSnapshot = snapshotFor();
+    const previousDatabase = fakeThis.databaseManager;
+    const previousPolicy = fakeThis.effectivePolicyManager;
+    const previousRefresh = fakeThis.refreshEffectivePolicy;
+    t.after(() => {
+      fakeThis.databaseManager = previousDatabase;
+      fakeThis.effectivePolicyManager = previousPolicy;
+      fakeThis.refreshEffectivePolicy = previousRefresh;
+    });
+    fakeThis.databaseManager = {
+      activeAccountId: "account-a",
+      activeWorkspaceId: "workspace-a",
+      setActiveWorkspaceScope({ activeWorkspaceId }) {
+        this.activeWorkspaceId = activeWorkspaceId;
+      },
+    };
+    const snapshot = unmanagedWorkspace({ accountId: "account-a", expectedAuthGeneration: 1 });
+    fakeThis.effectivePolicyManager = { getCurrent: () => snapshot };
+    fakeThis.refreshEffectivePolicy = async () => snapshot;
+    await selectWorkspace("workspace-a");
+    const entered = Promise.withResolvers();
+    const dispatch = t.mock.fn(async (_body, signal) => {
+      entered.resolve(signal);
+      await new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      );
+    });
+    t.mock.method(fakeThis.enterpriseIdentityManager, "resolveProvider", async () => ({
+      managed: true,
+      provider: "anthropic",
+      model: "organization",
+      generation: 1,
+      version: 1,
+      config: { allowedModels: ["organization"] },
+      anthropicRelay: {
+        baseURL: "https://api.example.test/relay",
+        signal: new AbortController().signal,
+        send: dispatch,
+      },
+    }));
+    const sender = Object.assign(new EventEmitter(), {
+      id: 50,
+      isDestroyed: () => false,
+      send() {},
+    });
+    const config = {
+      provider: "anthropic",
+      inferenceScope: "dictationAgent",
+      managedContext: {
+        provider: "anthropic",
+        accountId: "account-a",
+        workspaceId: "workspace-a",
+        authGeneration: 1,
+        generation: 1,
+        providerVersion: 1,
+        inferenceScope: "dictationAgent",
+        setupMode: "managed",
+      },
+    };
+    const run = (overrides) =>
+      handlers.get("process-enterprise-reasoning")({ sender }, "Synthetic", "organization", null, {
+        ...config,
+        ...overrides,
+      });
+    assert.equal((await run({ managedContext: undefined })).success, false);
+    assert.equal(dispatch.mock.callCount(), 0);
+    const pending = run({});
+    const signal = await entered.promise;
+    handlers.get("set-active-workspace-scope")(
+      { sender },
+      {
+        activeWorkspaceId: "workspace-b",
+        defaultWorkspaceId: "workspace-a",
+        accountId: "account-a",
+      }
+    );
+    assert.ok(signal.aborted);
+    assert.equal((await pending).success, false);
+    const followup = await handlers.get("enterprise-stream-start")(
+      { sender },
+      {
+        streamId: "followup",
+        provider: "anthropic",
+        modelId: "organization",
+        config,
+        options: { prompt: [] },
+      }
+    );
+    assert.equal(followup.success, false);
+    assert.equal(dispatch.mock.callCount(), 1);
+  }
+);
+
+test("enterprise stream cancellation belongs to the renderer that started it", async () => {
+  const first = new AbortController(),
+    second = new AbortController();
+  fakeThis.enterpriseStreamAborts.set("51:same-id", first);
+  fakeThis.enterpriseStreamAborts.set("52:same-id", second);
+  try {
+    await handlers.get("enterprise-stream-cancel")({ sender: { id: 52 } }, "same-id");
+    assert.equal(first.signal.aborted, false);
+    assert.equal(second.signal.aborted, true);
+  } finally {
+    fakeThis.enterpriseStreamAborts.delete("51:same-id");
+    fakeThis.enterpriseStreamAborts.delete("52:same-id");
+  }
+});
+
+test(
   "managed dictation uploads follow native transcription policy",
   {
     skip: spawnSync("openssl", ["version"], { stdio: "ignore" }).status !== 0,

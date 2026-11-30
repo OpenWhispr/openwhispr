@@ -177,3 +177,31 @@ test("changing workspace while an active route checks its provider cancels that 
   reply.resolve(enterprise);
   await assert.rejects(routing, { name: "AbortError" });
 });
+
+test("an unseen workspace waits for its first provider envelope before choosing a text route", async (t) => {
+  const h = await boot(t);
+  const response = Promise.withResolvers();
+  h.answer = response.promise;
+  const refresh = h.store.getState().refresh("account-a", "workspace-b", 1);
+  const routing = h.beforeUse();
+  assert.ok(routing);
+  response.resolve({
+    ...enterprise,
+    workspaceId: "workspace-b",
+    config: {
+      ...enterprise.config,
+      workspaceId: "workspace-b",
+      providers: [
+        {
+          provider: "anthropic",
+          mode: "managed_required",
+          allowManualSetup: false,
+          version: 1,
+          config: { allowedModels: ["company"], scopeDefaults: { dictationCleanup: "company" } },
+        },
+      ],
+    },
+  });
+  await Promise.all([routing, refresh]);
+  assert.equal(h.resolve("dictationCleanup", "manual").provider, "anthropic");
+});

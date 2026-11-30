@@ -238,9 +238,22 @@ export function apiAccessRestriction(state: PolicyDecisionSnapshot): ApiAccessRe
   return isPolicyActionAllowed(state) ? null : "unresolved";
 }
 
+/** A required Anthropic connection is the only permitted destination for workspace AI text. */
+export function requiresManagedAnthropic(llm: OrgPolicy["llm"] | undefined): boolean {
+  return (
+    llm?.allowedModes.length === 1 &&
+    llm.allowedModes[0] === "enterprise" &&
+    llm.allowedEnterpriseProviders.length === 1 &&
+    llm.allowedEnterpriseProviders[0] === "anthropic"
+  );
+}
+
 /** Whether the agent's web_search tool is allowed. */
 export function isWebSearchAllowed(state: PolicyDecisionSnapshot): boolean {
-  return managedPolicyDecision(state, (policy) => policy.features.webSearchEnabled);
+  return managedPolicyDecision(
+    state,
+    (policy) => policy.features.webSearchEnabled && !requiresManagedAnthropic(policy.llm)
+  );
 }
 
 /** Whether a resolved org policy turned web search off (not one still loading). */

@@ -1,4 +1,7 @@
-import { refreshEnterpriseIdentityForUse } from "../../stores/enterpriseIdentityStore";
+import {
+  captureInferenceOwner,
+  refreshEnterpriseIdentityForUse,
+} from "../../stores/enterpriseIdentityStore";
 import type { NoteItem, NoteWriteGuard } from "../../types/electron";
 import i18n from "../../i18n";
 import ReasoningService, { type AgentStreamChunk } from "../../services/ReasoningService";
@@ -415,6 +418,7 @@ interface TurnControl {
   explicit: boolean;
   scope: ToolExecutionScope;
   clearTimers: () => void;
+  ownerCurrent: () => boolean;
 }
 
 export function createChatTurnEngine(
@@ -426,7 +430,6 @@ export function createChatTurnEngine(
   // gives way to a newer send, and doesn't start after a stop.
   let latestSend = 0;
   let stops = 0;
-  const ownerCurrent = (): boolean => getOptions().isOwnerCurrent?.() ?? true;
   const cancel = ({ explicit }: { explicit: boolean }): void => {
     stops += 1;
     if (!current) return;
@@ -435,7 +438,7 @@ export function createChatTurnEngine(
     current.controller.abort();
     current.scope.abort();
     current.clearTimers();
-    if (ownerCurrent()) {
+    if (current.ownerCurrent()) {
       sink.setAgentState("idle");
       sink.setToolStatus("");
       sink.setActiveToolName("");
@@ -447,6 +450,9 @@ export function createChatTurnEngine(
     options?: SendToAIOptions
   ): Promise<void> => {
     cancel({ explicit: true });
+    const sameWorkspace = captureInferenceOwner();
+    const ownerCurrent = (): boolean =>
+      sameWorkspace() && (getOptions().isOwnerCurrent?.() ?? true);
     const sendNumber = ++latestSend;
     const stopsAtStart = stops;
     const turnOptions = getOptions();
@@ -457,10 +463,10 @@ export function createChatTurnEngine(
         ? await claimConversation(options.conversationId)
         : undefined;
     if (claim === false) {
-      options?.onReplaceFailed?.();
+      if (ownerCurrent()) options?.onReplaceFailed?.();
       return;
     }
-    if (sendNumber !== latestSend || stops !== stopsAtStart) {
+    if (!ownerCurrent() || sendNumber !== latestSend || stops !== stopsAtStart) {
       // A newer send holds the same claim now, and gives it back when it ends.
       if (sendNumber === latestSend) await claim?.release();
       return;
@@ -514,6 +520,7 @@ export function createChatTurnEngine(
       explicit: false,
       scope: toolScope,
       clearTimers,
+      ownerCurrent,
     };
     current = control;
     const isCurrent = (): boolean => current === control && ownerCurrent();
@@ -735,10 +742,15 @@ export function createChatTurnEngine(
           : undefined;
       const policy = usePolicyStore.getState();
       const calendarConnected = selectCalendarConnected(settings);
-      const webSearchEnabled = isWebSearchAllowed(policy);
+      const managedAnthropic = llmMode === "enterprise" && llmConfig.provider === "anthropic";
+      const webSearchEnabled = !managedAnthropic && isWebSearchAllowed(policy);
       const connectorPlan = hasConnectorPlan(getUsageState(), readIsSubscribed());
       const connectorsAvailable =
-        allowConnectors && settings.isSignedIn && connectorPlan && isConnectorsAllowed(policy);
+        !managedAnthropic &&
+        allowConnectors &&
+        settings.isSignedIn &&
+        connectorPlan &&
+        isConnectorsAllowed(policy);
       let registry: ToolRegistry | null = null;
       let connectorsOffered = false;
       let interactions: InteractionToolOptions | undefined;
@@ -756,10 +768,13 @@ export function createChatTurnEngine(
                 connectorsAvailable,
                 calendarConnected,
               }),
-              missingKeyProviders: API_KEY_PROVIDERS.filter(
-                (provider) =>
-                  !settings[`${provider}ApiKey`] && isApiKeySetupAllowed(provider, inferenceScope)
-              ),
+              missingKeyProviders: managedAnthropic
+                ? []
+                : API_KEY_PROVIDERS.filter(
+                    (provider) =>
+                      isApiKeySetupAllowed(provider, inferenceScope) &&
+                      !settings[`${provider}ApiKey`]
+                  ),
               // A screenshot reaches a BYOK model that can see; Cloud's chat
               // path doesn't route images yet.
               screenAccess:
@@ -790,7 +805,7 @@ export function createChatTurnEngine(
         const keepNotesUnchanged = !!options?.keepNotesUnchanged;
         registry = createToolRegistry({
           isSignedIn: settings.isSignedIn,
-          cloudBackupEnabled: settings.cloudBackupEnabled,
+          cloudBackupEnabled: !managedAnthropic && settings.cloudBackupEnabled,
           calendarConnected,
           searchScope: scope,
           scopeSpaceIds,
@@ -800,7 +815,7 @@ export function createChatTurnEngine(
           privateCreationAllowed: noteScope.privateCreationAllowed,
           openNoteId: turnOptions.openNoteId,
           webSearchEnabled,
-          productHelpEnabled,
+          productHelpEnabled: !managedAnthropic && productHelpEnabled,
           vocabulary: {
             getDictionary: () => getSettings().customDictionary,
             updateDictionary: (changes) =>
@@ -945,7 +960,9 @@ export function createChatTurnEngine(
       // A note's chat is about its note: other notes up front would compete with
       // it, and search_notes still reaches them when it doesn't answer.
       const [ragContext, attendeesContext] = await Promise.all([
-        groundingNote ? "" : buildRAGContext(userText, scopeSpaceIds, scope, protectNotes),
+        groundingNote || managedAnthropic
+          ? ""
+          : buildRAGContext(userText, scopeSpaceIds, scope, protectNotes),
         connectorsOffered ? buildNoteAttendeesContext(turnOptions.noteMeeting) : "",
       ]);
       if (cancelled()) return;

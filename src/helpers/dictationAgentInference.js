@@ -80,6 +80,18 @@ export function resolveDictationAgentInference(settings, { isCloudAgent = false 
 // once the user has actually chosen a target — an inherited config is the
 // agent scope, which the base routing rules already cover.
 export function resolveDictationAgentVisionInference(settings, { isSignedIn = false } = {}) {
+  const managed = getManagedScopeResolution("dictationAgent", settings.enterpriseSetupMode);
+  if (managed.kind === "managed" && managed.provider === "anthropic") {
+    return {
+      active: false,
+      mode: "enterprise",
+      model: managed.model,
+      config: {
+        inferenceScope: /** @type {const} */ ("dictationAgent"),
+        provider: managed.provider,
+      },
+    };
+  }
   const resolved = selectResolvedLLMConfig(settings, "dictationAgentVision");
   const mode = resolved.mode;
   const isCloud = isSignedIn && mode === "openwhispr" && resolved.cloudMode === "openwhispr";
