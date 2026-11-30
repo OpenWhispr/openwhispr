@@ -676,27 +676,28 @@ private final class KeyPopupView: UIView {
     fatalError("init(coder:) has not been implemented")
   }
 
-  /// Shows `text` over `keyFrame` (superview coordinates), kept inside `container`.
+  /// The preview can use the keyboard's top padding, but follows the keys' side margins.
   func show(
     _ text: String,
     font: UIFont,
     keyFrame: CGRect,
     keyCornerRadius: CGFloat,
-    container: CGRect,
+    container: UIView,
     owner: UIView
   ) {
     var (minX, maxX) = (keyFrame.minX - Self.headOutset, keyFrame.maxX + Self.headOutset)
     var glyphMidX = keyFrame.midX
-    if minX < container.minX {
+    let margins = container.layoutMarginsGuide.layoutFrame
+    if minX < margins.minX {
       (minX, maxX) = (keyFrame.minX, keyFrame.maxX + Self.leftEdgeReach)
       glyphMidX = maxX - keyFrame.width / 2 - Self.headOutset
-    } else if maxX > container.maxX {
+    } else if maxX > margins.maxX {
       (minX, maxX) = (keyFrame.minX - Self.rightEdgeReach, keyFrame.maxX)
       glyphMidX = minX + keyFrame.width / 2 + Self.headOutset
     }
     let head = CGRect(
       x: minX,
-      y: max(container.minY, keyFrame.minY - Self.headRise),
+      y: max(container.bounds.minY, keyFrame.minY - Self.headRise),
       width: maxX - minX,
       height: Self.headHeight
     )
@@ -911,8 +912,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     static let recordingWaveformBarSpacing: CGFloat = 4
     static let recordingActionButtonSize: CGFloat = 36
     /// The keyboard grows by this while the agent review card shows: at Apple's height its
-    /// text gets about three lines in landscape. Back to 299pt on a 17 Pro, as before the
-    /// keys were rebuilt to Apple's.
+    /// text gets about three lines in landscape.
     static let agentReviewExtraHeight: CGFloat = 40
   }
 
@@ -930,11 +930,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private struct KeyboardMetrics: Equatable {
-    /// The toolbar strip, where the pill and buttons centre: from the view's top, its height,
-    /// and the gap below it to row 1. The band above the keys is the three together.
-    var stripTop: CGFloat
-    var stripHeight: CGFloat
-    var stripGapBelow: CGFloat
+    /// Some hosts draw glass above the keyboard. Reserve space inside the view in every host.
+    let topPadding: CGFloat
+    let stripGapBelow: CGFloat
     /// The toolbar's side inset, from the keyboard's edge: options and agent sit this far in, plus
     /// their own 8pt. The bar itself starts at sideMargin, so the strip reaches past it.
     var stripSideInset: CGFloat
@@ -956,36 +954,35 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     var narrowReturnGaps: CGFloat = 0.75
     var keycaps = Keycaps.portrait
 
-    var topBarHeight: CGFloat { stripTop + stripHeight + stripGapBelow }
-    var keyboardHeight: CGFloat { topBarHeight + 4 * keyHeight + 3 * rowGap + bottomPadding }
+    var keyboardHeight: CGFloat {
+      topPadding + Metrics.dictationButtonSize + stripGapBelow + 4 * keyHeight + 3 * rowGap + bottomPadding
+    }
 
     // Keys: Apple's iOS 26 keyboard, measured on the iOS 26.5 simulator at 3x: 17 Pro
     // (402pt) and 17 Pro Max (440pt). Margins and gaps stay put; keys grow with width.
-    // Toolbar: a strip as tall as the pill, one row gap above row 1. iOS 26 draws ~17pt of
-    // glass above the view, where nothing can be drawn, so that glass is the space above the
-    // pill; before iOS 26 the strip gets a row gap.
+    // In portrait the toolbar has one row gap above and below it.
     static let regular = KeyboardMetrics(
-      stripTop: 0, stripHeight: 40, stripGapBelow: 11, stripSideInset: 3,
+      topPadding: 11, stripGapBelow: 11, stripSideInset: 3,
       sideMargin: 6.5, keyGap: 6, keyHeight: 43, rowGap: 11, bottomPadding: 3,
       keyCornerRadius: 8
     )
     // 17 Pro Max: rows sit 2pt higher than on the 17 Pro's 3pt padding.
     static let large = KeyboardMetrics(
-      stripTop: 0, stripHeight: 40, stripGapBelow: 11, stripSideInset: 4,
+      topPadding: 11, stripGapBelow: 11, stripSideInset: 4,
       sideMargin: 6.5, keyGap: 6, keyHeight: 45, rowGap: 11, bottomPadding: 5,
       keyCornerRadius: 8
     )
     // Home-button phones (needsInputModeSwitchKey, no system bar): iPhone SE (3rd gen),
     // 375pt at 2x. Same margins; shorter keys, wider row gaps.
     static let homeButton = KeyboardMetrics(
-      stripTop: 0, stripHeight: 40, stripGapBelow: 12, stripSideInset: 3,
+      topPadding: 12, stripGapBelow: 12, stripSideInset: 3,
       sideMargin: 6.5, keyGap: 6, keyHeight: 42, rowGap: 12, bottomPadding: 4,
       keyCornerRadius: 8
     )
     // Under 375pt without a globe key: Display Zoom on Face ID phones (320pt), which
     // can't be measured here. Apple's margins, shorter keys.
     static let compact = KeyboardMetrics(
-      stripTop: 0, stripHeight: 40, stripGapBelow: 10, stripSideInset: 3,
+      topPadding: 10, stripGapBelow: 10, stripSideInset: 3,
       sideMargin: 6.5, keyGap: 6, keyHeight: 39, rowGap: 10, bottomPadding: 3,
       keyCornerRadius: 7
     )
@@ -993,17 +990,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // portrait. No glass is drawn above the view here; the pill sits 5pt from the top and
     // from row 1, so the keys keep Apple's landscape height.
     static let landscape = KeyboardMetrics(
-      stripTop: 5, stripHeight: 40, stripGapBelow: 5, stripSideInset: 4,
+      topPadding: 5, stripGapBelow: 5, stripSideInset: 4,
       sideMargin: 4, keyGap: 6, keyHeight: 27.33, rowGap: 8, bottomPadding: 4,
       keyCornerRadius: 8, functionKeys: 1.33, bottomKeys: 2, bottomGaps: 1,
       searchShortcutKeys: 0.785, narrowReturnKeys: 1.435, narrowReturnGaps: 0, keycaps: .landscape
     )
 
     // iPad, docked across the screen: Apple's iPad keyboard isn't modelled, so the phone
-    // layout keeps the 309pt height and the gap above the strip it had before this rebuild
-    // (the iOS 26 glass above the view is unverified on iPad).
+    // layout keeps the 309pt height and the gap above the strip it had before this rebuild.
     static let tablet = KeyboardMetrics(
-      stripTop: 7, stripHeight: 40, stripGapBelow: 11, stripSideInset: 4,
+      topPadding: 7, stripGapBelow: 11, stripSideInset: 4,
       sideMargin: 6.5, keyGap: 6, keyHeight: 53, rowGap: 11, bottomPadding: 6,
       keyCornerRadius: 8
     )
@@ -1011,21 +1007,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     static func current(for inputs: LayoutInputs) -> KeyboardMetrics {
       if inputs.tablet { return .tablet }
       if inputs.landscape { return .landscape }
-      var metrics: KeyboardMetrics
       let size = KeyboardSize.detect(width: inputs.width)
-      if inputs.homeButton, size != .large {
-        metrics = .homeButton
-      } else {
-        switch size {
-        case .compact: metrics = .compact
-        case .regular: metrics = .regular
-        case .large: metrics = .large
-        }
+      if inputs.homeButton, size != .large { return .homeButton }
+      switch size {
+      case .compact: return .compact
+      case .regular: return .regular
+      case .large: return .large
       }
-      // Before iOS 26 nothing is drawn above the view, so the strip keeps a row gap above it
-      // (unverified here: only the iOS 26.5 simulator is installed).
-      if #unavailable(iOS 26) { metrics.stripTop = metrics.rowGap }
-      return metrics
     }
   }
 
@@ -1135,7 +1123,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   // pill-high strip at the top of the band, where the buttons centre.
   private let topBar = ToolbarView()
   private let stripGuide = UILayoutGuide()
-  private var stripConstraints: [NSLayoutConstraint] = []
+  private var stripTopConstraint: NSLayoutConstraint?
+  private var stripLeadingConstraint: NSLayoutConstraint?
+  private var stripTrailingConstraint: NSLayoutConstraint?
   private let recordButton = UIButton(type: .system)
   private let recordButtonBackground = PillBackgroundView()
   private let processingDots = ProcessingDotsView()
@@ -1314,9 +1304,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var appliedLayoutInputs: LayoutInputs?
   private var keysBuiltWithGlobe = false
   private var rootHeightConstraint: NSLayoutConstraint?
-  private var topBarHeightConstraint: NSLayoutConstraint?
   private var keyboardHeightConstraint: NSLayoutConstraint?
-  private var rowHeightConstraints: [NSLayoutConstraint] = []
   private var isRemoteRecordingActive = false
   private var isDarwinStartPending = false
   private var darwinStartPendingTicks = 0
@@ -1441,22 +1429,22 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     super.viewDidLayoutSubviews()
     refreshMetricsIfNeeded()
     applyKeyboardHeight()
-    refreshLaidOutGeometry()
+    if topBar.touchOutsetTarget != nil { refreshPillTouchReservation() }
   }
 
-  /// Hands the engines the keys' real positions whenever the width they were laid out at
-  /// changes.
-  private var geometryWidth: CGFloat = 0
-  private func refreshLaidOutGeometry() {
-    let width = keyboardRowsStack.bounds.width
-    guard didLoadTypingEngine, let engine = typingEngine, abs(width - geometryWidth) > 0.5,
-      let geometry = laidOutKeyGeometry()
-    else { return }
-    geometryWidth = width
+  private var geometrySize: CGSize = .zero
+
+  /// Read the key frames when input needs them. The host's layout callback can run
+  /// before the nested stacks have applied a new height.
+  private func engineForCurrentLayout() -> TypingEngine? {
+    guard let engine = typingEngine else { return nil }
+    let size = keyboardRowsStack.bounds.size
+    guard size != geometrySize, let geometry = laidOutKeyGeometry() else { return engine }
+    geometrySize = size
     engine.corrector.geometry = geometry
     hitTargets = HitTargetModel(lexicon: engine.lexicon, geometry: geometry)
     swipeDecoder = SwipeDecoder(lexicon: engine.lexicon, geometry: geometry)
-    if topBar.touchOutsetTarget != nil { refreshPillTouchReservation() }
+    return engine
   }
 
   private func applyKeyboardHeight() {
@@ -1660,7 +1648,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       font: sender.titleLabel?.font ?? metrics.keycaps.uppercase,
       keyFrame: sender.convert(sender.bounds, to: rootStack),
       keyCornerRadius: metrics.keyCornerRadius,
-      container: rootStack.layoutMarginsGuide.layoutFrame,
+      container: rootStack,
       owner: sender
     )
   }
@@ -1906,8 +1894,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       rootStack.topAnchor.constraint(greaterThanOrEqualTo: view.topAnchor),
       rootHeightConstraint,
     ].compactMap { $0 })
-    applyRootPadding()
-
     setupTopBar()
     setupKeyboardArea()
     setupRecordingCanvas()
@@ -2610,18 +2596,20 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     agentPress.delegate = self
     agentButton.addGestureRecognizer(agentPress)
 
-    let topBarHeight = topBar.heightAnchor.constraint(equalToConstant: metrics.stripTop + metrics.stripHeight)
-    topBarHeightConstraint = topBarHeight
-    stripConstraints = [
-      stripGuide.topAnchor.constraint(equalTo: topBar.topAnchor, constant: metrics.stripTop),
-      stripGuide.heightAnchor.constraint(equalToConstant: metrics.stripHeight),
-      stripGuide.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: stripEdgeOffset),
-      stripGuide.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -stripEdgeOffset),
-    ]
+    let stripLeading = stripGuide.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: stripEdgeOffset)
+    let stripTrailing = stripGuide.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -stripEdgeOffset)
+    let stripTop = stripGuide.topAnchor.constraint(equalTo: topBar.topAnchor)
+    stripTopConstraint = stripTop
+    stripLeadingConstraint = stripLeading
+    stripTrailingConstraint = stripTrailing
     // The pill is centred in the strip and sizes itself to its content, capped so a
     // long label can't overflow the strip.
-    NSLayoutConstraint.activate(stripConstraints + [
-      topBarHeight,
+    NSLayoutConstraint.activate([
+      stripGuide.heightAnchor.constraint(equalToConstant: Metrics.dictationButtonSize),
+      stripTop,
+      stripGuide.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),
+      stripLeading,
+      stripTrailing,
 
       optionsButton.leadingAnchor.constraint(equalTo: stripGuide.leadingAnchor, constant: Metrics.toolbarButtonInset),
       optionsButton.centerYAnchor.constraint(equalTo: stripGuide.centerYAnchor),
@@ -2695,13 +2683,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   /// The strip's inset from the bar, which starts at the keys' side margin.
   private var stripEdgeOffset: CGFloat { metrics.stripSideInset - metrics.sideMargin }
-
-  private func updateStripConstraints() {
-    let constants = [metrics.stripTop, metrics.stripHeight, stripEdgeOffset, -stripEdgeOffset]
-    for (constraint, constant) in zip(stripConstraints, constants) {
-      constraint.constant = constant
-    }
-  }
 
   private func refreshAfterEdit() {
     noteFieldReport()
@@ -2828,7 +2809,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       if let session = typingEngine?.session, currentDocumentID != typingDocument {
         attachTypingSession(session)
       }
-      return typingEngine
+      return engineForCurrentLayout()
     }
     // Without Full Access the keyboard keeps to plain typing: there is no bar to show a
     // correction in and nowhere to keep learned words. The same for a language it has no
@@ -2843,7 +2824,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard let engine = typingEngine else { return nil }
     attachTypingSession(engine.session)
     suggestionBar.quotes = typingSettings.language == .german ? ("\u{201E}", "\u{201C}") : ("\u{201C}", "\u{201D}")
-    if let geometry = laidOutKeyGeometry() { engine.corrector.geometry = geometry }
     let language = typingSettings.language
     engine.session.emojiForWord = { [weak self] word in
       guard let self, let catalog = self.loadedEmojiCatalog(),
@@ -2861,8 +2841,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     // The rows were laid out before the engine existed: build the swipe decoder and the
     // key targets now, or a swipe as the very first touch would have nothing to decode it.
-    refreshLaidOutGeometry()
-    return engine
+    return engineForCurrentLayout()
   }
 
   /// The app's "Clear learned words" leaves a timestamp; the keyboard forgets once per stamp.
@@ -2968,7 +2947,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   /// Key centres as laid out, for the engines; nil before the first layout.
   private func laidOutKeyGeometry() -> KeyGeometry? {
-    guard let first = characterButtons.first, first.bounds.width > 0, keyboardRowsStack.bounds.width > 0
+    guard !lettersRowsStack.isHidden, let first = characterButtons.first, !first.bounds.isEmpty
     else { return nil }
     var centres: [Character: CGPoint] = [:]
     for button in characterButtons {
@@ -2980,7 +2959,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       centres: centres,
       pitch: first.bounds.width + metrics.keyGap,
       keySize: first.bounds.size,
-      rowPitch: metrics.keyHeight + metrics.rowGap
+      rowPitch: first.bounds.height + metrics.rowGap
     )
   }
 
@@ -3120,6 +3099,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       suggestionRowConstraints = [suggestionBar.heightAnchor.constraint(equalToConstant: Metrics.suggestionRowHeight)]
       NSLayoutConstraint.activate(suggestionRowConstraints)
     }
+    applyRootPadding()
     applyPillCompactness()
     rootHeightConstraint?.constant = contentHeight
     if isViewLoaded { view.setNeedsLayout() }
@@ -3432,6 +3412,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     [lettersRowsStack, numbersRowsStack, symbolsRowsStack, numberPadStack].forEach { stack in
       stack.axis = .vertical
+      stack.distribution = .fillEqually
       stack.spacing = metrics.rowGap
       stack.translatesAutoresizingMaskIntoConstraints = false
     }
@@ -3551,7 +3532,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// typing help. Nil keeps the nearest key.
   private func resolveLetterKey(at point: CGPoint, nearest: KeyButton) -> KeyButton? {
     guard typingSettings.smartTargetsEnabled,
-      layoutMode == .letters, didLoadTypingEngine, let engine = typingEngine, let model = hitTargets,
+      layoutMode == .letters, let engine = engineForCurrentLayout(), let model = hitTargets,
       let code = nearest.output?.utf16.first, letterButtonsByCode[code] === nearest,
       engine.session.policy.suggests
     else { return nil }
@@ -3967,7 +3948,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       row.distribution = .fillEqually
       row.translatesAutoresizingMaskIntoConstraints = false
       numberPadStack.addArrangedSubview(row)
-      constrainRowHeight(row)
     }
     for digits in ["123", "456", "789"] { padRow(digits.map { padKey(String($0)) }) }
 
@@ -4074,7 +4054,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     letterButtonsByCode.removeAll()
     hitTargets = nil
     swipeDecoder = nil
-    geometryWidth = 0
+    geometrySize = .zero
     emojiButton = nil
     shortcutButtons.removeAll()
     bottomRowConstraints = BottomRowConstraints()
@@ -4085,7 +4065,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     modeButton = nil
     spaceButton = nil
     returnButton = nil
-    rowHeightConstraints.removeAll(keepingCapacity: true)
 
     // Pages first: key widths are constraints on keyWidthGuide, which can only be
     // activated once a row shares an ancestor with it.
@@ -4103,14 +4082,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     addMainBottomRow(to: keyboardRowsStack)
     refreshVisibleKeyboardMode()
     refreshShiftState()
-  }
-
-  private func constrainRowHeight(_ row: UIView) {
-    let constraint = row.heightAnchor.constraint(equalToConstant: metrics.keyHeight)
-    // Below required so a view shorter than the keyboard squeezes the rows, not the toolbar.
-    constraint.priority = UILayoutPriority(999)
-    constraint.isActive = true
-    rowHeightConstraints.append(constraint)
   }
 
   /// A width of `keys` letter keys plus `gaps` key gaps.
@@ -4137,8 +4108,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func applyRootPadding() {
+    // When the toolbar is first, its bounds must include the side buttons' expanded targets.
+    let suggestionsFirst = typingSettings.barStyle == .row
+    stripTopConstraint?.constant = suggestionsFirst ? 0 : metrics.topPadding
     rootStack.directionalLayoutMargins = NSDirectionalEdgeInsets(
-      top: 0, leading: metrics.sideMargin, bottom: metrics.bottomPadding, trailing: metrics.sideMargin
+      top: suggestionsFirst ? metrics.topPadding : 0,
+      leading: metrics.sideMargin, bottom: metrics.bottomPadding, trailing: metrics.sideMargin
     )
     rootStack.spacing = metrics.stripGapBelow
     // The rows take the padding at the keyboard's sides and bottom, and the half of the
@@ -4173,8 +4148,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         $0.spacing = metrics.rowGap
       }
       keyWidthGuideConstraint?.constant = -0.9 * metrics.keyGap
-      topBarHeightConstraint?.constant = metrics.stripTop + metrics.stripHeight
-      updateStripConstraints()
+      stripLeadingConstraint?.constant = stripEdgeOffset
+      stripTrailingConstraint?.constant = -stripEdgeOffset
     }
 
     guard didBuildKeyboard else { return }
@@ -4339,7 +4314,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let rowContainer = UIView()
     rowContainer.translatesAutoresizingMaskIntoConstraints = false
     stack.addArrangedSubview(rowContainer)
-    constrainRowHeight(rowContainer)
     return rowContainer
   }
 
@@ -4457,7 +4431,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     row.spacing = metrics.keyGap
     row.translatesAutoresizingMaskIntoConstraints = false
     stack.addArrangedSubview(row)
-    constrainRowHeight(row)
+    // The shared bottom row sits outside the three-row page. All four split the height
+    // left after the three gaps, including when the host limits the keyboard's height.
+    let height = row.heightAnchor.constraint(
+      equalTo: stack.heightAnchor, multiplier: 0.25, constant: -0.75 * metrics.rowGap
+    )
+    height.priority = UILayoutPriority(999) // The number pad hides this row.
+    height.isActive = true
     bottomRow = row
 
     let modeButton = makeKeyButton(display: layoutMode == .letters ? "123" : "ABC", role: .utility)

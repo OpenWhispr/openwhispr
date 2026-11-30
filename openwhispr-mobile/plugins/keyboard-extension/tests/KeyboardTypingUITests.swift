@@ -83,6 +83,7 @@ private extension KeyboardViewController {
   var uiTestLabelsFaded: Bool { characterButtons.first?.labelsFaded ?? false }
   var uiTestContentHeight: CGFloat { contentHeight }
   var uiTestGeometry: KeyGeometry? { laidOutKeyGeometry() }
+  var uiTestTypingGeometry: KeyGeometry? { typingEngine?.corrector.geometry }
   func uiTestPick(_ index: Int) { handleSuggestionPicked(suggestionBar.suggestions[index]) }
   func uiTestTapEmojiKey() { handleEmojiKeyTapped() }
   var uiTestSpaceKey: UIButton? { spaceButton }
@@ -112,8 +113,6 @@ private extension KeyboardViewController {
   func uiTestSyncGeometry() {
     view.layoutIfNeeded()
     _ = loadedTypingEngine()
-    geometryWidth = 0
-    refreshLaidOutGeometry()
   }
   func uiTestTrackpad(_ step: (inout TrackpadGesture) -> TrackpadOutput) {
     applyTrackpad(step(&trackpadGesture))
@@ -187,6 +186,32 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     keyboard.viewDidAppear(false)
     checks.check("the typing engine is ready when the keyboard appears", !loadedEarly && keyboard.uiTestEngineLoaded)
     checks.check("and nothing is typed or suggested by loading it", proxy.inserted.isEmpty)
+  }
+
+  // A host can resize the keyboard after the typing engine has cached the key centres.
+  do {
+    let (keyboard, _, _) = makeTypingKeyboard()
+    keyboard.view.frame.size.height = 259
+    keyboard.view.layoutIfNeeded()
+    let homeKey = keyboard.uiTestKey("a")!
+    let topKey = keyboard.uiTestKey("q")!
+    let homeY = homeKey.convert(homeKey.bounds, to: keyboard.touchTestRows).midY
+    let topY = topKey.convert(topKey.bounds, to: keyboard.touchTestRows).midY
+    let face = homeKey.convert(homeKey.bounds, to: keyboard.view)
+    let hit = keyboard.view.hitTest(CGPoint(x: face.midX, y: face.midY), with: nil)
+    let geometry = keyboard.uiTestTypingGeometry
+    let engineY = geometry?.centres["a"]?.y ?? -1
+    let rowPitch = geometry?.rowPitch ?? 0
+    checks.check(
+      "typing engine follows the compressed rows (centre \(engineY) vs \(homeY), pitch \(rowPitch) vs \(homeY - topY))",
+      hit === homeKey && abs(engineY - homeY) < 0.01 && abs(rowPitch - (homeY - topY)) <= 1
+    )
+    keyboard.view.frame.size.height = keyboard.uiTestContentHeight
+    keyboard.view.layoutIfNeeded()
+    keyboard.touchTestTapLetter(0)
+    let restoredY = homeKey.convert(homeKey.bounds, to: keyboard.touchTestRows).midY
+    checks.check("typing after the host restores the height uses the restored key centres",
+                 keyboard.uiTestTypingGeometry?.centres["a"]?.y == restoredY)
   }
 
   // Autocorrect at a word boundary, and backspace taking it back.
@@ -357,6 +382,9 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     let (strip, _, _) = makeTypingKeyboard()
     let (row, _, _) = makeTypingKeyboard(barStyle: .row)
     checks.check("row style is one row taller", abs(row.uiTestContentHeight - strip.uiTestContentHeight - 36) < 0.5)
+    let rowTop = row.uiTestBarFrame.minY
+    checks.check("suggestion row keeps the same top padding as the dictation pill",
+                 rowTop > 0 && abs(rowTop - strip.uiTestPillFrame.minY) < 0.5)
     let restPill = row.uiTestPillFrame
     row.uiTestType("Hel")
     row.view.layoutIfNeeded()
