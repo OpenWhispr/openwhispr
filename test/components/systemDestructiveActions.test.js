@@ -76,3 +76,86 @@ test("SettingsPage System reconciles a partial model wipe and clears local selec
   const success = dom.document.querySelector('[role="dialog"][data-state="open"]');
   assert.ok(success.textContent.includes(prefix + "successTitle"));
 });
+
+test("named Settings requests dismiss the previous confirmation and preserve the open Settings window", async (t) => {
+  const { dom, render, vite, observed } = await mountSettingsPageOwner(t, {
+    extraMocks: { "/WorkspaceSwitcher": "export default () => null;" },
+  });
+  observed.authGeneration = 1;
+  let hostId;
+  let showSettings;
+  dom.electronAPI.getSettingsDocumentId = async () => 1;
+  dom.electronAPI.setSettingsHostReady = (id) => {
+    hostId = id;
+  };
+  dom.electronAPI.onShowSettings = (listener) => {
+    showSettings = listener;
+    return () => {};
+  };
+  const { SettingsHost } = await vite.ssrLoadModule("/components/SettingsHost.tsx");
+  await render(
+    React.createElement(SettingsHost, null, (navigation) =>
+      React.createElement(
+        "button",
+        { onClick: () => navigation.getState().openSettings("system") },
+        "Settings"
+      )
+    )
+  );
+
+  const invoker = buttonIn(dom.document.body, "Settings");
+  const settle = () => React.act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  await React.act(async () => {
+    invoker.focus();
+    invoker.click();
+  });
+  for (let attempt = 0; attempt < 50 && !dom.document.querySelector('[role="dialog"]'); attempt++)
+    await settle();
+  const settings = dom.document.querySelector('[role="dialog"]');
+  const dialogs = () => [...dom.document.querySelectorAll('[role="dialog"][data-state="open"]')];
+  let requestId = 0;
+  const request = async (section) => {
+    await React.act(async () => showSettings({ hostId, requestId: ++requestId, section }));
+    await settle();
+  };
+  const confirmRemoval = async () => {
+    const clear = buttonIn(settings, "settingsPage.developer.clearCache");
+    await React.act(async () => {
+      clear.focus();
+      clear.click();
+    });
+    assert.equal(buttonIn(dialogs().at(-1), prefix + "confirmText").disabled, false);
+  };
+  await confirmRemoval();
+  await request(undefined);
+  assert.equal(dialogs().length, 2, "unnamed open keeps the current confirmation");
+  for (const section of ["system", "hotkeys"]) {
+    await request(section);
+    assert.equal(dialogs().length, 1, "named open retires the previous confirmation");
+    assert.equal(dialogs()[0], settings);
+    assert.equal(settings.querySelector('[aria-current="page"]').dataset.sectionId, section);
+    assert.ok(settings.contains(dom.document.activeElement), "focus remains in Settings");
+    if (section === "system") await confirmRemoval();
+  }
+  await request("account");
+  const deleteAccount = buttonIn(settings, "settingsPage.account.deleteAccount.button");
+  await React.act(async () => {
+    deleteAccount.focus();
+    deleteAccount.click();
+  });
+  const deleteConfirmation = dialogs().at(-1);
+  assert.equal(
+    buttonIn(deleteConfirmation, "settingsPage.account.deleteAccount.confirmText").disabled,
+    false
+  );
+  await request("system");
+  assert.equal(dialogs().length, 1);
+  assert.equal(settings.querySelector('[aria-current="page"]').dataset.sectionId, "system");
+  await React.act(async () => buttonIn(settings, "common.close").click());
+  await settle();
+  assert.equal(
+    dom.document.activeElement,
+    invoker,
+    "closing Settings returns focus to the original invoker"
+  );
+});

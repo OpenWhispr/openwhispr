@@ -5,9 +5,21 @@ import { X } from "../icons";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 import { blurBehindOverlays } from "./overlayBlur";
-import { useDismissGuard } from "./useDismissGuard";
+import { DialogDismissalsContext, useDismissGuard } from "./useDismissGuard";
 
-const Dialog = DialogPrimitive.Root;
+function Dialog(props: React.ComponentProps<typeof DialogPrimitive.Root>): React.JSX.Element {
+  const dismissals = React.useContext(DialogDismissalsContext);
+  const { open, onOpenChange } = props;
+  React.useLayoutEffect(() => {
+    if (!dismissals || !open || !onOpenChange) return;
+    const dismiss = (): void => onOpenChange(false);
+    dismissals.add(dismiss);
+    return () => {
+      dismissals.delete(dismiss);
+    };
+  }, [dismissals, open, onOpenChange]);
+  return <DialogPrimitive.Root {...props} />;
+}
 
 const DialogTrigger = DialogPrimitive.Trigger;
 

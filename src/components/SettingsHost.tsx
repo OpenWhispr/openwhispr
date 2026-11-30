@@ -6,6 +6,7 @@ import {
 } from "../stores/settingsNavigationStore";
 import { usePolicyStore } from "../stores/policyStore";
 import { isAgentAllowed } from "../stores/policyRules";
+import { DialogDismissalsContext } from "./ui/useDismissGuard";
 import { getCachedPlatform } from "../utils/platform";
 
 const SettingsModal = React.lazy(() => import("./SettingsModal"));
@@ -24,6 +25,7 @@ export function SettingsHost({
   const [navigation] = useState(() =>
     createSettingsNavigationStore(initialSection, () => isAgentAllowed(usePolicyStore.getState()))
   );
+  const [dialogDismissals] = useState(() => new Set<() => void>());
   const showSettings = useStore(navigation, (state) => state.section !== null);
   const openSettings = useStore(navigation, (state) => state.openSettings);
   const setSettingsOpen = useStore(navigation, (state) => state.setSettingsOpen);
@@ -68,6 +70,9 @@ export function SettingsHost({
         openIntegrations?.(request.section.slice(INTEGRATIONS_TARGET_PREFIX.length));
         setSettingsOpen(false);
       } else {
+        if (request.section) {
+          for (const dismiss of dialogDismissals) dismiss();
+        }
         openSettings(request.section);
       }
       window.electronAPI?.acknowledgeSettingsOpen?.(hostId, request.requestId);
@@ -88,14 +93,16 @@ export function SettingsHost({
         window.electronAPI?.setSettingsHostReady?.(hostId, false, documentId);
       dispose?.();
     };
-  }, [navigation, openSettings]);
+  }, [navigation, openSettings, dialogDismissals]);
 
   return (
     <>
       {content}
       {showSettings && (
         <Suspense fallback={null}>
-          <SettingsModal navigation={navigation} onOpenChange={setSettingsOpen} />
+          <DialogDismissalsContext.Provider value={dialogDismissals}>
+            <SettingsModal navigation={navigation} onOpenChange={setSettingsOpen} />
+          </DialogDismissalsContext.Provider>
         </Suspense>
       )}
     </>

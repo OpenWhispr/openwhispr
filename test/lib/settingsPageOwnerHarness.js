@@ -190,7 +190,7 @@ async function mountSettingsPageOwner(
     "/EnterpriseAudioSettings": "export function EnterpriseAudioSettings() { return null; }",
     "/LocalOffInstalledModels": "export function LocalOffInstalledModels() { return null; }",
     "/hooks/usePolicy": `export const usePolicySnapshot = () => ({status: "unmanaged", policy: null}); export const usePolicyModeOptions = modes => ({modes});`,
-    "/stores/policyStore": `const state = {status: "unmanaged", policy: null}; export const usePolicyStore = select => select(state); usePolicyStore.getState = () => state;`,
+    "/stores/policyStore": `import { create } from "zustand"; export const usePolicyStore = create(() => ({status: "unmanaged", policy: null}));`,
     "/stores/enterpriseIdentityStore": `export const useManagedScopeResolution = () => ({kind: "manual"}); export const getManagedScopeResolution = () => ({kind: "manual"});`,
     "/stores/workspaceStore": `const state = {workspaces: [], loaded: false, refresh: async () => {}}; export const useWorkspaceStore = select => select(state);`,
     "/stores/noteStore.js": `export const useMigration = () => null; export const startMigration = async () => {}; export const loadFolders = () => {}; export const initializeNotesTree = () => {};`,
@@ -203,7 +203,7 @@ async function mountSettingsPageOwner(
       export const updateDisplayName = name => globalThis.__settingsPageOwner.updateDisplayName(name);
       export const changePassword = values => globalThis.__settingsPageOwner.changePassword(values);
     `,
-    "/lib/authRequestContext": `export const subscribeAuthRequestContext = listener => globalThis.__settingsPageOwner.auth.subscribe(listener); export const getValidatedAuthGeneration = () => globalThis.__settingsPageOwner.authGeneration ?? null; export const getBoundSessionGeneration = id => id === globalThis.__settingsPageOwner.auth.getState().user?.id ? getValidatedAuthGeneration() : null;`,
+    "/lib/authRequestContext": `export const subscribeAuthBoundary = () => () => {}; export const subscribeAuthRequestContext = listener => globalThis.__settingsPageOwner.auth.subscribe(listener); export const getValidatedAuthGeneration = () => globalThis.__settingsPageOwner.authGeneration ?? null; export const getBoundSessionGeneration = id => id === globalThis.__settingsPageOwner.auth.getState().user?.id ? getValidatedAuthGeneration() : null;`,
     "/hooks/useSettings": `export const useAutoLearnCorrections = () => ({});`,
     "/hooks/usePermissions": `export const usePermissions = () => ({});`,
     "/hooks/useSystemAudioPermission": `export const useSystemAudioPermission = () => ({});`,
@@ -213,7 +213,6 @@ async function mountSettingsPageOwner(
     "/hooks/useUsage": `export const useUsage = () => globalThis.__settingsPageOwner.usage ?? {};`,
     "/hooks/useTheme": `export const useTheme = () => ({});`,
     "/ui/useToast": `const toast = value => globalThis.__settingsPageOwner.toasts.push(value); export const useToast = () => ({toast});`,
-    "/ui/useSettingsLayout": `export const useSettingsLayout = () => ({isCompact: false});`,
     "/models/ModelRegistry": `export const getTranscriptionProvider = () => null; export const enterpriseProviderName = id => id; export const getMeetingStreamingTranscriptionProviders = () => [];`,
     "/utils/logger": `export default {info() {}, warn() {}, error() {}, debug() {}};`,
     ...(speech ? SPEECH_MOCKS : {}),

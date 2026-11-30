@@ -1,5 +1,8 @@
 import * as React from "react";
 
+// A host can dismiss its open child dialogs without discarding their underlying page.
+export const DialogDismissalsContext = React.createContext<Set<() => void> | null>(null);
+
 /**
  * Keeps a Radix dialog open when the click that dismissed a layer *above* it
  * lands on the dialog's own overlay.
