@@ -120,29 +120,37 @@ is_audit_file() { [[ "$1" =~ ^meeting-audit-.+-[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl
 # everything else there goes. One that is a link, or leads out of the home, is
 # skipped and reported.
 remove_all_except() {
-  local dir="$1" entry name real
+  local dir="$1" name real
   shift
   [[ -e "$dir" || -L "$dir" ]] || return 0
-  # One moved away after the check is skipped too, rather than ending the run
-  # (set -e) before the homes after this one.
-  if [[ ! -d "$dir" || -L "$dir" ]] || ! inside_home "$dir" ||
-    ! real="$(cd -P "$dir" 2>/dev/null && /bin/pwd -P)"; then
+  if [[ ! -d "$dir" || -L "$dir" ]]; then
     echo "Skipped $dir: it is a link or leads out of $home" >&2
     failed=1
     return 0
   fi
-  for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
-    [[ -e "$entry" || -L "$entry" ]] || continue
-    name="$(basename "$entry")"
-    contains "$name" "$@" && continue
-    [[ "$real" == "$audit_real" ]] && is_audit_file "$name" && continue
-    if [[ -n "$audit_real" && -d "$entry" && ! -L "$entry" &&
-      ("$audit_real" == "$real/$name" || "$audit_real" == "$real/$name"/*) ]]; then
-      remove_all_except "$entry"
-      continue
-    fi
-    remove "$entry"
-  done
+  # Listed from inside the folder once it is sure to be in the home: a link the
+  # user swaps in mid-run must not show root the names in a folder they can't
+  # list, which removing as the user would then reach. One moved away is
+  # skipped too, rather than ending the run (set -e) before the homes after
+  # this one. In a subshell, whose status carries whether anything failed.
+  (
+    cd -P "$dir" 2>/dev/null && real="$(/bin/pwd -P)" && [[ "$real" == "$home_real"/* ]] || {
+      echo "Skipped $dir: it is a link or leads out of $home" >&2
+      exit 1
+    }
+    for name in * .[!.]* ..?*; do
+      [[ -e "$name" || -L "$name" ]] || continue
+      contains "$name" "$@" && continue
+      [[ "$real" == "$audit_real" ]] && is_audit_file "$name" && continue
+      if [[ -n "$audit_real" && -d "$name" && ! -L "$name" &&
+        ("$audit_real" == "$real/$name" || "$audit_real" == "$real/$name"/*) ]]; then
+        remove_all_except "$real/$name"
+        continue
+      fi
+      remove "$real/$name"
+    done
+    exit "$failed"
+  ) || failed=1
 }
 
 # A folder holding nothing but what Finder or Windows Explorer leave behind.
@@ -170,8 +178,7 @@ remove_if_emptied() {
 # after the checks can't hold the run, nor can a sparse file that takes no room
 # but would take days to read. The app can't read a note over 512 MiB either.
 # A home's record is bounded too, in files and in what they hold together, so
-# one home can't hold up the homes after it for hours. Perl, since zsh's
-# sysopen can't open a name with some non-ASCII characters in it (a dash, CJK).
+# one home can't hold up the homes after it for hours.
 max_note_bytes=$((512 << 20))
 max_database_bytes=$((4 << 30))
 max_mirror_rows=50000
@@ -475,7 +482,8 @@ for home in "${homes[@]}"; do
   # signed-in user.
   if [[ -n "$console_user" && "$console_user" != root && "$owner_uid" == "$(id -u "$console_user")" ]]; then
     uid="$(id -u "$console_user")"
-    launchctl asuser "$uid" sudo -u "$console_user" \
+    # -H: macOS's sudo keeps the caller's HOME, and security finds keychains through it.
+    launchctl asuser "$uid" sudo -H -u "$console_user" \
       security delete-generic-password -s OpenWhispr -a secrets-master-key >/dev/null 2>&1 || true
     remove_temp_files "$(launchctl asuser "$uid" sudo -u "$console_user" getconf DARWIN_USER_TEMP_DIR)"
   fi

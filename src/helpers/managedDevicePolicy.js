@@ -102,6 +102,9 @@ function normalizeDeviceValues(input) {
   const values = Object.fromEntries(
     DEVICE_KEYS.filter((key) => Object.hasOwn(input, key)).map((key) => [key, input[key]])
   );
+  // A blank token asks for no wipe: clearing the value is how IT may retire one.
+  if (typeof values.WipeLocalDataOnLaunch === "string" && !values.WipeLocalDataOnLaunch.trim())
+    delete values.WipeLocalDataOnLaunch;
   // Values that change nothing on their own don't make a device managed: the
   // legacy alias left at false, and the models flag without a wipe token. The
   // flag still says what a workspace removal's wipe takes (localDataWipe.js).

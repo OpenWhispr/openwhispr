@@ -922,15 +922,13 @@ class MarkdownMirror {
   // folder directories it recorded, and the folders that leaves empty. Anything
   // else, an outside edit included, is the user's. The chosen folder itself
   // stays, and links are never followed. A file that can't go, or can't be read
-  // to tell, doesn't stop the rest; the first failure is thrown at the end. The
-  // record names the folder by its real path, so one that now leads elsewhere
-  // (a link put in its place) isn't the folder the mirror wrote to. Returns the
-  // folders inside it that a link now stands in for, which hold recorded files
-  // it didn't look for.
+  // to tell, doesn't stop the rest; the first failure is thrown at the end.
+  // Returns the folders that a link now stands in for, which hold recorded files
+  // it didn't look for: one inside it, or the folder itself, since the record
+  // names it by its real path and one that now leads elsewhere (a link put in
+  // its place, as when a cloud drive moves) isn't the folder the mirror wrote to.
   removeMirroredFiles(basePath, entries) {
-    if (fs.realpathSync(basePath) !== basePath) {
-      throw new Error(`The notes folder ${basePath} now leads elsewhere`);
-    }
+    if (fs.realpathSync(basePath) !== basePath) return [basePath];
     const mirror = new MarkdownMirror();
     mirror._baseRealPath = fs.realpathSync.native(basePath);
     let failure = null;

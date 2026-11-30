@@ -81,6 +81,15 @@ test("legacy alias works alone and cannot enable meetings denied by Policy", () 
   assert.equal(normalizeDeviceValues({ DisableMeetingRecording: false }).status, "absent");
 });
 
+test("a blank WipeLocalDataOnLaunch is no token, so clearing one never makes the policy invalid", () => {
+  for (const WipeLocalDataOnLaunch of ["", "  "]) {
+    assert.equal(normalizeDeviceValues({ WipeLocalDataOnLaunch }).status, "absent");
+    const snapshot = normalizeDeviceValues({ WipeLocalDataOnLaunch, RequireSignIn: true });
+    assert.equal(snapshot.status, "valid");
+    assert.equal(snapshot.wipeLocalDataOnLaunch, null);
+  }
+});
+
 test("malformed documents, partial policies and wrong device types fail", () => {
   for (const values of [
     { Policy: "{" },
@@ -88,7 +97,6 @@ test("malformed documents, partial policies and wrong device types fail", () => 
     { Policy: JSON.stringify({ features: { meetingRecordingEnabled: false } }) },
     { RequireSignIn: 0 },
     { DisableMeetingRecording: "true" },
-    { WipeLocalDataOnLaunch: "" },
     { WipeLocalDataOnLaunch: false },
   ])
     assert.throws(() => normalizeDeviceValues(values));

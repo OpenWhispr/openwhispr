@@ -246,8 +246,10 @@ public static class OpenWhisprNative {
     using (var file = CreateFileW(Extended(path), 0x10080, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
       if (file.IsInvalid) throw new Win32Exception();
       if (!IsAt(file, path)) throw new Exception("it is reached through a junction or link");
-      // FileDispositionInfoEx: FILE_DISPOSITION_FLAG_DELETE and _IGNORE_READONLY_ATTRIBUTE.
-      uint flags = 0x11;
+      // FileDispositionInfoEx: FILE_DISPOSITION_FLAG_DELETE, _POSIX_SEMANTICS (the name goes at
+      // once, though antivirus or the indexer holds the file open, so its folder can go too)
+      // and _IGNORE_READONLY_ATTRIBUTE.
+      uint flags = 0x13;
       if (!SetFileInformationByHandle(file, 21, ref flags, 4)) throw new Win32Exception();
     }
   }
@@ -626,6 +628,9 @@ foreach ($profilePath in $profilePaths) {
   # another drive through a junction); users can't swap the profile folder itself.
   $listedPath = $profilePath
   $profilePath = try { [OpenWhisprNative]::RealPath($profilePath) } catch { $profilePath }
+  # Named by another path to it while no one is signed in: its user is the one
+  # Windows lists at its real path.
+  if (-not $sid) { $sid = $profileSids[$profilePath] }
   # Counted per profile, so "Removed" names only profiles where nothing failed.
   $failedBefore = $failed
   # By default only a profile whose path has spaces or non-ASCII characters

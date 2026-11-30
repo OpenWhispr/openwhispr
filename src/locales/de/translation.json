@@ -104,7 +104,7 @@
     },
     "localDataWipe": {
       "title": "OpenWhispr konnte nicht alle Daten entfernen",
-      "message": "Deine Organisation hat OpenWhispr angewiesen, seine Daten von diesem Gerät zu entfernen, und ein Teil davon konnte nicht gelöscht werden. Deshalb öffnet sich OpenWhispr nicht. Starte den Computer neu und öffne OpenWhispr erneut, um es noch einmal zu versuchen. Wenn das weiterhin passiert, wende dich an dein IT-Team."
+      "message": "Ihre Organisation hat OpenWhispr angewiesen, seine Daten von diesem Gerät zu entfernen, und ein Teil davon konnte nicht gelöscht werden. Deshalb öffnet sich OpenWhispr nicht. Starten Sie den Computer neu und öffnen Sie OpenWhispr erneut, um es noch einmal zu versuchen. Wenn das weiterhin passiert, wenden Sie sich an Ihr IT-Team."
     },
     "globeHotkey": {
       "title": "Globe-Hotkey nicht verfügbar",
@@ -5143,8 +5143,8 @@
         "description": "Diese Version kann dein bisheriges GPU-Paket ({{packs}}) nicht verwenden. Lade es in den Einstellungen erneut herunter, um die GPU-Beschleunigung wieder einzuschalten."
       },
       "localDataWiped": {
-        "title": "Deine Organisation hat die OpenWhispr-Daten auf diesem Gerät entfernt",
-        "description": "Du wurdest aus dem Workspace deiner Organisation entfernt. Deshalb hat OpenWhispr alles gelöscht, was auf diesem Gerät gespeichert war, und von vorn begonnen."
+        "title": "Ihre Organisation hat die OpenWhispr-Daten auf diesem Gerät entfernt",
+        "description": "Sie wurden aus dem Workspace Ihrer Organisation entfernt. Deshalb hat OpenWhispr alles gelöscht, was auf diesem Gerät gespeichert war, und von vorn begonnen."
       },
       "cleanupFailed": {
         "title": "Bereinigung fehlgeschlagen",

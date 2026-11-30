@@ -291,8 +291,9 @@ async function removeLocalData({ includeModels, roots = defaultRoots(), auditLog
   }
   for (const [basePath, entries] of mirrored) {
     try {
-      // The notes the user moved elsewhere behind a link stay for them to
-      // delete, and the database still goes, as with an unplugged drive.
+      // The notes the user moved elsewhere behind a link, the notes folder's own
+      // included, stay for them to delete, and the database still goes, as with
+      // an unplugged drive: kept, it would hold the wipe back at every launch.
       for (const link of require("./markdownMirror").removeMirroredFiles(basePath, entries))
         errors.push(`notes mirror: ${link} now leads elsewhere, so its notes weren't removed`);
     } catch (error) {

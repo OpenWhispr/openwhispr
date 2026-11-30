@@ -769,7 +769,7 @@ test(
 );
 
 test(
-  "a notes folder that now leads elsewhere is reported, and nothing there is removed",
+  "a notes folder that now leads elsewhere is reported, nothing there is removed, and the database still goes",
   { skip: process.platform === "win32" },
   async () => {
     const chosen = path.join(root, "Vault");
@@ -779,9 +779,11 @@ test(
     fs.renameSync(chosen, backup);
     fs.symlinkSync(backup, chosen);
     assert.deepEqual(await removeLocalData({ includeModels: false, roots }), [
-      `notes mirror: The notes folder ${recorded} now leads elsewhere`,
+      `notes mirror: ${recorded} now leads elsewhere, so its notes weren't removed`,
     ]);
     assert.equal(exists(backup, "Personal", "1-a.md"), true);
+    // Kept, it would fail every later launch the same way.
+    assert.equal(exists(roots.userData, "transcriptions.db"), false);
   }
 );
 
