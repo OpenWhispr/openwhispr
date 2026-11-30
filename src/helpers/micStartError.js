@@ -19,7 +19,16 @@ export function describeMicStartError(error, platform = getCachedPlatform()) {
       };
     case "NotReadableError":
     case "TrackStartError":
-      // On Windows this is also another app holding the mic in exclusive mode (#1138).
+      // Chromium uses the same exception name for busy devices and audio service failures.
+      if (
+        error.message !== "Device in use" &&
+        error.message !== "Audio capture device already in use"
+      ) {
+        return {
+          code: "MIC_UNAVAILABLE",
+          messageKey: "hooks.audioRecording.noAudio.description",
+        };
+      }
       return {
         code: "MIC_IN_USE",
         messageKey:

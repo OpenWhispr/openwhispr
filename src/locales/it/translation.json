@@ -1008,7 +1008,8 @@
       },
       "errorActions": {
         "viewTranscript": "Visualizza trascrizione",
-        "openSoundSettings": "Impostazioni audio"
+        "openSoundSettings": "Impostazioni audio",
+        "soundSettingsFailed": "Apertura non riuscita"
       },
       "noAudio": {
         "title": "Non abbiamo capito",
@@ -1056,7 +1057,7 @@
         "micPermissionDenied": "Concedi l'autorizzazione al microfono nelle impostazioni di sistema e riprova.",
         "micNotFound": "Nessun microfono rilevato. Collega un microfono e riprova.",
         "micInUse": "Il microfono è in uso da parte di un'altra applicazione. Chiudi le altre app e riprova.",
-        "micInUseWindows": "Un'altra app sta usando il microfono e potrebbe averne preso il controllo esclusivo. Chiudi quell'app e riprova. Per evitare che le app se ne impossessino, apri Impostazioni audio → Registrazione → il tuo microfono → Proprietà → Avanzate e disattiva l'opzione che consente alle applicazioni di assumere il controllo esclusivo del dispositivo.",
+        "micInUseWindows": "Chiudi l’app che usa il microfono e riprova. Per impedire il controllo esclusivo, apri Impostazioni → Sistema → Audio → Altre impostazioni audio (Pannello di controllo audio in Windows 10) → Registrazione. Nelle proprietà del microfono, apri Avanzate e deseleziona «Consenti alle applicazioni di assumere il controllo esclusivo del dispositivo». Applica la modifica, chiudi la finestra Audio e torna al campo di testo prima di riprovare.",
         "micMuted": "I tuoi microfoni sono rimasti disattivati e non hanno registrato audio. Controlla le impostazioni di ingresso audio e riprova."
       },
       "translationFallback": {

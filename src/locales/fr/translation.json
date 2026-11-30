@@ -1008,7 +1008,8 @@
       },
       "errorActions": {
         "viewTranscript": "Voir la transcription",
-        "openSoundSettings": "Paramètres de son"
+        "openSoundSettings": "Paramètres de son",
+        "soundSettingsFailed": "Échec de l’ouverture"
       },
       "noAudio": {
         "title": "Nous n’avons pas compris",
@@ -1056,7 +1057,7 @@
         "micPermissionDenied": "Autorisez l'accès au microphone dans les réglages de votre système, puis réessayez.",
         "micNotFound": "Aucun microphone n'a été détecté. Branchez un microphone et réessayez.",
         "micInUse": "Le microphone est utilisé par une autre application. Fermez les autres applications et réessayez.",
-        "micInUseWindows": "Une autre application utilise le microphone et en a peut-être pris le contrôle exclusif. Fermez cette application et réessayez. Pour empêcher les applications de s'en emparer, ouvrez Paramètres de son → Enregistrement → votre microphone → Propriétés → Avancé et désactivez l'option qui autorise les applications à prendre le contrôle exclusif du périphérique.",
+        "micInUseWindows": "Fermez l’application qui utilise le micro, puis réessayez. Pour empêcher le contrôle exclusif, ouvrez Paramètres → Système → Son → Autres paramètres audio (Panneau de configuration Son sous Windows 10) → Enregistrement. Dans les propriétés du micro, sous Statistiques avancées, décochez « Autoriser les applications à prendre le contrôle exclusif de ce périphérique ». Appliquez la modification, fermez la fenêtre Son et revenez au champ de saisie avant de réessayer.",
         "micMuted": "Vos microphones sont restés coupés et n'ont capté aucun son. Vérifiez vos réglages d'entrée audio et réessayez."
       },
       "translationFallback": {

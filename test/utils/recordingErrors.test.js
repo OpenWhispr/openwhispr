@@ -61,4 +61,8 @@ test("each microphone error code has its own translated title", async () => {
       `hooks.audioRecording.errorTitles.${key}`
     );
   }
+  assert.equal(
+    getRecordingErrorTitle({ code: "MIC_UNAVAILABLE" }, t),
+    "hooks.permissions.titles.microphoneUnavailable"
+  );
 });

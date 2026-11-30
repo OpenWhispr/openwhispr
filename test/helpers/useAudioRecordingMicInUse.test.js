@@ -112,8 +112,14 @@ test("on Windows the pill opens the Recording tab from a Sound settings button",
   const soundSettings = pill.actions.find((action) => action.label === SOUND_SETTINGS);
   assert.equal(soundSettings.dismissOnClick, false, "opening the dialog leaves the pill up");
   assert.equal(pill.duration, 15000, "the steps stay readable while the user follows them");
-  await soundSettings.onClick();
+  assert.equal(await soundSettings.onClick(), true);
   assert.equal(settingsOpened(), 1);
+  globalThis.window.electronAPI.openRecordingDevicesSettings = async () => ({ success: false });
+  assert.equal(await soundSettings.onClick(), false);
+  assert.equal(
+    soundSettings.feedback.failureLabel,
+    "hooks.audioRecording.errorActions.soundSettingsFailed"
+  );
 });
 
 test("on macOS and Linux the pill keeps Retry alone", async (t) => {

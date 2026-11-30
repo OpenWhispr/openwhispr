@@ -1008,7 +1008,8 @@
       },
       "errorActions": {
         "viewTranscript": "Transkript anzeigen",
-        "openSoundSettings": "Soundeinstellungen"
+        "openSoundSettings": "Soundeinstellungen",
+        "soundSettingsFailed": "Öffnen fehlgeschlagen"
       },
       "noAudio": {
         "title": "Das haben wir nicht verstanden",
@@ -1056,7 +1057,7 @@
         "micPermissionDenied": "Bitte erlauben Sie den Mikrofonzugriff in Ihren Systemeinstellungen und versuchen Sie es erneut.",
         "micNotFound": "Es wurde kein Mikrofon erkannt. Bitte schließen Sie ein Mikrofon an und versuchen Sie es erneut.",
         "micInUse": "Das Mikrofon wird von einer anderen Anwendung verwendet. Bitte schließen Sie andere Apps und versuchen Sie es erneut.",
-        "micInUseWindows": "Eine andere App verwendet das Mikrofon und hat es möglicherweise exklusiv übernommen. Schließen Sie diese App und versuchen Sie es erneut. Damit Apps das Mikrofon nicht mehr übernehmen, öffnen Sie Soundeinstellungen → Aufnahme → Ihr Mikrofon → Eigenschaften → Erweitert und deaktivieren Sie die Option, mit der Anwendungen die alleinige Kontrolle über das Gerät übernehmen dürfen.",
+        "micInUseWindows": "Schließen Sie die App, die das Mikrofon verwendet, und versuchen Sie es erneut. Um exklusiven Zugriff zu verhindern, öffnen Sie Einstellungen → System → Sound → Weitere Soundeinstellungen (unter Windows 10 Sound-Systemsteuerung) → Aufnahme. Deaktivieren Sie unter Eigenschaften Ihres Mikrofons → Erweitert die Option „Anwendungen haben alleinige Kontrolle über das Gerät“. Übernehmen Sie die Änderung, schließen Sie das Soundfenster und wechseln Sie vor dem erneuten Versuch zurück ins Textfeld.",
         "micMuted": "Ihre Mikrofone blieben stummgeschaltet und haben keinen Ton geliefert. Bitte überprüfen Sie Ihre Soundeingabe-Einstellungen und versuchen Sie es erneut."
       },
       "translationFallback": {

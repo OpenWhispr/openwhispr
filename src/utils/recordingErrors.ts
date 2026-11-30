@@ -18,6 +18,7 @@ const MIC_ERROR_TITLE_KEYS: Record<string, string> = {
   MIC_PERMISSION_DENIED: "hooks.audioRecording.errorTitles.micPermissionDenied",
   MIC_NOT_FOUND: "hooks.audioRecording.errorTitles.micNotFound",
   MIC_IN_USE: "hooks.audioRecording.errorTitles.micInUse",
+  MIC_UNAVAILABLE: "hooks.permissions.titles.microphoneUnavailable",
   MIC_MUTED: "hooks.audioRecording.errorTitles.micMuted",
 };
 

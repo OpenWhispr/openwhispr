@@ -614,7 +614,12 @@ export const useAudioRecording = (toast, options = {}) => {
           icon: "settings",
           // Opening the dialog leaves the pill and its steps up.
           dismissOnClick: false,
-          onClick: () => window.electronAPI?.openRecordingDevicesSettings?.(),
+          feedback: {
+            successLabel: t("hooks.audioRecording.errorActions.openSoundSettings"),
+            failureLabel: t("hooks.audioRecording.errorActions.soundSettingsFailed"),
+          },
+          onClick: async () =>
+            (await window.electronAPI?.openRecordingDevicesSettings?.())?.success === true,
         });
       }
 

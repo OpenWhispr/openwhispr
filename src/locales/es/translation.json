@@ -1008,7 +1008,8 @@
       },
       "errorActions": {
         "viewTranscript": "Ver transcripción",
-        "openSoundSettings": "Configuración de sonido"
+        "openSoundSettings": "Configuración de sonido",
+        "soundSettingsFailed": "No se pudo abrir"
       },
       "noAudio": {
         "title": "No hemos entendido eso",
@@ -1056,7 +1057,7 @@
         "micPermissionDenied": "Concede permiso de micrófono en la configuración del sistema e inténtalo de nuevo.",
         "micNotFound": "No se detectó ningún micrófono. Conecta un micrófono e inténtalo de nuevo.",
         "micInUse": "Otra aplicación está usando el micrófono. Cierra las demás aplicaciones e inténtalo de nuevo.",
-        "micInUseWindows": "Otra aplicación está usando el micrófono y puede que haya tomado su control exclusivo. Cierra esa aplicación e inténtalo de nuevo. Para que las aplicaciones no vuelvan a tomarlo, abre Configuración de sonido → Grabar → tu micrófono → Propiedades → Opciones avanzadas y desactiva la opción que permite a las aplicaciones tomar el control exclusivo del dispositivo.",
+        "micInUseWindows": "Cierra la aplicación que usa el micrófono y vuelve a intentarlo. Para impedir el control exclusivo, abre Configuración → Sistema → Sonido → Más opciones de configuración de sonido (Panel de control de sonido en Windows 10) → Grabar. En las propiedades del micrófono, abre Opciones avanzadas y desmarca «Permitir que las aplicaciones tomen el control exclusivo de este dispositivo». Aplica el cambio, cierra Sonido y vuelve al campo de texto antes de reintentar.",
         "micMuted": "Tus micrófonos siguieron silenciados y no captaron audio. Revisa la configuración de entrada de sonido e inténtalo de nuevo."
       },
       "translationFallback": {
