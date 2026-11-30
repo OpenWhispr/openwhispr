@@ -2,8 +2,10 @@ const OpenAIRealtimeStreaming = require("./openaiRealtimeStreaming");
 const AssemblyAiStreaming = require("./assemblyAiStreaming");
 const DeepgramStreaming = require("./deepgramStreaming");
 const CortiStreaming = require("./cortiStreaming");
+const ElevenLabsStreaming = require("./elevenLabsStreaming");
 const { TinfoilRealtimeStreaming } = require("./tinfoilRealtimeStreaming");
 const { ZoomScribeStreaming } = require("./zoomScribeStreaming");
+const { SAVED_KEY_PROVIDERS } = require("./productPolicy");
 
 const STREAMING_CLIENT_BY_PROVIDER = {
   "openai-realtime": OpenAIRealtimeStreaming,
@@ -11,6 +13,7 @@ const STREAMING_CLIENT_BY_PROVIDER = {
   "assemblyai-realtime": AssemblyAiStreaming,
   "deepgram-realtime": DeepgramStreaming,
   "corti-realtime": CortiStreaming,
+  "elevenlabs-realtime": ElevenLabsStreaming,
   "tinfoil-realtime": TinfoilRealtimeStreaming,
   "zoom-realtime": ZoomScribeStreaming,
 };
@@ -24,10 +27,6 @@ const getMeetingStreamingClient = (provider) => {
   if (!StreamingClient) throw new Error(`Unsupported meeting streaming provider: ${provider}`);
   return StreamingClient;
 };
-
-// These authenticate with saved credentials whatever the mode says.
-// Zoom Scribe reads its saved key in every mode, as Corti and Tinfoil do.
-const SAVED_KEY_PROVIDERS = new Set(["corti-realtime", "tinfoil-realtime", "zoom-realtime"]);
 
 // A connection that authenticates with a saved key also records the count of key
 // saves it opened under, so a start never reuses one opened before a save.
@@ -57,7 +56,7 @@ const getMeetingConnectionKey = (options = {}, credentialGeneration = null) =>
 // new session's origin. Returns the client's sendAudio result, which replay checks.
 const sendMeetingStreamingAudio = (streaming, buffer, capturedAt = null) => {
   const firstSampleAt = streaming.audioBytesSent === 0 ? capturedAt : null;
-  const sent = streaming.sendAudio(buffer);
+  const sent = streaming.sendAudio(buffer, capturedAt);
   if (
     sent &&
     streaming.isConnected &&

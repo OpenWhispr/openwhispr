@@ -26,6 +26,7 @@ import assemblyaiIcon from "@/assets/icons/providers/assemblyai.svg";
 // The square ZM mark rather than the wordmark, which is too wide to read in a
 // square icon slot. PNG because the mark is raster art.
 import zoomScribeIcon from "@/assets/icons/providers/zoom.png";
+import elevenlabsIcon from "@/assets/icons/providers/elevenlabs.svg";
 
 export const PROVIDER_ICONS: Record<string, string> = {
   oruk: orukIcon,
@@ -52,6 +53,7 @@ export const PROVIDER_ICONS: Record<string, string> = {
   deepgram: deepgramIcon,
   assemblyai: assemblyaiIcon,
   zoom: zoomScribeIcon,
+  elevenlabs: elevenlabsIcon,
 };
 
 export function getProviderIcon(provider: string): string | undefined {
@@ -69,6 +71,7 @@ export const MONOCHROME_PROVIDERS = [
   "openrouter",
   "tinfoil",
   "assemblyai",
+  "elevenlabs",
 ] as const;
 
 export function isMonochromeProvider(provider: string): boolean {

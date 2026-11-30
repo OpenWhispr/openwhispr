@@ -7,10 +7,12 @@ export function ZoomScribeLanguageSelect({
   value,
   onValueChange,
   disabled,
+  isModelAllowed,
 }: {
   value: string;
   onValueChange: (model: string) => void;
   disabled?: boolean;
+  isModelAllowed?: (model: string) => boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -23,14 +25,16 @@ export function ZoomScribeLanguageSelect({
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          {Object.entries(ZOOM_SCRIBE_SINGLE_LANGUAGE_MODELS).map(([modelId, locale]) => {
-            const label = getLanguageLabel(locale);
-            return (
-              <SelectItem key={modelId} value={modelId}>
-                {label === locale ? getLanguageLabel(locale.split("-")[0]) : label}
-              </SelectItem>
-            );
-          })}
+          {Object.entries(ZOOM_SCRIBE_SINGLE_LANGUAGE_MODELS)
+            .filter(([id]) => !isModelAllowed || isModelAllowed(id))
+            .map(([modelId, locale]) => {
+              const label = getLanguageLabel(locale);
+              return (
+                <SelectItem key={modelId} value={modelId}>
+                  {label === locale ? getLanguageLabel(locale.split("-")[0]) : label}
+                </SelectItem>
+              );
+            })}
         </SelectContent>
       </Select>
     </div>
