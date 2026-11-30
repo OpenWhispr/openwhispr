@@ -1104,6 +1104,16 @@ test("the launch wipe runs before the logger, catalog and core managers, then re
   // before the wipe took .env's values out of the environment.
   assert.ok(at("const uiLanguage = process.env.UI_LANGUAGE || app.getLocale();") < wipe);
   assert.ok(at("changeLanguage(uiLanguage);") < at("dialog.showErrorBox("));
+  // A wipe that didn't finish keeps the app closed.
+  assert.match(
+    startApp,
+    /i18nMain\.t\("startup\.localDataWipe\.title"\),[\s\S]*?\);\s+app\.exit\(1\);\s+return;\s+\}\s+if \(wiped\)/
+  );
+  // The restart a workspace removal asks for mid-startup shows no startup error.
+  assert.match(
+    main,
+    /startApp\(\)\.catch\(\(error\) => \{[\s\S]*?if \(isShuttingDown\) return;\s+dialog\.showErrorBox\(/
+  );
 });
 
 // The scripts run without the app, so they carry their own copy of the lists.
@@ -1143,14 +1153,56 @@ test("the MDM scripts keep their root and SYSTEM safeguards", () => {
   const scripts = path.join(__dirname, "../../scripts/mdm");
   const bash = fs.readFileSync(path.join(scripts, "wipe-local-data-macos.sh"), "utf8");
   const powershell = fs.readFileSync(path.join(scripts, "wipe-local-data-windows.ps1"), "utf8");
-  // A home is its user ID's account's only if it is that account's home.
+  // A home is its user ID's account's only if it is that account's home, and
+  // one whose account is gone is cleaned as root only while nothing runs as it.
   assert.match(bash, /getpwuid\(\$ARGV\[0\]\)\)\[7\][\s\S]*== "\$home_real" \]\] &&\s+run_as=/);
+  for (const line of [
+    '[[ -n "$account_home" && "$(cd -P "$account_home" 2>/dev/null && /bin/pwd -P)" == "$home_real" ]] &&',
+    'if [[ -z "$run_as" ]] && pgrep -u "$owner_uid" >/dev/null; then',
+    // Root writes no audit line, and deletes no keychain item, for it.
+    'as_root || user="$(id -un "$owner_uid" 2>/dev/null)" || user=""',
+    '[[ -n "$run_as" || $EUID -ne 0 ]] || return 0',
+    'if [[ -n "$run_as" && -n "$console_user" && "$console_user" != root',
+  ])
+    assert.ok(bash.includes(line), line);
   // macOS's sudo keeps root's HOME, and security finds keychains through it.
   assert.match(bash, /sudo -H -u "\$console_user" \\\s+security delete-generic-password/);
   // POSIX semantics: a file held open with share-delete goes at once.
   assert.match(powershell, /uint flags = 0x13;/);
-  // A folder listed for two accounts is the signed-in one's.
-  assert.match(powershell, /-not \$profileSids\[\$localPath\] -or \$signedIn -contains \$_\.SID/);
+  // A folder listed for two accounts, by any path to it, is the signed-in one's.
+  assert.ok(
+    powershell.includes(
+      'if (-not $held -or $signedIn -contains $_.SID -or ($signedIn -notcontains $held -and (Get-ProfileUser $held) -eq "unknown"))'
+    )
+  );
+  assert.ok(
+    powershell.includes(
+      "$localPath = try { [OpenWhisprNative]::RealPath($listed) } catch { & $fullPath $listed }"
+    )
+  );
+  // A profile keeps data in the shared folders by either path to it.
+  assert.ok(
+    powershell.includes(
+      "$failed = $sharedFailed -and ($listedPath -notmatch '^[\\x21-\\x7E]*$' -or $profilePath -notmatch '^[\\x21-\\x7E]*$')"
+    )
+  );
+  // The record: no table with a computed column, and no more than 64 MiB of it.
+  assert.ok(
+    powershell.includes(
+      "\" AND NOT EXISTS (SELECT 1 FROM pragma_table_xinfo('note_mirror_files') WHERE lower(name) IN ('base_path', 'rel_path', 'kind', 'content_hash') AND (hidden IN (2, 3) OR dflt_value IS NOT NULL))\""
+    )
+  );
+  assert.ok(powershell.includes("GLOB 'CREATE TABLE note_mirror_files[ (]*'$computed\" 1"));
+  assert.ok(powershell.includes("if ((left -= (row[i] == null ? 0 : row[i].Length) + 1) < 0)"));
+  // The marker, which makes the app wipe, is made where its path says or not at all.
+  assert.match(
+    powershell,
+    /if \(-not \$existing\) \{ \[OpenWhisprNative\]::CreateNew\(\$marker\) \}/
+  );
+  assert.match(
+    powershell,
+    /CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT[\s\S]*?here = IsAt\(file, path\);[\s\S]*?if \(!here\) SetFileInformationByHandle\(file, 4,/
+  );
 });
 
 // The macOS script with stand-ins for what it reaches outside the home: never
@@ -1226,6 +1278,106 @@ test(
     );
     assert.equal(exists(real, "audio", "1.webm"), true);
     assert.equal(exists(home, ".cache", "openwhispr", "qdrant-data", "item"), true);
+  }
+);
+
+// A link put in the notes folder's place may lead anywhere; the database stays
+// so a run again still knows which files are the mirror's.
+test(
+  "the macOS script keeps the database for a notes folder that now leads elsewhere",
+  { skip: process.platform === "win32" },
+  async () => {
+    const home = path.join(root, "home");
+    const userData = path.join(home, "Library", "Application Support", "open-whispr");
+    const vault = path.join(home, "Documents", "Vault");
+    mirrorWrote(userData, vault, "Personal/1-a.md", mirrored(1));
+    const recorded = fs.realpathSync(vault);
+    const moved = path.join(home, "Documents", "Moved");
+    fs.renameSync(vault, moved);
+    fs.symlinkSync(moved, vault);
+    assert.throws(
+      () => macosScript()(home),
+      (error) =>
+        error.status === 1 && error.stderr.includes(`Skipped ${recorded}: it now leads elsewhere`)
+    );
+    assert.equal(exists(userData, "transcriptions.db"), true);
+    assert.equal(exists(moved, "Personal", "1-a.md"), true);
+  }
+);
+
+// A record whose entries hold more than the script reads fails the run at once
+// rather than holding it for hours.
+test(
+  "the macOS script keeps the database when the notes record is too large to read",
+  { skip: process.platform === "win32" },
+  async () => {
+    const home = path.join(root, "home");
+    const userData = path.join(home, "Library", "Application Support", "open-whispr");
+    fs.mkdirSync(userData, { recursive: true });
+    const db = new (require("better-sqlite3"))(path.join(userData, "transcriptions.db"));
+    db.exec(`CREATE TABLE note_mirror_files (
+      base_path TEXT NOT NULL, rel_path TEXT NOT NULL, owner_id INTEGER, kind TEXT NOT NULL,
+      content_hash TEXT, PRIMARY KEY (base_path, rel_path))`);
+    const insert = db.prepare("INSERT INTO note_mirror_files VALUES (?, ?, 1, 'note', NULL)");
+    const long = `${home}/${"a".repeat(1 << 20)}`;
+    for (let i = 0; i < 70; i++) insert.run(long, `${i}.md`);
+    db.close();
+    assert.throws(
+      () => macosScript()(home),
+      (error) => error.status === 1 && error.stderr.includes("it holds more than 64 MiB")
+    );
+    assert.equal(exists(userData, "transcriptions.db"), true);
+  }
+);
+
+// A column computed, or filled in from a default, is built and sorted for every
+// row on every read, whatever the output: the app's table has neither, so such
+// a table is none of its record.
+test(
+  "the macOS script reads no record from a table whose columns are built on every read",
+  { skip: process.platform === "win32" },
+  async () => {
+    const userData = path.join(root, "home", "Library", "Application Support", "open-whispr");
+    for (const columns of [
+      "base_path TEXT GENERATED ALWAYS AS (printf('%.*c', 1048576, 'a'))",
+      // Added after the rows, so every one of them reads the default.
+      null,
+    ]) {
+      fs.mkdirSync(userData, { recursive: true });
+      const db = new (require("better-sqlite3"))(path.join(userData, "transcriptions.db"));
+      db.exec(`CREATE TABLE note_mirror_files (
+        rel_path TEXT NOT NULL, owner_id INTEGER, kind TEXT NOT NULL, content_hash TEXT
+        ${columns ? `, ${columns}` : ""})`);
+      const insert = db.prepare(
+        "INSERT INTO note_mirror_files (rel_path, kind) VALUES (?, 'note')"
+      );
+      for (let i = 0; i < 70; i++) insert.run(`${i}.md`);
+      if (!columns)
+        db.exec(
+          `ALTER TABLE note_mirror_files ADD COLUMN base_path TEXT DEFAULT '${"a".repeat(1 << 20)}'`
+        );
+      db.close();
+      assert.match(macosScript()(path.join(root, "home")), /Removed OpenWhispr local data/);
+      assert.equal(exists(userData, "transcriptions.db"), false);
+    }
+  }
+);
+
+// A column the scripts don't read, as a later app version might add with a
+// default, leaves the record readable.
+test(
+  "the macOS script still reads a record whose other columns have defaults",
+  { skip: process.platform === "win32" },
+  async () => {
+    const home = path.join(root, "home");
+    const userData = path.join(home, "Library", "Application Support", "open-whispr");
+    const vault = path.join(home, "Vault");
+    mirrorWrote(userData, vault, "Personal/1-a.md", mirrored(1));
+    const db = new (require("better-sqlite3"))(path.join(userData, "transcriptions.db"));
+    db.exec("ALTER TABLE note_mirror_files ADD COLUMN synced INTEGER NOT NULL DEFAULT 0");
+    db.close();
+    assert.match(macosScript()(home), /Removed OpenWhispr local data/);
+    assert.equal(exists(vault, "Personal", "1-a.md"), false);
   }
 );
 

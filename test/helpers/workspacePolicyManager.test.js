@@ -1646,6 +1646,42 @@ test("an older answer the run doesn't enforce can't hide a removal", async (t) =
   assert.deepEqual(context.removals, [{ accountId: "account-a", ...removal }]);
 });
 
+// Leaving the workspace with the newest policy for one whose policy is older
+// makes the merged answer look older, and the downgrade guard keeps the old
+// policy; a removal from the workspace joined is still heard, after a restart too.
+test("a removal from a workspace joined since a newer policy is still heard", async (t) => {
+  const managedSince = (updatedAt, workspaceIds) => () =>
+    response(200, { data: { ...validPolicy(updatedAt).data, managedBy: workspaceIds } });
+  for (const restart of [false, true]) {
+    const context = removalSetup([
+      managedSince("2026-11-10T00:00:00.000Z", ["workspace-2"]),
+      managedSince("2026-10-01T00:00:00.000Z", ["workspace-1"]),
+      () => unmanagedWith(removedFrom),
+    ]);
+    t.after(context.cleanup);
+    await context.lookup();
+    await context.lookup();
+    if (!restart) {
+      await context.lookup();
+      assert.deepEqual(context.removals, [{ accountId: "account-a", ...removal }]);
+      continue;
+    }
+    const removals = [];
+    const restarted = createWorkspacePolicyManager({
+      cachePath: context.cachePath,
+      getApiUrl: () => "https://api.openwhispr.test",
+      getAppVersion: () => "1.8.1",
+      proxyFetch: async () => unmanagedWith(removedFrom),
+      tokenStore: { getState: () => ({ ...context.tokenState }) },
+      getValidatedAccountId: () => "account-a",
+      onWorkspaceRemoval: (reported) => void removals.push(reported),
+      logger: { error() {}, warn() {} },
+    });
+    await restarted.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+    assert.deepEqual(removals, [{ accountId: "account-a", ...removal }]);
+  }
+});
+
 // A rotated bearer's first lookup can come before its binding, when the
 // account's last verdict, the one that names the removing workspace, can't be
 // read for it yet. Its label may already name the account, or nothing yet (a

@@ -347,6 +347,17 @@ function createWorkspacePolicyManager({
       validTimestamp(data.policyUpdatedAt) &&
       Date.parse(data.policyUpdatedAt) < Date.parse(current.data.policyUpdatedAt)
     ) {
+      // Its policy stays, but a workspace the newer answer names (one joined
+      // whose policy is older) still has its removal matched (reportRemoval).
+      const kept = Array.isArray(current.data.managedBy) ? current.data.managedBy : [];
+      const joined = Array.isArray(data.managedBy)
+        ? data.managedBy.filter((workspaceId) => !kept.includes(workspaceId))
+        : [];
+      if (joined.length > 0) {
+        current = { ...current, data: { ...current.data, managedBy: [...kept, ...joined] } };
+        snapshots.set(key, current);
+        saveVerdict(identity, current.data);
+      }
       return publicSnapshot(identity, current.data, "current", current.revision);
     }
 

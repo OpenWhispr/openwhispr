@@ -309,6 +309,8 @@ async function removeLocalData({ includeModels, roots = defaultRoots(), auditLog
       // The notes the user moved elsewhere behind a link, the notes folder's own
       // included, stay for them to delete, and the database still goes, as with
       // an unplugged drive: kept, it would hold the wipe back at every launch.
+      // A moved notes folder the app has since recorded at its new place is
+      // cleaned there, by its own key's pass (recordedAtRealPath).
       const notesMirror = require("./markdownMirror");
       for (const link of notesMirror.removeMirroredFiles(basePath, entries)) {
         if (link === basePath && recordedAtRealPath(basePath, entries, mirrored)) {

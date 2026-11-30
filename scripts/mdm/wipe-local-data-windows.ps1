@@ -169,6 +169,7 @@ public static class OpenWhisprNative {
   [DllImport("winsqlite3.dll")] static extern int sqlite3_finalize(IntPtr stmt);
   [DllImport("winsqlite3.dll")] static extern int sqlite3_close_v2(IntPtr db);
   [DllImport("winsqlite3.dll")] static extern IntPtr sqlite3_errmsg16(IntPtr db);
+  [DllImport("winsqlite3.dll")] public static extern int sqlite3_libversion_number();
 
   public static List<string[]> Query(string path, string sql, int columns) {
     IntPtr db, stmt;
@@ -178,9 +179,16 @@ public static class OpenWhisprNative {
       if (rc != 0 || sqlite3_prepare16_v2(db, sql, -1, out stmt, IntPtr.Zero) != 0) throw Failure(db);
       try {
         var rows = new List<string[]>();
+        // As the macOS script bounds it, a record holds no more than 64 Mi
+        // characters, a separator counted for each field, so one whose rows
+        // hold more can't hold up the profiles after it.
+        long left = 64L << 20;
         while ((rc = sqlite3_step(stmt)) == 100) {
           var row = new string[columns];
-          for (int i = 0; i < columns; i++) row[i] = Marshal.PtrToStringUni(sqlite3_column_text16(stmt, i));
+          for (int i = 0; i < columns; i++) {
+            row[i] = Marshal.PtrToStringUni(sqlite3_column_text16(stmt, i));
+            if ((left -= (row[i] == null ? 0 : row[i].Length) + 1) < 0) throw new Exception("it holds more than 64 MiB");
+          }
           rows.Add(row);
         }
         if (rc != 101) throw Failure(db);
@@ -253,6 +261,25 @@ public static class OpenWhisprNative {
       if (!SetFileInformationByHandle(file, 21, ref flags, 4)) throw new Win32Exception();
     }
   }
+
+  // Creates an empty file at path, where there is none, through a handle that
+  // shows it is there; one a junction swapped in on the way led elsewhere is
+  // deleted again through that handle.
+  public static void CreateNew(string path) {
+    // GENERIC_WRITE and DELETE, not shared, CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT.
+    using (var file = CreateFileW(Extended(path), 0x40010000, 0, IntPtr.Zero, 1, 0x00200000, IntPtr.Zero)) {
+      if (file.IsInvalid) throw new Win32Exception();
+      bool here = false;
+      try {
+        here = IsAt(file, path);
+      } finally {
+        // FileDispositionInfo, which every file system takes: no one else has it open.
+        uint delete = 1;
+        if (!here) SetFileInformationByHandle(file, 4, ref delete, 4);
+      }
+      if (!here) throw new Exception("it is reached through a junction or link");
+    }
+  }
 }
 "@
 }
@@ -317,8 +344,14 @@ function Remove-MirroredFiles([string]$UserData, [string]$ProfilePath, [string]$
       $copied = Join-Path $copy.FullName "transcriptions.db"
       # A version from before the mirror kept its record names no file, and only
       # a plain table its own SQL names is the app's, never a virtual one whose
-      # module would run as SYSTEM on a file the user made.
-      $rows = if ((Read-Sqlite $copied "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'note_mirror_files' AND sql GLOB 'CREATE TABLE note_mirror_files[ (]*'" 1).Count) {
+      # module would run as SYSTEM on a file the user made, nor one whose
+      # columns read here are computed or filled in from a default (the app's
+      # aren't), which every read builds, and sorts, for every row. SQLite tells them
+      # from 3.26, and one older than 3.31 can't read a computed column at all.
+      $computed = if ([OpenWhisprNative]::sqlite3_libversion_number() -ge 3026000) {
+        " AND NOT EXISTS (SELECT 1 FROM pragma_table_xinfo('note_mirror_files') WHERE lower(name) IN ('base_path', 'rel_path', 'kind', 'content_hash') AND (hidden IN (2, 3) OR dflt_value IS NOT NULL))"
+      }
+      $rows = if ((Read-Sqlite $copied "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'note_mirror_files' AND sql GLOB 'CREATE TABLE note_mirror_files[ (]*'$computed" 1).Count) {
         Read-Sqlite $copied "SELECT base_path, rel_path, kind, content_hash FROM note_mirror_files ORDER BY base_path, rel_path" 4
       }
     } finally {
@@ -525,10 +558,15 @@ $profileSids = @{}
 # Users' profiles only: SYSTEM and the service accounts run this script.
 Get-CimInstance Win32_UserProfile | Where-Object { -not $_.Special -and $_.LocalPath } |
   ForEach-Object {
-    # A folder listed twice (a stale entry beside the live one) counts as its
-    # signed-in user's.
-    $localPath = & $fullPath $_.LocalPath
-    if (-not $profileSids[$localPath] -or $signedIn -contains $_.SID) { $profileSids[$localPath] = $_.SID }
+    # A folder listed twice (a stale entry beside the live one, maybe by another
+    # path to it) counts as its signed-in user's, else as the one whose account
+    # still exists.
+    $listed = $_.LocalPath
+    $localPath = try { [OpenWhisprNative]::RealPath($listed) } catch { & $fullPath $listed }
+    $held = $profileSids[$localPath]
+    if (-not $held -or $signedIn -contains $_.SID -or ($signedIn -notcontains $held -and (Get-ProfileUser $held) -eq "unknown")) {
+      $profileSids[$localPath] = $_.SID
+    }
   }
 $someoneSignedIn = @($signedIn | Where-Object { $profileSids.Values -contains $_ }).Count -gt 0
 
@@ -616,31 +654,30 @@ foreach ($leftover in Get-ChildItem -LiteralPath $tempRoot -Filter "wipe-local-d
 foreach ($profilePath in $profilePaths) {
   # As Test-RealFolder compares it with paths built on it.
   $profilePath = & $fullPath $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($profilePath)
-  $sid = $profileSids[$profilePath]
-  if ($sid -and $signedIn -contains $sid) {
-    Write-Warning "Skipped $($profilePath): its user is signed in. Run again after they sign out."
-    $script:failed = $true
-    continue
-  }
-  # A profile named by another path to it (C:\Documents and Settings\name)
-  # can't be told apart from one whose user is signed in.
-  if (-not $sid -and $someoneSignedIn) {
-    Write-Warning "Skipped $($profilePath): it isn't the path Windows lists for a user profile, and a user is signed in. Name the profile by that path, or run again when no one is signed in."
-    $script:failed = $true
-    continue
-  }
   # As IsAt compares the paths built on it (a short name, or C:\Users moved to
-  # another drive through a junction); users can't swap the profile folder itself.
+  # another drive through a junction), and as profiles are listed above; users
+  # can't swap the profile folder itself.
   $listedPath = $profilePath
   $profilePath = try { [OpenWhisprNative]::RealPath($profilePath) } catch { $profilePath }
-  # Named by another path to it while no one is signed in: its user is the one
-  # Windows lists at its real path.
-  if (-not $sid) { $sid = $profileSids[$profilePath] }
+  $sid = $profileSids[$profilePath]
+  if ($sid -and $signedIn -contains $sid) {
+    Write-Warning "Skipped $($listedPath): its user is signed in. Run again after they sign out."
+    $script:failed = $true
+    continue
+  }
+  # A folder Windows doesn't list for a user profile can't be told apart from
+  # one whose user is signed in.
+  if (-not $sid -and $someoneSignedIn) {
+    Write-Warning "Skipped $($listedPath): it isn't a user profile Windows lists, and a user is signed in. Run again when no one is signed in."
+    $script:failed = $true
+    continue
+  }
   # Counted per profile, so "Removed" names only profiles where nothing failed.
   $failedBefore = $failed
   # By default only a profile whose path has spaces or non-ASCII characters
-  # keeps data in the shared folders (getSafeTempDir, modelDirUtils).
-  $failed = $sharedFailed -and $listedPath -notmatch '^[\x21-\x7E]*$'
+  # keeps data in the shared folders (getSafeTempDir, modelDirUtils), by either
+  # path to it.
+  $failed = $sharedFailed -and ($listedPath -notmatch '^[\x21-\x7E]*$' -or $profilePath -notmatch '^[\x21-\x7E]*$')
   # Named after package.json's "name", as Electron names it.
   $userData = Join-Path $profilePath "AppData\Roaming\open-whispr"
   # Marked before anything goes, so a run cut short leaves the app to finish the
@@ -658,7 +695,7 @@ foreach ($profilePath in $profilePaths) {
         Remove-Entry $existing
         $existing = $null
       }
-      if (-not $existing) { [IO.File]::Open($marker, "CreateNew").Dispose() }
+      if (-not $existing) { [OpenWhisprNative]::CreateNew($marker) }
     } catch {
       Write-Warning "Skipped $($profilePath): it can't be marked for OpenWhispr to finish the wipe ($_)"
       $failed = $true

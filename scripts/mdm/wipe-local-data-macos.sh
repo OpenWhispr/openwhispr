@@ -178,11 +178,13 @@ remove_if_emptied() {
 # file, as the audit writer below opens its file, so a FIFO the user swaps in
 # after the checks can't hold the run, nor can a sparse file that takes no room
 # but would take days to read. The app can't read a note over 512 MiB either.
-# A home's record is bounded too, in files and in what they hold together, so
-# one home can't hold up the homes after it for hours.
+# A home's record is bounded too, in files, in what its entries hold and in
+# what those files hold together, so one home can't hold up the homes after it
+# for hours.
 max_note_bytes=$((512 << 20))
 max_database_bytes=$((4 << 30))
 max_mirror_rows=50000
+max_record_bytes=$((64 << 20))
 max_mirror_bytes=$((4 << 30))
 read_regular_file='use Fcntl;
   local $/ = "\0"; my $file = <STDIN>; defined $file or exit 1; chomp $file;
@@ -239,16 +241,22 @@ remove_mirrored_files() {
     [[ -z "$run_as" ]] || chown "$owner_uid" "$snapshot"/* || read_failed=1
     # A version from before the mirror kept its record names no file, and only
     # a plain table its own SQL names is the app's, never a virtual one whose
-    # module would run on a file the user made. Opened read-write, since
+    # module would run on a file the user made, nor one whose columns read here
+    # are computed or filled in from a default (the app's aren't), which every
+    # read builds, and sorts, for every row. Opened read-write, since
     # macOS's sqlite3 can't open a WAL database read-only once its app has
     # closed it, but never created, so a copy gone missing fails.
     [[ -z "$read_failed" ]] && rows="$(as_owner_run sqlite3 -init /dev/null "file:$db?mode=rw" \
-      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'note_mirror_files' AND sql GLOB 'CREATE TABLE note_mirror_files[ (]*'")" &&
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'note_mirror_files' AND sql GLOB 'CREATE TABLE note_mirror_files[ (]*' AND NOT EXISTS (SELECT 1 FROM pragma_table_xinfo('note_mirror_files') WHERE lower(name) IN ('base_path', 'rel_path', 'kind', 'content_hash') AND (hidden IN (2, 3) OR dflt_value IS NOT NULL))")" &&
       { [[ -z "$rows" ]] || { [[ -z "$journal" ]] && rows="$(as_owner_run sqlite3 -init /dev/null -ascii "file:$db?mode=rw" \
-        "SELECT base_path, rel_path, kind, content_hash FROM note_mirror_files ORDER BY base_path, rel_path LIMIT $((max_mirror_rows + 1))")"; }; } &&
+        "SELECT base_path, rel_path, kind, content_hash FROM note_mirror_files ORDER BY base_path, rel_path LIMIT $((max_mirror_rows + 1))" |
+        head -c $((max_record_bytes + 1)))"; }; } &&
       { (($(printf '%s' "$rows" | tr -cd '\036' | wc -c) <= max_mirror_rows)) ||
         read_failed=": it lists more than $max_mirror_rows entries"; } ||
       read_failed=1
+    # Cut off there, sqlite3 itself fails too, so this is checked whatever the read gave.
+    (($(printf '%s' "$rows" | wc -c) <= max_record_bytes)) ||
+      read_failed=": it holds more than $((max_record_bytes >> 20)) MiB"
     rm -rf "$snapshot" && trap - EXIT
   else
     read_failed=1
