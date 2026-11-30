@@ -12,6 +12,7 @@ import {
   setProviderCredential,
   subscribeProviderCredentialChanges,
 } from '@/services/providers/ProviderCredentials';
+import { dlog } from '@/android/lib/debugLog';
 import { LIVE_MODEL, isLiveProvider } from '../providers/liveMeeting';
 import { OPENROUTER_MODELS, RETIRING, TEXT_DEFAULT } from './androidModels';
 import type { KeyProviderId } from './keyCheck';
@@ -128,5 +129,6 @@ export async function applyKeyToTasks(
 ): Promise<void> {
   await saveKey(provider, apiKey);
   const ordered = SHEET_TASKS.filter((task) => tasks.includes(task));
+  dlog.info('set', 'api_key.tasks', { provider, count: ordered.length });
   for (const task of ordered) await runTaskOnKey(provider, task);
 }

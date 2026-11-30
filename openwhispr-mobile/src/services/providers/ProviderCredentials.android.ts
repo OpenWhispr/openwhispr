@@ -4,6 +4,35 @@ import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
 import { isSecureHttpEndpoint, normalizeBaseUrl } from '@/android/shared/lib/providerEndpoints';
 import modelCatalog from '@/config/providerCatalog.json';
 
+// The provider a credential reference names, for the debug log: `provider.openai` → `openai`, a
+// custom server's `custom.<hash>` → `custom`. The key and the endpoint are never logged.
+function credentialProvider(reference: string): string {
+  return reference.startsWith('provider.')
+    ? reference.slice('provider.'.length)
+    : reference.split('.')[0];
+}
+function logCredential(
+  action: 'saved' | 'removed' | 'cleared',
+  reference?: string,
+  error?: unknown,
+): void {
+  try {
+    const { dlog } = require('@/android/lib/debugLog') as typeof import('@/android/lib/debugLog');
+    if (error)
+      dlog.failure('set', 'api_key.failed', error, {
+        action,
+        provider: reference ? credentialProvider(reference) : undefined,
+      });
+    else
+      dlog.info('set', 'api_key', {
+        action,
+        provider: reference ? credentialProvider(reference) : undefined,
+      });
+  } catch {
+    /* The log never changes a key. */
+  }
+}
+
 export interface ProviderCredential {
   apiKey: string;
 }
@@ -165,7 +194,13 @@ export async function setProviderCredential(
     );
     registry[reference] = 'active';
     await writeRegistry(registry);
-  }, 'Unable to save provider credential');
+  }, 'Unable to save provider credential').then(
+    () => logCredential('saved', reference),
+    (error: unknown) => {
+      logCredential('saved', reference, error);
+      throw error;
+    },
+  );
 }
 
 export async function getProviderCredential(reference: string): Promise<ProviderCredential | null> {
@@ -195,7 +230,13 @@ export async function removeProviderCredential(reference: string): Promise<void>
     delete registry[reference];
     if (Object.keys(registry).length) await writeRegistry(registry);
     else await SecureStore.deleteItemAsync(REGISTRY_KEY, SECURE_OPTIONS);
-  }, 'Unable to remove provider credential');
+  }, 'Unable to remove provider credential').then(
+    () => logCredential('removed', reference),
+    (error: unknown) => {
+      logCredential('removed', reference, error);
+      throw error;
+    },
+  );
 }
 
 async function eraseAllCredentials(onRemoved?: () => void): Promise<void> {
@@ -219,6 +260,12 @@ export async function clearProviderCredentials(): Promise<void> {
   await serialize(
     () => eraseAllCredentials(() => notifyCredentialChange(null)),
     'Unable to clear provider credentials',
+  ).then(
+    () => logCredential('cleared'),
+    (error: unknown) => {
+      logCredential('cleared', undefined, error);
+      throw error;
+    },
   );
 }
 

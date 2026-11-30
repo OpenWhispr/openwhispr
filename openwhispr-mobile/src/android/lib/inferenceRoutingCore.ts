@@ -105,6 +105,25 @@ export function createInferenceRouting(routingPolicy?: InferenceRoutingPolicy) {
       policy,
     });
     if (!result.ok) {
+      try {
+        const { dlog } =
+          require('@/android/lib/debugLog') as typeof import('@/android/lib/debugLog');
+        // A route the policy or the selection refused: the scope, what was asked for and the
+        // policy's state. Ids only; never the endpoint or the key reference.
+        dlog.warn('set', 'route.refused', {
+          scope,
+          code: result.code,
+          mode: selection.mode,
+          provider: selection.providerId,
+          model: selection.modelId,
+          status: policy.status,
+          private:
+            !allowRemoteContent &&
+            (privateContent || useProcessingModeStore.getState().activeMode === 'private'),
+        });
+      } catch {
+        /* The log never changes a route. */
+      }
       const messages: Record<RouteErrorCode, string> = {
         PRIVATE_CONTENT: 'Private content cannot be sent to a provider without your confirmation.',
         POLICY_UNRESOLVED: 'Organization policy is unavailable. Try again when connected.',
