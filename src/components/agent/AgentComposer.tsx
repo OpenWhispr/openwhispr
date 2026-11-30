@@ -22,6 +22,8 @@ interface AgentComposerProps {
   onCall?: () => void;
   /** A take is still transcribing, or a reply is running. */
   micDisabled: boolean;
+  /** A take is still transcribing, or a reply is running, even one a take may answer. */
+  callDisabled?: boolean;
   /** Voice input is unavailable with this transcription provider. */
   micUnavailableHint?: string;
   /** Takes the keyboard once the window has it. */
@@ -44,6 +46,7 @@ export function AgentComposer({
   onMic,
   onCall,
   micDisabled,
+  callDisabled = false,
   micUnavailableHint,
   focused,
   header,
@@ -114,7 +117,7 @@ export function AgentComposer({
             <button
               type="button"
               onClick={onCall}
-              disabled={micDisabled}
+              disabled={callDisabled}
               aria-label={t("agentWindow.call.actions.start")}
               title={t("agentWindow.call.actions.start")}
               className={ICON_BUTTON}

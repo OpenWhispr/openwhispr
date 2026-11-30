@@ -882,14 +882,16 @@ export default function AgentWindow() {
     answersCard: (text) => {
       const card = pendingCardRef.current;
       if (card?.interaction !== "questions") return false;
-      // The card moved to its next question while the user spoke (a pick on it):
-      // the words were for the one before, so the one on screen is asked again.
+      // The card moved on while the user spoke (a pick on it, or another card in
+      // its place): the words were for the one before, so the one on screen is asked again.
       const spokenTo = callQuestionRef.current;
-      if (spokenTo?.key === card.key && spokenTo.step !== questionStep(card.key)) {
+      if (spokenTo && (spokenTo.key !== card.key || spokenTo.step !== questionStep(card.key))) {
         dispatch({ type: "notice", notice: "agentWindow.notices.answerAgain" });
         return true;
       }
       answerWithText(card.key, text, { append: true });
+      // Moved on by this answer, not by the user: words already on their way go to the next question.
+      if (spokenTo) callQuestionRef.current = { key: card.key, step: questionStep(card.key) };
       return true;
     },
     onSpeechStart: () => {
@@ -1734,6 +1736,7 @@ export default function AgentWindow() {
       }
       micUnavailableHint={micHint}
       micDisabled={micBlocked}
+      callDisabled={busy || transcribing}
       expandCue={placement === "compact" && nudge.cue}
       inModal={placement === "modal"}
       onAction={handlePillAction}
@@ -1788,6 +1791,7 @@ export default function AgentWindow() {
         onMic={inModal ? () => void startListening() : undefined}
         onCall={inModal ? () => void startCall() : undefined}
         micDisabled={micBlocked}
+        callDisabled={busy || transcribing}
         micUnavailableHint={micHint}
         focused={
           surface.shown &&

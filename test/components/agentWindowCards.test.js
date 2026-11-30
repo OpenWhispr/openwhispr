@@ -2136,6 +2136,22 @@ async function callTurn(view, text, turn = {}) {
   return ended;
 }
 
+test("Call stays off while a turn waits on a card that a take may answer", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.chat({
+    busy: true,
+    messages: [
+      { id: "u1", role: "user", content: "Plan it", isStreaming: false },
+      reply([askUser]),
+    ],
+  });
+  await view.ask("c1", TEXT_QUESTION);
+  await view.settle();
+
+  assert.equal(view.button("Start Voice Agent").disabled, true, "the turn wasn't sent for speech");
+});
+
 test("a call's words for a question the card moved past ask the one on screen again", async (t) => {
   const view = await mountWindow(t);
   await React.act(async () => view.main.handlers.open({ layout: "typing" }));
@@ -2173,6 +2189,37 @@ test("a call's words for a question the card moved past ask the one on screen ag
   await React.act(async () => options.onSpeechStart());
   await React.act(async () => options.answersCard("Sam"));
   assert.deepEqual(draft(), { owner: "Sam" });
+});
+
+test("a call's answers spoken back to back answer a question stack in turn", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.chat({
+    busy: true,
+    messages: [
+      { id: "u1", role: "user", content: "Plan it", isStreaming: false },
+      reply([askUser]),
+    ],
+  });
+  const results = await view.ask("c1", {
+    kind: "questions",
+    questions: [...TEXT_QUESTION.questions, { id: "owner", kind: "text", prompt: "Who owns it?" }],
+  });
+  await view.settle();
+  const { options } = globalThis.__call;
+
+  // "Friday." [pause] "Sam.": the second began before the first was heard.
+  await React.act(async () => options.onSpeechStart());
+  await React.act(async () => options.onSpeechStart());
+  await React.act(async () => options.answersCard("Friday"));
+  await React.act(async () => options.answersCard("Sam"));
+  await view.settle();
+
+  assert.doesNotMatch(view.host.textContent, /Answer this question again/);
+  assert.deepEqual(results, [
+    { status: "answered", answers: { deadline: "Friday", owner: "Sam" } },
+  ]);
 });
 
 test("a call types an answer into the field the user is in as they speak, and stays in its pill", async (t) => {

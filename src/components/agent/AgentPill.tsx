@@ -29,8 +29,10 @@ interface AgentPillProps {
   noticeDetail?: string;
   /** Voice input is unavailable with this transcription provider: Mic is off. */
   micUnavailableHint?: string;
-  /** A take is still transcribing, or a reply is running: Mic and Call are off. */
+  /** A take is still transcribing, or a reply is running. */
   micDisabled?: boolean;
+  /** A take is still transcribing, or a reply is running, even one a take may answer: Call is off. */
+  callDisabled?: boolean;
   /** A card waits on the user: Expand pulses blue until the modal opens to it. */
   expandCue?: boolean;
   /** Inside the modal the pill is a shade apart from the panel it sits on. */
@@ -49,6 +51,7 @@ export function AgentPill({
   noticeDetail,
   micUnavailableHint,
   micDisabled = false,
+  callDisabled = false,
   expandCue = false,
   inModal = false,
   onAction,
@@ -109,7 +112,7 @@ export function AgentPill({
               onClick={() => onAction(button)}
               disabled={
                 (button === "mic" && (micDisabled || Boolean(unavailable))) ||
-                (button === "call" && micDisabled)
+                (button === "call" && callDisabled)
               }
               aria-label={t(label)}
               title={unavailable ?? t(label)}
