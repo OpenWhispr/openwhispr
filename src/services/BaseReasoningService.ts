@@ -1,6 +1,6 @@
 import { getCleanupSystemPrompt } from "../config/prompts";
 import { getSettings } from "../stores/settingsStore";
-import { resolveCleanupLanguage } from "../utils/chineseScript";
+import { resolveCleanupLanguage, type ChineseScriptTarget } from "../utils/chineseScript";
 import { getLlmDictionaryWords } from "../utils/snippets";
 import type { InferenceScope } from "../config/inferenceScopes";
 import type { DictationToneStyle } from "../config/toneStyle";
@@ -26,7 +26,7 @@ export interface ReasoningConfig {
   /** Suffix-free prompt used when a screenshot-carrying request is retried text-only. */
   textOnlySystemPrompt?: string;
   language?: string;
-  cleanupScript?: "simplified" | "traditional";
+  cleanupScript?: ChineseScriptTarget;
   requireCompleteOutput?: boolean;
   /** Bundled local server only; callers must validate the decoded response. */
   responseFormat?: { type: "json_object"; schema: Record<string, unknown> };

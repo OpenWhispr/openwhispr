@@ -45,9 +45,11 @@ function getConverters() {
       // twp includes Taiwan phrase variants (軟體) that plain tw misses.
       toSimplified: OpenCC.Converter({ from: "twp", to: "cn" }),
       toTraditional: OpenCC.Converter({ from: "cn", to: "twp" }),
-      // Character tables only. Unlike twp, they leave text already in the target
-      // script unchanged (twp → cn turns 么 into 幺), so a difference means some
-      // character is still in the other script.
+      // Standard t and cn tables, without Taiwan variants. Unlike twp, they leave
+      // text already in the target script unchanged (twp → cn turns 么 into 幺), so a
+      // difference means some character is still in the other script. Trade-offs:
+      // cn → t also rewrites some correct Taiwan and Hong Kong forms (台, 吃, 于, 晒),
+      // so those replies take the full pass; t → cn keeps a leftover 著.
       toSimplifiedCharacters: OpenCC.Converter({ from: "t", to: "cn" }),
       toTraditionalCharacters: OpenCC.Converter({ from: "cn", to: "t" }),
     }));

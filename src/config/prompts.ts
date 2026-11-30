@@ -1,6 +1,7 @@
 import { resolvePrompt } from "./prompts/index";
 import { appendToneStyleSuffix, buildWritingStyleBlock } from "./prompts/toneStyle";
 import type { DictationToneStyle, ToneStyles, ToneAppCategory } from "./toneStyle";
+import type { ChineseScriptTarget } from "../utils/chineseScript";
 import { SOURCE_FIDELITY_RULE } from "../helpers/sourceFidelity.js";
 import {
   CONNECTOR_NAMES,
@@ -27,7 +28,7 @@ export function getCleanupSystemPrompt(
   language?: string,
   uiLanguage?: string,
   toneStyle?: DictationToneStyle | null,
-  cleanupScript?: "simplified" | "traditional"
+  cleanupScript?: ChineseScriptTarget
 ): string {
   const prompt = resolvePrompt("cleanup", {
     agentName,

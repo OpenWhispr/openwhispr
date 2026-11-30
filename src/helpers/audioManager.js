@@ -1038,7 +1038,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   }
 
   // Cleanup runs before the translate step, so it still works in the STT language.
-  getCleanupLanguageContext(settings) {
+  getEffectiveCleanupLanguageContext(settings) {
     return getCleanupLanguageContext(
       this.getEffectiveSttLanguage(settings),
       settings.chineseScriptPreference
@@ -3489,7 +3489,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     };
     const runCleanup = async (currentText) => {
       if (cleanup.mode === "cloudReason") {
-        const context = this.getCleanupLanguageContext(settings);
+        const context = this.getEffectiveCleanupLanguageContext(settings);
         const customPrompt = this.getCustomPrompt();
         const reasonResult = await withSessionRefresh(async () => {
           const res = await window.electronAPI.cloudReason(currentText, {
@@ -4099,7 +4099,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           if (hasTextContent(reasoned)) processedText = reasoned;
         } else if (route.kind === "cleanup" && isCloudCleanup) {
           const customPrompt = this.getCustomPrompt();
-          const context = this.getCleanupLanguageContext(settings);
+          const context = this.getEffectiveCleanupLanguageContext(settings);
           const reasonResult = await withSessionRefresh(async () => {
             const res = await window.electronAPI.cloudReason(processedText, {
               agentName,
@@ -5369,7 +5369,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       ...(this.cleanupTakesTone(settings)
         ? resolveDictationToneStyle(settings.toneStyles, appCategory)
         : {}),
-      ...this.getCleanupLanguageContext(settings),
+      ...this.getEffectiveCleanupLanguageContext(settings),
       locale: settings.uiLanguage || "en",
     };
   }
@@ -6581,7 +6581,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           );
         } else if (route.kind === "cleanup" && isCloudCleanup) {
           const customPrompt = this.getCustomPrompt();
-          const context = this.getCleanupLanguageContext(stSettings);
+          const context = this.getEffectiveCleanupLanguageContext(stSettings);
           // ASR finished but the combined cleanup didn't: paste the raw text, as
           // any other failed cleanup does.
           if (orukeetFinal?.cleanupError) {

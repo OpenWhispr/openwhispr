@@ -3,6 +3,7 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { en as enPrompts } from "../../locales/prompts";
 import { getLanguageInstruction } from "../../utils/languageSupport";
 import { splitSharedDictionaryWords } from "../../utils/snippets";
+import type { ChineseScriptTarget } from "../../utils/chineseScript";
 import {
   PROMPT_KINDS,
   PLAIN_TEXT_RESPONSE_SUFFIX,
@@ -16,7 +17,7 @@ export interface ResolvePromptOptions {
   agentName: string | null;
   uiLanguage?: string;
   language?: string;
-  cleanupScript?: "simplified" | "traditional";
+  cleanupScript?: ChineseScriptTarget;
   customDictionary?: string[];
   targetLanguageLabel?: string;
 }
@@ -66,7 +67,7 @@ export function appendPlainTextResponseSuffix(prompt: string, requireDisposition
 // only, never a single output language, so mixed speech isn't translated. English
 // in every locale. A verbatim copy of openwhispr-api's cleanupScriptInstruction
 // (lib/prompts.ts), which builds the Cloud prompt; change both together.
-function cleanupScriptInstruction(script: "simplified" | "traditional"): string {
+function cleanupScriptInstruction(script: ChineseScriptTarget): string {
   return `Use ${script === "simplified" ? "Simplified" : "Traditional"} characters for Chinese passages. Preserve the speaker's wording and regional vocabulary. Keep each passage in its original language, including English and Japanese.`;
 }
 

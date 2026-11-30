@@ -934,7 +934,8 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                       "transcription"
                     ),
                 });
-                // The row can still contain the source if saving the translation fails.
+                // The row holds rawText until the write below saves the translation (a
+                // failed write keeps it), so translationApplied is set again from the saved row.
                 translationApplied = translated && text === rawText;
                 if (cleanupRetained && cleanupHandledScript) scriptHandledText = text;
                 if (text !== rawText) {
