@@ -69,6 +69,22 @@ function parsePolicy(value: unknown): PolicyShape | null {
   };
 }
 
+// The API sends Postgres' text form ("2026-11-27 13:00:00.123456+00"). V8 parses
+// it, but Hermes doesn't, so it is rewritten as ISO 8601 before parsing; an
+// unparseable date would discard a valid policy and block every cloud request.
+const POSTGRES_TIMESTAMP =
+  /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}(?::?\d{2})?)$/;
+
+export function parsePolicyTimestamp(value: string): number {
+  const match = POSTGRES_TIMESTAMP.exec(value.trim());
+  if (!match) return Date.parse(value);
+  const [, date, time, fraction, zone] = match;
+  const millis = fraction ? `.${fraction.padEnd(3, '0').slice(0, 3)}` : '';
+  const offset =
+    zone === 'Z' ? 'Z' : zone.length === 3 ? `${zone}:00` : zone.replace(/^([+-]\d{2}):?/, '$1:');
+  return Date.parse(`${date}T${time}${millis}${offset}`);
+}
+
 function parsePolicyData(value: unknown): PolicyData | null {
   if (!isRecord(value) || typeof value.managed !== 'boolean') return null;
   const policy = value.policy == null ? null : parsePolicy(value.policy);
@@ -76,7 +92,7 @@ function parsePolicyData(value: unknown): PolicyData | null {
     if (
       !policy ||
       typeof value.policyUpdatedAt !== 'string' ||
-      !Number.isFinite(Date.parse(value.policyUpdatedAt))
+      !Number.isFinite(parsePolicyTimestamp(value.policyUpdatedAt))
     )
       return null;
     return { managed: true, policy, policyUpdatedAt: value.policyUpdatedAt };
@@ -232,7 +248,7 @@ async function fetchPolicy(identity: PolicyIdentity): Promise<InferencePolicy> {
       data.managed &&
       current.policyUpdatedAt &&
       data.policyUpdatedAt &&
-      Date.parse(data.policyUpdatedAt) < Date.parse(current.policyUpdatedAt)
+      parsePolicyTimestamp(data.policyUpdatedAt) < parsePolicyTimestamp(current.policyUpdatedAt)
     ) {
       return toInferencePolicy(current);
     }
