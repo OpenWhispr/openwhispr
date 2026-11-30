@@ -5787,8 +5787,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         return false;
       }
       this.streamingProcessor = new AudioWorkletNode(audioContext, "pcm-streaming-processor");
-      // Decided once, with the provider, so a config refresh mid-recording
-      // cannot change how this session's stream errors are handled. Only a
+      // Decided once per session, so a config refresh mid-recording cannot
+      // change how this session's stream errors are handled. Only a
       // session whose fallback recorder started has a capture to fail over
       // to; stop finishes that recorder before a refused commit can arrive.
       const { cloudTranscriptionMode } = getSettings();
