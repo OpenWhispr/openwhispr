@@ -30,6 +30,35 @@ interface InFlightPolicy {
   promise: Promise<InferencePolicy>;
 }
 
+// One `set policy` line per fetch: where the verdict came from and what it allows (mode and
+// provider ids only). A fetch that answers `pending` says why, since that is what refuses a
+// provider request as POLICY_UNRESOLVED.
+function logPolicy(
+  result: string,
+  policy: InferencePolicy,
+  extra: Record<string, string | number | boolean | undefined> = {},
+): InferencePolicy {
+  try {
+    const { dlog } = require('@/android/lib/debugLog') as typeof import('@/android/lib/debugLog');
+    const level = policy.status === 'pending' ? 'warn' : 'info';
+    dlog[level]('set', 'policy', { result, status: policy.status, ...extra });
+    if (policy.status === 'managed')
+      for (const [scope, rules] of [
+        ['transcription', policy.transcription],
+        ['llm', policy.llm],
+      ] as const)
+        dlog.info('set', 'policy.scope', {
+          scope,
+          allowed_modes: rules.allowedModes.join(','),
+          allowed_providers: rules.allowedByokProviders.join(',') || 'none',
+          enabled: scope === 'llm' ? policy.agentEnabled : undefined,
+        });
+  } catch {
+    /* The log never changes a verdict. */
+  }
+  return policy;
+}
+
 const POLICY_MODES = new Set(['openwhispr', 'providers', 'local', 'self-hosted', 'enterprise']);
 const snapshots = new Map<string, PolicyCache>();
 const inFlight = new Map<string, InFlightPolicy>();
@@ -233,12 +262,15 @@ async function fetchPolicy(identity: PolicyIdentity): Promise<InferencePolicy> {
       headers: { 'x-openwhispr-policy-version': '1' },
       signal: controller.signal,
     });
-    if (!identityIsCurrent(identity)) return { status: 'pending' };
+    if (!identityIsCurrent(identity)) return logPolicy('identity_changed', { status: 'pending' });
     const rawData = isRecord(response) ? response.data : null;
     const data = parsePolicyData(rawData);
     if (!data) {
       if (isRecord(rawData) && rawData.managed === true) markManagedPolicyRequired(identity);
-      return fallbackPolicy(identity.accountId);
+      return logPolicy('parse_failed', fallbackPolicy(identity.accountId), {
+        managed: isRecord(rawData) && rawData.managed === true,
+        has_context: rawData !== null,
+      });
     }
     const current = readCache(identity.accountId).data;
     // Match desktop: last-good managed policies do not expire during an outage, and
@@ -250,15 +282,19 @@ async function fetchPolicy(identity: PolicyIdentity): Promise<InferencePolicy> {
       data.policyUpdatedAt &&
       parsePolicyTimestamp(data.policyUpdatedAt) < parsePolicyTimestamp(current.policyUpdatedAt)
     ) {
-      return toInferencePolicy(current);
+      return logPolicy('older_ignored', toInferencePolicy(current));
     }
     writeCache(identity, { data, requiresManagedPolicy: false });
-    return toInferencePolicy(data);
+    return logPolicy('server', toInferencePolicy(data));
   } catch (error: unknown) {
-    if (!identityIsCurrent(identity)) return { status: 'pending' };
+    if (!identityIsCurrent(identity)) return logPolicy('identity_changed', { status: 'pending' });
     if (isRecord(error) && error.code === 'POLICY_UNRESOLVABLE')
       markManagedPolicyRequired(identity);
-    return fallbackPolicy(identity.accountId);
+    return logPolicy('error_fallback', fallbackPolicy(identity.accountId), {
+      code: isRecord(error) && typeof error.code === 'string' ? error.code : undefined,
+      status_code: isRecord(error) && typeof error.status === 'number' ? error.status : undefined,
+      aborted: isRecord(error) && error.name === 'AbortError',
+    });
   } finally {
     clearTimeout(timeout);
   }

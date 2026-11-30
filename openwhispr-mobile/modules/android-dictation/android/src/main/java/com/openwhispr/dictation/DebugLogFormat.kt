@@ -24,7 +24,7 @@ object DebugLogFormat {
   /** Keys whose string values are identifiers or codes, never user content. */
   val KEYS: Set<String> = setOf(
     // debug-log-keys:start
-    "accepted", "action", "attempt", "audio_ms", "background", "battery", "buffer", "bytes", "cap", "card",
+    "accepted", "action", "allowed_modes", "allowed_providers", "attempt", "audio_ms", "background", "battery", "buffer", "bytes", "cap", "card",
     "category", "chars", "checksum", "class", "cleared", "close_code", "cloud", "code", "cold", "count",
     "dict_accepted", "dict_refused", "dict_sent", "dict_total", "dropped", "duration_ms", "enabled", "error",
     "ext", "failed", "fatal", "field", "found", "from", "has_context", "has_react", "hash", "held_ms",

@@ -37,13 +37,17 @@ import { transcriptionPolicyErrorFromResponse } from '@/android/shared/services/
 import { transcriptionLifecycle } from '@/android/transcription/transcriptionLifecycle';
 import { uploadTranscriptionAudio } from '@/android/transcription/uploadTranscriptionAudio';
 import { dlog } from '@/android/lib/debugLog';
-import { runFor } from '@/android/dictation/dictationLog';
+import { rememberSentWords, runFor } from '@/android/dictation/dictationLog';
 
 // How many dictionary words went with a request, and how many there were: counts, never the words.
+// The words sent are remembered in memory under the run, so the `dict transcribed` line can count
+// how many of them came back in the transcript.
 function dictionaryCounts(
   tiers: string[][],
   prompt: string,
+  run?: string,
 ): { dict_sent: number; dict_total: number } {
+  rememberSentWords(run, prompt ? prompt.split(', ') : []);
   return {
     dict_sent: prompt ? prompt.split(', ').length : 0,
     dict_total: tiers.reduce((total, tier) => total + tier.length, 0),
@@ -631,7 +635,7 @@ export class TranscriptionService {
           count: chunks.length,
           audio_ms: durationMs,
           bytes: fileSizeBytes,
-          ...dictionaryCounts(promptTiers, prompt),
+          ...dictionaryCounts(promptTiers, prompt, runFor(clientTranscriptionId)),
         });
         return this.transcribeChunked(
           chunks,
@@ -700,7 +704,7 @@ export class TranscriptionService {
       bytes: fileSizeBytes,
       mime: finalMimeType,
       fused: !!options.fusedCleanup,
-      ...dictionaryCounts(promptTiers, prompt),
+      ...dictionaryCounts(promptTiers, prompt, runFor(clientTranscriptionId)),
     });
 
     // No speech is an expected outcome (silence, background noise), not a
@@ -1006,7 +1010,7 @@ export class TranscriptionService {
       kind: response.endpoint,
       lang: language ?? 'auto',
       ms: Date.now() - startedAt,
-      ...dictionaryCounts(promptTiers, prompt),
+      ...dictionaryCounts(promptTiers, prompt, runId),
     });
     if (__DEV__) {
       console.log(
@@ -1162,7 +1166,7 @@ export class TranscriptionService {
           provider: route.providerId,
           model: route.modelId,
           lang: language ?? 'auto',
-          ...dictionaryCounts(byokTiers, prompt),
+          ...dictionaryCounts(byokTiers, prompt, runFor(recoveryJobId)),
         });
         const result = await transcribeWithProvider({
           route,

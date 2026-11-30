@@ -33,6 +33,7 @@ import {
 } from '@/android/shared/lib/localReasoning';
 import { withRetry, createApiRetryStrategy } from '@/android/shared/lib/retry';
 import { dlog } from '@/android/lib/debugLog';
+import { cleanupChecks, countWordHits } from '@/android/lib/debugLogChecks';
 import { failureFields, routeFields } from '@/android/dictation/dictationLog';
 
 // Only 'keyboard' and 'recording' are dictation, where the prompt is told the assistant's name.
@@ -302,14 +303,28 @@ export async function cleanupTranscript(
       options.onSkipped?.('Cleanup returned no text. Your raw transcript is saved.');
       return rawText;
     }
-    dlog.info('clean', 'done', {
-      ...target,
-      model: result.model || target.model,
-      ms: Date.now() - startedAt,
-      retry: retryCount || undefined,
-      in_chars: rawText.length,
-      out_chars: result.text.length,
-    });
+    try {
+      // Log-only checks: nothing here rejects the reply. The instructions are compared without
+      // the dictionary, so a dictionary word in the output isn't an echo.
+      const sentWords = [...dictionary.personal, ...dictionary.shared];
+      const checks = cleanupChecks(rawText, result.text, buildProviderPrompt(request).systemPrompt);
+      dlog[checks.too_long || checks.echo ? 'warn' : 'info']('clean', 'done', {
+        ...target,
+        model: result.model || target.model,
+        ms: Date.now() - startedAt,
+        retry: retryCount || undefined,
+        in_chars: rawText.length,
+        out_chars: result.text.length,
+        ratio: checks.ratio,
+        too_long: checks.too_long,
+        echo: checks.echo,
+        reason: checks.echo_kind,
+        dict_hits_in: sentWords.length ? countWordHits(rawText, sentWords) : undefined,
+        dict_hits_out: sentWords.length ? countWordHits(result.text, sentWords) : undefined,
+      });
+    } catch {
+      /* The log never changes the result. */
+    }
     return result.text;
   } catch (err) {
     dlog.error('clean', 'fallback', {

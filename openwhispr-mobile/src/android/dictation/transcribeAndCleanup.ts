@@ -27,7 +27,8 @@ import {
 } from '@/android/dictation/dictationLifecycle';
 import type { TranscriptionRequest, TranscriptionResponse } from '@/android/types';
 import { dlog, startTimer, wordCount } from '@/android/lib/debugLog';
-import { bindRun, failureFields } from '@/android/dictation/dictationLog';
+import { bindRun, failureFields, sentWordsFor } from '@/android/dictation/dictationLog';
+import { countWordHits } from '@/android/lib/debugLogChecks';
 
 type ProcessingStage = 'transcribing' | 'cleaning';
 
@@ -179,6 +180,7 @@ async function loggedTranscription(
   };
   try {
     const result = await transcribe();
+    const sent = sentWordsFor(lifecycle.run);
     dlog.info('dict', 'transcribed', {
       ...fields,
       provider: result.provider ?? request.provider,
@@ -187,6 +189,10 @@ async function loggedTranscription(
       chars: (result.originalText || result.text).length,
       words: wordCount(result.originalText || result.text),
       cleanup: fused ? !!result.cleanupApplied : undefined,
+      // How many of the dictionary words sent came back in the transcript: no provider reports
+      // which it used, so this is the closest count of "accepted".
+      dict_sent: sent.length || undefined,
+      dict_hits: sent.length ? countWordHits(result.originalText || result.text, sent) : undefined,
     });
     return result;
   } catch (error) {

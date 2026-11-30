@@ -21,6 +21,23 @@ export function runFor(jobId: string | undefined): string | undefined {
   return jobId ? runs.get(jobId) : undefined;
 }
 
+const sentWords = new Map<string, readonly string[]>();
+
+/**
+ * The dictionary words that went with a job's transcription request, kept in memory only so the
+ * `dict transcribed` line can count how many came back in the transcript (`dict_hits`). Never logged.
+ */
+export function rememberSentWords(jobId: string | undefined, words: readonly string[]): void {
+  if (!jobId) return;
+  sentWords.delete(jobId);
+  sentWords.set(jobId, words);
+  if (sentWords.size > MAX_BOUND) sentWords.delete(sentWords.keys().next().value as string);
+}
+
+export function sentWordsFor(jobId: string | undefined): readonly string[] {
+  return (jobId && sentWords.get(jobId)) || [];
+}
+
 /** The run a recording carries: the bubble's (onRecording) or a Home / practice take's. */
 export function recordingRun(recording: unknown): string | undefined {
   const run = (recording as { run?: unknown } | null)?.run;

@@ -119,7 +119,6 @@ export async function saveKey(provider: KeyProviderId, apiKey: string): Promise<
   await setProviderCredential(await getProviderCredentialReference(provider), {
     apiKey: apiKey.trim(),
   });
-  dlog.info('set', 'api_key', { provider, saved: true });
 }
 
 /** Saves the key once, then runs each ticked task on it. Dictation goes first: it sets the mode. */
