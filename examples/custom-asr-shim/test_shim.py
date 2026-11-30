@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests for the custom ASR shim example.
 
-Stdlib only (unittest), no network, no ffmpeg: the HTTP tests monkeypatch
-`convert_audio` and `transcribe` so they exercise the request handling,
-multipart parsing, and response shape in isolation.
+Uses unittest and loopback HTTP. The MERaLiON round-trip test uses ffmpeg
+when available; the other HTTP tests stub audio conversion.
 
 Run from anywhere:
     python3 examples/custom-asr-shim/test_shim.py
@@ -16,13 +15,19 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import shutil
+import subprocess
 import sys
 import threading
 import unittest
-from http.server import ThreadingHTTPServer
+import wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import meralion_shim  # noqa: E402
 import shim_template  # noqa: E402
 import stepaudio_shim  # noqa: E402
 
@@ -281,6 +286,76 @@ class HttpHandlerTests(unittest.TestCase):
                 finally:
                     h.stop()
                     mod.MAX_BODY_BYTES = orig
+
+
+class MeralionShimTests(unittest.TestCase):
+    def start_server(self, handler):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, timeout=5)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_port
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires ffmpeg")
+    def test_webm_round_trip_preserves_code_switched_text(self):
+        captured = {}
+        transcript = "Can lah, 明天见."
+
+        class Sidecar(BaseHTTPRequestHandler):
+            def do_POST(self):
+                captured["path"] = self.path
+                captured["form"] = shim_template.parse_multipart_form(
+                    self.rfile.read(int(self.headers["Content-Length"])),
+                    self.headers["Content-Type"],
+                )
+                response = json.dumps({"text": transcript}, ensure_ascii=False).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(response)))
+                self.end_headers()
+                self.wfile.write(response)
+
+        sidecar_port = self.start_server(Sidecar)
+        shim_port = self.start_server(meralion_shim.MeralionShimHandler)
+        recording = subprocess.check_output(
+            [
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                "sine=frequency=440:sample_rate=48000:duration=0.2",
+                "-ac", "2", "-c:a", "libopus", "-f", "webm", "pipe:1",
+            ]
+        )
+        body = build_multipart(
+            b"MeralionTestBoundary",
+            [
+                ("file", "audio.webm", recording, b"audio/webm"),
+                ("language", None, b"en", None),
+            ],
+        )
+        connection = http.client.HTTPConnection("127.0.0.1", shim_port, timeout=5)
+        self.addCleanup(connection.close)
+        with patch.object(meralion_shim, "SIDECAR_PORT", sidecar_port):
+            connection.request(
+                "POST",
+                "/audio/transcriptions",
+                body,
+                {"Content-Type": "multipart/form-data; boundary=MeralionTestBoundary"},
+            )
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(json.load(response)["text"], transcript)
+
+        self.assertEqual(captured["path"], "/v1/audio/transcriptions")
+        fields, files = captured["form"]
+        self.assertEqual(fields, {})
+        filename, wav_bytes = files["file"]
+        self.assertEqual(filename, "audio.wav")
+        with wave.open(BytesIO(wav_bytes), "rb") as wav:
+            self.assertEqual(wav.getframerate(), 16000)
+            self.assertEqual(wav.getnchannels(), 1)
+            self.assertEqual(wav.getsampwidth(), 2)
+            self.assertGreater(wav.getnframes(), 0)
 
 
 if __name__ == "__main__":
