@@ -67,6 +67,7 @@ import type {
   SharedDictionarySnapshot,
 } from "./sharedDictionary";
 import type { ScopedSharedHintWords, SharedHintWords } from "../utils/sharedDictionaryHints";
+import type { ChineseScriptTarget } from "../utils/chineseScript";
 
 export type { SharedDictionarySnapshot } from "./sharedDictionary";
 
@@ -144,6 +145,7 @@ export interface DictationRealtimeSessionOptions {
     appCategory?: ToneAppCategory;
     language?: string;
     locale?: string;
+    cleanupScript?: ChineseScriptTarget;
   };
   provider: string;
   baseUrl?: string;
@@ -3367,6 +3369,7 @@ declare global {
           appCategory?: ToneAppCategory;
           language?: string;
           locale?: string;
+          cleanupScript?: ChineseScriptTarget;
           streamingFallbackReason?: string;
         } & SttDetectedLanguageFields &
           OrukeetTelemetry
@@ -3378,6 +3381,8 @@ declare global {
         promptMode?: string;
         matchType?: string;
         screenContextApplied?: boolean;
+        /** Managed cleanup can return the raw transcript after an empty model reply. */
+        cleanupApplied?: boolean;
         error?: string;
         code?: string;
       }>;
