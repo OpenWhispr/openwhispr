@@ -996,14 +996,20 @@
         "screenContextSkipped": "Contexte d'écran ignoré",
         "cloudLimitReached": "Limite cloud hebdomadaire atteinte",
         "providerRateLimited": "Limite de débit du fournisseur",
-        "outOfCredits": "Crédits épuisés"
+        "outOfCredits": "Crédits épuisés",
+        "micPermissionDenied": "Accès au microphone refusé",
+        "micNotFound": "Aucun microphone trouvé",
+        "micInUse": "Microphone déjà utilisé",
+        "micMuted": "Microphone coupé"
       },
       "fallback": {
         "title": "Mode de secours",
         "description": "Whisper local a échoué. L'API OpenAI a pris le relais."
       },
       "errorActions": {
-        "viewTranscript": "Voir la transcription"
+        "viewTranscript": "Voir la transcription",
+        "openSoundSettings": "Paramètres de son",
+        "soundSettingsFailed": "Échec de l’ouverture"
       },
       "noAudio": {
         "title": "Nous n’avons pas compris",
@@ -1047,7 +1053,12 @@
         "providerKeyMissing": "Aucune clé API n'est définie pour votre fournisseur de transcription. Ajoutez-la dans Réglages → Reconnaissance vocale.",
         "cleanupTruncated": "Le modèle d'IA a manqué de place avant de terminer le nettoyage de votre dictée.",
         "cleanupDuplicated": "Le nettoyage par IA a répété la transcription. Le texte original a été conservé.",
-        "cleanupEmptyReply": "Le modèle d'IA a renvoyé une réponse vide au lieu de la dictée nettoyée."
+        "cleanupEmptyReply": "Le modèle d'IA a renvoyé une réponse vide au lieu de la dictée nettoyée.",
+        "micPermissionDenied": "Autorisez l'accès au microphone dans les réglages de votre système, puis réessayez.",
+        "micNotFound": "Aucun microphone n'a été détecté. Branchez un microphone et réessayez.",
+        "micInUse": "Le microphone est utilisé par une autre application. Fermez les autres applications et réessayez.",
+        "micInUseWindows": "Fermez l’application qui utilise le micro, puis réessayez. Pour empêcher le contrôle exclusif, ouvrez Paramètres → Système → Son → Autres paramètres audio (Panneau de configuration Son sous Windows 10) → Enregistrement. Dans les propriétés du micro, sous Statistiques avancées, décochez « Autoriser les applications à prendre le contrôle exclusif de ce périphérique ». Appliquez la modification, fermez la fenêtre Son et revenez au champ de saisie avant de réessayer.",
+        "micMuted": "Vos microphones sont restés coupés et n'ont capté aucun son. Vérifiez vos réglages d'entrée audio et réessayez."
       },
       "translationFallback": {
         "unreachableTitle": "Traduction indisponible",

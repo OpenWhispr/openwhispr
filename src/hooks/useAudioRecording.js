@@ -13,6 +13,7 @@ import {
   isPastePermissionNoticeDismissed,
   dismissPastePermissionNotice,
 } from "../utils/permissions";
+import { getCachedPlatform } from "../utils/platform";
 import { needsSttConfigBeforeStart } from "../helpers/sttConfigPolicy";
 import { isManagedOrukeetStream } from "../helpers/transcriptionFallback";
 import {
@@ -53,6 +54,7 @@ const WAYLAND_CLIPBOARD_REASON_KEYS = {
   "wl-copy-failed": "wlCopyFailed",
 };
 const DEMO_AUDIO_LEVEL_INTERVAL_MS = 80;
+const EXCLUSIVE_MODE_STEPS_DURATION_MS = 15000;
 
 function isDictationRecordingAllowed(policyState = usePolicyStore.getState()) {
   return (
@@ -604,6 +606,23 @@ export const useAudioRecording = (toast, options = {}) => {
 
       actions.push(...providerErrorActions({ settingsTarget, technicalDetails }, t, isCurrent));
 
+      // The Recording tab is where a mic's exclusive-mode checkbox lives (#1138).
+      const showsExclusiveModeSteps = code === "MIC_IN_USE" && getCachedPlatform() === "win32";
+      if (showsExclusiveModeSteps) {
+        actions.push({
+          label: t("hooks.audioRecording.errorActions.openSoundSettings"),
+          icon: "settings",
+          // Opening the dialog leaves the pill and its steps up.
+          dismissOnClick: false,
+          feedback: {
+            successLabel: t("hooks.audioRecording.errorActions.openSoundSettings"),
+            failureLabel: t("hooks.audioRecording.errorActions.soundSettingsFailed"),
+          },
+          onClick: async () =>
+            (await window.electronAPI?.openRecordingDevicesSettings?.())?.success === true,
+        });
+      }
+
       if (recoverableTranscript) {
         actions.push({
           label: t("hooks.audioRecording.errorActions.viewTranscript"),
@@ -619,7 +638,8 @@ export const useAudioRecording = (toast, options = {}) => {
         description,
         variant: "destructive",
         presentation: "dictation-error",
-        duration,
+        // Long enough to follow the steps into the Sound dialog, still timed.
+        duration: showsExclusiveModeSteps ? EXCLUSIVE_MODE_STEPS_DURATION_MS : duration,
         actions,
       });
     };

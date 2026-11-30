@@ -996,14 +996,20 @@
         "screenContextSkipped": "画面コンテキストをスキップしました",
         "cloudLimitReached": "週間のクラウド上限に達しました",
         "providerRateLimited": "プロバイダーのレート制限",
-        "outOfCredits": "クレジット不足"
+        "outOfCredits": "クレジット不足",
+        "micPermissionDenied": "マイクへのアクセスが拒否されました",
+        "micNotFound": "マイクが見つかりません",
+        "micInUse": "マイクが使用中です",
+        "micMuted": "マイクがミュートされています"
       },
       "fallback": {
         "title": "フォールバックモード",
         "description": "ローカル Whisper が失敗しました。代わりに OpenAI API を使用しました。"
       },
       "errorActions": {
-        "viewTranscript": "文字起こしを表示"
+        "viewTranscript": "文字起こしを表示",
+        "openSoundSettings": "サウンド設定",
+        "soundSettingsFailed": "設定を開けませんでした"
       },
       "noAudio": {
         "title": "聞き取れませんでした",
@@ -1047,7 +1053,12 @@
         "providerKeyMissing": "文字起こしプロバイダーのAPIキーが設定されていません。設定 → 音声認識 から追加してください。",
         "cleanupTruncated": "AI モデルの出力が上限に達し、ディクテーションのクリーンアップが完了しませんでした。",
         "cleanupDuplicated": "AI クリーンアップが文字起こしを繰り返しました。元のテキストを保持しました。",
-        "cleanupEmptyReply": "AI モデルが空の応答を返したため、クリーンアップされたテキストがありません。"
+        "cleanupEmptyReply": "AI モデルが空の応答を返したため、クリーンアップされたテキストがありません。",
+        "micPermissionDenied": "システム設定でマイクへのアクセスを許可してから、もう一度お試しください。",
+        "micNotFound": "マイクが検出されませんでした。マイクを接続してから、もう一度お試しください。",
+        "micInUse": "マイクは別のアプリケーションで使用されています。ほかのアプリを閉じてから、もう一度お試しください。",
+        "micInUseWindows": "マイクを使用中のアプリを閉じてから再試行してください。排他制御を防ぐには、Windows の設定 → システム → サウンド → サウンドの詳細設定（Windows 10 ではサウンド コントロール パネル）→ 録音を開きます。マイクのプロパティ → 詳細で「アプリケーションによりこのデバイスを排他的に制御できるようにする」のチェックを外してください。変更を適用し、サウンド画面を閉じて入力欄に戻ってから再試行してください。",
+        "micMuted": "マイクがミュートされたままで、音声を取得できませんでした。サウンド入力の設定を確認してから、もう一度お試しください。"
       },
       "translationFallback": {
         "unreachableTitle": "翻訳を利用できません",

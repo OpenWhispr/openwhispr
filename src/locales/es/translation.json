@@ -996,14 +996,20 @@
         "screenContextSkipped": "Contexto de pantalla omitido",
         "cloudLimitReached": "Límite semanal de la nube alcanzado",
         "providerRateLimited": "Límite de tasa del proveedor",
-        "outOfCredits": "Sin créditos"
+        "outOfCredits": "Sin créditos",
+        "micPermissionDenied": "Acceso al micrófono denegado",
+        "micNotFound": "No se encontró ningún micrófono",
+        "micInUse": "Micrófono en uso",
+        "micMuted": "Micrófono silenciado"
       },
       "fallback": {
         "title": "Modo de respaldo",
         "description": "Whisper local falló. Se usó la API de OpenAI."
       },
       "errorActions": {
-        "viewTranscript": "Ver transcripción"
+        "viewTranscript": "Ver transcripción",
+        "openSoundSettings": "Configuración de sonido",
+        "soundSettingsFailed": "No se pudo abrir"
       },
       "noAudio": {
         "title": "No hemos entendido eso",
@@ -1047,7 +1053,12 @@
         "providerKeyMissing": "No hay ninguna clave de API configurada para tu proveedor de transcripción. Añádela en Ajustes → Conversión de voz a texto.",
         "cleanupTruncated": "El modelo de IA se quedó sin espacio antes de terminar de limpiar tu dictado.",
         "cleanupDuplicated": "La limpieza con IA repitió la transcripción. Se conservó el texto original.",
-        "cleanupEmptyReply": "El modelo de IA devolvió una respuesta vacía en lugar del dictado limpio."
+        "cleanupEmptyReply": "El modelo de IA devolvió una respuesta vacía en lugar del dictado limpio.",
+        "micPermissionDenied": "Concede permiso de micrófono en la configuración del sistema e inténtalo de nuevo.",
+        "micNotFound": "No se detectó ningún micrófono. Conecta un micrófono e inténtalo de nuevo.",
+        "micInUse": "Otra aplicación está usando el micrófono. Cierra las demás aplicaciones e inténtalo de nuevo.",
+        "micInUseWindows": "Cierra la aplicación que usa el micrófono y vuelve a intentarlo. Para impedir el control exclusivo, abre Configuración → Sistema → Sonido → Más opciones de configuración de sonido (Panel de control de sonido en Windows 10) → Grabar. En las propiedades del micrófono, abre Opciones avanzadas y desmarca «Permitir que las aplicaciones tomen el control exclusivo de este dispositivo». Aplica el cambio, cierra Sonido y vuelve al campo de texto antes de reintentar.",
+        "micMuted": "Tus micrófonos siguieron silenciados y no captaron audio. Revisa la configuración de entrada de sonido e inténtalo de nuevo."
       },
       "translationFallback": {
         "unreachableTitle": "Traducción no disponible",
