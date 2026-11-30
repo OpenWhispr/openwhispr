@@ -32,6 +32,11 @@ export function isManagedOrukeetStream({ providerName, cloudTranscriptionMode })
   return providerName === "orukeet" && cloudTranscriptionMode === "openwhispr";
 }
 
+// AssemblyAI with the user's own key, whose opening audio waits in the renderer.
+export function isByokAssemblyAiStream({ providerName, cloudTranscriptionMode }) {
+  return providerName === "assemblyai" && cloudTranscriptionMode === "byok";
+}
+
 // Every other managed Orukeet start failure goes to batch rather than losing
 // the dictation: the rollout was turned off for this account, its mint window
 // is exhausted, or the session service, the network, the WebSocket or the
