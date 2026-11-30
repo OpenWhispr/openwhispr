@@ -208,6 +208,7 @@ export default function WorkspaceDeveloperTab({ workspace }: Props) {
         try {
           await WorkspaceApiKeysService.revoke(workspace.id, key.id);
           if (!completion.isCurrent()) return;
+          setKeys((current) => current.filter((entry) => entry.id !== key.id));
           await refresh();
           if (!completion.isCurrent()) return;
           toast({ title: t("settingsPage.workspace.developer.revoked", { name: key.name }) });

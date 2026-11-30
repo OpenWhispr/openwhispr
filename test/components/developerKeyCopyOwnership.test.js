@@ -177,13 +177,34 @@ test("late copy success cannot mark a replacement key after pending Done; Escape
   }
 });
 
+test("revoking a workspace key removes only that key even if the list refresh fails", async (t) => {
+  const { seen, dom, renderOwner, click, fakeKey } = await setup(t);
+  await renderOwner("B", "owner");
+  await React.act(async () => seen.reads.at(-1).resolve([fakeKey("revoked"), fakeKey("retained")]));
+  const revokeButtons = () =>
+    dom.document.querySelectorAll('button[aria-label="settingsPage.workspace.developer.revoke"]');
+  await React.act(async () => revokeButtons()[0].click());
+  await click("settingsPage.workspace.developer.revoke");
+  assert.deepEqual(seen.revokes[0].args, ["B", "revoked"]);
+  await React.act(async () => seen.revokes[0].resolve());
+  assert.equal(revokeButtons().length, 1, "the revoked row disappears before the refresh returns");
+  await React.act(async () => seen.reads.at(-1).reject(new Error("offline")));
+  assert.equal(revokeButtons().length, 1);
+  assert.ok(dom.document.body.textContent.includes("retained"));
+  assert.ok(dom.document.body.textContent.includes("settingsPage.workspace.developer.loadError"));
+  await click("settingsPage.workspace.loadError.retry");
+  await React.act(async () => seen.reads.at(-1).resolve([fakeKey("retained")]));
+  assert.equal(revokeButtons().length, 1);
+  assert.equal(
+    dom.document.body.textContent.includes("settingsPage.workspace.developer.loadError"),
+    false
+  );
+});
+
 test("developer owner replacement and unmount fence copy/create/revoke/list completions", async (t) => {
   const { seen, dom, renderOwner, render, create, prepare, click, copied, fakeKey } =
     await setup(t);
-  for (const replace of [
-    () => renderOwner("B", "owner"),
-    () => renderOwner("B", "admin"),
-  ]) {
+  for (const replace of [() => renderOwner("B", "owner"), () => renderOwner("B", "admin")]) {
     await create("current");
     await click("common.copy");
     const pending = seen.copies.at(-1);
