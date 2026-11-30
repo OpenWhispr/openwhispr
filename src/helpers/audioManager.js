@@ -273,8 +273,9 @@ function createAssemblyAiAudioQueue(send) {
       state = "active";
       sendNext();
     },
-    // At stop, sends what the paced replay still holds at once, so the stop
-    // never waits out the backlog.
+    // At stop, sends what the paced replay still holds at once, as main sends
+    // audio held through the connect when the session begins, so the stop
+    // never waits out the backlog at 1x.
     flush() {
       clearTimeout(timer);
       timer = null;
