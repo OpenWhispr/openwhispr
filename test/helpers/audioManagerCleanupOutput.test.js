@@ -190,10 +190,32 @@ test("invalid completed cleanup keeps raw text across dictation routes", async (
       );
       window.electronAPI.processLocalReasoning = async () => ({ success: true, text: "軟件" });
       assert.equal(await manager.processTranscription("軟件", "local"), "軟件");
-      useSettingsStore.setState({ preferredLanguage: "auto" });
+
+      // A translation recording cleans up in its source language, and a cleanup reply
+      // the translation left unchanged keeps its script.
+      useSettingsStore.setState({
+        preferredLanguage: "en",
+        useDictationTranslation: true,
+        translationSourceLanguage: "auto",
+        translationTargetLanguage: "en",
+        translationMode: "local",
+        translationModel: "test-model",
+      });
+      manager.translationRequested = true;
+      const prompts = [];
+      window.electronAPI.processLocalReasoning = async (_input, _model, _name, config) => {
+        prompts.push(config.systemPrompt);
+        return { success: true, text: clean };
+      };
+      assert.equal(await manager.processTranscription(raw, "local"), clean);
+      assert.equal(prompts.length, 2);
+      assert.match(prompts[0], /Simplified characters/);
+      manager.translationRequested = false;
+      useSettingsStore.setState({ preferredLanguage: "auto", useDictationTranslation: false });
       assert.equal(conversions, 0);
 
-      const mixed = "沒有問題。Meet at 東京駅。軟件";
+      // 們 marks it as Chinese, so the Traditional script pass runs and keeps 軟件.
+      const mixed = "我們沒有問題。Meet at 東京駅。軟件";
       useSettingsStore.setState({
         cleanupMode: "providers",
         cleanupProvider: "anthropic",

@@ -2417,8 +2417,10 @@ function useOnlineNavigator(t) {
 }
 
 function countingReasoningModel(localCalls) {
-  return async (text, model) => {
+  // Reports every reply accepted, as ReasoningService does for a script-instructed one.
+  return async (text, model, _agentName, _config, onScriptHandled) => {
     localCalls.push([text, model]);
+    onScriptHandled?.();
     return `${text} (local)`;
   };
 }
@@ -2430,6 +2432,7 @@ test("streaming cleanup goes to Cloud only when the cleanup scope is OpenWhispr 
   for (const routing of CLEANUP_ROUTING_CASES) {
     await t.test(routing.label, async () => {
       const localCalls = [];
+      const finalizations = [];
       const { reasonCalls, usage, published } = await stopManagedDictation(AudioManager, {
         final: { success: true, text: "hello there", model: "orukeet-v0.1.0" },
         language: "en",
@@ -2437,9 +2440,14 @@ test("streaming cleanup goes to Cloud only when the cleanup scope is OpenWhispr 
         settings: cleanupRoutingSettings(routing),
         overrides: {
           processWithReasoningModel: countingReasoningModel(localCalls),
-          finalizeChineseScript: async (text) => text,
+          finalizeChineseScript: async (text, _settings, options) => {
+            finalizations.push(options?.afterCleanup);
+            return text;
+          },
         },
       });
+      // An accepted own-key reply keeps its script; Cloud's needs cleanupApplied.
+      assert.deepEqual(finalizations, [routing.expected === "model"]);
       assert.equal(reasonCalls.length, routing.expected === "cloud" ? 1 : 0);
       assert.deepEqual(
         localCalls.map(([, model]) => model),
