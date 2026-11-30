@@ -1396,9 +1396,9 @@ class HotkeyManager extends EventEmitter {
         const fallbackResult = this.setupShortcuts(fallback, callback);
         if (fallbackResult.success) {
           debugLogger.log(`[HotkeyManager] Fallback hotkey "${fallback}" registered successfully`);
-          // Without the Windows listener a fallback is only for this session, so
-          // the next launch retries the saved hotkey (e.g. a re-created window
-          // after the helper was blocked).
+          // A fallback found without the Windows listener (blocked this session, or
+          // its binary missing as in #2005) isn't saved, so the next launch retries
+          // the saved hotkey (e.g. a re-created window after the helper was blocked).
           if (!this._isWindowsKeyListenerUnavailable()) {
             await this._persistHotkeyToEnvFile(fallback);
           }

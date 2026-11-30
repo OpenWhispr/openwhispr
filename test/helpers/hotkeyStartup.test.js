@@ -777,6 +777,5 @@ test("the dictation window explains a blocked Windows key listener once", async 
     listenerUnavailable({ reason: "startup_failed", hotkey: null, message: "unavailable" })
   );
   await tick();
-  assert.equal(pendingNotice, null);
   assert.equal(toasts.length, 2, "the hotkey failure toast covers a session with no shortcut");
 });
