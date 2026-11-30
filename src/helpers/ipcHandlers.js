@@ -11695,7 +11695,11 @@ class IPCHandlers {
             const isInitialAttendee =
               meetingOneOnOneAttendee &&
               identification.speakerId === `speaker_${meetingSpeakerIndexBase}`;
-            if (isInitialAttendee) bindOneOnOneAttendeeToSpeaker(identification.speakerId);
+            // A voice that already carries a name (a stored profile) keeps it: binding
+            // would rename it to the attendee from its next window on.
+            if (isInitialAttendee && !identification.displayName) {
+              bindOneOnOneAttendeeToSpeaker(identification.speakerId);
+            }
             const displayName =
               identification.displayName ??
               (isInitialAttendee ? meetingOneOnOneAttendee.displayName : null);

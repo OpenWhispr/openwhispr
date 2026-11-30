@@ -1442,6 +1442,7 @@ const useNoteSpeakerConfig = (t, note) => {
     "_resolveInitialMeetingSpeakerConfig",
     "_noteExpectedSpeakerCountOrNull",
     "_parseNonSelfParticipants",
+    "_resolveOneOnOneOtherParticipant",
   ];
   for (const method of methods) target[method] = IPCHandlers.prototype[method];
   target.activeMeetingSpeakerConfig = null;
@@ -1505,6 +1506,44 @@ test("a retroactive identification reaches the renderer marked retroactive", asy
   assert.equal(identified[0][2].retroactive, true);
   // Converted to wall-clock times like any other identification.
   assert.equal(identified[0][2].endTime - identified[0][2].startTime, 3000);
+});
+
+// Binding the attendee would rename the voice from its next window on.
+test("a one-on-one voice a stored profile names keeps that name", async (t) => {
+  resetMeeting(t);
+  invoke("save-deepgram-key", "A");
+  useNoteSpeakerConfig(t, {
+    participants: JSON.stringify([{ displayName: "Bob", email: "bob@example.com" }]),
+  });
+  target.databaseManager.upsertSpeakerProfile = () => ({ id: 7 });
+  target._resolveMeetingSpeakerIndexBase = () => 0;
+  t.after(() => delete target._resolveMeetingSpeakerIndexBase);
+  t.mock.method(liveSpeakerIdentifier, "isAvailable", () => true);
+  t.mock.method(liveSpeakerIdentifier, "feedAudio", async () => {});
+  t.mock.method(liveSpeakerIdentifier, "stop", async () => null);
+  t.mock.method(liveSpeakerIdentifier, "getSpeakerEmbedding", () => new Float32Array(4));
+  const mapSpeaker = t.mock.method(liveSpeakerIdentifier, "mapSpeaker", () => true);
+  let onIdentified = null;
+  t.mock.method(liveSpeakerIdentifier, "start", async (callback) => {
+    onIdentified = callback;
+    return true;
+  });
+
+  const options = { provider: "deepgram-realtime", mode: "byok", noteId: 41 };
+  assert.equal((await invoke("meeting-transcription-start", options)).success, true);
+  for (const streaming of meetingStreams()) streaming.sendAudio = () => true;
+  eventHandlers.get("meeting-transcription-send")(
+    { sender: editor },
+    new Uint8Array(4800).buffer,
+    "system"
+  );
+  notifications.length = 0;
+  onIdentified({ speakerId: "speaker_0", displayName: "Robert", startTime: 1, endTime: 4 });
+  const identified = notifications.filter(
+    ([, channel]) => channel === "meeting-speaker-identified"
+  );
+  assert.equal(identified[0][2].displayName, "Robert");
+  assert.equal(mapSpeaker.mock.callCount(), 0);
 });
 
 // The renderer stops applying retracts once a stop begins, so main hands each
