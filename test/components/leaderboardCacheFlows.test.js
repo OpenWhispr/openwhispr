@@ -1,9 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { act, createElement } = require("react");
-const { createRoot } = require("react-dom/client");
-const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
-const { installInteractiveDom, findElement } = require("../lib/interactiveDom");
+const { createRendererServer } = require("../lib/rendererTestHarness");
+const { mountAuditDom } = require("../lib/settingsAuditHarness");
 
 const READY_SCOPE = {
   key: "workspace:team",
@@ -40,17 +39,12 @@ const BOARD = {
 };
 const BOARD_KEY = JSON.stringify([READY_SCOPE.key, "total_words", "week", null, 0]);
 
-// Mounts the real LeaderboardSection over mocked services. `state.getAccess` and
-// `state.getLeaderboard` answer the reads; the dialogs are stand-ins that only
-// show whether the section rendered them.
+// The workspace form and store run their real completion and cache invalidation paths.
 async function mountSection(
   t,
   { access, accessAgeMs = 0, board, boardAgeMs = 0, state, beforeRender, participating = true }
 ) {
-  let root;
-  t.after(() => act(() => root?.unmount()));
-  installBrowserGlobals(t, { window: { clearInterval() {}, dispatchEvent() {} } });
-  const container = installInteractiveDom(t);
+  const { dom, container, render } = await mountAuditDom(t);
   state.accessReads = 0;
   state.boardReads = 0;
   state.inviteMounts = 0;
@@ -60,22 +54,12 @@ async function mountSection(
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-leaderboard-cache-flows-",
     mockModules: {
-      "/lib/authRequestContext": "export const getValidatedAuthGeneration = () => 7;",
-      "/stores/workspaceStore": `
-        import { clearCachedLeaderboards } from '/lib/insightsCache';
-        const state = {
-          loaded: true, workspaces: [], activeWorkspaceId: null,
-          refresh: async () => {},
-          refreshMembers: async () => {},
-          setActiveWorkspaceId() {},
-          // Mirrors the store: a created workspace drops the kept boards for everyone.
-          createWorkspace: async (name) => {
-            clearCachedLeaderboards();
-            return { id: 'created', name };
-          },
-        };
-        export const useWorkspaceStore = select => select(state);
-        useWorkspaceStore.getState = () => state;
+      "/lib/authRequestContext": `
+        const snapshot = { observedGeneration: 7 };
+        export const getValidatedAuthGeneration = () => 7;
+        export const getAuthRequestContextSnapshot = () => snapshot;
+        export const getAuthRequestContextServerSnapshot = () => snapshot;
+        export const subscribeAuthRequestContext = () => () => {};
       `,
       "/services/LeaderboardService": `
         export const LeaderboardService = {
@@ -92,21 +76,11 @@ async function mountSection(
         };
       `,
       "/ui/useToast": "export const useToast = () => ({ toast() {} });",
-      "/WorkspacesService": "export const WorkspacesService = { join: async () => {} };",
+      "/WorkspacesService": `export const WorkspacesService = {
+        join: async () => {}, list: async () => [], listMembers: async () => [],
+        create: async (name) => ({ id: "created", name, role: "owner" }),
+      };`,
       "/SyncService": "export const syncService = { requestSyncAll() {} };",
-      "/CreateWorkspaceDialog": `
-        import { createElement } from 'react';
-        import { useWorkspaceStore } from '/stores/workspaceStore';
-        export default function CreateWorkspaceDialog({ open, onOpenChange, onCreated }) {
-          if (!open) return null;
-          const submit = async () => {
-            const workspace = await useWorkspaceStore.getState().createWorkspace('Acme');
-            onOpenChange(false);
-            onCreated?.(workspace.id);
-          };
-          return createElement('button', { onClick: () => void submit() }, 'Submit workspace');
-        }
-      `,
       "/InviteTeammateDialog": `
         import { createElement, useEffect } from 'react';
         export default function InviteTeammateDialog() {
@@ -125,6 +99,8 @@ async function mountSection(
     },
   });
   const { default: Section } = await vite.ssrLoadModule("/components/LeaderboardSection.tsx");
+  const { useWorkspaceStore } = await vite.ssrLoadModule("/stores/workspaceStore.ts");
+  useWorkspaceStore.setState({ loaded: true });
   const cache = await vite.ssrLoadModule("/lib/insightsCache.ts");
   const { CloudApiError } = await vite.ssrLoadModule("/services/cloudApi.ts");
   cache.cacheLeaderboardAccess("user-a", access);
@@ -157,18 +133,16 @@ async function mountSection(
     ssoRecoveryError: null,
     ssoStarting: false,
   };
-  root = createRoot(container);
-  await act(async () => root.render(createElement(Section, props)));
+  await render(createElement(Section, props));
   const click = (label) =>
     act(async () => {
-      const button = findElement(
-        container,
-        (node) => node.tagName === "BUTTON" && node.textContent.includes(label)
+      const button = [...container.querySelectorAll("button")].find((node) =>
+        node.textContent.includes(label)
       );
       assert.ok(button, `"${label}" is on screen`);
-      button.dispatchEvent({ type: "click", bubbles: true });
+      button.click();
     });
-  return { cache, CloudApiError, container, click };
+  return { cache, CloudApiError, container, click, dom };
 }
 
 for (const rereadFails of [false, true]) {
@@ -209,10 +183,10 @@ for (const participating of [true, false]) {
   test(`creating a workspace opens its invite dialog once, ${participating ? "on the new board" : "before joining the leaderboard"}`, async (t) => {
     const reread = Promise.withResolvers();
     const state = { getAccess: () => reread.promise, getLeaderboard: async () => BOARD };
-    const { container, click } = await mountSection(t, {
+    const { container, click, dom } = await mountSection(t, {
       access: {
         state: "create",
-        domain: null,
+        domain: "acme.test",
         colleagueCount: 0,
         invitation: null,
         joinableWorkspace: null,
@@ -224,7 +198,11 @@ for (const participating of [true, false]) {
     assert.ok(container.textContent.includes("Create your team leaderboard"));
 
     await click("Create workspace");
-    await click("Submit workspace");
+    const form = dom.document.querySelector("form");
+    assert.equal(form.querySelector("input").value, "Acme");
+    await act(async () =>
+      form.dispatchEvent(new dom.Event("submit", { bubbles: true, cancelable: true }))
+    );
     assert.ok(
       container.textContent.includes("Invite dialog open"),
       "the invite dialog does not wait for access"
