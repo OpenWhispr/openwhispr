@@ -83,7 +83,7 @@ interface ReasoningModelSelectorProps {
   setReasoningMode?: (mode: InferenceMode) => void;
   mode?: "cloud" | "local";
   modelNeeds?: readonly ModelCapability[];
-  /** Omitted by non-Settings callers, which keep their own polling lifetime. */
+  /** The inference configuration that owns a local download selection. */
   settingsScope?: InferenceScope;
   settingsNavigation?: SettingsNavigationStore;
 }

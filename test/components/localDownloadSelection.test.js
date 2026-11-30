@@ -205,3 +205,51 @@ test("download selection leases reject reconfiguration but retain hidden/closed 
   await finish(request);
   assert.deepEqual(state.selections, [], "unscoped optional selection needs a live owner");
 });
+
+test("Notes onboarding retains the first local selection when its configuration is collapsed", async (t) => {
+  const { mountAuditDom, deferred } = require("../lib/settingsAuditHarness");
+  const { dom, render, container } = await mountAuditDom(t);
+  const transfer = deferred();
+  let downloaded;
+  dom.electronAPI = {
+    getPlatform: () => "linux",
+    getActions: async () => [],
+    modelGetAll: async () => [],
+    modelGetActiveDownloads: async () => [],
+    onModelDownloadProgress: () => () => {},
+    modelDownload: (model) => {
+      downloaded = model;
+      return transfer.promise;
+    },
+  };
+  const vite = await createRendererServer(t, {
+    noExternal: ["react-i18next"],
+    mockModules: {
+      "react-i18next": `const t = key => key; export const useTranslation = () => ({t});`,
+      "/i18n": `export const normalizeUiLanguage = value => value || "en"; export default {language: "en", changeLanguage: async () => {}};`,
+      "/hooks/useUsage": `export const useUsage = () => null;`,
+      "/ui/useToast": `const toast = () => {}; export const useToast = () => ({toast});`,
+    },
+  });
+  const { default: NotesOnboarding } = await vite.ssrLoadModule(
+    "/components/notes/NotesOnboarding.tsx"
+  );
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  usePolicyStore.setState({ status: "unmanaged", policy: null });
+  useSettingsStore.setState({ cleanupMode: "providers", cleanupModel: "", useCleanupModel: true });
+  await render(React.createElement(NotesOnboarding, { onComplete() {} }));
+  const configuration = container.querySelector("button[aria-expanded]");
+  const localTab = container.querySelector('button[data-tab-id="local"]');
+  await React.act(async () => localTab.click());
+  const download = [...container.querySelectorAll("button")].find((button) =>
+    button.textContent.includes("common.download")
+  );
+  await React.act(async () => download.click());
+  assert.ok(downloaded);
+  await React.act(async () => configuration.click());
+  assert.equal(configuration.getAttribute("aria-expanded"), "false");
+  await React.act(async () => transfer.resolve({ success: true }));
+  assert.equal(useSettingsStore.getState().cleanupModel, downloaded);
+  assert.match(configuration.textContent, /notes.onboarding.llm.configured/);
+});
