@@ -538,9 +538,10 @@ function createEnterpriseIdentityManager({
       signal: identitySignal,
       send: async (body, requestSignal) => {
         assertIdentityCurrent(identity);
-        const signal = AbortSignal.any(
-          [identitySignal, requestSignal, AbortSignal.timeout(60_000)].filter(Boolean)
-        );
+        // Single replies carry their scope deadline. Streams reset their idle timer on progress.
+        const signal = requestSignal
+          ? AbortSignal.any([identitySignal, requestSignal])
+          : identitySignal;
         signal.throwIfAborted();
         if (!resolution.record.config.allowedModels.includes(body.model))
           throw Object.assign(new Error("Model is not allowed by workspace policy"), {

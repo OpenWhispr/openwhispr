@@ -2811,7 +2811,7 @@ declare global {
           underlyingError?: string;
         };
       }>;
-      cancelEnterpriseReasoning?: () => void;
+      cancelEnterpriseReasoning?: (requestId?: string) => void;
       enterpriseStreamStart?: (payload: {
         streamId: string;
         provider: string;

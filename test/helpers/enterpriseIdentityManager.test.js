@@ -801,7 +801,11 @@ test("Anthropic dispatch binds the session, scope, model and generation to the w
   };
   await assert.rejects(anthropicRelay.send({ ...body, model: "personal" }), /not allowed/);
   assert.equal(sent.length, 0);
-  await anthropicRelay.send(body);
+  // The IPC caller already supplies a scope-specific deadline or a streaming idle signal.
+  const timeout = t.mock.method(AbortSignal, "timeout");
+  await anthropicRelay.send(body, new AbortController().signal);
+  assert.equal(timeout.mock.callCount(), 0, "the relay must not shorten the caller's deadline");
+  timeout.mock.restore();
   assert.equal(
     sent[0].url,
     `https://api.example.com/api/workspaces/${workspaceId}/enterprise-providers/anthropic/messages`

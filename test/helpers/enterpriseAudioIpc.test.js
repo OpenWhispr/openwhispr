@@ -15,6 +15,7 @@ const originalLoad = Module._load;
 // Registers the real handlers against a fake `this` with the enterprise identity
 // manager replaced, so scope, meeting and token-exchange wiring is observable.
 const handlers = new Map();
+const listeners = new Map();
 const fetches = [];
 let identityOptions;
 let configSnapshot;
@@ -36,7 +37,7 @@ const electronStub = {
   },
   ipcMain: {
     handle: (channel, fn) => handlers.set(channel, fn),
-    on: () => {},
+    on: (channel, fn) => listeners.set(channel, fn),
     removeHandler: () => {},
   },
   net: {
@@ -327,8 +328,89 @@ test(
       });
     assert.equal((await run({ managedContext: undefined })).success, false);
     assert.equal(dispatch.mock.callCount(), 0);
-    const pending = run({});
+    const pending = run({ requestId: "recording" });
     const signal = await entered.promise;
+    const enteredNote = Promise.withResolvers();
+    dispatch.mock.mockImplementationOnce(async (_body, noteSignal) => {
+      enteredNote.resolve(noteSignal);
+      await new Promise((_resolve, reject) =>
+        noteSignal.addEventListener("abort", () => reject(noteSignal.reason), { once: true })
+      );
+    });
+    const note = run({ requestId: "note" });
+    const noteSignal = await enteredNote.promise;
+    listeners.get("enterprise-reasoning-cancel")({ sender: { id: 51 } }, "note");
+    assert.equal(noteSignal.aborted, false);
+    listeners.get("enterprise-reasoning-cancel")({ sender }, "note");
+    assert.equal(noteSignal.aborted, true);
+    assert.equal(signal.aborted, false, "cancelling a note leaves other requests running");
+    assert.equal((await note).success, false);
+
+    await t.test("managed chat renews its idle deadline as chunks arrive", async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const open = Promise.withResolvers();
+      const textReceived = Promise.withResolvers();
+      dispatch.mock.mockImplementationOnce(async (_body, streamSignal) => {
+        let frames;
+        const response = new ReadableStream({
+          start(controller) {
+            frames = controller;
+            streamSignal.addEventListener("abort", () => controller.error(streamSignal.reason));
+          },
+        });
+        const write = (event) =>
+          frames.enqueue(
+            new TextEncoder().encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+          );
+        open.resolve({ write, streamSignal });
+        return new Response(response, { headers: { "content-type": "text/event-stream" } });
+      });
+      t.mock.method(sender, "send", (_channel, { part }) => {
+        if (part?.type === "text-delta") textReceived.resolve();
+      });
+      const streaming = handlers.get("enterprise-stream-start")(
+        { sender },
+        {
+          streamId: "long-chat",
+          provider: "anthropic",
+          modelId: "organization",
+          config,
+          options: { prompt: [{ role: "user", content: [{ type: "text", text: "Synthetic" }] }] },
+        }
+      );
+      const { write, streamSignal } = await open.promise;
+      t.mock.timers.tick(45_000);
+      write({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+      write({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "Progress" },
+      });
+      await textReceived.promise;
+      t.mock.timers.tick(59_999);
+      assert.equal(streamSignal.aborted, false, "a progressing stream survives the first minute");
+      t.mock.timers.tick(1);
+      assert.equal(streamSignal.aborted, true);
+      assert.equal((await streaming).success, false);
+    });
+
+    const heldPolicy = Promise.withResolvers();
+    let loading = true;
+    fakeThis.effectivePolicyManager.getCurrent = () =>
+      loading ? { ...snapshot, status: "loading" } : snapshot;
+    fakeThis.refreshEffectivePolicy = () => heldPolicy.promise;
+    const heldNote = run({ requestId: "held-note" });
+    listeners.get("enterprise-reasoning-cancel")({ sender }, "held-note");
+    loading = false;
+    heldPolicy.resolve(snapshot);
+    assert.equal((await heldNote).success, false);
+    assert.equal(signal.aborted, false);
+    assert.equal(
+      dispatch.mock.callCount(),
+      3,
+      "the cancelled note never dispatches after admission"
+    );
+
     handlers.get("set-active-workspace-scope")(
       { sender },
       {
@@ -350,7 +432,7 @@ test(
       }
     );
     assert.equal(followup.success, false);
-    assert.equal(dispatch.mock.callCount(), 1);
+    assert.equal(dispatch.mock.callCount(), 3);
   }
 );
 

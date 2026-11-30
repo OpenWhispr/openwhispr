@@ -1,5 +1,6 @@
 import {
   captureInferenceOwner,
+  getManagedScopeResolution,
   refreshEnterpriseIdentityForUse,
 } from "../stores/enterpriseIdentityStore.ts";
 import { selfHostedSttRequest } from "./selfHostedSttHeaders.js";
@@ -3590,6 +3591,17 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   // Runs wherever a dictation's route is decided, with the reachability that
   // decision used. The notice reaches the user through the result extras.
   _noteCleanupRoute(settings, { kind, cleanupReachable }) {
+    if (
+      settings.useCleanupModel &&
+      !cleanupReachable &&
+      (kind === "skip" || kind === "translation")
+    ) {
+      const managed = getManagedScopeResolution("dictationCleanup", settings.enterpriseSetupMode);
+      if (managed.kind === "error") {
+        this.pendingCleanupFailure ??= { ...cleanupFailureFromError(managed), surface: "llm" };
+        return;
+      }
+    }
     const { forget, notice } = cleanupUnconfiguredNotice(this._shownCleanupSetupKey, {
       // A translation runs its cleanup step first, so a blocked one is skipped too.
       skipped:

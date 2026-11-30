@@ -7231,9 +7231,9 @@ class IPCHandlers {
       }
     });
 
-    handleRemoteProduct(
+    const processEnterpriseReasoning = createProductHandler(
       "process-enterprise-reasoning",
-      async (event, text, modelId, _agentName, config) => {
+      async (event, text, modelId, _agentName, config, controller) => {
         const {
           isEnterpriseProvider,
           mapEnterpriseError,
@@ -7249,114 +7249,94 @@ class IPCHandlers {
           }
           const isBedrockCleanup =
             provider === "bedrock" && config?.inferenceScope === "dictationCleanup";
-          const cancellable = isBedrockCleanup || provider === "anthropic";
-          const sender = cancellable ? event.sender : null;
-          const senderId = sender?.id;
-          const requestId = cancellable ? crypto.randomUUID() : null;
-          const controller = cancellable
-            ? this._enterpriseReasoningRequests.begin(senderId, requestId)
-            : null;
-          const cancelSenderRequests = () =>
-            this._enterpriseReasoningRequests.cancelSender(senderId);
-          try {
-            if (controller) {
-              sender.once("destroyed", cancelSenderRequests);
-              if (sender.isDestroyed()) controller.abort();
-            }
-            controller?.signal.throwIfAborted();
+          controller?.signal.throwIfAborted();
 
-            const { generateText } = require("ai");
-            const { getEnterpriseAIModel } = require("./enterpriseAiProviders");
-            const timeoutMs = config?.timeoutMs || 60000;
-            // Opus 4.7 / GPT-5 / o-series dropped `temperature`; renderer
-            // derives support from the model registry and we honor that here.
-            const useTemperature = config?.supportsTemperature !== false;
-            const resolveModel = (abortSignal) =>
-              runAbortableOperation(async () => {
-                runtime = await resolveEnterpriseRuntime(event, provider, modelId, config || {});
-                abortSignal?.throwIfAborted();
-                this._productRequestContext.getStore().signal.throwIfAborted();
-                if (!runtime.model) throw new Error("No model specified for enterprise reasoning");
-                validateEnterpriseEndpoint(runtime.enterprise.azureEndpoint);
-                return getEnterpriseAIModel(
-                  runtime.provider,
-                  runtime.model,
-                  runtime.apiKey,
-                  runtime.enterprise
-                );
-              }, abortSignal);
-            const generate = (model, abortSignal, disableNestedRetries = false) => {
-              return generateText({
-                model,
-                system: config?.systemPrompt || "",
-                ...(provider === "anthropic" && config.screenContext
-                  ? {
-                      messages: [
-                        {
-                          role: "user",
-                          content: [
-                            { type: "text", text },
-                            {
-                              type: "image",
-                              image: Buffer.from(config.screenContext.data, "base64"),
-                              mediaType: config.screenContext.mediaType,
-                            },
-                          ],
-                        },
-                      ],
-                    }
-                  : { prompt: text }),
-                maxOutputTokens: config?.maxTokens || 4096,
-                ...(useTemperature ? { temperature: config?.temperature ?? 0.3 } : {}),
-                abortSignal: AbortSignal.any(
-                  [
-                    abortSignal,
-                    this._productRequestContext.getStore()?.signal,
-                    this._remoteProductRetirement.signal,
-                  ].filter(Boolean)
-                ),
-                ...(disableNestedRetries ? { maxRetries: 0 } : {}),
-              });
-            };
-            let result;
-            if (isBedrockCleanup) {
-              result = await runBedrockRequest(
-                async () => {
-                  const abortSignal = AbortSignal.any([
-                    controller.signal,
-                    AbortSignal.timeout(timeoutMs),
-                  ]);
-                  const model = await resolveModel(abortSignal);
-                  return generate(model, abortSignal, true);
-                },
-                { signal: controller.signal }
+          const { generateText } = require("ai");
+          const { getEnterpriseAIModel } = require("./enterpriseAiProviders");
+          const timeoutMs = config?.timeoutMs || 60000;
+          // Opus 4.7 / GPT-5 / o-series dropped `temperature`; renderer
+          // derives support from the model registry and we honor that here.
+          const useTemperature = config?.supportsTemperature !== false;
+          const resolveModel = (abortSignal) =>
+            runAbortableOperation(async () => {
+              runtime = await resolveEnterpriseRuntime(event, provider, modelId, config || {});
+              abortSignal?.throwIfAborted();
+              this._productRequestContext.getStore().signal.throwIfAborted();
+              if (!runtime.model) throw new Error("No model specified for enterprise reasoning");
+              validateEnterpriseEndpoint(runtime.enterprise.azureEndpoint);
+              return getEnterpriseAIModel(
+                runtime.provider,
+                runtime.model,
+                runtime.apiKey,
+                runtime.enterprise
               );
-            } else {
-              const signal = AbortSignal.any(
-                [controller?.signal, AbortSignal.timeout(timeoutMs)].filter(Boolean)
-              );
-              const model = await resolveModel(signal);
-              result = await generate(model, signal, provider === "anthropic");
-            }
-            runtime?.enterprise.workspaceSignal?.throwIfAborted();
-            const { text: generated, finishReason } = result;
-
-            if (
-              config?.requireCompleteOutput &&
-              ["length", "max-tokens", "max_tokens"].includes(finishReason)
-            ) {
-              throw Object.assign(new Error("Model output was truncated"), {
-                messageKey: CLEANUP_TRUNCATED_MESSAGE_KEY,
-              });
-            }
-
-            return { success: true, text: (generated || "").trim() };
-          } finally {
-            if (controller) {
-              sender.removeListener("destroyed", cancelSenderRequests);
-              this._enterpriseReasoningRequests.complete(senderId, requestId, controller);
-            }
+            }, abortSignal);
+          const generate = (model, abortSignal, disableNestedRetries = false) => {
+            return generateText({
+              model,
+              system: config?.systemPrompt || "",
+              ...(provider === "anthropic" && config.screenContext
+                ? {
+                    messages: [
+                      {
+                        role: "user",
+                        content: [
+                          { type: "text", text },
+                          {
+                            type: "image",
+                            image: Buffer.from(config.screenContext.data, "base64"),
+                            mediaType: config.screenContext.mediaType,
+                          },
+                        ],
+                      },
+                    ],
+                  }
+                : { prompt: text }),
+              maxOutputTokens: config?.maxTokens || 4096,
+              ...(useTemperature ? { temperature: config?.temperature ?? 0.3 } : {}),
+              abortSignal: AbortSignal.any(
+                [
+                  abortSignal,
+                  this._productRequestContext.getStore()?.signal,
+                  this._remoteProductRetirement.signal,
+                ].filter(Boolean)
+              ),
+              ...(disableNestedRetries ? { maxRetries: 0 } : {}),
+            });
+          };
+          let result;
+          if (isBedrockCleanup) {
+            result = await runBedrockRequest(
+              async () => {
+                const abortSignal = AbortSignal.any([
+                  controller.signal,
+                  AbortSignal.timeout(timeoutMs),
+                ]);
+                const model = await resolveModel(abortSignal);
+                return generate(model, abortSignal, true);
+              },
+              { signal: controller.signal }
+            );
+          } else {
+            const signal = AbortSignal.any(
+              [controller?.signal, AbortSignal.timeout(timeoutMs)].filter(Boolean)
+            );
+            const model = await resolveModel(signal);
+            result = await generate(model, signal, provider === "anthropic");
           }
+          runtime?.enterprise.workspaceSignal?.throwIfAborted();
+          const { text: generated, finishReason } = result;
+
+          if (
+            config?.requireCompleteOutput &&
+            ["length", "max-tokens", "max_tokens"].includes(finishReason)
+          ) {
+            throw Object.assign(new Error("Model output was truncated"), {
+              messageKey: CLEANUP_TRUNCATED_MESSAGE_KEY,
+            });
+          }
+
+          return { success: true, text: (generated || "").trim() };
         } catch (err) {
           if (provider !== "anthropic") debugLogger.error("Enterprise reasoning error:", err);
           const mappingConfig =
@@ -7378,11 +7358,43 @@ class IPCHandlers {
             technicalDetails: mapped.technicalDetails,
           };
         }
+      },
+      true
+    );
+    // Register before the product-policy check can await a verdict. A cancelled note
+    // must never start a billed request when that verdict finally arrives.
+    ipcMain.handle(
+      "process-enterprise-reasoning",
+      async (event, text, model, agentName, config) => {
+        const cancellable =
+          config?.provider === "anthropic" ||
+          (config?.provider === "bedrock" && config.inferenceScope === "dictationCleanup");
+        if (!cancellable) return processEnterpriseReasoning(event, text, model, agentName, config);
+        const { sender } = event;
+        const requestId = config.requestId ?? crypto.randomUUID();
+        const controller = this._enterpriseReasoningRequests.begin(sender.id, requestId);
+        const cancel = () => controller.abort();
+        sender.once("destroyed", cancel);
+        try {
+          if (sender.isDestroyed()) cancel();
+          return await processEnterpriseReasoning(
+            event,
+            text,
+            model,
+            agentName,
+            config,
+            controller
+          );
+        } finally {
+          sender.removeListener("destroyed", cancel);
+          this._enterpriseReasoningRequests.complete(sender.id, requestId, controller);
+        }
       }
     );
 
-    ipcMain.on("enterprise-reasoning-cancel", (event) => {
-      this._enterpriseReasoningRequests.cancelSender(event.sender.id);
+    ipcMain.on("enterprise-reasoning-cancel", (event, requestId) => {
+      if (requestId === undefined) this._enterpriseReasoningRequests.cancelSender(event.sender.id);
+      else this._enterpriseReasoningRequests.cancel(event.sender.id, requestId);
     });
 
     // Runs doStream for the renderer's enterprise chat model shim; parts are
@@ -7427,6 +7439,15 @@ class IPCHandlers {
       const abortOnDestroyed = () => abortController.abort();
       event.sender.on("did-start-navigation", abortOnGone);
       event.sender.once("destroyed", abortOnDestroyed);
+      let idleTimer;
+      const resetIdleTimer = () => {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(
+          () => abortController.abort(),
+          getLlmRequestTimeoutSeconds({ streaming: true }) * 1000
+        );
+      };
+      if (provider === "anthropic") resetIdleTimer();
       try {
         runtime = await resolveEnterpriseRuntime(event, provider, modelId, config || {});
         if (runtime.enterprise.workspaceSignal)
@@ -7460,6 +7481,7 @@ class IPCHandlers {
               break;
             }
             if (provider === "anthropic") {
+              resetIdleTimer();
               if (value.type === "error") throw new Error("Managed Anthropic stream failed");
               if (value.type === "finish") finished = true;
             }
@@ -7484,6 +7506,7 @@ class IPCHandlers {
         send({ error: mapped.message });
         return { success: false, error: mapped.message };
       } finally {
+        clearTimeout(idleTimer);
         this.enterpriseStreamAborts.delete(requestKey);
         this._enterpriseStreamProviders.delete(requestKey);
         if (!event.sender.isDestroyed()) {

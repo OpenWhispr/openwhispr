@@ -545,6 +545,28 @@ test("managed Anthropic dispatches every text scope through enterprise IPC", asy
     assert.equal(options.baseUrl, undefined);
     assert.equal(options.bedrockSecretAccessKey, undefined);
   }
+  const { cancelRequest } = await vite.ssrLoadModule("/services/ai/requestCancellation.ts");
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  window.electronAPI.processEnterpriseReasoning = async () => {
+    entered.resolve();
+    return finish.promise;
+  };
+  const cancel = t.mock.fn();
+  window.electronAPI.cancelEnterpriseReasoning = cancel;
+  const note = service.processText("meeting", model, null, {
+    requestId: "note-b",
+    inferenceScope: "noteFormatting",
+  });
+  await entered.promise;
+  cancelRequest("note-b");
+  finish.resolve({ success: true, text: "late" });
+  await assert.rejects(note);
+  assert.deepEqual(
+    cancel.mock.calls.map((call) => call.arguments),
+    [["note-b"]]
+  );
+
   useEnterpriseIdentityStore.setState({ status: "ready", config: { ...config, providers: [] } });
   const readPersonalKey = t.mock.fn(() => {
     throw new Error("Unexpected credential read");
@@ -553,6 +575,11 @@ test("managed Anthropic dispatches every text scope through enterprise IPC", asy
   window.electronAPI.getOpenAIKey = readPersonalKey;
   assert.equal(await service.isAvailable(), false);
   assert.equal(readPersonalKey.mock.callCount(), 0);
+  const AudioManager = (await vite.ssrLoadModule("/helpers/audioManager.js")).default;
+  useSettingsStore.setState({ useCleanupModel: true, useDictationAgent: false });
+  const recorder = Object.create(AudioManager.prototype);
+  assert.equal(await recorder.processTranscriptionCore("original text", "local"), "original text");
+  assert.equal(recorder.pendingCleanupFailure.messageKey, "common.managedConfigUnavailable");
 });
 
 test("enterprise chat cancellation never starts an aborted request and releases the active stream", async (t) => {

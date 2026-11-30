@@ -1,3 +1,4 @@
+import { requestSignal, requestCancelledError } from "../requestCancellation";
 import type { InferenceProvider } from "./types";
 import {
   getOpenAiApiConfig,
@@ -34,20 +35,23 @@ export const enterpriseProvider: InferenceProvider = {
         : getOpenAiApiConfig(model).supportsTemperature;
 
     const startTime = Date.now();
-    const result = await window.electronAPI.processEnterpriseReasoning(
-      userContent,
-      model,
-      agentName,
-      {
+    const signal = requestSignal(config.requestId);
+    if (signal?.aborted) throw requestCancelledError();
+    const cancel = (): void => window.electronAPI.cancelEnterpriseReasoning?.(config.requestId);
+    signal?.addEventListener("abort", cancel, { once: true });
+    let result;
+    try {
+      result = await window.electronAPI.processEnterpriseReasoning(userContent, model, agentName, {
         ...config,
         systemPrompt,
         provider: enterpriseId,
         supportsTemperature,
         timeoutMs: getLlmRequestTimeoutSeconds({ scope: config.inferenceScope }) * 1000,
         ...getEnterpriseCallSettings(enterpriseId, config.inferenceScope || "dictationCleanup"),
-      }
-    );
-
+      });
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
     const processingTimeMs = Date.now() - startTime;
 
     if (!result.success) {
