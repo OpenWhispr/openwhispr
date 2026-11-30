@@ -787,6 +787,47 @@ test(
   }
 );
 
+// A cloud drive moved the folder and left a link, then the app ran and the
+// mirror recorded the notes again by the new real path.
+test(
+  "a moved notes folder the app recorded again is cleaned by its new path, and only a note the new record lacks is reported",
+  { skip: process.platform === "win32" },
+  async () => {
+    // Records the notes and a folder made in the app, moves the drive's folder
+    // and leaves a link, deletes a note in the app (only the old record lists
+    // it), then records again by the new path the notes listed.
+    const moveDrive = (drive, again) => {
+      const chosen = path.join(root, drive, "Notes");
+      mirrorWrote(roots.userData, chosen, "Projects", "", "dir");
+      mirrorWrote(roots.userData, chosen, "Empty", "", "dir");
+      mirrorWrote(roots.userData, chosen, "Projects/1-a.md", mirrored(1));
+      mirrorWrote(roots.userData, chosen, "Personal/2-b.md", mirrored(2));
+      mirrorWrote(roots.userData, chosen, "Personal/3-c.md", mirrored(3));
+      const old = fs.realpathSync(chosen);
+      const moved = path.join(root, "CloudStorage", drive);
+      fs.mkdirSync(path.dirname(moved), { recursive: true });
+      fs.renameSync(path.join(root, drive), moved);
+      fs.symlinkSync(moved, path.join(root, drive));
+      fs.rmSync(path.join(moved, "Notes", "Personal", "3-c.md"));
+      for (const [id, relPath] of again) mirrorWrote(roots.userData, chosen, relPath, mirrored(id));
+      return { old, notes: path.join(moved, "Notes") };
+    };
+
+    const all = moveDrive("Dropbox", [
+      [1, "Projects/1-a.md"],
+      [2, "Personal/2-b.md"],
+    ]);
+    assert.deepEqual(await removeLocalData({ includeModels: false, roots }), []);
+    assert.deepEqual(fs.readdirSync(all.notes), []);
+
+    const some = moveDrive("Box", [[1, "Projects/1-a.md"]]);
+    assert.deepEqual(await removeLocalData({ includeModels: false, roots }), [
+      `notes mirror: ${some.old} now leads elsewhere, so its notes weren't removed`,
+    ]);
+    assert.deepEqual(fs.readdirSync(path.join(some.notes, "Personal")), ["2-b.md"]);
+  }
+);
+
 test("an AuditLogPath inside a folder the wipe removes keeps its history and gets the wipe's line", async () => {
   seedDevice();
   const auditLogPath = path.join(roots.userData, "logs", "audit");
@@ -1095,6 +1136,21 @@ test("the MDM scripts clean the data folder the app writes", () => {
   const powershell = fs.readFileSync(path.join(scripts, "wipe-local-data-windows.ps1"), "utf8");
   assert.ok(bash.includes(`data_folder="Library/Application Support/${folder}"`));
   assert.ok(powershell.includes(`"AppData\\Roaming\\${folder}"`));
+});
+
+// Only root and SYSTEM reach these, so no test here runs them.
+test("the MDM scripts keep their root and SYSTEM safeguards", () => {
+  const scripts = path.join(__dirname, "../../scripts/mdm");
+  const bash = fs.readFileSync(path.join(scripts, "wipe-local-data-macos.sh"), "utf8");
+  const powershell = fs.readFileSync(path.join(scripts, "wipe-local-data-windows.ps1"), "utf8");
+  // A home is its user ID's account's only if it is that account's home.
+  assert.match(bash, /getpwuid\(\$ARGV\[0\]\)\)\[7\][\s\S]*== "\$home_real" \]\] &&\s+run_as=/);
+  // macOS's sudo keeps root's HOME, and security finds keychains through it.
+  assert.match(bash, /sudo -H -u "\$console_user" \\\s+security delete-generic-password/);
+  // POSIX semantics: a file held open with share-delete goes at once.
+  assert.match(powershell, /uint flags = 0x13;/);
+  // A folder listed for two accounts is the signed-in one's.
+  assert.match(powershell, /-not \$profileSids\[\$localPath\] -or \$signedIn -contains \$_\.SID/);
 });
 
 // The macOS script with stand-ins for what it reaches outside the home: never

@@ -208,6 +208,21 @@ function recordedMirrorFiles(userDataPath) {
   }
 }
 
+// A notes folder the app ran in after a link took its place is recorded again
+// by its real path, whose pass removes the notes both records list. Only a
+// note the newer record lacks that is still there stays behind the link; its
+// folders count as covered, since the newer record may not list one made
+// before the move (removeLocalData removes those there too).
+function recordedAtRealPath(basePath, entries, mirrored) {
+  const real = fs.realpathSync(basePath);
+  if (!mirrored.has(real)) return false;
+  const again = new Set(mirrored.get(real).map((entry) => entry.relPath));
+  return entries.every(
+    ({ relPath, kind }) =>
+      kind === "dir" || again.has(relPath) || !fs.existsSync(path.join(real, relPath))
+  );
+}
+
 // Only a folder or file that isn't there holds nothing; one that can't be read
 // may hold this user's files, so it is reported.
 async function removeTempFiles(directory, remove, errors, { shared = false } = {}) {
@@ -294,8 +309,15 @@ async function removeLocalData({ includeModels, roots = defaultRoots(), auditLog
       // The notes the user moved elsewhere behind a link, the notes folder's own
       // included, stay for them to delete, and the database still goes, as with
       // an unplugged drive: kept, it would hold the wipe back at every launch.
-      for (const link of require("./markdownMirror").removeMirroredFiles(basePath, entries))
+      const notesMirror = require("./markdownMirror");
+      for (const link of notesMirror.removeMirroredFiles(basePath, entries)) {
+        if (link === basePath && recordedAtRealPath(basePath, entries, mirrored)) {
+          const folders = entries.filter((entry) => entry.kind === "dir");
+          notesMirror.removeMirroredFiles(fs.realpathSync(basePath), folders);
+          continue;
+        }
         errors.push(`notes mirror: ${link} now leads elsewhere, so its notes weren't removed`);
+      }
     } catch (error) {
       // One on a drive or share that isn't connected, whatever error that
       // gives (an unreachable Windows share isn't ENOENT), still holds its

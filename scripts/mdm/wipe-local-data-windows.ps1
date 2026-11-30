@@ -247,8 +247,8 @@ public static class OpenWhisprNative {
       if (file.IsInvalid) throw new Win32Exception();
       if (!IsAt(file, path)) throw new Exception("it is reached through a junction or link");
       // FileDispositionInfoEx: FILE_DISPOSITION_FLAG_DELETE, _POSIX_SEMANTICS (the name goes at
-      // once, though antivirus or the indexer holds the file open, so its folder can go too)
-      // and _IGNORE_READONLY_ATTRIBUTE.
+      // once, though antivirus or the indexer holds the file open with share-delete, so its
+      // folder can go too) and _IGNORE_READONLY_ATTRIBUTE.
       uint flags = 0x13;
       if (!SetFileInformationByHandle(file, 21, ref flags, 4)) throw new Win32Exception();
     }
@@ -524,7 +524,12 @@ $signedIn = @(Get-CimInstance Win32_Process | ForEach-Object {
 $profileSids = @{}
 # Users' profiles only: SYSTEM and the service accounts run this script.
 Get-CimInstance Win32_UserProfile | Where-Object { -not $_.Special -and $_.LocalPath } |
-  ForEach-Object { $profileSids[(& $fullPath $_.LocalPath)] = $_.SID }
+  ForEach-Object {
+    # A folder listed twice (a stale entry beside the live one) counts as its
+    # signed-in user's.
+    $localPath = & $fullPath $_.LocalPath
+    if (-not $profileSids[$localPath] -or $signedIn -contains $_.SID) { $profileSids[$localPath] = $_.SID }
+  }
 $someoneSignedIn = @($signedIn | Where-Object { $profileSids.Values -contains $_ }).Count -gt 0
 
 # Records a profile's wipe in its user's audit log as the app records its own

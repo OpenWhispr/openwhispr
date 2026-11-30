@@ -2298,6 +2298,9 @@ if (gotSingleInstanceLock) {
 
       startApp().catch((error) => {
         console.error("Failed to start app:", error);
+        // A quit asked for mid-startup (the restart for a workspace removal's
+        // wipe, #3323) aborts the window loads, and that quit is under way.
+        if (isShuttingDown) return;
         dialog.showErrorBox(
           i18nMain.t("startup.error.title"),
           i18nMain.t("startup.error.message", { error: error.message })

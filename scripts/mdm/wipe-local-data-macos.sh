@@ -6,10 +6,11 @@
 #
 #   wipe-local-data-macos.sh [--include-models] [home ...]
 #
-# Covers every home under /Users unless homes are named. Downloaded models stay
-# unless --include-models is passed. The audit log stays, as does the record of
-# the last WipeLocalDataOnLaunch token, so the app doesn't wipe a second time,
-# and each home's wipe is recorded there while its account exists.
+# Covers every home under /Users that has OpenWhispr data, unless homes are
+# named. Downloaded models stay unless --include-models is passed. The audit
+# log stays, as does the record of the last WipeLocalDataOnLaunch token, so the
+# app doesn't wipe a second time, and each home's wipe is recorded there while
+# its account exists.
 # See docs/mdm-local-data-wipe.md.
 
 set -eo pipefail
@@ -436,11 +437,16 @@ for home in "${homes[@]}"; do
       failed=1
       continue
     fi
-    id -un "$owner_uid" >/dev/null 2>&1 && run_as="#$owner_uid"
+    # Its account is the one with its user ID only if this is that account's
+    # home: macOS can give a deleted account's ID to the next account made.
+    account_home="$(/usr/bin/perl -e 'print((getpwuid($ARGV[0]))[7] // "")' "$owner_uid")" ||
+      account_home=""
+    [[ -n "$account_home" && "$(cd -P "$account_home" 2>/dev/null && /bin/pwd -P)" == "$home_real" ]] &&
+      run_as="#$owner_uid"
     # Root cleans a home whose account is gone only while nothing still runs as
     # it, which could swap a link in mid-run.
     if [[ -z "$run_as" ]] && pgrep -u "$owner_uid" >/dev/null; then
-      echo "Skipped $home: its account is gone, but processes still run as it" >&2
+      echo "Skipped $home: no account has it as its home, but processes still run with its user ID" >&2
       failed=1
       continue
     fi
@@ -449,7 +455,8 @@ for home in "${homes[@]}"; do
   failed_before="$failed"
   failed=0
   keep_database=0
-  user="$(id -un "$owner_uid" 2>/dev/null)" || user=""
+  user=""
+  as_root || user="$(id -un "$owner_uid" 2>/dev/null)" || user=""
   quit_app "$owner_uid"
   user_data="$home/$data_folder"
   # Marked before anything goes, so a run cut short leaves the app to finish
@@ -480,7 +487,7 @@ for home in "${homes[@]}"; do
 
   # The keychain item and the per-user temp folder are reachable only as the
   # signed-in user.
-  if [[ -n "$console_user" && "$console_user" != root && "$owner_uid" == "$(id -u "$console_user")" ]]; then
+  if [[ -n "$run_as" && -n "$console_user" && "$console_user" != root && "$owner_uid" == "$(id -u "$console_user")" ]]; then
     uid="$(id -u "$console_user")"
     # -H: macOS's sudo keeps the caller's HOME, and security finds keychains through it.
     launchctl asuser "$uid" sudo -H -u "$console_user" \
