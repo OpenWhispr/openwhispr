@@ -26,5 +26,9 @@ int main(void) {
     EXPECT(ParseCompoundHotkey("PrintScreen") == VK_SNAPSHOT);
     EXPECT(ParseCompoundHotkey("Control+PrintScreen") == VK_SNAPSHOT);
     EXPECT(g_requireCtrl);
+
+    // The app reads exit code 2 as an unsupported key, not a blocked listener.
+    char* invalidKeyArgs[] = {"windows-key-listener", "num0", NULL};
+    EXPECT(WindowsKeyListenerMain(2, invalidKeyArgs) == 2);
     return failures == 0 ? 0 : 1;
 }

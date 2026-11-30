@@ -2980,6 +2980,11 @@ declare global {
       onWindowsPushToTalkUnavailable?: (
         callback: (data: { reason: string; message: string; hotkey?: string | null }) => void
       ) => () => void;
+      getPendingWindowsListenerBlocked?: () => Promise<{
+        reason: string;
+        message: string;
+        hotkey: string | null;
+      } | null>;
       onLinuxPttPermissionDenied?: (callback: () => void) => () => void;
 
       // Settings shortcut (Cmd+, / Ctrl+,)

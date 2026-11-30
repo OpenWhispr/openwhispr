@@ -362,9 +362,11 @@ int main(int argc, char* argv[]) {
         g_useModifiersOnly = TRUE;
     }
 
+    // Its own exit code, so the app doesn't read an unsupported key as Windows
+    // blocking the listener (windowsKeyManager.js INVALID_KEY_EXIT_CODE).
     if (g_targetVk == 0 && !g_useModifiersOnly) {
         fprintf(stderr, "Error: Invalid key '%s'\n", argv[1]);
-        return 1;
+        return 2;
     }
 
     // Log what we're listening for

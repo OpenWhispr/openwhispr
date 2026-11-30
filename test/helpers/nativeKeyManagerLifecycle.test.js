@@ -202,6 +202,15 @@ test("win32 keeps other listeners when one hotkey exits before READY", () => {
   assert.deepEqual(events, ["error", "ready", "key-down", "key-up"]);
 });
 
+test("win32 reports a key the helper can't parse as an error, not a block", () => {
+  const { manager, children, events, startupFailures } = fixture("win32", { keys: ["num0"] });
+  children[0].emit("close", 2, null);
+
+  assert.deepEqual(events, ["error"]);
+  assert.deepEqual(startupFailures, []);
+  assert.equal(manager.checkAvailability().available, true);
+});
+
 test("win32 falls back when every listener exits before READY", () => {
   const { manager, children, key } = fixture("win32");
   manager.setKeys([key, "F9"]);

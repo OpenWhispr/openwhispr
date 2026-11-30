@@ -496,6 +496,7 @@ async function triggerWindowsListenerStartupFailure(fixtureState, writes) {
     i18nMain: { t: (key) => key },
     BrowserWindow: { getAllWindows: () => [window] },
     ipcMain: { on() {} },
+    pendingWindowsListenerBlocked: null,
   });
   manager.nativeListenerProbe = () => ({ available: false, reason: "startup_failed" });
   windowsKeyManager.emit("startup-failed");
@@ -706,6 +707,8 @@ test("the dictation window explains a blocked Windows key listener once", async 
     if (root) await React.act(async () => root.unmount());
   });
   let listenerUnavailable;
+  // Main records the notice before the window has mounted (it is still loading).
+  let pendingNotice = { reason: "startup_failed", hotkey: "F8", message: "blocked, use F8" };
   installBrowserGlobals(t, {
     window: {
       electronAPI: {
@@ -714,6 +717,11 @@ test("the dictation window explains a blocked Windows key listener once", async 
           return () => {
             listenerUnavailable = undefined;
           };
+        },
+        async getPendingWindowsListenerBlocked() {
+          const notice = pendingNotice;
+          pendingNotice = null;
+          return notice;
         },
       },
     },
@@ -736,13 +744,39 @@ test("the dictation window explains a blocked Windows key listener once", async 
   }
   root = createRoot(container);
   await React.act(async () => root.render(React.createElement(DictationWindow)));
-
-  listenerUnavailable({ reason: "error", message: "exited" });
-  listenerUnavailable({ reason: "startup_failed", hotkey: null, message: "unavailable" });
-  assert.equal(toasts.length, 0, "the hotkey failure toast covers a session with no shortcut");
-
-  listenerUnavailable({ reason: "startup_failed", hotkey: "F8", message: "blocked, use F8" });
-  assert.equal(toasts.length, 1);
+  await tick();
+  assert.equal(toasts.length, 1, "a notice recorded before mount is shown on mount");
   assert.equal(toasts[0].title, "app.toasts.keyListenerBlocked.title");
   assert.equal(toasts[0].description, "blocked, use F8");
+
+  await React.act(async () =>
+    listenerUnavailable({ reason: "startup_failed", hotkey: "F8", message: "blocked, use F8" })
+  );
+  await React.act(async () => root.render(null));
+  await React.act(async () => root.render(React.createElement(DictationWindow)));
+  await tick();
+  assert.equal(toasts.length, 1, "the push and a remount don't show it again");
+
+  // A notice recorded after mount (e.g. Hold picked in Settings) arrives with its push.
+  pendingNotice = { reason: "startup_failed", hotkey: "F9", message: "blocked, use F9" };
+  await React.act(async () =>
+    listenerUnavailable({ reason: "startup_failed", hotkey: "F9", message: "blocked, use F9" })
+  );
+  await tick();
+  assert.equal(toasts.length, 2, "a notice recorded after mount is shown on its push");
+  assert.equal(toasts[1].description, "blocked, use F9");
+  await React.act(async () =>
+    listenerUnavailable({ reason: "startup_failed", hotkey: "F9", message: "blocked, use F9" })
+  );
+  await tick();
+  assert.equal(toasts.length, 2, "a second push with nothing recorded shows nothing");
+
+  pendingNotice = { reason: "startup_failed", hotkey: null, message: "unavailable" };
+  listenerUnavailable({ reason: "error", message: "exited" });
+  await React.act(async () =>
+    listenerUnavailable({ reason: "startup_failed", hotkey: null, message: "unavailable" })
+  );
+  await tick();
+  assert.equal(pendingNotice, null);
+  assert.equal(toasts.length, 2, "the hotkey failure toast covers a session with no shortcut");
 });

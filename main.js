@@ -946,6 +946,16 @@ ipcMain.handle("get-pending-invitation-token", () => {
   return token;
 });
 
+// A blocked Windows key listener is usually found while the dictation window is
+// still loading, before it listens. The window takes the notice once it mounts.
+let pendingWindowsListenerBlocked = null;
+
+ipcMain.handle("get-pending-windows-listener-blocked", () => {
+  const notice = pendingWindowsListenerBlocked;
+  pendingWindowsListenerBlocked = null;
+  return notice;
+});
+
 function isNoteDeepLink(url) {
   return url.slice(`${OAUTH_PROTOCOL}://`.length).startsWith("notes/");
 }
@@ -2124,15 +2134,17 @@ async function startApp() {
           windowManager.resetWindowsPushState();
           await dropUnsupportedStartupHold();
           const hotkey = hotkeyManager.useWindowsDictationTapFallback();
+          const notice = {
+            reason: "startup_failed",
+            hotkey,
+            message: hotkey
+              ? i18nMain.t("windows.listenerBlocked", { hotkey })
+              : i18nMain.t("windows.pttUnavailable"),
+          };
+          pendingWindowsListenerBlocked = notice;
           for (const browserWindow of BrowserWindow.getAllWindows()) {
             if (isLiveWindow(browserWindow)) {
-              browserWindow.webContents.send("windows-ptt-unavailable", {
-                reason: "startup_failed",
-                hotkey,
-                message: hotkey
-                  ? i18nMain.t("windows.listenerBlocked", { hotkey })
-                  : i18nMain.t("windows.pttUnavailable"),
-              });
+              browserWindow.webContents.send("windows-ptt-unavailable", notice);
             }
           }
         } catch (error) {

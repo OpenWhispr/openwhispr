@@ -1220,6 +1220,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "windows-ptt-unavailable",
     (callback) => (_event, data) => callback(data)
   ),
+  getPendingWindowsListenerBlocked: () =>
+    ipcRenderer.invoke("get-pending-windows-listener-blocked"),
   onLinuxPttPermissionDenied: registerListener(
     "linux-ptt-permission-denied",
     (callback) => () => callback()

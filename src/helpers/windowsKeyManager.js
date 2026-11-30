@@ -18,6 +18,8 @@ const debugLogger = require("./debugLogger");
 // at launch while it shows a prompt, or end it once its keyboard hook starts.
 const READY_TIMEOUT_MS = 10000;
 const STARTUP_GRACE_MS = 5000;
+// The helper exits with this when it can't parse the key: not a block.
+const INVALID_KEY_EXIT_CODE = 2;
 
 class WindowsKeyManager extends EventEmitter {
   constructor() {
@@ -145,12 +147,11 @@ class WindowsKeyManager extends EventEmitter {
       this.listeners.delete(key);
       if (ready && !code && !signal) return;
 
-      this._reportListenerFailure(
-        new Error(
-          `Windows key listener exited${ready ? "" : " before READY"} with code ${code ?? "null"} signal ${signal ?? "null"}`
-        ),
-        started
+      const error = new Error(
+        `Windows key listener exited${ready ? "" : " before READY"} with code ${code ?? "null"} signal ${signal ?? "null"}`
       );
+      if (code === INVALID_KEY_EXIT_CODE) this.reportError(error);
+      else this._reportListenerFailure(error, started);
     });
   }
 
