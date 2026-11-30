@@ -102,6 +102,10 @@
       "title": "OpenWhispr-Startfehler",
       "message": "Die Anwendung konnte nicht gestartet werden:\n\n{{error}}\n\nBitte melden Sie dieses Problem."
     },
+    "localDataWipe": {
+      "title": "OpenWhispr konnte nicht alle Daten entfernen",
+      "message": "Ihre Organisation hat OpenWhispr angewiesen, seine Daten von diesem Gerät zu entfernen, und ein Teil davon konnte nicht gelöscht werden. Deshalb öffnet sich OpenWhispr nicht. Starten Sie den Computer neu und öffnen Sie OpenWhispr erneut, um es noch einmal zu versuchen. Wenn das weiterhin passiert, wenden Sie sich an Ihr IT-Team."
+    },
     "globeHotkey": {
       "title": "Globe-Hotkey nicht verfügbar",
       "message": "OpenWhispr konnte den Globe-Hotkey nicht aktivieren.",
@@ -4112,7 +4116,9 @@
       "failedTitle_one": "{{count}} Mitglied konnte nicht entfernt werden",
       "failedTitle_other": "{{count}} Mitglieder konnten nicht entfernt werden",
       "transferDone_one": "Inhalte und Teamspace-Admin-Zugriff wurden {{name}} zugewiesen. {{count}} Mitglied entfernt.",
-      "transferDone_other": "Inhalte und Teamspace-Admin-Zugriff wurden {{name}} zugewiesen. {{count}} Mitglieder entfernt."
+      "transferDone_other": "Inhalte und Teamspace-Admin-Zugriff wurden {{name}} zugewiesen. {{count}} Mitglieder entfernt.",
+      "wipeDevices": "OpenWhispr-Daten auf den betroffenen Geräten löschen",
+      "wipeDevicesHint": "Sobald sich OpenWhispr das nächste Mal auf einem dieser Geräte verbindet, die dieser Workspace verwaltet, löscht es dort alle Notizen, Aufnahmen und Einstellungen, auch die anderer Konten."
     },
     "cancelInvitation": {
       "title": "Einladung für {{email}} zurückziehen?",
@@ -5381,6 +5387,10 @@
       "gpuPackMigration": {
         "title": "GPU-Paket muss erneut heruntergeladen werden",
         "description": "Diese Version kann dein bisheriges GPU-Paket ({{packs}}) nicht verwenden. Lade es in den Einstellungen erneut herunter, um die GPU-Beschleunigung wieder einzuschalten."
+      },
+      "localDataWiped": {
+        "title": "Ihre Organisation hat die OpenWhispr-Daten auf diesem Gerät entfernt",
+        "description": "Sie wurden aus dem Workspace Ihrer Organisation entfernt. Deshalb hat OpenWhispr alles gelöscht, was auf diesem Gerät gespeichert war, und von vorn begonnen."
       },
       "cleanupFailed": {
         "title": "Bereinigung fehlgeschlagen",
