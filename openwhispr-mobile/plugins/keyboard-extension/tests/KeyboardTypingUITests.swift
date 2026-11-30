@@ -83,6 +83,7 @@ private extension KeyboardViewController {
   var uiTestLabelsFaded: Bool { characterButtons.first?.labelsFaded ?? false }
   var uiTestContentHeight: CGFloat { contentHeight }
   var uiTestGeometry: KeyGeometry? { laidOutKeyGeometry() }
+  var uiTestTypingGeometry: KeyGeometry? { typingEngine?.corrector.geometry }
   func uiTestPick(_ index: Int) { handleSuggestionPicked(suggestionBar.suggestions[index]) }
   func uiTestTapEmojiKey() { handleEmojiKeyTapped() }
   var uiTestSpaceKey: UIButton? { spaceButton }
@@ -112,7 +113,7 @@ private extension KeyboardViewController {
   func uiTestSyncGeometry() {
     view.layoutIfNeeded()
     _ = loadedTypingEngine()
-    geometryWidth = 0
+    geometrySize = .zero
     refreshLaidOutGeometry()
   }
   func uiTestTrackpad(_ step: (inout TrackpadGesture) -> TrackpadOutput) {
@@ -187,6 +188,25 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     keyboard.viewDidAppear(false)
     checks.check("the typing engine is ready when the keyboard appears", !loadedEarly && keyboard.uiTestEngineLoaded)
     checks.check("and nothing is typed or suggested by loading it", proxy.inserted.isEmpty)
+  }
+
+  // A host can resize the keyboard after the typing engine has cached the key centres.
+  do {
+    let (keyboard, _, _) = makeTypingKeyboard()
+    keyboard.view.frame.size.height = 259
+    keyboard.view.layoutIfNeeded()
+    keyboard.uiTestPump()
+    let homeKey = keyboard.uiTestKey("a")!
+    let topKey = keyboard.uiTestKey("q")!
+    let homeY = homeKey.convert(homeKey.bounds, to: keyboard.touchTestRows).midY
+    let topY = topKey.convert(topKey.bounds, to: keyboard.touchTestRows).midY
+    let geometry = keyboard.uiTestTypingGeometry
+    let engineY = geometry?.centres["a"]?.y ?? -1
+    let rowPitch = geometry?.rowPitch ?? 0
+    checks.check(
+      "typing engine follows the compressed rows (centre \(engineY) vs \(homeY), pitch \(rowPitch) vs \(homeY - topY))",
+      abs(engineY - homeY) < 0.01 && abs(rowPitch - (homeY - topY)) <= 1
+    )
   }
 
   // Autocorrect at a word boundary, and backspace taking it back.
