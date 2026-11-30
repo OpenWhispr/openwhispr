@@ -22,6 +22,25 @@ export function hasSubscription(
   return workspace.has_subscription ?? Boolean(workspace.stripe_subscription_id);
 }
 
+/** A change to these terms replaces a quote even if the quantities stay the same. */
+export function workspaceBillingTerms(workspace: Workspace): string {
+  return JSON.stringify([
+    workspace.id,
+    workspace.role,
+    workspace.plan,
+    workspace.status,
+    workspace.stripe_customer_id,
+    workspace.stripe_subscription_id,
+    workspace.current_period_end,
+    workspace.trial_ends_at,
+    workspace.cancel_at_period_end,
+  ]);
+}
+
+export function workspaceBillingSnapshot(workspace: Workspace): string {
+  return JSON.stringify([workspaceBillingTerms(workspace), workspace.seats, workspace.seats_used]);
+}
+
 /** Mirrors the API's `hasActiveWorkspaceSubscription`: a paid plan that is currently entitled. */
 export function hasActiveWorkspaceSubscription(
   workspace: Pick<WorkspaceBillingState, "plan" | "status">

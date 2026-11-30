@@ -2,8 +2,15 @@ import { prepareAffiliateCheckout } from "../stores/affiliateStore";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useAuth } from "./useAuth";
 import { withSessionRefresh } from "../lib/auth";
-import { getValidatedAuthGeneration, hasValidatedAuthContext } from "../lib/authRequestContext";
+import {
+  getValidatedAuthGeneration,
+  getBoundSessionGeneration,
+  getAuthRequestContextSnapshot,
+  subscribeAuthRequestContext,
+  hasValidatedAuthContext,
+} from "../lib/authRequestContext";
 import { UNCONFIRMED_SESSION_CODE } from "../lib/billingPortalError";
+import type { PlanSwitchPreviewResult } from "../types/electron";
 import {
   getUsageState,
   isPastDueUsage,
@@ -66,20 +73,25 @@ export interface UseUsageResult {
     plan: "monthly" | "annual";
     tier: "pro" | "business";
   }) => Promise<{ success: boolean; alreadyOnPlan?: boolean; error?: string; code?: string }>;
-  previewSwitchPlan: (opts: { plan: "monthly" | "annual"; tier: "pro" | "business" }) => Promise<{
-    success: boolean;
-    immediateAmount?: number;
-    currency?: string;
-    currentPriceAmount?: number;
-    currentInterval?: string;
-    newPriceAmount?: number;
-    newInterval?: string;
-    nextBillingDate?: string;
-    alreadyOnPlan?: boolean;
-    error?: string;
-    code?: string;
-  }>;
+  previewSwitchPlan: (opts: {
+    plan: "monthly" | "annual";
+    tier: "pro" | "business";
+  }) => Promise<PlanSwitchPreviewResult>;
 }
+
+function billingContextCurrent(accountId: string | null, generation: number | null): boolean {
+  return Boolean(
+    accountId &&
+    generation != null &&
+    getValidatedAuthGeneration() === generation &&
+    getBoundSessionGeneration(accountId) === generation
+  );
+}
+
+const obsoleteBillingRequest = () => ({
+  success: false as const,
+  code: "AUTH_CONTEXT_CHANGED",
+});
 
 // Main sends billing requests with the stored bearer as is, so only a
 // validated session may make them (not one shown offline).
@@ -99,14 +111,66 @@ async function fetchUsageResponse(): Promise<UsageResponse> {
   });
 }
 
+async function openBillingUrl(
+  url: string,
+  accountId: string,
+  generation: number,
+  onReturn?: () => void
+): Promise<{ success: boolean; error?: string; code?: string }> {
+  // The browser can return before Electron acknowledges the launch, or while
+  // the same credential is temporarily offline. Both events outlive Settings.
+  let opened = false;
+  let returned = false;
+  const stopListening = (): void => {
+    unsubscribeAuth();
+    window.removeEventListener("focus", handleFocus);
+  };
+  const reconcile = (): void => {
+    const context = getAuthRequestContextSnapshot();
+    if (
+      context.observedGeneration !== generation ||
+      context.sessionRejectedGeneration === generation
+    ) {
+      stopListening();
+    } else if (opened && returned && billingContextCurrent(accountId, generation)) {
+      stopListening();
+      // A cleared usage store will load fresh when that account next mounts.
+      if (getUsageState().accountId === accountId)
+        void loadUsage(fetchUsageResponse, { force: true });
+      onReturn?.();
+    }
+  };
+  const handleFocus = (): void => {
+    returned = true;
+    reconcile();
+  };
+  const unsubscribeAuth = subscribeAuthRequestContext(reconcile);
+  window.addEventListener("focus", handleFocus, { once: true });
+  try {
+    const result = await window.electronAPI.openExternal(url, generation);
+    if (getAuthRequestContextSnapshot().observedGeneration !== generation)
+      return obsoleteBillingRequest();
+    opened = result.success;
+    if (opened) reconcile();
+    return result;
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to open billing page",
+    };
+  } finally {
+    if (!opened) stopListening();
+  }
+}
+
 export function useUsage(): UseUsageResult | null {
   const { isSignedIn, isLoaded, user } = useAuth();
   const snapshot = useSyncExternalStore(subscribeUsage, getUsageState);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const checkoutInFlightRef = useRef(false);
-  const checkoutReturnGeneration = useRef<number | null>(null);
 
   const accountId = isSignedIn ? (user?.id ?? null) : null;
+  const authGeneration = getValidatedAuthGeneration();
   const state = snapshot.accountId === accountId ? snapshot : null;
 
   useEffect(() => {
@@ -119,24 +183,15 @@ export function useUsage(): UseUsageResult | null {
 
     void loadUsage(fetchUsageResponse);
 
-    const handleFocus = () => {
-      const generation = checkoutReturnGeneration.current;
-      checkoutReturnGeneration.current = null;
-      if (generation !== null && generation === getValidatedAuthGeneration()) {
-        void loadUsage(fetchUsageResponse, { force: true });
-      }
-    };
     const handleUsageChanged = () => {
       void loadUsage(fetchUsageResponse, { force: true });
     };
     const handleUpgradeSuccess = () => {
       void watchForUpgrade(fetchUsageResponse);
     };
-    window.addEventListener("focus", handleFocus);
     window.addEventListener("usage-changed", handleUsageChanged);
     window.addEventListener("upgrade-success", handleUpgradeSuccess);
     return () => {
-      window.removeEventListener("focus", handleFocus);
       window.removeEventListener("usage-changed", handleUsageChanged);
       window.removeEventListener("upgrade-success", handleUpgradeSuccess);
     };
@@ -149,11 +204,11 @@ export function useUsage(): UseUsageResult | null {
     async (opts?: {
       plan?: "monthly" | "annual";
       tier?: "pro" | "business";
-    }): Promise<{ success: boolean; error?: string }> => {
+    }): Promise<{ success: boolean; error?: string; code?: string }> => {
+      if (!hasValidatedAuthContext()) return UNCONFIRMED_SESSION;
+      if (!billingContextCurrent(accountId, authGeneration)) return obsoleteBillingRequest();
       if (checkoutInFlightRef.current)
         return { success: false, error: "Checkout already in progress" };
-      const generation = getValidatedAuthGeneration();
-      if (generation == null) return UNCONFIRMED_SESSION;
       if (!window.electronAPI?.cloudCheckout || !window.electronAPI?.openExternal) {
         return { success: false, error: "App not ready" };
       }
@@ -162,35 +217,34 @@ export function useUsage(): UseUsageResult | null {
       try {
         if (!(await prepareAffiliateCheckout()))
           return { success: false, error: "REFERRAL_UNAVAILABLE" };
-        if (generation !== getValidatedAuthGeneration()) return UNCONFIRMED_SESSION;
-        const result = await window.electronAPI.cloudCheckout(opts, generation);
-        if (generation !== getValidatedAuthGeneration()) return UNCONFIRMED_SESSION;
+        if (!billingContextCurrent(accountId, authGeneration)) return obsoleteBillingRequest();
+        const result = await window.electronAPI.cloudCheckout(opts, authGeneration!);
+        if (!billingContextCurrent(accountId, authGeneration)) return obsoleteBillingRequest();
         if (result.success && result.url) {
-          checkoutReturnGeneration.current = generation;
-          await window.electronAPI.openExternal(result.url);
-          return { success: true };
+          return await openBillingUrl(result.url, accountId!, authGeneration!);
         }
-        return { success: false, error: result.error || "Failed to start checkout" };
+        return {
+          success: false,
+          error: result.error || "Failed to start checkout",
+          code: result.code,
+        };
       } finally {
         checkoutInFlightRef.current = false;
         setCheckoutLoading(false);
       }
     },
-    []
+    [accountId, authGeneration]
   );
 
   const openBillingPortal = useCallback(
     async (
       onReturn?: () => void,
       signal?: AbortSignal
-    ): Promise<{
-      success: boolean;
-      error?: string;
-      code?: string;
-    }> => {
+    ): Promise<{ success: boolean; error?: string; code?: string }> => {
+      if (!hasValidatedAuthContext()) return UNCONFIRMED_SESSION;
+      if (signal?.aborted || !billingContextCurrent(accountId, authGeneration))
+        return obsoleteBillingRequest();
       if (checkoutInFlightRef.current) return { success: false, error: "Already loading" };
-      const generation = getValidatedAuthGeneration();
-      if (generation == null || signal?.aborted) return UNCONFIRMED_SESSION;
       if (!window.electronAPI?.cloudBillingPortal || !window.electronAPI?.openExternal) {
         return { success: false, error: "App not ready" };
       }
@@ -202,31 +256,13 @@ export function useUsage(): UseUsageResult | null {
       };
       signal?.addEventListener("abort", release, { once: true });
       try {
-        const result = await window.electronAPI.cloudBillingPortal(generation);
-        if (signal?.aborted || generation !== getValidatedAuthGeneration())
-          return UNCONFIRMED_SESSION;
+        const result = await window.electronAPI.cloudBillingPortal(authGeneration!);
+        if (signal?.aborted || !billingContextCurrent(accountId, authGeneration))
+          return obsoleteBillingRequest();
         if (result.success && result.url) {
-          // The browser visit outlives Settings. Refresh the signed-in account on
-          // return even if the original view and its summary have gone away.
-          const handleReturn = (): void => {
-            if (generation !== getValidatedAuthGeneration()) return;
-            void loadUsage(fetchUsageResponse, { force: true });
+          return await openBillingUrl(result.url, accountId!, authGeneration!, () => {
             if (!signal?.aborted) onReturn?.();
-          };
-          window.addEventListener("focus", handleReturn, { once: true });
-          try {
-            const opened = await window.electronAPI.openExternal(result.url);
-            if (opened?.success === false) {
-              throw new Error(opened.error || "Failed to open billing portal");
-            }
-            return { success: true };
-          } catch (error) {
-            window.removeEventListener("focus", handleReturn);
-            return {
-              success: false,
-              error: error instanceof Error ? error.message : "Failed to open billing portal",
-            };
-          }
+          });
         }
         return {
           success: false,
@@ -235,11 +271,10 @@ export function useUsage(): UseUsageResult | null {
         };
       } finally {
         signal?.removeEventListener("abort", release);
-        // An aborted visit already released the lock. A new visit may now own it.
         if (!signal?.aborted) release();
       }
     },
-    []
+    [accountId, authGeneration]
   );
 
   const switchPlan = useCallback(
@@ -247,34 +282,38 @@ export function useUsage(): UseUsageResult | null {
       plan: "monthly" | "annual";
       tier: "pro" | "business";
     }): Promise<{ success: boolean; alreadyOnPlan?: boolean; error?: string }> => {
-      if (checkoutInFlightRef.current) return { success: false, error: "Already loading" };
       if (!hasValidatedAuthContext()) return UNCONFIRMED_SESSION;
+      if (!billingContextCurrent(accountId, authGeneration)) return obsoleteBillingRequest();
+      if (checkoutInFlightRef.current) return { success: false, error: "Already loading" };
       if (!window.electronAPI?.cloudSwitchPlan) {
         return { success: false, error: "App not ready" };
       }
       checkoutInFlightRef.current = true;
       setCheckoutLoading(true);
       try {
-        const result = await window.electronAPI.cloudSwitchPlan(opts);
+        const result = await window.electronAPI.cloudSwitchPlan(opts, authGeneration!);
+        if (!billingContextCurrent(accountId, authGeneration)) return obsoleteBillingRequest();
         if (result.success) await refetch();
-        return result;
+        return billingContextCurrent(accountId, authGeneration) ? result : obsoleteBillingRequest();
       } finally {
         checkoutInFlightRef.current = false;
         setCheckoutLoading(false);
       }
     },
-    [refetch]
+    [accountId, authGeneration, refetch]
   );
 
   const previewSwitchPlan = useCallback(
     async (opts: { plan: "monthly" | "annual"; tier: "pro" | "business" }) => {
       if (!hasValidatedAuthContext()) return UNCONFIRMED_SESSION;
+      if (!billingContextCurrent(accountId, authGeneration)) return obsoleteBillingRequest();
       if (!window.electronAPI?.cloudPreviewSwitch) {
         return { success: false as const, error: "App not ready" };
       }
-      return window.electronAPI.cloudPreviewSwitch(opts);
+      const result = await window.electronAPI.cloudPreviewSwitch(opts, authGeneration!);
+      return billingContextCurrent(accountId, authGeneration) ? result : obsoleteBillingRequest();
     },
-    []
+    [accountId, authGeneration]
   );
 
   if (!isSignedIn) return null;

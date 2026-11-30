@@ -2105,6 +2105,16 @@ class IPCHandlers {
   }
 
   setupHandlers() {
+    ipcMain.handle("settings-document-id", (event) =>
+      this.windowManager.getSettingsDocumentId(event)
+    );
+    ipcMain.on("settings-host-ready", (event, hostId, ready, documentId) =>
+      this.windowManager.setSettingsHostReady(event, hostId, ready, documentId)
+    );
+    ipcMain.on("settings-open-consumed", (event, hostId, requestId) =>
+      this.windowManager.acknowledgeSettingsOpen(event, hostId, requestId)
+    );
+
     this._remoteStreamPolicies = new Map();
     this._retireAccountProductStreams = (accountId) => {
       this.googleCalendarManager?.stop();
@@ -2475,8 +2485,9 @@ class IPCHandlers {
       this._onboardingDemoSession = null;
     };
 
-    ipcMain.handle("onboarding-set-active", (_event, active) => {
+    ipcMain.handle("onboarding-set-active", (event, active) => {
       if (typeof active !== "boolean") return false;
+      this.windowManager.setSettingsBlocked(event, active);
       const result = this.windowManager.setOnboardingActive(active);
       // The dictation panel can show the GPU pack notice only once the normal
       // app is up: until then it stays hidden.
@@ -2693,26 +2704,20 @@ class IPCHandlers {
 
     // Counts changes to any key in Settings. A streaming socket keeps the count it
     // was opened under, so a start never reuses one authenticated before a change.
+    // Renderers learn of a change from the environment manager's secret-key-changed event.
     let credentialGeneration = 0;
-    const saveSecretKey = (getter, saver, storeKey) => (event, key) => {
+    const saveSecretKey = (getter, saver) => (_event, key) => {
       if (typeof key !== "string") throw new TypeError("API key must be a string");
       // Committing an unedited key field saves the same value again.
       const changed = this.environmentManager[getter]() !== key;
       const result = this.environmentManager[saver](key);
-      if (!changed) return result;
-      credentialGeneration += 1;
-      // Notify peers by setting name only; leave the editor's pending input alone.
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed() && win.webContents.id !== event.sender.id) {
-          win.webContents.send("api-key-updated", storeKey);
-        }
-      }
+      if (changed) credentialGeneration += 1;
       return result;
     };
 
     for (const k of BYOK_API_KEYS) {
       ipcMain.handle(`get-${k.base}-key`, () => this.environmentManager[k.get]());
-      ipcMain.handle(`save-${k.base}-key`, saveSecretKey(k.get, k.save, k.storeKey));
+      ipcMain.handle(`save-${k.base}-key`, saveSecretKey(k.get, k.save));
     }
 
     ipcMain.handle("db-save-transcription", async (event, text, rawText, options) => {
@@ -2942,14 +2947,23 @@ class IPCHandlers {
       const result = this.audioStorageManager.deleteAllAudio({
         exceptTranscriptionIds: this.databaseManager.getOtherAccountTranscriptionIds(),
       });
+      // Only a failed directory listing fails without an ID, and it deleted nothing.
+      if (result.failed && result.failedIds.length === 0) return result;
       try {
-        this.databaseManager.clearAudioFlags(this.databaseManager.getTranscriptionIdsWithAudio());
+        // Files that were already missing still clear their flags; failed deletes keep theirs.
+        const ids = this.databaseManager
+          .getTranscriptionIdsWithAudio()
+          .filter((id) => !result.failedIds.includes(String(id)));
+        if (ids.length > 0) {
+          this.databaseManager.clearAudioFlags(ids);
+        }
       } catch (error) {
         debugLogger.error(
           "Failed to clear audio flags after delete-all",
           { error: error.message },
           "audio-storage"
         );
+        return { ...result, failed: true };
       }
       return result;
     });
@@ -6177,7 +6191,9 @@ class IPCHandlers {
 
       // Delete audio files
       try {
-        this.audioStorageManager.deleteAllAudio();
+        if (this.audioStorageManager.deleteAllAudio().failed) {
+          errors.push("Audio delete: some files could not be removed");
+        }
       } catch (e) {
         errors.push(`Audio delete: ${e.message}`);
       }
@@ -6191,7 +6207,8 @@ class IPCHandlers {
         errors.push(`Whisper models: ${e.message}`);
       }
       try {
-        await this.parakeetManager?.deleteAllParakeetModels();
+        const result = await this.parakeetManager?.deleteAllParakeetModels();
+        if (result && !result.success) errors.push("Parakeet models: deletion incomplete");
       } catch (e) {
         errors.push(`Parakeet models: ${e.message}`);
       }
@@ -6610,16 +6627,21 @@ class IPCHandlers {
       return await this.windowManager.stopControlPanelDrag();
     });
 
-    ipcMain.handle("open-external", async (event, url) => {
+    ipcMain.handle("open-external", async (event, url, expectedAuthGeneration) => {
       try {
+        const fence =
+          expectedAuthGeneration === undefined
+            ? null
+            : captureAuthFence(tokenStore, expectedAuthGeneration);
         const { protocol } = new URL(url);
         if (!["http:", "https:", "mailto:"].includes(protocol)) {
           return { success: false, error: `Blocked URL scheme: ${protocol}` };
         }
-        await openExternalUrl(url);
+        if (fence) await fence.awaitBound(() => openExternalUrl(url));
+        else await openExternalUrl(url);
         return { success: true };
       } catch (error) {
-        return { success: false, error: error.message };
+        return { success: false, error: error.message, code: error.code };
       }
     });
 
@@ -6927,10 +6949,7 @@ class IPCHandlers {
       return this.environmentManager.getCortiClientId();
     });
 
-    ipcMain.handle(
-      "save-corti-client-id",
-      saveSecretKey("getCortiClientId", "saveCortiClientId", "cortiClientId")
-    );
+    ipcMain.handle("save-corti-client-id", saveSecretKey("getCortiClientId", "saveCortiClientId"));
 
     ipcMain.handle("get-corti-client-secret", async () => {
       return this.environmentManager.getCortiClientSecret();
@@ -6938,7 +6957,7 @@ class IPCHandlers {
 
     ipcMain.handle(
       "save-corti-client-secret",
-      saveSecretKey("getCortiClientSecret", "saveCortiClientSecret", "cortiClientSecret")
+      saveSecretKey("getCortiClientSecret", "saveCortiClientSecret")
     );
 
     handleProviderTranscription(
@@ -7036,7 +7055,7 @@ class IPCHandlers {
     );
     ipcMain.handle(
       "save-self-hosted-stt-headers",
-      saveSecretKey("getSelfHostedSttHeaders", "saveSelfHostedSttHeaders", "selfHostedSttHeaders")
+      saveSecretKey("getSelfHostedSttHeaders", "saveSelfHostedSttHeaders")
     );
     ipcMain.handle("get-custom-transcription-key", async () => {
       return this.environmentManager.getCustomTranscriptionKey();
@@ -7044,11 +7063,7 @@ class IPCHandlers {
 
     ipcMain.handle(
       "save-custom-transcription-key",
-      saveSecretKey(
-        "getCustomTranscriptionKey",
-        "saveCustomTranscriptionKey",
-        "customTranscriptionApiKey"
-      )
+      saveSecretKey("getCustomTranscriptionKey", "saveCustomTranscriptionKey")
     );
 
     ipcMain.handle("get-cleanup-custom-key", async () => {
@@ -7057,7 +7072,7 @@ class IPCHandlers {
 
     ipcMain.handle(
       "save-cleanup-custom-key",
-      saveSecretKey("getCleanupCustomKey", "saveCleanupCustomKey", "cleanupCustomApiKey")
+      saveSecretKey("getCleanupCustomKey", "saveCleanupCustomKey")
     );
 
     // Enterprise provider key handlers
@@ -7078,25 +7093,21 @@ class IPCHandlers {
     });
     ipcMain.handle(
       "save-bedrock-access-key-id",
-      saveSecretKey("getBedrockAccessKeyId", "saveBedrockAccessKeyId", "bedrockAccessKeyId")
+      saveSecretKey("getBedrockAccessKeyId", "saveBedrockAccessKeyId")
     );
     ipcMain.handle("get-bedrock-secret-access-key", async () => {
       return this.environmentManager.getBedrockSecretAccessKey();
     });
     ipcMain.handle(
       "save-bedrock-secret-access-key",
-      saveSecretKey(
-        "getBedrockSecretAccessKey",
-        "saveBedrockSecretAccessKey",
-        "bedrockSecretAccessKey"
-      )
+      saveSecretKey("getBedrockSecretAccessKey", "saveBedrockSecretAccessKey")
     );
     ipcMain.handle("get-bedrock-session-token", async () => {
       return this.environmentManager.getBedrockSessionToken();
     });
     ipcMain.handle(
       "save-bedrock-session-token",
-      saveSecretKey("getBedrockSessionToken", "saveBedrockSessionToken", "bedrockSessionToken")
+      saveSecretKey("getBedrockSessionToken", "saveBedrockSessionToken")
     );
     ipcMain.handle("get-azure-endpoint", async () => {
       return this.environmentManager.getAzureEndpoint();
@@ -7107,10 +7118,7 @@ class IPCHandlers {
     ipcMain.handle("get-azure-api-key", async () => {
       return this.environmentManager.getAzureApiKey();
     });
-    ipcMain.handle(
-      "save-azure-api-key",
-      saveSecretKey("getAzureApiKey", "saveAzureApiKey", "azureApiKey")
-    );
+    ipcMain.handle("save-azure-api-key", saveSecretKey("getAzureApiKey", "saveAzureApiKey"));
     ipcMain.handle("get-azure-deployment", async () => {
       return this.environmentManager.getAzureDeployment();
     });
@@ -7138,10 +7146,7 @@ class IPCHandlers {
     ipcMain.handle("get-vertex-api-key", async () => {
       return this.environmentManager.getVertexApiKey();
     });
-    ipcMain.handle(
-      "save-vertex-api-key",
-      saveSecretKey("getVertexApiKey", "saveVertexApiKey", "vertexApiKey")
-    );
+    ipcMain.handle("save-vertex-api-key", saveSecretKey("getVertexApiKey", "saveVertexApiKey"));
 
     // Enterprise provider test connection
     handleRemoteProduct("test-enterprise-connection", async (event, provider, config) => {
@@ -8452,7 +8457,7 @@ class IPCHandlers {
       runtimeEnv.VITE_AUTH_URL ||
       "https://auth.openwhispr.com";
 
-    const getSessionCookiesFromWindow = async (win) => {
+    const getSessionCookiesFromWindow = async (win, { scopedOnly = false } = {}) => {
       const scopedUrls = [getAuthUrl(), getApiUrl()].filter(Boolean);
       const cookiesByName = new Map();
 
@@ -8473,7 +8478,7 @@ class IPCHandlers {
       }
 
       // Fallback for older sessions where cookies are not URL-scoped as expected.
-      if (cookiesByName.size === 0) {
+      if (!scopedOnly && cookiesByName.size === 0) {
         const allCookies = await win.webContents.session.cookies.get({});
         for (const cookie of allCookies) {
           if (!cookiesByName.has(cookie.name)) {
@@ -8501,7 +8506,7 @@ class IPCHandlers {
     const getSessionCookies = async (event) => {
       const win = BrowserWindow.fromWebContents(event.sender);
       if (!win) return "";
-      return getSessionCookiesFromWindow(win);
+      return getSessionCookiesFromWindow(win, { scopedOnly: true });
     };
 
     // Bearer auth is preferred. Cookie fallback covers the brief window before
@@ -13897,139 +13902,101 @@ class IPCHandlers {
       }
     });
 
-    const fetchStripeUrl = async (event, endpoint, errorPrefix, body, expectedAuthGeneration) => {
-      try {
-        const apiUrl = getApiUrl();
-        if (!apiUrl) throw new Error("OpenWhispr API URL not configured");
-
-        const fence =
-          expectedAuthGeneration === undefined
-            ? null
-            : captureAuthFence(tokenStore, expectedAuthGeneration);
-        const authHeader = fence
-          ? { Authorization: fence.authorization }
-          : await getAuthHeader(event);
-        if (!Object.keys(authHeader).length) throw new Error("Not authenticated");
-
-        const headers = { ...authHeader };
-        const fetchOpts = { method: "POST", headers };
-        if (body) {
-          headers["Content-Type"] = "application/json";
-          fetchOpts.body = JSON.stringify(body);
-        }
-
-        const response = fence
-          ? await fence.awaitBound(() => proxyFetch(`${apiUrl}${endpoint}`, fetchOpts))
-          : await proxyFetch(`${apiUrl}${endpoint}`, fetchOpts);
-
-        if (!response.ok) {
-          if (response.status === 401) {
-            return { success: false, error: "Session expired", code: "AUTH_EXPIRED" };
-          }
-          if (response.status === 503) {
-            return { success: false, error: "Request timed out", code: "SERVER_ERROR" };
-          }
-          const errorData = await response.json().catch(() => ({}));
-          const message = errorData.error || `API error: ${response.status}`;
-          debugLogger.error(`${errorPrefix}: ${message}`);
-          return { success: false, error: message, code: errorData.code };
-        }
-
-        const data = fence ? await fence.awaitBound(() => response.json()) : await response.json();
-        return { success: true, url: data.url };
-      } catch (error) {
-        debugLogger.error(`${errorPrefix}: ${error.message}`);
+    // Named billing channels reuse the same bearer-generation fence as cloud CRUD.
+    const requestBilling = async (path, body, expectedAuthGeneration, validate) => {
+      const result = await handleCloudApiRequest({
+        method: "POST",
+        path,
+        body,
+        expectedAuthGeneration,
+      });
+      return result.success ? billingResponse(result.data, validate) : result;
+    };
+    const billingResponse = (data, validate) => {
+      if (!data || data.success === false || !validate(data)) {
         return {
           success: false,
-          error: error.message,
-          ...(error.code ? { code: error.code } : {}),
+          error: data?.error || "Invalid billing response",
+          code: data?.code,
         };
       }
+      return { ...data, success: true };
     };
-
-    ipcMain.handle("cloud-checkout", (event, opts, expectedAuthGeneration) =>
-      fetchStripeUrl(
-        event,
-        "/api/stripe/checkout",
-        "Cloud checkout error",
-        opts || undefined,
-        expectedAuthGeneration
-      )
-    );
-
-    ipcMain.handle("cloud-billing-portal", (event, expectedAuthGeneration) =>
-      fetchStripeUrl(
-        event,
-        "/api/stripe/portal",
-        "Cloud billing portal error",
-        undefined,
-        expectedAuthGeneration
-      )
-    );
-
-    ipcMain.handle("cloud-switch-plan", async (event, opts) => {
+    const hasBillingUrl = (data) => typeof data.url === "string" && data.url.length > 0;
+    const hasPlanPreview = (data) =>
+      data.alreadyOnPlan === true ||
+      ((data.alreadyOnPlan === undefined || data.alreadyOnPlan === false) &&
+        Number.isSafeInteger(data.immediateAmount) &&
+        Number.isSafeInteger(data.newPriceAmount) &&
+        data.newPriceAmount >= 0 &&
+        typeof data.currency === "string" &&
+        /^[a-z]{3}$/i.test(data.currency) &&
+        ["month", "year"].includes(data.newInterval));
+    // Older portal callers can arrive during startup before the cookie-to-bearer migration.
+    const requestCookiePortal = async (event, generation) => {
+      const readSessionCookies = async () =>
+        (await getSessionCookies(event))
+          .split(/;\s*/)
+          .filter(
+            (cookie) =>
+              SESSION_COOKIE_PATTERN.test(cookie) && cookie.indexOf("=") < cookie.length - 1
+          )
+          .sort()
+          .join("; ");
+      const changed = {
+        success: false,
+        error: "Authentication context changed",
+        code: "AUTH_CONTEXT_CHANGED",
+      };
       try {
         const apiUrl = getApiUrl();
         if (!apiUrl) throw new Error("OpenWhispr API URL not configured");
-
-        const authHeader = await getAuthHeader(event);
-        if (!Object.keys(authHeader).length) throw new Error("Not authenticated");
-
-        const response = await proxyFetch(`${apiUrl}/api/stripe/switch-plan`, {
+        const cookies = await readSessionCookies();
+        if (tokenStore.getState().generation !== generation) return changed;
+        if (!cookies)
+          return { success: false, error: "Not authenticated", code: "AUTH_CONTEXT_UNVALIDATED" };
+        const response = await proxyFetch(`${apiUrl}/api/stripe/portal`, {
           method: "POST",
-          headers: { ...authHeader, "Content-Type": "application/json" },
-          body: JSON.stringify(opts),
+          headers: withPolicyHeaders({ Cookie: cookies }),
         });
-
-        if (response.status === 401) {
+        const data = await response.json().catch(() => null);
+        if (
+          (await readSessionCookies()) !== cookies ||
+          tokenStore.getState().generation !== generation
+        )
+          return changed;
+        if (response.status === 401)
           return { success: false, error: "Session expired", code: "AUTH_EXPIRED" };
-        }
-        if (response.status === 503) {
-          return { success: false, error: "Request timed out", code: "SERVER_ERROR" };
-        }
-
-        const data = await response.json();
-        if (!response.ok) {
-          return { success: false, error: data.error || "Failed to switch plan" };
-        }
-        return data;
+        if (response.status === 503)
+          return { success: false, error: "Service temporarily unavailable", code: "SERVER_ERROR" };
+        if (!response.ok)
+          return {
+            success: false,
+            error: data?.error || `API error: ${response.status}`,
+            code: data?.code,
+          };
+        return billingResponse(data, hasBillingUrl);
       } catch (error) {
-        debugLogger.error(`Cloud switch plan error: ${error.message}`);
-        return { success: false, error: error.message };
+        return { success: false, error: error.message, code: error.code };
       }
-    });
-
-    ipcMain.handle("cloud-preview-switch", async (event, opts) => {
-      try {
-        const apiUrl = getApiUrl();
-        if (!apiUrl) throw new Error("OpenWhispr API URL not configured");
-
-        const authHeader = await getAuthHeader(event);
-        if (!Object.keys(authHeader).length) throw new Error("Not authenticated");
-
-        const response = await proxyFetch(`${apiUrl}/api/stripe/preview-switch`, {
-          method: "POST",
-          headers: { ...authHeader, "Content-Type": "application/json" },
-          body: JSON.stringify(opts),
-        });
-
-        if (response.status === 401) {
-          return { success: false, error: "Session expired", code: "AUTH_EXPIRED" };
-        }
-        if (response.status === 503) {
-          return { success: false, error: "Request timed out", code: "SERVER_ERROR" };
-        }
-
-        const data = await response.json();
-        if (!response.ok) {
-          return { success: false, error: data.error || "Failed to preview plan change" };
-        }
-        return { success: true, ...data };
-      } catch (error) {
-        debugLogger.error(`Cloud preview switch error: ${error.message}`);
-        return { success: false, error: error.message };
+    };
+    ipcMain.handle("cloud-checkout", (_event, opts, generation) =>
+      requestBilling("/api/stripe/checkout", opts, generation, hasBillingUrl)
+    );
+    ipcMain.handle("cloud-billing-portal", (event, generation) => {
+      if (generation === undefined) {
+        const current = tokenStore.getState();
+        if (!current.token) return requestCookiePortal(event, current.generation);
+        generation = current.generation;
       }
+      return requestBilling("/api/stripe/portal", undefined, generation, hasBillingUrl);
     });
+    ipcMain.handle("cloud-switch-plan", (_event, opts, generation) =>
+      requestBilling("/api/stripe/switch-plan", opts, generation, (data) => data.success === true)
+    );
+    ipcMain.handle("cloud-preview-switch", (_event, opts, generation) =>
+      requestBilling("/api/stripe/preview-switch", opts, generation, hasPlanPreview)
+    );
 
     handleRemoteProduct("cloud-api-request", async (_event, opts) => {
       const operation = this._productRequestContext.getStore();
@@ -14805,10 +14772,7 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("get-ydotool-status", () => {
-      const { getYdotoolStatus } = require("./ensureYdotool");
-      return getYdotoolStatus();
-    });
+    ipcMain.handle("get-ydotool-status", () => require("./ensureYdotool").getYdotoolStatus());
 
     ipcMain.handle("get-debug-state", async () => {
       try {
@@ -16315,10 +16279,6 @@ class IPCHandlers {
       return this.windowManager?.consumePendingNoteNavigation() ?? null;
     });
 
-    ipcMain.handle("get-pending-settings-section", async () => {
-      return this.windowManager?.consumePendingSettingsSection() ?? null;
-    });
-
     ipcMain.handle("meeting-notification-ready", async (event) => {
       this.windowManager?.showNotificationWindow(event.sender);
     });
@@ -16466,6 +16426,9 @@ class IPCHandlers {
     });
 
     ipcMain.handle("granola-import-pick-and-preview", async (event) => {
+      // A canceled or superseded picker must not leave an earlier preview runnable.
+      const request = (this._granolaImportRequest = (this._granolaImportRequest || 0) + 1);
+      this._granolaImportPending = null;
       try {
         const { dialog } = require("electron");
         // Parent the dialog so it opens as a sheet on the settings window —
@@ -16480,6 +16443,7 @@ class IPCHandlers {
         const result = parentWindow
           ? await dialog.showOpenDialog(parentWindow, dialogOptions)
           : await dialog.showOpenDialog(dialogOptions);
+        if (request !== this._granolaImportRequest) return { canceled: true };
         if (result.canceled || !result.filePaths.length) {
           return { canceled: true };
         }
@@ -16515,7 +16479,8 @@ class IPCHandlers {
         const freshNotes = notes.filter((n) => !existing.has(n.clientNoteId));
         // The run handler only ever imports what this preview parsed — the
         // renderer never sends a file path across the bridge.
-        this._granolaImportPending = { notes };
+        if (request !== this._granolaImportRequest) return { canceled: true };
+        this._granolaImportPending = { notes, sender: event.sender };
         return {
           canceled: false,
           success: true,
@@ -16536,10 +16501,12 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("granola-import-run", async () => {
+    ipcMain.handle("granola-import-run", async (event) => {
       const pending = this._granolaImportPending;
+      if (!pending || pending.sender !== event.sender) {
+        return { success: false, error: "NO_PENDING_IMPORT" };
+      }
       this._granolaImportPending = null;
-      if (!pending) return { success: false, error: "NO_PENDING_IMPORT" };
       try {
         const result = this.databaseManager.importNotes(pending.notes);
         if (result.imported > 0) {

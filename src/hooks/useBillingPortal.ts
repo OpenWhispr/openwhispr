@@ -45,7 +45,13 @@ export function useBillingPortal(
         const result: { success: boolean; code?: string } = await usage
           .openBillingPortal(onReturn, signal)
           .catch(() => ({ success: false }));
-        if (result.success || signal.aborted || generation !== getValidatedAuthGeneration()) return;
+        if (
+          result.success ||
+          result.code === "AUTH_CONTEXT_CHANGED" ||
+          signal.aborted ||
+          generation !== getValidatedAuthGeneration()
+        )
+          return;
         const copy = billingPortalErrorCopy(result.code);
         toast({
           title: t(copy.titleKey),

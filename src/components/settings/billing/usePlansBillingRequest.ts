@@ -1,12 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+import { useStore } from "zustand";
 import { subscribeAuthBoundary } from "../../../lib/authRequestContext";
-import {
-  parsePlansBillingTarget,
-  type PlansBillingRequest,
-  type SettingsSectionType,
-} from "../../../lib/settingsNav";
-
-const PERSONAL: PlansBillingRequest = { kind: "personal" };
+import type { PlansBillingRequest } from "../../../lib/settingsNav";
+import type { SettingsNavigationStore } from "../../../stores/settingsNavigationStore";
 
 /**
  * Which plan Plans & Billing shows. It only ever follows a link or the picker, never the
@@ -14,19 +10,11 @@ const PERSONAL: PlansBillingRequest = { kind: "personal" };
  * account changes, so a view never outlives the visit or the account it was picked in.
  */
 export function usePlansBillingRequest(
-  initialSection: string | undefined,
-  activeSection: SettingsSectionType
+  navigation: SettingsNavigationStore
 ): [PlansBillingRequest, (request: PlansBillingRequest) => void] {
-  const [request, setRequest] = useState<PlansBillingRequest>(
-    () => parsePlansBillingTarget(initialSection) ?? PERSONAL
-  );
-  const [previousSection, setPreviousSection] = useState(activeSection);
-  if (activeSection !== previousSection) {
-    setPreviousSection(activeSection);
-    if (activeSection === "plansBilling") setRequest(PERSONAL);
-  }
-
-  useEffect(() => subscribeAuthBoundary(() => setRequest(PERSONAL)), []);
+  const request = useStore(navigation, (state) => state.billingRequest);
+  const setRequest = useStore(navigation, (state) => state.setBillingRequest);
+  useEffect(() => subscribeAuthBoundary(() => setRequest({ kind: "personal" })), [setRequest]);
 
   return [request, setRequest];
 }

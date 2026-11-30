@@ -45,7 +45,7 @@ import {
 } from "../../lib/authRequestContext";
 import { openAdminConsole } from "../../lib/auth";
 import { CONTACT_SALES_URL } from "../../lib/contactSales";
-import { canSelfServeEnterprise } from "../../lib/workspaceBilling";
+import { canSelfServeEnterprise, workspaceBillingTerms } from "../../lib/workspaceBilling";
 import { freeWorkspaceCta } from "../../lib/workspacePeople";
 import {
   WORKSPACE_PLAN_NAMES,
@@ -111,13 +111,7 @@ export default function WorkspaceBillingCard({
     subscribeAuthRequestContext,
     getValidatedAuthGeneration
   );
-  const billingTerms = JSON.stringify([
-    workspace.plan,
-    workspace.status,
-    workspace.stripe_subscription_id,
-    workspace.current_period_end,
-    workspace.cancel_at_period_end,
-  ]);
+  const billingTerms = workspaceBillingTerms(workspace);
   const { summary, refresh: refreshBillingSummary } = useBillingSummary(
     { kind: "workspace", workspaceId: workspace.id, canManageBilling },
     JSON.stringify([billingTerms, workspace.seats])

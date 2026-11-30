@@ -451,6 +451,33 @@ for (const timing of ["pending", "accepted"]) {
   });
 }
 
+test("seat quotes survive metadata changes and discard superseded occupancy results", async (t) => {
+  const { state, container, render, click, resolvePreview } = await setup(t);
+  const workspace = paidWorkspace("a");
+  await render(workspace);
+  await click(ADD_SEAT);
+  await resolvePreview("a", quote(11));
+  await render({ ...workspace, name: "Renamed", updated_at: "new" });
+  assert.equal(state.previewCalls.length, 1);
+  assert.equal(primary(container).disabled, false);
+
+  await render({ ...workspace, seats_used: 6 });
+  const superseded = state.previews.at(-1);
+  await render(workspace);
+  assert.equal(state.previewCalls.length, 3);
+  assert.equal(
+    primary(container).disabled,
+    true,
+    "returning to the old counts requires a new quote"
+  );
+  await settle(() => superseded.reject(Error("obsolete occupancy")));
+  assert.equal(state.toasts.length, 0);
+  assert.equal(state.refreshes, 0);
+  await resolvePreview("a", quote(11));
+  await click(CONFIRM);
+  assert.deepEqual(state.updateSeatsCalls, [["a", 11, 7]]);
+});
+
 test("a cap change clamps the selection and zero uses the newest workspace snapshot", async (t) => {
   const { state, container, render, click, resolvePreview } = await setup(t);
   await render(paidWorkspace("a"));
@@ -482,8 +509,10 @@ test("a change to the billing terms invalidates the seat price before confirmati
   await resolvePreview("a", { ...quote(11), proration_amount: 1000 });
   for (const changed of [
     { plan: "enterprise" },
+    { stripe_customer_id: "customer-new" },
     { stripe_subscription_id: "sub_new" },
     { current_period_end: "2027-01-01T00:00:00.000Z" },
+    { trial_ends_at: "2027-02-01T00:00:00.000Z" },
   ]) {
     workspace = { ...workspace, ...changed };
     const before = state.previewCalls.length;

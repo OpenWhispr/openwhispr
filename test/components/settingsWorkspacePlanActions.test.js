@@ -67,7 +67,10 @@ async function setup(t) {
   globalThis.__settingsBillingTest = state;
   t.after(() => delete globalThis.__settingsBillingTest);
   happyWindow.electronAPI = {
-    openExternal: async (url) => state.openedUrls.push(url),
+    openExternal: async (url) => {
+      state.openedUrls.push(url);
+      return { success: true };
+    },
   };
   const vite = await createRendererServer(context, {
     noExternal: ["react-i18next"],
@@ -79,8 +82,13 @@ async function setup(t) {
         "export const useAuth = () => ({ isSignedIn: true, isLoaded: true, user: { id: 'billing-user' } });",
       "/lib/auth": `export const withSessionRefresh = (operation) => operation();
         export const openAdminConsole = async () => { globalThis.__settingsBillingTest.consoleOpens++; };`,
-      "/lib/authRequestContext":
-        "export const hasValidatedAuthContext = () => true; export const getValidatedAuthGeneration = () => globalThis.__settingsBillingTest.authGeneration;",
+      "/lib/authRequestContext": `
+        export const getValidatedAuthGeneration = () => globalThis.__settingsBillingTest.authGeneration;
+        export const getBoundSessionGeneration = id => id === "billing-user" ? getValidatedAuthGeneration() : null;
+        export const getAuthRequestContextSnapshot = () => ({ observedGeneration: getValidatedAuthGeneration() });
+        export const subscribeAuthRequestContext = () => () => {};
+        export const hasValidatedAuthContext = () => getValidatedAuthGeneration() !== null;
+      `,
       "/stores/workspaceStore": `export const useWorkspaceStore = (select) => select({
         refresh: async (options) => { globalThis.__settingsBillingTest.workspaceRefreshes.push(options); }
       });`,
@@ -872,10 +880,10 @@ test("a failed browser launch reports the portal failure and ignores a later foc
     success: true,
     url: "https://stripe.test/personal",
   });
-  happyWindow.electronAPI.openExternal = async () => ({
-    success: false,
-    error: "No browser registered",
-  });
+  happyWindow.electronAPI.openExternal = async () => {
+    happyWindow.dispatchEvent(new happyWindow.Event("focus"));
+    return { success: false, error: "No browser registered" };
+  };
   function Harness() {
     openPortal = useBillingPortal(useUsage()).openBillingPortal;
     return null;

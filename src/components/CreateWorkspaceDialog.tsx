@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "./icons";
 import {
@@ -15,12 +15,14 @@ import { Label } from "./ui/label";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import { useDelayedFlag } from "../hooks/useDelayedFlag";
 import { useToast } from "./ui/useToast";
+import { useDialogSession } from "../hooks/useDialogSession";
 
 interface Props {
   defaultName?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated?: (workspaceId: string) => void;
+  onReconciled?: (workspaceId: string) => void | Promise<void>;
 }
 
 export default function CreateWorkspaceDialog({
@@ -28,51 +30,70 @@ export default function CreateWorkspaceDialog({
   open,
   onOpenChange,
   onCreated,
-}: Props) {
+  onReconciled,
+}: Props): React.JSX.Element {
   const { t } = useTranslation();
   const { toast } = useToast();
   const createWorkspace = useWorkspaceStore((s) => s.createWorkspace);
   const setActive = useWorkspaceStore((s) => s.setActiveWorkspaceId);
-  const [name, setName] = useState("");
+  const { sessionKey, capture, invalidate, bindSession } = useDialogSession(open);
+  const [previousSession, setPreviousSession] = useState(sessionKey);
+  const [draftName, setDraftName] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const showSpinner = useDelayedFlag(submitting);
+  if (previousSession !== sessionKey) {
+    setPreviousSession(sessionKey);
+    setDraftName(null);
+    setSubmitting(false);
+  }
+  const name = draftName ?? defaultName ?? "";
 
-  useEffect(() => {
-    setName(open ? (defaultName ?? "") : "");
-  }, [defaultName, open]);
+  const handleOpenChange = (next: boolean) => {
+    if (!next) invalidate();
+    onOpenChange(next);
+  };
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || submitting) return;
+    const completion = capture();
+    // Creating the workspace invalidates the leaderboard's suggested name.
+    setDraftName(name);
     setSubmitting(true);
     try {
       const workspace = await createWorkspace(name.trim());
-      setActive(workspace.id);
-      onOpenChange(false);
+      if (!workspace) return;
+      if (completion.isAccountCurrent()) {
+        setActive(workspace.id);
+        await onReconciled?.(workspace.id);
+      }
+      if (!completion.isCurrent()) return;
+      handleOpenChange(false);
       toast({
         title: t("workspaces.created.title"),
         description: t("workspaces.created.description", { name: workspace.name }),
       });
       onCreated?.(workspace.id);
     } catch (error) {
+      if (!completion.isCurrent()) return;
       toast({
         title: t("workspaces.create.errorTitle"),
         description: error instanceof Error ? error.message : t("common.unknownError"),
         variant: "destructive",
       });
     } finally {
-      setSubmitting(false);
+      if (completion.isCurrent()) setSubmitting(false);
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{t("workspaces.create.title")}</DialogTitle>
           <DialogDescription>{t("workspaces.create.description")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleSubmit} className="space-y-3">
+        <form ref={bindSession} onSubmit={handleSubmit} className="space-y-3">
           <div className="space-y-1.5">
             <Label htmlFor="workspace-name" className="text-xs font-medium">
               {t("workspaces.create.nameLabel")}
@@ -82,7 +103,7 @@ export default function CreateWorkspaceDialog({
               id="workspace-name"
               autoFocus
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => setDraftName(e.target.value)}
               placeholder={t("workspaces.create.namePlaceholder")}
               maxLength={80}
             />
@@ -91,7 +112,7 @@ export default function CreateWorkspaceDialog({
             <Button
               type="button"
               variant="ghost"
-              onClick={() => onOpenChange(false)}
+              onClick={() => handleOpenChange(false)}
               disabled={submitting}
             >
               {t("common.cancel")}
