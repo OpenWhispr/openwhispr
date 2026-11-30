@@ -1429,27 +1429,22 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     super.viewDidLayoutSubviews()
     refreshMetricsIfNeeded()
     applyKeyboardHeight()
-    // The nested stacks lay out their keys after this callback returns.
-    guard didLoadTypingEngine, !geometryRefreshScheduled else { return }
-    geometryRefreshScheduled = true
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      self.geometryRefreshScheduled = false
-      self.refreshLaidOutGeometry()
-    }
+    if topBar.touchOutsetTarget != nil { refreshPillTouchReservation() }
   }
 
-  /// The host can resize the rows in either dimension after the typing engine loads.
   private var geometrySize: CGSize = .zero
-  private var geometryRefreshScheduled = false
-  private func refreshLaidOutGeometry() {
+
+  /// Read the key frames when input needs them. The host's layout callback can run
+  /// before the nested stacks have applied a new height.
+  private func engineForCurrentLayout() -> TypingEngine? {
+    guard let engine = typingEngine else { return nil }
     let size = keyboardRowsStack.bounds.size
-    guard let engine = typingEngine, size != geometrySize, let geometry = laidOutKeyGeometry() else { return }
+    guard size != geometrySize, let geometry = laidOutKeyGeometry() else { return engine }
     geometrySize = size
     engine.corrector.geometry = geometry
     hitTargets = HitTargetModel(lexicon: engine.lexicon, geometry: geometry)
     swipeDecoder = SwipeDecoder(lexicon: engine.lexicon, geometry: geometry)
-    if topBar.touchOutsetTarget != nil { refreshPillTouchReservation() }
+    return engine
   }
 
   private func applyKeyboardHeight() {
@@ -2814,7 +2809,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       if let session = typingEngine?.session, currentDocumentID != typingDocument {
         attachTypingSession(session)
       }
-      return typingEngine
+      return engineForCurrentLayout()
     }
     // Without Full Access the keyboard keeps to plain typing: there is no bar to show a
     // correction in and nowhere to keep learned words. The same for a language it has no
@@ -2829,7 +2824,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard let engine = typingEngine else { return nil }
     attachTypingSession(engine.session)
     suggestionBar.quotes = typingSettings.language == .german ? ("\u{201E}", "\u{201C}") : ("\u{201C}", "\u{201D}")
-    if let geometry = laidOutKeyGeometry() { engine.corrector.geometry = geometry }
     let language = typingSettings.language
     engine.session.emojiForWord = { [weak self] word in
       guard let self, let catalog = self.loadedEmojiCatalog(),
@@ -2847,8 +2841,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     // The rows were laid out before the engine existed: build the swipe decoder and the
     // key targets now, or a swipe as the very first touch would have nothing to decode it.
-    refreshLaidOutGeometry()
-    return engine
+    return engineForCurrentLayout()
   }
 
   /// The app's "Clear learned words" leaves a timestamp; the keyboard forgets once per stamp.
@@ -3539,7 +3532,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// typing help. Nil keeps the nearest key.
   private func resolveLetterKey(at point: CGPoint, nearest: KeyButton) -> KeyButton? {
     guard typingSettings.smartTargetsEnabled,
-      layoutMode == .letters, didLoadTypingEngine, let engine = typingEngine, let model = hitTargets,
+      layoutMode == .letters, let engine = engineForCurrentLayout(), let model = hitTargets,
       let code = nearest.output?.utf16.first, letterButtonsByCode[code] === nearest,
       engine.session.policy.suggests
     else { return nil }

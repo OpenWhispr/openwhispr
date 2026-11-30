@@ -113,8 +113,6 @@ private extension KeyboardViewController {
   func uiTestSyncGeometry() {
     view.layoutIfNeeded()
     _ = loadedTypingEngine()
-    geometrySize = .zero
-    refreshLaidOutGeometry()
   }
   func uiTestTrackpad(_ step: (inout TrackpadGesture) -> TrackpadOutput) {
     applyTrackpad(step(&trackpadGesture))
@@ -195,18 +193,25 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     let (keyboard, _, _) = makeTypingKeyboard()
     keyboard.view.frame.size.height = 259
     keyboard.view.layoutIfNeeded()
-    keyboard.uiTestPump()
     let homeKey = keyboard.uiTestKey("a")!
     let topKey = keyboard.uiTestKey("q")!
     let homeY = homeKey.convert(homeKey.bounds, to: keyboard.touchTestRows).midY
     let topY = topKey.convert(topKey.bounds, to: keyboard.touchTestRows).midY
+    let face = homeKey.convert(homeKey.bounds, to: keyboard.view)
+    let hit = keyboard.view.hitTest(CGPoint(x: face.midX, y: face.midY), with: nil)
     let geometry = keyboard.uiTestTypingGeometry
     let engineY = geometry?.centres["a"]?.y ?? -1
     let rowPitch = geometry?.rowPitch ?? 0
     checks.check(
       "typing engine follows the compressed rows (centre \(engineY) vs \(homeY), pitch \(rowPitch) vs \(homeY - topY))",
-      abs(engineY - homeY) < 0.01 && abs(rowPitch - (homeY - topY)) <= 1
+      hit === homeKey && abs(engineY - homeY) < 0.01 && abs(rowPitch - (homeY - topY)) <= 1
     )
+    keyboard.view.frame.size.height = keyboard.uiTestContentHeight
+    keyboard.view.layoutIfNeeded()
+    keyboard.touchTestTapLetter(0)
+    let restoredY = homeKey.convert(homeKey.bounds, to: keyboard.touchTestRows).midY
+    checks.check("typing after the host restores the height uses the restored key centres",
+                 keyboard.uiTestTypingGeometry?.centres["a"]?.y == restoredY)
   }
 
   // Autocorrect at a word boundary, and backspace taking it back.
