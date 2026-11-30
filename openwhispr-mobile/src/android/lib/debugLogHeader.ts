@@ -10,10 +10,21 @@ export interface ScopeLine {
 }
 export interface DebugLogSnapshot {
   generatedAt: Date;
-  app: { version: string; build: string; packageName: string; environment: string; apiBaseUrl: string };
+  app: {
+    version: string;
+    build: string;
+    packageName: string;
+    environment: string;
+    apiBaseUrl: string;
+  };
   device: { manufacturer: string; model: string; release: string; sdk: number };
   batteryOptimizationIgnored: boolean | null;
-  permissions: { microphone: boolean; overlay: boolean; accessibility: boolean; notifications: boolean };
+  permissions: {
+    microphone: boolean;
+    overlay: boolean;
+    accessibility: boolean;
+    notifications: boolean;
+  };
   account: { signedIn: boolean; plan: string | null; workspaceIds: string[] };
   defaultMode: string | null;
   scopes: ScopeLine[];
@@ -41,7 +52,9 @@ function scopeText(line: ScopeLine): string {
 export function buildDebugLogHeader(snapshot: DebugLogSnapshot): string {
   const s = snapshot;
   const iso = (ms: number) => (ms > 0 ? new Date(ms).toISOString() : '-');
-  const processStart = new Date(s.generatedAt.getTime() - s.debugLogging.processAgeMs).toISOString();
+  const processStart = new Date(
+    s.generatedAt.getTime() - s.debugLogging.processAgeMs,
+  ).toISOString();
   const lock = s.microphone.owner
     ? `held by ${clean(s.microphone.owner)}${s.microphone.module ? `, module ${clean(s.microphone.module)}` : ''}` +
       (s.microphone.heldMs != null ? `, ${Math.round(s.microphone.heldMs / 1000)} s` : '')

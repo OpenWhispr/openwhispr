@@ -366,7 +366,8 @@ export const settingsEnglish = {
   troubleshooting: 'Troubleshooting',
   debugLogging: 'Debug logging',
   debugLoggingBody: 'Keeps a log of how the app runs on this phone',
-  debugLoggingFooter: 'The log never includes what you say, write or record. It stays on this phone until you share it.',
+  debugLoggingFooter:
+    'The log never includes what you say, write or record. It stays on this phone until you share it.',
   shareLogs: 'Share logs',
   shareLogsBody: 'Send the log to OpenWhispr support',
   deleteLogs: 'Delete logs',

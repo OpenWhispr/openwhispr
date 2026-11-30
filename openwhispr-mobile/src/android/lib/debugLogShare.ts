@@ -28,8 +28,15 @@ export async function collectDebugLogSnapshot(now = new Date()): Promise<DebugLo
   const inference = (config?.inference ?? {}) as Record<string, ScopeLine | undefined>;
   const extra = Constants.expoConfig?.extra?.openWhispr as { appEnvironment?: string } | undefined;
   const scopes: ScopeLine[] = SCOPES.map(([label, scope]) => {
-    const selection = inference[scope] as { mode?: string; providerId?: string; modelId?: string } | undefined;
-    return { scope: label, mode: selection?.mode ?? 'default', provider: selection?.providerId, model: selection?.modelId };
+    const selection = inference[scope] as
+      | { mode?: string; providerId?: string; modelId?: string }
+      | undefined;
+    return {
+      scope: label,
+      mode: selection?.mode ?? 'default',
+      provider: selection?.providerId,
+      model: selection?.modelId,
+    };
   });
   if (config?.androidTranslationTarget?.code)
     scopes.push({ scope: 'translation', mode: `into ${config.androidTranslationTarget.code}` });
@@ -76,7 +83,11 @@ export async function collectDebugLogSnapshot(now = new Date()): Promise<DebugLo
       onAtLaunch: !!info?.onAtLaunch,
       processAgeMs: info?.processAgeMs ?? 0,
     },
-    microphone: { owner: info?.micOwner ?? null, module: info?.micModule ?? null, heldMs: info?.micHeldMs ?? null },
+    microphone: {
+      owner: info?.micOwner ?? null,
+      module: info?.micModule ?? null,
+      heldMs: info?.micHeldMs ?? null,
+    },
   };
 }
 

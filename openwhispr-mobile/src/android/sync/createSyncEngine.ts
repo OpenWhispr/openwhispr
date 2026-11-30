@@ -460,8 +460,7 @@ export function createSyncEngine(policy: SyncPlatformPolicy = {}) {
         checkpoint();
         await logged('notes.pull', () => pullNotes(checkpoint));
         checkpoint();
-        if (spacesResult.capable)
-          await logged('team_notes.pull', () => pullNotesTeam(checkpoint));
+        if (spacesResult.capable) await logged('team_notes.pull', () => pullNotesTeam(checkpoint));
         checkpoint();
 
         // Re-check the gate before any upload. The toggle is lazy — turning cloud
@@ -509,13 +508,19 @@ export function createSyncEngine(policy: SyncPlatformPolicy = {}) {
             return false;
           }
         };
-        if (await dictionaryPassStopped(() =>
+        if (
+          await dictionaryPassStopped(() =>
             logged('dictionary.pull', () => pullDictionary(checkpoint)),
-          )) return;
+          )
+        )
+          return;
         checkpoint(true);
-        if (await dictionaryPassStopped(() =>
+        if (
+          await dictionaryPassStopped(() =>
             logged('dictionary.push', () => pushDictionary(checkpoint)),
-          )) return;
+          )
+        )
+          return;
 
         // Snippets sync is likewise independent. Isolate its errors too (with the
         // same policy-block exception as dictionary above), and skip it entirely

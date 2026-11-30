@@ -62,7 +62,9 @@ export function startDebugLogLifecycle(
       const next = state.isInternetReachable ?? state.isConnected ?? null;
       if (next === null || next === online) return;
       online = next;
-      debugLog('net', next ? 'online' : 'offline', { type: state.type ? String(state.type) : undefined });
+      debugLog('net', next ? 'online' : 'offline', {
+        type: state.type ? String(state.type) : undefined,
+      });
     });
     sendNativeErrorReports(capture);
     dictationEvents?.addListener('onErrorReport', () => sendNativeErrorReports(capture));

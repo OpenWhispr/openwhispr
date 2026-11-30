@@ -200,7 +200,9 @@ export function createAuthStore(lifecycle: AuthStoreLifecycle = {}) {
       // later sign-up to claim (see initSyncTriggers), so it keeps its chats too.
       const { user } = useAuthStore.getState();
       const realAccount = user !== null && !user.isAnonymous;
-      dlog.info('auth', 'signed_out', { kind: !user ? 'guest' : realAccount ? 'account' : 'anonymous' });
+      dlog.info('auth', 'signed_out', {
+        kind: !user ? 'guest' : realAccount ? 'account' : 'anonymous',
+      });
       await signOutApi();
       await SecureStore.deleteItemAsync(GUEST_SESSION_KEY);
       useUsageStore.getState().reset();
@@ -317,7 +319,12 @@ export function createAuthStore(lifecycle: AuthStoreLifecycle = {}) {
       return;
     }
     const user = result.sessionCookie ? await getSession() : null;
-    await applyAuthenticatedSession(set, { user, sessionCookie: result.sessionCookie }, undefined, method);
+    await applyAuthenticatedSession(
+      set,
+      { user, sessionCookie: result.sessionCookie },
+      undefined,
+      method,
+    );
   }
 
   return useAuthStore;
