@@ -28,6 +28,7 @@ const { ANALYTICS_HISTORY_BACKFILL_VERSION } = require("./analytics");
 const { PARAKEET_UNSUPPORTED_OS_CODE } = require("./parakeetCapability");
 const { getModelType, isSherpaLocalProvider } = require("./parakeetModelInfo");
 const { broadcastToWindows } = require("./windowBroadcast");
+const { registerVoiceConversationIpc } = require("./voiceConversationIpc");
 const { isFromWindow } = require("./ipcSender");
 const { openExternalUrl } = require("./externalUrlOpener");
 const { PRIVACY_SETTINGS_URL, usesAppControlPicker } = require("./macAppControl");
@@ -2105,6 +2106,17 @@ class IPCHandlers {
   }
 
   setupHandlers() {
+    this.voiceConversation = registerVoiceConversationIpc({
+      parakeetManager: this.parakeetManager,
+      whisperManager: this.whisperManager,
+      isFromCallWindow: (event) => isFromWindow(event, this.windowManager.agentWindow?.window),
+      warmSemanticSearch: () => this.getSemanticSearch?.()?.warmUp(),
+      // A meeting still starting holds the mic as one recording does.
+      isMeetingRecording: () =>
+        meetingTranscriptionStartInProgress ||
+        Boolean(this.meetingDetectionEngine?.isRecordingMeeting()),
+    });
+
     this._remoteStreamPolicies = new Map();
     this._retireAccountProductStreams = (accountId) => {
       this.googleCalendarManager?.stop();
@@ -2432,6 +2444,9 @@ class IPCHandlers {
 
     // The agent window's own channels; each checks that it is the sender.
     ipcMain.on("agent-window-ready", (event) => this.windowManager.agentWindow?.markReady(event));
+    ipcMain.on("agent-window-pointer", (event, over) =>
+      this.windowManager.agentWindow?.setPointerOverContent(event, over)
+    );
     ipcMain.on("agent-window-drag", (event, dragging) =>
       this.windowManager.agentWindow?.setDragging(event, dragging)
     );
@@ -5080,6 +5095,16 @@ class IPCHandlers {
       if (!this.selectionManager) {
         return { status: "unavailable", code: "selection_manager_unavailable" };
       }
+      // A voice call reads the app in front as each turn is spoken, not the one
+      // the window's hotkey was last pressed over; with the asking window
+      // focused there is no field of another app to read.
+      if (options.refreshTarget === true) {
+        if (event.sender.isFocused()) return { status: "none" };
+        const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
+        void this.selectionManager.captureTarget({ force: true });
+        // As a press does: a Slack post the turn makes goes to the conversation open now.
+        this.windowManager.agentWindow?._readSlackTitle(targetPidPromise);
+      }
       return this.selectionManager.captureSelectedText({
         probeEditable: options.probeEditable === true,
       });
@@ -6130,6 +6155,11 @@ class IPCHandlers {
       } catch (e) {
         errors.push(`Embedding worker stop: ${e.message}`);
       }
+      try {
+        await require("./voiceWorkerClient").stop();
+      } catch (e) {
+        errors.push(`Voice worker stop: ${e.message}`);
+      }
 
       // Revoke Google OAuth tokens before DB is closed
       try {
@@ -6199,6 +6229,12 @@ class IPCHandlers {
         await this.diarizationManager?.deleteModels();
       } catch (e) {
         errors.push(`Diarization models: ${e.message}`);
+      }
+      try {
+        const { getVoiceModelsDir } = require("./voiceModels");
+        fs.rmSync(getVoiceModelsDir(), { recursive: true, force: true });
+      } catch (e) {
+        errors.push(`Voice models: ${e.message}`);
       }
       try {
         const modelManager = require("./modelManagerBridge").default;
@@ -8130,7 +8166,7 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("capture-screen-context", async (event) => {
+    ipcMain.handle("capture-screen-context", async (event, options) => {
       // A verdict still on its way is waited for below.
       const held = this.effectivePolicyManager.getCurrent();
       if (held.status === "error" || isScreenContextBlocked(held)) return null;
@@ -8157,7 +8193,9 @@ class IPCHandlers {
         // A failed rect read falls back to the cursor rather than rejecting: the
         // policy branch below can abandon this promise, and capture's contract is
         // to yield null, never to throw.
-        const targetPid = this.textEditMonitor?.lastTargetPid;
+        // A look the assistant takes mid-turn (atCursor) has no press of its own: the last
+        // press's target may be on another display by now, so the cursor's display is used.
+        const targetPid = options?.atCursor ? null : this.textEditMonitor?.lastTargetPid;
         const capturePromise = Promise.resolve(
           panelBounds ??
             (targetPid ? this.textEditMonitor.getTargetWindowBounds?.(targetPid) : null)
@@ -12450,6 +12488,7 @@ class IPCHandlers {
       meetingReconnectedAt = 0;
       meetingFatalErrorSent = false;
       this.meetingDetectionEngine?.endRecordingSession();
+      this.voiceConversation?.endSessionForMeeting();
       this.meetingDetectionEngine?.setUserRecording(true);
 
       const completeStart = async (result) => {

@@ -195,6 +195,25 @@ test("a commit IPC failure is reported as unknown, never as not sent", async (t)
   assert.deepEqual(await outcome, { state: "unknown" });
 });
 
+test("a Send whose answer was lost names the channel picked on the card", async (t) => {
+  const electron = fakeElectron(() => {
+    throw new Error("ipc channel closed");
+  });
+  installBrowserGlobals(t, { window: { electronAPI: electron.api } });
+  const store = await freshStore();
+  const outcome = store.requestApproval(context("call-6b").value, {
+    actionId: "a6b",
+    connectorId: "slack",
+    preview: { ...PREVIEW, channel: { id: "C1", label: "#eng" } },
+  });
+
+  store.updateApprovalDraft(keyOf(store, "call-6b"), { channel: { id: "C2", label: "#leads" } });
+  await store.approveAction(keyOf(store, "call-6b"));
+
+  assert.deepEqual(electron.calls.commit[0].edits, { body: "Hello team", channel: "C2" });
+  assert.deepEqual(await outcome, { state: "unknown", destinationLabel: "#leads" });
+});
+
 test("an unanswered card expires after ten minutes", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const electron = fakeElectron();
