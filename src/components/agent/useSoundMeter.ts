@@ -29,10 +29,12 @@ export function useSoundMeter(
     const element = target.current;
     if (!element) return undefined;
     const meter = meterRef.current;
+    // Only a change is written: a call listens for minutes, and each write restyles the pill.
+    const paintValue = (name: string, value: string) => {
+      if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
+    };
     const paintBars = (lifts: number[]) =>
-      lifts.forEach((lift, index) =>
-        element.style.setProperty(`--voice-bar-${index}`, lift.toFixed(3))
-      );
+      lifts.forEach((lift, index) => paintValue(`--voice-bar-${index}`, lift.toFixed(3)));
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
       element.style.setProperty("--voice-level", "0");
       paintBars(new Array(SOUND_BAR_COUNT).fill(0));
@@ -42,7 +44,8 @@ export function useSoundMeter(
     const paint = () => {
       const rms = active ? readLevel() : 0;
       meter.level = meter.level * 0.8 + Math.min(1, rms * 6) * 0.2;
-      element.style.setProperty("--voice-level", meter.level.toFixed(3));
+      // Room noise moves the level's third decimal every frame, which the glow can't show.
+      paintValue("--voice-level", meter.level.toFixed(2));
       meter.barLevel = followLevel(meter.barLevel, soundLevel(rms));
       meter.history.pop();
       meter.history.unshift(meter.barLevel);

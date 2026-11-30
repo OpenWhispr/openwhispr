@@ -168,6 +168,9 @@ interface ReplyTake {
   input?: string;
 }
 
+const questionStep = (key: string): number | undefined =>
+  useAgentInteractionStore.getState().entries[key]?.step;
+
 function questionInput(key: string): string | undefined {
   const entry = useAgentInteractionStore.getState().entries[key];
   if (entry?.payload.kind !== "questions") return undefined;
@@ -779,6 +782,8 @@ export default function AgentWindow() {
   // read at a time: a speech start while one runs reads nothing new, so the
   // next turn takes the last read started; one it never takes is let go.
   const callCaretRef = useRef<{ sessionId: Promise<string | null>; done: boolean } | null>(null);
+  // The question card a call's words were spoken to, read when the speech began.
+  const callQuestionRef = useRef<{ key: string; step: number | undefined } | null>(null);
   const releaseCallCaret = useCallback(() => {
     void callCaretRef.current?.sessionId.then(releaseCapture);
     callCaretRef.current = null;
@@ -828,6 +833,8 @@ export default function AgentWindow() {
       }
       caretDeliveryRef.current = caretSessionId;
       const press = pressRef.current;
+      // Main points this request's Slack posts at the window it was spoken over.
+      window.electronAPI?.agentWindowRequestStarted?.();
       dispatch({
         type: "submitted",
         typed: false,
@@ -875,10 +882,22 @@ export default function AgentWindow() {
     answersCard: (text) => {
       const card = pendingCardRef.current;
       if (card?.interaction !== "questions") return false;
+      // The card moved to its next question while the user spoke (a pick on it):
+      // the words were for the one before, so the one on screen is asked again.
+      const spokenTo = callQuestionRef.current;
+      if (spokenTo?.key === card.key && spokenTo.step !== questionStep(card.key)) {
+        dispatch({ type: "notice", notice: "agentWindow.notices.answerAgain" });
+        return true;
+      }
       answerWithText(card.key, text, { append: true });
       return true;
     },
-    onSpeechStart: readCallCaret,
+    onSpeechStart: () => {
+      const card = pendingCardRef.current;
+      callQuestionRef.current =
+        card?.interaction === "questions" ? { key: card.key, step: questionStep(card.key) } : null;
+      readCallCaret();
+    },
     onUserTurn: (turn) => void sendSpokenTurn(turn),
     onReplyDropped: () => {
       cancelCaretDelivery();

@@ -5099,8 +5099,10 @@ class IPCHandlers {
       // focused there is no field of another app to read.
       if (options.refreshTarget === true) {
         if (event.sender.isFocused()) return { status: "none" };
-        void this.textEditMonitor?.captureTargetPid?.();
+        const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
         void this.selectionManager.captureTarget({ force: true });
+        // As a press does: a Slack post the turn makes goes to the conversation open now.
+        this.windowManager.agentWindow?._readSlackTitle(targetPidPromise);
       }
       return this.selectionManager.captureSelectedText({
         probeEditable: options.probeEditable === true,

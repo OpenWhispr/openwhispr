@@ -2136,6 +2136,45 @@ async function callTurn(view, text, turn = {}) {
   return ended;
 }
 
+test("a call's words for a question the card moved past ask the one on screen again", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.chat({
+    busy: true,
+    messages: [
+      { id: "u1", role: "user", content: "Plan it", isStreaming: false },
+      reply([askUser]),
+    ],
+  });
+  const questions = [
+    ...TEXT_QUESTION.questions,
+    { id: "owner", kind: "text", prompt: "Who owns it?" },
+  ];
+  await view.ask("c1", { kind: "questions", questions });
+  await view.settle();
+  const store = await view.vite.ssrLoadModule("/stores/agentInteractionStore.ts");
+  const [key] = Object.keys(store.useAgentInteractionStore.getState().entries);
+  const draft = () => store.useAgentInteractionStore.getState().entries[key].draft;
+  const { options } = globalThis.__call;
+
+  await React.act(async () => options.onSpeechStart());
+  // The user moves the card on while still speaking.
+  await React.act(async () => store.goToQuestion(key, 1));
+  let taken;
+  await React.act(async () => {
+    taken = options.answersCard("Friday");
+  });
+  await view.settle();
+  assert.equal(taken, true, "the words never become a request of their own");
+  assert.deepEqual(draft(), {}, "the next question doesn't take them");
+  assert.match(view.host.textContent, /Answer this question again/);
+
+  await React.act(async () => options.onSpeechStart());
+  await React.act(async () => options.answersCard("Sam"));
+  assert.deepEqual(draft(), { owner: "Sam" });
+});
+
 test("a call types an answer into the field the user is in as they speak, and stays in its pill", async (t) => {
   const view = await mountWindow(t);
   const probes = [];
@@ -2163,6 +2202,7 @@ test("a call types an answer into the field the user is in as they speak, and st
   const options = globalThis.__chat.sentOptions[0];
 
   assert.deepEqual(probes, [{ probeEditable: true, refreshTarget: true }]);
+  assert.equal(view.main.requestsStarted, 1, "its Slack posts go where it was spoken over");
   assert.equal(options.plainTextResponse, true);
   assert.ok(options.voice, "the reply is still spoken");
   let completed = false;
