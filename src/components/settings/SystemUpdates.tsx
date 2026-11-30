@@ -12,6 +12,59 @@ import { SettingsPanel, SettingsPanelRow, SettingsRow, SectionHeader } from "../
 import { Toggle } from "../ui/toggle";
 import { KeepAlive } from "./KeepAlive";
 import { updatePolicyMessageKey } from "../../utils/updatePolicyMessage";
+import type { ReleaseNotes } from "../../types/electron";
+
+function renderReleaseNotes(notes: ReleaseNotes | undefined): React.ReactNode[] | null {
+  const html =
+    typeof notes === "string"
+      ? notes
+      : Array.isArray(notes)
+        ? notes.map((entry) => (typeof entry?.note === "string" ? entry.note : "")).join("\n")
+        : "";
+  if (!html.trim()) return null;
+
+  const body = new DOMParser().parseFromString(html, "text/html").body;
+  body.querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, br").forEach((el) => el.after("\n"));
+  const content: React.ReactNode[] = [];
+  let text = "";
+  const appendText = (atEnd: boolean): void => {
+    // Preserve spaces beside inline links while collapsing blank lines between blocks.
+    let chunk = text.replace(/\s+/g, (space) => (space.includes("\n") ? "\n" : space));
+    if (content.length === 0) chunk = chunk.trimStart();
+    if (atEnd) chunk = chunk.trimEnd();
+    if (chunk) content.push(chunk);
+    text = "";
+  };
+  const visit = (node: Node): void => {
+    if (node.nodeName === "#text") {
+      text += node.nodeValue;
+      return;
+    }
+    if (node.nodeName === "A") {
+      const url = URL.parse((node as Element).getAttribute("href") ?? "");
+      const label = node.textContent;
+      if ((url?.protocol === "https:" || url?.protocol === "http:") && label?.trim()) {
+        appendText(false);
+        content.push(
+          <a
+            key={content.length}
+            href={url.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline"
+          >
+            {label}
+          </a>
+        );
+        return;
+      }
+    }
+    node.childNodes.forEach(visit);
+  };
+  body.childNodes.forEach(visit);
+  appendText(true);
+  return content.length ? content : null;
+}
 
 const SystemUpdates = React.memo(function SystemUpdates({
   showAlertDialog,
@@ -47,30 +100,11 @@ const SystemUpdates = React.memo(function SystemUpdates({
     updatePolicyPending || updateStatus.updateMode === "always_on" || organizationManagesUpdates;
   const isUpdateAvailable =
     !updateStatus.isDevelopment && (updateStatus.updateAvailable || updateStatus.updateDownloaded);
-  // Update metadata is not trusted HTML: parse it inertly and render only its
-  // text, one heading, paragraph or list item per line.
   const notes = updateInfo?.releaseNotes;
-  const releaseNotes = useMemo(() => {
-    const html =
-      typeof notes === "string"
-        ? notes
-        : Array.isArray(notes)
-          ? notes
-              .filter((entry) => typeof entry?.note === "string")
-              .map((entry) => entry.note)
-              .join("\n\n")
-          : "";
-    const body = new DOMParser().parseFromString(html, "text/html").body;
-    body.querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, br").forEach((el) => el.after("\n"));
-    return (body.textContent ?? "")
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .join("\n");
-  }, [notes]);
+  const releaseNotes = useMemo(() => renderReleaseNotes(notes), [notes]);
   const showUpdateDetails =
     !organizationManagesUpdates &&
-    (isUpdateAvailable || updateStatus.updateDownloaded || releaseNotes.trim());
+    (isUpdateAvailable || updateStatus.updateDownloaded || !!releaseNotes);
 
   useEffect(() => {
     let mounted = true;
@@ -259,7 +293,7 @@ const SystemUpdates = React.memo(function SystemUpdates({
               )}
             </div>
 
-            {releaseNotes.trim() && (
+            {releaseNotes && (
               <div className="mt-4 pt-4 border-t border-border/70">
                 <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2">
                   <BidiInterpolatedText

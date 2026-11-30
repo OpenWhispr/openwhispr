@@ -145,12 +145,12 @@ test("System update owner mounts on first visit and retains live state and insta
   await render(true);
   assert.deepEqual([calls.status, calls.info, calls.listen], [1, 1, 3]);
 
-  // Update metadata is untrusted: every releaseNotes shape renders as inert text.
+  // The renderer builds its own links and ignores all other metadata attributes.
   const collectRendered = (root) => {
     const notes = [];
     let hostile = false;
     const walk = (node) => {
-      if (["SCRIPT", "IMG", "IFRAME", "A"].includes(node.nodeName)) hostile = true;
+      if (["SCRIPT", "IMG", "IFRAME"].includes(node.nodeName)) hostile = true;
       if (String(node.attributes?.class ?? "").includes("whitespace-pre-wrap"))
         notes.push(node.textContent);
       for (const child of node.childNodes) walk(child);
@@ -186,6 +186,19 @@ test("System update owner mounts on first visit and retains live state and insta
     const rendered = collectRendered(container);
     assert.equal(rendered.notes, expected);
     assert.equal(rendered.hostile, false);
+    assert.equal(container.querySelectorAll("a").length, 0);
+  }
+
+  const destination = "https://github.com/OpenWhispr/openwhispr/releases";
+  const linkedNote = `<p>Read <a href="${destination}" onclick="bad()"><b>release details</b></a> or <a href="file:///tmp/notes">local notes</a>.</p>`;
+  for (const releaseNotes of [linkedNote, [{ version: "2", note: linkedNote }]]) {
+    await React.act(async () => onAvailable(null, { version: "2", releaseNotes }));
+    assert.equal(collectRendered(container).notes, "Read release details or local notes.");
+    const links = container.querySelectorAll("a");
+    assert.equal(links.length, 1);
+    assert.equal(links[0].textContent, "release details");
+    assert.equal(links[0].getAttribute("href"), destination);
+    assert.equal(links[0].hasAttribute("onclick"), false);
   }
 
   await React.act(async () => onDownloaded(null, { version: "2.0" }));
