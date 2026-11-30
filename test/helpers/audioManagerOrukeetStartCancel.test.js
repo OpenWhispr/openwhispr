@@ -313,9 +313,7 @@ test("another provider's audio still goes to main as it is captured", async (t) 
   assert.equal(calls.sent.length, 1);
 });
 
-// A paced replay never catches up, so live audio and the stop would trail the
-// connect wait for the whole take.
-test("AssemblyAI sends the opening audio at once when ready, then live audio as captured", async (t) => {
+test("AssemblyAI paces startup PCM before forwarding live audio in order", async (t) => {
   const { manager, connect, calls, vite } = await load(t, { providerName: "assemblyai" });
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   useSettingsStore.setState({ cloudTranscriptionMode: "byok" });
@@ -329,9 +327,15 @@ test("AssemblyAI sends the opening audio at once when ready, then live audio as 
 
   connect.resolve({ success: true });
   assert.equal(await starting, true);
-  assert.deepEqual(calls.sent, [first, second]);
   speak(manager, live);
+  assert.deepEqual(calls.sent, [first], "start must not burst the buffered frames");
+  t.mock.timers.tick(49);
+  assert.deepEqual(calls.sent, [first]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(calls.sent, [first, second]);
+  t.mock.timers.tick(50);
   assert.deepEqual(calls.sent, [first, second, live]);
+  t.mock.timers.tick(50);
 });
 
 test("stopping AssemblyAI during connection closes capture before sending opening audio", async (t) => {

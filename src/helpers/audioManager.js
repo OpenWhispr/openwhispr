@@ -235,31 +235,55 @@ const MIN_UNIQUE_WORD_GAIN = 2;
 function createAssemblyAiAudioQueue(send) {
   const frames = [];
   let state = "pending";
+  let timer = null;
 
-  const sendFrame = (frame) => {
-    // The last worklet frame can be shorter than the transport's minimum.
-    let payload = frame;
-    if (frame.byteLength < STREAMING_PCM_FRAME_BYTES) {
-      const padded = new Uint8Array(STREAMING_PCM_FRAME_BYTES);
-      padded.set(new Uint8Array(frame));
-      payload = padded.buffer;
-    }
+  const sendNext = () => {
+    if (state !== "active" || timer !== null) return;
+    const payload = frames.shift();
+    if (!payload) return;
+
+    // Use the actual send time. After a stall, catching up would burst audio
+    // faster than AssemblyAI's realtime rate limit.
+    const samples = payload.byteLength / Int16Array.BYTES_PER_ELEMENT;
+    timer = setTimeout(
+      () => {
+        timer = null;
+        sendNext();
+      },
+      Math.ceil((samples * 1000) / STREAMING_PCM_SAMPLE_RATE)
+    );
     send(payload);
   };
 
   return {
     enqueue(frame) {
-      if (state === "active") sendFrame(frame);
-      else if (state === "pending") frames.push(frame);
+      if (state === "cancelled") return;
+      // The last worklet frame can be shorter than the transport's minimum.
+      let payload = frame;
+      if (frame.byteLength < STREAMING_PCM_FRAME_BYTES) {
+        const padded = new Uint8Array(STREAMING_PCM_FRAME_BYTES);
+        padded.set(new Uint8Array(frame));
+        payload = padded.buffer;
+      }
+      frames.push(payload);
+      sendNext();
     },
-    // Sends the opening audio at once, as main's own connect buffer does.
     start() {
       if (state === "cancelled") return;
       state = "active";
-      frames.splice(0).forEach(sendFrame);
+      sendNext();
+    },
+    // At stop, sends what the paced replay still holds at once, so the stop
+    // never waits out the backlog.
+    flush() {
+      clearTimeout(timer);
+      timer = null;
+      frames.splice(0).forEach(send);
     },
     cancel() {
       state = "cancelled";
+      clearTimeout(timer);
+      timer = null;
       frames.length = 0;
     },
   };
@@ -5771,7 +5795,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       const managedOrukeet = isManagedOrukeetStream({ providerName, cloudTranscriptionMode });
       const failsOver = Boolean(this.streamingFallbackRecorder) && managedOrukeet;
       // These routes cue before the session exists. Hold opening audio across
-      // retries; AssemblyAI's waits in its queue.
+      // retries, and pace AssemblyAI's replay and live frames on the same queue.
       let heldFrames = managedOrukeet ? [] : null;
       let workletFlushed = false;
 
@@ -6455,8 +6479,11 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
     // 2. Wait for flushed buffer to travel: port -> main thread -> IPC -> WebSocket -> server.
     //    Then mark streaming done so no further audio is forwarded. AssemblyAI's
-    //    capture already awaited the worklet flush and sent it.
-    if (!this._assemblyAiAudioQueue && !provider.finalizeAcknowledged) {
+    //    capture already awaited the worklet flush; send what its paced queue
+    //    still holds at once.
+    if (this._assemblyAiAudioQueue) {
+      this._assemblyAiAudioQueue.flush();
+    } else if (!provider.finalizeAcknowledged) {
       await new Promise((resolve) => setTimeout(resolve, 120));
     }
     if (wasCancelled()) return abandonFinalization();
