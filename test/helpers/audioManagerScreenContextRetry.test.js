@@ -287,7 +287,7 @@ test("a screenshot rejection after an ownership change never retries the transcr
       "claude-haiku-4-5",
       "Assistant",
       { screenContext: { mediaType: "image/jpeg", data: "image" } },
-      () => cancelled
+      { wasCancelled: () => cancelled }
     ),
     { name: "AbortError" }
   );

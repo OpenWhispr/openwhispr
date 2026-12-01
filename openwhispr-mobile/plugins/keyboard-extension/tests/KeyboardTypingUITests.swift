@@ -134,7 +134,7 @@ private extension KeyboardViewController {
 @MainActor
 private func makeTypingKeyboard(
   language: TypingLanguage = .english, layout: KeyLayoutKind? = nil, barStyle: SuggestionBarStyle = .strip,
-  haptics: Bool = true, width: CGFloat = 402, swissFrench: Bool = false,
+  haptics: Bool = true, suggestions: Bool = true, width: CGFloat = 402, swissFrench: Bool = false,
   configure: (TestTextProxy) -> Void = { _ in }
 ) -> (KeyboardViewController, TestTextProxy, CountingKeyFeedback) {
   let defaults = KeyboardTypingTestDefaults()
@@ -146,6 +146,7 @@ private func makeTypingKeyboard(
   if let layout { TypingSettings.store(layout: layout, in: defaults) }
   defaults.set(barStyle.rawValue, forKey: TypingSettings.barStyleKey)
   defaults.set(haptics ? "1" : "0", forKey: TypingSettings.hapticsKey)
+  defaults.set(suggestions ? "1" : "0", forKey: TypingSettings.suggestionsKey)
   KeyboardViewController.typingResourcesOverride = typingResources
   let proxy = TestTextProxy()
   proxy.tracksText = true
@@ -390,6 +391,52 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     row.view.layoutIfNeeded()
     checks.check("row style keeps the full pill while typing", abs(row.uiTestPillFrame.width - restPill.width) < 0.5)
     checks.check("row style shows suggestions", !row.uiTestSuggestions.isEmpty)
+  }
+
+  // Word suggestions off: no strip, the pill keeps its place, autocorrect still works.
+  do {
+    checks.check("a missing suggestions key keeps suggestions on", TypingSettings(defaults: KeyboardTypingTestDefaults()).suggestionsEnabled)
+    let (keyboard, _, _) = makeTypingKeyboard(suggestions: false)
+    let restPill = keyboard.uiTestPillFrame
+    keyboard.uiTestType("Hel")
+    keyboard.view.layoutIfNeeded()
+    checks.check(
+      "suggestions off: pill stays full while typing",
+      !keyboard.uiTestStripShowsSuggestions && abs(keyboard.uiTestPillFrame.width - restPill.width) < 0.5
+        && abs(keyboard.uiTestPillFrame.midX - restPill.midX) < 0.5
+    )
+    let (correcting, correctingProxy, _) = makeTypingKeyboard(suggestions: false)
+    correcting.uiTestType("Teh ")
+    checks.check(
+      "suggestions off: autocorrect still applies (got \(correctingProxy.documentContextBeforeInput ?? "nil"))",
+      correctingProxy.documentContextBeforeInput == "The "
+    )
+    correcting.touchTestTapDelete()
+    checks.check(
+      "suggestions off: backspace undoes the correction (got \(correctingProxy.documentContextBeforeInput ?? "nil"))",
+      correctingProxy.documentContextBeforeInput == "Teh "
+    )
+    let (strip, _, _) = makeTypingKeyboard()
+    let (row, _, _) = makeTypingKeyboard(barStyle: .row, suggestions: false)
+    checks.check(
+      "row style with suggestions off adds no row",
+      abs(row.uiTestContentHeight - strip.uiTestContentHeight) < 0.5
+        && abs(row.uiTestPillFrame.minY - strip.uiTestPillFrame.minY) < 0.5
+    )
+
+    let (live, _, _) = makeTypingKeyboard()
+    let livePill = live.uiTestPillFrame
+    live.uiTestType("Hel")
+    live.view.layoutIfNeeded()
+    let shownBefore = live.uiTestStripShowsSuggestions
+    live.typingPreferencesOverride?.defaults.set("0", forKey: TypingSettings.suggestionsKey)
+    live.viewWillAppear(false)
+    live.view.layoutIfNeeded()
+    checks.check(
+      "turning suggestions off mid-word hides the strip and restores the pill",
+      shownBefore && !live.uiTestStripShowsSuggestions && abs(live.uiTestPillFrame.width - livePill.width) < 0.5
+        && abs(live.uiTestPillFrame.midX - livePill.midX) < 0.5
+    )
   }
 
   // Fields that ask for no help get none.

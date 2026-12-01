@@ -133,6 +133,17 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
     expect(mockUpdateConfig).toHaveBeenCalledWith({ keyboardHapticsEnabled: true });
   });
 
+  it('writes word suggestions as "0" and "1"', () => {
+    render(<KeyboardSettingsScreen />);
+    const toggle = screen.getByLabelText('Word suggestions');
+    fireEvent(toggle, 'valueChange', false);
+    expect(mockAppGroup.keyboard_suggestions_enabled).toBe('0');
+    expect(mockUpdateConfig).toHaveBeenCalledWith({ keyboardSuggestionsEnabled: false });
+    fireEvent(toggle, 'valueChange', true);
+    expect(mockAppGroup.keyboard_suggestions_enabled).toBe('1');
+    expect(mockUpdateConfig).toHaveBeenCalledWith({ keyboardSuggestionsEnabled: true });
+  });
+
   it('clears learned words only after confirming', () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     jest.spyOn(Date, 'now').mockReturnValue(1790000000000);
@@ -156,6 +167,7 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
     Platform.OS = 'android';
     render(<KeyboardSettingsScreen />);
     expect(screen.queryByText('Typing language')).toBeNull();
+    expect(screen.queryByText('Word suggestions')).toBeNull();
     expect(screen.queryByText('Clear learned words')).toBeNull();
   });
 });

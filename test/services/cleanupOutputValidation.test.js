@@ -160,12 +160,17 @@ test("cleanup validates completed provider output using the request's prompt set
       "/services/managedTranscription.ts"
     );
     const { providerErrorToastProps } = await vite.ssrLoadModule("/utils/describeProviderError.ts");
+    const audioManagerModule = await vite.ssrLoadModule("/helpers/audioManager.js");
+    const { executeTranslationChain, shouldRunTranslateStep } = await vite.ssrLoadModule(
+      "/helpers/translationChain.js"
+    );
     const toasts = [];
     let displayedRow;
     const retry = vm.runInNewContext(`${code}\nretry`, {
       require: (id) => {
         if (id === "../services/ReasoningService") return { __esModule: true, default: service };
         if (id === "../stores/settingsStore") return settingsModule;
+        if (id === "../helpers/audioManager") return audioManagerModule;
         throw new Error(`Unexpected history retry import: ${id}`);
       },
       window,
@@ -177,9 +182,11 @@ test("cleanup validates completed provider output using the request's prompt set
       usePolicyStore,
       useCleanupModel: true,
       getAgentName: () => "OpenWhispr",
+      executeTranslationChain,
+      shouldRunTranslateStep,
+      logger: { warn() {} },
       hasTextContent: (text) => typeof text === "string" && text.trim().length > 0,
-      applyChineseScript: async (text) => text,
-      resolveChineseScriptTarget: () => null,
+      ...(await vite.ssrLoadModule("/utils/chineseScript.js")),
       updateInStore: (value) => {
         displayedRow = value;
       },
@@ -274,5 +281,58 @@ test("cleanup validates completed provider output using the request's prompt set
         JSON.stringify(options)
       );
     }
+
+    const chineseRaw = "這是繁體中文軟體";
+    const chineseClean = "这是为什么？";
+    useSettingsStore.setState({ preferredLanguage: "auto", chineseScriptPreference: "simplified" });
+    window.electronAPI.retryTranscription = async () => ({
+      success: true,
+      transcription: { ...row, text: chineseRaw, raw_text: chineseRaw },
+    });
+    window.electronAPI.processLocalReasoning = async () => ({ success: true, text: chineseClean });
+    const writes = [];
+    window.electronAPI.updateTranscriptionText = async (_id, text, rawText) => {
+      writes.push([text, rawText]);
+      return { success: true, transcription: { ...row, text, raw_text: rawText } };
+    };
+    await retry(row.id);
+    assert.deepEqual(writes, [[chineseClean, chineseRaw]]);
+    assert.equal(displayedRow.text, chineseClean);
+
+    // A failed write leaves the raw row eligible for its normal script conversion.
+    writes.length = 0;
+    window.electronAPI.updateTranscriptionText = async (_id, text, rawText) => {
+      writes.push([text, rawText]);
+      return text === chineseClean
+        ? { success: false }
+        : { success: true, transcription: { ...row, text, raw_text: rawText } };
+    };
+    await retry(row.id);
+    assert.deepEqual(writes, [
+      [chineseClean, chineseRaw],
+      ["这是繁体中文软件", chineseRaw],
+    ]);
+    assert.equal(displayedRow.text, "这是繁体中文软件");
+
+    // A translation retry whose translation left the cleanup reply keeps its script.
+    useSettingsStore.setState({
+      useDictationTranslation: true,
+      translationSourceLanguage: "auto",
+      translationTargetLanguage: "en",
+      translationMode: "local",
+      translationModel: "test-model",
+    });
+    window.electronAPI.retryTranscription = async () => ({
+      success: true,
+      transcription: { ...row, text: chineseRaw, raw_text: chineseRaw, route_kind: "translation" },
+    });
+    writes.length = 0;
+    window.electronAPI.updateTranscriptionText = async (_id, text, rawText) => {
+      writes.push([text, rawText]);
+      return { success: true, transcription: { ...row, text, raw_text: rawText } };
+    };
+    await retry(row.id);
+    assert.deepEqual(writes, [[chineseClean, chineseRaw]]);
+    assert.equal(displayedRow.text, chineseClean);
   });
 });

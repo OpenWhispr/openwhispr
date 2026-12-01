@@ -19,7 +19,7 @@ import {
 } from "../utils/permissions";
 import { getCachedPlatform } from "../utils/platform";
 import { needsSttConfigBeforeStart } from "../helpers/sttConfigPolicy";
-import { isManagedOrukeetStream } from "../helpers/transcriptionFallback";
+import { isByokAssemblyAiStream, isManagedOrukeetStream } from "../helpers/transcriptionFallback";
 import {
   effectiveLocalHistoryEnabled,
   isAgentAllowed,
@@ -357,14 +357,13 @@ export const useAudioRecording = (toast, options = {}) => {
         if (!current()) return false;
 
         const usesStreaming = manager.shouldUseStreaming();
-        const managedOrukeet =
-          usesStreaming &&
-          isManagedOrukeetStream({
-            providerName: manager.getStreamingProviderName?.(),
-            cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
-          });
-        startEffectsOnReportRef.current = managedOrukeet;
-        startCuePendingRef.current = managedOrukeet;
+        const providerName = usesStreaming ? manager.getStreamingProviderName?.() : null;
+        const { cloudTranscriptionMode } = getSettings();
+        const managedOrukeet = isManagedOrukeetStream({ providerName, cloudTranscriptionMode });
+        const startEffectsOnReport =
+          managedOrukeet || isByokAssemblyAiStream({ providerName, cloudTranscriptionMode });
+        startEffectsOnReportRef.current = startEffectsOnReport;
+        startCuePendingRef.current = startEffectsOnReport;
         const didStart = usesStreaming
           ? await manager.startStreamingRecording(false, attempt.sameOwner)
           : await manager.startRecording(false, attempt.sameOwner);
@@ -379,7 +378,9 @@ export const useAudioRecording = (toast, options = {}) => {
           return false;
         }
         recordingStarted = didStart;
-        if (didStart) {
+        // A stop during the connect can finish the dictation inside the start;
+        // its result pill stays.
+        if (didStart && (manager.getState().isRecording || !stopRequestedDuringStartRef.current)) {
           dictationErrorGenerationRef.current += 1;
           dismissDictationError?.();
         }
@@ -387,7 +388,7 @@ export const useAudioRecording = (toast, options = {}) => {
         // A stop that landed while the start was still awaiting the mic open was
         // dropped (isRecording was still false), leaving a runaway recording
         // until the next hotkey press. Honor it now that we started.
-        if (didStart && stopRequestedDuringStartRef.current) {
+        if (didStart && stopRequestedDuringStartRef.current && manager.getState().isRecording) {
           window.electronAPI?.unregisterCancelHotkey?.();
           // Cue semantics mirror performStopRecording: unconditional for
           // streaming, gated on the stop landing for batch.
@@ -437,9 +438,14 @@ export const useAudioRecording = (toast, options = {}) => {
 
   const performStopRecording = useCallback(async () => {
     if (startLockRef.current) {
+      if (stopRequestedDuringStartRef.current) return true;
       stopRequestedDuringStartRef.current = true;
       setIsPreparing(false);
       setIsStopping(true);
+      const wasRecording = wasRecordingRef.current;
+      if (audioManagerRef.current?.stopStreamingCaptureDuringStart?.() && wasRecording) {
+        void playStopCue();
+      }
       return true;
     }
     if (stopLockRef.current) return false;
@@ -669,6 +675,13 @@ export const useAudioRecording = (toast, options = {}) => {
       }) => {
         // A cancelled start may finish opening the mic just before its caller disposes it.
         if (isRecording && recordingAttemptRef.current?.abandoned) return;
+        if (
+          isRecording &&
+          stopRequestedDuringStartRef.current &&
+          audioManagerRef.current?.stopStreamingCaptureDuringStart?.()
+        ) {
+          return;
+        }
         reportLifecycle(
           isRecording
             ? "recording"
@@ -678,10 +691,8 @@ export const useAudioRecording = (toast, options = {}) => {
                 ? "preparing"
                 : "idle"
         );
-        // Managed Orukeet acts with the pill, not when the start resolves: its start
-        // stays pending on a cold connect for seconds while audio already buffers.
-        // A fallback to batch reports recording again after its not-recording report
-        // released these, so only the cue is once per start.
+        // These routes act at capture start. A fallback can report recording again
+        // after releasing media and Escape, but the cue still plays once per start.
         if (
           isRecording &&
           !wasRecordingRef.current &&
