@@ -807,6 +807,28 @@ test("a wake-word command carries its selection as context from another app", as
   ]);
 });
 
+test("a wake-word command carries the route it was spoken on, not its workspace", async () => {
+  const { manager, win } = await openedManager();
+  win.sent.length = 0;
+
+  manager.deliverCommand({
+    text: "what's next",
+    inferenceRoute: "managed:member:workspace-a",
+    workspaceId: "workspace-a",
+  });
+  assert.deepEqual(win.sent, [
+    {
+      channel: "agent-window-command",
+      payload: {
+        text: "what's next",
+        inferenceRoute: "managed:member:workspace-a",
+        attachment: null,
+        selectedContext: null,
+      },
+    },
+  ]);
+});
+
 test("a command waiting for the renderer is dropped if its account was replaced meanwhile", async () => {
   const { manager, win } = await openedManager();
   win.contentsListeners.get("did-navigate")({}, "http://app/?agent=true", 200, "OK");

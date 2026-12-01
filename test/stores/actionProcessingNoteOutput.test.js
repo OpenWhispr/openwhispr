@@ -928,12 +928,17 @@ test("managed note settings avoid personal keys and an unavailable connection ex
   assert.deepEqual(updates, []);
 });
 
-test("switching workspace cancels a pending summary before title generation and persistence", async (t) => {
+test("a managed route change cancels a pending summary before title generation and persistence", async (t) => {
   const { store, calls, updates, vite } = await loadStore(t);
   const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
     "/stores/enterpriseIdentityStore.ts"
   );
-  useEnterpriseIdentityStore.setState({ accountId: "owner", workspaceId: "a", authGeneration: 1 });
+  useEnterpriseIdentityStore.setState({
+    accountId: "owner",
+    workspaceId: "a",
+    authGeneration: 1,
+    managedScopes: ["noteFormatting"],
+  });
   let finish;
   globalThis.__processTextResult = new Promise((resolve) => {
     finish = resolve;

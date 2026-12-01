@@ -38,7 +38,7 @@ export default class FakeAudioManager {
 async function renderHook(
   t,
   accountChanged,
-  { onboarded = true, keepHistory = true, snippets = null } = {}
+  { onboarded = true, keepHistory = true, snippets = null, delivered = true } = {}
 ) {
   let root = null;
   t.after(async () => {
@@ -64,7 +64,10 @@ async function renderHook(
           checkedTimes.push(occurredAt);
           return typeof accountChanged === "function" ? accountChanged() : accountChanged;
         },
-        submitAgentCommand: (command) => commands.push(command),
+        submitAgentCommand: async (command) => {
+          commands.push(command);
+          return delivered;
+        },
       },
     },
   });
@@ -173,16 +176,20 @@ for (const [surface, onboarded] of [
   });
 }
 
-test("the agent window command carries the time and workspace under which it was spoken", async (t) => {
+const managedIdentity = {
+  accountId: "member",
+  workspaceId: "workspace-a",
+  authGeneration: 1,
+  managedScopes: ["dictationAgent"],
+};
+const personalIdentity = { accountId: "member", workspaceId: "workspace-a", authGeneration: 1 };
+
+test("a managed command carries the time, route and workspace it was spoken under", async (t) => {
   const { manager, commands, useEnterpriseIdentityStore, captureInferenceOwner } = await renderHook(
     t,
     false
   );
-  useEnterpriseIdentityStore.setState({
-    accountId: "member",
-    workspaceId: "workspace-a",
-    authGeneration: 1,
-  });
+  useEnterpriseIdentityStore.setState(managedIdentity);
 
   await React.act(async () => {
     await manager.callbacks.onTranscriptionComplete(
@@ -192,31 +199,67 @@ test("the agent window command carries the time and workspace under which it was
   });
 
   assert.equal(commands[0].spokenAt, voiceCommandResult.analyticsOccurredAt);
+  assert.equal(commands[0].inferenceRoute, "managed:member:workspace-a");
   assert.equal(commands[0].workspaceId, "workspace-a");
 });
 
-test("a workspace switch during the account check drops the old spoken command", async (t) => {
-  let switchWorkspace;
+test("a personal command carries its route and no workspace for main to check", async (t) => {
   const { manager, commands, useEnterpriseIdentityStore, captureInferenceOwner } = await renderHook(
     t,
-    () => {
-      switchWorkspace();
-      return false;
-    }
+    false
   );
-  useEnterpriseIdentityStore.setState({
-    accountId: "member",
-    workspaceId: "workspace-a",
-    authGeneration: 1,
-  });
-  switchWorkspace = () => useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
+  useEnterpriseIdentityStore.setState(personalIdentity);
+
   await React.act(async () => {
     await manager.callbacks.onTranscriptionComplete(
       { ...voiceCommandResult },
       captureInferenceOwner()
     );
   });
-  assert.deepEqual(commands, []);
+
+  assert.equal(commands[0].inferenceRoute, "personal");
+  assert.equal("workspaceId" in commands[0], false);
+});
+
+for (const [route, identity, kept] of [
+  ["managed", managedIdentity, false],
+  ["personal", personalIdentity, true],
+]) {
+  test(`a workspace switch during the account check ${kept ? "keeps" : "drops"} a ${route} spoken command`, async (t) => {
+    let switchWorkspace;
+    const { manager, commands, toasts, useEnterpriseIdentityStore, captureInferenceOwner } =
+      await renderHook(t, () => {
+        switchWorkspace();
+        return false;
+      });
+    useEnterpriseIdentityStore.setState(identity);
+    switchWorkspace = () => useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
+    await React.act(async () => {
+      await manager.callbacks.onTranscriptionComplete(
+        { ...voiceCommandResult },
+        captureInferenceOwner()
+      );
+    });
+    assert.equal(commands.length, kept ? 1 : 0);
+    assert.deepEqual(
+      toasts.map((toast) => toast.title),
+      kept ? [] : [en.hooks.audioRecording.workspaceChanged.title]
+    );
+  });
+}
+
+test("a command main refuses says so instead of vanishing", async (t) => {
+  const { manager, commands, toasts } = await renderHook(t, false, { delivered: false });
+
+  await React.act(async () => {
+    await manager.callbacks.onTranscriptionComplete({ ...voiceCommandResult });
+  });
+
+  const copy = en.hooks.audioRecording.commandWorkspaceChanged;
+  assert.equal(commands.length, 1);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].title, copy.title);
+  assert.equal(toasts[0].description, copy.description);
 });
 
 test("a dropped onboarding command ends the demo's processing state", async (t) => {

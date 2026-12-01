@@ -969,7 +969,7 @@ function startingOrukeetProvider(overrides = {}) {
   };
 }
 
-test("a stream drops audio, final text and fallback when its recording owner changes", async (t) => {
+test("a stream drops audio, final text and fallback when its managed route changes", async (t) => {
   const { AudioManager, vite } = await loadAudioManager(t, {
     cachePrefix: "openwhispr-stream-owner-",
     settingsKey: "__streamingOwnerSettings",
@@ -983,6 +983,7 @@ test("a stream drops audio, final text and fallback when its recording owner cha
     accountId: "member",
     workspaceId: "workspace-a",
     authGeneration: 1,
+    managedScopes: ["dictationCleanup"],
   });
   let final;
   const provider = startingOrukeetProvider({
@@ -1000,11 +1001,15 @@ test("a stream drops audio, final text and fallback when its recording owner cha
   const port = manager.streamingProcessor.port;
   port.onmessage({ data: speechPcm() });
   assert.equal(provider.sent.length, 1);
-  // A sign-out and sign-in to the same account/workspace replaces the recording owner.
+  // A token rotation keeps the managed route, so the stream keeps sending.
   useEnterpriseIdentityStore.setState({ authGeneration: 2 });
   port.onmessage({ data: speechPcm() });
+  assert.equal(provider.sent.length, 2);
+  // Another workspace's managed route ends this one.
+  useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
+  port.onmessage({ data: speechPcm() });
   final("old session transcript");
-  assert.equal(provider.sent.length, 1);
+  assert.equal(provider.sent.length, 2);
   assert.equal(manager.streamingFinalText, "");
   await manager.stopStreamingRecording();
   assert.deepEqual(completions, []);

@@ -1021,6 +1021,14 @@
         "description": "Le compte a changé avant la fin. Sa transcription se trouve dans l'historique du compte sous lequel vous l'avez dictée.",
         "descriptionNotSaved": "Le compte a changé avant la fin. Redites-la pour poser la question maintenant."
       },
+      "commandWorkspaceChanged": {
+        "title": "Commande sans réponse",
+        "description": "Votre compte ou espace de travail a changé avant que l'assistant ait pu répondre. Redites-la pour poser la question maintenant."
+      },
+      "workspaceChanged": {
+        "title": "Dictée arrêtée",
+        "description": "Votre espace de travail a changé pendant que vous dictiez."
+      },
       "micDisconnected": {
         "title": "Microphone déconnecté",
         "description": "L'enregistrement est toujours actif et reprendra dès qu'un microphone sera disponible.",

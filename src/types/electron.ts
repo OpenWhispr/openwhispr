@@ -1783,7 +1783,9 @@ export type AgentVoiceState = "idle" | "recording" | "transcribing";
 /** A conversational wake-word command, sent from the dictation window to the agent window. */
 export interface AgentWindowCommand {
   text: string;
-  /** Workspace that owned the recording when it started. */
+  /** Where the command's text inference was routed when it was spoken (`inferenceRoutingKey`). */
+  inferenceRoute?: string;
+  /** The managed route's workspace, which main checks again; a personal command has none. */
   workspaceId?: string | null;
   /** Base64 screenshot without a data-URL prefix. */
   attachment: { image: string; mediaType: string } | null;

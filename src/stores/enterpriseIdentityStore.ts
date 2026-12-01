@@ -1,6 +1,6 @@
 import type { InferenceScope } from "../config/inferenceScopes";
 import { create } from "zustand";
-import { getAuthRequestContextSnapshot, subscribeAuthBoundary } from "../lib/authRequestContext";
+import { subscribeAuthBoundary } from "../lib/authRequestContext";
 import {
   clearManagedEnterpriseIdentity,
   type ClearEnterpriseIdentityOptions,
@@ -48,18 +48,18 @@ interface EnterpriseIdentityState {
 }
 
 type AnthropicModels = Partial<Record<InferenceScope, string>>;
-type AnthropicIdentity = Pick<EnterpriseIdentityState, "accountId" | "config">;
-function anthropicModelsKey({ accountId, config }: AnthropicIdentity): string | null {
-  return accountId &&
-    config?.providers.some(
-      (record) => record.provider === "anthropic" && record.mode !== "disabled"
-    )
-    ? `managedAnthropicModels:${accountId}:${config.workspaceId}:${config.generation}`
-    : null;
+const ANTHROPIC_MODELS_PREFIX = "managedAnthropicModels:";
+// Per workspace and never per config generation, so a refresh or an
+// administrator's edit keeps what the member picked.
+function anthropicModelsKey(accountId: string | null, workspaceId: string | null): string | null {
+  return accountId && workspaceId ? `${ANTHROPIC_MODELS_PREFIX}${accountId}:${workspaceId}` : null;
 }
 
-function readAnthropicModels(identity: AnthropicIdentity): AnthropicModels {
-  const key = anthropicModelsKey(identity);
+function readAnthropicModels(
+  accountId: string | null,
+  workspaceId: string | null
+): AnthropicModels {
+  const key = anthropicModelsKey(accountId, workspaceId);
   if (!key) return {};
   try {
     const models: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
@@ -71,12 +71,19 @@ function readAnthropicModels(identity: AnthropicIdentity): AnthropicModels {
   }
 }
 
-function forgetAnthropicModels(identity: AnthropicIdentity): void {
-  const key = anthropicModelsKey(identity);
+/** Signing out forgets the account's choices in every workspace. */
+function forgetAnthropicModels(accountId: string | null): void {
+  if (!accountId) return;
+  const prefix = `${ANTHROPIC_MODELS_PREFIX}${accountId}:`;
   try {
-    if (key) localStorage.removeItem(key);
+    const keys: string[] = [];
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+    for (const key of keys) localStorage.removeItem(key);
   } catch {
-    // The in-memory selections are cleared when the identity changes.
+    // The in-memory selections are cleared with the identity.
   }
 }
 
@@ -204,11 +211,12 @@ export const useEnterpriseIdentityStore = create<EnterpriseIdentityState>((set, 
       current.accountId === accountId &&
       current.workspaceId === workspaceId &&
       current.authGeneration === authGeneration;
-    if (!sameIdentity) forgetAnthropicModels(current);
     set({
       accountId,
       workspaceId,
-      anthropicModels: sameIdentity ? current.anthropicModels : {},
+      anthropicModels: sameIdentity
+        ? current.anthropicModels
+        : readAnthropicModels(accountId, workspaceId),
       authGeneration,
       status: sameIdentity && current.config ? "ready" : "loading",
       config: sameIdentity ? current.config : null,
@@ -245,15 +253,11 @@ export const useEnterpriseIdentityStore = create<EnterpriseIdentityState>((set, 
             }
           );
         }
-        const identity = { accountId, config: result.config ?? null };
-        if (anthropicModelsKey(get()) !== anthropicModelsKey(identity))
-          forgetAnthropicModels(get());
         const summary = summarize(result.config ?? null);
         persistScopes(accountId, workspaceId, summary);
         set({
           status: "ready",
           config: result.config ?? null,
-          anthropicModels: readAnthropicModels(identity),
           error: null,
           managedScopes: summary.managed,
           enforcedScopes: [],
@@ -273,11 +277,9 @@ export const useEnterpriseIdentityStore = create<EnterpriseIdentityState>((set, 
           accountId,
           workspaceId
         );
-        forgetAnthropicModels(get());
         set({
           status: "error",
           config: null,
-          anthropicModels: {},
           error: message,
           managedScopes: lastKnown.managed,
           enforcedScopes: enforcedScopesOnError(
@@ -309,7 +311,9 @@ export const useEnterpriseIdentityStore = create<EnterpriseIdentityState>((set, 
     requestSequence += 1;
     inFlightKey = null;
     inFlightPromise = null;
-    forgetAnthropicModels(get());
+    const { accountId } = get();
+    // A workspace-less moment for the same account is no sign-out.
+    if (options?.next?.accountId !== accountId) forgetAnthropicModels(accountId);
     clearManagedEnterpriseIdentity(options);
     set({
       accountId: null,
@@ -392,8 +396,10 @@ function ensureLifecycleListeners(): void {
   window.addEventListener("focus", refreshOnFocus);
   window.addEventListener("storage", (event) => {
     const state = useEnterpriseIdentityStore.getState();
-    if (event.key && event.key === anthropicModelsKey(state))
-      useEnterpriseIdentityStore.setState({ anthropicModels: readAnthropicModels(state) });
+    if (event.key && event.key === anthropicModelsKey(state.accountId, state.workspaceId))
+      useEnterpriseIdentityStore.setState({
+        anthropicModels: readAnthropicModels(state.accountId, state.workspaceId),
+      });
   });
   let expiryTimer: number | undefined;
   const poll = (): void => {
@@ -433,8 +439,6 @@ function ensureLifecycleListeners(): void {
     const currentGeneration = state.config?.generation ?? -1;
     if (snapshot.config && snapshot.config.generation < currentGeneration) return;
     if (snapshot.config) {
-      const identity = { accountId: state.accountId, config: snapshot.config };
-      if (anthropicModelsKey(state) !== anthropicModelsKey(identity)) forgetAnthropicModels(state);
       const summary = summarize(snapshot.config);
       if (state.accountId && state.workspaceId) {
         persistScopes(state.accountId, state.workspaceId, summary);
@@ -442,7 +446,6 @@ function ensureLifecycleListeners(): void {
       useEnterpriseIdentityStore.setState({
         status: "ready",
         config: snapshot.config,
-        anthropicModels: readAnthropicModels(identity),
         error: null,
         managedScopes: summary.managed,
         enforcedScopes: [],
@@ -457,11 +460,9 @@ function ensureLifecycleListeners(): void {
       state.accountId,
       state.workspaceId
     );
-    forgetAnthropicModels(state);
     useEnterpriseIdentityStore.setState({
       status: "error",
       config: null,
-      anthropicModels: {},
       error: snapshot.code,
       managedScopes: lastKnown.managed,
       enforcedScopes: enforcedScopesOnError(
@@ -491,7 +492,7 @@ export function setManagedAnthropicModel(requestedScope: InferenceScope, model: 
   const scope = requestedScope === "dictationAgentVision" ? "dictationAgent" : requestedScope;
   const state = useEnterpriseIdentityStore.getState();
   const resolution = getManagedScopeResolution(scope, "managed");
-  const key = anthropicModelsKey(state);
+  const key = anthropicModelsKey(state.accountId, state.workspaceId);
   if (
     !key ||
     resolution.kind !== "managed" ||
@@ -706,33 +707,73 @@ export function useManagedScopeResolution(
   return resolveScope(config, scope, setupMode, scopeHold, operation);
 }
 
+type RoutingIdentity = Pick<
+  EnterpriseIdentityState,
+  "accountId" | "workspaceId" | "status" | "config" | "managedScopes" | "enforcedScopes"
+>;
+
+export const PERSONAL_INFERENCE_ROUTE = "personal";
+
+/**
+ * Where text inference goes: the workspace's managed provider, or the member's
+ * own setup. A personal route stays personal across workspace switches and
+ * token rotations; main checks credentials again at dispatch.
+ */
+export function inferenceRoutingKey(
+  state: RoutingIdentity = useEnterpriseIdentityStore.getState()
+): string {
+  const { accountId, workspaceId } = state;
+  // While the first fetch is pending the cold-start hint stands in, so loading never flips the route.
+  const hinted =
+    (state.status === "idle" || state.status === "loading") && !state.config
+      ? readPersistedScopes(accountId, workspaceId).managed
+      : [];
+  const managesText = [...state.managedScopes, ...state.enforcedScopes, ...hinted].some(
+    (scope) => scope !== "transcription"
+  );
+  return managesText ? `managed:${accountId}:${workspaceId}` : PERSONAL_INFERENCE_ROUTE;
+}
+
+let inferenceRoute = inferenceRoutingKey();
 let inferenceOwnerGeneration = 0;
-useEnterpriseIdentityStore.subscribe((current, previous) => {
-  if (
-    current.accountId !== previous.accountId ||
-    current.workspaceId !== previous.workspaceId ||
-    current.authGeneration !== previous.authGeneration
-  ) {
-    inferenceOwnerGeneration++;
-  }
+const inferenceRouteListeners = new Set<() => void>();
+useEnterpriseIdentityStore.subscribe((current) => {
+  const route = inferenceRoutingKey(current);
+  if (route === inferenceRoute) return;
+  const left = inferenceRoute;
+  inferenceRoute = route;
+  // Leaving a managed route fences its work: that workspace's audio and text
+  // must not reach another provider. Personal work belongs to the member and
+  // may finish on the provider the workspace now manages.
+  if (left === PERSONAL_INFERENCE_ROUTE) return;
+  inferenceOwnerGeneration++;
+  for (const listener of inferenceRouteListeners) listener();
 });
 
-/** A turn stays cancelled even if its original workspace is selected again. */
+/** Work stays cancelled even if its original route is selected again. */
 export function captureInferenceOwner(): () => boolean {
   const generation = inferenceOwnerGeneration;
-  const credentials = getAuthRequestContextSnapshot().observedGeneration;
-  return () =>
-    generation === inferenceOwnerGeneration &&
-    credentials === getAuthRequestContextSnapshot().observedGeneration;
+  return () => generation === inferenceOwnerGeneration;
+}
+
+/** Whether work started on `route` may still run: it was personal, or its managed route holds. */
+export function isInferenceRouteCurrent(route: string): boolean {
+  return route === PERSONAL_INFERENCE_ROUTE || route === inferenceRoutingKey();
+}
+
+/** Fires when a managed route that running work started on is left. */
+export function subscribeInferenceRouteChange(listener: () => void): () => void {
+  inferenceRouteListeners.add(listener);
+  return () => {
+    inferenceRouteListeners.delete(listener);
+  };
 }
 
 export function subscribeInferenceBoundary(listener: () => void): () => void {
   const offAuth = subscribeAuthBoundary(listener);
-  const offWorkspace = useEnterpriseIdentityStore.subscribe((current, previous) => {
-    if (previous.workspaceId !== null && current.workspaceId !== previous.workspaceId) listener();
-  });
+  const offRoute = subscribeInferenceRouteChange(listener);
   return () => {
     offAuth();
-    offWorkspace();
+    offRoute();
   };
 }

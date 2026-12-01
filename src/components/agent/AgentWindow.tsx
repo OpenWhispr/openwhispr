@@ -6,8 +6,8 @@ import AssistantNoteUndoListener from "../notes/AssistantNoteUndoListener";
 import { mirrorActiveAccountScope } from "../../lib/accountScopeMirror";
 import { usePolicyStore } from "../../stores/policyStore";
 import {
+  isInferenceRouteCurrent,
   subscribeInferenceBoundary,
-  useEnterpriseIdentityStore,
 } from "../../stores/enterpriseIdentityStore";
 import { isAgentAllowed, isScreenContextAllowed } from "../../stores/policyRules";
 import { getSettings, isCloudDictationAgentMode } from "../../stores/settingsStore";
@@ -1019,11 +1019,18 @@ export default function AgentWindow() {
       dispatch({ type: "show", layout, input: "keyboard" });
     },
     command: (command) => {
+      // Spoken on a managed route this window has since left: it says so rather than answer.
       if (
-        command.workspaceId !== undefined &&
-        command.workspaceId !== useEnterpriseIdentityStore.getState().workspaceId
-      )
+        command.inferenceRoute !== undefined &&
+        !isInferenceRouteCurrent(command.inferenceRoute)
+      ) {
+        if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });
+        dispatch({
+          type: "notice",
+          notice: "hooks.audioRecording.commandWorkspaceChanged.description",
+        });
         return;
+      }
       if (refuseIfRestricted()) return;
       setRefusal(null);
       if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });

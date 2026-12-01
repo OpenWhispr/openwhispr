@@ -1,6 +1,7 @@
 import {
   captureInferenceOwner,
   refreshEnterpriseIdentityForUse,
+  subscribeInferenceRouteChange,
 } from "../../stores/enterpriseIdentityStore";
 import type { NoteItem, NoteWriteGuard } from "../../types/electron";
 import i18n from "../../i18n";
@@ -418,7 +419,6 @@ interface TurnControl {
   explicit: boolean;
   scope: ToolExecutionScope;
   clearTimers: () => void;
-  ownerCurrent: () => boolean;
 }
 
 export function createChatTurnEngine(
@@ -430,6 +430,7 @@ export function createChatTurnEngine(
   // gives way to a newer send, and doesn't start after a stop.
   let latestSend = 0;
   let stops = 0;
+  const ownerCurrent = (): boolean => getOptions().isOwnerCurrent?.() ?? true;
   const cancel = ({ explicit }: { explicit: boolean }): void => {
     stops += 1;
     if (!current) return;
@@ -438,7 +439,7 @@ export function createChatTurnEngine(
     current.controller.abort();
     current.scope.abort();
     current.clearTimers();
-    if (current.ownerCurrent()) {
+    if (ownerCurrent()) {
       sink.setAgentState("idle");
       sink.setToolStatus("");
       sink.setActiveToolName("");
@@ -450,9 +451,7 @@ export function createChatTurnEngine(
     options?: SendToAIOptions
   ): Promise<void> => {
     cancel({ explicit: true });
-    const sameWorkspace = captureInferenceOwner();
-    const ownerCurrent = (): boolean =>
-      sameWorkspace() && (getOptions().isOwnerCurrent?.() ?? true);
+    const sameRoute = captureInferenceOwner();
     const sendNumber = ++latestSend;
     const stopsAtStart = stops;
     const turnOptions = getOptions();
@@ -466,7 +465,7 @@ export function createChatTurnEngine(
       if (ownerCurrent()) options?.onReplaceFailed?.();
       return;
     }
-    if (!ownerCurrent() || sendNumber !== latestSend || stops !== stopsAtStart) {
+    if (!sameRoute() || !ownerCurrent() || sendNumber !== latestSend || stops !== stopsAtStart) {
       // A newer send holds the same claim now, and gives it back when it ends.
       if (sendNumber === latestSend) await claim?.release();
       return;
@@ -520,9 +519,13 @@ export function createChatTurnEngine(
       explicit: false,
       scope: toolScope,
       clearTimers,
-      ownerCurrent,
     };
     current = control;
+    // Leaving the managed route stops the turn like an unmount, so its partial
+    // reply is kept: the conversation belongs to the account, which is unchanged.
+    const offRouteChange = subscribeInferenceRouteChange(() => {
+      if (current === control) cancel({ explicit: false });
+    });
     const isCurrent = (): boolean => current === control && ownerCurrent();
     const cancelled = (): boolean => control.controller.signal.aborted || !ownerCurrent();
     const setMessages: ChatTurnSink["setMessages"] = (update) => {
@@ -603,6 +606,7 @@ export function createChatTurnEngine(
     try {
       if (!cancelled()) await runSend();
     } finally {
+      offRouteChange();
       toolScope.abort();
       flushPendingContent();
       setAgentState("idle");

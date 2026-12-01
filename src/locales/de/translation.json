@@ -1021,6 +1021,14 @@
         "description": "Das Konto hat gewechselt, bevor er fertig war. Seine Transkription steht im Verlauf des Kontos, unter dem du ihn gesprochen hast.",
         "descriptionNotSaved": "Das Konto hat gewechselt, bevor er fertig war. Sprich ihn erneut, um jetzt zu fragen."
       },
+      "commandWorkspaceChanged": {
+        "title": "Befehl nicht beantwortet",
+        "description": "Dein Konto oder Workspace hat gewechselt, bevor der Assistent antworten konnte. Sprich ihn erneut, um jetzt zu fragen."
+      },
+      "workspaceChanged": {
+        "title": "Diktat beendet",
+        "description": "Dein Workspace hat gewechselt, während du diktiert hast."
+      },
       "micDisconnected": {
         "title": "Mikrofon getrennt",
         "description": "Die Aufnahme ist weiterhin aktiv und wird fortgesetzt, sobald ein Mikrofon verfügbar ist.",

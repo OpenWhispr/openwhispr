@@ -1021,6 +1021,14 @@
         "description": "L'account è cambiato prima che finisse. La trascrizione si trova nella cronologia dell'account con cui l'hai pronunciato.",
         "descriptionNotSaved": "L'account è cambiato prima che finisse. Ripetilo per chiedere ora."
       },
+      "commandWorkspaceChanged": {
+        "title": "Comando senza risposta",
+        "description": "Il tuo account o workspace è cambiato prima che l'assistente potesse rispondere. Ripetilo per chiedere ora."
+      },
+      "workspaceChanged": {
+        "title": "Dettatura interrotta",
+        "description": "Il tuo workspace è cambiato mentre dettavi."
+      },
       "micDisconnected": {
         "title": "Microfono disconnesso",
         "description": "La registrazione è ancora attiva e riprenderà quando sarà disponibile un microfono.",

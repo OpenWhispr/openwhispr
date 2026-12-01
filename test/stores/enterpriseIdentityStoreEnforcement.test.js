@@ -87,14 +87,15 @@ async function boot(t, { electronAPI = {}, initialStorage = {} } = {}) {
   installBrowserGlobals(t, { initialStorage, window: { electronAPI } });
   const vite = await createRendererServer(t, { cachePrefix: "openwhispr-identity-enforcement-" });
   const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  const { useEnterpriseIdentityStore, getManagedScopeResolution, setManagedAnthropicModel } =
-    await vite.ssrLoadModule("/stores/enterpriseIdentityStore.ts");
+  const store = await vite.ssrLoadModule("/stores/enterpriseIdentityStore.ts");
+  const { useEnterpriseIdentityStore, getManagedScopeResolution, setManagedAnthropicModel } = store;
   usePolicyStore.setState({ status: "managed", appVersion: "1.10.0", policy });
   return {
     useEnterpriseIdentityStore,
     getManagedScopeResolution,
     usePolicyStore,
     setManagedAnthropicModel,
+    store,
   };
 }
 
@@ -592,4 +593,145 @@ test("Anthropic-only policy and workspace model choices survive refresh and fail
   for (const scope of SCOPES)
     assert.equal(getManagedScopeResolution(scope, "auto").code, "MANAGED_CONFIG_UNAVAILABLE");
   assert.equal(getManagedScopeResolution("transcription", "auto").kind, "manual");
+});
+
+function anthropicConfig(workspaceId, generation = 1) {
+  const config = structuredClone(bedrockRequired);
+  config.workspaceId = workspaceId;
+  config.generation = generation;
+  config.providers[0] = {
+    ...config.providers[0],
+    provider: "anthropic",
+    config: {
+      allowedModels: ["m", "n"],
+      scopeDefaults: Object.fromEntries(SCOPES.map((scope) => [scope, "m"])),
+    },
+  };
+  return config;
+}
+
+const anthropicPolicy = {
+  ...policy,
+  llm: { ...policy.llm, allowedModes: ["enterprise"], allowedEnterpriseProviders: ["anthropic"] },
+};
+
+test("managed model choices stay with their workspace; only signing out forgets them", async (t) => {
+  let generation = 1;
+  let failure = null;
+  const {
+    useEnterpriseIdentityStore,
+    usePolicyStore,
+    getManagedScopeResolution,
+    setManagedAnthropicModel,
+  } = await boot(t, {
+    electronAPI: {
+      getManagedEnterpriseConfig: async (accountId, workspaceId, authGeneration) =>
+        failure
+          ? { success: false, accountId, workspaceId, authGeneration, ...failure }
+          : {
+              success: true,
+              accountId,
+              workspaceId,
+              authGeneration,
+              config: anthropicConfig(workspaceId, generation),
+            },
+    },
+  });
+  usePolicyStore.setState({ policy: anthropicPolicy });
+  const identity = () => useEnterpriseIdentityStore.getState();
+  const chosen = () => getManagedScopeResolution("chatIntelligence", "manual").model;
+
+  await identity().refresh("account-a", "workspace-a", 1);
+  setManagedAnthropicModel("chatIntelligence", "n");
+  await identity().refresh("account-a", "workspace-b", 1);
+  assert.equal(chosen(), "m", "another workspace has its own choices");
+  setManagedAnthropicModel("dictationAgent", "n");
+  await identity().refresh("account-a", "workspace-a", 1);
+  assert.equal(chosen(), "n", "switching back finds the workspace's choice");
+
+  await identity().refresh("account-a", "workspace-a", 2);
+  assert.equal(chosen(), "n", "a token rotation keeps it");
+  generation = 2;
+  await identity().refresh("account-a", "workspace-a", 2, true);
+  assert.equal(chosen(), "n", "an administrator's edit keeps it");
+  failure = { code: "NETWORK_ERROR", error: "offline" };
+  await identity().refresh("account-a", "workspace-a", 2, true);
+  assert.equal(identity().status, "error");
+  failure = null;
+  await identity().refresh("account-a", "workspace-a", 2, true);
+  assert.equal(chosen(), "n", "a failed refresh keeps it");
+
+  identity().clear({ next: { accountId: "account-a", workspaceId: null } });
+  await identity().refresh("account-a", "workspace-a", 2);
+  assert.equal(chosen(), "n", "a moment without a workspace is no sign-out");
+
+  const keys = ["workspace-a", "workspace-b"].map((id) => `managedAnthropicModels:account-a:${id}`);
+  for (const key of keys) assert.notEqual(localStorage.getItem(key), null);
+  identity().clear();
+  for (const key of keys) assert.equal(localStorage.getItem(key), null);
+  await identity().refresh("account-a", "workspace-a", 3);
+  assert.equal(chosen(), "m", "signing out forgets every workspace's choices");
+});
+
+test("the inference route changes only when work leaves a managed route", async (t) => {
+  let answer;
+  const { useEnterpriseIdentityStore, store } = await boot(t, {
+    initialStorage: {
+      "managedEnterpriseScopes:account-a:workspace-c": JSON.stringify({
+        managed: ["chatIntelligence"],
+        enforced: [],
+      }),
+    },
+    electronAPI: {
+      getManagedEnterpriseConfig: (accountId, workspaceId, authGeneration) =>
+        new Promise((resolve) => {
+          answer = () =>
+            resolve({
+              success: true,
+              accountId,
+              workspaceId,
+              authGeneration,
+              config: anthropicConfig(workspaceId),
+            });
+        }),
+    },
+  });
+  const { inferenceRoutingKey, captureInferenceOwner, isInferenceRouteCurrent } = store;
+  let left = 0;
+  t.after(store.subscribeInferenceRouteChange(() => left++));
+
+  useEnterpriseIdentityStore.setState({
+    accountId: "account-a",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+  });
+  const personal = captureInferenceOwner();
+  assert.equal(inferenceRoutingKey(), store.PERSONAL_INFERENCE_ROUTE);
+  useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
+  useEnterpriseIdentityStore.setState({ authGeneration: 2 });
+  assert.equal(personal(), true, "a personal workspace switch or token rotation fences nothing");
+
+  // The cold-start hint routes a loading workspace as managed; entering one fences nothing.
+  useEnterpriseIdentityStore.setState({ workspaceId: "workspace-c", status: "loading" });
+  const route = inferenceRoutingKey();
+  assert.equal(route, "managed:account-a:workspace-c");
+  assert.equal(personal(), true);
+  const managed = captureInferenceOwner();
+  const refreshing = useEnterpriseIdentityStore.getState().refresh("account-a", "workspace-c", 3);
+  assert.equal(managed(), true, "a token rotation's refresh keeps the managed route");
+  answer();
+  await refreshing;
+  assert.equal(inferenceRoutingKey(), route);
+  assert.equal(managed(), true);
+  assert.equal(left, 0);
+
+  useEnterpriseIdentityStore.setState({ workspaceId: "workspace-d", status: "idle", config: null });
+  assert.equal(managed(), false);
+  assert.equal(left, 1);
+  assert.equal(isInferenceRouteCurrent(route), false);
+  assert.equal(isInferenceRouteCurrent(store.PERSONAL_INFERENCE_ROUTE), true);
+
+  useEnterpriseIdentityStore.setState({ workspaceId: "workspace-c" });
+  assert.equal(isInferenceRouteCurrent(route), true);
+  assert.equal(managed(), false, "work stays cancelled when its route comes back");
 });

@@ -1021,6 +1021,14 @@
         "description": "The account changed before it finished. Its transcript is in the history of the account you spoke it under.",
         "descriptionNotSaved": "The account changed before it finished. Say it again to ask now."
       },
+      "commandWorkspaceChanged": {
+        "title": "Command not answered",
+        "description": "Your account or workspace changed before the assistant could answer. Say it again to ask now."
+      },
+      "workspaceChanged": {
+        "title": "Dictation stopped",
+        "description": "Your workspace changed while you were dictating."
+      },
       "micDisconnected": {
         "title": "Microphone disconnected",
         "description": "Recording is still active and will resume when a microphone is available.",

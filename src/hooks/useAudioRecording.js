@@ -1,6 +1,9 @@
 import {
   captureInferenceOwner,
+  inferenceRoutingKey,
+  PERSONAL_INFERENCE_ROUTE,
   refreshEnterpriseIdentityForUse,
+  subscribeInferenceRouteChange,
   useEnterpriseIdentityStore,
 } from "../stores/enterpriseIdentityStore";
 import { useState, useEffect, useRef, useCallback } from "react";
@@ -126,7 +129,6 @@ export const useAudioRecording = (toast, options = {}) => {
   const onDemoEventRef = useRef(options.onDemoEvent);
   const reportedLifecycleRef = useRef(null);
   const recordingAttemptRef = useRef(null);
-  const accountBoundaryRef = useRef(0);
   const lastStartOptionsRef = useRef({
     voiceAgentRequested: false,
     translationRequested: false,
@@ -202,13 +204,11 @@ export const useAudioRecording = (toast, options = {}) => {
       recordingAttemptRef.current.abandoned = false;
       return recordingAttemptRef.current;
     }
-    const sameIdentity = captureInferenceOwner();
-    const accountBoundary = accountBoundaryRef.current;
     const attempt = {
       id: crypto.randomUUID(),
       abandoned: false,
       admission: null,
-      sameOwner: () => accountBoundaryRef.current === accountBoundary && sameIdentity(),
+      sameOwner: captureInferenceOwner(),
     };
     recordingAttemptRef.current = attempt;
     reportedLifecycleRef.current = null;
@@ -665,6 +665,16 @@ export const useAudioRecording = (toast, options = {}) => {
       });
     };
 
+    // A dictation on a managed route ends when the route is left; it says so instead of vanishing.
+    const reportWorkspaceChanged = () => {
+      window.electronAPI?.dismissDictationPreview?.();
+      toast({
+        title: t("hooks.audioRecording.workspaceChanged.title"),
+        description: t("hooks.audioRecording.workspaceChanged.description"),
+        variant: "destructive",
+      });
+    };
+
     audioManagerRef.current.setCallbacks({
       onStateChange: ({
         isRecording,
@@ -854,7 +864,10 @@ export const useAudioRecording = (toast, options = {}) => {
             (result.assistantConversation || getSettings().snippets?.length > 0) &&
             (await window.electronAPI?.accountChangedSince?.(result.analyticsOccurredAt));
 
-          if (sameOwner && !sameOwner()) return;
+          if (sameOwner && !sameOwner()) {
+            reportWorkspaceChanged();
+            return;
+          }
 
           // A selection edit must replace the model's exact result. Snippet
           // expansion is a dictation convenience and can otherwise mutate a
@@ -910,14 +923,28 @@ export const useAudioRecording = (toast, options = {}) => {
               onOnboardingAssistantCommandRef.current?.(command);
             } else {
               // A conversational wake-word command is answered in the agent window.
-              // Main checks the account again when it delivers the command.
-              void window.electronAPI?.submitAgentCommand?.({
-                ...command,
-                spokenAt: result.analyticsOccurredAt,
-                workspaceId: useEnterpriseIdentityStore.getState().workspaceId,
-                selectedContext: selectedContext
-                  ? { text: selectedContext.text, source: "external" }
-                  : null,
+              // Main checks the account again when it delivers the command, and
+              // a managed command's workspace too.
+              const inferenceRoute = inferenceRoutingKey();
+              void Promise.resolve(
+                window.electronAPI?.submitAgentCommand?.({
+                  ...command,
+                  spokenAt: result.analyticsOccurredAt,
+                  inferenceRoute,
+                  ...(inferenceRoute === PERSONAL_INFERENCE_ROUTE
+                    ? {}
+                    : { workspaceId: useEnterpriseIdentityStore.getState().workspaceId }),
+                  selectedContext: selectedContext
+                    ? { text: selectedContext.text, source: "external" }
+                    : null,
+                })
+              ).then((delivered) => {
+                if (delivered !== false) return;
+                toast({
+                  title: t("hooks.audioRecording.commandWorkspaceChanged.title"),
+                  description: t("hooks.audioRecording.commandWorkspaceChanged.description"),
+                  variant: "destructive",
+                });
               });
             }
           } else {
@@ -1269,10 +1296,9 @@ export const useAudioRecording = (toast, options = {}) => {
       } else {
         manager.cancelPreparedMicCapture?.();
       }
+      reportWorkspaceChanged();
     };
-    const unsubscribeRecordingOwner = useEnterpriseIdentityStore.subscribe(
-      stopIfRecordingOwnerChanged
-    );
+    const unsubscribeRecordingOwner = subscribeInferenceRouteChange(stopIfRecordingOwnerChanged);
     const loadAndWarmSttConfig = (warmOptions) => {
       const manager = audioManagerRef.current;
       loadSttConfig(manager).then((installed) => {
@@ -1297,9 +1323,6 @@ export const useAudioRecording = (toast, options = {}) => {
     // instead of keeping the previous account's copy for the rest of its TTL.
     // An account change is no reason to open the mic.
     const unsubscribeAuthBoundary = subscribeAuthBoundary(() => {
-      // Main can announce an account switch before the renderer has refreshed its identity.
-      accountBoundaryRef.current++;
-      stopIfRecordingOwnerChanged();
       audioManagerRef.current.invalidateSttConfig();
       loadAndWarmSttConfig({ warmMic: false });
     });

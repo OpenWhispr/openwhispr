@@ -1021,6 +1021,14 @@
         "description": "处理完成前账户已切换。其转录内容保存在你说出它时所用账户的历史记录中。",
         "descriptionNotSaved": "处理完成前账户已切换。请再说一遍，以便现在提问。"
       },
+      "commandWorkspaceChanged": {
+        "title": "指令未获回答",
+        "description": "助手回答前，你的账户或工作区已切换。请再说一遍，以便现在提问。"
+      },
+      "workspaceChanged": {
+        "title": "听写已停止",
+        "description": "你在听写时工作区发生了变化。"
+      },
       "micDisconnected": {
         "title": "麦克风已断开",
         "description": "录音仍在进行中，麦克风可用后将自动恢复。",

@@ -292,7 +292,7 @@ for (const [label, resolution, previews] of [
   });
 }
 
-test("batch dictation keeps its recording workspace across a delayed transcript", async (t) => {
+test("batch dictation keeps its managed route across a delayed transcript", async (t) => {
   const { AudioManager, vite, window } = await loadWithSettings(
     t,
     {
@@ -322,6 +322,7 @@ test("batch dictation keeps its recording workspace across a delayed transcript"
     accountId: "member",
     workspaceId: "workspace-a",
     authGeneration: 1,
+    managedScopes: ["dictationCleanup"],
   });
   const manager = startingManager(AudioManager, { prepared: null, tap: null, events: [] });
   manager.micRecovery = { stop() {} };
