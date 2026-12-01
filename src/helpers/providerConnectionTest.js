@@ -27,6 +27,7 @@ const ENDPOINTS = {
   // Cohere's transcription route authenticates the Bearer key before validating the body,
   // so a request without audio confirms the key without transcribing anything.
   cohere: "https://api.cohere.com/v2/audio/transcriptions",
+  soniox: "https://api.soniox.com/v1/models",
 };
 // Listing the key's projects proves the key too: used only if Deepgram retires the route above.
 const DEEPGRAM_PROJECTS_ENDPOINT = "https://api.deepgram.com/v1/projects";

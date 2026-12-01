@@ -1497,6 +1497,7 @@ export interface SettingsState
   setAssemblyaiApiKey: (key: string) => void;
   setElevenlabsApiKey: (key: string) => void;
   setCohereApiKey: (key: string) => void;
+  setSonioxApiKey: (key: string) => void;
   setCustomTranscriptionApiKey: (key: string) => void;
   setCleanupCustomApiKey: (key: string) => void;
 
@@ -1510,6 +1511,12 @@ export interface SettingsState
   cortiTenant: string;
   setCortiEnvironment: (value: string) => void;
   setCortiTenant: (value: string) => void;
+
+  // Soniox (BYOK): comma-separated language codes, and seconds a warm socket stays open
+  sonioxLanguageHints: string;
+  sonioxKeepAliveSeconds: string;
+  setSonioxLanguageHints: (value: string) => void;
+  setSonioxKeepAliveSeconds: (value: string) => void;
 
   // Enterprise providers
   enterpriseSetupMode: EnterpriseSetupMode;
@@ -1760,6 +1767,7 @@ const SECRET_IPC_SAVERS = {
   assemblyai: "saveAssemblyAIKey",
   elevenlabs: "saveElevenlabsKey",
   cohere: "saveCohereKey",
+  soniox: "saveSonioxKey",
   customTranscription: "saveCustomTranscriptionKey",
   selfHostedSttHeaders: "saveSelfHostedSttHeaders",
   cleanupCustom: "saveCleanupCustomKey",
@@ -1836,6 +1844,7 @@ const STALE_SECRET_LOCALSTORAGE_KEYS = [
   "assemblyaiApiKey",
   "elevenlabsApiKey",
   "cohereApiKey",
+  "sonioxApiKey",
   "customTranscriptionApiKey",
   "selfHostedSttHeaders",
   "customReasoningApiKey",
@@ -1938,6 +1947,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   uploadSarvamMode: resolveSarvamMode(readString("uploadSarvamMode", "")),
   cortiEnvironment: readString("cortiEnvironment", "us"),
   cortiTenant: readString("cortiTenant", "base"),
+  sonioxLanguageHints: readString("sonioxLanguageHints", ""),
+  sonioxKeepAliveSeconds: readString("sonioxKeepAliveSeconds", "0"),
   customDictionary: readStringArray("customDictionary", []),
   sharedDictionaryHints: readPersistedSharedHints(),
   snippets: (() => {
@@ -1973,6 +1984,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   assemblyaiApiKey: "",
   elevenlabsApiKey: "",
   cohereApiKey: "",
+  sonioxApiKey: "",
   customTranscriptionApiKey: "",
   cleanupCustomApiKey: "",
 
@@ -2682,11 +2694,14 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setCortiApiKey: createSecretSetter("cortiApiKey", "cortiApiKey"),
   setCortiEnvironment: createStringSetter("cortiEnvironment"),
   setCortiTenant: createStringSetter("cortiTenant"),
+  setSonioxLanguageHints: createStringSetter("sonioxLanguageHints"),
+  setSonioxKeepAliveSeconds: createStringSetter("sonioxKeepAliveSeconds"),
   setTinfoilApiKey: createSecretSetter("tinfoilApiKey", "tinfoil", "tinfoil"),
   setDeepgramApiKey: createSecretSetter("deepgramApiKey", "deepgram"),
   setAssemblyaiApiKey: createSecretSetter("assemblyaiApiKey", "assemblyai"),
   setElevenlabsApiKey: createSecretSetter("elevenlabsApiKey", "elevenlabs"),
   setCohereApiKey: createSecretSetter("cohereApiKey", "cohere"),
+  setSonioxApiKey: createSecretSetter("sonioxApiKey", "soniox"),
   setCustomTranscriptionApiKey: createSecretSetter(
     "customTranscriptionApiKey",
     "customTranscription"
@@ -3190,6 +3205,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (keys.assemblyaiApiKey !== undefined) s.setAssemblyaiApiKey(keys.assemblyaiApiKey);
     if (keys.elevenlabsApiKey !== undefined) s.setElevenlabsApiKey(keys.elevenlabsApiKey);
     if (keys.cohereApiKey !== undefined) s.setCohereApiKey(keys.cohereApiKey);
+    if (keys.sonioxApiKey !== undefined) s.setSonioxApiKey(keys.sonioxApiKey);
     if (keys.customTranscriptionApiKey !== undefined)
       s.setCustomTranscriptionApiKey(keys.customTranscriptionApiKey);
     if (keys.cleanupCustomApiKey !== undefined) s.setCleanupCustomApiKey(keys.cleanupCustomApiKey);
@@ -4450,6 +4466,7 @@ export async function initializeSettings(): Promise<void> {
         assemblyai,
         elevenlabs,
         cohere,
+        soniox,
       ] = await Promise.all([
         window.electronAPI.getOpenAIKey?.(),
         window.electronAPI.getAnthropicKey?.(),
@@ -4480,6 +4497,7 @@ export async function initializeSettings(): Promise<void> {
         window.electronAPI.getAssemblyAIKey?.(),
         window.electronAPI.getElevenlabsKey?.(),
         window.electronAPI.getCohereKey?.(),
+        window.electronAPI.getSonioxKey?.(),
       ]);
 
       const unmigratedKeys = new Set<string>();
@@ -4527,6 +4545,7 @@ export async function initializeSettings(): Promise<void> {
         assemblyaiApiKey: assemblyai || "",
         elevenlabsApiKey: elevenlabs || "",
         cohereApiKey: cohere || "",
+        sonioxApiKey: soniox || "",
       };
       const canApplyHydratedSecret = (key: string) => {
         if (ownsSecret(key)) return true;

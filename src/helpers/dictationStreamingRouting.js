@@ -294,6 +294,12 @@ export function buildStreamingSessionOptions({
   if (providerName === "gemini" && options.mode !== "byok" && pipelineOptions) {
     options.pipelineOptions = pipelineOptions;
   }
+  // Soniox fixes its hints and context terms when the session opens, and bills
+  // an open socket, so the user chooses how long it stays warm.
+  if (providerName === "soniox") {
+    options.languageHints = settings.sonioxLanguageHints;
+    options.keepAliveSeconds = Number(settings.sonioxKeepAliveSeconds) || 0;
+  }
   if (providerName === "orukeet") {
     options.model = ORUKEET_MODEL;
     if (options.mode !== "byok" && pipelineOptions) options.pipelineOptions = pipelineOptions;

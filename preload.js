@@ -19,6 +19,7 @@ const BYOK_KEY_BRIDGES = [
   { base: "assemblyai", get: "getAssemblyAIKey", save: "saveAssemblyAIKey" },
   { base: "elevenlabs", get: "getElevenlabsKey", save: "saveElevenlabsKey" },
   { base: "cohere", get: "getCohereKey", save: "saveCohereKey" },
+  { base: "soniox", get: "getSonioxKey", save: "saveSonioxKey" },
   {
     base: "note-formatting-custom",
     get: "getNoteFormattingCustomKey",

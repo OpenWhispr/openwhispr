@@ -75,6 +75,22 @@ const APP_TRANSCRIPTION_PROVIDERS = [
       },
     ],
   },
+  // Realtime only (STREAMING_ONLY_PROVIDERS): dictation streams over Soniox's own WebSocket.
+  {
+    id: "soniox",
+    name: "Soniox",
+    baseUrl: "https://api.soniox.com/v1",
+    defaultModel: "stt-rt-v6",
+    models: [
+      {
+        id: "stt-rt-v6",
+        name: "Soniox STT RT v6",
+        description: "Real-time streaming with mixed-language speech",
+        descriptionKey: "models.descriptions.transcription.soniox_stt_rt_v6",
+        streaming: true,
+      },
+    ],
+  },
 ];
 
 // Models only Audio Upload offers. The catalog has no field for this, so it lives here,
