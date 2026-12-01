@@ -2318,7 +2318,8 @@ declare global {
       setFolderParent: (
         id: number,
         parentFolderId: number | null,
-        writeGuard?: NoteWriteGuard
+        writeGuard?: NoteWriteGuard,
+        options?: { renameOnClash?: boolean }
       ) => Promise<{ success: boolean; folder?: FolderItem; error?: string } & FolderNameClash>;
       getFolderNoteCounts: () => Promise<
         Array<{ space_id: number; folder_id: number | null; count: number }>
@@ -4564,6 +4565,7 @@ declare global {
           parentCloudId: string | null;
           snapshot: FolderPushSnapshot;
           adoptIfPending?: boolean;
+          name?: string;
         }>,
         expectedAuthGeneration?: number
       ) => Promise<void | StaleSyncWrite>;

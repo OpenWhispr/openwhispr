@@ -280,6 +280,19 @@ const FOLDER_NAME_TAKEN_FILTER = `(deleted_at IS NULL OR EXISTS (
   WHERE r.folder_id = folders.id AND r.entity_type = 'folder'
 ))`;
 
+// "Name (2)", "Name (3)"...: what _uniqueFolderName makes of `name`.
+function isNameCopy(candidate, name) {
+  return candidate.startsWith(`${name} (`) && /^\d+\)$/.test(candidate.slice(name.length + 2));
+}
+
+// A write that put two same-named folders side by side, under one parent or at
+// a space's top level: one of the name indexes refused it, not client_folder_id's.
+function isFolderNameConflict(error) {
+  return (
+    error?.code === "SQLITE_CONSTRAINT_UNIQUE" && String(error.message).includes("folders.name")
+  );
+}
+
 // A space's container chats: its root chats, plus every chat in a folder it
 // holds now. Folder chats match only through their folder, because a folder
 // moved to another space (locally before its chats followed it, or by a pull)
@@ -2566,9 +2579,9 @@ class DatabaseManager {
         if (!err.message.includes("duplicate column")) throw err;
       }
 
-      // Rebuild folders to drop the table-level UNIQUE(name); per-space name
-      // uniqueness is enforced by idx_folders_space_legacy_name and
-      // idx_folders_space_account_name below.
+      // Rebuild folders to drop the table-level UNIQUE(name); name uniqueness
+      // is enforced by idx_folders_space_legacy_name and
+      // idx_folders_space_account_name below (see _scopeFolderNamesToParent).
       // better-sqlite3 enables foreign_keys by default, so DROP TABLE folders
       // would fail while notes.folder_id rows reference it; the pragma is a
       // no-op inside a transaction, so toggle it around the rebuild.
@@ -2643,7 +2656,9 @@ class DatabaseManager {
       this.db.exec("CREATE INDEX IF NOT EXISTS idx_folders_account_id ON folders(account_id)");
       // Builds before per-account folders kept names unique per space alone,
       // which fails once two accounts' default folders share a space; never
-      // re-create it, or launch fails on such a database.
+      // re-create it, or launch fails on such a database. A database made
+      // before subfolders gets the two indexes below as they were then;
+      // _scopeFolderNamesToParent narrows them once the parent column exists.
       this.db.exec("DROP INDEX IF EXISTS idx_folders_space_name");
       this.db.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_folders_space_legacy_name ON folders(space_id, name) WHERE deleted_at IS NULL AND account_id IS NULL"
@@ -2753,6 +2768,7 @@ class DatabaseManager {
         if (!err.message.includes("duplicate column")) throw err;
       }
       this.db.exec("CREATE INDEX IF NOT EXISTS idx_folders_parent ON folders(parent_folder_id)");
+      this._scopeFolderNamesToParent();
 
       // Set on a note tombstone that holds text its cloud copy lacks (a
       // recording's transcript kept after the delete): a denied delete brings
@@ -6432,9 +6448,7 @@ class DatabaseManager {
             `DELETE FROM optimistic_folder_delete_rows WHERE folder_id IN (${folderPlaceholders})`
           )
           .run(...deletedFolderIds);
-        this.db
-          .prepare(`DELETE FROM folders WHERE id IN (${folderPlaceholders})`)
-          .run(...deletedFolderIds);
+        this._deleteFoldersWhere(`id IN (${folderPlaceholders})`, deletedFolderIds);
       }
       if (deletedSpaceIds.length > 0) {
         this.db
@@ -6558,6 +6572,7 @@ class DatabaseManager {
       this._retireConversationsWhere("folder_id = ?", [id], {
         scrubSyncedMessages: true,
       });
+      this._liftSubfolders(id);
       this.db.prepare("DELETE FROM folders WHERE id = ?").run(id);
       return { noteIds, relocatedNotes };
     }
@@ -6783,7 +6798,11 @@ class DatabaseManager {
     }
   }
 
-  setFolderParent(id, parentFolderId) {
+  // A folder whose name is held at the new level (a same-named folder pulled
+  // under another parent is now beside it) isn't moved, as a rename to a taken
+  // name isn't. With renameOnClash, for a move nobody chose (the server refused
+  // the folder's parent), it moves as "Name (2)" and the new name syncs too.
+  setFolderParent(id, parentFolderId, { renameOnClash = false } = {}) {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const folder = this._getFolderInAccountScope(id);
@@ -6796,11 +6815,22 @@ class DatabaseManager {
         }
       }
       if (folder.parent_folder_id === parentFolderId) return { success: true, folder };
-      this.db
-        .prepare(
-          "UPDATE folders SET parent_folder_id = ?, sync_status = 'pending', updated_at = datetime('now') WHERE id = ?"
-        )
-        .run(parentFolderId, id);
+      const move = this.db.prepare(
+        "UPDATE folders SET parent_folder_id = ?, name = ?, sync_status = 'pending', updated_at = datetime('now') WHERE id = ?"
+      );
+      try {
+        move.run(parentFolderId, folder.name, id);
+      } catch (err) {
+        if (!isFolderNameConflict(err)) throw err;
+        if (!renameOnClash) {
+          return this._folderNameTaken({ name: folder.name, parent_folder_id: parentFolderId });
+        }
+        move.run(
+          parentFolderId,
+          this._uniqueFolderName(folder.space_id, folder.account_id, folder.name, id),
+          id
+        );
+      }
       const updated = this.db.prepare("SELECT * FROM folders WHERE id = ?").get(id);
       return { success: true, folder: updated };
     } catch (error) {
@@ -7010,7 +7040,10 @@ class DatabaseManager {
   // The live folder of that name in a private space, its default first: a
   // folder the user made with a default's name still takes that default's
   // notes rather than leaving them at the root. A name is held at either level;
-  // topLevelOnly finds only a folder that can stand for a default.
+  // topLevelOnly finds only a folder that can stand for a default. Names are
+  // unique only among siblings, so the account's folders can hold it under
+  // several parents: then its top-level folder stands for it, and with none the
+  // name picks no folder rather than one under another parent.
   _privateFolderNamed(
     spaceId,
     accountId,
@@ -7018,19 +7051,20 @@ class DatabaseManager {
     foreignCloudIds = [],
     { topLevelOnly = false } = {}
   ) {
-    return (
-      this.db
-        .prepare(
-          `SELECT id FROM folders
-           WHERE space_id = ? AND name = ? AND deleted_at IS NULL
-             AND (account_id IS NULL OR account_id IS ?)
-             AND NOT (account_id IS NULL AND cloud_id IS NOT NULL
-               AND cloud_id IN (SELECT value FROM json_each(?)))
-             ${topLevelOnly ? "AND parent_folder_id IS NULL" : ""}
-           ORDER BY account_id IS ? DESC, is_default DESC, id LIMIT 1`
-        )
-        .get(spaceId, name, accountId, JSON.stringify(foreignCloudIds), accountId)?.id ?? null
-    );
+    const rows = this.db
+      .prepare(
+        `SELECT id, account_id, parent_folder_id FROM folders
+         WHERE space_id = ? AND name = ? AND deleted_at IS NULL
+           AND (account_id IS NULL OR account_id IS ?)
+           AND NOT (account_id IS NULL AND cloud_id IS NOT NULL
+             AND cloud_id IN (SELECT value FROM json_each(?)))
+           ${topLevelOnly ? "AND parent_folder_id IS NULL" : ""}
+         ORDER BY account_id IS ? DESC, is_default DESC, id`
+      )
+      .all(spaceId, name, accountId, JSON.stringify(foreignCloudIds), accountId);
+    const owners = rows.filter((row) => row.account_id === rows[0]?.account_id);
+    if (owners.length <= 1) return owners[0]?.id ?? null;
+    return owners.find((row) => row.parent_folder_id == null)?.id ?? null;
   }
 
   // Where a note with no folder goes in a private space: the default of that
@@ -7070,8 +7104,81 @@ class DatabaseManager {
     }
   }
 
+  // Folder names are unique among siblings: top-level folders among
+  // themselves, subfolders under their parent, so Client A/2024 and Client
+  // B/2024 can share a space. Local creates, renames and moves still refuse
+  // a name taken anywhere in the space, as the server does until every
+  // supported build stores such folders apart; this lets a pull keep them.
+  // The top-level indexes keep their names: an older build creates them IF
+  // NOT EXISTS at launch, which would fail on a database holding two
+  // same-named subfolders if they were missing. Names the old indexes kept
+  // unique per space are unique per parent too, so this can't fail.
+  _scopeFolderNamesToParent() {
+    const indexSql = this.db.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?"
+    );
+    const topLevel = {
+      idx_folders_space_legacy_name:
+        "folders(space_id, name) WHERE deleted_at IS NULL AND account_id IS NULL AND parent_folder_id IS NULL",
+      idx_folders_space_account_name:
+        "folders(space_id, account_id, name) WHERE deleted_at IS NULL AND account_id IS NOT NULL AND parent_folder_id IS NULL",
+    };
+    this.db.transaction(() => {
+      for (const [name, definition] of Object.entries(topLevel)) {
+        if (indexSql.get(name)?.sql.includes("parent_folder_id")) continue;
+        this.db.exec(`DROP INDEX IF EXISTS ${name}`);
+        this.db.exec(`CREATE UNIQUE INDEX ${name} ON ${definition}`);
+      }
+      this.db.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_folders_subfolder_legacy_name ON folders(space_id, parent_folder_id, name) WHERE deleted_at IS NULL AND account_id IS NULL AND parent_folder_id IS NOT NULL"
+      );
+      this.db.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_folders_subfolder_account_name ON folders(space_id, parent_folder_id, account_id, name) WHERE deleted_at IS NULL AND account_id IS NOT NULL AND parent_folder_id IS NOT NULL"
+      );
+    })();
+  }
+
+  // Takes a folder's live subfolders to the top level of their space, as ON
+  // DELETE SET NULL does when it goes, which fails when a top-level folder
+  // there has a subfolder's name. One whose name another folder in the space
+  // holds becomes "Name (2)". Nothing syncs the new name or level: the server
+  // un-nests a deleted folder's subfolders itself, and this keeps its own
+  // name for them until one comes back changed.
+  _liftSubfolders(parentId) {
+    const lift = this.db.prepare(
+      "UPDATE folders SET parent_folder_id = NULL, name = ? WHERE id = ?"
+    );
+    const children = this.db
+      .prepare(
+        "SELECT * FROM folders WHERE parent_folder_id = ? AND deleted_at IS NULL ORDER BY id"
+      )
+      .all(parentId);
+    for (const child of children) {
+      lift.run(
+        this._uniqueFolderName(child.space_id, child.account_id, child.name, child.id),
+        child.id
+      );
+    }
+  }
+
+  // Deletes the folders `where` matches, subfolders first: a statement deleting
+  // a parent before its subfolder lifts the subfolder (ON DELETE SET NULL),
+  // which fails beside a top-level namesake the statement hasn't reached yet.
+  // A subfolder left outside them is lifted under a free name first.
+  _deleteFoldersWhere(where, params) {
+    this.db
+      .prepare(`DELETE FROM folders WHERE (${where}) AND parent_folder_id IS NOT NULL`)
+      .run(...params);
+    for (const { id } of this.db.prepare(`SELECT id FROM folders WHERE ${where}`).all(...params)) {
+      this._liftSubfolders(id);
+    }
+    this.db.prepare(`DELETE FROM folders WHERE ${where}`).run(...params);
+  }
+
   // "Name", or "Name (2)", "Name (3)"... while a folder in that space holds
-  // it, as a preserved revoked folder is renamed.
+  // it, as a preserved revoked folder is renamed. Free in the whole space, so
+  // free under any parent too, and never a second copy of a name the server
+  // could refuse.
   _uniqueFolderName(spaceId, accountId, name, exceptId = null) {
     const taken = this.db.prepare(
       `SELECT 1 FROM folders
@@ -8481,7 +8588,7 @@ class DatabaseManager {
             { scrubSyncedMessages: true }
           );
         }
-        this.db.prepare("DELETE FROM folders WHERE space_id = ?").run(localSpaceId);
+        this._deleteFoldersWhere("space_id = ?", [localSpaceId]);
         this.db.prepare("DELETE FROM spaces WHERE id = ?").run(localSpaceId);
         return { noteIds: ids, relocatedNotes: relocated };
       })();
@@ -12485,11 +12592,17 @@ class DatabaseManager {
     if (!folder) {
       return { success: false, error: "Folder row is missing" };
     }
+    // A namesake at the level it comes back to collides, since names are
+    // unique among siblings. One elsewhere in the space collides only with a
+    // folder the server never saw, whose create the server would refuse while
+    // it keeps names unique per space; one it holds keeps its name there.
     const collision = this.db
       .prepare(
-        "SELECT id FROM folders WHERE name = ? AND space_id = ? AND deleted_at IS NULL AND id != ?"
+        `SELECT id FROM folders
+         WHERE name = ? AND space_id = ? AND deleted_at IS NULL AND id != ?
+           AND (parent_folder_id IS ? OR ?)`
       )
-      .get(folder.name, folder.space_id, id);
+      .get(folder.name, folder.space_id, id, folder.parent_folder_id, folder.cloud_id ? 0 : 1);
     let name = folder.name;
     if (collision) {
       const kind = this.db
@@ -12725,6 +12838,7 @@ class DatabaseManager {
     // Held cloud chats now become ordinary pending cloud deletes. Rows
     // tombstoned before the folder action were never journaled and keep
     // their existing pending state.
+    this._liftSubfolders(id);
     const { changes } = this.db.prepare("DELETE FROM folders WHERE id = ?").run(id);
     this.db.prepare("DELETE FROM optimistic_folder_delete_rows WHERE folder_id = ?").run(id);
     return {
@@ -12799,11 +12913,7 @@ class DatabaseManager {
           // revocation, as the server leaves them, or in the private space
           // after a denied move carried them there, where their own denied
           // push forks them too.
-          this.db
-            .prepare(
-              "UPDATE folders SET parent_folder_id = NULL WHERE parent_folder_id = ? AND deleted_at IS NULL"
-            )
-            .run(id);
+          this._liftSubfolders(id);
           this.db
             .prepare(
               `UPDATE folders SET space_id = ?, name = ?, account_id = ?, client_folder_id = ?, cloud_id = NULL, sync_status = 'pending', left_team = 0, updated_at = datetime('now'),
@@ -12821,6 +12931,7 @@ class DatabaseManager {
           this._retireConversationsWhere("folder_id = ?", [id], {
             scrubSyncedMessages: true,
           });
+          this._liftSubfolders(id);
           this.db.prepare("DELETE FROM folders WHERE id = ?").run(id);
         }
         return {
@@ -12943,17 +13054,31 @@ class DatabaseManager {
       }
       const updatedAt = cloudFolder.updated_at || cloudFolder.created_at;
       const previous = this.db
-        .prepare("SELECT id, cloud_id FROM folders WHERE client_folder_id = ?")
+        .prepare(
+          "SELECT id, cloud_id, space_id, parent_folder_id FROM folders WHERE client_folder_id = ?"
+        )
         .get(cloudFolder.client_folder_id);
       const carriedParentId = previous
         ? this._cloudParentInSpace(cloudFolder, previous.id, spaceId)
         : null;
+      // A new folder goes straight under its parent when the parent is here,
+      // so a subfolder never meets a top-level folder of its name on the way;
+      // applyCloudFolderParents nests one whose parent comes later.
+      const insertedParentId = previous
+        ? null
+        : this._cloudParentInSpace(cloudFolder, null, spaceId);
+      // Where this write leaves the folder, the only level a namesake can refuse it at.
+      let writtenParentId = insertedParentId;
+      if (previous) {
+        writtenParentId =
+          previous.space_id === spaceId ? previous.parent_folder_id : carriedParentId;
+      }
       // A parent never sits in another space, so a space change keeps the
       // server's parent only when that parent is here too (a Private→Private
       // move carries subfolders with their parent).
       const stmt = this.db.prepare(`
-        INSERT INTO folders (client_folder_id, cloud_id, name, is_default, sort_order, space_id, account_id, sync_status, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)
+        INSERT INTO folders (client_folder_id, cloud_id, name, is_default, sort_order, space_id, account_id, parent_folder_id, sync_status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)
         ON CONFLICT(client_folder_id) DO UPDATE SET
           cloud_id = excluded.cloud_id,
           name = excluded.name,
@@ -12966,36 +13091,40 @@ class DatabaseManager {
           left_team = 0,
           updated_at = excluded.updated_at
       `);
-      try {
+      const write = (name) =>
         stmt.run(
           cloudFolder.client_folder_id,
           cloudFolder.id,
-          cloudFolder.name,
+          name,
           cloudFolder.is_default ? 1 : 0,
           cloudFolder.sort_order || 0,
           spaceId,
           accountId,
+          insertedParentId,
           cloudFolder.created_at,
           updatedAt
         );
+      try {
+        write(cloudFolder.name);
         if (previous && !previous.cloud_id) this._queueFolderLinkPushes(previous.id);
       } catch (err) {
-        // A live same-named folder of the same owner already exists in this
-        // space (the partial unique name indexes are a different conflict
+        // A live same-named folder of the same owner already sits where this
+        // write puts the folder: the space's top level, or under the same
+        // parent (the partial unique name indexes are a different conflict
         // target than the client_folder_id upsert). Converge on the existing
         // folder by adopting the cloud row's identity instead of wedging the
-        // pull.
-        // Match the error code, not the message text (which SQLite could
-        // reformat); the column check keeps client_folder_id collisions on
-        // the rethrow path.
-        if (err.code !== "SQLITE_CONSTRAINT_UNIQUE" || !err.message.includes("folders.space_id")) {
-          throw err;
-        }
+        // pull. A namesake under another parent never refuses the write, so
+        // the lookup stays at the written level: the same name can be held
+        // elsewhere in the space.
+        // The column check keeps client_folder_id collisions on the rethrow path.
+        if (!isFolderNameConflict(err)) throw err;
         const existing = this.db
           .prepare(
-            "SELECT id, cloud_id, parent_folder_id FROM folders WHERE space_id = ? AND name = ? AND account_id IS ? AND deleted_at IS NULL"
+            `SELECT id, cloud_id, parent_folder_id FROM folders
+             WHERE space_id = ? AND name = ? AND account_id IS ? AND parent_folder_id IS ?
+               AND deleted_at IS NULL`
           )
-          .get(spaceId, cloudFolder.name, accountId);
+          .get(spaceId, cloudFolder.name, accountId, writtenParentId);
         if (!existing) throw err;
         // A Private folder with a default's name is top-level here, wherever the
         // server keeps it, so it joins the local namesake (an unsent default)
@@ -13013,17 +13142,7 @@ class DatabaseManager {
           const holder = this.db
             .prepare("SELECT id FROM folders WHERE client_folder_id = ?")
             .get(cloudFolder.client_folder_id);
-          stmt.run(
-            cloudFolder.client_folder_id,
-            cloudFolder.id,
-            this._uniqueFolderName(spaceId, accountId, cloudFolder.name, holder?.id ?? null),
-            cloudFolder.is_default ? 1 : 0,
-            cloudFolder.sort_order || 0,
-            spaceId,
-            accountId,
-            cloudFolder.created_at,
-            updatedAt
-          );
+          write(this._uniqueFolderName(spaceId, accountId, cloudFolder.name, holder?.id ?? null));
           if (previous && !previous.cloud_id) this._queueFolderLinkPushes(previous.id);
         } else {
           this.db.transaction(() => {
@@ -13084,7 +13203,7 @@ class DatabaseManager {
   // The local folder a pulled folder's server parent is, when it can hold
   // folderId in spaceId: a live top-level folder there other than folderId,
   // which itself is no default, has no default's name in Private, and holds no
-  // subfolders.
+  // subfolders. A folderId of null is a folder not stored yet.
   _cloudParentInSpace(cloudFolder, folderId, spaceId) {
     if (
       !cloudFolder.parent_folder_id ||
@@ -13097,7 +13216,7 @@ class DatabaseManager {
     const parent = this.db
       .prepare(
         `SELECT id FROM folders
-         WHERE cloud_id = ? AND space_id = ? AND id != ? AND parent_folder_id IS NULL
+         WHERE cloud_id = ? AND space_id = ? AND id IS NOT ? AND parent_folder_id IS NULL
            AND deleted_at IS NULL AND ${accountScope.sql}
          ORDER BY id LIMIT 1`
       )
@@ -13118,6 +13237,14 @@ class DatabaseManager {
   // Pending rows keep their unpushed local parent, unless the link adopts it into
   // an empty one (the upgrade backfill); the final pass un-nests a chain's pending
   // folder (the server refuses its nesting anyway), else the subfolder.
+  // Names are unique among siblings, so a move can meet a namesake at its new
+  // level, which a later link may move away: it is tried again once the other
+  // links are in, and one still blocked moves under a name free in the space
+  // (two folders trading parents block each other). A synced folder stored as
+  // "Name (2)" for its cloud row's "Name" (a namesake held its own on the way
+  // in) takes the cloud name back once nothing beside it holds it. Only that
+  // copy's name: any other difference is the user's, and a default keeps the
+  // name its lookups use.
   applyCloudFolderParents(links) {
     try {
       if (!this.db) throw new Error("Database not initialized");
@@ -13126,12 +13253,40 @@ class DatabaseManager {
         `SELECT * FROM folders WHERE cloud_id = ? AND deleted_at IS NULL AND ${accountScope.sql}`
       );
       const setParent = this.db.prepare("UPDATE folders SET parent_folder_id = ? WHERE id = ?");
+      const setParentAndName = this.db.prepare(
+        "UPDATE folders SET parent_folder_id = ?, name = ? WHERE id = ?"
+      );
+      const restoreName = this.db.prepare(
+        "UPDATE folders SET name = ? WHERE id = ? AND name = ? AND sync_status = 'synced'"
+      );
       const parentStillThere = this.db.prepare(
         "SELECT 1 FROM folders WHERE id = ? AND space_id = ? AND deleted_at IS NULL"
       );
-      const changed = new Map();
+      const getFolder = this.db.prepare("SELECT * FROM folders WHERE id = ?");
+      const tryWrite = (statement, ...params) => {
+        try {
+          return statement.run(...params).changes > 0;
+        } catch (err) {
+          if (!isFolderNameConflict(err)) throw err;
+          return false;
+        }
+      };
+      const changedIds = new Set();
+      // Moves a namesake at the new level refused; then the move goes under a free name.
+      const moveUnderFreeName = (folder, parentId) => {
+        const name = this._uniqueFolderName(
+          folder.space_id,
+          folder.account_id,
+          folder.name,
+          folder.id
+        );
+        setParentAndName.run(parentId, name, folder.id);
+        changedIds.add(folder.id);
+      };
       this.db.transaction(() => {
-        for (const { cloudId, parentCloudId, snapshot, adoptIfPending } of links) {
+        const blocked = [];
+        const cloudNames = [];
+        for (const { cloudId, parentCloudId, snapshot, adoptIfPending, name } of links) {
           const folder = findByCloudId.get(cloudId, ...accountScope.params);
           if (!folder || (folder.sync_status === "pending" && !adoptIfPending)) continue;
           // A tombstone or relocation earlier in the page nulled this row's
@@ -13144,6 +13299,9 @@ class DatabaseManager {
           // in flight, even in the same SQLite timestamp second.
           const expected = parentRemovedByPage ? { ...snapshot, parent_folder_id: null } : snapshot;
           if (!rowMatchesSnapshot(folder, expected, FOLDER_ACK_FIELDS)) continue;
+          if (typeof name === "string" && !folder.is_default) {
+            cloudNames.push({ id: folder.id, name });
+          }
           const parent =
             parentCloudId != null ? findByCloudId.get(parentCloudId, ...accountScope.params) : null;
           const nestable =
@@ -13154,8 +13312,17 @@ class DatabaseManager {
             !this._isReservedSubfolderName(folder.space_id, folder.name);
           const parentId = nestable ? parent.id : null;
           if (parentId === folder.parent_folder_id) continue;
-          setParent.run(parentId, folder.id);
-          changed.set(folder.id, { ...folder, parent_folder_id: parentId });
+          if (tryWrite(setParent, parentId, folder.id)) changedIds.add(folder.id);
+          else blocked.push({ folder, parentId });
+        }
+        for (const { folder, parentId } of blocked) {
+          if (tryWrite(setParent, parentId, folder.id)) changedIds.add(folder.id);
+          else moveUnderFreeName(folder, parentId);
+        }
+        for (const { id, name } of cloudNames) {
+          const stored = getFolder.get(id)?.name;
+          if (!stored || !isNameCopy(stored, name)) continue;
+          if (tryWrite(restoreName, name, id, stored)) changedIds.add(id);
         }
         const tooDeep = this.db
           .prepare(
@@ -13168,14 +13335,17 @@ class DatabaseManager {
           )
           .all(...accountScope.params);
         for (const folder of tooDeep) {
-          setParent.run(null, folder.id);
-          changed.set(folder.id, { ...folder, parent_folder_id: null });
+          if (tryWrite(setParent, null, folder.id)) changedIds.add(folder.id);
+          else moveUnderFreeName(folder, null);
         }
       })();
       // Mirror directories move in this order: a subfolder must leave a folder
       // before that folder nests, or its files pass through a third level.
       const unnestsFirst = (folder) => (folder.parent_folder_id === null ? 0 : 1);
-      return [...changed.values()].sort((a, b) => unnestsFirst(a) - unnestsFirst(b));
+      return [...changedIds]
+        .map((id) => getFolder.get(id))
+        .filter(Boolean)
+        .sort((a, b) => unnestsFirst(a) - unnestsFirst(b));
     } catch (error) {
       debugLogger.error(
         "Error applying cloud folder parents",

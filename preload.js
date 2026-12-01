@@ -337,8 +337,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   deleteFolder: (id) => ipcRenderer.invoke("db-delete-folder", id),
   renameFolder: (id, name) => ipcRenderer.invoke("db-rename-folder", id, name),
   moveFolderToSpace: (id, spaceId) => ipcRenderer.invoke("db-move-folder-to-space", id, spaceId),
-  setFolderParent: (id, parentFolderId, writeGuard) =>
-    ipcRenderer.invoke("db-set-folder-parent", id, parentFolderId, writeGuard),
+  setFolderParent: (id, parentFolderId, writeGuard, options) =>
+    ipcRenderer.invoke("db-set-folder-parent", id, parentFolderId, writeGuard, options),
   getFolderNoteCounts: () => ipcRenderer.invoke("db-get-folder-note-counts"),
 
   // Space functions

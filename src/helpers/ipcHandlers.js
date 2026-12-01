@@ -3754,15 +3754,20 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("db-set-folder-parent", async (event, id, parentFolderId, writeGuard) => {
-      if (isStaleNoteWrite(writeGuard)) return { success: false, error: "Account changed" };
-      const result = this.databaseManager.setFolderParent(id, parentFolderId ?? null);
-      if (result?.success && result?.folder) {
-        this.noteFiles.containersChanged();
-        setImmediate(() => broadcastToWindows("folder-synced", result.folder));
+    ipcMain.handle(
+      "db-set-folder-parent",
+      async (event, id, parentFolderId, writeGuard, options) => {
+        if (isStaleNoteWrite(writeGuard)) return { success: false, error: "Account changed" };
+        const result = this.databaseManager.setFolderParent(id, parentFolderId ?? null, {
+          renameOnClash: options?.renameOnClash === true,
+        });
+        if (result?.success && result?.folder) {
+          this.noteFiles.containersChanged();
+          setImmediate(() => broadcastToWindows("folder-synced", result.folder));
+        }
+        return result;
       }
-      return result;
-    });
+    );
 
     ipcMain.handle("db-get-folder-note-counts", async () => {
       return this.databaseManager.getFolderNoteCounts();

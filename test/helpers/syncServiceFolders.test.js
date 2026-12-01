@@ -1323,10 +1323,11 @@ test("a subfolder create refused for a name taken elsewhere adopts nothing and h
   assert.equal(q1.parent_folder_id, clients.id);
   assert.equal(nameTakenNotices().length, 1, "the user is told once");
   assert.equal(cloud.folders().filter((row) => row.name === "Q1").length, 1);
-  // The pulled namesake is another folder, kept apart under a name of its own.
+  // The pulled namesake is another folder, kept apart at the top level under
+  // its own name: names are unique among siblings, and Q1 here is a subfolder.
   const pulled = db.getFolderByCloudId(elsewhere.id);
   assert.equal(pulled.parent_folder_id, null);
-  assert.equal(pulled.name, "Q1 (2)");
+  assert.equal(pulled.name, "Q1");
   assert.ok(folderByName(db, "Clients").cloud_id);
   assert.ok(folderByName(db, "Other").cloud_id);
   const cloudOtherNote = cloud.notes().find((n) => n.client_note_id === otherNote.client_note_id);

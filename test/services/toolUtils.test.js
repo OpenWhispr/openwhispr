@@ -100,6 +100,50 @@ test("resolveFolderId matches a subfolder by its plain name or its label, in any
   assert.deepEqual(created, []);
 });
 
+// Names are unique only among siblings: two clients can each hold a "2024".
+const CLIENT_B = { id: 3, name: "Client B", space_id: 3, parent_folder_id: null };
+const YEAR_A = { id: 4, name: "2024", space_id: 3, parent_folder_id: 1 };
+const YEAR_B = { id: 5, name: "2024", space_id: 3, parent_folder_id: 3 };
+
+test("resolveFolderId asks for a label when a plain name matches folders under different parents", async () => {
+  const { resolveFolderId } = await load();
+  const created = stubFolders([CLIENT_A, CLIENT_B, YEAR_A, YEAR_B]);
+
+  const ambiguous = await resolveFolderId("2024", { createIfMissing: true }, 3);
+  assert.equal(ambiguous.folderId, undefined);
+  assert.equal(
+    ambiguous.error,
+    'Folder "2024" matches more than one folder: Client A / 2024, Client B / 2024. Use the full folder label to pick one.'
+  );
+  assert.deepEqual(created, [], "an ambiguous name creates nothing");
+
+  assert.deepEqual(await resolveFolderId("Client B / 2024", {}, 3), {
+    folderId: 5,
+    created: false,
+  });
+  assert.deepEqual(await resolveFolderId("client a / 2024", {}, 3), {
+    folderId: 4,
+    created: false,
+  });
+});
+
+test("resolveFolderId takes a plain name for the top-level folder over subfolders of that name", async () => {
+  const { resolveFolderId } = await load();
+  stubFolders([
+    CLIENT_A,
+    CLIENT_B,
+    YEAR_A,
+    YEAR_B,
+    { id: 6, name: "2024", space_id: 3, parent_folder_id: null },
+  ]);
+
+  assert.deepEqual(await resolveFolderId("2024", {}, 3), { folderId: 6, created: false });
+  assert.deepEqual(await resolveFolderId("Client A / 2024", {}, 3), {
+    folderId: 4,
+    created: false,
+  });
+});
+
 test("resolveFolderId prefers a folder literally named like a label", async () => {
   const { resolveFolderId } = await load();
   stubFolders([
