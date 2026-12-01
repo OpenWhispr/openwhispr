@@ -367,7 +367,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
 
   // Word suggestions off: no strip, the pill keeps its place, autocorrect still works.
   do {
-    checks.check("a missing suggestions key keeps suggestions on", TypingSettings(defaults: nil).suggestionsEnabled)
+    checks.check("a missing suggestions key keeps suggestions on", TypingSettings(defaults: KeyboardTypingTestDefaults()).suggestionsEnabled)
     let (keyboard, _, _) = makeTypingKeyboard(suggestions: false)
     let restPill = keyboard.uiTestPillFrame
     keyboard.uiTestType("Hel")
@@ -390,7 +390,11 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     )
     let (strip, _, _) = makeTypingKeyboard()
     let (row, _, _) = makeTypingKeyboard(barStyle: .row, suggestions: false)
-    checks.check("row style with suggestions off adds no row", abs(row.uiTestContentHeight - strip.uiTestContentHeight) < 0.5)
+    checks.check(
+      "row style with suggestions off adds no row",
+      abs(row.uiTestContentHeight - strip.uiTestContentHeight) < 0.5
+        && abs(row.uiTestPillFrame.minY - strip.uiTestPillFrame.minY) < 0.5
+    )
 
     let (live, _, _) = makeTypingKeyboard()
     let livePill = live.uiTestPillFrame
@@ -403,6 +407,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     checks.check(
       "turning suggestions off mid-word hides the strip and restores the pill",
       shownBefore && !live.uiTestStripShowsSuggestions && abs(live.uiTestPillFrame.width - livePill.width) < 0.5
+        && abs(live.uiTestPillFrame.midX - livePill.midX) < 0.5
     )
   }
 

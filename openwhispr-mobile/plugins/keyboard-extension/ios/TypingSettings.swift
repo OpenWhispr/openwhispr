@@ -21,7 +21,8 @@ struct TypingSettings: Equatable {
   var swipeEnabled = true
   var smartTargetsEnabled = true
   var autocorrectEnabled = true
-  /// Off in the app's Keyboard settings: the bar never shows, so the dictation pill keeps its
+
+  /// Set in the app's Keyboard settings, not the keyboard's menu. Off: the bar never shows, so the dictation pill keeps its
   /// place. Corrections still apply at the word boundary, and backspace still takes them back.
   var suggestionsEnabled = true
   /// False when the user types in a language the keyboard has no word list for: no

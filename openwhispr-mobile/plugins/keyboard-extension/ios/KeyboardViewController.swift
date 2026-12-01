@@ -2794,7 +2794,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     )
   }
 
-  /// Picks up a language, layout or bar style changed in the app (or in another keyboard
+  /// Picks up a language, layout, bar style or word suggestions changed in the app (or in another keyboard
   /// process) since this keyboard last showed.
   private func reloadTypingSettings() {
     let next = loadTypingSettings()

@@ -7,9 +7,8 @@ import { AppGroupStorage } from '../../modules/app-group-storage/src';
  * What the keyboard reads from the App Group for typing (not dictation). Keep the keys and
  * values in step with the Swift keyboard in plugins/keyboard-extension/ios. A missing language
  * follows the device's preferred languages, a missing layout follows the language, and missing
- * haptics and word suggestions are on. With word suggestions off the keyboard never shows its
- * suggestion strip, so the dictation pill keeps its place; autocorrect still applies. The keyboard also writes the language and layout when the user switches them
- * there, so those two are read back before they are mirrored out.
+ * haptics and word suggestions are on. The keyboard also writes the language and layout when the
+ * user switches them there, so those two are read back before they are mirrored out.
  */
 export const KEYBOARD_TYPING_KEYS = {
   LANGUAGE: 'keyboard_typing_language',

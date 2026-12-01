@@ -167,6 +167,7 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
     Platform.OS = 'android';
     render(<KeyboardSettingsScreen />);
     expect(screen.queryByText('Typing language')).toBeNull();
+    expect(screen.queryByText('Word suggestions')).toBeNull();
     expect(screen.queryByText('Clear learned words')).toBeNull();
   });
 });
