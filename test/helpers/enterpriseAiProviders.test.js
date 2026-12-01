@@ -642,6 +642,7 @@ test("workspace Anthropic streams local tool calls and submits their results wit
   const parts = await Array.fromAsync(stream);
   assert.equal(parts.find((part) => part.type === "tool-call").toolCallId, "t1");
   assert.equal(parts.at(-1).finishReason.unified, "tool-calls");
+  assert.equal(calls[0].thinking, undefined, "chat keeps the model's default thinking");
   assert.deepEqual(calls[0].tools, [
     {
       name: "note",
@@ -659,7 +660,19 @@ test("workspace Anthropic streams local tool calls and submits their results wit
       ...prompt,
       {
         role: "assistant",
-        content: [{ type: "tool-call", toolCallId: "t1", toolName: "note", input: { id: "n1" } }],
+        content: [
+          {
+            type: "reasoning",
+            text: "Look the note up first.",
+            providerOptions: { anthropic: { signature: "signature-1" } },
+          },
+          {
+            type: "reasoning",
+            text: "",
+            providerOptions: { anthropic: { redactedData: "redacted-1" } },
+          },
+          { type: "tool-call", toolCallId: "t1", toolName: "note", input: { id: "n1" } },
+        ],
       },
       {
         role: "tool",
@@ -676,6 +689,11 @@ test("workspace Anthropic streams local tool calls and submits their results wit
     tools,
   });
   assert.equal(result.content[0].text, "Resolved.");
+  // Thinking models replay their earlier reasoning in a tool loop.
+  assert.deepEqual(calls[1].messages.at(-2).content.slice(0, 2), [
+    { type: "thinking", thinking: "Look the note up first.", signature: "signature-1" },
+    { type: "redacted_thinking", data: "redacted-1" },
+  ]);
   assert.deepEqual(calls[1].messages.at(-1).content[0], {
     type: "tool_result",
     tool_use_id: "t1",

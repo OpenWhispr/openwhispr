@@ -48,6 +48,16 @@ function credentialPrefix(cacheKey) {
   return cacheKey.split("\n", 2).join("\n");
 }
 
+function scopeKey(accountId, workspaceId) {
+  return `${accountId}\n${workspaceId}`;
+}
+
+// Cache, config, relay and credential keys all start with the identity's cache
+// key: API origin, credential hash, account, workspace.
+function keyScope(key) {
+  return typeof key === "string" ? key.split("\n", 4).slice(2).join("\n") : null;
+}
+
 function writeCache(cachePath, identity, config) {
   const envelope = readCache(cachePath);
   // A rotated or replaced credential never matches its old entries again.
@@ -71,9 +81,10 @@ function cachedConfig(cachePath, identity) {
   return validateManagedEnterpriseEnvelope(entry?.config, identity.workspaceId);
 }
 
-function removeCachedConfig(cachePath, identity) {
+function removeCachedEntries(cachePath, remove) {
   const envelope = readCache(cachePath);
-  const entries = envelope.entries.filter((entry) => entry?.key !== identity.cacheKey);
+  const entries = envelope.entries.filter((entry) => !remove(entry));
+  if (entries.length === envelope.entries.length) return;
   try {
     fs.writeFileSync(cachePath, JSON.stringify({ version: CONFIG_CACHE_VERSION, entries }), {
       mode: 0o600,
@@ -104,6 +115,10 @@ function isAuthorizationError(error) {
       "POLICY_UNRESOLVABLE",
     ].includes(error?.code)
   );
+}
+
+function anthropicVersion(config) {
+  return config.providers.find((record) => record.provider === "anthropic")?.version;
 }
 
 function requiresEnforcedManagedAccess(config) {
@@ -167,12 +182,26 @@ function createEnterpriseIdentityManager({
   const cloudCredentials = new Map();
   const cloudCredentialRequests = new Map();
   const relayControllers = new Map();
-  let sessionController = new AbortController();
+  // Keyed by account and workspace, so clearing one window's identity leaves
+  // every other identity's requests running.
+  const sessionControllers = new Map();
   let credentialEpoch = 0;
 
-  function clearIdentityCredentials(identity) {
+  function sessionSignalFor(scope) {
+    let controller = sessionControllers.get(scope);
+    if (!controller) {
+      controller = new AbortController();
+      sessionControllers.set(scope, controller);
+    }
+    return controller.signal;
+  }
+
+  function abortRelay(identity) {
     relayControllers.get(identity.cacheKey)?.abort();
     relayControllers.delete(identity.cacheKey);
+  }
+
+  function clearCloudCredentials(identity) {
     credentialEpoch += 1;
     const prefix = `${identity.cacheKey}\n`;
     for (const key of cloudCredentials.keys()) {
@@ -192,8 +221,9 @@ function createEnterpriseIdentityManager({
   ) {
     configs.delete(identity.cacheKey);
     configRequests.delete(identity.cacheKey);
-    clearIdentityCredentials(identity);
-    removeCachedConfig(cachePath, identity);
+    abortRelay(identity);
+    clearCloudCredentials(identity);
+    removeCachedEntries(cachePath, (entry) => entry?.key === identity.cacheKey);
     broadcast?.({
       accountId: identity.accountId,
       workspaceId: identity.workspaceId,
@@ -240,7 +270,7 @@ function createEnterpriseIdentityManager({
     return {
       accountId,
       workspaceId,
-      sessionSignal: sessionController.signal,
+      sessionSignal: sessionSignalFor(scopeKey(accountId, workspaceId)),
       apiUrl,
       apiOrigin,
       authHeaders,
@@ -355,9 +385,10 @@ function createEnterpriseIdentityManager({
       throw error;
     }
     const previous = configs.get(identity.cacheKey)?.config;
-    if (previous && previous.generation !== config.generation) {
-      clearIdentityCredentials(identity);
-    }
+    if (previous && previous.generation !== config.generation) clearCloudCredentials(identity);
+    // The relay compares the Anthropic record's version, so other providers'
+    // edits leave its open streams alone.
+    if (previous && anthropicVersion(previous) !== anthropicVersion(config)) abortRelay(identity);
     configs.set(identity.cacheKey, { config, refreshedAt: now() });
     try {
       writeCache(cachePath, identity, config);
@@ -525,6 +556,15 @@ function createEnterpriseIdentityManager({
     return pending;
   }
 
+  // The relay refused a stale Anthropic record. Its streams were sent under the
+  // old record, so they stop; one refetch broadcasts the new envelope as usual.
+  function refreshChangedConfig(identity) {
+    abortRelay(identity);
+    const current = configs.get(identity.cacheKey);
+    if (current) current.refreshedAt = 0;
+    resolveConfig(identity, true).catch(() => {});
+  }
+
   function createAnthropicRelay(identity, resolution) {
     const baseURL = `${identity.apiUrl}/api/workspaces/${encodeURIComponent(identity.workspaceId)}/enterprise-providers/anthropic`;
     let controller = relayControllers.get(identity.cacheKey);
@@ -553,7 +593,7 @@ function createEnterpriseIdentityManager({
           headers: requestHeaders(identity, true),
           body: JSON.stringify({
             ...body,
-            generation: resolution.generation,
+            configVersion: resolution.record.version,
             inferenceScope: resolution.inferenceScope,
           }),
           signal,
@@ -561,15 +601,17 @@ function createEnterpriseIdentityManager({
         signal.throwIfAborted();
         assertIdentityCurrent(identity);
         if (response.ok) return response;
-        // A feature or model refusal affects this call only. Retiring the
-        // workspace envelope would also stop its independently authorized audio.
+        // Only a record the workspace removed or no longer allows retires the
+        // envelope, and a changed one refetches it. Any other refusal affects
+        // this call only: retiring the envelope would also stop the workspace's
+        // independently authorized audio.
         const refusal = await response.json().catch(() => null);
         signal.throwIfAborted();
+        const code = refusal?.code;
         if (
-          [401, 403, 404, 409].includes(response.status) &&
-          !["FEATURE_BLOCKED", "MODEL_NOT_ALLOWED"].includes(refusal?.code)
+          (response.status === 404 && code === "PROVIDER_NOT_CONFIGURED") ||
+          (response.status === 403 && code === "PROVIDER_NOT_ALLOWED")
         ) {
-          const code = response.status === 409 ? "MANAGED_CONFIG_CHANGED" : "PROVIDER_NOT_ALLOWED";
           const prior = configs.get(identity.cacheKey)?.config;
           const summary = managedScopesForConfig(prior);
           evictIdentity(
@@ -579,9 +621,12 @@ function createEnterpriseIdentityManager({
             summary.enforced,
             summary.enforcedAudioOperations
           );
+        } else if (response.status === 409 && code === "MANAGED_CONFIG_CHANGED") {
+          refreshChangedConfig(identity);
         }
         throw Object.assign(new Error("The workspace Anthropic request was declined."), {
           status: response.status,
+          code,
         });
       },
     };
@@ -730,15 +775,31 @@ function createEnterpriseIdentityManager({
     };
   }
 
-  function clear() {
-    sessionController.abort();
-    sessionController = new AbortController();
-    relayControllers.clear();
+  // Without `keep` everything goes (sign-out, a token change, reset). With it, a
+  // window moving to `keep` ends every other identity and leaves that one's
+  // requests and cache in place.
+  function clear({ keep } = {}) {
+    const kept = keep ? scopeKey(normalizeId(keep.accountId), normalizeId(keep.workspaceId)) : null;
+    const leaving = (key) => !kept || keyScope(key) !== kept;
+    for (const [scope, controller] of sessionControllers) {
+      if (scope === kept) continue;
+      controller.abort();
+      sessionControllers.delete(scope);
+    }
+    for (const entries of [
+      relayControllers,
+      configs,
+      configRequests,
+      cloudCredentials,
+      cloudCredentialRequests,
+    ]) {
+      for (const key of entries.keys()) if (leaving(key)) entries.delete(key);
+    }
+    if (kept) {
+      removeCachedEntries(cachePath, (entry) => leaving(entry?.key));
+      return;
+    }
     credentialEpoch += 1;
-    configs.clear();
-    configRequests.clear();
-    cloudCredentials.clear();
-    cloudCredentialRequests.clear();
     try {
       fs.unlinkSync(cachePath);
     } catch (error) {

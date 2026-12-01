@@ -394,6 +394,57 @@ test(
       assert.equal((await streaming).success, false);
     });
 
+    await t.test("single replies turn thinking off as the catalog says", async (t) => {
+      const bodies = [];
+      t.mock.method(fakeThis.enterpriseIdentityManager, "resolveProvider", async () => ({
+        managed: true,
+        provider: "anthropic",
+        model: "claude-haiku-5-5",
+        generation: 1,
+        version: 1,
+        config: { allowedModels: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-haiku-4-5"] },
+        anthropicRelay: {
+          baseURL: "https://api.example.test/relay",
+          signal: new AbortController().signal,
+          send: async (body) => {
+            bodies.push(body);
+            return Response.json({
+              id: "msg_1",
+              type: "message",
+              role: "assistant",
+              model: body.model,
+              content: [{ type: "text", text: "<thinking>Plan.</thinking>\nCleaned." }],
+              stop_reason: "end_turn",
+              stop_sequence: null,
+              usage: { input_tokens: 1, output_tokens: 1 },
+            });
+          },
+        },
+      }));
+      const cleanup = {
+        ...config,
+        inferenceScope: "dictationCleanup",
+        managedContext: { ...config.managedContext, inferenceScope: "dictationCleanup" },
+      };
+      for (const [model, disableThinking, thinking] of [
+        ["claude-haiku-5-5", true, { type: "disabled" }],
+        ["claude-sonnet-5-5", true, { type: "between_tools" }],
+        ["claude-haiku-4-5", true, undefined],
+        ["claude-haiku-5-5", false, undefined],
+      ]) {
+        const result = await handlers.get("process-enterprise-reasoning")(
+          { sender },
+          "Synthetic",
+          model,
+          null,
+          { ...cleanup, disableThinking }
+        );
+        assert.deepEqual(bodies.at(-1).thinking, thinking, model);
+        // A leaked thinking block is removed only where thinking was turned off.
+        assert.equal(result.text, thinking ? "Cleaned." : "<thinking>Plan.</thinking>\nCleaned.");
+      }
+    });
+
     const heldPolicy = Promise.withResolvers();
     let loading = true;
     fakeThis.effectivePolicyManager.getCurrent = () =>

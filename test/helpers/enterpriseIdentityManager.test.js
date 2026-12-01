@@ -759,21 +759,65 @@ test("eviction reports which audio operations a required record enforced", async
   }
 });
 
-test("Anthropic dispatch binds the session, scope, model and generation to the workspace relay", async (t) => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-anthropic-"));
-  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+function anthropicConfig(version = 3, generation = 1) {
   const config = managedConfig();
-  const scopeDefaults = config.providers[0].config.scopeDefaults;
+  const { scopeDefaults } = config.providers[0].config;
+  config.generation = generation;
   config.providers = [
     {
       provider: "anthropic",
       mode: "managed_required",
       allowManualSetup: false,
-      version: 1,
+      version,
       config: { allowedModels: ["deployment-a", "deployment-b"], scopeDefaults },
     },
   ];
+  return config;
+}
+
+const relayBody = {
+  model: "deployment-b",
+  messages: [{ role: "user", content: "synthetic" }],
+  max_tokens: 16,
+};
+
+const chatRequest = (overrides) => request({ inferenceScope: "chatIntelligence", ...overrides });
+
+function createAnthropicHarness(t, respond) {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-anthropic-"));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  const harness = {
+    cachePath: path.join(tempDir, "config.json"),
+    config: anthropicConfig(),
+    configCalls: 0,
+    sent: [],
+    snapshots: [],
+  };
+  harness.manager = createEnterpriseIdentityManager({
+    cachePath: harness.cachePath,
+    getApiUrl: () => "https://api.example.com",
+    getAppVersion: () => "1.12.3",
+    tokenStore: { getState: () => ({ token: "openwhispr-session", generation: 4 }) },
+    proxyFetch: async (_url, init) => {
+      if (init.method === "GET") {
+        harness.configCalls += 1;
+        return jsonResponse({ data: harness.config });
+      }
+      harness.sent.push(init);
+      return respond();
+    },
+    broadcast: (snapshot) => harness.snapshots.push(snapshot),
+  });
+  return harness;
+}
+
+test("Anthropic dispatch binds the session, scope, model and record version to the workspace relay", async (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-anthropic-"));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  let config = anthropicConfig();
   const sent = [];
+  const snapshots = [];
+  let configCalls = 0;
   let status = 200;
   let refusalCode;
   const manager = createEnterpriseIdentityManager({
@@ -782,23 +826,23 @@ test("Anthropic dispatch binds the session, scope, model and generation to the w
     getAppVersion: () => "1.12.3",
     tokenStore: { getState: () => ({ token: "openwhispr-session", generation: 4 }) },
     proxyFetch: async (url, init) => {
-      if (init.method === "GET") return jsonResponse({ data: config });
+      if (init.method === "GET") {
+        configCalls += 1;
+        return jsonResponse({ data: config });
+      }
       sent.push({ url, ...init });
       return jsonResponse(
         status === 200 ? {} : { error: "secret upstream details", code: refusalCode },
         status
       );
     },
+    broadcast: (snapshot) => snapshots.push(snapshot),
   });
-  const getRuntime = () => manager.resolveProvider(request({ inferenceScope: "chatIntelligence" }));
+  const getRuntime = () => manager.resolveProvider(chatRequest());
   const { anthropicRelay, tokenProvider, credentialProvider } = await getRuntime();
   assert.equal(tokenProvider, undefined);
   assert.equal(credentialProvider, undefined);
-  const body = {
-    model: "deployment-b",
-    messages: [{ role: "user", content: "synthetic" }],
-    max_tokens: 16,
-  };
+  const body = relayBody;
   await assert.rejects(anthropicRelay.send({ ...body, model: "personal" }), /not allowed/);
   assert.equal(sent.length, 0);
   // The IPC caller already supplies a scope-specific deadline or a streaming idle signal.
@@ -812,7 +856,7 @@ test("Anthropic dispatch binds the session, scope, model and generation to the w
   );
   assert.deepEqual(JSON.parse(sent[0].body), {
     ...body,
-    generation: 1,
+    configVersion: 3,
     inferenceScope: "chatIntelligence",
   });
   assert.equal(sent[0].redirect, "error");
@@ -829,18 +873,139 @@ test("Anthropic dispatch binds the session, scope, model and generation to the w
   refusalCode = "FEATURE_BLOCKED";
   await assert.rejects(anthropicRelay.send(body), { status });
   assert.equal(sent[0].signal.aborted, false);
-  refusalCode = undefined;
+  refusalCode = "MANAGED_CONFIG_CHANGED";
   status = 409;
-  await assert.rejects(anthropicRelay.send(body), { status });
-  assert.ok(sent[0].signal.aborted, "revocation cancels accepted streams");
+  config = anthropicConfig(4, 2);
+  await assert.rejects(anthropicRelay.send(body), { status, code: refusalCode });
+  assert.ok(sent[0].signal.aborted, "a changed record cancels accepted streams");
   await assert.rejects(anthropicRelay.send(body), { name: "AbortError" });
   assert.equal(sent.length, 3, "a stale tool follow-up never dispatches again");
 
   status = 200;
   const next = await getRuntime();
+  assert.equal(configCalls, 2, "the refusal refetches the envelope once");
+  assert.deepEqual(
+    snapshots.map((snapshot) => snapshot.config?.providers[0].version),
+    [3, 4],
+    "the refreshed envelope is broadcast, never an empty one"
+  );
   await next.anthropicRelay.send(body);
+  assert.equal(JSON.parse(sent[3].body).configVersion, 4);
   manager.clear();
   assert.ok(sent[3].signal.aborted);
   await assert.rejects(next.anthropicRelay.send(body), { name: "AbortError" });
   assert.equal(sent.length, 4);
+});
+
+test("relay refusals other than a removed or changed record fail only that call", async (t) => {
+  let refusal = null;
+  const harness = createAnthropicHarness(t, () =>
+    refusal ? jsonResponse(refusal.body, refusal.status) : jsonResponse({})
+  );
+  const { anthropicRelay } = await harness.manager.resolveProvider(chatRequest());
+  await anthropicRelay.send(relayBody);
+  const cached = fs.readFileSync(harness.cachePath, "utf8");
+  for (const [status, code] of [
+    [403, "SSO_REQUIRED"],
+    [403, "POLICY_UNRESOLVABLE"],
+    [403, "PROVIDER_PILOT_DISABLED"],
+    [401],
+    [403],
+    [409],
+    [426],
+    [429],
+    [500],
+  ]) {
+    refusal = { status, body: { error: "secret upstream details", code } };
+    await assert.rejects(anthropicRelay.send(relayBody), { status, code });
+  }
+  assert.equal(harness.sent[0].signal.aborted, false, "the open stream keeps running");
+  // Only a broadcast can retire enterprise audio or stop a managed meeting.
+  assert.equal(harness.snapshots.length, 1);
+  assert.equal(fs.readFileSync(harness.cachePath, "utf8"), cached);
+  assert.equal((await harness.manager.getConfig(chatRequest())).status, "current");
+  assert.equal(harness.configCalls, 1);
+  refusal = null;
+  await anthropicRelay.send(relayBody);
+  assert.equal(harness.sent.length, 11);
+});
+
+for (const [status, code] of [
+  [404, "PROVIDER_NOT_CONFIGURED"],
+  [403, "PROVIDER_NOT_ALLOWED"],
+]) {
+  test(`a ${code} relay refusal still evicts the workspace envelope`, async (t) => {
+    let refused = false;
+    const harness = createAnthropicHarness(t, () =>
+      refused ? jsonResponse({ error: "secret upstream details", code }, status) : jsonResponse({})
+    );
+    const { anthropicRelay } = await harness.manager.resolveProvider(chatRequest());
+    await anthropicRelay.send(relayBody);
+    refused = true;
+    await assert.rejects(anthropicRelay.send(relayBody), { status, code });
+    assert.ok(harness.sent[0].signal.aborted);
+    assert.equal(harness.snapshots.length, 2);
+    assert.equal(harness.snapshots[1].config, null);
+    assert.equal(harness.snapshots[1].code, code);
+    assert.equal(harness.snapshots[1].enforcementRequired, true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(harness.cachePath, "utf8")).entries, []);
+  });
+}
+
+test("only an Anthropic version change cancels open relay streams", async (t) => {
+  const harness = createAnthropicHarness(t, () => jsonResponse({}));
+  const { anthropicRelay } = await harness.manager.resolveProvider(chatRequest());
+  await anthropicRelay.send(relayBody);
+  // An Azure, Bedrock or certificate edit moves only the workspace generation.
+  harness.config = anthropicConfig(3, 2);
+  await harness.manager.getConfig(chatRequest({ forceRefresh: true }));
+  assert.equal(harness.sent[0].signal.aborted, false);
+  await anthropicRelay.send(relayBody);
+  harness.config = anthropicConfig(4, 3);
+  await harness.manager.getConfig(chatRequest({ forceRefresh: true }));
+  assert.ok(harness.sent[1].signal.aborted);
+  await assert.rejects(anthropicRelay.send(relayBody), { name: "AbortError" });
+});
+
+test("clearing one identity leaves another identity's relay requests running", async (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-anthropic-"));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  const cachePath = path.join(tempDir, "config.json");
+  const otherWorkspaceId = "44444444-4444-4444-8444-444444444444";
+  const manager = createEnterpriseIdentityManager({
+    cachePath,
+    getApiUrl: () => "https://api.example.com",
+    getAppVersion: () => "1.12.3",
+    tokenStore: { getState: () => ({ token: "openwhispr-session", generation: 4 }) },
+    proxyFetch: async (url, { method, signal }) => {
+      if (method === "GET") {
+        const config = anthropicConfig();
+        if (url.includes(otherWorkspaceId)) {
+          config.workspaceId = otherWorkspaceId;
+          config.identity.subject = `workspace:${otherWorkspaceId}`;
+        }
+        return jsonResponse({ data: config });
+      }
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      );
+    },
+  });
+  const relayFor = async (overrides) =>
+    (await manager.resolveProvider(chatRequest(overrides))).anthropicRelay;
+  const leaving = (await relayFor()).send(relayBody);
+  const kept = (await relayFor({ workspaceId: otherWorkspaceId })).send(relayBody);
+  const keptState = settles(kept);
+
+  manager.clear({ keep: { accountId, workspaceId: otherWorkspaceId } });
+  await assert.rejects(leaving, { name: "AbortError" });
+  await flush();
+  assert.equal(keptState.settled, false, "the kept identity's request keeps running");
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(cachePath, "utf8")).entries.map((entry) => entry.workspaceId),
+    [otherWorkspaceId]
+  );
+
+  manager.clear();
+  await assert.rejects(kept, { name: "AbortError" });
 });

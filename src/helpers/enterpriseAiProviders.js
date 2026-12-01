@@ -10,10 +10,10 @@
 
 const { isAllowedAzureEndpoint } = require("./enterpriseManagedConfig.mjs");
 
-async function getEnterpriseAIModel(provider, model, apiKey, enterprise) {
+async function getEnterpriseAIModel(provider, model, apiKey, enterprise, options = {}) {
   switch (provider) {
     case "anthropic":
-      return createManagedAnthropicModel(model, enterprise);
+      return createManagedAnthropicModel(model, enterprise, options.thinking);
     case "bedrock":
       return createBedrockModel(model, enterprise);
     case "azure":
@@ -25,7 +25,9 @@ async function getEnterpriseAIModel(provider, model, apiKey, enterprise) {
   }
 }
 
-function createManagedAnthropicModel(model, enterprise) {
+// The SDK can't express every catalog value that turns thinking off
+// (`between_tools`), so single replies pass it here.
+function createManagedAnthropicModel(model, enterprise, thinkingOverride) {
   const relay = enterprise?.anthropicRelay;
   if (!relay) throw new Error("Managed Anthropic requires an active workspace connection.");
   const { createAnthropic } = require("@ai-sdk/anthropic");
@@ -35,7 +37,9 @@ function createManagedAnthropicModel(model, enterprise) {
     // Only the main-process session headers are attached by relay.send.
     authToken: "workspace-relay",
     fetch: async (_url, init) => {
-      const { messages, system, max_tokens, temperature, stream, tools } = JSON.parse(init.body);
+      const { messages, system, max_tokens, temperature, stream, tools, thinking } = JSON.parse(
+        init.body
+      );
       const localTools = tools?.map(({ type, name, description, input_schema }) => {
         if (type || input_schema?.type !== "object")
           throw new Error("Managed Anthropic supports local function tools only.");
@@ -55,6 +59,7 @@ function createManagedAnthropicModel(model, enterprise) {
           temperature,
           stream,
           tools: localTools,
+          thinking: thinkingOverride ?? thinking,
         },
         AbortSignal.any([init.signal, enterprise.workspaceSignal].filter(Boolean))
       );

@@ -176,8 +176,6 @@ function validateManagedEnterpriseEnvelope(value, expectedWorkspaceId) {
     return null;
   }
   if (!value.providers.every(isValidProviderConfig)) return null;
-  if (value.providers.some((record) => record.provider === "anthropic") && value.generation == null)
-    return null;
   if (
     value.refreshAfter !== undefined &&
     (typeof value.refreshAfter !== "string" || Number.isNaN(Date.parse(value.refreshAfter)))

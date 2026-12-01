@@ -488,6 +488,20 @@ function mapVertexError(error, config = {}) {
 function mapEnterpriseError(provider, error, config = {}) {
   // SDK errors can contain request bodies, headers and upstream error details.
   if (provider === "anthropic") {
+    const code = unwrapRetryError(error)?.code;
+    if (code === "MANAGED_CONFIG_CHANGED") {
+      return {
+        message: "Checking your organization's managed setup. Try again in a moment.",
+        messageKey: "common.managedConfigLoading",
+        retryable: true,
+      };
+    }
+    if (code === "SSO_REQUIRED") {
+      return {
+        message: "Your organization requires company SSO. Sign in with SSO and try again.",
+        messageKey: "enterprise.audio.errors.ssoRequired",
+      };
+    }
     return {
       message: "Managed Anthropic access is unavailable. Retry or contact your administrator.",
       messageKey: "common.managedConfigUnavailable",

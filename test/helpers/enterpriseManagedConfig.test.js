@@ -425,7 +425,8 @@ test("managed Anthropic accepts only member metadata and owns all five text scop
     { ...envelope([record]), generation: 7 },
     "workspace-a"
   );
-  assert.equal(validateManagedEnterpriseEnvelope(envelope([record]), "workspace-a"), null);
+  // The relay checks the record's own version, so the envelope needs no generation.
+  assert.equal(validateManagedEnterpriseEnvelope(envelope([record]), "workspace-a")?.generation, 1);
   assert.ok(checked);
   for (const scope of Object.keys(scopes)) {
     const selected = resolveManagedEnterpriseScope(checked, scope, "manual");

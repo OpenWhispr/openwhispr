@@ -97,6 +97,13 @@ const transcriptionProviderBaseUrls = () => modelRegistryData.transcriptionProvi
 // Classified errors show the provider's display name; routes only carry its id.
 const transcriptionProviderName = (id) =>
   modelRegistryData.transcriptionProviders.find((p) => p.id === id)?.name || id;
+// Thinking counts toward max_tokens; the catalog names the value that turns it off.
+const anthropicThinkingOff = (modelId) =>
+  modelRegistryData.cloudProviders
+    .find((provider) => provider.id === "anthropic")
+    ?.models.find((model) => model.id === modelId)?.thinkingOff;
+// With thinking turned off, Claude can open its text with a <thinking> block.
+const stripLeakedThinking = (text) => text.replace(/^<thinking>[\s\S]*?<\/thinking>\s*/i, "");
 // ipcMain.handle keeps only the message when a promise rejects, dropping custom
 // props — proxy handlers return the classified fields so the renderer can
 // rebuild the error.
@@ -7341,6 +7348,7 @@ class IPCHandlers {
         } = require("./enterpriseProviderErrors");
         const provider = config?.provider;
         let runtime;
+        let thinking;
         try {
           if (!isEnterpriseProvider(provider)) {
             throw new Error(`Unsupported enterprise provider: ${provider}`);
@@ -7362,11 +7370,17 @@ class IPCHandlers {
               this._productRequestContext.getStore().signal.throwIfAborted();
               if (!runtime.model) throw new Error("No model specified for enterprise reasoning");
               validateEnterpriseEndpoint(runtime.enterprise.azureEndpoint);
+              // Single replies turn thinking off as the personal Anthropic bridge does.
+              thinking =
+                runtime.provider === "anthropic" && config?.disableThinking === true
+                  ? anthropicThinkingOff(runtime.model)
+                  : undefined;
               return getEnterpriseAIModel(
                 runtime.provider,
                 runtime.model,
                 runtime.apiKey,
-                runtime.enterprise
+                runtime.enterprise,
+                { thinking }
               );
             }, abortSignal);
           const generate = (model, abortSignal, disableNestedRetries = false) => {
@@ -7434,7 +7448,8 @@ class IPCHandlers {
             });
           }
 
-          return { success: true, text: (generated || "").trim() };
+          const reply = (generated || "").trim();
+          return { success: true, text: thinking ? stripLeakedThinking(reply) : reply };
         } catch (err) {
           if (provider !== "anthropic") debugLogger.error("Enterprise reasoning error:", err);
           const mappingConfig =
@@ -7921,13 +7936,8 @@ class IPCHandlers {
           // Claude models from Opus 4.7 onward reject `temperature` with a 400;
           // the renderer derives support from the model registry.
           const useTemperature = config?.supportsTemperature === true;
-          // Thinking counts toward max_tokens; the catalog names the value that turns it off.
           const thinking =
-            config?.disableThinking === true
-              ? modelRegistryData.cloudProviders
-                  .find((provider) => provider.id === "anthropic")
-                  ?.models.find((model) => model.id === modelId)?.thinkingOff
-              : undefined;
+            config?.disableThinking === true ? anthropicThinkingOff(modelId) : undefined;
           const requestBody = {
             model: modelId,
             messages: [{ role: "user", content: userContent }],
@@ -7976,11 +7986,9 @@ class IPCHandlers {
             });
           }
           let outputText = extractAnthropicText(data);
-          // With thinking turned off, Claude can open its text with a <thinking> block.
-          // A reply that is only that block has no answer, like one with no text at all.
-          if (thinking && outputText) {
-            outputText = outputText.replace(/^<thinking>[\s\S]*?<\/thinking>\s*/i, "") || null;
-          }
+          // A reply that is only a leaked thinking block has no answer, like one with
+          // no text at all.
+          if (thinking && outputText) outputText = stripLeakedThinking(outputText) || null;
           if (outputText === null) {
             throw Object.assign(new Error(describeMissingAnthropicText(data)), {
               messageKey: CLEANUP_EMPTY_REPLY_MESSAGE_KEY,
@@ -14457,7 +14465,8 @@ class IPCHandlers {
     // Any window clears its identity (at boot, on a token rotation, on a purge),
     // so a clear alone retires nothing; sign-out and account changes retire
     // enterprise audio where main learns them. A clear that names the scope the
-    // renderer moves to ends work another scope owns, even before it resolves.
+    // renderer moves to ends work another scope owns, even before it resolves,
+    // and leaves that scope's own requests running.
     ipcMain.handle("clear-managed-enterprise-identity", async (_event, options) => {
       const next = options?.next;
       if (typeof next?.accountId === "string" && isWorkspaceIdArgument(next.workspaceId))
@@ -14475,7 +14484,7 @@ class IPCHandlers {
       this._enterpriseAudioBinding = null;
       this._enterpriseAudioScope = null;
       this._enterpriseAudioScopeRevision = (this._enterpriseAudioScopeRevision ?? 0) + 1;
-      this.enterpriseIdentityManager.clear();
+      this.enterpriseIdentityManager.clear({ keep: next });
     });
 
     ipcMain.handle("get-note-recording-config", handleNoteRecordingConfigRequest);
