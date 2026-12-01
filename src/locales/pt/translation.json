@@ -984,6 +984,12 @@
     },
     "elevenlabs": {
       "keytermsNote": "O OpenWhispr envia à ElevenLabs os termos compatíveis do seu dicionário. A ElevenLabs cobra 20% a mais quando esses termos são incluídos."
+    },
+    "soniox": {
+      "languageHints": "Dicas de idioma",
+      "keepAlive": "Manter conectado após ditar",
+      "keepAliveOff": "Desativado",
+      "note": "As dicas de idioma são códigos de idioma, por ex. vi, en. Manter a conexão faz o próximo ditado começar na hora, mas a Soniox cobra o tempo em que a conexão fica aberta."
     }
   },
   "hooks": {
@@ -3540,7 +3546,8 @@
         "openrouter_elevenlabs_scribe_v2": "Transcrição precisa da ElevenLabs em mais de 90 idiomas",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "O modelo de transcrição multilíngue maior da Mistral",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "Transcrição de baixo custo da NVIDIA para idiomas europeus",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "A transcrição multilíngue de menor custo da NVIDIA"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "A transcrição multilíngue de menor custo da NVIDIA",
+        "soniox_stt_rt_v6": "Transcrição em tempo real de fala em vários idiomas"
       },
       "cloud": {
         "openai_gpt_5_2": "Modelo forte de raciocínio",

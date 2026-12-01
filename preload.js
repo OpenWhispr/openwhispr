@@ -18,6 +18,7 @@ const BYOK_KEY_BRIDGES = [
   { base: "deepgram", get: "getDeepgramKey", save: "saveDeepgramKey" },
   { base: "assemblyai", get: "getAssemblyAIKey", save: "saveAssemblyAIKey" },
   { base: "elevenlabs", get: "getElevenlabsKey", save: "saveElevenlabsKey" },
+  { base: "soniox", get: "getSonioxKey", save: "saveSonioxKey" },
   {
     base: "note-formatting-custom",
     get: "getNoteFormattingCustomKey",

@@ -24,6 +24,7 @@ const ENDPOINTS = {
   // The transcription route checks the key before the body, so a request without audio is
   // refused as unauthorised or as invalid, and transcribes nothing.
   elevenlabs: "https://api.elevenlabs.io/v1/speech-to-text",
+  soniox: "https://api.soniox.com/v1/models",
 };
 // Listing the key's projects proves the key too: used only if Deepgram retires the route above.
 const DEEPGRAM_PROJECTS_ENDPOINT = "https://api.deepgram.com/v1/projects";

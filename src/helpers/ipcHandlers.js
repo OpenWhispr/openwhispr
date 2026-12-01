@@ -289,6 +289,7 @@ const {
   DEFAULT_OPENAI_REALTIME_MODEL,
   getCloudTranscriptionLanguageHint,
 } = require("../utils/languageSupport.ts");
+const SonioxStreaming = require("./sonioxStreaming");
 const { getCortiToken } = require("./cortiAuth");
 const { ONBOARDING_DEMO_KINDS, ONBOARDING_DEMO_STATUSES } = require("./onboardingInputPolicy");
 const { focusWindowsHotkeyCaptureWindow } = require("./hotkeyCaptureFocus");
@@ -13574,9 +13575,10 @@ class IPCHandlers {
       clearDictationIdleTimer();
       if (dictationRecordingOwner) return;
       const idleTimeoutMs =
-        this._dictationStreaming instanceof OrukeetStreaming
+        this._dictationStreaming?.idleTimeoutMs ??
+        (this._dictationStreaming instanceof OrukeetStreaming
           ? ORUKEET_IDLE_TIMEOUT_MS
-          : DICTATION_IDLE_TIMEOUT_MS;
+          : DICTATION_IDLE_TIMEOUT_MS);
       this._dictationIdleTimer = setTimeout(() => {
         if (this._dictationStreaming) {
           debugLogger.debug("Closing idle dictation warmup connection");
@@ -13611,6 +13613,9 @@ class IPCHandlers {
         readsSavedKey ? credentialGeneration : null,
         provider === "openai-realtime"
           ? OpenAIRealtimeStreaming.normalizeLanguage(options.language, model)
+          : null,
+        provider === "soniox-realtime"
+          ? [options.language, options.languageHints, options.keyterms, options.keepAliveSeconds]
           : null,
       ]);
     };
@@ -13661,7 +13666,9 @@ class IPCHandlers {
             ? new OrukeetStreaming(isCloud ? MANAGED_STREAM_OPTIONS : {})
             : provider === "sarvam"
               ? new SarvamRealtimeStreaming()
-              : new OpenAIRealtimeStreaming();
+              : provider === "soniox-realtime"
+                ? new SonioxStreaming()
+                : new OpenAIRealtimeStreaming();
         if (provider === "orukeet")
           streaming.onUsageError = (metadata) =>
             debugLogger.error("Combined cleanup usage could not be recorded", metadata);
@@ -13719,7 +13726,18 @@ class IPCHandlers {
               OpenAIRealtimeStreaming.normalizeLanguage(options.language, model) ?? undefined,
           });
           ownProductStream(streaming);
-          if (provider === "tinfoil-realtime") {
+          if (provider === "soniox-realtime") {
+            streaming.idleTimeoutMs = (Number(options.keepAliveSeconds) || 0) * 1000;
+            await streaming.connect({
+              apiKey,
+              model: options.model,
+              languageHints: SonioxStreaming.sonioxLanguageHints(
+                options.language,
+                options.languageHints
+              ),
+              terms: options.keyterms,
+            });
+          } else if (provider === "tinfoil-realtime") {
             const model = options.model || TINFOIL_REALTIME_MODEL;
             await streaming.connect({
               apiKey,
@@ -14731,9 +14749,10 @@ class IPCHandlers {
     // Every managed Orukeet connection spends a single-use GPU token, and both
     // post-dictation re-warm paths fire together. Warmups run one at a time so
     // the second finds the first's fresh socket and reuses it rather than
-    // discarding it and minting another.
+    // discarding it and minting another. A Soniox socket bills while open, so it
+    // is reused the same way.
     const isUnusedOrukeetConnection = (streaming, options) =>
-      streaming instanceof OrukeetStreaming &&
+      (streaming instanceof OrukeetStreaming || streaming instanceof SonioxStreaming) &&
       streaming.isConnected &&
       !streaming.failure &&
       !streaming.finalPromise &&
@@ -14743,6 +14762,9 @@ class IPCHandlers {
     const warmupDictationStreaming = async (event, options) => {
       // Sarvam sessions are per recording. The renderer still warms its microphone and worklet.
       if (options.provider === "sarvam") return { success: true };
+      if (options.provider === "soniox-realtime" && !(Number(options.keepAliveSeconds) > 0)) {
+        return { success: true };
+      }
       await this._dictationConnectPromise?.catch(() => {});
       if (dictationRecordingOwner) return { success: true, alreadyWarm: true };
       if (!isUnusedOrukeetConnection(this._dictationStreaming, options)) {

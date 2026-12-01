@@ -25,6 +25,7 @@ import tinfoilIcon from "@/assets/icons/providers/tinfoil.svg";
 import deepgramIcon from "@/assets/icons/providers/deepgram.svg";
 import assemblyaiIcon from "@/assets/icons/providers/assemblyai.svg";
 import elevenlabsIcon from "@/assets/icons/providers/elevenlabs.svg";
+import sonioxIcon from "@/assets/icons/providers/soniox.svg";
 
 export const PROVIDER_ICONS: Record<string, string> = {
   oruk: orukIcon,
@@ -52,6 +53,7 @@ export const PROVIDER_ICONS: Record<string, string> = {
   deepgram: deepgramIcon,
   assemblyai: assemblyaiIcon,
   elevenlabs: elevenlabsIcon,
+  soniox: sonioxIcon,
 };
 
 export function getProviderIcon(provider: string): string | undefined {

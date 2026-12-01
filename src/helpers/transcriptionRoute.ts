@@ -112,7 +112,7 @@ export function batchTranscriptionHttpError(
 // realtime too, yet it batches through the proxy. Audio Upload's list and selector
 // read this set; dictation and voice takes ask isStreamingOnlySelection, which
 // knows the one exception.
-export const STREAMING_ONLY_PROVIDERS = new Set(["deepgram", "assemblyai"]);
+export const STREAMING_ONLY_PROVIDERS = new Set(["deepgram", "assemblyai", "soniox"]);
 
 // AssemblyAI's Dictation API is the one batch model on a realtime-only provider:
 // it transcribes and cleans up a finished recording in one request, through
