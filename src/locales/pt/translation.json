@@ -80,6 +80,7 @@
     "settings": "Configurações...",
     "help": "Ajuda",
     "learnMore": "Saiba mais",
+    "sendFeedback": "Enviar feedback...",
     "file": "Arquivo",
     "closeWindow": "Fechar janela"
   },
@@ -1689,6 +1690,10 @@
       "system": {
         "description": "Atualizações, armazenamento e ferramentas de desenvolvimento",
         "label": "Sistema"
+      },
+      "help": {
+        "label": "Obter ajuda",
+        "description": "Relate um problema, sugira uma ideia ou encontre uma resposta."
       }
     },
     "title": "Configurações"
@@ -4990,7 +4995,7 @@
     "dictionary": "Dicionário",
     "referral": "Ganhe um mês grátis",
     "settings": "Configurações",
-    "support": "Suporte",
+    "getHelp": "Ajuda",
     "limitReached": "Limite semanal da nuvem atingido",
     "limitReachedDescription": "Faça upgrade para Pro ou use sua própria chave API para uso ilimitado.",
     "viewPlans": "Ver planos",
@@ -5000,6 +5005,13 @@
     "upgradeZeroRetention": "Zero retenção de dados",
     "upgradeEnterpriseSecurity": "Segurança empresarial SOC 2 Type II, HIPAA, ISO27001",
     "learnMore": "Saiba mais",
+    "githubStar": {
+      "title": "O OpenWhispr é de código aberto",
+      "body": "Se ele economiza seu tempo, uma estrela no GitHub ajuda mais gente a encontrá-lo.",
+      "localTitle": "Sua voz fica neste dispositivo",
+      "localBody": "O OpenWhispr é de código aberto. Uma estrela no GitHub ajuda mais gente a encontrá-lo.",
+      "action": "Dar estrela no GitHub"
+    },
     "integrations": "Integrações",
     "defaultUser": "Usuário",
     "accountMenu": "Conta: {{name}}",
@@ -5055,11 +5067,79 @@
     "localModelDownloading": "O modelo do assistente ainda está sendo baixado. O chat será ativado quando estiver pronto.",
     "localModelMissing": "Escolha um modelo para Chat em Configurações para conversar neste dispositivo."
   },
-  "support": {
-    "documentation": "Documentação",
-    "joinDiscord": "Entrar no Discord",
-    "contactSupport": "Contatar suporte",
-    "submitBug": "Reportar um bug"
+  "help": {
+    "open": "Abrir",
+    "helpCenter": {
+      "title": "Central de ajuda",
+      "description": "Guias e respostas para as perguntas que mais ouvimos."
+    },
+    "troubleshooting": {
+      "title": "Solução de problemas",
+      "description": "Soluções para problemas de microfone, atalho, colagem e modelos."
+    },
+    "feedback": {
+      "title": "Enviar feedback",
+      "problem": {
+        "tab": "Problema",
+        "title": "Relatar um problema",
+        "description": "Conte o que aconteceu. Uma pessoa lê cada relato e responde por e-mail.",
+        "placeholder": "O que aconteceu, o que você esperava e o que tentou",
+        "send": "Enviar relato",
+        "sentTitle": "Obrigado, seu relato chegou até nós."
+      },
+      "idea": {
+        "tab": "Ideia",
+        "title": "Sugerir uma ideia",
+        "description": "O que deixaria o OpenWhispr mais útil? Conte para que você o usaria.",
+        "placeholder": "O que você gostaria que o OpenWhispr fizesse e como isso ajudaria você",
+        "send": "Enviar ideia",
+        "sentTitle": "Obrigado, sua ideia chegou até nós."
+      },
+      "addScreenshot": "Adicionar captura de tela",
+      "pasteHint": "ou cole uma na caixa de texto",
+      "removeScreenshot": "Remover {{name}}",
+      "includeDiagnostics": "Incluir versão do app, sistema operacional e resumo da configuração",
+      "diagnosticsHint": "Ajuda a reproduzir o problema. Nunca suas notas, transcrições, áudio ou chaves de API.",
+      "showDetails": "Mostrar detalhes",
+      "hideDetails": "Ocultar detalhes",
+      "details": {
+        "appVersion": "Versão do app",
+        "os": "Sistema",
+        "locale": "Idioma",
+        "transcription": "Voz para texto",
+        "cleanup": "Limpeza com IA",
+        "plan": "Plano"
+      },
+      "replyTo": "Vamos responder para {{email}}",
+      "sentDescription": "Uma pessoa vai responder para {{email}}, normalmente em até um dia útil. Para acrescentar algo, basta responder a esse e-mail.",
+      "sendAnother": "Enviar outro",
+      "errors": {
+        "failed": "Não conseguimos enviar. Verifique sua conexão e tente de novo.",
+        "rateLimited": "Você enviou muitos feedbacks hoje. Tente de novo mais tarde ou escreva para support@openwhispr.com.",
+        "screenshotUnreadable": "Não foi possível ler essa imagem. Tente um PNG ou JPEG.",
+        "screenshotTooLarge": "Essa captura de tela é grande demais para enviar. Tente uma menor."
+      },
+      "email": {
+        "title": "Envie seu feedback por e-mail",
+        "description": "Entre para enviar daqui ou escreva para support@openwhispr.com. A versão do app e o sistema operacional já vão no rascunho para você.",
+        "localOnlyDescription": "Escreva para support@openwhispr.com. A versão do app e o sistema operacional já vão no rascunho para você.",
+        "send": "Enviar e-mail ao suporte",
+        "signIn": "Entrar"
+      }
+    },
+    "community": {
+      "title": "Comunidade",
+      "github": {
+        "title": "Abrir uma issue no GitHub",
+        "description": "Para bugs técnicos com logs ou passos. Sua versão e seu sistema operacional já vêm preenchidos.",
+        "action": "Nova issue"
+      },
+      "discord": {
+        "title": "Comunidade no Discord",
+        "description": "Tire dúvidas e veja como outras pessoas usam o OpenWhispr.",
+        "action": "Entrar no Discord"
+      }
+    }
   },
   "postMigration": {
     "title": "Bem-vindo de volta ao OpenWhispr",

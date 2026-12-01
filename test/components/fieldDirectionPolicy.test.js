@@ -142,6 +142,8 @@ const EXPECTED_NATIVE_FIELD_DIRECTIONS = {
   "src/components/onboarding/UseCaseStep.tsx": ["auto"],
   "src/components/settings/billing/AddSeatsDialog.tsx": ["inherit"],
   "src/components/settings/ChatAgentSettings.tsx": ["auto"],
+  // Feedback is prose in any script; the screenshot file picker is hidden.
+  "src/components/settings/FeedbackForm.tsx": ["auto", "inherit"],
   "src/components/settings/ProfileSection.tsx": ["inherit"],
   "src/components/settings/TeamSettingsDialog.tsx": ["auto"],
   // The workspace icon file picker is hidden.

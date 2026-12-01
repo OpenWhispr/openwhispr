@@ -18,6 +18,7 @@ import {
   Settings,
   Key,
   Office,
+  HelpCircle,
 } from "./icons";
 import SidebarModal, { type SidebarItem } from "./ui/SidebarModal";
 import SettingsPage from "./SettingsPage";
@@ -49,6 +50,7 @@ const SECTION_ICONS: Record<SettingsSectionType, React.ComponentType<{ className
   llms: Brain,
   privacyData: Shield,
   system: Wrench,
+  help: HelpCircle,
 };
 
 interface SettingsModalProps {
