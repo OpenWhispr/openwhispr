@@ -3286,7 +3286,13 @@
           "wordsValue": "{{used}} / {{limit}} 个词",
           "wordsLeft": "过去 7 天还剩 {{remaining}} 个词",
           "rolling": "按过去 7 天计算。本地模型和您自己的 API 密钥不受限制。",
-          "limitReached": "已达上限。本地模型和您自己的 API 密钥仍可使用。"
+          "limitReached": "已达上限。本地模型和您自己的 API 密钥仍可使用。",
+          "cloudDictation": "云端听写",
+          "cloudMeetings": "云端会议转录",
+          "meetingHoursValue": "{{used}} / {{limit}} 小时",
+          "meetingHoursMonthly": "将于 {{date}} 重置。本地模型和您自己的 API 密钥不受限制。",
+          "meetingHoursAlmost": "即将达到本月上限。本地模型和您自己的 API 密钥不受限制。",
+          "meetingHoursReached": "已达上限，将于 {{date}} 重置。本地模型和您自己的 API 密钥仍可使用。"
         },
         "stores": {
           "appStore": "App Store",
@@ -4303,6 +4309,7 @@
       "recordingSwitched": "已停止录制“{{title}}”，以转写此会议。",
       "recordingSwitchedUntitled": "已停止之前的录制，以转写此会议。",
       "noteUnavailable": "此笔记已不可用，因此未开始录制。",
+      "meetingLimitReached": "本月的云端会议转录额度已用完。升级以获取更多额度，或将笔记录音切换为不受限制的本地模型。",
       "stoppedAccountChanged": "由于您已退出登录或切换了账号，录音已停止。",
       "stoppedPolicyUnresolved": "由于无法检查您的组织设置，录音已停止。",
       "stoppedWorkspaceChanged": "由于您切换了工作区，录音已停止。",

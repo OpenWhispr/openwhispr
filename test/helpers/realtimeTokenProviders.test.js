@@ -290,6 +290,38 @@ test("wire bodies identify dictation and meetings explicitly, including single-s
   );
 });
 
+test("managed meeting mints name their recording so the API can meter it", async () => {
+  const { fetchRealtimeTokenForProvider } = await load();
+  const wire = [];
+  const cloudDeps = deps({
+    postServerToken: async (path, body = {}) => {
+      wire.push({ path, body });
+      return { clientSecret: "cs-single", clientSecrets: ["cs-a", "cs-b"], token: "token" };
+    },
+  });
+  const meeting = { mode: "openwhispr", purpose: "meeting", sessionId: "recording-1" };
+
+  await fetchRealtimeTokenForProvider("assemblyai-realtime", cloudDeps, meeting, { streams: 2 });
+  await fetchRealtimeTokenForProvider("deepgram-realtime", cloudDeps, meeting);
+  await fetchRealtimeTokenForProvider("openai-realtime", cloudDeps, meeting, { streams: 2 });
+  // A dictation mint never names one, even when its caller holds a session id.
+  await fetchRealtimeTokenForProvider("openai-realtime", cloudDeps, {
+    ...meeting,
+    purpose: "dictation",
+  });
+
+  assert.deepEqual(
+    wire.map(({ path, body }) => [path, body.meetingSessionId]),
+    [
+      ["/api/streaming-token", "recording-1"],
+      ["/api/streaming-token", "recording-1"],
+      ["/api/deepgram-streaming-token", "recording-1"],
+      ["/api/openai-realtime-token", "recording-1"],
+      ["/api/openai-realtime-token", undefined],
+    ]
+  );
+});
+
 test("a managed mint without an audio purpose is refused before it reaches the server", async () => {
   const { fetchRealtimeTokenForProvider } = await load();
   const posted = [];

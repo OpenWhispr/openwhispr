@@ -3380,7 +3380,13 @@
           "wordsValue": "{{used}} / {{limit}} words",
           "wordsLeft": "{{remaining}} words left in the last 7 days",
           "rolling": "Counts the last 7 days. Local models and your own API keys are unlimited.",
-          "limitReached": "Limit reached. Local models and your own API keys still work."
+          "limitReached": "Limit reached. Local models and your own API keys still work.",
+          "cloudDictation": "Cloud dictation",
+          "cloudMeetings": "Cloud meeting transcription",
+          "meetingHoursValue": "{{used}} / {{limit}} hours",
+          "meetingHoursMonthly": "Resets {{date}}. Local models and your own API keys are unlimited.",
+          "meetingHoursAlmost": "Almost at this month's limit. Local models and your own API keys are unlimited.",
+          "meetingHoursReached": "Limit reached until {{date}}. Local models and your own API keys still work."
         },
         "stores": {
           "appStore": "App Store",
@@ -4879,6 +4885,7 @@
       "recordingSwitched": "Stopped recording “{{title}}” to transcribe this meeting.",
       "recordingSwitchedUntitled": "Stopped the previous recording to transcribe this meeting.",
       "noteUnavailable": "This note isn't available any more, so recording didn't start.",
+      "meetingLimitReached": "You've used this month's cloud meeting transcription. Upgrade for more, or switch Note Recording to a local model, which is unlimited.",
       "stoppedAccountChanged": "Recording stopped because you signed out or switched accounts.",
       "stoppedPolicyUnresolved": "Recording stopped because your organization's settings couldn't be checked.",
       "stoppedWorkspaceChanged": "Recording stopped because you switched workspaces.",

@@ -16,6 +16,7 @@ async function startWithResult(t, startResult) {
     if (root) await React.act(async () => root.unmount());
     delete globalThis.__signInToasts;
     delete globalThis.__signInRequests;
+    delete globalThis.__openedSections;
   });
   const noop = () => () => {};
   installBrowserGlobals(t, {
@@ -28,6 +29,7 @@ async function startWithResult(t, startResult) {
           strategy: "native",
         }),
         meetingTranscriptionStart: async () => startResult,
+        openSettingsSection: async (section) => globalThis.__openedSections.push(section),
         onMeetingSystemAudioInterrupted: noop,
         onMeetingSystemAudioResumed: noop,
         onMeetingAutoEndRequested: noop,
@@ -38,6 +40,7 @@ async function startWithResult(t, startResult) {
   const container = installHookDom(t);
   globalThis.__signInToasts = [];
   globalThis.__signInRequests = 0;
+  globalThis.__openedSections = [];
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-meeting-sign-in-toast-",
     mockModules: {
@@ -116,4 +119,22 @@ test("exhausted connection retries while the note isn't open toast the translate
   assert.ok(i18n.exists("notes.editor.connectionStartFailed"));
   assert.equal(toast.description, i18n.t("notes.editor.connectionStartFailed"));
   assert.equal(toast.actions, undefined);
+});
+
+test("a meeting refused over the monthly limit explains it and offers plans or a local model", async (t) => {
+  const { toast, i18n } = await startWithResult(t, {
+    success: false,
+    error: "Monthly meeting transcription limit reached",
+    code: "MEETING_LIMIT_REACHED",
+    status: 429,
+  });
+
+  assert.ok(i18n.exists("notes.meeting.meetingLimitReached"));
+  assert.equal(toast.description, i18n.t("notes.meeting.meetingLimitReached"));
+  assert.deepEqual(
+    toast.actions.map((action) => action.label),
+    [i18n.t("sidebar.viewPlans"), i18n.t("providerErrors.openSettings")]
+  );
+  for (const action of toast.actions) action.onClick();
+  assert.deepEqual(globalThis.__openedSections, ["plansBilling", "noteRecording"]);
 });

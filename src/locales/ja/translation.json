@@ -3286,7 +3286,13 @@
           "wordsValue": "{{used}} / {{limit}} 語",
           "wordsLeft": "過去 7 日間の残り {{remaining}} 語",
           "rolling": "過去 7 日間で集計します。ローカルモデルとご自身の API キーは無制限です。",
-          "limitReached": "上限に達しました。ローカルモデルとご自身の API キーは引き続き使えます。"
+          "limitReached": "上限に達しました。ローカルモデルとご自身の API キーは引き続き使えます。",
+          "cloudDictation": "クラウドディクテーション",
+          "cloudMeetings": "クラウド会議文字起こし",
+          "meetingHoursValue": "{{used}} / {{limit}} 時間",
+          "meetingHoursMonthly": "{{date}} にリセットされます。ローカルモデルとご自身の API キーは無制限です。",
+          "meetingHoursAlmost": "今月の上限に近づいています。ローカルモデルとご自身の API キーは無制限です。",
+          "meetingHoursReached": "{{date}} まで上限に達しています。ローカルモデルとご自身の API キーは引き続き使えます。"
         },
         "stores": {
           "appStore": "App Store",
@@ -4387,6 +4393,7 @@
       "recordingSwitched": "このミーティングを文字起こしするため、「{{title}}」の録音を停止しました。",
       "recordingSwitchedUntitled": "このミーティングを文字起こしするため、前の録音を停止しました。",
       "noteUnavailable": "このノートは利用できなくなったため、録音を開始しませんでした。",
+      "meetingLimitReached": "今月のクラウド会議文字起こしを使い切りました。アップグレードして追加するか、ノート録音を無制限のローカルモデルに切り替えてください。",
       "stoppedAccountChanged": "サインアウトまたはアカウントの切り替えにより、録音を停止しました。",
       "stoppedPolicyUnresolved": "組織の設定を確認できなかったため、録音を停止しました。",
       "stoppedWorkspaceChanged": "ワークスペースを切り替えたため、録音を停止しました。",

@@ -3287,7 +3287,13 @@
           "wordsValue": "{{used}} / {{limit}} parole",
           "wordsLeft": "Restano {{remaining}} parole negli ultimi 7 giorni",
           "rolling": "Conta gli ultimi 7 giorni. I modelli locali e le tue chiavi API sono illimitati.",
-          "limitReached": "Limite raggiunto. I modelli locali e le tue chiavi API funzionano ancora."
+          "limitReached": "Limite raggiunto. I modelli locali e le tue chiavi API funzionano ancora.",
+          "cloudDictation": "Dettatura cloud",
+          "cloudMeetings": "Trascrizione cloud delle riunioni",
+          "meetingHoursValue": "{{used}} / {{limit}} ore",
+          "meetingHoursMonthly": "Si azzera il {{date}}. I modelli locali e le tue chiavi API sono illimitati.",
+          "meetingHoursAlmost": "Quasi al limite di questo mese. I modelli locali e le tue chiavi API sono illimitati.",
+          "meetingHoursReached": "Limite raggiunto fino al {{date}}. I modelli locali e le tue chiavi API funzionano ancora."
         },
         "stores": {
           "appStore": "App Store",
@@ -4304,6 +4310,7 @@
       "recordingSwitched": "Registrazione di “{{title}}” interrotta per trascrivere questa riunione.",
       "recordingSwitchedUntitled": "Registrazione precedente interrotta per trascrivere questa riunione.",
       "noteUnavailable": "Questa nota non è più disponibile, quindi la registrazione non è stata avviata.",
+      "meetingLimitReached": "Hai usato la trascrizione cloud delle riunioni di questo mese. Passa a un piano superiore per averne di più, oppure imposta Registrazione note su un modello locale, che è illimitato.",
       "stoppedAccountChanged": "La registrazione si è interrotta perché sei uscito dall'account o hai cambiato account.",
       "stoppedPolicyUnresolved": "La registrazione si è interrotta perché non è stato possibile verificare le impostazioni della tua organizzazione.",
       "stoppedWorkspaceChanged": "La registrazione si è interrotta perché hai cambiato workspace.",

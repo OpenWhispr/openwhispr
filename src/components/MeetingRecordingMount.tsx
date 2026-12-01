@@ -69,6 +69,8 @@ const MEETING_ERROR_KEYS: Record<string, string> = {
   signInRequired: "notes.meeting.signInRequired",
   // Mid-recording, so no Sign in action: signing in reloads this window and the recording with it.
   signInExpired: "notes.meeting.signInExpired",
+  // The API refuses a new OpenWhispr Cloud meeting past the plan's monthly hours.
+  meetingLimitReached: "notes.meeting.meetingLimitReached",
 };
 
 // Whether the Input 2 prompt is on screen (see the effect that shows it).
@@ -146,17 +148,26 @@ export default function MeetingRecordingMount(): ReactElement | null {
     const errorKey = sentinel === "managedConfig" ? argument : MEETING_ERROR_KEYS[sentinel];
     const needsSignIn = sentinel === "signInRequired";
     const isBusyNotice = sentinel === "recordingInAnotherNote";
+    const overMeetingLimit = sentinel === "meetingLimitReached";
     const message = errorKey ? t(errorKey, { provider: argument }) : error;
     toast({
       title: isBusyNotice ? message : t("notes.meeting.title"),
       description: isBusyNotice ? undefined : message,
       variant: isBusyNotice ? "default" : "destructive",
-      duration: needsSignIn || sentinel === "signInExpired" ? 8000 : undefined,
+      duration: needsSignIn || overMeetingLimit || sentinel === "signInExpired" ? 8000 : undefined,
       actions: needsSignIn
         ? [{ label: t("common.signIn"), onClick: requestSignIn }]
-        : isLocalChoiceRefusal(sentinel)
-          ? providerErrorActions({ settingsTarget: "noteRecording" }, t)
-          : undefined,
+        : overMeetingLimit
+          ? [
+              {
+                label: t("sidebar.viewPlans"),
+                onClick: () => void window.electronAPI?.openSettingsSection?.("plansBilling"),
+              },
+              ...providerErrorActions({ settingsTarget: "noteRecording" }, t),
+            ]
+          : isLocalChoiceRefusal(sentinel)
+            ? providerErrorActions({ settingsTarget: "noteRecording" }, t)
+            : undefined,
     });
     // errorNonce re-fires this toast when the same error repeats back-to-back.
   }, [error, errorNonce, toast, t]);
