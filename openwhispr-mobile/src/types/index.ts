@@ -54,10 +54,12 @@ export interface UserConfig {
   // through keyboardDirectDictationEnabled.
   keyboardDirectDictation?: boolean;
   // The keyboard's typing help (src/lib/keyboardTypingSync.ts), apart from the dictation language.
-  // Unset or null follows the device's languages / the typing language; haptics default on.
+  // Unset or null follows the device's languages / the typing language; haptics and word
+  // suggestions default on.
   keyboardTypingLanguage?: KeyboardTypingLanguage | null;
   keyboardTypingLayout?: KeyboardTypingLayout | null;
   keyboardHapticsEnabled?: boolean;
+  keyboardSuggestionsEnabled?: boolean;
   // Apple Foundation Models local generation for notes. Default on; users can
   // disable it from AI Models.
   appleLocalIntelligenceEnabled?: boolean;
