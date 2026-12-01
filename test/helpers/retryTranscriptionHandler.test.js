@@ -1313,15 +1313,19 @@ test("silent Sarvam uploads and retries report no speech while a chat take retur
   });
   fetchResponse = () => Response.json({ transcript: " " });
 
+  progressEvents.length = 0;
   const upload = await invokeUpload({ provider: "sarvam", transcriptionMode: "providers" }, wav);
+  assert.ok(progressEvents.some(({ channel }) => channel === "upload-transcription-progress"));
   const { path: filePath } = await handlers.get("save-temp-audio")({}, wav);
   t.after(() => handlers.get("delete-temp-audio")({}, filePath));
+  const draftEvents = [];
   const draft = await handlers.get("transcribe-audio-file-byok")(
-    { sender: { send() {} } },
+    { sender: { send: (channel) => draftEvents.push(channel) } },
     { filePath, provider: "sarvam", transcriptionMode: "providers", purpose: "dictation" }
   );
   assert.equal(draft.success, true);
   assert.equal(draft.text, "");
+  assert.ok(!draftEvents.includes("upload-transcription-progress"));
   assert.equal(upload.code, "NO_SPEECH_DETECTED");
   assert.equal(upload.success, false);
   const retry = await invoke({

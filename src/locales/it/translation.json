@@ -415,6 +415,7 @@
           "transcriptionEndpointNotFound": "Questo indirizzo non accetta trascrizioni.",
           "modelNotFound": "Il modello selezionato non è disponibile presso questo provider.",
           "sarvamSeatBudgetExhausted": "La tua licenza Sarvam AI ha raggiunto il limite di spesa. Aumenta il limite per continuare.",
+          "sarvamNoCredits": "Il tuo account Sarvam AI non ha più crediti. Aggiungi crediti per continuare.",
           "providerStatus": "Il provider ha restituito lo stato {{status}}.",
           "timeout": "Il test di connessione è scaduto.",
           "network": "Impossibile raggiungere il provider.",
@@ -465,7 +466,7 @@
         "line": {
           "requiredByOrganization": "Richiesto dalla tua organizzazione",
           "organizationModelsUnrunnable": "Nessuno dei modelli approvati dalla tua organizzazione funziona su questo computer",
-          "languageNotLocal": "Whisper non trascrive {{languages}}, quindi rileva la lingua da solo. Un provider cloud come Sarvam AI la supporta.",
+          "languageNotLocal": "Whisper non trascrive {{languages}}, quindi rileva la lingua da solo. I provider cloud come Sarvam AI supportano più lingue.",
           "offToFit": "Disattivato per rientrare nello spazio libero di questo computer",
           "failed": "Download non riuscito. Controlla la connessione e riprova"
         },

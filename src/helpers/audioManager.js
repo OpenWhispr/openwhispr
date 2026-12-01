@@ -6021,7 +6021,13 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           return;
         }
         if (!this._activeStreamingConfig?.sarvamFailure) {
-          this.onError?.({ title: "Streaming Error", description: error });
+          if (typeof error === "string") {
+            this.onError?.({ title: "Streaming Error", description: error });
+          } else {
+            // A fatal Sarvam error arrives as IPC error fields, which carry its translation.
+            const failure = errorFromIpcResult(error);
+            this.onError?.({ ...failure, title: "Streaming Error", description: failure.message });
+          }
         }
         if (this.isStreaming) {
           logger.warn("Connection lost during streaming, auto-stopping", {}, "streaming");

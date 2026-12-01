@@ -127,7 +127,11 @@ async function sendPiece(
         // Checked below.
       }
       if (typeof data?.transcript !== "string")
-        throw new Error("Sarvam AI returned an invalid transcript.");
+        throw providerError(PROVIDER_ERROR_CODES.ERROR, {
+          provider: "Sarvam AI",
+          surface: "transcription",
+          model,
+        });
       return data;
     }
     const retryable =
@@ -174,7 +178,12 @@ async function transcribeWithSarvam({
       provider: "Sarvam AI",
       surface: "transcription",
     });
-  if (!["saaras:v4", "saaras:v3"].includes(model)) throw new Error("Unsupported Sarvam model");
+  if (!["saaras:v4", "saaras:v3"].includes(model))
+    throw providerError(PROVIDER_ERROR_CODES.MODEL_NOT_FOUND, {
+      provider: "Sarvam AI",
+      surface: "transcription",
+      model,
+    });
   signal?.throwIfAborted();
   const dir = await fs.mkdtemp(path.join(getSafeTempDir(), "ow-sarvam-"));
   try {

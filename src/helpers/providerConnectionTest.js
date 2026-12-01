@@ -480,6 +480,14 @@ async function testProviderConnection(
       fetchImpl,
       async (response) => {
         if (response.status === 400 || response.status === 422) return null;
+        // 402 means Sarvam accepted the key but the account has no credit left.
+        if (response.status === 402) {
+          return {
+            status: response.status,
+            errorCode: "sarvamNoCredits",
+            error: "Your Sarvam AI account has no credits left. Add credits to continue.",
+          };
+        }
         if (
           response.status === 429 &&
           (await readJson(response))?.error?.code === "seat_budget_exhausted_error"

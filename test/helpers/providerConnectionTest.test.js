@@ -1172,6 +1172,16 @@ test("Sarvam setup distinguishes an exhausted seat budget from a temporary rate 
   assert.ok(!spent.unverified);
   assert.equal((await check("rate_limit_exceeded_error")).unverified, true);
 });
+
+test("Sarvam setup says an accepted key's account has no credits", async () => {
+  const result = await testProviderConnection(
+    { provider: "sarvam", apiKey: "supplied" },
+    async () => Response.json({ error: { code: "insufficient_quota_error" } }, { status: 402 })
+  );
+  assert.equal(result.success, false);
+  assert.equal(result.errorCode, "sarvamNoCredits");
+  assert.ok(!result.unverified);
+});
 // What ElevenLabs answers a request that carries no audio, once it has accepted the key.
 const ELEVENLABS_NO_AUDIO = {
   detail: {

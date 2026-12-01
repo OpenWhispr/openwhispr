@@ -15093,8 +15093,11 @@ class IPCHandlers {
                 // An assistant voice take is waiting on its answer like a dictation.
                 ...(resolvedPurpose !== "dictation" && SARVAM_UPLOAD_LIMITS),
                 timestamps,
-                onProgress: (payload) =>
-                  event.sender.send("upload-transcription-progress", payload),
+                // Only uploads show progress; a voice take would move a queued upload's bar.
+                ...(resolvedPurpose !== "dictation" && {
+                  onProgress: (payload) =>
+                    event.sender.send("upload-transcription-progress", payload),
+                }),
               }).catch((error) => {
                 // The chat mic uses an empty success for silence. Uploads display the error code.
                 if (resolvedPurpose === "dictation" && error.code === "NO_SPEECH_DETECTED")

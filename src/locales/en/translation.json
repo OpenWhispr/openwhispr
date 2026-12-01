@@ -415,6 +415,7 @@
           "transcriptionEndpointNotFound": "Nothing takes transcriptions at this address.",
           "modelNotFound": "The selected model is not available from this provider.",
           "sarvamSeatBudgetExhausted": "Your Sarvam AI seat has reached its spending limit. Raise the limit to continue.",
+          "sarvamNoCredits": "Your Sarvam AI account has no credits left. Add credits to continue.",
           "providerStatus": "The provider returned status {{status}}.",
           "timeout": "The connection test timed out.",
           "network": "The provider could not be reached.",
@@ -465,7 +466,7 @@
         "line": {
           "requiredByOrganization": "Required by your organization",
           "organizationModelsUnrunnable": "None of the models your organization approved runs on this computer",
-          "languageNotLocal": "Whisper doesn't transcribe {{languages}}, so it detects the language itself. A cloud provider such as Sarvam AI supports it.",
+          "languageNotLocal": "Whisper doesn't transcribe {{languages}}, so it detects the language itself. Cloud providers such as Sarvam AI cover more languages.",
           "offToFit": "Off to fit the free space on this computer",
           "failed": "Couldn't download. Check your connection and retry"
         },

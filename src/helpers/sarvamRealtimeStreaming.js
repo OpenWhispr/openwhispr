@@ -74,7 +74,13 @@ class SarvamRealtimeStreaming {
         surface: "transcription",
       });
     }
-    if (model !== "saaras:v4" && model !== "saaras:v3") throw new Error("Unsupported Sarvam model");
+    if (model !== "saaras:v4" && model !== "saaras:v3") {
+      throw providerError(PROVIDER_ERROR_CODES.MODEL_NOT_FOUND, {
+        provider: "Sarvam AI",
+        surface: "transcription",
+        model,
+      });
+    }
     this.model = model;
     const url = new URL("wss://api.sarvam.ai/speech-to-text-realtime/ws");
     const hint = sarvamLanguage(language);

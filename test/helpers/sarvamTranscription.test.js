@@ -383,7 +383,7 @@ mediaTest(
         apiKey: "dummy",
         fetchImpl: async () => new Response("<html>gateway</html>"),
       }),
-      /invalid transcript/
+      { code: "PROVIDER_ERROR", messageKey: "providerErrors.unknown" }
     );
     let calls = 0;
     await assert.rejects(

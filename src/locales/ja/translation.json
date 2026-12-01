@@ -415,6 +415,7 @@
           "transcriptionEndpointNotFound": "このアドレスでは文字起こしを受け付けていません。",
           "modelNotFound": "選択したモデルはこのプロバイダーでは利用できません。",
           "sarvamSeatBudgetExhausted": "Sarvam AI のシートに設定された利用上限に達しました。続行するには上限を引き上げてください。",
+          "sarvamNoCredits": "Sarvam AI アカウントのクレジットが残っていません。続行するにはクレジットを追加してください。",
           "providerStatus": "プロバイダーがステータス {{status}} を返しました。",
           "timeout": "接続テストがタイムアウトしました。",
           "network": "プロバイダーに接続できませんでした。",
@@ -465,7 +466,7 @@
         "line": {
           "requiredByOrganization": "組織によって必須に設定されています",
           "organizationModelsUnrunnable": "組織が承認したモデルはどれもこのコンピュータでは動作しません",
-          "languageNotLocal": "Whisper は{{languages}}を文字起こしできないため、言語を自動で判別します。Sarvam AI などのクラウドプロバイダーは対応しています。",
+          "languageNotLocal": "Whisper は{{languages}}を文字起こしできないため、言語を自動で判別します。Sarvam AI などのクラウドプロバイダーは、より多くの言語に対応しています。",
           "offToFit": "このコンピュータの空き容量に収めるためオフにしています",
           "failed": "ダウンロードできませんでした。接続を確認して再試行してください"
         },

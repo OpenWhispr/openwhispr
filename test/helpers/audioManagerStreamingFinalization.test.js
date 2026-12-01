@@ -1692,7 +1692,40 @@ test("other streaming providers still surface a dropped stream and auto-stop", a
   raise("Connection lost");
 
   assert.equal(errors[0].title, "Streaming Error");
+  assert.equal(errors[0].description, "Connection lost");
   assert.ok(manager._streamingStopPromise, "the recording auto-stops");
+  await manager._streamingStopPromise;
+});
+
+test("a stream error sent as IPC fields shows its message and translation", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  useManagedOrukeetSettings();
+  installCapture(t);
+  let raise;
+  const provider = startingOrukeetProvider({
+    onError: (listener) => {
+      raise = listener;
+      return () => {};
+    },
+    finalizeAcknowledged: false,
+  });
+  const { manager, errors } = createStartingManager(AudioManager, {
+    providerName: "openai-realtime",
+    provider,
+  });
+
+  assert.equal(await manager.startStreamingRecording(), true);
+  raise({
+    error: "Sarvam AI took too long to respond.",
+    code: "PROVIDER_TIMEOUT",
+    messageKey: "providerErrors.timeout",
+    messageParams: { provider: "Sarvam AI" },
+  });
+
+  assert.equal(errors[0].description, "Sarvam AI took too long to respond.");
+  assert.equal(errors[0].code, "PROVIDER_TIMEOUT");
+  assert.equal(errors[0].messageKey, "providerErrors.timeout");
+  assert.deepEqual(errors[0].messageParams, { provider: "Sarvam AI" });
   await manager._streamingStopPromise;
 });
 

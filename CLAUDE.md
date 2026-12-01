@@ -468,7 +468,8 @@ Non-secret env vars persisted to `.env` (via `saveAllKeysToEnvFile()`):
 76 languages supported, defined in `src/config/languageRegistry.json` and read through
 `src/utils/languageSupport.ts`:
 
-- Each entry has a two-letter code, label, flag, and per-engine support flags
+- Each entry has a language code (ISO 639-1, ISO 639-3 where no two-letter code exists, or a
+  regional tag such as `zh-CN`), label, flag, and per-engine support flags
   (`whisper`, `parakeet`, `assemblyai`) — 68 Whisper, 26 Parakeet, 7 AssemblyAI. Eight Indian
   languages (`brx`, `doi`, `kok`, `ks`, `mai`, `mni`, `or`, `sat`) carry `sttProviders: ["sarvam"]`:
   only Sarvam transcribes them, so every other cloud provider, OpenWhispr Cloud included, leaves the

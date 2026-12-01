@@ -4249,6 +4249,7 @@
           "transcriptionEndpointNotFound": "لا يستقبل هذا العنوان طلبات التفريغ الصوتي.",
           "modelNotFound": "النموذج المحدد غير متوفر من هذا المزود.",
           "sarvamSeatBudgetExhausted": "بلغ حساب المستخدم الخاص بك في Sarvam AI حد الإنفاق المخصص له. ارفع الحد للمتابعة.",
+          "sarvamNoCredits": "لم يتبق أي رصيد في حسابك على Sarvam AI. أضف رصيدًا للمتابعة.",
           "providerStatus": "أعاد المزود رمز الحالة {{status}}.",
           "timeout": "انتهت مهلة اختبار الاتصال.",
           "network": "تعذر الوصول إلى المزود.",
@@ -4299,7 +4300,7 @@
         "line": {
           "requiredByOrganization": "مطلوب من مؤسستك",
           "organizationModelsUnrunnable": "لا يعمل أي من النماذج التي وافقت عليها مؤسستك على هذا الكمبيوتر",
-          "languageNotLocal": "لا يدعم Whisper نسخ {{languages}}، لذا يكتشف اللغة بنفسه. يدعمها موفّر سحابي مثل Sarvam AI.",
+          "languageNotLocal": "لا يدعم Whisper نسخ {{languages}}، لذا يكتشف اللغة بنفسه. يغطي موفّرو الخدمات السحابية مثل Sarvam AI لغات أكثر.",
           "offToFit": "متوقف ليتسع في المساحة الحرة على هذا الحاسوب",
           "failed": "تعذّر التنزيل. تحقّق من اتصالك وأعد المحاولة"
         },
