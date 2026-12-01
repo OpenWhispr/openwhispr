@@ -278,7 +278,7 @@ function stopHarness(identifications) {
   });
   vm.runInContext(
     `${sliceBetween("const stopLiveSpeakerIdentification =", "const startLiveSpeakerIdentification =")}
-     ${sliceBetween("const captureMeetingDiarizationState =", "const attachMeetingStreamingHandlers =")}
+     ${sliceBetween("const meetingClockByPcm =", "const attachMeetingStreamingHandlers =")}
      globalThis.stopLiveSpeakerIdentification = stopLiveSpeakerIdentification;
      globalThis.captureMeetingDiarizationState = captureMeetingDiarizationState;`,
     ctx

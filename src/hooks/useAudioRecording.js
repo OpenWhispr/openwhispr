@@ -15,7 +15,7 @@ import {
 } from "../utils/permissions";
 import { getCachedPlatform } from "../utils/platform";
 import { needsSttConfigBeforeStart } from "../helpers/sttConfigPolicy";
-import { isByokAssemblyAiStream, isManagedOrukeetStream } from "../helpers/transcriptionFallback";
+import { holdsAudioUntilConnected, isByokAssemblyAiStream } from "../helpers/transcriptionFallback";
 import {
   effectiveLocalHistoryEnabled,
   isAgentAllowed,
@@ -345,12 +345,16 @@ export const useAudioRecording = (toast, options = {}) => {
 
         const usesStreaming = manager.shouldUseStreaming();
         const providerName = usesStreaming ? manager.getStreamingProviderName?.() : null;
-        const { cloudTranscriptionMode } = getSettings();
-        const managedOrukeet = isManagedOrukeetStream({ providerName, cloudTranscriptionMode });
-        const startEffectsOnReport =
-          managedOrukeet || isByokAssemblyAiStream({ providerName, cloudTranscriptionMode });
-        startEffectsOnReportRef.current = startEffectsOnReport;
-        startCuePendingRef.current = startEffectsOnReport;
+        if (providerName === "sarvam" && stopRequestedDuringStartRef.current) return false;
+        const streamRoute = {
+          providerName,
+          cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
+        };
+        const connectsPerRecording =
+          usesStreaming &&
+          (holdsAudioUntilConnected(streamRoute) || isByokAssemblyAiStream(streamRoute));
+        startEffectsOnReportRef.current = connectsPerRecording;
+        startCuePendingRef.current = connectsPerRecording;
         const didStart = usesStreaming
           ? await manager.startStreamingRecording()
           : await manager.startRecording();
@@ -427,6 +431,16 @@ export const useAudioRecording = (toast, options = {}) => {
       stopRequestedDuringStartRef.current = true;
       setIsPreparing(false);
       setIsStopping(true);
+      const manager = audioManagerRef.current;
+      const state = manager?.getState();
+      if (
+        state?.isStreamingStartInProgress &&
+        manager.getActiveStreamingProviderName() === "sarvam"
+      ) {
+        if (!state.isRecording) return manager.cancelStreamingRecording();
+        void playStopCue();
+        return manager.stopStreamingRecording();
+      }
       const wasRecording = wasRecordingRef.current;
       if (audioManagerRef.current?.stopStreamingCaptureDuringStart?.() && wasRecording) {
         void playStopCue();

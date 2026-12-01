@@ -1,3 +1,8 @@
+import {
+  resolveSarvamInputLanguage,
+  sarvamKeyterms,
+  sarvamTranscriptLanguage,
+} from "../utils/sarvam.js";
 import { refreshEnterpriseIdentityForUse } from "../stores/enterpriseIdentityStore.ts";
 import { selfHostedSttRequest } from "./selfHostedSttHeaders.js";
 import i18n from "../i18n";
@@ -10,7 +15,13 @@ import logger from "../utils/logger";
 import { assertValidCleanupOutput } from "../utils/cleanupOutput";
 import { isAzureOpenAIEndpoint } from "../utils/urlUtils";
 import { withSessionRefresh } from "../lib/auth";
-import { getBaseLanguageCode, getLanguageLabel } from "../utils/languageSupport";
+import {
+  getBaseLanguageCode,
+  getCloudTranscriptionLanguageHint,
+  getLanguageLabel,
+  getProviderLanguageHint,
+  getWhisperLanguageHint,
+} from "../utils/languageSupport";
 import { convertToWav, needsWavConversion } from "../utils/audioContainer";
 import {
   applyChineseScript,
@@ -108,8 +119,9 @@ import {
   resolveSelfHostedTranscriptionModel,
 } from "./selfHostedTranscription";
 import {
+  holdsAudioUntilConnected,
+  isSarvamAccountFailure,
   isByokAssemblyAiStream,
-  isManagedOrukeetStream,
   isTranscriptionPolicyRefusal,
   resolveStreamingFallbackTarget,
   resolveStreamingStartFallback,
@@ -391,7 +403,8 @@ function resolveReasoningRoute(
   voiceAgentRequested,
   translationRequested,
   screenContext,
-  detectedLanguage
+  detectedLanguage,
+  transcriptLanguage
 ) {
   const wakeWordLanguage = resolveWakeWordLanguage(settings, detectedLanguage, text);
   const cleanup = selectResolvedLLMConfig(settings, "dictationCleanup");
@@ -450,7 +463,8 @@ function resolveReasoningRoute(
   // raise the cleanup-failed toast (#2091).
   const cleanupConfig = {
     ...getCleanupLanguageContext(
-      translationRequested ? settings.translationSourceLanguage : settings.preferredLanguage,
+      transcriptLanguage ??
+        (translationRequested ? settings.translationSourceLanguage : settings.preferredLanguage),
       settings.chineseScriptPreference
     ),
     inferenceScope: /** @type {const} */ ("dictationCleanup"),
@@ -592,6 +606,11 @@ const STREAMING_PROVIDERS = {
     onSessionEnd: (cb) => window.electronAPI.onAssemblyAiSessionEnd(cb),
   },
   "openai-realtime": makeDictationRealtimeProvider("openai-realtime"),
+  sarvam: {
+    ...makeDictationRealtimeProvider("sarvam"),
+    finalizeAcknowledged: true,
+    finalize: () => window.electronAPI.dictationRealtimeFinalize(),
+  },
   orukeet: {
     ...makeDictationRealtimeProvider("orukeet"),
     finalizeAcknowledged: true,
@@ -658,16 +677,12 @@ const MANAGED_TRANSCRIPTION_SPEC = {
   }),
 };
 
-// Rejects a transcript that only recites the accepted keyterms and strips a recital
-// after the speech. Main returns the keyterms the transcript was made with: a request
-// refused over its keyterms goes again without them, and then nothing can be recited.
-// Fewer than two accepted keyterms are never an echo, nor is speech that stays inside
-// one of them. The user's own words are checked on their own only when shared words
-// were accepted beside them (see isDictionaryEcho).
-function rejectOrStripElevenLabsEcho(text, acceptedKeyterms, settings) {
+// One spoken keyterm is valid dictation. Check a personal-only recital when the
+// request also included shared hints, using only terms the provider received.
+function rejectOrStripKeytermEcho(text, acceptedKeyterms, settings, sanitizeKeyterms) {
   if (acceptedKeyterms.length < 2 || isSingleKeytermUtterance(text, acceptedKeyterms)) return text;
   const sentPrompt = acceptedKeyterms.join(", ");
-  const personal = new Set(sanitizeElevenLabsKeyterms(getPersonalDictionaryWords(settings)));
+  const personal = new Set(sanitizeKeyterms(getPersonalDictionaryWords(settings)));
   const personalKeyterms = acceptedKeyterms.filter((term) => personal.has(term));
   if (
     matchesDictionaryPrompt(text, sentPrompt) ||
@@ -704,6 +719,22 @@ const PROXY_TRANSCRIPTION_PROVIDERS = {
       language,
       prompt: dictionaryPrompt || undefined,
     }),
+  },
+  sarvam: {
+    displayName: "Sarvam AI",
+    ipc: () => window.electronAPI?.proxySarvamTranscription,
+    buildPayload: ({ audioBuffer, model, language, apiSettings, sarvamMode, sarvamCaptureId }) => ({
+      audioBuffer,
+      model,
+      language,
+      sarvamMode: sarvamMode ?? apiSettings.sarvamMode,
+      ...(sarvamCaptureId && { sarvamCaptureId }),
+      ...(model === "saaras:v4" && {
+        keyterms: sarvamKeyterms(getEffectiveDictionaryWords(apiSettings)),
+      }),
+    }),
+    rejectOrStripEcho: ({ text }, { keyterms = [] }, settings) =>
+      rejectOrStripKeytermEcho(text, keyterms, settings, sarvamKeyterms),
   },
   mistral: {
     displayName: "Mistral",
@@ -744,8 +775,9 @@ const PROXY_TRANSCRIPTION_PROVIDERS = {
       language,
       keyterms: sanitizeElevenLabsKeyterms(getEffectiveDictionaryWords(apiSettings)),
     }),
-    rejectOrStripEcho: ({ text, acceptedKeyterms = [] }, { apiSettings }) =>
-      rejectOrStripElevenLabsEcho(text, acceptedKeyterms, apiSettings),
+    // Scribe can retry without refused hints. Only its final request could leave an echo.
+    rejectOrStripEcho: ({ text, acceptedKeyterms = [] }, _payload, settings) =>
+      rejectOrStripKeytermEcho(text, acceptedKeyterms, settings, sanitizeElevenLabsKeyterms),
   },
   xai: {
     displayName: "xAI",
@@ -902,6 +934,8 @@ class AudioManager {
     this.stopRequestedDuringStreamingStart = false;
     this._streamingStopPromise = null;
     this._streamingStopMode = null;
+    this._connectingCaptureStop = null;
+    this._cancelPendingStreamingFinal = null;
     this._streamingSessionGeneration = 0;
     this._streamingCancellationGeneration = 0;
     this._activeTranscriptionAbortController = null;
@@ -1081,11 +1115,11 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   // When translation is unreachable, skipped or fails, the source transcript is
   // what gets pasted, so it must be scripted as the STT language — otherwise a
   // failed ja → zh-CN run would run Japanese through OpenCC (会議の資料 → 会议の数据).
-  getEffectiveOutputLanguage(settings) {
+  getEffectiveOutputLanguage(settings, transcriptLanguage) {
     if (this.translationRequested && this.translationApplied) {
       return settings.translationTargetLanguage || "auto";
     }
-    return this.getEffectiveSttLanguage(settings);
+    return transcriptLanguage ?? this.getEffectiveSttLanguage(settings);
   }
 
   // Whisper only accepts language "zh"; script (简体/繁體) is applied here. See #975.
@@ -1101,19 +1135,23 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   }
 
   // Cleanup runs before the translate step, so it still works in the STT language.
-  getEffectiveCleanupLanguageContext(settings) {
+  getEffectiveCleanupLanguageContext(settings, transcriptLanguage) {
     return getCleanupLanguageContext(
-      this.getEffectiveSttLanguage(settings),
+      transcriptLanguage ?? this.getEffectiveSttLanguage(settings),
       settings.chineseScriptPreference
     );
   }
 
-  finalizeChineseScript(text, settings = getSettings(), { afterCleanup = false } = {}) {
+  finalizeChineseScript(
+    text,
+    settings = getSettings(),
+    { afterCleanup = false, transcriptLanguage } = {}
+  ) {
     // A selection edit has already applied its explicit language instruction.
     // A dictation-wide script preference must not rewrite that document again.
     if (this.pendingSelectionEdit) return text;
     const target = resolveChineseScriptTarget(
-      this.getEffectiveOutputLanguage(settings),
+      this.getEffectiveOutputLanguage(settings, transcriptLanguage),
       settings.chineseScriptPreference,
       text
     );
@@ -1400,7 +1438,17 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   }
 
   getStreamingProvider(name) {
-    return STREAMING_PROVIDERS[name];
+    const provider = STREAMING_PROVIDERS[name];
+    const captureId = this._activeStreamingConfig?.sarvamCaptureId;
+    if (name === "sarvam" && captureId) {
+      return {
+        ...provider,
+        send: (buffer) => window.electronAPI.dictationRealtimeSend(buffer, captureId),
+        finalize: () => window.electronAPI.dictationRealtimeFinalize(captureId),
+        stop: () => window.electronAPI.dictationRealtimeStop(captureId),
+      };
+    }
+    return provider;
   }
 
   // The provider the active streaming session started on. The sttConfig can be
@@ -1416,7 +1464,11 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     if (this._activeStreamingSessionId !== sessionId) return;
     this._activeStreamingSessionId = null;
     this._activeStreamingProviderName = null;
+    this._activeStreamingConfig?.unsubscribeAccountRetirement?.();
+    if (this._activeStreamingConfig?.sarvamCaptureId)
+      window.electronAPI?.releaseSarvamDictation?.(this._activeStreamingConfig.sarvamCaptureId);
     this._activeStreamingConfig = null;
+    this._connectingCaptureStop = null;
     this._activePipelineOptions = undefined;
     this._assemblyAiAudioQueue?.cancel();
     this._assemblyAiAudioQueue = null;
@@ -2384,6 +2436,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   cancelProcessing() {
     this._cancelActivationCapture(this._activeProcessingPipeline?.activationCapture);
     if (this.isProcessing) {
+      if (this._connectingCaptureStop && this.streamingStartInProgress) {
+        void this.cancelStreamingRecording();
+        return true;
+      }
       this._processingCancellationGeneration = (this._processingCancellationGeneration ?? 0) + 1;
       if (this._earlyStreamingCaptureStop && !this._streamingStopPromise) {
         void this.cancelStreamingRecording();
@@ -3541,7 +3597,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     };
     const runCleanup = async (currentText) => {
       if (cleanup.mode === "cloudReason") {
-        const context = this.getEffectiveCleanupLanguageContext(settings);
+        const context = this.getEffectiveCleanupLanguageContext(
+          settings,
+          route.cleanupConfig?.language
+        );
         const customPrompt = this.getCustomPrompt();
         const reasonResult = await withSessionRefresh(async () => {
           const res = await window.electronAPI.cloudReason(currentText, {
@@ -3591,7 +3650,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         runCleanup,
         runTranslate,
         shouldTranslate: shouldRunTranslateStep(
-          settings.translationSourceLanguage,
+          route.cleanupConfig?.language ?? settings.translationSourceLanguage,
           settings.translationTargetLanguage
         ),
         translateIsCloud: route.config?.provider === "openwhispr",
@@ -3673,7 +3732,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         },
       });
       if (wasCancelled()) return result;
-      return this.finalizeChineseScript(result, getSettings(), { afterCleanup: scriptHandled });
+      return this.finalizeChineseScript(result, getSettings(), {
+        afterCleanup: scriptHandled,
+        transcriptLanguage: options.transcriptLanguage,
+      });
     } catch (error) {
       attachTranscript(error, text);
       throw error;
@@ -3684,7 +3746,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     text,
     source,
     wasCancelled = neverCancelled,
-    { cleanedText, onScriptHandled } = {}
+    { cleanedText, transcriptLanguage, onScriptHandled } = {}
   ) {
     const normalizedText = typeof text === "string" ? text.trim() : "";
 
@@ -3792,7 +3854,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           agentName,
           this.voiceAgentRequested,
           this.translationRequested,
-          screenContext
+          screenContext,
+          undefined,
+          transcriptLanguage
         );
         if (this.translationRequested && route.kind !== "translation") {
           this.notifyTranslationFallback("unreachable");
@@ -3807,7 +3871,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
             agentName,
             route,
             cleanup: {
-              mode: "model",
+              mode: isCloud ? "cloudReason" : "model",
               model: cleanupModel,
               log: { level: "warn", channel: "notes", extra: { source } },
             },
@@ -4057,7 +4121,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     const timings = {};
     const settings = getSettings();
     const isCloudCleanup = isCloudCleanupMode();
-    const language = getBaseLanguageCode(this.getEffectiveSttLanguage(settings));
+    const language = getCloudTranscriptionLanguageHint(this.getEffectiveSttLanguage(settings));
 
     const arrayBuffer = await audioBlob.arrayBuffer();
     const audioSizeBytes = audioBlob.size;
@@ -4302,7 +4366,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     let requestController = null;
     let unsubscribePolicy;
     const apiSettings = getSettings();
-    const language = getBaseLanguageCode(this.getEffectiveSttLanguage(apiSettings));
+    const inputLanguage = metadata.sarvamInputLanguage ?? this.getEffectiveSttLanguage(apiSettings);
+    const language = getBaseLanguageCode(inputLanguage);
     const allowLocalFallback = apiSettings.allowLocalFallback;
     const fallbackModel = apiSettings.fallbackWhisperModel || "base";
 
@@ -4336,7 +4401,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       // Route before reading a key: the resolver's fail-closed guards name the
       // real problem (a realtime-only provider, or its missing key), whereas the
       // key read blames the OpenAI key for a provider that never uses it.
-      const route = managedResolution ? null : this.resolveBatchRoute(apiSettings, model);
+      const route = managedResolution
+        ? null
+        : this.resolveBatchRoute(apiSettings, model, language ?? "auto");
       requestController = new AbortController();
       this._activeTranscriptionAbortController = requestController;
       const selection = {
@@ -4362,7 +4429,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       });
       unsubscribePolicy = usePolicyStore.subscribe(stopIfDisallowed);
       stopIfDisallowed();
-      const apiKey = managedResolution ? null : await this.getAPIKey();
+      const apiKey =
+        managedResolution || route.provider === "sarvam" ? null : await this.getAPIKey();
       requestController?.signal.throwIfAborted();
       const optimizedAudio = audioBlob;
 
@@ -4386,11 +4454,13 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           audioBuffer,
           durationSeconds,
           model,
-          language,
+          language: getProviderLanguageHint(managedResolution?.provider ?? provider, language),
           apiSettings,
           managedResolution,
           mimeType: optimizedAudio.type || "audio/webm",
           dictionaryPrompt: proxyDictionaryPrompt,
+          sarvamMode: metadata.sarvamMode,
+          sarvamCaptureId: metadata.sarvamCaptureId,
           priorityDictionaryPrompt: this.getWhisperPrompt(apiSettings, priorityDictionary),
           keyterms: limitBatchKeyterms(this.getKeyterms()),
         };
@@ -4403,6 +4473,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         let result;
         try {
           requestController.signal.throwIfAborted();
+          if (wasCancelled()) throw new DOMException("Dictation cancelled", "AbortError");
           result = await call(proxyPayload);
         } catch (err) {
           throw classifyProxyFailure(err);
@@ -4415,7 +4486,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         }
         let proxyText = result?.text;
         if (proxySpec.rejectOrStripEcho) {
-          proxyText = proxySpec.rejectOrStripEcho(result, proxyArgs);
+          proxyText = proxySpec.rejectOrStripEcho(result, proxyPayload, apiSettings);
         } else if (payloadSendsDictionaryBias(proxyPayload)) {
           const proxyEchoPrompt = proxySpec.echoPrompt?.(proxyArgs) ?? proxyDictionaryPrompt;
           proxyText = this.stripTrailingDictionaryEcho(proxyText, proxyEchoPrompt);
@@ -4439,7 +4510,13 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         }
         timings.transcriptionProcessingDurationMs = Math.round(performance.now() - apiCallStart);
         const reasoningStart = performance.now();
+        const transcriptLanguage = sarvamTranscriptLanguage(
+          providerName,
+          proxyPayload.sarvamMode,
+          inputLanguage
+        );
         const text = await this.processTranscription(proxyText, providerName, wasCancelled, {
+          ...(transcriptLanguage && { transcriptLanguage }),
           // A rewrite of a transcript that recited the dictionary still carries the recital.
           cleanedText: proxyText === result.text ? result.cleanedText : undefined,
         });
@@ -4517,8 +4594,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       formData.append("file", uploadAudio, `audio.${extension}`);
       formData.append("model", model);
 
-      if (language && model !== "orukeet-v0.1.0") {
-        formData.append("language", language);
+      if (route.language && model !== "orukeet-v0.1.0") {
+        formData.append("language", route.language);
       }
 
       const endpoint = this.getTranscriptionEndpoint(route);
@@ -4638,7 +4715,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           formDataFields: [
             "file",
             "model",
-            language && language !== "auto" ? "language" : null,
+            formData.has("language") ? "language" : null,
             shouldStream ? "stream" : null,
             requestsSegments ? "response_format" : null,
           ].filter(Boolean),
@@ -4836,7 +4913,13 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       }
     } catch (error) {
       requestController?.signal.throwIfAborted();
-      if (error.name === "AbortError" || isTranscriptionPolicyRefusal(error)) throw error;
+      if (
+        error.name === "AbortError" ||
+        error.code === "AUTH_CONTEXT_CHANGED" ||
+        error.code === "PROVIDER_CREDENTIAL_CHANGED" ||
+        isTranscriptionPolicyRefusal(error)
+      )
+        throw error;
       if (error.selectionEditFatal) {
         throw error;
       }
@@ -4856,9 +4939,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         try {
           const arrayBuffer = await audioBlob.arrayBuffer();
           const options = { model: fallbackModel };
-          if (language && language !== "auto") {
-            options.language = language;
-          }
+          const whisperLanguage = getWhisperLanguageHint(inputLanguage);
+          if (whisperLanguage) options.language = getBaseLanguageCode(whisperLanguage);
 
           const result = await window.electronAPI.transcribeLocalWhisper(arrayBuffer, options);
 
@@ -4866,7 +4948,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
             const text = await this.processTranscription(
               result.text,
               "local-fallback",
-              wasCancelled
+              wasCancelled,
+              { transcriptLanguage: whisperLanguage || "auto" }
             );
             if (text) {
               return { success: true, text, rawText: result.text, source: "local-fallback" };
@@ -4919,7 +5002,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
   // Local-vs-cloud is decided upstream, so useLocalWhisper is forced off here:
   // the local→cloud fallback resolves its cloud endpoint through this too.
-  resolveBatchRoute(settings, deploymentName = "") {
+  resolveBatchRoute(settings, deploymentName = "", effectiveLanguage) {
     const provider = settings.cloudTranscriptionProvider || "openai";
     const route = resolveTranscriptionRoute({
       settings: {
@@ -4935,7 +5018,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       hasProviderKey: isStreamingOnlySelection(provider, deploymentName)
         ? Boolean(getTranscriptionApiKey(provider, settings))
         : undefined,
-      request: { model: deploymentName },
+      request: { model: deploymentName, effectiveLanguage },
     });
     if (route.transport === "error") {
       const error = new Error(route.message);
@@ -5343,6 +5426,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       return route === "orukeet" && Boolean(isSignedInOverride ?? s.isSignedIn);
     }
 
+    if (s.cloudTranscriptionMode === "byok" && s.cloudTranscriptionProvider === "sarvam") {
+      return Boolean(s.sarvamApiKey);
+    }
+
     // Corti (BYOK) streams over its own WSS — independent of OpenWhispr Cloud.
     if (s.cloudTranscriptionProvider === "corti" && s.cloudTranscriptionMode === "byok") {
       return !!(s.cortiClientId && s.cortiClientSecret);
@@ -5585,6 +5672,19 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     return blob;
   }
 
+  async collectStreamingFallbackAudio() {
+    try {
+      return await this.mergeRecordedSegments(this._streamingFallbackSegments);
+    } catch (error) {
+      logger.warn(
+        "Failed to merge streaming fallback audio",
+        { error: error.message },
+        "streaming"
+      );
+      return this.getLargestRecordedSegment(this._streamingFallbackSegments);
+    }
+  }
+
   async replaceStreamingMic(replacement, previous) {
     if (!this.streamingProcessor || !this.streamingAudioContext) {
       throw new Error("Streaming audio pipeline is unavailable");
@@ -5650,7 +5750,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       if (res.code === "FEATURE_NOT_ENABLED") this.invalidateSttConfig();
       this.streamingFallbackReason = fallbackReason;
       logger.warn(
-        "Managed Orukeet session unavailable, falling back to batch recording",
+        "Streaming session unavailable, falling back to batch recording",
         { code: res.code, status: res.status, reason: fallbackReason, error: res.error },
         "streaming"
       );
@@ -5663,9 +5763,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         limit: Number.isFinite(res.details.limit) ? res.details.limit : 2000,
       });
     }
-    const err = new Error(res.error || "Failed to start streaming session");
-    err.code = res.code;
-    err.messageKey = res.messageKey;
+    const err = errorFromIpcResult({
+      ...res,
+      error: res.error || "Failed to start streaming session",
+    });
     err.networkCode = res.networkCode;
     throw err;
   }
@@ -5722,6 +5823,40 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       this._streamingSpeechGateState = createLocalSpeechGateState();
       this._activeStreamingSessionId = sessionId;
       providerName = this.getStreamingProviderName();
+      this._activeStreamingProviderName = providerName;
+      this._activeStreamingConfig = { ...this.sttConfig };
+      const ownsSession = () => this._activeStreamingSessionId === sessionId;
+      const cancellationGeneration = this._streamingCancellationGeneration;
+      startWasCancelled = () => cancellationGeneration !== this._streamingCancellationGeneration;
+      if (providerName === "sarvam") {
+        const captureId = crypto.randomUUID();
+        const settings = getSettings();
+        this._activeStreamingConfig.sarvamModel = settings.cloudTranscriptionModel;
+        this._activeStreamingConfig.sarvamInputLanguage = resolveSarvamInputLanguage(
+          this.getEffectiveSttLanguage(settings)
+        );
+        this._activeStreamingConfig.sarvamCaptureId = captureId;
+        // Account ownership spans microphone startup, the socket and any batch fallback.
+        this._activeStreamingConfig.unsubscribeAccountRetirement =
+          window.electronAPI?.onDictationRealtimeError?.((error) => {
+            if (
+              !ownsSession() ||
+              error?.code !== "AUTH_CONTEXT_CHANGED" ||
+              error.sarvamCaptureId !== captureId
+            )
+              return;
+            this.lastAudioBlob = null;
+            void this.cancelStreamingRecording();
+            this.onError?.({
+              title: "Streaming Error",
+              description: error.error,
+              code: error.code,
+            });
+          });
+        window.electronAPI?.reserveSarvamDictation?.(captureId);
+      }
+
+      // Sarvam's sender closes over the recording ID reserved above.
       const provider = this.getStreamingProvider(providerName);
       const assemblyAiAudioQueue = isByokAssemblyAiStream({
         providerName,
@@ -5730,11 +5865,6 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         ? createAssemblyAiAudioQueue((frame) => provider.send(frame))
         : null;
       this._assemblyAiAudioQueue = assemblyAiAudioQueue;
-      this._activeStreamingProviderName = providerName;
-      this._activeStreamingConfig = { ...this.sttConfig };
-      const ownsSession = () => this._activeStreamingSessionId === sessionId;
-      const cancellationGeneration = this._streamingCancellationGeneration;
-      startWasCancelled = () => cancellationGeneration !== this._streamingCancellationGeneration;
 
       const t0 = performance.now();
       const prepared = forceDefaultMic ? null : await this.preparedMicCapture.take();
@@ -5813,12 +5943,15 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       // change how this session's stream errors are handled. Only a
       // session whose fallback recorder started has a capture to fail over
       // to; stop finishes that recorder before a refused commit can arrive.
-      const { cloudTranscriptionMode } = getSettings();
-      const managedOrukeet = isManagedOrukeetStream({ providerName, cloudTranscriptionMode });
-      const failsOver = Boolean(this.streamingFallbackRecorder) && managedOrukeet;
-      // These routes cue before the session exists. Hold opening audio across
-      // retries, and pace AssemblyAI's replay and live frames on the same queue.
-      let heldFrames = managedOrukeet ? [] : null;
+      const holdUntilConnected = holdsAudioUntilConnected({
+        providerName,
+        cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
+      });
+      const failsOver = Boolean(this.streamingFallbackRecorder) && holdUntilConnected;
+      // These routes cue the user before their session exists, and main can drop
+      // what reaches a connection it replaces (a warmup for another route, a failed
+      // one, a session retry). So the audio waits here until the session has started.
+      let heldFrames = holdUntilConnected ? [] : null;
       let workletFlushed = false;
 
       this.streamingProcessor.port.onmessage = (event) => {
@@ -5874,7 +6007,11 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       });
 
       const errorCleanup = provider.onError((error) => {
-        if (!ownsSession()) return;
+        if (!ownsSession() || error?.code === "AUTH_CONTEXT_CHANGED") return;
+        if (providerName === "sarvam" && isSarvamAccountFailure(error)) {
+          if (error.sarvamCaptureId !== this._activeStreamingConfig.sarvamCaptureId) return;
+          this._activeStreamingConfig.sarvamFailure = errorFromIpcResult(error);
+        }
         logger.error("Streaming provider error", { error }, "streaming");
         assemblyAiAudioQueue?.cancel();
         // Managed Orukeet refuses a second concurrent recording on the account
@@ -5885,10 +6022,15 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           this._streamingFailoverReason ??= "stream_no_final";
           return;
         }
-        this.onError?.({
-          title: "Streaming Error",
-          description: error,
-        });
+        if (!this._activeStreamingConfig?.sarvamFailure) {
+          if (typeof error === "string") {
+            this.onError?.({ title: "Streaming Error", description: error });
+          } else {
+            // A fatal Sarvam error arrives as IPC error fields, which carry its translation.
+            const failure = errorFromIpcResult(error);
+            this.onError?.({ ...failure, title: "Streaming Error", description: failure.message });
+          }
+        }
         if (this.isStreaming) {
           logger.warn("Connection lost during streaming, auto-stopping", {}, "streaming");
           this.stopStreamingRecording().catch((e) => {
@@ -5964,7 +6106,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         const sessionOptions = buildStreamingSessionOptions({
           providerName,
           settings: streamingSettings,
-          language: this.getEffectiveSttLanguage(streamingSettings),
+          language:
+            this._activeStreamingConfig?.sarvamInputLanguage ??
+            this.getEffectiveSttLanguage(streamingSettings),
           keyterms: this.getKeyterms(),
           voiceAgentRequested: this.voiceAgentRequested,
           pipelineOptions: this._activePipelineOptions,
@@ -5972,6 +6116,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         // Decided from the credentials this session opens with, so a mode
         // switch before stop cannot move its words in or out of Cloud usage.
         this._streamingMeteredByCloud = isCloudMeteredStream(sessionOptions);
+        if (providerName === "sarvam") {
+          this._activeStreamingConfig.sarvamMode = sessionOptions.sarvamMode;
+          sessionOptions.sarvamCaptureId = this._activeStreamingConfig.sarvamCaptureId;
+        }
         const res = await provider.start(sessionOptions);
         // The user is gone: no upgrade prompt, session refresh or retry for this answer.
         if (startWasCancelled()) return res;
@@ -5982,22 +6130,22 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       this._settleStreamingStart();
       if (startWasCancelled()) return false;
 
-      // A managed Orukeet start failure (refused socket, account cap, outage)
-      // keeps this capture: the fallback recorder has held the audio since the
-      // mic opened, and reopening the mic for a batch recording would lose it.
-      if (result.needsFallback && this.streamingFallbackReason && this.streamingFallbackRecorder) {
-        this._streamingFailoverReason = this.streamingFallbackReason;
+      // Even after release, the fallback recorder holds the original capture.
+      // Reopening the microphone would lose it and record past the hotkey.
+      if (
+        result.needsFallback &&
+        (this._connectingCaptureStop ||
+          (this.streamingFallbackReason && this.streamingFallbackRecorder))
+      ) {
+        this._streamingFailoverReason = this.streamingFallbackReason || "session_unavailable";
         this.streamingFallbackReason = null;
         heldFrames = null;
         logger.info(
-          "Managed Orukeet unavailable, recording for the Cloud upload",
-          { reason: this._streamingFailoverReason },
+          "Streaming unavailable, keeping audio for batch transcription",
+          { providerName, reason: this._streamingFailoverReason },
           "streaming"
         );
-        if (this.stopRequestedDuringStreamingStart) {
-          this.stopRequestedDuringStreamingStart = false;
-          return this.stopStreamingRecording();
-        }
+        if (this.stopRequestedDuringStreamingStart) return this._applyDeferredStreamingStop();
         return true;
       }
 
@@ -6037,9 +6185,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       );
 
       if (this.stopRequestedDuringStreamingStart) {
-        this.stopRequestedDuringStreamingStart = false;
-        logger.debug("Applying deferred streaming stop requested during startup", {}, "streaming");
-        return this.stopStreamingRecording();
+        return holdUntilConnected
+          ? this._applyDeferredStreamingStop()
+          : this.stopStreamingRecording();
       }
       return true;
     } catch (error) {
@@ -6098,14 +6246,31 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         errorDescription = error.message;
       }
 
-      this.onError?.(
-        describeMicStartError(error) ?? {
-          code: error.code,
-          messageKey: error.messageKey,
-          title: errorTitle,
-          description: errorDescription,
+      if (providerName === "sarvam" && isSarvamAccountFailure(error) && this.recordingStartTime) {
+        const startedAt = this.recordingStartTime;
+        const capture = this.stopConnectingCapture();
+        await capture.finished;
+        if (!startWasCancelled()) {
+          const capturedAudio = await this.collectStreamingFallbackAudio();
+          if (capturedAudio && !startWasCancelled()) {
+            this.lastAudioBlob = capturedAudio;
+            await this.saveFailedTranscription(error.message, error.code, {
+              durationSeconds: (capture.endedAt - startedAt) / 1000,
+              analyticsOccurredAt: new Date(startedAt).toISOString(),
+            });
+          }
         }
-      );
+        this._streamingFallbackSegments = [];
+      }
+      if (!startWasCancelled()) {
+        this.onError?.(
+          describeMicStartError(error) ?? {
+            ...transcriptionFailureOutcome(error).report,
+            title: errorTitle,
+            description: errorDescription,
+          }
+        );
+      }
 
       if (this._earlyStreamingCaptureStop) {
         await this._earlyStreamingCaptureStop.completion;
@@ -6114,6 +6279,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       }
       await this.cleanupStreaming();
       this.isRecording = false;
+      this.isProcessing = false;
       this.recordingStartTime = null;
       this.onStateChange?.({ isRecording: false, isProcessing: false, isStreaming: false });
       return false;
@@ -6170,6 +6336,36 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     }
   }
 
+  // Release the capture independently of the WebSocket handshake. Its held
+  // PCM, including the worklet's last partial frame, can still be submitted.
+  stopConnectingCapture() {
+    if (this._connectingCaptureStop) return this._connectingCaptureStop;
+    this.isRecording = false;
+    this.isProcessing = true;
+    this.micRecovery.stop();
+    this.streamingSource?.disconnect();
+    const endedAt = Date.now();
+    const finished = this._streamingMicSwapPromise || this.finishStreamingFallbackSegment();
+    const flush = this.streamingProcessor
+      ? this.flushStreamingWorklet().catch((error) => ({ success: false, error: error.message }))
+      : null;
+    this._connectingCaptureStop = { endedAt, finished, flush };
+    this.streamingStream?.getTracks().forEach((track) => track.stop());
+    this.onStateChange?.({ isRecording: false, isProcessing: true, isStreaming: false });
+    return this._connectingCaptureStop;
+  }
+
+  // The start resolves once the recording has begun. The stop finalizes on its own,
+  // so its outcome (an error or no-speech pill) never reads as a fresh start.
+  _applyDeferredStreamingStop() {
+    this.stopRequestedDuringStreamingStart = false;
+    logger.debug("Applying deferred streaming stop requested during startup", {}, "streaming");
+    void this.stopStreamingRecording().catch((error) =>
+      logger.error("Deferred streaming stop failed", { error: error.message }, "streaming")
+    );
+    return true;
+  }
+
   finishAssemblyAiCapture() {
     // Detach the input and stop the recorder now. The worklet can still post
     // its last captured samples after the live input has been released.
@@ -6220,6 +6416,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     if (this.streamingStartInProgress) {
       if (this.stopStreamingCaptureDuringStart()) return true;
       this.stopRequestedDuringStreamingStart = true;
+      if (this.isRecording && this.getActiveStreamingProviderName() === "sarvam") {
+        this.stopConnectingCapture();
+      }
       logger.debug("Streaming stop requested while start is in progress", {}, "streaming");
       return true;
     }
@@ -6263,6 +6462,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
   _requestStreamingCancellation() {
     this._streamingCancellationGeneration += 1;
+    this._cancelPendingStreamingFinal?.();
     this._assemblyAiAudioQueue?.cancel();
     ReasoningService.cancelAllRequests();
     window.electronAPI?.cancelCloudTranscription?.();
@@ -6305,12 +6505,12 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       this._streamingFallbackSegments = [];
       this.onStateChange?.({ isRecording: false, isProcessing: true, isStreaming: false });
 
-      // Esc is live during managed Orukeet's cold connect, which can take seconds.
-      // Stopping aborts its mint and socket, so the start settles now and the pill
+      // Esc is live during a per-recording cold connect, which can take seconds.
+      // Stopping aborts the mint and socket, so the start settles now and the pill
       // doesn't sit busy until the connect times out.
       if (
         this.streamingStartInProgress &&
-        isManagedOrukeetStream({
+        holdsAudioUntilConnected({
           providerName,
           cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
         })
@@ -6338,7 +6538,14 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
             "streaming"
           );
         });
-      await Promise.all([providerStop, this.cleanupPreview({ dismiss: true })]);
+      // MediaRecorder posts its final chunk and stop after release. Wait for
+      // that callback before dropping the cancelled recording's segments.
+      await Promise.all([
+        providerStop,
+        this.cleanupPreview({ dismiss: true }),
+        this._connectingCaptureStop?.finished,
+      ]);
+      this._streamingFallbackSegments = [];
       return true;
     })();
 
@@ -6372,12 +6579,13 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     const providerName = this.getActiveStreamingProviderName();
     const cancellationGeneration = this._streamingCancellationGeneration;
     const wasCancelled = () => cancellationGeneration !== this._streamingCancellationGeneration;
+    let cancelledSocketStop;
     const abandonFinalization = async () => {
       this.cleanupStreamingAudio();
       this.cleanupStreamingListeners(sessionId);
       this._streamingFallbackSegments = [];
       try {
-        await this.getStreamingProvider(providerName).stop?.();
+        await (cancelledSocketStop || this.getStreamingProvider(providerName).stop?.());
       } catch (error) {
         logger.debug(
           "Streaming disconnect after cancellation failed",
@@ -6390,7 +6598,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
     const stoppedCapture = this._earlyStreamingCaptureStop;
     const durationSeconds = this.recordingStartTime
-      ? ((stoppedCapture?.stoppedAt ?? Date.now()) - this.recordingStartTime) / 1000
+      ? ((this._connectingCaptureStop?.endedAt ?? stoppedCapture?.stoppedAt ?? Date.now()) -
+          this.recordingStartTime) /
+        1000
       : null;
     const analyticsOccurredAt = new Date(this.recordingStartTime || Date.now());
 
@@ -6405,6 +6615,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     this.onStateChange?.({ isRecording: false, isProcessing: true, isStreaming: false });
 
     this.micRecovery.stop();
+    if (this._connectingCaptureStop) await this._connectingCaptureStop.finished;
     if (stoppedCapture) {
       await stoppedCapture.completion;
     } else if (this._assemblyAiAudioQueue) {
@@ -6419,23 +6630,40 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     let finalText = this.streamingFinalText || "";
 
     const provider = this.getStreamingProvider(providerName);
+    // Sarvam's session.end can take up to 15 seconds. Closing its socket settles
+    // the pending final immediately, including when the user cancels processing.
+    const finalizeAcknowledgedStream = async () => {
+      if (providerName === "sarvam")
+        this._cancelPendingStreamingFinal = () => {
+          this._cancelPendingStreamingFinal = null;
+          cancelledSocketStop = provider.stop().catch(() => {});
+        };
+      try {
+        return await provider.finalize();
+      } catch (error) {
+        return { success: false, error: error.message };
+      } finally {
+        this._cancelPendingStreamingFinal = null;
+      }
+    };
     let acknowledgedFinal = null;
     let finalAcknowledged = false;
     let orukeetFinal = null;
     // The worklet emits PCM followed by "flushed" on the same message port.
     // IPC sends and the finalize invoke preserve that order in the main process.
-    if (this.streamingProcessor && provider.finalizeAcknowledged) {
+    if (
+      provider.finalizeAcknowledged &&
+      (this.streamingProcessor || this._connectingCaptureStop?.flush)
+    ) {
       try {
-        await this.flushStreamingWorklet();
+        acknowledgedFinal = await (this._connectingCaptureStop?.flush ??
+          this.flushStreamingWorklet());
       } catch (error) {
         // An incomplete acknowledged capture must use the fallback recording.
         acknowledgedFinal = Promise.resolve({ success: false, error: error.message });
       }
       if (wasCancelled()) return abandonFinalization();
-      acknowledgedFinal ||= provider.finalize().catch((error) => ({
-        success: false,
-        error: error.message,
-      }));
+      acknowledgedFinal ||= finalizeAcknowledgedStream();
     } else if (this.streamingProcessor) {
       try {
         this.streamingProcessor.port.postMessage("stop");
@@ -6450,19 +6678,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     this.streamingAudioContext = null;
 
     // Stop fallback recorder before stopping media tracks
-    let fallbackBlob = null;
     await this.finishStreamingFallbackSegment();
     if (wasCancelled()) return abandonFinalization();
-    try {
-      fallbackBlob = await this.mergeRecordedSegments(this._streamingFallbackSegments);
-    } catch (error) {
-      logger.warn(
-        "Failed to merge streaming fallback audio",
-        { error: error.message },
-        "streaming"
-      );
-      fallbackBlob = this.getLargestRecordedSegment(this._streamingFallbackSegments);
-    }
+    const fallbackBlob = await this.collectStreamingFallbackAudio();
     if (wasCancelled()) return abandonFinalization();
     if (fallbackBlob) {
       this.lastAudioBlob = fallbackBlob;
@@ -6509,13 +6727,15 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     // 3. Finalize tells the provider to process any buffered audio and send final results.
     //    Wait for the transcript to settle before disconnecting.
     if (provider.finalizeAcknowledged) {
-      const result = await (acknowledgedFinal || provider.finalize());
+      const result = await (acknowledgedFinal || finalizeAcknowledgedStream());
       finalAcknowledged = result?.success === true;
-      if (finalAcknowledged) orukeetFinal = result;
+      if (finalAcknowledged && providerName === "orukeet") orukeetFinal = result;
       if (finalAcknowledged && typeof result.text === "string") {
         this.streamingFinalText = result.text;
       }
       if (!result?.success) {
+        if (providerName === "sarvam" && result && isSarvamAccountFailure(result))
+          this._activeStreamingConfig.sarvamFailure = errorFromIpcResult(result);
         logger.warn("Streaming finalization failed", { error: result?.error }, "streaming");
       }
     } else if (provider.awaitsFinalTranscript) {
@@ -6551,6 +6771,11 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       );
     }
 
+    if (providerName === "sarvam") {
+      // A partial or an earlier utterance omits the tail when the socket drops.
+      finalText = finalAcknowledged ? this.streamingFinalText : "";
+      if (!finalAcknowledged) this._streamingFailoverReason ??= "stream_no_final";
+    }
     this.cleanupStreamingListeners(sessionId);
     if (wasCancelled()) return true;
 
@@ -6575,8 +6800,16 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       ? Math.round(orukeetFinal.asrFinalMs)
       : Math.round(tTerminate - t0);
     const streamingAudioBytesSent = stopResult?.audioBytesSent || 0;
-    const streamingSttLanguage =
-      getBaseLanguageCode(this.getEffectiveSttLanguage(stSettings)) || undefined;
+    const requestedLanguage =
+      this._activeStreamingConfig?.sarvamInputLanguage ?? this.getEffectiveSttLanguage(stSettings);
+    const streamingInputLanguage =
+      providerName === "sarvam" ? resolveSarvamInputLanguage(requestedLanguage) : requestedLanguage;
+    const streamingSttLanguage = getBaseLanguageCode(streamingInputLanguage);
+    const transcriptLanguage = sarvamTranscriptLanguage(
+      providerName,
+      this._activeStreamingConfig?.sarvamMode,
+      streamingInputLanguage
+    );
     const streamingSttWordCount = countSpokenWords(finalText);
     // Reasoning below reassigns `finalText` to the cleaned-up/agent output, so
     // snapshot the pre-reasoning transcript now to report as `rawText` — matching
@@ -6711,7 +6944,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         this.voiceAgentRequested,
         this.translationRequested,
         screenContext,
-        streamingSttLanguage
+        streamingSttLanguage,
+        transcriptLanguage
       );
       if (this.translationRequested && route.kind !== "translation") {
         this.notifyTranslationFallback("unreachable");
@@ -6740,7 +6974,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           );
         } else if (route.kind === "cleanup" && isCloudCleanup) {
           const customPrompt = this.getCustomPrompt();
-          const context = this.getEffectiveCleanupLanguageContext(stSettings);
+          const context = this.getEffectiveCleanupLanguageContext(stSettings, transcriptLanguage);
           // ASR finished but the combined cleanup didn't: paste the raw text, as
           // any other failed cleanup does.
           if (orukeetFinal?.cleanupError) {
@@ -6907,7 +7141,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       // reported and kept like the batch pipeline's.
       if (!failoverReason && outcome.report && !error.transcript) return;
       failureReport = outcome.report;
-      if (outcome.keepAudio) {
+      if (error.code === "AUTH_CONTEXT_CHANGED") this.lastAudioBlob = null;
+      else if (outcome.keepAudio && fallbackBlob?.size) {
         delivery.resultHandled = this.saveFailedTranscription(
           error.message,
           error.code || null,
@@ -6916,13 +7151,26 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         );
       }
     };
-    if (
+    if (this._activeStreamingConfig?.sarvamFailure) {
+      failBatchFallback(this._activeStreamingConfig.sarvamFailure);
+    } else if (
       !finalText &&
       (failoverReason ? !failoverSilent : !finalAcknowledged && durationSeconds > 2) &&
       fallbackBlob?.size > 0
     ) {
-      const target = resolveStreamingFallbackTarget(getSettings());
-      if (target === "skip") {
+      const current = getSettings();
+      const target = resolveStreamingFallbackTarget(current);
+      if (
+        providerName === "sarvam" &&
+        (target !== "byok" ||
+          current.cloudTranscriptionProvider !== "sarvam" ||
+          current.cloudTranscriptionModel !== this._activeStreamingConfig?.sarvamModel ||
+          current.useLocalWhisper ||
+          isSelfHostedTranscription(current) ||
+          getManagedTranscriptionResolution())
+      ) {
+        failBatchFallback(new Error("Transcription settings changed during recording"));
+      } else if (target === "skip") {
         logger.warn(
           "Skipping batch fallback: OpenWhispr Cloud session signed out",
           {},
@@ -6954,7 +7202,18 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
                   },
                   wasCancelled
                 )
-              : await this.processWithOpenAIAPI(fallbackBlob, { durationSeconds }, wasCancelled);
+              : await this.processWithOpenAIAPI(
+                  fallbackBlob,
+                  {
+                    durationSeconds,
+                    ...(providerName === "sarvam" && {
+                      sarvamMode: this._activeStreamingConfig?.sarvamMode,
+                      sarvamInputLanguage: streamingInputLanguage,
+                      sarvamCaptureId: this._activeStreamingConfig?.sarvamCaptureId,
+                    }),
+                  },
+                  wasCancelled
+                );
           if (wasCancelled()) return true;
           if (batchResult?.text) {
             finalText = batchResult.text;
@@ -6977,6 +7236,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       if (!usedBatchFallback) {
         finalText = await this.finalizeChineseScript(finalText, stSettings, {
           afterCleanup: scriptHandled,
+          transcriptLanguage,
         });
         if (wasCancelled()) return true;
       }
