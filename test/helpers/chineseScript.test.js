@@ -79,6 +79,64 @@ test("resolveCleanupLanguage keeps auto until the transcription language is know
   assert.equal(resolveCleanupLanguage("ja"), "ja");
 });
 
+test("cleanup script context uses the requested source and does not need Han detection", async () => {
+  const { getCleanupLanguageContext } = await load();
+  for (const preference of ["simplified", "traditional"]) {
+    assert.deepEqual(getCleanupLanguageContext("auto", preference), {
+      language: "auto",
+      cleanupScript: preference,
+    });
+    assert.deepEqual(getCleanupLanguageContext("ja", preference), { language: "ja" });
+  }
+  for (const preference of [undefined, "as-transcribed", "unknown"]) {
+    assert.deepEqual(getCleanupLanguageContext("", preference), { language: "auto" });
+  }
+  assert.deepEqual(getCleanupLanguageContext("zh-TW", "simplified"), {
+    language: "zh-TW",
+    cleanupScript: "traditional",
+  });
+  assert.deepEqual(getCleanupLanguageContext("zh-CN", "traditional"), {
+    language: "zh-CN",
+    cleanupScript: "simplified",
+  });
+});
+
+test("applyChineseScriptAfterCleanup keeps a reply in the target script", async () => {
+  const { applyChineseScriptAfterCleanup } = await load();
+  // A full twp → cn pass would turn 么 into 幺 (#3105).
+  assert.equal(await applyChineseScriptAfterCleanup("这是为什么？", "simplified"), "这是为什么？");
+  // 著 is Simplified in these words; only the full pass turns 显著 into 显着. 想象,
+  // which cn → t writes as 想像, stays too.
+  for (const text of ["他是著名的作家。", "效果非常显著。", "我无法想象这是为什么。"]) {
+    assert.equal(await applyChineseScriptAfterCleanup(text, "simplified"), text);
+  }
+  // Regional wording the model chose stays; a full cn → twp pass would rewrite it.
+  assert.equal(await applyChineseScriptAfterCleanup("這個軟件", "traditional"), "這個軟件");
+  // Taiwan forms such as 說, 戶 and 溫 are Traditional; a full pass writes 軟體 and 使用者.
+  for (const text of [
+    "我們說這個軟件很好用。",
+    "這個用戶的溫度設定。",
+    "我在恆生理財部門工作，這個軟件很好用。",
+  ]) {
+    assert.equal(await applyChineseScriptAfterCleanup(text, "traditional"), text);
+  }
+  assert.equal(await applyChineseScriptAfterCleanup("Meet at 3pm", "simplified"), "Meet at 3pm");
+  assert.equal(await applyChineseScriptAfterCleanup("这是为什么？", null), "这是为什么？");
+});
+
+test("applyChineseScriptAfterCleanup converts a reply that kept the other script", async () => {
+  const { applyChineseScriptAfterCleanup } = await load();
+  assert.equal(
+    await applyChineseScriptAfterCleanup("這是繁體中文軟體", "simplified"),
+    "这是繁体中文软件"
+  );
+  assert.equal(await applyChineseScriptAfterCleanup("為什麼", "simplified"), "为什么");
+  assert.equal(
+    await applyChineseScriptAfterCleanup("這是简体字和软件", "traditional"),
+    "這是簡體字和軟體"
+  );
+});
+
 test("applyChineseScript converts traditional to simplified", async () => {
   const { applyChineseScript } = await load();
   assert.equal(await applyChineseScript("這是繁體中文軟體", "simplified"), "这是繁体中文软件");

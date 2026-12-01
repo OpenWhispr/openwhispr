@@ -164,7 +164,8 @@
     "close": "Chiudi"
   },
   "windows": {
-    "pttUnavailable": "Il listener di tasti di OpenWhispr non è disponibile."
+    "pttUnavailable": "Il listener di tasti di OpenWhispr non è disponibile.",
+    "listenerBlocked": "Windows ha bloccato il listener di tasti di OpenWhispr, cosa che può fare un antivirus. Finché non riavvii OpenWhispr, la dettatura usa \"{{hotkey}}\" in modalità Tocca, e Tieni premuto e le scorciatoie di soli tasti modificatori sono disattivati."
   },
   "common": {
     "continue": "Continua",
@@ -999,14 +1000,20 @@
         "screenContextSkipped": "Contesto dello schermo ignorato",
         "cloudLimitReached": "Limite cloud settimanale raggiunto",
         "providerRateLimited": "Limite di velocità del provider",
-        "outOfCredits": "Crediti esauriti"
+        "outOfCredits": "Crediti esauriti",
+        "micPermissionDenied": "Accesso al microfono negato",
+        "micNotFound": "Nessun microfono trovato",
+        "micInUse": "Microfono in uso",
+        "micMuted": "Microfono disattivato"
       },
       "fallback": {
         "title": "Modalità fallback",
         "description": "Whisper locale non riuscito. Utilizzata l'API OpenAI."
       },
       "errorActions": {
-        "viewTranscript": "Visualizza trascrizione"
+        "viewTranscript": "Visualizza trascrizione",
+        "openSoundSettings": "Impostazioni audio",
+        "soundSettingsFailed": "Apertura non riuscita"
       },
       "noAudio": {
         "title": "Non abbiamo capito",
@@ -1050,7 +1057,12 @@
         "providerKeyMissing": "Nessuna chiave API impostata per il tuo provider di trascrizione. Aggiungila in Impostazioni → Riconoscimento vocale.",
         "cleanupTruncated": "Il modello IA ha esaurito lo spazio prima di finire la pulizia della dettatura.",
         "cleanupDuplicated": "La pulizia con IA ha ripetuto la trascrizione. Il testo originale è stato conservato.",
-        "cleanupEmptyReply": "Il modello IA ha restituito una risposta vuota invece della dettatura pulita."
+        "cleanupEmptyReply": "Il modello IA ha restituito una risposta vuota invece della dettatura pulita.",
+        "micPermissionDenied": "Concedi l'autorizzazione al microfono nelle impostazioni di sistema e riprova.",
+        "micNotFound": "Nessun microfono rilevato. Collega un microfono e riprova.",
+        "micInUse": "Il microfono è in uso da parte di un'altra applicazione. Chiudi le altre app e riprova.",
+        "micInUseWindows": "Chiudi l’app che usa il microfono e riprova. Per impedire il controllo esclusivo, apri Impostazioni → Sistema → Audio → Altre impostazioni audio (Pannello di controllo audio in Windows 10) → Registrazione. Nelle proprietà del microfono, apri Avanzate e deseleziona «Consenti alle applicazioni di assumere il controllo esclusivo del dispositivo». Applica la modifica, chiudi la finestra Audio e torna al campo di testo prima di riprovare.",
+        "micMuted": "I tuoi microfoni sono rimasti disattivati e non hanno registrato audio. Controlla le impostazioni di ingresso audio e riprova."
       },
       "translationFallback": {
         "unreachableTitle": "Traduzione non disponibile",
@@ -4463,6 +4475,7 @@
         "finalizing": "Finalizzazione dei partecipanti…",
         "justYou": "Solo tu",
         "assumedHint": "si presumono 2 — modifica se sono di più",
+        "assumedHintAuto": "si presumono 2 — gli altri vengono rilevati automaticamente",
         "speakersLabel": "Partecipanti",
         "labelToggle": "Etichetta i partecipanti",
         "toggleAria": "Attiva/disattiva l'identificazione dei partecipanti per questa registrazione",
@@ -5020,6 +5033,9 @@
         "title": "Scorciatoia modificata",
         "description": "\"{{original}}\" non era disponibile. Verrà usato \"{{fallback}}\" al suo posto. Puoi modificarlo nelle Impostazioni."
       },
+      "keyListenerBlocked": {
+        "title": "Listener di tasti bloccato"
+      },
       "hotkeyUnavailable": {
         "title": "Scorciatoia non disponibile",
         "description": "Non è stato possibile registrare la scorciatoia selezionata. Scegline un’altra nelle impostazioni."
@@ -5282,7 +5298,8 @@
       "transcriptionFailed": "Impossibile trascrivere",
       "micUnavailable": "Microfono non disponibile",
       "regenerateFailed": "Impossibile rigenerare la risposta",
-      "dictationActive": "La dettatura sta usando il microfono"
+      "dictationActive": "La dettatura sta usando il microfono",
+      "answerAgain": "Rispondi di nuovo a questa domanda"
     },
     "composer": {
       "placeholder": "Detta o scrivi la tua domanda…",

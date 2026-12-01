@@ -164,7 +164,8 @@
     "close": "Close"
   },
   "windows": {
-    "pttUnavailable": "OpenWhispr's key listener isn't available."
+    "pttUnavailable": "OpenWhispr's key listener isn't available.",
+    "listenerBlocked": "Windows blocked OpenWhispr's key listener, which antivirus software can do. Until you restart OpenWhispr, dictation uses \"{{hotkey}}\" in Tap mode, and Hold and modifier-only shortcuts are off."
   },
   "common": {
     "continue": "Continue",
@@ -999,14 +1000,20 @@
         "screenContextSkipped": "Screen Context Skipped",
         "cloudLimitReached": "Weekly Cloud Limit Reached",
         "providerRateLimited": "Provider Rate Limited",
-        "outOfCredits": "Out of Credits"
+        "outOfCredits": "Out of Credits",
+        "micPermissionDenied": "Microphone Access Denied",
+        "micNotFound": "No Microphone Found",
+        "micInUse": "Microphone In Use",
+        "micMuted": "Microphone Muted"
       },
       "fallback": {
         "title": "Fallback Mode",
         "description": "Local Whisper failed. Used OpenAI API instead."
       },
       "errorActions": {
-        "viewTranscript": "View Transcript"
+        "viewTranscript": "View Transcript",
+        "openSoundSettings": "Sound Settings",
+        "soundSettingsFailed": "Couldn’t open settings"
       },
       "noAudio": {
         "title": "We didn’t catch that",
@@ -1050,7 +1057,12 @@
         "providerKeyMissing": "No API key is set for your transcription provider. Add it in Settings → Speech to Text.",
         "cleanupTruncated": "The AI model ran out of room before it finished cleaning up your dictation.",
         "cleanupDuplicated": "AI cleanup repeated the transcript. The original text was kept.",
-        "cleanupEmptyReply": "The AI model returned an empty reply instead of the cleaned-up dictation."
+        "cleanupEmptyReply": "The AI model returned an empty reply instead of the cleaned-up dictation.",
+        "micPermissionDenied": "Please grant microphone permission in your system settings and try again.",
+        "micNotFound": "No microphone was detected. Please connect a microphone and try again.",
+        "micInUse": "The microphone is being used by another application. Please close other apps and try again.",
+        "micInUseWindows": "Close the app using your microphone and retry. To prevent exclusive control, open Windows Settings → System → Sound → More sound settings (Sound Control Panel on Windows 10) → Recording. In your microphone’s Properties → Advanced, clear “Allow applications to take exclusive control of this device”. Apply the change, close Sound and return to your text field before retrying.",
+        "micMuted": "Your microphones stayed muted and produced no audio. Please check your sound input settings and try again."
       },
       "translationFallback": {
         "unreachableTitle": "Translation unavailable",
@@ -5021,6 +5033,7 @@
         "finalizing": "Finalizing speakers…",
         "justYou": "Just you",
         "assumedHint": "assuming 2 — adjust if more",
+        "assumedHintAuto": "assuming 2 — more are detected automatically",
         "speakersLabel": "Speakers",
         "labelToggle": "Label speakers",
         "toggleAria": "Toggle speaker identification for this recording",
@@ -5358,6 +5371,9 @@
         "title": "Hotkey changed",
         "description": "\"{{original}}\" was unavailable. Using \"{{fallback}}\" instead. You can change this in Settings."
       },
+      "keyListenerBlocked": {
+        "title": "Key listener blocked"
+      },
       "hotkeyUnavailable": {
         "title": "Hotkey unavailable",
         "description": "The selected hotkey could not be registered. Please choose a different one in settings."
@@ -5620,7 +5636,8 @@
       "transcriptionFailed": "Couldn't transcribe that",
       "micUnavailable": "Couldn't open the mic",
       "regenerateFailed": "Couldn't regenerate that answer",
-      "dictationActive": "Dictation is using the mic"
+      "dictationActive": "Dictation is using the mic",
+      "answerAgain": "Answer this question again"
     },
     "composer": {
       "placeholder": "Dictate or type your question…",

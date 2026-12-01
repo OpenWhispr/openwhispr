@@ -1560,7 +1560,15 @@ function orukeetProvider(final) {
 // and the published result.
 async function stopManagedDictation(
   AudioManager,
-  { final, providerName = "orukeet", language = "auto", upload, settings = {}, overrides = {} }
+  {
+    final,
+    providerName = "orukeet",
+    language = "auto",
+    upload,
+    settings = {},
+    overrides = {},
+    cleanupApplied,
+  }
 ) {
   globalThis.__streamingFinalizationSettings = {
     ...globalThis.__streamingFinalizationSettings,
@@ -1587,7 +1595,7 @@ async function stopManagedDictation(
   const reasonCalls = [];
   globalThis.window.electronAPI.cloudReason = async (text, opts) => {
     reasonCalls.push([text, opts]);
-    return { success: true, text: `${text}。` };
+    return { success: true, text: `${text}。`, cleanupApplied };
   };
   const usage = [];
   globalThis.window.electronAPI.cloudStreamingUsage = async (text, seconds, opts) => {
@@ -2078,14 +2086,21 @@ test("combined cleanup is reused once, while changed options or failed cleanup u
       export const isCloudTranslationMode = () => false;
     `,
   });
-  for (const [cleanupStatus, changed, calls, empty] of [
+  for (const [cleanupStatus, changed, calls, empty, cleanupApplied] of [
     ["complete", false, 0, false],
     ["complete", true, 1, false],
     ["fallback", false, 1, false],
     ["complete", false, 1, true],
+    ["fallback", false, 1, false, true],
   ]) {
-    const options = { customDictionary: ["Orukeet"], language: "en" };
+    const options = {
+      customDictionary: ["Orukeet"],
+      language: "auto",
+      cleanupScript: "simplified",
+    };
+    const finalizations = [];
     const { reasonCalls, usage, published } = await stopManagedDictation(AudioManager, {
+      cleanupApplied,
       final: {
         success: true,
         text: "please send invoice 128",
@@ -2101,13 +2116,23 @@ test("combined cleanup is reused once, while changed options or failed cleanup u
         },
         cleanupOptions: options,
       },
-      settings: { useCleanupModel: true, cleanupCloudMode: "openwhispr", customPrompts: {} },
+      settings: {
+        useCleanupModel: true,
+        cleanupCloudMode: "openwhispr",
+        customPrompts: {},
+        chineseScriptPreference: "simplified",
+      },
       overrides: {
         _activePipelineOptions: changed ? { ...options, language: "fr" } : options,
-        finalizeChineseScript: async (text) => text,
+        finalizeChineseScript: async (text, _settings, options) => {
+          finalizations.push(options?.afterCleanup);
+          return text;
+        },
       },
     });
     assert.equal(reasonCalls.length, calls);
+    // Only an accepted cleanup reply is finalized as one; anything else is raw text.
+    assert.deepEqual(finalizations, [!calls || cleanupApplied === true]);
     assert.equal(published[0].rawText, "please send invoice 128");
     assert.equal(
       published[0].text,
@@ -2392,8 +2417,10 @@ function useOnlineNavigator(t) {
 }
 
 function countingReasoningModel(localCalls) {
-  return async (text, model) => {
+  // Reports every reply accepted, as ReasoningService does for a script-instructed one.
+  return async (text, model, _agentName, _config, onScriptHandled) => {
     localCalls.push([text, model]);
+    onScriptHandled?.();
     return `${text} (local)`;
   };
 }
@@ -2405,6 +2432,7 @@ test("streaming cleanup goes to Cloud only when the cleanup scope is OpenWhispr 
   for (const routing of CLEANUP_ROUTING_CASES) {
     await t.test(routing.label, async () => {
       const localCalls = [];
+      const finalizations = [];
       const { reasonCalls, usage, published } = await stopManagedDictation(AudioManager, {
         final: { success: true, text: "hello there", model: "orukeet-v0.1.0" },
         language: "en",
@@ -2412,9 +2440,14 @@ test("streaming cleanup goes to Cloud only when the cleanup scope is OpenWhispr 
         settings: cleanupRoutingSettings(routing),
         overrides: {
           processWithReasoningModel: countingReasoningModel(localCalls),
-          finalizeChineseScript: async (text) => text,
+          finalizeChineseScript: async (text, _settings, options) => {
+            finalizations.push(options?.afterCleanup);
+            return text;
+          },
         },
       });
+      // An accepted own-key reply keeps its script; Cloud's needs cleanupApplied.
+      assert.deepEqual(finalizations, [routing.expected === "model"]);
       assert.equal(reasonCalls.length, routing.expected === "cloud" ? 1 : 0);
       assert.deepEqual(
         localCalls.map(([, model]) => model),

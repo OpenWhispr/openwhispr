@@ -164,7 +164,8 @@
     "close": "關閉"
   },
   "windows": {
-    "pttUnavailable": "OpenWhispr 按鍵監聽程式無法使用。"
+    "pttUnavailable": "OpenWhispr 按鍵監聽程式無法使用。",
+    "listenerBlocked": "Windows 封鎖了 OpenWhispr 按鍵監聽程式，防毒軟體可能會這樣做。在重新啟動 OpenWhispr 之前，聽寫將以點按模式使用 \"{{hotkey}}\"，按住模式和僅含修飾鍵的快捷鍵皆已停用。"
   },
   "common": {
     "continue": "繼續",
@@ -999,14 +1000,20 @@
         "screenContextSkipped": "已略過螢幕內容",
         "cloudLimitReached": "已達本週雲端上限",
         "providerRateLimited": "服務商速率限制",
-        "outOfCredits": "餘額不足"
+        "outOfCredits": "餘額不足",
+        "micPermissionDenied": "麥克風存取遭拒",
+        "micNotFound": "找不到麥克風",
+        "micInUse": "麥克風正在使用中",
+        "micMuted": "麥克風已靜音"
       },
       "fallback": {
         "title": "備援模式",
         "description": "本機 Whisper 失敗，已改用 OpenAI API。"
       },
       "errorActions": {
-        "viewTranscript": "查看轉錄"
+        "viewTranscript": "查看轉錄",
+        "openSoundSettings": "聲音設定",
+        "soundSettingsFailed": "無法開啟設定"
       },
       "noAudio": {
         "title": "我們沒聽清楚",
@@ -1050,7 +1057,12 @@
         "providerKeyMissing": "尚未為您的轉錄服務商設定 API 金鑰。請在「設定 → 語音轉文字」中新增。",
         "cleanupTruncated": "AI 模型的輸出長度達到上限，未能完成聽寫清理。",
         "cleanupDuplicated": "AI 清理重複了轉錄內容。已保留原始文字。",
-        "cleanupEmptyReply": "AI 模型傳回空白回應，沒有產生清理後的文字。"
+        "cleanupEmptyReply": "AI 模型傳回空白回應，沒有產生清理後的文字。",
+        "micPermissionDenied": "請在系統設定中授予麥克風權限，然後再試一次。",
+        "micNotFound": "未偵測到麥克風。請連接麥克風後再試一次。",
+        "micInUse": "麥克風正由其他應用程式使用中。請關閉其他應用程式後再試一次。",
+        "micInUseWindows": "請關閉正在使用麥克風的應用程式後再試一次。若要避免應用程式獨佔麥克風，請開啟 Windows 設定 → 系統 → 音效 → 更多音效設定（Windows 10 為「音效控制台」）→ 錄製。在麥克風的「內容 → 進階」中，取消勾選允許應用程式獨佔控制此裝置的選項。套用變更、關閉音效視窗並返回文字輸入欄位後，再試一次。",
+        "micMuted": "您的麥克風一直處於靜音狀態，未收到任何音訊。請檢查聲音輸入設定後再試一次。"
       },
       "translationFallback": {
         "unreachableTitle": "翻譯無法使用",
@@ -4462,6 +4474,7 @@
         "finalizing": "正在完成發言者辨識…",
         "justYou": "只有你",
         "assumedHint": "預設 2 人——如有更多請調整",
+        "assumedHintAuto": "預設 2 人——更多發言者會自動辨識",
         "speakersLabel": "發言人數",
         "labelToggle": "標記發言者",
         "toggleAria": "切換此錄音的發言者辨識",
@@ -4998,6 +5011,9 @@
         "title": "快捷鍵已變更",
         "description": "\"{{original}}\" 無法使用，已改用 \"{{fallback}}\"。您可以在設定中變更。"
       },
+      "keyListenerBlocked": {
+        "title": "按鍵監聽程式已被封鎖"
+      },
       "hotkeyUnavailable": {
         "title": "快捷鍵無法使用",
         "description": "無法註冊所選快捷鍵。請在設定中選擇其他快捷鍵。"
@@ -5260,7 +5276,8 @@
       "transcriptionFailed": "無法轉寫",
       "micUnavailable": "無法開啟麥克風",
       "regenerateFailed": "無法重新產生回答",
-      "dictationActive": "聽寫正在使用麥克風"
+      "dictationActive": "聽寫正在使用麥克風",
+      "answerAgain": "請重新回答這個問題"
     },
     "composer": {
       "placeholder": "說出或輸入你的問題…",

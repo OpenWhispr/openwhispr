@@ -164,7 +164,8 @@
     "close": "Schließen"
   },
   "windows": {
-    "pttUnavailable": "Der OpenWhispr-Tasten-Listener ist nicht verfügbar."
+    "pttUnavailable": "Der OpenWhispr-Tasten-Listener ist nicht verfügbar.",
+    "listenerBlocked": "Windows hat den OpenWhispr-Tasten-Listener blockiert, was Antivirensoftware tun kann. Bis du OpenWhispr neu startest, nutzt das Diktieren \"{{hotkey}}\" im Modus Tippen; Halten und Tastenkombinationen nur aus Modifikatortasten sind deaktiviert."
   },
   "common": {
     "continue": "Weiter",
@@ -999,14 +1000,20 @@
         "screenContextSkipped": "Bildschirmkontext übersprungen",
         "cloudLimitReached": "Wöchentliches Cloud-Limit erreicht",
         "providerRateLimited": "Anbieter-Ratenlimit erreicht",
-        "outOfCredits": "Guthaben aufgebraucht"
+        "outOfCredits": "Guthaben aufgebraucht",
+        "micPermissionDenied": "Mikrofonzugriff verweigert",
+        "micNotFound": "Kein Mikrofon gefunden",
+        "micInUse": "Mikrofon wird verwendet",
+        "micMuted": "Mikrofon stummgeschaltet"
       },
       "fallback": {
         "title": "Fallback-Modus",
         "description": "Lokales Whisper ist fehlgeschlagen. Stattdessen wurde die OpenAI API verwendet."
       },
       "errorActions": {
-        "viewTranscript": "Transkript anzeigen"
+        "viewTranscript": "Transkript anzeigen",
+        "openSoundSettings": "Soundeinstellungen",
+        "soundSettingsFailed": "Öffnen fehlgeschlagen"
       },
       "noAudio": {
         "title": "Das haben wir nicht verstanden",
@@ -1050,7 +1057,12 @@
         "providerKeyMissing": "Für Ihren Transkriptionsanbieter ist kein API-Schlüssel hinterlegt. Fügen Sie ihn unter Einstellungen → Spracherkennung hinzu.",
         "cleanupTruncated": "Dem KI-Modell ging der Platz aus, bevor es dein Diktat fertig bereinigt hatte.",
         "cleanupDuplicated": "Die KI-Bereinigung hat das Transkript wiederholt. Der Originaltext wurde beibehalten.",
-        "cleanupEmptyReply": "Das KI-Modell lieferte eine leere Antwort statt des bereinigten Diktats."
+        "cleanupEmptyReply": "Das KI-Modell lieferte eine leere Antwort statt des bereinigten Diktats.",
+        "micPermissionDenied": "Bitte erlauben Sie den Mikrofonzugriff in Ihren Systemeinstellungen und versuchen Sie es erneut.",
+        "micNotFound": "Es wurde kein Mikrofon erkannt. Bitte schließen Sie ein Mikrofon an und versuchen Sie es erneut.",
+        "micInUse": "Das Mikrofon wird von einer anderen Anwendung verwendet. Bitte schließen Sie andere Apps und versuchen Sie es erneut.",
+        "micInUseWindows": "Schließen Sie die App, die das Mikrofon verwendet, und versuchen Sie es erneut. Um exklusiven Zugriff zu verhindern, öffnen Sie Einstellungen → System → Sound → Weitere Soundeinstellungen (unter Windows 10 Sound-Systemsteuerung) → Aufnahme. Deaktivieren Sie unter Eigenschaften Ihres Mikrofons → Erweitert die Option „Anwendungen haben alleinige Kontrolle über das Gerät“. Übernehmen Sie die Änderung, schließen Sie das Soundfenster und wechseln Sie vor dem erneuten Versuch zurück ins Textfeld.",
+        "micMuted": "Ihre Mikrofone blieben stummgeschaltet und haben keinen Ton geliefert. Bitte überprüfen Sie Ihre Soundeingabe-Einstellungen und versuchen Sie es erneut."
       },
       "translationFallback": {
         "unreachableTitle": "Übersetzung nicht verfügbar",
@@ -5021,6 +5033,7 @@
         "finalizing": "Sprecher werden finalisiert…",
         "justYou": "Nur du",
         "assumedHint": "Standard: 2 — bei Bedarf anpassen",
+        "assumedHintAuto": "Standard: 2 — weitere werden automatisch erkannt",
         "speakersLabel": "Sprecher",
         "labelToggle": "Sprecher beschriften",
         "toggleAria": "Sprechererkennung für diese Aufnahme umschalten",
@@ -5358,6 +5371,9 @@
         "title": "Tastenkombination geändert",
         "description": "\"{{original}}\" war nicht verfügbar. Stattdessen wird \"{{fallback}}\" verwendet. Du kannst dies in den Einstellungen ändern."
       },
+      "keyListenerBlocked": {
+        "title": "Tasten-Listener blockiert"
+      },
       "hotkeyUnavailable": {
         "title": "Tastenkombination nicht verfügbar",
         "description": "Die ausgewählte Tastenkombination konnte nicht registriert werden. Bitte wähle eine andere in den Einstellungen."
@@ -5620,7 +5636,8 @@
       "transcriptionFailed": "Transkription fehlgeschlagen",
       "micUnavailable": "Mikrofon nicht verfügbar",
       "regenerateFailed": "Antwort konnte nicht neu generiert werden",
-      "dictationActive": "Das Diktat nutzt das Mikrofon"
+      "dictationActive": "Das Diktat nutzt das Mikrofon",
+      "answerAgain": "Diese Frage erneut beantworten"
     },
     "composer": {
       "placeholder": "Frage diktieren oder eintippen…",
