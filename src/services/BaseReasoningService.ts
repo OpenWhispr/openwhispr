@@ -1,25 +1,32 @@
 import { getCleanupSystemPrompt } from "../config/prompts";
 import { getSettings } from "../stores/settingsStore";
-import { resolveCleanupLanguage } from "../utils/chineseScript";
-import { getDictionaryHintWords } from "../utils/snippets";
+import { resolveCleanupLanguage, type ChineseScriptTarget } from "../utils/chineseScript";
+import { getLlmDictionaryWords } from "../utils/snippets";
 import type { InferenceScope } from "../config/inferenceScopes";
+import type { DictationToneStyle } from "../config/toneStyle";
 import type { ScreenContextImage } from "../types/electron";
 
 export interface ReasoningConfig {
   maxTokens?: number;
   temperature?: number;
   contextSize?: number;
+  /** Local models: how long to wait for another model's answer before giving up. */
+  busyWaitMs?: number;
   systemPrompt?: string;
   lanUrl?: string;
   baseUrl?: string;
   customApiKey?: string;
   provider?: string;
   disableThinking?: boolean;
+  reasoningEffort?: string;
   /** Screenshot attached to voice-agent requests when screen context is on. */
   screenContext?: ScreenContextImage;
+  /** Dictation cleanup only: the Tone & Style tone for the app being dictated into. */
+  toneStyle?: DictationToneStyle | null;
   /** Suffix-free prompt used when a screenshot-carrying request is retried text-only. */
   textOnlySystemPrompt?: string;
   language?: string;
+  cleanupScript?: ChineseScriptTarget;
   requireCompleteOutput?: boolean;
   /** Bundled local server only; callers must validate the decoded response. */
   responseFormat?: { type: "json_object"; schema: Record<string, unknown> };
@@ -30,7 +37,10 @@ export interface ReasoningConfig {
    * it still lets the allowance shrink to fit, where that flag alone refuses.
    */
   refuseClippedByWindow?: boolean;
-  /** Local models only: tags the request so `cancelLocalReasoning` can abort it. */
+  /**
+   * Tags the request so a cancel can abort it: `cancelLocalReasoning` for local
+   * models, `cancelRequest` (ai/requestCancellation) for the renderer's HTTP routes.
+   */
   requestId?: string;
   requiresAgent?: boolean;
   inferenceScope?: InferenceScope;
@@ -40,12 +50,11 @@ export abstract class BaseReasoningService {
   protected isProcessing = false;
 
   protected getCustomDictionary(): string[] {
-    return getDictionaryHintWords(getSettings());
+    return getLlmDictionaryWords(getSettings(), { includeTriggers: true });
   }
 
   // Auto must remain auto here: zh-CN/zh-TW instructions make cleanup write its
-  // entire response in Chinese before the transcription language is known. The
-  // final deterministic script pass handles likely-Chinese output instead. See #975.
+  // entire response in Chinese before the transcription language is known. See #975.
   protected getPreferredLanguage(): string {
     return resolveCleanupLanguage(getSettings().preferredLanguage);
   }
@@ -54,12 +63,14 @@ export abstract class BaseReasoningService {
     return getSettings().uiLanguage || "en";
   }
 
-  protected getSystemPrompt(agentName: string | null): string {
+  protected getSystemPrompt(agentName: string | null, config: ReasoningConfig): string {
     return getCleanupSystemPrompt(
       agentName,
       this.getCustomDictionary(),
-      this.getPreferredLanguage(),
-      this.getUiLanguage()
+      config.language ?? this.getPreferredLanguage(),
+      this.getUiLanguage(),
+      config.toneStyle,
+      config.cleanupScript
     );
   }
 
@@ -78,6 +89,7 @@ export abstract class BaseReasoningService {
     text: string,
     modelId: string,
     agentName?: string | null,
-    config?: ReasoningConfig
+    config?: ReasoningConfig,
+    onScriptHandled?: () => void
   ): Promise<string>;
 }

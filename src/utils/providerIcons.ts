@@ -4,6 +4,7 @@ import anthropicIcon from "@/assets/icons/providers/anthropic.svg";
 import geminiIcon from "@/assets/icons/providers/gemini.svg";
 import llamaIcon from "@/assets/icons/providers/llama.svg";
 import mistralIcon from "@/assets/icons/providers/mistral.svg";
+import sarvamIcon from "@/assets/icons/providers/sarvam.svg";
 import qwenIcon from "@/assets/icons/providers/qwen.svg";
 import groqIcon from "@/assets/icons/providers/groq.svg";
 // The square brand tile (green field, white mark) rather than the bare eye: the
@@ -23,6 +24,7 @@ import openrouterIcon from "@/assets/icons/providers/openrouter.svg";
 import tinfoilIcon from "@/assets/icons/providers/tinfoil.svg";
 import deepgramIcon from "@/assets/icons/providers/deepgram.svg";
 import assemblyaiIcon from "@/assets/icons/providers/assemblyai.svg";
+import elevenlabsIcon from "@/assets/icons/providers/elevenlabs.svg";
 
 export const PROVIDER_ICONS: Record<string, string> = {
   oruk: orukIcon,
@@ -32,6 +34,7 @@ export const PROVIDER_ICONS: Record<string, string> = {
   gemini: geminiIcon,
   llama: llamaIcon,
   mistral: mistralIcon,
+  sarvam: sarvamIcon,
   qwen: qwenIcon,
   groq: groqIcon,
   nvidia: nvidiaIcon,
@@ -48,6 +51,7 @@ export const PROVIDER_ICONS: Record<string, string> = {
   tinfoil: tinfoilIcon,
   deepgram: deepgramIcon,
   assemblyai: assemblyaiIcon,
+  elevenlabs: elevenlabsIcon,
 };
 
 export function getProviderIcon(provider: string): string | undefined {
@@ -65,6 +69,8 @@ export const MONOCHROME_PROVIDERS = [
   "openrouter",
   "tinfoil",
   "assemblyai",
+  "elevenlabs",
+  "sarvam",
 ] as const;
 
 export function isMonochromeProvider(provider: string): boolean {
