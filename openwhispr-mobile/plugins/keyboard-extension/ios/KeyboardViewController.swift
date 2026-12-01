@@ -2776,7 +2776,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   // MARK: - Typing help
 
   private var contentHeight: CGFloat {
-    metrics.keyboardHeight + (typingSettings.barStyle == .row ? Metrics.suggestionRowHeight : 0)
+    metrics.keyboardHeight + (showsSuggestionRow ? Metrics.suggestionRowHeight : 0)
+  }
+
+  private var showsSuggestionRow: Bool {
+    typingSettings.barStyle == .row && typingSettings.suggestionsEnabled
   }
 
   private var typingDefaults: UserDefaults? {
@@ -2800,6 +2804,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       || next.typingHelpEnabled != typingSettings.typingHelpEnabled
       || next.swissFrenchKeys != typingSettings.swissFrenchKeys
     let barChanged = next.barStyle != typingSettings.barStyle
+      || next.suggestionsEnabled != typingSettings.suggestionsEnabled
     typingSettings = next
     if keysChanged {
       typingEngine = nil
@@ -3006,11 +3011,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   /// "row": the bar has its own row and always shows. "strip": it takes the pill's place
   /// while a word is being typed, and for a moment after for the next word; at rest the
-  /// pill is back. A take in progress always owns the strip.
+  /// pill is back. A take in progress always owns the strip. With suggestions turned off in
+  /// the app the strip never shows.
   private func updateSuggestionBarVisibility() {
     suggestionRestTimer?.invalidate()
     suggestionRestTimer = nil
-    guard typingSettings.barStyle == .strip else {
+    guard typingSettings.barStyle == .strip, typingSettings.suggestionsEnabled else {
       setSuggestionStripShown(false)
       return
     }
@@ -3114,6 +3120,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       ]
       NSLayoutConstraint.activate(suggestionStripConstraints)
     case .row:
+      guard typingSettings.suggestionsEnabled else { break }
       suggestionBar.isHidden = false
       rootStack.insertArrangedSubview(suggestionBar, at: 0)
       rootStack.setCustomSpacing(0, after: suggestionBar)

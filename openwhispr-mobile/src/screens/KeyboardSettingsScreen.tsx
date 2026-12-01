@@ -25,9 +25,11 @@ import {
   KEYBOARD_TYPING_LAYOUTS,
   clearKeyboardLearnedWords,
   keyboardHapticsEnabled,
+  keyboardSuggestionsEnabled,
   keyboardTypingLanguage,
   keyboardTypingLayout,
   setKeyboardHapticsEnabled,
+  setKeyboardSuggestionsEnabled,
   setKeyboardTypingLanguage,
   setKeyboardTypingLayout,
 } from '@/lib/keyboardTypingSync';
@@ -278,6 +280,21 @@ export default function KeyboardSettingsScreen() {
                 accessibilityLabel="Haptic feedback"
                 value={keyboardHapticsEnabled(config)}
                 onValueChange={setKeyboardHapticsEnabled}
+              />
+            }
+            showChevron={false}
+          />
+          <SettingsRow
+            iconStyle="line"
+            icon="text.cursor"
+            mdIcon="TextCursorInput"
+            title="Word suggestions"
+            description="Show suggestions while you type; when off, the dictation button stays in place"
+            rightElement={
+              <SettingsSwitch
+                accessibilityLabel="Word suggestions"
+                value={keyboardSuggestionsEnabled(config)}
+                onValueChange={setKeyboardSuggestionsEnabled}
               />
             }
             showChevron={false}
