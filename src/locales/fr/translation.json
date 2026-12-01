@@ -1374,7 +1374,7 @@
     "openSettings": "Ouvrir les Réglages Système",
     "connectCalendar": "Connectez votre calendrier",
     "connectCalendarDescription": "Consultez vos réunions et rejoignez-les sans quitter OpenWhispr.",
-    "connectCalendarButton": "Connecter le calendrier"
+    "finishInBrowser": "Terminez la connexion dans votre navigateur…"
   },
   "cleanupPrompt": "Correction",
   "developerSection": {

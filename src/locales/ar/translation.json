@@ -3224,7 +3224,7 @@
     "openSettings": "فتح إعدادات النظام",
     "connectCalendar": "اربط تقويمك",
     "connectCalendarDescription": "شاهد اجتماعاتك وانضم إليها دون مغادرة OpenWhispr.",
-    "connectCalendarButton": "ربط التقويم"
+    "finishInBrowser": "أكمل الربط في متصفحك…"
   },
   "notes": {
     "mutationErrors": {

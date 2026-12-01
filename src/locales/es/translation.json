@@ -6450,7 +6450,7 @@
     "openSettings": "Abrir Ajustes del Sistema",
     "connectCalendar": "Conecta tu calendario",
     "connectCalendarDescription": "Ve tus reuniones y únete a ellas sin salir de OpenWhispr.",
-    "connectCalendarButton": "Conectar calendario"
+    "finishInBrowser": "Termina de conectar en tu navegador…"
   },
   "notesView": {
     "searchPlaceholder": "Buscar notas…",

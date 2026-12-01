@@ -6376,7 +6376,7 @@
     "openSettings": "打开系统设置",
     "connectCalendar": "连接您的日历",
     "connectCalendarDescription": "无需离开 OpenWhispr 即可查看并加入您的会议。",
-    "connectCalendarButton": "连接日历"
+    "finishInBrowser": "请在浏览器中完成连接…"
   },
   "notesView": {
     "searchPlaceholder": "搜索笔记…",

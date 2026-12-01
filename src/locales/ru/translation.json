@@ -6562,7 +6562,7 @@
     "openSettings": "Открыть Системные настройки",
     "connectCalendar": "Подключите календарь",
     "connectCalendarDescription": "Просматривайте встречи и присоединяйтесь к ним, не выходя из OpenWhispr.",
-    "connectCalendarButton": "Подключить календарь"
+    "finishInBrowser": "Завершите подключение в браузере…"
   },
   "notesView": {
     "searchPlaceholder": "Поиск заметок…",
