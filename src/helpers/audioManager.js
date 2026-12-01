@@ -5823,14 +5823,6 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       this._streamingSpeechGateState = createLocalSpeechGateState();
       this._activeStreamingSessionId = sessionId;
       providerName = this.getStreamingProviderName();
-      const provider = this.getStreamingProvider(providerName);
-      const assemblyAiAudioQueue = isByokAssemblyAiStream({
-        providerName,
-        cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
-      })
-        ? createAssemblyAiAudioQueue((frame) => provider.send(frame))
-        : null;
-      this._assemblyAiAudioQueue = assemblyAiAudioQueue;
       this._activeStreamingProviderName = providerName;
       this._activeStreamingConfig = { ...this.sttConfig };
       const ownsSession = () => this._activeStreamingSessionId === sessionId;
@@ -5863,6 +5855,16 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           });
         window.electronAPI?.reserveSarvamDictation?.(captureId);
       }
+
+      // Sarvam's sender closes over the recording ID reserved above.
+      const provider = this.getStreamingProvider(providerName);
+      const assemblyAiAudioQueue = isByokAssemblyAiStream({
+        providerName,
+        cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
+      })
+        ? createAssemblyAiAudioQueue((frame) => provider.send(frame))
+        : null;
+      this._assemblyAiAudioQueue = assemblyAiAudioQueue;
 
       const t0 = performance.now();
       const prepared = forceDefaultMic ? null : await this.preparedMicCapture.take();

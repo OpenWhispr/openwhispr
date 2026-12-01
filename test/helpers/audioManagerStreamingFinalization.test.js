@@ -1045,7 +1045,7 @@ function createStartingManager(AudioManager, { providerName, provider }) {
       audioWorklet: { addModule: async () => {} },
     }),
     getWorkletBlobUrl: () => "",
-    getStreamingProvider: () => provider,
+    ...(provider && { getStreamingProvider: () => provider }),
     getStreamingProviderName: () => providerName,
     getEffectiveSttLanguage: () => "auto",
     getKeyterms: () => [],
@@ -1088,6 +1088,48 @@ function startingOrukeetProvider(overrides = {}) {
 // One 50 ms worklet chunk (800 PCM16 samples at 16 kHz).
 const speechPcm = () => new Int16Array(800).fill(8000).buffer;
 const silentPcm = () => new Int16Array(800).buffer;
+
+test("Sarvam sends buffered and live microphone frames with the reserved capture ID", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  installCapture(t);
+  const { manager } = createStartingManager(AudioManager, { providerName: "sarvam" });
+  const handshake = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const api = globalThis.window.electronAPI;
+  const reserve = t.mock.fn();
+  const send = t.mock.fn();
+  Object.assign(api, {
+    reserveSarvamDictation: reserve,
+    dictationRealtimeStart: (options) => {
+      started.resolve(options.sarvamCaptureId);
+      return handshake.promise;
+    },
+    dictationRealtimeSend: send,
+    onDictationRealtimePartial: () => () => {},
+    onDictationRealtimeFinal: () => () => {},
+    onDictationRealtimeError: () => () => {},
+    onDictationRealtimeSessionEnd: () => () => {},
+  });
+
+  const starting = manager.startStreamingRecording();
+  const captureId = await started.promise;
+  assert.ok(captureId);
+  assert.deepEqual(reserve.mock.calls[0].arguments, [captureId]);
+  const buffered = speechPcm();
+  const live = speechPcm();
+  manager.streamingProcessor.port.onmessage({ data: buffered });
+  assert.equal(send.mock.callCount(), 0);
+  handshake.resolve({ success: true });
+  assert.equal(await starting, true);
+  manager.streamingProcessor.port.onmessage({ data: live });
+  assert.deepEqual(
+    send.mock.calls.map((call) => call.arguments),
+    [
+      [buffered, captureId],
+      [live, captureId],
+    ]
+  );
+});
 
 for (const connected of [true, false]) {
   test(`releasing Sarvam cuts off both captures before its handshake ${connected ? "succeeds" : "fails"}`, async (t) => {
