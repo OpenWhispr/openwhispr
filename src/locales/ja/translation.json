@@ -6376,7 +6376,7 @@
     "openSettings": "システム設定を開く",
     "connectCalendar": "カレンダーを接続",
     "connectCalendarDescription": "OpenWhispr を離れずに会議を確認して参加できます。",
-    "connectCalendarButton": "カレンダーを接続"
+    "finishInBrowser": "ブラウザで接続を完了してください…"
   },
   "notesView": {
     "searchPlaceholder": "ノートを検索…",

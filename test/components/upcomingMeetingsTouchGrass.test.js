@@ -17,6 +17,7 @@ async function mountUpcomingMeetings(t) {
     mockModules: {
       "/hooks/useSystemAudioPermission": `export const useSystemAudioPermission = () => ({ granted: true });`,
       "/TouchGrass": `export default function TouchGrass() { return null; }`,
+      "/hooks/useCalendarConnect": `export const useCalendarConnect = () => ({});`,
       "/ui/useToast": `
         export const toasts = [];
         export const useToast = () => ({ toast: (props) => toasts.push(props) });

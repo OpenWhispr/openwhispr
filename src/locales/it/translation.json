@@ -6398,7 +6398,7 @@
     "openSettings": "Apri Impostazioni di Sistema",
     "connectCalendar": "Collega il tuo calendario",
     "connectCalendarDescription": "Vedi le tue riunioni e partecipa senza uscire da OpenWhispr.",
-    "connectCalendarButton": "Collega calendario"
+    "finishInBrowser": "Completa la connessione nel browser…"
   },
   "notesView": {
     "searchPlaceholder": "Cerca note…",
