@@ -80,6 +80,9 @@ test("main execution rejects cloud and BYOK inference while permitting independe
     ["assemblyai-streaming-warmup", [{ mode: "byok" }]],
     ["corti-streaming-start", [{}]],
     ["process-anthropic-reasoning"],
+    ["process-opencode-reasoning", ["opencode-go", "private", "glm-5.3", null, {}]],
+    ["opencode-stream-start", [{ provider: "opencode-go" }]],
+    ["get-opencode-models", ["opencode-go"]],
     ["enterprise-stream-start", [{ provider: "bedrock" }]],
   ])
     assert.equal(productOperationAllowed(snapshot, "1.11.1", channel, args), false, channel);
@@ -114,6 +117,9 @@ test("direct operations enforce provider allowlists and the minimum app version"
 test("agent-only revocation gates IPC agent work without disabling ordinary cleanup", () => {
   const policy = defaultDevicePolicy();
   policy.features.agentEnabled = false;
+  policy.llm.allowedModes = ["openwhispr", "providers", "enterprise"];
+  policy.llm.allowedByokProviders = ["anthropic", "opencode-go"];
+  policy.llm.allowedEnterpriseProviders = ["bedrock"];
   const snapshot = { success: true, managed: true, policy };
   const channels = [
     ["cloud-reason", ["private", { requestPurpose: "agent" }]],
@@ -124,6 +130,11 @@ test("agent-only revocation gates IPC agent work without disabling ordinary clea
       "process-enterprise-reasoning",
       ["private", "model", null, { provider: "bedrock", requiresAgent: true }],
     ],
+    [
+      "process-opencode-reasoning",
+      ["opencode-go", "private", "glm-5.3", null, { requiresAgent: true }],
+    ],
+    ["opencode-stream-start", [{ provider: "opencode-go" }]],
     ["enterprise-stream-start", [{ provider: "bedrock" }]],
   ];
   for (const [channel, args] of channels)
@@ -147,6 +158,35 @@ test("agent-only revocation gates IPC agent work without disabling ordinary clea
     ]),
     true
   );
+  assert.equal(
+    productOperationAllowed(snapshot, "1.11.1", "process-opencode-reasoning", [
+      "opencode-go",
+      "private",
+      "glm-5.3",
+      null,
+      {},
+    ]),
+    true
+  );
+});
+
+test("OpenCode inference honors the managed provider allowlist", () => {
+  const policy = defaultDevicePolicy();
+  policy.llm.allowedModes = ["providers"];
+  policy.llm.allowedByokProviders = ["opencode-go"];
+  const snapshot = { success: true, managed: true, policy };
+  for (const [channel, args] of [
+    ["process-opencode-reasoning", ["opencode-go", "private", "glm-5.3", null, {}]],
+    ["opencode-stream-start", [{ provider: "opencode-go" }]],
+    ["get-opencode-models", ["opencode-go"]],
+  ])
+    assert.equal(productOperationAllowed(snapshot, "1.12.2", channel, args), true, channel);
+  for (const [channel, args] of [
+    ["process-opencode-reasoning", ["opencode-zen", "private", "glm-5.3", null, {}]],
+    ["opencode-stream-start", [{ provider: "opencode-zen" }]],
+    ["get-opencode-models", ["opencode-zen"]],
+  ])
+    assert.equal(productOperationAllowed(snapshot, "1.12.2", channel, args), false, channel);
 });
 
 test("known pending restrictions selectively revoke running work without admitting new remote work", () => {

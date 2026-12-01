@@ -15,6 +15,28 @@ async function loadReasoningService(t, cachePrefix) {
   return reasoningService;
 }
 
+test("OpenCode-only credentials make reasoning available", async (t) => {
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        getOpencodeGoKey: async () => "sk-go-test",
+        getOpencodeZenKey: async () => null,
+        checkLocalReasoningAvailable: async () => false,
+      },
+    },
+  });
+  const vite = await createRendererServer(t, { cachePrefix: "openwhispr-opencode-availability-" });
+  const reasoningService = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  usePolicyStore.setState({ status: "unmanaged", appVersion: "1.12.2", policy: null });
+  t.after(() => reasoningService.destroy());
+
+  assert.equal(await reasoningService.isAvailable(), true);
+  globalThis.window.electronAPI.getOpencodeGoKey = async () => null;
+  globalThis.window.electronAPI.getOpencodeZenKey = async () => "sk-zen-test";
+  assert.equal(await reasoningService.isAvailable(), true);
+});
+
 /** Captures the headers of the streaming POST and answers with a one-chunk SSE body. */
 function installStreamRecorder(t, sent) {
   const originalFetch = globalThis.fetch;
@@ -64,6 +86,27 @@ test("self-hosted streaming sends no session id to other endpoints", async (t) =
 
   assert.equal(sent.length, 1);
   assert.equal("x-opencode-session" in sent[0].headers, false);
+});
+
+test("an explicit self-hosted URL wins over a stale OpenCode provider id", async (t) => {
+  // resolveChatRoute makes the declared URL the route. The OpenCode proxy must
+  // not claim a request that is really going to the user's own server.
+  const reasoningService = await loadReasoningService(t, "openwhispr-opencode-stale-test-");
+  const sent = [];
+  installStreamRecorder(t, sent);
+
+  const stream = reasoningService.processTextStreaming(
+    [{ role: "user", content: "hello" }],
+    "kimi-k2.5",
+    "opencode-go",
+    { systemPrompt: "Answer the user.", lanUrl: "http://127.0.0.1:11434/v1" }
+  );
+  let output = "";
+  for await (const chunk of stream) output += chunk;
+
+  assert.equal(output, "ok");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].endpoint, "http://127.0.0.1:11434/v1/chat/completions");
 });
 
 /** Captures the headers of the non-streaming POST and answers with a chat completion. */

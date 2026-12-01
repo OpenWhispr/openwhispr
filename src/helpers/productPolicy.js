@@ -123,6 +123,8 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
   if (/^(gcal|mcal)-/.test(channel)) return true;
   const requiresAgent =
     channel === "enterprise-stream-start" ||
+    channel === "opencode-stream-start" ||
+    (channel === "process-opencode-reasoning" && args[4]?.requiresAgent === true) ||
     (channel === "cloud-reason" && args[1]?.requestPurpose === "agent") ||
     ([
       "process-local-reasoning",
@@ -165,6 +167,9 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
   if (channel === "cloud-reason") return llm("openwhispr");
   if (channel === "process-local-reasoning") return llm("local");
   if (channel === "process-anthropic-reasoning") return llm("providers", "anthropic");
+  if (channel === "process-opencode-reasoning") return llm("providers", args[0]);
+  if (channel === "opencode-stream-start") return llm("providers", args[0]?.provider);
+  if (channel === "get-opencode-models") return llm("providers", args[0]);
   if (channel === "process-enterprise-reasoning") return llm("enterprise", args[3]?.provider);
   if (channel === "enterprise-stream-start") return llm("enterprise", args[0]?.provider);
   if (channel === "test-enterprise-connection") return llm("enterprise", args[0]);

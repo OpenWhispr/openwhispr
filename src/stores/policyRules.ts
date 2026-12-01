@@ -10,6 +10,7 @@ import {
   registryData as modelRegistryData,
 } from "../models/registryData.js";
 import { isUploadOnlyTranscriptionModel } from "../models/appTranscriptionProviders.js";
+import { OPENCODE_CATALOG_PROVIDER_IDS } from "../config/opencodeModelPolicy.js";
 
 export type PolicyStatus = "idle" | "loading" | "managed" | "unmanaged" | "error";
 
@@ -34,6 +35,7 @@ const KNOWN_BYOK_PROVIDER_IDS: Record<PolicyScope, ReadonlySet<string>> = {
     "assemblyai", // Its Dictation endpoint always runs a provider-hosted rewrite.
     "custom",
     "openrouter",
+    ...OPENCODE_CATALOG_PROVIDER_IDS,
   ]),
 };
 
