@@ -81,7 +81,7 @@ data class TabMessage(
  * Shared by the dictation messages and the Dictionary's "Learned" tab: both call [show] with the
  * bubble's visible rectangle on screen.
  */
-class StatusTab(private val context: Context, private val windows: WindowManager, private val font: Typeface) {
+class StatusTab(private val context: Context, private val windows: OverlayWindows, private val font: Typeface) {
   private val handler = Handler(Looper.getMainLooper())
   private var window: FrameLayout? = null
   private var pill: LinearLayout? = null
@@ -250,7 +250,7 @@ class StatusTab(private val context: Context, private val windows: WindowManager
  * The dark toast at the bottom ("Bubble hidden for 15 minutes · Undo"). It rises 200 ms, stays 4 s
  * and sinks 200 ms; Undo runs its action and closes it.
  */
-class BottomToast(private val context: Context, private val windows: WindowManager, private val font: Typeface) {
+class BottomToast(private val context: Context, private val windows: OverlayWindows, private val font: Typeface) {
   private val handler = Handler(Looper.getMainLooper())
   private var window: FrameLayout? = null
   private val params = overlayParams().apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL }

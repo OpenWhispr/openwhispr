@@ -12,6 +12,12 @@ import kotlin.math.sqrt
  */
 enum class BubbleState { READY, LISTENING, PROCESSING, RETRY, RECOVER }
 
+/**
+ * Which overlay layer the bubble's windows sit in: the app's own, or the accessibility layer, which
+ * Android draws above the pulled-down notification shade.
+ */
+enum class OverlayLayer { APP, ABOVE_SHADE }
+
 /** How the Ready bubble looks (Settings › Size & look). Out-of-range values are clamped, not rejected. */
 data class BubbleAppearance(
   val size: Int = 64,
@@ -83,6 +89,27 @@ object BubblePolicy {
     if (appVisible && !practiceVisible) return false
     if (practiceVisible || busy) return true
     return !hidden && (!accessibilityOn || typing)
+  }
+
+  /**
+   * The bubble goes above the notification shade only while someone types in a text box that lives
+   * in a system window (a notification's inline Reply in the pulled-down shade), which Android draws
+   * over every app overlay. Everywhere else it stays in the app layer, as it always has. A dictation
+   * in flight keeps the layer it started in, so its Stop and ✕ never slip under the shade, and a
+   * window never changes layer under a finger (a drag, a hold, a tap in progress).
+   */
+  fun overlayLayer(
+    current: OverlayLayer,
+    accessibilityOn: Boolean,
+    typingInSystemWindow: Boolean,
+    busy: Boolean,
+    touching: Boolean,
+  ): OverlayLayer = when {
+    !accessibilityOn -> OverlayLayer.APP
+    touching -> current
+    typingInSystemWindow -> OverlayLayer.ABOVE_SHADE
+    busy -> current
+    else -> OverlayLayer.APP
   }
 
   const val DEFAULT_SIZE = 64
