@@ -1218,7 +1218,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on("dictation-key-active", listener);
     return () => ipcRenderer.removeListener("dictation-key-active", listener);
   },
-  onWindowsPushToTalkUnavailable: registerListener("windows-ptt-unavailable"),
+  onWindowsPushToTalkUnavailable: registerListener(
+    "windows-ptt-unavailable",
+    (callback) => (_event, data) => callback(data)
+  ),
+  getPendingWindowsListenerBlocked: () =>
+    ipcRenderer.invoke("get-pending-windows-listener-blocked"),
   onLinuxPttPermissionDenied: registerListener(
     "linux-ptt-permission-denied",
     (callback) => () => callback()
