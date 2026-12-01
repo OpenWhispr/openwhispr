@@ -105,6 +105,7 @@ export interface ApiKeySettings {
   tinfoilApiKey: string;
   deepgramApiKey: string;
   assemblyaiApiKey: string;
+  zoomScribeApiKey: string;
   elevenlabsApiKey: string;
   customTranscriptionApiKey: string;
   cleanupCustomApiKey: string;
@@ -342,6 +343,7 @@ function useSettingsInternal() {
     tinfoilApiKey: store.tinfoilApiKey,
     deepgramApiKey: store.deepgramApiKey,
     assemblyaiApiKey: store.assemblyaiApiKey,
+    zoomScribeApiKey: store.zoomScribeApiKey,
     elevenlabsApiKey: store.elevenlabsApiKey,
     dictationKey: store.dictationKey,
     meetingKey: store.meetingKey,

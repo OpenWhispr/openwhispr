@@ -1763,6 +1763,7 @@ test("valid inference restrictions retire active provider streams without disabl
   );
   assert.ok(proxyChannels.includes("proxy-elevenlabs-transcription"));
   assert.ok(proxyChannels.includes("proxy-assemblyai-transcription"));
+  assert.ok(proxyChannels.includes("proxy-zoom-scribe-transcription"));
   for (const channel of proxyChannels)
     assert.equal((await invoke(channel, {})).code, "DEVICE_POLICY_BLOCKED", channel);
   for (const path of [

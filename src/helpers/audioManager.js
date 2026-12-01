@@ -631,6 +631,14 @@ const STREAMING_PROVIDERS = {
     onSessionEnd: (cb) => window.electronAPI.onCortiSessionEnd(cb),
   },
   "tinfoil-realtime": makeDictationRealtimeProvider("tinfoil-realtime"),
+  // After the worklet flush, finalize starts session.close -> session.closed
+  // (5 s cap) immediately; stop then reads the already drained transcript.
+  "zoom-realtime": {
+    ...makeDictationRealtimeProvider("zoom-realtime"),
+    finalizeAcknowledged: true,
+    finalize: () => window.electronAPI.dictationRealtimeFinalize(),
+    preferStopTranscript: true,
+  },
 };
 
 // Batch providers that must transcribe via a main-process proxy (CORS,
@@ -696,6 +704,17 @@ function mistralDictionaryHead(prompt, wordCount) {
 // `rejectOrStripEcho` replaces both echo checks for an entry that judges an echo
 // against its own result.
 const PROXY_TRANSCRIPTION_PROVIDERS = {
+  zoom: {
+    displayName: "Zoom Scribe",
+    ipc: () => window.electronAPI?.proxyZoomScribeTranscription,
+    buildPayload: ({ audioBuffer, model, language, keyterms, mimeType }) => ({
+      audioBuffer,
+      mimeType,
+      model,
+      language,
+      vocabulary: keyterms.length > 0 ? keyterms : undefined,
+    }),
+  },
   tinfoil: {
     displayName: "Tinfoil",
     ipc: () => window.electronAPI?.proxyTinfoilTranscription,
@@ -3052,6 +3071,18 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         throw err;
       }
       apiKey = null;
+    } else if (provider === "zoom") {
+      apiKey = s.zoomScribeApiKey;
+      if (!apiKey?.trim()) {
+        apiKey = await window.electronAPI.getZoomScribeKey?.();
+      }
+      if (!apiKey?.trim()) {
+        const err = new Error(
+          "Zoom Scribe API key not found. Please set your API key in the Control Panel."
+        );
+        err.code = "API_KEY_MISSING";
+        throw err;
+      }
     } else if (provider === "tinfoil") {
       apiKey = s.tinfoilApiKey;
       if (!apiKey?.trim()) {
@@ -5346,6 +5377,11 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     // Corti (BYOK) streams over its own WSS — independent of OpenWhispr Cloud.
     if (s.cloudTranscriptionProvider === "corti" && s.cloudTranscriptionMode === "byok") {
       return !!(s.cortiClientId && s.cortiClientSecret);
+    }
+
+    // Zoom Scribe streams (Live) on its BYOK key; its batch route is Fast.
+    if (s.cloudTranscriptionMode === "byok" && s.cloudTranscriptionProvider === "zoom") {
+      return Boolean(getTranscriptionApiKey("zoom", s));
     }
 
     // Tinfoil realtime streams without an OpenWhispr account.

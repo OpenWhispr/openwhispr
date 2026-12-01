@@ -984,6 +984,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr 会将词典中符合条件的词条发送给 ElevenLabs。包含这些词条时，ElevenLabs 会加收 20% 的费用。"
+    },
+    "zoom": {
+      "premiumNote": "English Pro 需要 Zoom Scribe 高级模型权限。"
     }
   },
   "hooks": {
@@ -3513,7 +3516,10 @@
         "openrouter_elevenlabs_scribe_v2": "ElevenLabs 的精准转录，支持 90 多种语言",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "Mistral 的大型多语言转录模型",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "NVIDIA 的低成本转录，支持欧洲语言",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA 成本最低的多语言转录"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA 成本最低的多语言转录",
+        "zoom_scribe_multilingual": "支持 10 种语言的实时和文件转写，可自动检测语言",
+        "zoom_scribe_single_language": "指定语种的实时和文件转写",
+        "zoom_scribe_en_pro": "英文最高精度，需要 Zoom Scribe 高级模型权限。"
       },
       "cloud": {
         "openai_gpt_5_2": "强大的推理模型",
@@ -6936,7 +6942,8 @@
     "details": {
       "provider": "服务商",
       "requestId": "请求 ID"
-    }
+    },
+    "modelUnavailable": "当前账户无法使用 {{provider}} 的“{{model}}”，可能需要高级模型权限。"
   },
   "toneStyle": {
     "title": "语气与风格",

@@ -316,7 +316,10 @@
         "openrouter_elevenlabs_scribe_v2": "تفريغ دقيق من ElevenLabs بأكثر من 90 لغة",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "نموذج التفريغ الأكبر متعدد اللغات من Mistral",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "تفريغ منخفض التكلفة من NVIDIA للغات الأوروبية",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "أقل تفريغ متعدد اللغات تكلفةً من NVIDIA"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "أقل تفريغ متعدد اللغات تكلفةً من NVIDIA",
+        "zoom_scribe_multilingual": "نسخ فوري وللملفات بـ 10 لغات، مع الكشف التلقائي عن اللغة",
+        "zoom_scribe_single_language": "نسخ فوري ونسخ الملفات بلغة محددة",
+        "zoom_scribe_en_pro": "أعلى دقة للغة الإنجليزية. يتطلب إمكانية الوصول إلى نماذج Zoom Scribe المميزة."
       },
       "cloud": {
         "openai_gpt_5_2": "نموذج استنتاج قوي",
@@ -6752,6 +6755,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "يُرسل OpenWhispr الكلمات المؤهلة من قاموسك إلى ElevenLabs. وتزيد رسوم ElevenLabs بنسبة 20٪ عند تضمين هذه الكلمات."
+    },
+    "zoom": {
+      "premiumNote": "يتطلب English Pro إمكانية الوصول إلى نماذج Zoom Scribe المميزة."
     }
   },
   "cleanupPrompt": "التنظيف",
@@ -7462,7 +7468,8 @@
     "details": {
       "provider": "المزوّد",
       "requestId": "معرّف الطلب"
-    }
+    },
+    "modelUnavailable": "لا يمكن لـ {{provider}} استخدام “{{model}}” في هذا الحساب. قد يتطلب ذلك إمكانية الوصول إلى النماذج المميزة."
   },
   "toneStyle": {
     "title": "النبرة والأسلوب",

@@ -209,3 +209,17 @@ test("policy judges a saved-key provider as bring-your-own-key whatever mode the
     );
   }
 });
+
+test("Zoom Fast proxy enforces the Zoom BYOK provider policy", () => {
+  const policy = defaultDevicePolicy();
+  policy.transcription.allowedModes = ["providers"];
+  policy.transcription.allowedByokProviders = [];
+  const snapshot = { success: true, managed: true, policy };
+  const allowed = () =>
+    productOperationAllowed(snapshot, "1.12.2", "proxy-zoom-scribe-transcription", [
+      { model: "zoom-scribe-zh" },
+    ]);
+  assert.equal(allowed(), false);
+  policy.transcription.allowedByokProviders = ["zoom"];
+  assert.equal(allowed(), true);
+});
