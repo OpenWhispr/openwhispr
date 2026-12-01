@@ -1,10 +1,11 @@
+import { refreshEnterpriseIdentityForUse } from "../stores/enterpriseIdentityStore";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import AudioManager from "../helpers/audioManager";
 import logger from "../utils/logger";
 import { playStartCue, playStopCue } from "../utils/dictationCues";
 import { getSettings } from "../stores/settingsStore";
-import { expandSnippets } from "../utils/snippets";
+import { expandSnippets, snippetLocale } from "../utils/snippets";
 import { getRecordingErrorTitle, getRecordingErrorDescription } from "../utils/recordingErrors";
 import { providerErrorActions } from "../utils/describeProviderError";
 import {
@@ -12,16 +13,21 @@ import {
   isPastePermissionNoticeDismissed,
   dismissPastePermissionNotice,
 } from "../utils/permissions";
+import { getCachedPlatform } from "../utils/platform";
 import { needsSttConfigBeforeStart } from "../helpers/sttConfigPolicy";
-import { isManagedOrukeetStream } from "../helpers/transcriptionFallback";
+import { isByokAssemblyAiStream, isManagedOrukeetStream } from "../helpers/transcriptionFallback";
 import {
+  effectiveLocalHistoryEnabled,
   isAgentAllowed,
   isLocalChoiceRefusal,
   isScreenContextAllowed,
   isTranscriptionContextAllowed,
   transcriptionChoiceRefusal,
 } from "../stores/policyRules";
-import { isManagedTranscriptionActive } from "../services/managedTranscription";
+import {
+  allowsPersonalDictationCleanup,
+  isManagedTranscriptionActive,
+} from "../services/managedTranscription";
 import { usePolicyStore } from "../stores/policyStore";
 import { getOnboardingDemoKind } from "../utils/onboardingDemo";
 import {
@@ -29,8 +35,8 @@ import {
   shouldShowByokStreamingPreview,
 } from "../utils/transcriptionPreview";
 import { canStartDictation } from "../utils/dictationReadiness";
-import { waitForVisualFrames } from "../utils/visualFrame";
 import { recordCleanupFailure } from "../stores/cleanupFailureStore";
+import { subscribeAuthBoundary } from "../lib/authRequestContext";
 
 // Maps a failed selection-replacement code to its `selectionEditing.*` toast
 // detail key; unlisted codes fall back to the generic "unavailable" message.
@@ -48,6 +54,36 @@ const WAYLAND_CLIPBOARD_REASON_KEYS = {
   "wl-copy-failed": "wlCopyFailed",
 };
 const DEMO_AUDIO_LEVEL_INTERVAL_MS = 80;
+const EXCLUSIVE_MODE_STEPS_DURATION_MS = 15000;
+
+function isDictationRecordingAllowed(policyState = usePolicyStore.getState()) {
+  return (
+    isManagedTranscriptionActive() ||
+    isTranscriptionContextAllowed(
+      policyState,
+      getSettings(),
+      "dictation",
+      allowsPersonalDictationCleanup
+    )
+  );
+}
+
+// Fetches the STT config for whoever is signed in now. An answer that arrives
+// after invalidateSttConfig (an auth change, or a FEATURE_NOT_ENABLED refusal)
+// may be out of date, so it is dropped. Resolves true when the config was
+// installed; a failed fetch is logged and resolves false.
+async function loadSttConfig(manager) {
+  const generation = manager.sttConfigGeneration;
+  try {
+    const config = await window.electronAPI.getSttConfig?.();
+    if (!config?.success || manager.sttConfigGeneration !== generation) return false;
+    manager.setSttConfig(config);
+    return true;
+  } catch (error) {
+    logger.warn("STT config fetch failed", { error: error?.message });
+    return false;
+  }
+}
 
 export const useAudioRecording = (toast, options = {}) => {
   const { t } = useTranslation();
@@ -130,11 +166,20 @@ export const useAudioRecording = (toast, options = {}) => {
   });
 
   const reportLifecycle = useCallback((state, attempt = recordingAttemptRef.current) => {
-    if (!attempt || attempt !== recordingAttemptRef.current) return Promise.resolve(false);
+    if (
+      !attempt ||
+      attempt !== recordingAttemptRef.current ||
+      (attempt.abandoned && state === "recording")
+    ) {
+      return Promise.resolve(false);
+    }
     if (reportedLifecycleRef.current === state) return attempt.admission;
     reportedLifecycleRef.current = state;
+    const voiceAgentRequested = audioManagerRef.current?.voiceAgentRequested === true;
     const reply = Promise.resolve()
-      .then(() => window.electronAPI?.dictationLifecycleStateChanged?.(state, attempt.id))
+      .then(() =>
+        window.electronAPI?.dictationLifecycleStateChanged?.(state, attempt.id, voiceAgentRequested)
+      )
       .then((accepted) => accepted === true)
       .catch((error) => {
         logger.warn("Dictation lifecycle request failed", { error: error?.message });
@@ -188,11 +233,8 @@ export const useAudioRecording = (toast, options = {}) => {
       let attempt = null;
       try {
         if (!manager || agentRecordingRef.current) return false;
-        const policyState = usePolicyStore.getState();
-        if (
-          !isManagedTranscriptionActive() &&
-          !isTranscriptionContextAllowed(policyState, getSettings(), "dictation")
-        ) {
+        let policyState = usePolicyStore.getState();
+        if (!isDictationRecordingAllowed(policyState)) {
           const refusal = transcriptionChoiceRefusal(policyState, getSettings(), "dictation");
           toast({
             title: t(refusal?.messageKey ?? "common.managedByOrg"),
@@ -221,12 +263,20 @@ export const useAudioRecording = (toast, options = {}) => {
         // microphone; AudioManager confirms the same value once recording.
         setIsAssistantVoice(voiceAgentRequested);
         if (!(await attempt.admission) || !current()) return false;
-        await waitForVisualFrames();
-        if (!current()) return false;
+        const refresh = refreshEnterpriseIdentityForUse();
+        if (refresh) {
+          await refresh;
+          policyState = usePolicyStore.getState();
+          if (
+            !current() ||
+            !isDictationRecordingAllowed(policyState) ||
+            (voiceAgentRequested && !isAgentAllowed(policyState))
+          )
+            return false;
+        }
 
-        // Start acquisition only after the compact thinking frame has reached
-        // the compositor. startRecording() joins this prepared capture, so the
-        // device still opens exactly once.
+        // Both routes reuse the prepared mic. Batch dictation buffers pre-roll
+        // once audio arrives, and streaming starts collecting PCM in its worklet.
         void Promise.resolve(manager.prepareMicCapture?.())
           .catch((error) => logger.warn("Mic preparation failed", { error: error?.message }))
           .finally(() => reportManagerLifecycle(manager, attempt));
@@ -286,14 +336,7 @@ export const useAudioRecording = (toast, options = {}) => {
         // refreshed in the background and this recording keeps the old decision.
         if (audioManagerRef.current.isSttConfigStale()) {
           const hadConfig = Boolean(audioManagerRef.current.sttConfig);
-          const configFetch = (async () => {
-            const config = await window.electronAPI.getSttConfig?.();
-            if (config?.success) {
-              audioManagerRef.current.setSttConfig(config);
-            }
-          })().catch((error) => {
-            logger.warn("STT config fetch failed", { error: error?.message });
-          });
+          const configFetch = loadSttConfig(audioManagerRef.current);
           if (!hadConfig && needsSttConfigBeforeStart(getSettings())) {
             await configFetch;
           }
@@ -301,14 +344,13 @@ export const useAudioRecording = (toast, options = {}) => {
         if (!current()) return false;
 
         const usesStreaming = manager.shouldUseStreaming();
-        const managedOrukeet =
-          usesStreaming &&
-          isManagedOrukeetStream({
-            providerName: manager.getStreamingProviderName?.(),
-            cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
-          });
-        startEffectsOnReportRef.current = managedOrukeet;
-        startCuePendingRef.current = managedOrukeet;
+        const providerName = usesStreaming ? manager.getStreamingProviderName?.() : null;
+        const { cloudTranscriptionMode } = getSettings();
+        const managedOrukeet = isManagedOrukeetStream({ providerName, cloudTranscriptionMode });
+        const startEffectsOnReport =
+          managedOrukeet || isByokAssemblyAiStream({ providerName, cloudTranscriptionMode });
+        startEffectsOnReportRef.current = startEffectsOnReport;
+        startCuePendingRef.current = startEffectsOnReport;
         const didStart = usesStreaming
           ? await manager.startStreamingRecording()
           : await manager.startRecording();
@@ -321,7 +363,9 @@ export const useAudioRecording = (toast, options = {}) => {
           return false;
         }
         recordingStarted = didStart;
-        if (didStart) {
+        // A stop during the connect can finish the dictation inside the start;
+        // its result pill stays.
+        if (didStart && (manager.getState().isRecording || !stopRequestedDuringStartRef.current)) {
           dictationErrorGenerationRef.current += 1;
           dismissDictationError?.();
         }
@@ -329,7 +373,7 @@ export const useAudioRecording = (toast, options = {}) => {
         // A stop that landed while the start was still awaiting the mic open was
         // dropped (isRecording was still false), leaving a runaway recording
         // until the next hotkey press. Honor it now that we started.
-        if (didStart && stopRequestedDuringStartRef.current) {
+        if (didStart && stopRequestedDuringStartRef.current && manager.getState().isRecording) {
           window.electronAPI?.unregisterCancelHotkey?.();
           // Cue semantics mirror performStopRecording: unconditional for
           // streaming, gated on the stop landing for batch.
@@ -379,9 +423,14 @@ export const useAudioRecording = (toast, options = {}) => {
 
   const performStopRecording = useCallback(async () => {
     if (startLockRef.current) {
+      if (stopRequestedDuringStartRef.current) return true;
       stopRequestedDuringStartRef.current = true;
       setIsPreparing(false);
       setIsStopping(true);
+      const wasRecording = wasRecordingRef.current;
+      if (audioManagerRef.current?.stopStreamingCaptureDuringStart?.() && wasRecording) {
+        void playStopCue();
+      }
       return true;
     }
     if (stopLockRef.current) return false;
@@ -395,9 +444,8 @@ export const useAudioRecording = (toast, options = {}) => {
       window.electronAPI?.unregisterCancelHotkey?.();
       setIsPreparing(false);
       setIsStopping(true);
-      // Contract to the stable thinking state before MediaRecorder/streaming
-      // finalization can occupy the renderer on slower Windows machines.
-      await waitForVisualFrames();
+      // The thinking state paints alongside finalization rather than ahead of
+      // it, so a busy GPU never holds up the transcript.
 
       if (currentState.isStreaming || currentState.isStreamingStartInProgress) {
         void playStopCue();
@@ -448,6 +496,7 @@ export const useAudioRecording = (toast, options = {}) => {
       onRetry,
       settingsTarget,
       technicalDetails,
+      offerTranscript = true,
     }) => {
       const errorGeneration = ++dictationErrorGenerationRef.current;
       const isCurrent = () => errorGeneration === dictationErrorGenerationRef.current;
@@ -538,7 +587,7 @@ export const useAudioRecording = (toast, options = {}) => {
         });
         return;
       }
-      const recoverableTranscript = getRecoverableTranscript(transcript);
+      const recoverableTranscript = offerTranscript ? getRecoverableTranscript(transcript) : "";
       // A retried paste can wait on held keys with no visible progress, so a
       // second click is ignored until it settles, and a paste that lands after
       // a newer pill or recording leaves that one alone.
@@ -563,6 +612,23 @@ export const useAudioRecording = (toast, options = {}) => {
 
       actions.push(...providerErrorActions({ settingsTarget, technicalDetails }, t, isCurrent));
 
+      // The Recording tab is where a mic's exclusive-mode checkbox lives (#1138).
+      const showsExclusiveModeSteps = code === "MIC_IN_USE" && getCachedPlatform() === "win32";
+      if (showsExclusiveModeSteps) {
+        actions.push({
+          label: t("hooks.audioRecording.errorActions.openSoundSettings"),
+          icon: "settings",
+          // Opening the dialog leaves the pill and its steps up.
+          dismissOnClick: false,
+          feedback: {
+            successLabel: t("hooks.audioRecording.errorActions.openSoundSettings"),
+            failureLabel: t("hooks.audioRecording.errorActions.soundSettingsFailed"),
+          },
+          onClick: async () =>
+            (await window.electronAPI?.openRecordingDevicesSettings?.())?.success === true,
+        });
+      }
+
       if (recoverableTranscript) {
         actions.push({
           label: t("hooks.audioRecording.errorActions.viewTranscript"),
@@ -578,7 +644,8 @@ export const useAudioRecording = (toast, options = {}) => {
         description,
         variant: "destructive",
         presentation: "dictation-error",
-        duration,
+        // Long enough to follow the steps into the Sound dialog, still timed.
+        duration: showsExclusiveModeSteps ? EXCLUSIVE_MODE_STEPS_DURATION_MS : duration,
         actions,
       });
     };
@@ -591,6 +658,15 @@ export const useAudioRecording = (toast, options = {}) => {
         isPreparing,
         micCaptureStatus,
       }) => {
+        // A cancelled start may finish opening the mic just before its caller disposes it.
+        if (isRecording && recordingAttemptRef.current?.abandoned) return;
+        if (
+          isRecording &&
+          stopRequestedDuringStartRef.current &&
+          audioManagerRef.current?.stopStreamingCaptureDuringStart?.()
+        ) {
+          return;
+        }
         reportLifecycle(
           isRecording
             ? "recording"
@@ -600,10 +676,8 @@ export const useAudioRecording = (toast, options = {}) => {
                 ? "preparing"
                 : "idle"
         );
-        // Managed Orukeet acts with the pill, not when the start resolves: its start
-        // stays pending on a cold connect for seconds while audio already buffers.
-        // A fallback to batch reports recording again after its not-recording report
-        // released these, so only the cue is once per start.
+        // These routes act at capture start. A fallback can report recording again
+        // after releasing media and Escape, but the cue still plays once per start.
         if (
           isRecording &&
           !wasRecordingRef.current &&
@@ -757,19 +831,53 @@ export const useAudioRecording = (toast, options = {}) => {
             return;
           }
 
+          // Spoken under an account that has since been replaced. Its row is saved
+          // as that account's, so the snippets now loaded (the next account's)
+          // must not expand into it, and neither the agent window nor the
+          // onboarding demo may answer it for the next account.
+          const outlivedAccount =
+            (result.assistantConversation || getSettings().snippets?.length > 0) &&
+            (await window.electronAPI?.accountChangedSince?.(result.analyticsOccurredAt));
+
           // A selection edit must replace the model's exact result. Snippet
           // expansion is a dictation convenience and can otherwise mutate a
           // legitimate replacement that happens to contain a snippet trigger.
-          if (!result.selectionEdit?.sessionId) {
-            result.text = expandSnippets(result.text, getSettings().snippets);
+          if (!result.selectionEdit?.sessionId && !outlivedAccount) {
+            result.text = expandSnippets(result.text, getSettings().snippets, {
+              locale: snippetLocale(getSettings().uiLanguage),
+            });
           }
 
           setTranscript(result.text);
-          if (result.assistantConversation) {
+          if (result.assistantConversation && outlivedAccount) {
+            onDemoEventRef.current?.({
+              kind: demoKindRef.current,
+              status: "error",
+              message: t("hooks.audioRecording.commandAccountChanged.title"),
+            });
+            window.electronAPI?.hideDictationPreview?.();
+            // The save below files it under the account it was spoken under, so
+            // the pill points there and never shows it to the account now signed in.
+            const keptInHistory = effectiveLocalHistoryEnabled(
+              usePolicyStore.getState(),
+              getSettings().dataRetentionEnabled
+            );
+            showDictationError({
+              title: t("hooks.audioRecording.commandAccountChanged.title"),
+              description: t(
+                keptInHistory
+                  ? "hooks.audioRecording.commandAccountChanged.description"
+                  : "hooks.audioRecording.commandAccountChanged.descriptionNotSaved"
+              ),
+              offerTranscript: false,
+            });
+          } else if (result.assistantConversation) {
             window.electronAPI?.hideDictationPreview?.();
             const { screenContext, transcript, selectedContext } = result.assistantConversation;
             const command = {
-              text: expandSnippets(transcript, getSettings().snippets),
+              text: expandSnippets(transcript, getSettings().snippets, {
+                locale: snippetLocale(getSettings().uiLanguage),
+              }),
               attachment: screenContext
                 ? { image: screenContext.data, mediaType: screenContext.mediaType }
                 : null,
@@ -785,8 +893,10 @@ export const useAudioRecording = (toast, options = {}) => {
               onOnboardingAssistantCommandRef.current?.(command);
             } else {
               // A conversational wake-word command is answered in the agent window.
+              // Main checks the account again when it delivers the command.
               void window.electronAPI?.submitAgentCommand?.({
                 ...command,
+                spokenAt: result.analyticsOccurredAt,
                 selectedContext: selectedContext
                   ? { text: selectedContext.text, source: "external" }
                   : null,
@@ -1123,13 +1233,32 @@ export const useAudioRecording = (toast, options = {}) => {
     const unsubscribePolicy = usePolicyStore.subscribe(() => {
       window.electronAPI.setScreenContextEnabled?.(getSettings().voiceAgentScreenContext);
     });
-    window.electronAPI.getSttConfig?.().then((config) => {
-      if (config?.success && audioManagerRef.current) {
-        audioManagerRef.current.setSttConfig(config);
-        if (audioManagerRef.current.shouldUseStreaming()) {
-          audioManagerRef.current.warmupStreamingConnection();
+    const loadAndWarmSttConfig = (warmOptions) => {
+      const manager = audioManagerRef.current;
+      loadSttConfig(manager).then((installed) => {
+        // A warm redials the stream, so it is skipped while a dictation runs or
+        // starts; the warm after a finished (not cancelled) recording covers it.
+        const state = manager.getState();
+        if (
+          installed &&
+          audioManagerRef.current === manager &&
+          canStartDictation(state) &&
+          !startLockRef.current &&
+          !state.isPreparing &&
+          manager.shouldUseStreaming()
+        ) {
+          manager.warmupStreamingConnection(warmOptions);
         }
-      }
+      });
+    };
+    loadAndWarmSttConfig();
+    // The config is per account (the Orukeet rollout and its Gemma pipeline pick
+    // accounts), so a sign-in, sign-out or account switch fetches it again
+    // instead of keeping the previous account's copy for the rest of its TTL.
+    // An account change is no reason to open the mic.
+    const unsubscribeAuthBoundary = subscribeAuthBoundary(() => {
+      audioManagerRef.current.invalidateSttConfig();
+      loadAndWarmSttConfig({ warmMic: false });
     });
 
     const handleToggle = async ({
@@ -1189,7 +1318,6 @@ export const useAudioRecording = (toast, options = {}) => {
         reportManagerLifecycle(manager, attempt);
         return;
       }
-      await waitForVisualFrames();
       if (
         generation !== preparationGenerationRef.current ||
         startLockRef.current ||
@@ -1197,6 +1325,7 @@ export const useAudioRecording = (toast, options = {}) => {
       )
         return;
       try {
+        if (!isDictationRecordingAllowed()) return;
         await manager.prepareMicCapture?.();
       } catch (error) {
         logger.warn("Mic preparation failed", { error: error?.message });
@@ -1237,6 +1366,7 @@ export const useAudioRecording = (toast, options = {}) => {
       preparationGenerationRef.current += 1;
       if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
       unsubscribePolicy();
+      unsubscribeAuthBoundary();
       disposeToggle?.();
       disposeVoiceAgentToggle?.();
       disposeTranslationToggle?.();

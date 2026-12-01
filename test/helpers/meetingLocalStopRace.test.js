@@ -4,6 +4,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { isLocalModelPolicyRefusal } = require("../../src/helpers/localModelPolicyGate");
+const {
+  fragmentFilterLanguages,
+  isWrongScriptFragment,
+} = require("../../src/helpers/meetingFragmentFilter");
+const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk");
+const { makeSine, toInt16Buffer } = require("./harness/pcmFixtures");
 
 const source = fs.readFileSync(path.join(__dirname, "../../src/helpers/ipcHandlers.js"), "utf8");
 
@@ -40,6 +46,7 @@ function harness({
   const diarizations = [];
   const chunkGates = [];
   const lateStreamingFinals = [];
+  const systemAudioWarningWindows = [];
   const win = {
     isDestroyed: () => false,
     webContents: { send: (channel, payload) => sent.push({ channel, payload }) },
@@ -51,9 +58,16 @@ function harness({
   };
   const context = {
     events,
+    require: require("node:module").createRequire(
+      path.join(__dirname, "../../src/helpers/ipcHandlers.js")
+    ),
+    app: { getVersion: () => "1.11.1" },
+    effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
+    ...require("../../src/helpers/productPolicy"),
     _audioFeaturePolicy: { failure: () => null, activeFailure: () => null },
     chunkGates,
     lateStreamingFinals,
+    systemAudioWarningWindows,
     win,
     plannedSystemAudio,
     startedStrategy,
@@ -84,6 +98,7 @@ function harness({
     let meetingLocalModel = null;
     let meetingLocalLanguage = null;
     let meetingLocalTranscribePromise = null;
+    let decodingSystemAudioStart = null;
     let meetingDiarizationSegments = [];
     let meetingNoteId = null;
     let meetingSpeakerIndexBase = 0;
@@ -97,13 +112,22 @@ function harness({
     let meetingTranscriptionStartInProgress = false;
     let meetingOneOnOneAttendee = null;
     let meetingOneOnOneProfileBound = false;
+    let meetingSendCounts = { mic: 0, system: 0 };
+    let meetingMicStatsLogCount = 0;
+    let meetingLiveSpeakerStartedAt = null;
+    let meetingPendingMicChunks = [];
+    let meetingSystemChunkReceivedAt = null;
+    let meetingAecEnabled = false;
+    let meetingReconnectPromise = null;
 
     const noop = () => {};
     const asyncNoop = async () => {};
     const clearMeetingSystemAudioSilenceTimer = noop;
     const stopMeetingSystemAudioWatchdog = noop;
-    const armMeetingSystemAudioSilenceTimer = noop;
-    const startMeetingSystemAudioWatchdog = noop;
+    const armMeetingSystemAudioSilenceTimer = (target) => systemAudioWarningWindows.push(target);
+    const startMeetingSystemAudioWatchdog = (target) => systemAudioWarningWindows.push(target);
+    const resetPendingMicFinals = noop;
+    const resetMeetingReconnectAudio = noop;
     const flushPendingMeetingMicChunks = noop;
     const setMeetingSystemAudioStrategy = (strategy) => events.push("strategy:" + strategy);
     const flushPendingMicFinals = () => events.push("flush");
@@ -130,6 +154,7 @@ function harness({
       const index = chunkGates.findIndex((gate) => gate.source === source);
       if (index < 0) return;
       const [gate] = chunkGates.splice(index, 1);
+      meetingLocalBuffers[source] = [];
       await gate.promise;
       events.push("chunk-done:" + source);
       meetingDiarizationSegments.push({ text: gate.text, source, timestamp: 1 });
@@ -142,11 +167,14 @@ function harness({
       }
     };
 
+    ${sliceBetween("const resetMeetingStreamingState =", "const disconnectMeetingStreaming =")}
+
     const disconnectMeetingStreaming = async () => {
       events.push("disconnect");
       for (const text of lateStreamingFinals) {
         meetingDiarizationSegments.push({ text, source: "system", timestamp: 2 });
       }
+      resetMeetingStreamingState();
       return [{ text: "" }, { text: "" }];
     };
 
@@ -171,7 +199,7 @@ function harness({
       meetingLocalTranscript = "";
     };
 
-    ${sliceBetween("const transcribeAllLocalBuffers =", "const dropMeetingMicDiarizationCapture =")}
+    ${sliceBetween("const oldestPendingLocalSystemAudio =", "const dropMeetingMicDiarizationCapture =")}
     ${sliceBetween("const rollbackMeetingTranscriptionStart =", "const setupDictationCallbacks =")}
     ${sliceBetween("const assertMeetingAllowed =", "const fetchRealtimeToken =")}
     ${sliceBetween("const startMeetingTranscription =", "const sendMeetingAudio =")}
@@ -184,6 +212,8 @@ function harness({
         meetingLocalWin = win;
       },
       timerTick: () => transcribeAllLocalBuffers(),
+      oldestPendingLocalSystemAudio,
+      queueSystemAudio(startAt) { meetingLocalBuffers.system.push({ startAt }); },
       stop: (sessionId) => stopMeetingTranscription(sessionId),
       rollback: () => rollbackMeetingTranscriptionStart(),
       start: (options) => startMeetingTranscription({ sender: {} }, options),
@@ -213,6 +243,8 @@ function harness({
     diarizations,
     holdChunk,
     lateStreamingFinals,
+    systemAudioWarningWindows,
+    win,
   };
 }
 
@@ -317,21 +349,30 @@ test("start sets the mic alignment strategy from the plan, then from the start r
 
 // Runs the real local chunk decode over a stubbed engine whose result the
 // test releases, to see what reaches the meeting window afterwards.
-function chunkHarness() {
+function chunkHarness({ entries = [localBufferEntry(Buffer.alloc(4), { capturedAt: 0 })] } = {}) {
   const decode = deferred();
   const finals = [];
+  const finalSegments = [];
+  const suppressionWindows = [];
   const context = {
     _audioFeaturePolicy: { activeFailure: () => null },
     parakeetManager: { transcribeLocalParakeet: () => decode.promise },
     finals,
+    finalSegments,
+    suppressionWindows,
+    entries,
+    describeLocalChunk,
     debugLogger: { debug() {}, error() {} },
     Buffer,
     isLocalModelPolicyRefusal: (error) => error?.code?.startsWith("POLICY_"),
+    fragmentFilterLanguages,
+    isWrongScriptFragment,
   };
   vm.createContext(context);
   vm.runInContext(
     `
-    const meetingLocalBuffers = { mic: [], system: [Buffer.alloc(4)] };
+    const meetingConnectionOptions = { language: "en" };
+    const meetingLocalBuffers = { mic: [], system: [] };
     const meetingLocalWin = { isDestroyed: () => false, webContents: { send: (channel, payload) => finals.push({ channel, payload }) } };
     const meetingLocalProvider = "nvidia";
     const meetingLocalModel = "parakeet";
@@ -349,16 +390,76 @@ function chunkHarness() {
     const removePendingMicFinalsFor = () => [];
     const removeRacingMicEntriesFor = () => [];
     const hasRiskyMicDuplicateProfile = () => false;
-    const sendMeetingFinalSegment = (segment) => finals.push(segment.text);
+    const sendMeetingFinalSegment = (segment) => {
+      finals.push(segment.text);
+      finalSegments.push(segment);
+    };
+    const shouldSuppressMicTranscriptSegment = (startAt, endAt) => {
+      suppressionWindows.push([startAt, endAt]);
+      return { suppress: false };
+    };
+    const shouldSkipDuplicateMicSegment = () => false;
 
     ${sliceBetween("const transcribeLocalMeetingChunk =", "const transcribeAllLocalBuffers =")}
 
-    globalThis.transcribe = () => transcribeLocalMeetingChunk("system");
+    globalThis.transcribe = (source = "system") => {
+      meetingLocalBuffers[source] = entries;
+      return transcribeLocalMeetingChunk(source);
+    };
     `,
     context
   );
-  return { context, decode, finals };
+  return { context, decode, finals, finalSegments, suppressionWindows };
 }
+
+const T = 1_700_000_000_000;
+const silence = (durationMs) => new Float32Array(Math.round((durationMs / 1000) * 24000));
+const tone = (durationMs) => makeSine({ durationMs, amplitude: 0.5 });
+const concatTracks = (...tracks) => {
+  const out = new Float32Array(tracks.reduce((sum, track) => sum + track.length, 0));
+  let offset = 0;
+  for (const track of tracks) {
+    out.set(track, offset);
+    offset += track.length;
+  }
+  return out;
+};
+
+test("a local row is stamped with its audio's range, not the decode time", async () => {
+  const buffer = toInt16Buffer(concatTracks(silence(2000), tone(1000), silence(2000)));
+  const { context, decode, finalSegments } = chunkHarness({
+    entries: [localBufferEntry(buffer, { capturedAt: T })],
+  });
+  const pending = context.transcribe("system");
+  await new Promise((resolve) => setTimeout(resolve, 50)); // decode time must not move the stamp
+  decode.resolve({ success: true, text: "hello there" });
+  await pending;
+  assert.equal(finalSegments[0].timestamp, T + 2000);
+  assert.equal(finalSegments[0].endTimestamp, T + 3000);
+  assert.equal(finalSegments[0].timestampIsSpeechStart, undefined);
+});
+
+test("the mic echo check looks at the chunk's capture window", async () => {
+  const buffer = toInt16Buffer(tone(5000));
+  const { context, decode, suppressionWindows } = chunkHarness({
+    entries: [localBufferEntry(buffer, { capturedAt: T })],
+  });
+  const pending = context.transcribe("mic");
+  decode.resolve({ success: true, text: "my own words" });
+  await pending;
+  assert.deepEqual(plain(suppressionWindows), [[T, T + 5000]]);
+});
+
+test("a local start warns about silent system audio in the meeting window", async () => {
+  const { api, systemAudioWarningWindows, win } = harness({
+    plannedSystemAudio: { mode: "loopback", strategy: "wasapi-loopback" },
+  });
+
+  const result = await api.start({ provider: "local", sessionId: "session-1" });
+
+  assert.equal(result.success, true);
+  assert.deepEqual(systemAudioWarningWindows, [win, win]);
+});
 
 test("local meeting admission authorizes its selected model before capturing or loading", async () => {
   const { api, context, events } = harness();
@@ -430,7 +531,7 @@ test("model policy refresh stops only the active local meeting selection before 
         : [["transcription", { stop: async () => {}, isRemote: false }, () => "small"]],
       _activeLocalMeetingLease: activeModel ? { modelId: activeModel } : null,
       _localModelPolicy: {
-        failure: () => ({ code: "POLICY_MODEL_BLOCKED" }),
+        activeFailure: () => ({ code: "POLICY_MODEL_BLOCKED" }),
         assertCurrent: () => {
           throw Object.assign(new Error("blocked"), { code: "POLICY_MODEL_BLOCKED" });
         },
@@ -462,4 +563,43 @@ test("a local decode that finishes after revocation delivers no text", async () 
     await pending;
     assert.deepEqual(plain(finals), revoked ? [] : ["said as the policy changed"]);
   }
+});
+
+test("an outside guest stops new local decodes and suppresses an in-flight result or error", async () => {
+  for (const outcome of ["already-stopped", "result", "error"]) {
+    const { context, decode, finals } = chunkHarness();
+    let refused = outcome === "already-stopped";
+    let decodes = 0;
+    context._meetingAdmission = {
+      activeRefusal: () => (refused ? "POLICY_EXTERNAL_ATTENDEES" : null),
+    };
+    context.parakeetManager.transcribeLocalParakeet = () => {
+      decodes++;
+      return decode.promise;
+    };
+    const pending = context.transcribe();
+    refused = true;
+    if (outcome === "error") decode.reject(new Error("Disconnected"));
+    else decode.resolve({ success: true, text: "late" });
+    await pending;
+    assert.equal(decodes, outcome === "already-stopped" ? 0 : 1);
+    assert.deepEqual(plain(finals), []);
+  }
+});
+
+test("speaker evidence follows the oldest decoding or queued system audio", async () => {
+  const { api, holdChunk } = harness();
+  api.beginLocalSession();
+  api.queueSystemAudio(T);
+  const system = holdChunk("first", "system");
+  const mic = holdChunk("mic", "mic");
+  const decoding = api.timerTick();
+  api.queueSystemAudio(T + 5000);
+  assert.equal(api.oldestPendingLocalSystemAudio(), T);
+  system.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(api.oldestPendingLocalSystemAudio(), T + 5000);
+  mic.resolve();
+  await decoding;
+  assert.equal(api.oldestPendingLocalSystemAudio(), T + 5000);
 });

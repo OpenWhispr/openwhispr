@@ -2,6 +2,7 @@ const { BrowserWindow, Menu, screen } = require("electron");
 const debugLogger = require("./debugLogger");
 const DragManager = require("./dragManager");
 const { isFromWindow } = require("./ipcSender");
+const { slackWindowTitle } = require("./connectors/slackWindowTitle");
 const { createLinuxWindowInputRegion } = require("./linuxWindowInputRegion");
 const { plasmaWorkAreas } = require("./plasmaWorkAreas");
 const { AGENT_WINDOW_CONFIG, WindowPositionUtil } = require("./windowConfig");
@@ -54,6 +55,8 @@ class AgentWindowManager {
         return this._bounds(display);
       },
     });
+    this.pressSlackTitle = null;
+    this.slackTitle = null;
     this.voiceState = "idle";
     this.voiceAttempt = null;
     this.keyboardFocus = false;
@@ -87,6 +90,7 @@ class AgentWindowManager {
     if (external) {
       targetPidPromise = windowManager.textEditMonitor?.captureTargetPid?.();
       void windowManager.selectionManager?.captureTarget?.({ force: true });
+      this._readSlackTitle(targetPidPromise);
     }
     void this._show(() => windowManager._resolveActiveDisplay(targetPidPromise));
     this._send("agent-window-hotkey", { external });
@@ -105,7 +109,9 @@ class AgentWindowManager {
   }
 
   // A conversational wake-word command, transcribed by the dictation window.
-  deliverCommand(command) {
+  // `isCurrent` is asked again if the command waits for the renderer to load,
+  // since the account it was spoken under may have been replaced meanwhile.
+  deliverCommand(command, { isCurrent } = {}) {
     if (this.windowManager._onboardingActive) return false;
     const text = typeof command?.text === "string" ? command.text.trim() : "";
     if (!text) return false;
@@ -117,12 +123,18 @@ class AgentWindowManager {
     const selectedText =
       typeof command.selectedContext?.text === "string" ? command.selectedContext.text : "";
     this._ensureWindow();
+    // Spoken over the app the dictation captured.
+    this._readSlackTitle();
     void this._show(() => this.windowManager._resolveActiveDisplay());
-    this._send("agent-window-command", {
-      text,
-      attachment,
-      selectedContext: selectedText.trim() ? { text: selectedText, source: "external" } : null,
-    });
+    this._send(
+      "agent-window-command",
+      {
+        text,
+        attachment,
+        selectedContext: selectedText.trim() ? { text: selectedText, source: "external" } : null,
+      },
+      isCurrent
+    );
     return true;
   }
 
@@ -139,7 +151,9 @@ class AgentWindowManager {
     this.ready = true;
     const pending = this.pending;
     this.pending = null;
-    if (pending) this.window.webContents.send(pending.channel, pending.payload);
+    if (pending && (!pending.isCurrent || pending.isCurrent())) {
+      this.window.webContents.send(pending.channel, pending.payload);
+    }
   }
 
   setLayout(event, request) {
@@ -284,6 +298,8 @@ class AgentWindowManager {
 
   // The window is gone (crash, failed load): nothing it held may block dictation.
   _forget() {
+    this.pressSlackTitle = null;
+    this.slackTitle = null;
     void this.dragManager.stopWindowDrag();
     this.window = null;
     this.ready = false;
@@ -298,10 +314,10 @@ class AgentWindowManager {
     this._applyVoiceState("idle");
   }
 
-  _send(channel, payload) {
+  _send(channel, payload, isCurrent) {
     if (!this.window) return;
     if (this.ready) this.window.webContents.send(channel, payload);
-    else this.pending = { channel, payload };
+    else this.pending = { channel, payload, isCurrent };
   }
 
   async _show(resolveDisplay) {
@@ -322,7 +338,35 @@ class AgentWindowManager {
     win.moveTop?.();
   }
 
+  // The title of the Slack window the latest press was over (or a wake word
+  // spoken over), read after the target is captured. Only a request the
+  // window starts afterwards takes it (requestStarted), so a press that just
+  // answers a card or shows a running reply never moves that reply's post.
+  _readSlackTitle(targetPidPromise) {
+    this.pressSlackTitle = (async () => {
+      await targetPidPromise;
+      return slackWindowTitle(await this.windowManager.selectionManager?.getTargetAppContext?.());
+    })().catch(() => null);
+  }
+
+  // The window started a new request: a Slack post that names no destination
+  // goes to the conversation the latest press was over, until the next
+  // request or a hide.
+  requestStarted(event) {
+    if (!isFromWindow(event, this.window)) return;
+    this.slackTitle = this.pressSlackTitle;
+  }
+
+  // Only this window's own requests are spoken over that Slack window; a read
+  // still running is waited for.
+  async slackWindowTitle(event) {
+    if (!isFromWindow(event, this.window)) return null;
+    return this.slackTitle;
+  }
+
   _hide() {
+    this.pressSlackTitle = null;
+    this.slackTitle = null;
     const win = this.window;
     if (!win) return;
     void this.dragManager.stopWindowDrag();

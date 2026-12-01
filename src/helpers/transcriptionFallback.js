@@ -22,13 +22,19 @@ const USER_ACTIONABLE_START_FAILURES = new Set([
   "LIMIT_REACHED",
 ]);
 
+// A device policy's refusal is as final as a workspace's.
 export function isTranscriptionPolicyRefusal(error) {
-  return typeof error?.code === "string" && error.code.startsWith("POLICY_");
+  return typeof error?.code === "string" && /^(DEVICE_)?POLICY_/.test(error.code);
 }
 
 // Orukeet over OpenWhispr Cloud sessions, as opposed to a self-hosted server.
 export function isManagedOrukeetStream({ providerName, cloudTranscriptionMode }) {
   return providerName === "orukeet" && cloudTranscriptionMode === "openwhispr";
+}
+
+// AssemblyAI with the user's own key, whose opening audio waits in the renderer.
+export function isByokAssemblyAiStream({ providerName, cloudTranscriptionMode }) {
+  return providerName === "assemblyai" && cloudTranscriptionMode === "byok";
 }
 
 // Every other managed Orukeet start failure goes to batch rather than losing
