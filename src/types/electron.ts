@@ -1,3 +1,4 @@
+import type { SarvamMode } from "../utils/sarvam.js";
 import type { ModelDefinition } from "../models/ModelRegistry";
 import type { ReasoningConfig } from "../services/BaseReasoningService";
 import type { PermissionGuideState, PermissionGuideAction } from "./permissionGuide";
@@ -67,6 +68,7 @@ import type {
   SharedDictionarySnapshot,
 } from "./sharedDictionary";
 import type { ScopedSharedHintWords, SharedHintWords } from "../utils/sharedDictionaryHints";
+import type { ChineseScriptTarget } from "../utils/chineseScript";
 
 export type { SharedDictionarySnapshot } from "./sharedDictionary";
 
@@ -144,6 +146,7 @@ export interface DictationRealtimeSessionOptions {
     appCategory?: ToneAppCategory;
     language?: string;
     locale?: string;
+    cleanupScript?: ChineseScriptTarget;
   };
   provider: string;
   baseUrl?: string;
@@ -152,6 +155,8 @@ export interface DictationRealtimeSessionOptions {
   transcriptionMode?: string;
   language?: string;
   sampleRate?: number;
+  sarvamMode?: SarvamMode;
+  sarvamCaptureId?: string;
   keyterms?: string[];
   environment?: string;
   tenant?: string;
@@ -201,6 +206,12 @@ export type TranscriptionErrorCode =
 
 export type MeetingPromptVariant = "detected" | "starting" | "underway";
 
+/** An app holding the microphone, as meeting detection names it. */
+export interface MeetingDetectionApp {
+  id: string;
+  name: string;
+}
+
 export interface MeetingNotificationData {
   detectionId: string;
   source: string;
@@ -216,6 +227,8 @@ export interface MeetingNotificationData {
     | "POLICY_EXTERNAL_ATTENDEES"
     | "POLICY_ATTENDEES_UNVERIFIABLE"
   >;
+  /** Apps behind an uncorroborated audio prompt that the card may offer to ignore. */
+  apps?: MeetingDetectionApp[];
 }
 
 export interface MeetingFolderRef {
@@ -1820,6 +1833,8 @@ declare global {
       }) => Promise<boolean>;
       agentWindowHide?: () => Promise<boolean>;
       agentWindowSetDragging?: (dragging: boolean) => void;
+      /** A new request: its Slack posts go to the conversation the latest press was over. */
+      agentWindowRequestStarted?: () => void;
       /** False refuses a recording while dictation is using the microphone. */
       agentWindowSetVoiceState?: (state: AgentVoiceState, attempt: string) => Promise<boolean>;
       openAgentWindow?: () => Promise<boolean>;
@@ -2072,6 +2087,7 @@ declare global {
           whisperModel: string;
           preferredLanguage?: string;
           translationSourceLanguage?: string;
+          sarvamMode?: SarvamMode;
           keyterms?: string[];
           transcriptionMode?: InferenceMode;
           remoteTranscriptionType?: SelfHostedType;
@@ -2973,8 +2989,18 @@ declare global {
         callback: (data: { hotkey: string; error: string; suggestions: string[] }) => void
       ) => () => void;
       onApiKeyUpdated?: (callback: (storeKey: string) => void) => () => void;
-      onSettingUpdated?: (callback: (data: { key: string; value: unknown }) => void) => () => void;
+      onSettingUpdated?: (
+        callback: (data: { key: string; value: unknown; persist?: boolean }) => void
+      ) => () => void;
       onDictationKeyActive?: (callback: (key: string) => void) => () => void;
+      onWindowsPushToTalkUnavailable?: (
+        callback: (data: { reason: string; message: string; hotkey?: string | null }) => void
+      ) => () => void;
+      getPendingWindowsListenerBlocked?: () => Promise<{
+        reason: string;
+        message: string;
+        hotkey: string | null;
+      } | null>;
       onLinuxPttPermissionDenied?: (callback: () => void) => () => void;
 
       // Settings shortcut (Cmd+, / Ctrl+,)
@@ -3011,6 +3037,16 @@ declare global {
         keyterms?: string[];
       }) => Promise<ProxyTranscriptionResult>;
 
+      getSarvamKey: () => Promise<string | null>;
+      saveSarvamKey: (key: string) => Promise<void>;
+      proxySarvamTranscription: (data: {
+        audioBuffer: ArrayBuffer;
+        model: string;
+        language?: string;
+        sarvamMode?: SarvamMode;
+        sarvamCaptureId?: string;
+        keyterms?: string[];
+      }) => Promise<ProxyTranscriptionResult>;
       // Mistral API key management
       getMistralKey: () => Promise<string | null>;
       saveMistralKey: (key: string) => Promise<void>;
@@ -3258,6 +3294,7 @@ declare global {
       requestSystemAudioAccess?: () => Promise<SystemAudioAccessResult>;
       openMicrophoneSettings?: () => Promise<{ success: boolean; error?: string }>;
       openSoundInputSettings?: () => Promise<{ success: boolean; error?: string }>;
+      openRecordingDevicesSettings?: () => Promise<{ success: boolean; error?: string }>;
       openAccessibilitySettings?: () => Promise<{ success: boolean; error?: string }>;
       openSystemAudioSettings?: () => Promise<{ success: boolean; error?: string }>;
       openScreenRecordingSettings?: () => Promise<{ success: boolean; error?: string }>;
@@ -3356,6 +3393,7 @@ declare global {
           appCategory?: ToneAppCategory;
           language?: string;
           locale?: string;
+          cleanupScript?: ChineseScriptTarget;
           streamingFallbackReason?: string;
         } & SttDetectedLanguageFields &
           OrukeetTelemetry
@@ -3367,6 +3405,8 @@ declare global {
         promptMode?: string;
         matchType?: string;
         screenContextApplied?: boolean;
+        /** Managed cleanup can return the raw transcript after an empty model reply. */
+        cleanupApplied?: boolean;
         error?: string;
         code?: string;
       }>;
@@ -3507,7 +3547,11 @@ declare global {
       ) => () => void;
 
       // BYOK audio file transcription
+      getSarvamKeyGeneration: () => Promise<number>;
       transcribeAudioFileByok?: (options: {
+        sarvamMode?: SarvamMode;
+        sarvamKeyGeneration?: number | null;
+        keyterms?: string[];
         filePath: string;
         durationSeconds?: number;
         requestId?: string;
@@ -3532,6 +3576,7 @@ declare global {
         };
       }) => Promise<{
         success: boolean;
+        provider?: string;
         text?: string;
         error?: string;
         code?: string;
@@ -4001,6 +4046,7 @@ declare global {
         >;
         provider?: string;
         model?: string;
+        sarvamMode?: SarvamMode;
         language?: string;
       }) => Promise<{ success: boolean; alreadyPrepared?: boolean } & PolicyFailureMetadata>;
       meetingTranscriptionStart?: (options: {
@@ -4011,6 +4057,7 @@ declare global {
         >;
         provider?: string;
         model?: string;
+        sarvamMode?: SarvamMode;
         language?: string;
         noteId?: number | null;
         sessionId: string;
@@ -4068,6 +4115,7 @@ declare global {
       ) => Promise<{
         success: boolean;
         transcript?: string;
+        partialTranscript?: boolean;
         diarizationSessionId?: string;
         error?: string;
         reason?: "stale-session";
@@ -4082,6 +4130,7 @@ declare global {
           source: "mic" | "system";
           type: "partial" | "final" | "retract";
           timestamp?: number;
+          endTimestamp?: number;
         }) => void
       ) => () => void;
       onMeetingSpeakerIdentified?: (
@@ -4090,6 +4139,12 @@ declare global {
           displayName?: string | null;
           startTime: number;
           endTime: number;
+          speechStartTime?: number;
+          speechEndTime?: number;
+          retainFromTime?: number;
+          retroactive?: boolean;
+          tentative?: boolean;
+          rejudged?: boolean;
         }) => void
       ) => () => void;
       onMeetingSpeakersMerged?: (
@@ -4103,7 +4158,7 @@ declare global {
         ) => void
       ) => () => void;
       onMeetingSessionSpeakerConfigUpdated?: (
-        callback: (config: { enabled: boolean; expectedCount: number }) => void
+        callback: (config: { enabled: boolean; expectedCount: number; auto?: boolean }) => void
       ) => () => void;
       onMeetingTranscriptionError?: (callback: (error: string) => void) => () => void;
       onMeetingTranscriptionFatalError?: (callback: (error: string) => void) => () => void;
@@ -4170,6 +4225,7 @@ declare global {
           speakerEmbeddings?: Record<string, number[]> | null;
           removedSegments?: RemovedTranscriptSegment[];
           splitLiveSpeakers?: SplitLiveSpeakers;
+          reconciledLiveSpeakerIds?: Record<string, string>;
         }) => void
       ) => () => void;
 
@@ -4225,21 +4281,24 @@ declare global {
       dictationRealtimeStart?: (
         options: DictationRealtimeSessionOptions
       ) => Promise<{ success: boolean } & PolicyFailureMetadata>;
-      dictationRealtimeSend?: (buffer: ArrayBuffer) => void;
-      dictationRealtimeFinalize?: () => Promise<
+      dictationRealtimeSend?: (buffer: ArrayBuffer, captureId?: string) => void;
+      reserveSarvamDictation?: (captureId: string) => void;
+      releaseSarvamDictation?: (captureId: string) => void;
+      dictationRealtimeFinalize?: (captureId?: string) => Promise<
         {
           success: boolean;
           text?: string;
-          error?: string;
-        } & Partial<DictationLanguageMetadata>
+        } & Partial<DictationLanguageMetadata & IpcErrorFields>
       >;
-      dictationRealtimeStop?: () => Promise<{ success: boolean; text: string }>;
+      dictationRealtimeStop?: (captureId?: string) => Promise<{ success: boolean; text: string }>;
       onDictationRealtimePartial?: (callback: (text: string) => void) => () => void;
       onDictationRealtimeFinal?: (callback: (text: string) => void) => () => void;
       onDictationRealtimeLanguage?: (
         callback: (metadata: DictationLanguageMetadata) => void
       ) => () => void;
-      onDictationRealtimeError?: (callback: (error: string) => void) => () => void;
+      onDictationRealtimeError?: (
+        callback: (error: string | (IpcErrorFields & { sarvamCaptureId: string })) => void
+      ) => () => void;
       onDictationRealtimeSessionEnd?: (callback: (data: { text: string }) => void) => () => void;
 
       // Google Calendar event listeners
@@ -4274,12 +4333,15 @@ declare global {
       ) => () => void;
       onAcalEventsSynced?: (callback: (data: any) => void) => () => void;
 
-      syncNotificationPreferences?: (prefs: {
-        notificationsEnabled: boolean;
-        notifyMeetingDetection: boolean;
-        notifyCalendarReminders: boolean;
-        meetingProcessDetection: boolean;
-      }) => Promise<{ success: boolean }>;
+      syncNotificationPreferences?: (
+        prefs: Partial<{
+          notificationsEnabled: boolean;
+          notifyMeetingDetection: boolean;
+          notifyCalendarReminders: boolean;
+          meetingProcessDetection: boolean;
+          meetingDetectionIgnoredApps: MeetingDetectionApp[];
+        }>
+      ) => Promise<{ success: boolean }>;
       setSpeakerDiarizationEnabled?: (
         enabled: boolean
       ) => Promise<{ success: boolean; error?: string }>;

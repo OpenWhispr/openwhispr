@@ -31,7 +31,6 @@ import {
 import { cn } from "../lib/utils";
 import logger from "../../utils/logger";
 import {
-  parseSeedSegments,
   parseTranscriptSegments,
   speakerlessTranscriptText,
 } from "../../utils/parseTranscriptSegments";
@@ -478,6 +477,7 @@ export default function PersonalNotesView({
   const sessionDiarizationEnabled = useMeetingRecordingStore((s) => s.sessionDiarizationEnabled);
   const sessionExpectedCount = useMeetingRecordingStore((s) => s.sessionExpectedCount);
   const userTouchedStepper = useMeetingRecordingStore((s) => s.userTouchedStepper);
+  const liveSpeakerDetectionActive = useMeetingRecordingStore((s) => s.liveSpeakerDetectionActive);
   const meetingRecordingAllowed = useTranscriptionContextAllowed("meeting");
   const recordingCopy = useMeetingRecordingStore((s) => s.recordingCopy);
 
@@ -971,13 +971,12 @@ export default function PersonalNotesView({
       return;
     handledMeetingRequest.current = meetingRecordingRequest;
     const note = activeNote;
-    const seedSegments = parseSeedSegments(note.transcript);
     void handleMeetingRecordingRequest({
       args: {
         noteId: meetingRecordingRequest.noteId,
         noteTitle: note.title,
         folderId: note.folder_id,
-        seedSegments,
+        noteTranscript: note.transcript ?? null,
         recorderName: recordingRecorderName(note, user, t),
         diarizationEnabled:
           note.diarization_enabled == null ? null : note.diarization_enabled === 1,
@@ -1206,6 +1205,7 @@ export default function PersonalNotesView({
               sessionDiarizationEnabled={sessionDiarizationEnabled}
               sessionExpectedCount={sessionExpectedCount}
               userTouchedStepper={userTouchedStepper}
+              liveSpeakerDetectionActive={liveSpeakerDetectionActive}
               onSetSessionDiarizationEnabled={setSessionDiarizationEnabled}
               onSetSessionExpectedCount={setSessionExpectedCount}
               folderName={activeFolderName}

@@ -40,7 +40,10 @@ import { initSyncTriggers } from '@/sync/syncEngine';
 import { initProductEvents } from '@/lib/productEvents';
 import { getCachedSession, type CachedSession } from '@/lib/authClient';
 import { PermissionAlertMount } from '@/components/ui/PermissionAlert';
+import { MeetingInProgressBar } from '@/components/notes/MeetingInProgressBar';
+import { MeetingSessionProvider } from '@/components/notes/MeetingSessionProvider';
 import { startKeyboardToneSync } from '@/lib/keyboardToneSync';
+import { startKeyboardTranslationSync } from '@/lib/keyboardTranslationSync';
 import { startKeyboardAgentSync } from '@/lib/keyboardAgentSync';
 import { startKeyboardCredentialSync } from '@/lib/keyboardCredentialSync';
 import { startKeyboardDirectSync } from '@/lib/keyboardDirectSync';
@@ -124,6 +127,7 @@ function RootLayout() {
   useEffect(() => {
     let started = false;
     let stopTone: (() => void) | undefined;
+    let stopTranslation: (() => void) | undefined;
     let stopAgent: (() => void) | undefined;
     let stopDirect: (() => void) | undefined;
     let stopTyping: (() => void) | undefined;
@@ -135,6 +139,7 @@ function RootLayout() {
       if (state.config !== null && !state.isLoading) {
         started = true;
         stopTone = startKeyboardToneSync();
+        stopTranslation = startKeyboardTranslationSync();
         stopAgent = startKeyboardAgentSync();
         stopDirect = startKeyboardDirectSync();
         stopTyping = startKeyboardTypingSync();
@@ -147,6 +152,7 @@ function RootLayout() {
     return () => {
       unsubscribe();
       stopTone?.();
+      stopTranslation?.();
       stopAgent?.();
       stopDirect?.();
       stopTyping?.();
@@ -276,7 +282,13 @@ function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <OpenWhisprSuperwallProvider>
-        <SafeAreaProvider>{renderInner()}</SafeAreaProvider>
+        <SafeAreaProvider>
+          {/* Above the auth and onboarding switch, so a sign-out never unmounts a meeting. */}
+          <MeetingSessionProvider>
+            {renderInner()}
+            <MeetingInProgressBar />
+          </MeetingSessionProvider>
+        </SafeAreaProvider>
         <PermissionAlertMount />
         {showSplash && <AnimatedSplash appReady={appReady} onFinish={() => setShowSplash(false)} />}
       </OpenWhisprSuperwallProvider>
