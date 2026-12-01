@@ -7,6 +7,7 @@
       "uiDescription": "Elige el idioma usado en la interfaz de OpenWhispr",
       "transcriptionLabel": "Idioma de transcripción",
       "transcriptionDescription": "Elige el idioma que hablas para mejorar la precisión",
+      "byKeyboardLayout": "Según la distribución del teclado",
       "chineseScriptLabel": "Escritura china (dictado)",
       "chineseScriptDescription": "Cuando se detecte chino, convierte las transcripciones dictadas a caracteres simplificados o tradicionales. El chino hablado suena igual; Whisper solo devuelve una escritura.",
       "chineseScriptAsTranscribed": "Mantener como se transcribió",
@@ -7152,5 +7153,11 @@
     "unavailable": "No pudimos comprobar tu enlace. Inténtalo de nuevo o borra el campo para continuar.",
     "privacy": "Los enlaces de creadores no están disponibles con tus ajustes de seguimiento actuales. Borra el campo para continuar.",
     "review": "Tu enlace se ha guardado para su revisión."
+  },
+  "dictation": {
+    "layoutLanguage": {
+      "undetected": "No se pudo detectar la distribución del teclado: el idioma se detectó automáticamente.",
+      "unsupported": "La distribución «{{layout}}» no corresponde a un idioma compatible: el idioma se detectó automáticamente. Si dictas a menudo en ella, elige Auto Detect en Ajustes."
+    }
   }
 }

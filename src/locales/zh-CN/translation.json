@@ -7,6 +7,7 @@
       "uiDescription": "选择 OpenWhispr 界面使用的语言",
       "transcriptionLabel": "转录语言",
       "transcriptionDescription": "选择你说话的语言，以提高转录准确率",
+      "byKeyboardLayout": "按键盘布局",
       "chineseScriptLabel": "中文书写（听写）",
       "chineseScriptDescription": "检测到中文时，将听写的转录结果转换为简体或繁体。口语听起来一样；Whisper 只会输出一种字形。",
       "chineseScriptAsTranscribed": "保持转录原样",
@@ -7130,5 +7131,11 @@
     "unavailable": "无法检查此链接。请重试，或清空输入框以继续。",
     "privacy": "当前跟踪设置不支持创作者链接。请清空输入框以继续。",
     "review": "您的链接已保存，等待审核。"
+  },
+  "dictation": {
+    "layoutLanguage": {
+      "undetected": "无法检测键盘布局——已自动检测语言。",
+      "unsupported": "布局“{{layout}}”与受支持的语言不匹配——已自动检测语言。如果您经常使用该布局听写，请在设置中选择 Auto Detect。"
+    }
   }
 }

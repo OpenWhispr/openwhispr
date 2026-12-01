@@ -7,6 +7,7 @@
       "uiDescription": "Choose the language used throughout OpenWhispr's interface",
       "transcriptionLabel": "Transcription language",
       "transcriptionDescription": "Choose the language you speak for more accurate transcription",
+      "byKeyboardLayout": "By keyboard layout",
       "chineseScriptLabel": "Chinese script (dictation)",
       "chineseScriptDescription": "When Chinese is detected, convert dictated transcripts to Simplified or Traditional characters. Spoken Chinese is the same either way; Whisper only returns one script.",
       "chineseScriptAsTranscribed": "Keep as transcribed",
@@ -7130,5 +7131,11 @@
     "unavailable": "We couldn’t check your link. Try again, or clear the field to continue.",
     "privacy": "Creator links are unavailable with your current tracking settings. Clear the field to continue.",
     "review": "Your referral is saved for review."
+  },
+  "dictation": {
+    "layoutLanguage": {
+      "undetected": "Couldn't detect the keyboard layout — the language was detected automatically.",
+      "unsupported": "Layout “{{layout}}” doesn't match a supported language — the language was detected automatically. If you often dictate in it, choose Auto Detect in Settings."
+    }
   }
 }
