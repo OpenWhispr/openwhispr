@@ -5045,10 +5045,6 @@
       "title": "帮助中心",
       "description": "最常被问到的问题的指南和解答。"
     },
-    "troubleshooting": {
-      "title": "故障排除",
-      "description": "解决麦克风、快捷键、粘贴和模型方面的问题。"
-    },
     "feedback": {
       "title": "发送反馈",
       "problem": {
@@ -5095,6 +5091,7 @@
         "title": "通过邮件发送反馈",
         "description": "登录后可直接在这里发送,也可以写信到 support@openwhispr.com。应用版本和操作系统会自动填入草稿。",
         "localOnlyDescription": "请写信到 support@openwhispr.com。应用版本和操作系统会自动填入草稿。",
+        "unverifiedDescription": "验证邮箱后可直接在这里发送,也可以写信到 support@openwhispr.com。应用版本和操作系统会自动填入草稿。",
         "send": "给支持团队发邮件",
         "signIn": "登录"
       }

@@ -5045,10 +5045,6 @@
       "title": "ヘルプセンター",
       "description": "よくいただく質問へのガイドと回答です。"
     },
-    "troubleshooting": {
-      "title": "トラブルシューティング",
-      "description": "マイク、ホットキー、貼り付け、モデルの問題の対処法です。"
-    },
     "feedback": {
       "title": "フィードバックを送信",
       "problem": {
@@ -5095,6 +5091,7 @@
         "title": "フィードバックをメールで送る",
         "description": "サインインするとここから送信できます。support@openwhispr.com へ直接送ることもできます。アプリのバージョンと OS は下書きに入ります。",
         "localOnlyDescription": "support@openwhispr.com までお送りください。アプリのバージョンと OS は下書きに入ります。",
+        "unverifiedDescription": "メールアドレスを確認するとここから送信できます。support@openwhispr.com へ直接送ることもできます。アプリのバージョンと OS は下書きに入ります。",
         "send": "サポートにメール",
         "signIn": "サインイン"
       }

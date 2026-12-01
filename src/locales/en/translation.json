@@ -5405,10 +5405,6 @@
       "title": "Help Center",
       "description": "Guides and answers to the questions we hear most."
     },
-    "troubleshooting": {
-      "title": "Troubleshooting",
-      "description": "Fixes for microphone, hotkey, paste and model problems."
-    },
     "feedback": {
       "title": "Send feedback",
       "problem": {
@@ -5455,6 +5451,7 @@
         "title": "Email us your feedback",
         "description": "Sign in to send it from here, or write to support@openwhispr.com. Your app version and OS go into the draft for you.",
         "localOnlyDescription": "Write to support@openwhispr.com. Your app version and OS go into the draft for you.",
+        "unverifiedDescription": "Verify your email address to send it from here, or write to support@openwhispr.com. Your app version and OS go into the draft for you.",
         "send": "Email support",
         "signIn": "Sign in"
       }

@@ -3,7 +3,6 @@ import type { InferenceMode } from "../types/electron";
 
 export const SUPPORT_EMAIL = "support@openwhispr.com";
 export const HELP_CENTER_URL = DOCS_ORIGIN;
-export const TROUBLESHOOTING_URL = `${DOCS_ORIGIN}/troubleshooting`;
 export const DISCORD_URL = "https://discord.gg/yZWC9WTtX7";
 export const GITHUB_REPO_URL = "https://github.com/OpenWhispr/openwhispr";
 

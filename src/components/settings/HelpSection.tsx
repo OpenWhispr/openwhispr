@@ -6,7 +6,6 @@ import { AUTH_URL } from "../../lib/auth";
 import {
   DISCORD_URL,
   HELP_CENTER_URL,
-  TROUBLESHOOTING_URL,
   githubIssueUrl,
   supportGmailComposeUrl,
   supportMailto,
@@ -17,7 +16,7 @@ import { usePolicyStore } from "../../stores/policyStore";
 import { openExternalLink } from "../../utils/externalLinks";
 import logger from "../../utils/logger";
 import { requestSignIn } from "../../utils/requestSignIn";
-import { BookOpen, ExternalLink, Mail, Wrench } from "../icons";
+import { BookOpen, ExternalLink, Mail } from "../icons";
 import { BillingBlock, BillingBox, BillingRow, PillButton } from "./billing/BillingUi";
 import { FeedbackForm } from "./FeedbackForm";
 
@@ -82,6 +81,11 @@ export default function HelpSection(): ReactElement {
       .catch((error) => logger.warn("Failed to read feedback diagnostics", { error }, "support"));
   }, []);
 
+  // The form replies to the account's address, so it needs one the user verified,
+  // and it goes through the cloud, which a local-only device can't reach.
+  const formEmail = isSignedIn && user?.emailVerified && !localOnly ? user.email : "";
+  const canSignIn = !isSignedIn && !localOnly && Boolean(AUTH_URL);
+
   const emailSupport = async (): Promise<void> => {
     const result = await window.electronAPI?.openExternal(supportMailto(diagnostics));
     if (!result?.success) openExternalLink(supportGmailComposeUrl(diagnostics));
@@ -106,19 +110,12 @@ export default function HelpSection(): ReactElement {
           action={t("help.open")}
           url={HELP_CENTER_URL}
         />
-        <LinkRow
-          icon={<Wrench className="size-4" />}
-          title={t("help.troubleshooting.title")}
-          description={t("help.troubleshooting.description")}
-          action={t("help.open")}
-          url={TROUBLESHOOTING_URL}
-        />
       </BillingBox>
 
       <BillingBlock title={t("help.feedback.title")}>
         <BillingBox>
-          {isSignedIn && user?.email ? (
-            <FeedbackForm email={user.email} diagnostics={diagnostics} />
+          {formEmail ? (
+            <FeedbackForm email={formEmail} diagnostics={diagnostics} />
           ) : (
             <div className="flex flex-col gap-4 p-5">
               <div className="flex flex-col gap-1">
@@ -127,9 +124,11 @@ export default function HelpSection(): ReactElement {
                 </p>
                 <p dir="auto" className="text-xs leading-relaxed text-muted-foreground">
                   {t(
-                    localOnly || !AUTH_URL
-                      ? "help.feedback.email.localOnlyDescription"
-                      : "help.feedback.email.description"
+                    canSignIn
+                      ? "help.feedback.email.description"
+                      : isSignedIn && !localOnly
+                        ? "help.feedback.email.unverifiedDescription"
+                        : "help.feedback.email.localOnlyDescription"
                   )}
                 </p>
               </div>
@@ -137,7 +136,7 @@ export default function HelpSection(): ReactElement {
                 <PillButton variant="primary" icon={Mail} onClick={() => void emailSupport()}>
                   {t("help.feedback.email.send")}
                 </PillButton>
-                {!localOnly && AUTH_URL && (
+                {canSignIn && (
                   <PillButton variant="secondary" onClick={requestSignIn}>
                     {t("help.feedback.email.signIn")}
                   </PillButton>

@@ -92,10 +92,7 @@ export function FeedbackForm({
         kind,
         message: message.trim(),
         diagnostics: kind === "problem" && includeDiagnostics ? diagnostics : undefined,
-        attachments: screenshots.map(({ content }, index) => ({
-          filename: `screenshot-${index + 1}.jpg`,
-          content,
-        })),
+        screenshots: screenshots.map(({ content }) => content),
       });
       draft.current += 1;
       setStatus("sent");

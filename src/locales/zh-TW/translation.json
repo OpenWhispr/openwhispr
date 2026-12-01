@@ -5045,10 +5045,6 @@
       "title": "說明中心",
       "description": "最常被問到的問題的指南與解答。"
     },
-    "troubleshooting": {
-      "title": "疑難排解",
-      "description": "解決麥克風、快速鍵、貼上和模型方面的問題。"
-    },
     "feedback": {
       "title": "傳送意見回饋",
       "problem": {
@@ -5095,6 +5091,7 @@
         "title": "透過電子郵件傳送意見回饋",
         "description": "登入後可直接在這裡傳送,也可以寫信到 support@openwhispr.com。應用程式版本與作業系統會自動填入草稿。",
         "localOnlyDescription": "請寫信到 support@openwhispr.com。應用程式版本與作業系統會自動填入草稿。",
+        "unverifiedDescription": "驗證電子郵件後可直接在這裡傳送,也可以寫信到 support@openwhispr.com。應用程式版本與作業系統會自動填入草稿。",
         "send": "寫信給支援團隊",
         "signIn": "登入"
       }

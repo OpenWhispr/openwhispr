@@ -83,7 +83,8 @@ export function sendFeedback(feedback: {
   kind: FeedbackKind;
   message: string;
   diagnostics?: FeedbackDiagnostics;
-  attachments: { filename: string; content: string }[];
+  /** Base64 JPEGs from encodeScreenshot. */
+  screenshots: string[];
 }): Promise<unknown> {
   return cloudPost("/api/feedback", feedback);
 }

@@ -5405,10 +5405,6 @@
       "title": "Hilfe-Center",
       "description": "Anleitungen und Antworten auf die Fragen, die wir am häufigsten hören."
     },
-    "troubleshooting": {
-      "title": "Fehlerbehebung",
-      "description": "Lösungen für Probleme mit Mikrofon, Tastenkürzel, Einfügen und Modellen."
-    },
     "feedback": {
       "title": "Feedback senden",
       "problem": {
@@ -5455,6 +5451,7 @@
         "title": "Feedback per E-Mail senden",
         "description": "Melden Sie sich an, um es von hier aus zu senden, oder schreiben Sie an support@openwhispr.com. App-Version und Betriebssystem tragen wir für Sie in den Entwurf ein.",
         "localOnlyDescription": "Schreiben Sie an support@openwhispr.com. App-Version und Betriebssystem tragen wir für Sie in den Entwurf ein.",
+        "unverifiedDescription": "Bestätigen Sie Ihre E-Mail-Adresse, um es von hier aus zu senden, oder schreiben Sie an support@openwhispr.com. App-Version und Betriebssystem tragen wir für Sie in den Entwurf ein.",
         "send": "E-Mail an den Support",
         "signIn": "Anmelden"
       }

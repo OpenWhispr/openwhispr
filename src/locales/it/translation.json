@@ -5067,10 +5067,6 @@
       "title": "Centro assistenza",
       "description": "Guide e risposte alle domande che ci fanno più spesso."
     },
-    "troubleshooting": {
-      "title": "Risoluzione dei problemi",
-      "description": "Soluzioni per problemi di microfono, scorciatoia, incolla e modelli."
-    },
     "feedback": {
       "title": "Invia feedback",
       "problem": {
@@ -5117,6 +5113,7 @@
         "title": "Scrivici il tuo feedback via e-mail",
         "description": "Accedi per inviarlo da qui, oppure scrivi a support@openwhispr.com. Versione dell'app e sistema operativo vengono inseriti nella bozza per te.",
         "localOnlyDescription": "Scrivi a support@openwhispr.com. Versione dell'app e sistema operativo vengono inseriti nella bozza per te.",
+        "unverifiedDescription": "Verifica il tuo indirizzo email per inviarlo da qui, oppure scrivi a support@openwhispr.com. Versione dell'app e sistema operativo vengono inseriti nella bozza per te.",
         "send": "Scrivi all'assistenza",
         "signIn": "Accedi"
       }

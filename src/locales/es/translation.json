@@ -5119,10 +5119,6 @@
       "title": "Centro de ayuda",
       "description": "Guías y respuestas a las preguntas que más nos hacen."
     },
-    "troubleshooting": {
-      "title": "Solución de problemas",
-      "description": "Soluciones para problemas de micrófono, atajo, pegado y modelos."
-    },
     "feedback": {
       "title": "Enviar comentarios",
       "problem": {
@@ -5169,6 +5165,7 @@
         "title": "Envíanos tus comentarios por correo",
         "description": "Inicia sesión para enviarlos desde aquí o escribe a support@openwhispr.com. La versión de la app y el sistema operativo se añaden al borrador por ti.",
         "localOnlyDescription": "Escribe a support@openwhispr.com. La versión de la app y el sistema operativo se añaden al borrador por ti.",
+        "unverifiedDescription": "Verifica tu correo para enviarlos desde aquí o escribe a support@openwhispr.com. La versión de la app y el sistema operativo se añaden al borrador por ti.",
         "send": "Escribir a soporte",
         "signIn": "Iniciar sesión"
       }
