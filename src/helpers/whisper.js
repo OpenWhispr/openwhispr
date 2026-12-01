@@ -1,3 +1,4 @@
+const { canLaunchSpeechDecoder } = require("../utils/serverUtils");
 const {
   runLocalModelOperation,
   isLocalModelPolicyRefusal,
@@ -635,7 +636,7 @@ class WhisperManager extends EventEmitter {
     return this.serverManager.getStatus();
   }
 
-  async checkWhisperInstallation() {
+  async checkWhisperInstallation(verifyExecutable = false) {
     const serverPath = this.serverManager.getServerBinaryPath();
     if (!serverPath) {
       return { installed: false, working: false };
@@ -643,7 +644,7 @@ class WhisperManager extends EventEmitter {
 
     return {
       installed: true,
-      working: this.serverManager.isAvailable(),
+      working: verifyExecutable === true ? await canLaunchSpeechDecoder(serverPath) : true,
       path: serverPath,
     };
   }
@@ -916,7 +917,7 @@ class WhisperManager extends EventEmitter {
     const modelPath = this.getModelPath(modelName);
     const modelsDir = this.getModelsDir();
 
-    if (fs.existsSync(modelPath)) {
+    if (isModelFileReadable(modelPath)) {
       const stats = await fsPromises.stat(modelPath);
       rememberInstalledModel("whisperModels", "", modelName);
       return {

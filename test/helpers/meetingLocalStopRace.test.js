@@ -605,3 +605,126 @@ test("an outside guest stops new local decodes and suppresses an in-flight resul
     assert.deepEqual(plain(finals), []);
   }
 });
+
+test("model removal respects the running meeting and waits for its final chunk", async () => {
+  const { api, context, holdChunk } = harness();
+  const handlers = new Map();
+  const deletions = [];
+  const recordDelete = (family, model) => {
+    deletions.push([family, model]);
+    return { success: true };
+  };
+  context.ipcMain = { handle: (channel, handle) => handlers.set(channel, handle) };
+  context.i18nMain = { t: (key) => key };
+  Object.assign(context.whisperManager, {
+    getModelPath: (id) => (id === "alias-for-base" ? "base" : id),
+    deleteWhisperModel: (id) => recordDelete("whisper", id),
+    deleteAllWhisperModels: () => recordDelete("whisper", "all"),
+  });
+  context.parakeetManager = {
+    isModelDownloaded: () => true,
+    deleteParakeetModel: (id) => recordDelete("parakeet", id),
+    deleteAllParakeetModels: () => recordDelete("parakeet", "all"),
+  };
+  context.meetingTranscriptionLifecycle =
+    require("../../src/helpers/meetingTranscriptionLifecycle")({
+      start: ({ options }) => api.start(options),
+      stop: api.stop,
+    });
+  const loadModule = context.require;
+  context.require = (name) =>
+    name === "./modelManagerBridge"
+      ? { default: { deleteAllModels: async () => recordDelete("llm", "all") } }
+      : loadModule(name);
+  vm.runInContext(
+    sliceBetween(
+      'ipcMain.handle("list-whisper-models"',
+      'ipcMain.handle("cancel-whisper-download"'
+    ) +
+      sliceBetween(
+        'ipcMain.handle("list-parakeet-models"',
+        'ipcMain.handle("cancel-parakeet-download"'
+      ) +
+      sliceBetween('ipcMain.handle("model-delete-all"', 'ipcMain.handle("model-cancel-download"'),
+    context
+  );
+  const invoke = (channel, ...args) => handlers.get(channel)({}, ...args);
+  const lifecycle = context.meetingTranscriptionLifecycle;
+  for (const [provider, family, model] of [
+    ["whisper", "whisper", "base"],
+    ["cohere", "parakeet", "cohere-transcribe-03-2026"],
+  ]) {
+    const sessionId = "record-" + provider;
+    const started = lifecycle.startSession({
+      sessionId,
+      options: { sessionId, provider: "local", localProvider: provider, localModel: model },
+    });
+    const pendingDelete = invoke("delete-" + family + "-model", model);
+    assert.equal((await started).success, true);
+    assert.equal((await pendingDelete).code, "MEETING_MODEL_IN_USE");
+    const beforeBulk = deletions.length;
+    assert.equal(
+      (await invoke("model-delete-all", { includeSpeech: true })).code,
+      "MEETING_MODEL_IN_USE"
+    );
+    assert.equal(
+      deletions.length,
+      beforeBulk,
+      "a refused Remove All must leave every family intact"
+    );
+    assert.equal(await invoke("is-meeting-speech-model-in-use", family, model), true);
+    assert.equal((await invoke("delete-all-" + family + "-models")).code, "MEETING_MODEL_IN_USE");
+    if (family === "whisper") {
+      assert.equal(
+        (await invoke("delete-whisper-model", "alias-for-base")).code,
+        "MEETING_MODEL_IN_USE"
+      );
+    }
+    assert.ok(!deletions.some(([engine, id]) => engine === family && id === model));
+    assert.equal((await invoke("delete-" + family + "-model", "other")).success, true);
+    const final = holdChunk("final words");
+    const stopping = lifecycle.stopSession(sessionId, "user");
+    const afterStop = invoke("delete-" + family + "-model", model);
+    await settle();
+    assert.ok(!deletions.some(([engine, id]) => engine === family && id === model));
+    final.resolve();
+    assert.equal((await stopping).transcript, "final words");
+    assert.equal((await afterStop).success, true);
+  }
+
+  const beforeLanguageOnly = deletions.length;
+  assert.equal((await invoke("model-delete-all")).success, true);
+  assert.deepEqual(deletions.slice(beforeLanguageOnly), [["llm", "all"]]);
+  const beforeAll = deletions.length;
+  assert.equal((await invoke("model-delete-all", { includeSpeech: true })).success, true);
+  assert.deepEqual(deletions.slice(beforeAll).sort(), [
+    ["llm", "all"],
+    ["parakeet", "all"],
+    ["whisper", "all"],
+  ]);
+
+  const removal = deferred();
+  let installed = true;
+  let diskChecks = 0;
+  context.whisperManager.isModelDownloaded = () => {
+    diskChecks++;
+    return installed;
+  };
+  context.whisperManager.deleteWhisperModel = async () => {
+    await removal.promise;
+    installed = false;
+    return { success: true };
+  };
+  const deleting = invoke("delete-whisper-model", "base");
+  const sessionId = "start-during-removal";
+  const starting = lifecycle.startSession({
+    sessionId,
+    options: { sessionId, provider: "local", localProvider: "whisper", localModel: "base" },
+  });
+  await settle();
+  assert.equal(diskChecks, 0, "startup must wait for the pending removal");
+  removal.resolve();
+  assert.equal((await deleting).success, true);
+  assert.equal((await starting).code, "MEETING_LOCAL_MODEL_MISSING");
+  assert.equal(diskChecks, 1);
+});

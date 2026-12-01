@@ -488,7 +488,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
 
   useEffect(() => {
     let cancelled = false;
-    const checkProviderReady = async () => {
+    const checkProviderReady = async (): Promise<void> => {
       if (managedActive) {
         setProviderReady(true);
         return;
@@ -529,25 +529,32 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
         return;
       }
       const sherpa = isSherpaLocalProvider(localTranscriptionProvider);
-      const r = sherpa
+      const inventory = sherpa
         ? await window.electronAPI.listParakeetModels?.()
         : await window.electronAPI.listWhisperModels?.();
-      let ready = !!(r?.success && r.models.some((m: { downloaded?: boolean }) => m.downloaded));
-      // The lists hold offered models only; a retired model still on disk keeps running.
+      const offered = inventory?.success ? inventory.models : [];
       const selected = sherpa
         ? localTranscriptionProvider === "cohere"
           ? cohereModel
           : parakeetModel
         : whisperModel;
-      if (!ready && selected) {
-        const status = sherpa
-          ? await window.electronAPI.checkParakeetModelStatus?.(selected)
-          : await window.electronAPI.checkModelStatus?.(selected);
+      let ready: boolean;
+      if (selected) {
+        // Retired selections can still run, but only offered models appear in the inventory.
+        const status =
+          offered.find((model) => model.model === selected) ??
+          (sherpa
+            ? await window.electronAPI.checkParakeetModelStatus?.(selected)
+            : await window.electronAPI.checkModelStatus?.(selected));
         ready = !!status?.downloaded;
+      } else {
+        ready = offered.some((model) => model.downloaded);
       }
       if (!cancelled) setProviderReady(ready);
     };
-    checkProviderReady();
+    void checkProviderReady().catch(() => {
+      if (!cancelled) setProviderReady(false);
+    });
     return () => {
       cancelled = true;
     };

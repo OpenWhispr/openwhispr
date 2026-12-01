@@ -69,6 +69,8 @@ test("deleting Orukeet warns about notes and refreshes both open speech pickers"
   const events = new EventTarget();
   const installed = new Set([orukeet, nemotron]);
   let reads = 0;
+  let activeModel = null;
+  const toasts = [];
   let finishDelete;
   const vite = await renderer(t, {
     addEventListener: events.addEventListener.bind(events),
@@ -88,6 +90,8 @@ test("deleting Orukeet warns about notes and refreshes both open speech pickers"
           models: [orukeet, nemotron].map((model) => ({ model, downloaded: installed.has(model) })),
         };
       },
+      isMeetingSpeechModelInUse: async (family, model) =>
+        family === "parakeet" && model === activeModel,
       deleteParakeetModel: (id) =>
         new Promise((resolve) => {
           finishDelete = () => {
@@ -134,7 +138,7 @@ test("deleting Orukeet warns about notes and refreshes both open speech pickers"
       React.createElement(
         ToastContext.Provider,
         {
-          value: { toast: noop },
+          value: { toast: (message) => toasts.push(message) },
         },
         React.createElement(Dictation),
         React.createElement(Meeting)
@@ -149,6 +153,13 @@ test("deleting Orukeet warns about notes and refreshes both open speech pickers"
       node.props.providers?.some((provider) => provider.id === "oruk")
     ).props.onSelect("oruk");
   assert.equal(card("meeting", orukeet).props.isSelected, true);
+  // A recording can still use a model after Settings switches to a different one.
+  activeModel = nemotron;
+  await React.act(async () => card("dictation", nemotron).props.onDelete());
+  assert.equal(dialog().props.open, false);
+  assert.match(toasts.at(-1).description, /stop.*recording/i);
+  assert.equal(finishDelete, undefined);
+  activeModel = null;
   await React.act(async () => card("dictation", nemotron).props.onDelete());
   assert.match(dialog().props.description, /re-download/);
   await React.act(async () => dialog().props.onOpenChange(false));

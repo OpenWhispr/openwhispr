@@ -949,6 +949,7 @@
     "deleteModel": {
       "title": "Eliminar modelo",
       "description": "¿Seguro que quieres eliminar este modelo? Tendrás que descargarlo otra vez para usarlo.",
+      "recordingInProgress": "Detén la grabación antes de eliminar el modelo que está usando.",
       "usedByNoteRecording": "La grabación de notas usa {{model}}. Si lo eliminas, tendrás que elegir otra opción de transcripción antes de tu próxima grabación."
     },
     "parakeet": {

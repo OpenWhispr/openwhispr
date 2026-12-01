@@ -60,7 +60,7 @@ export interface DownloadProgress {
 
 export type ModelType = "whisper" | "llm" | "parakeet";
 
-export function getModelDeleteConfirmation(
+function getModelDeleteConfirmation(
   t: TFunction,
   modelType: ModelType,
   modelId: string
@@ -577,6 +577,32 @@ export function useModelDownload({
     [modelType, t, toast]
   );
 
+  const confirmDeleteModel = useCallback(
+    async (
+      modelId: string,
+      showConfirm: (dialog: Omit<ConfirmDialogState, "open">) => void,
+      onComplete?: () => void
+    ): Promise<void> => {
+      if (
+        modelType !== "llm" &&
+        (await window.electronAPI
+          ?.isMeetingSpeechModelInUse?.(modelType, modelId)
+          .catch(() => false))
+      ) {
+        toast({
+          title: t("transcription.deleteModel.title"),
+          description: t("transcription.deleteModel.recordingInProgress"),
+        });
+        return;
+      }
+      showConfirm({
+        ...getModelDeleteConfirmation(t, modelType, modelId),
+        onConfirm: () => deleteModel(modelId, onComplete),
+      });
+    },
+    [deleteModel, modelType, t, toast]
+  );
+
   const cancelDownload = useCallback(
     async (modelId?: string) => {
       const targetModel = modelId || Object.keys(downloads)[0];
@@ -632,6 +658,7 @@ export function useModelDownload({
     isCancellingModel: (modelId: string) => cancellingModels.has(modelId),
     downloadModel,
     deleteModel,
+    confirmDeleteModel,
     cancelDownload,
     formatETA,
   };

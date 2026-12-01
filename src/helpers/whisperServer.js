@@ -11,7 +11,12 @@ const http = require("http");
 const { app } = require("electron");
 const debugLogger = require("./debugLogger");
 const { killProcess } = require("../utils/process");
-const { isPortAvailable, getAvailableParallelism } = require("../utils/serverUtils");
+const {
+  isPortAvailable,
+  getAvailableParallelism,
+  isExecutableFile,
+  resolveBinaryPath,
+} = require("../utils/serverUtils");
 const { getSafeTempDir } = require("./safeTempDir");
 const { convertToWav, isPcm16Mono16kWav } = require("./ffmpegUtils");
 const { createAbortError } = require("./abortError");
@@ -313,7 +318,6 @@ class WhisperServerManager extends EventEmitter {
     this.modelPath = null;
     this.startupPromise = null;
     this.healthCheckInterval = null;
-    this.cachedServerBinaryPath = null;
     this.cachedFFmpegPath = null;
     this.canConvert = false;
     this.useCuda = false;
@@ -447,10 +451,8 @@ class WhisperServerManager extends EventEmitter {
       const gpuBinary = `whisper-server-${process.platform}-${process.arch}-${gpuBackend}${ext}`;
       const subdir = gpuBackend === "cuda" ? CUDA_BIN_SUBDIR : VULKAN_BIN_SUBDIR;
       const gpuPath = path.join(app.getPath("userData"), "bin", subdir, gpuBinary);
-      if (fs.existsSync(gpuPath)) return gpuPath;
+      if (isExecutableFile(gpuPath)) return gpuPath;
     }
-
-    if (this.cachedServerBinaryPath) return this.cachedServerBinaryPath;
 
     const platform = process.platform;
     const arch = process.arch;
@@ -461,33 +463,7 @@ class WhisperServerManager extends EventEmitter {
         : `whisper-server-${platformArch}`;
     const genericName = platform === "win32" ? "whisper-server.exe" : "whisper-server";
 
-    const candidates = [];
-
-    if (process.resourcesPath) {
-      candidates.push(
-        path.join(process.resourcesPath, "bin", binaryName),
-        path.join(process.resourcesPath, "bin", genericName)
-      );
-    }
-
-    candidates.push(
-      path.join(__dirname, "..", "..", "resources", "bin", binaryName),
-      path.join(__dirname, "..", "..", "resources", "bin", genericName)
-    );
-
-    for (const candidate of candidates) {
-      if (fs.existsSync(candidate)) {
-        try {
-          fs.statSync(candidate);
-          this.cachedServerBinaryPath = candidate;
-          return candidate;
-        } catch {
-          // Can't access binary
-        }
-      }
-    }
-
-    return null;
+    return resolveBinaryPath(binaryName, genericName);
   }
 
   isAvailable() {

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { hasValidatedAuthContext } from "../lib/authRequestContext";
+import { isSpaceInWorkspaceScope } from "../lib/workspaceSelection";
 import { getRunnableSpeechModel, isCatalogPending } from "../models/registryData";
 import { getManagedTranscriptionResolution } from "../services/managedTranscription";
 import {
@@ -70,10 +71,10 @@ export async function checkMeetingModel(
 ): Promise<MeetingModelIssue | null> {
   try {
     const api = window.electronAPI;
-    const whisper = provider
-      ? provider === "whisper"
-      : Boolean(getRunnableSpeechModel("whisperModels", modelId));
-    if (!provider && !whisper && !getRunnableSpeechModel("parakeetModels", modelId)) {
+    const whisperModel = getRunnableSpeechModel("whisperModels", modelId);
+    const whisper = provider ? provider === "whisper" : Boolean(whisperModel);
+    const knownModel = whisper ? whisperModel : getRunnableSpeechModel("parakeetModels", modelId);
+    if (!knownModel) {
       return { modelId, inventoryError: isCatalogPending() };
     }
     const result = whisper
@@ -130,9 +131,22 @@ export async function recoverMeetingModel(
       }
       if (!current()) break;
     }
-    // Read last so a speaker edit or a deletion during the model check is observed.
-    const note = noteId == null ? null : await window.electronAPI.getNote(noteId);
-    if ((noteId != null && (!note || note.deleted_at)) || !current()) break;
+    let note: NoteItem | null = null;
+    if (noteId != null) {
+      const spaces = await window.electronAPI.getSpaces?.();
+      // Read last so a speaker edit, deletion, or workspace move during the checks is observed.
+      note = (await window.electronAPI.getNote(noteId)) ?? null;
+      const space = spaces?.find((entry) => entry.id === note?.space_id);
+      const { workspaces, defaultWorkspaceId } = useWorkspaceStore.getState();
+      if (
+        !note ||
+        note.deleted_at ||
+        !space ||
+        !isSpaceInWorkspaceScope(space, workspaceId, workspaces, defaultWorkspaceId)
+      )
+        break;
+    }
+    if (!current()) break;
     if (choice.kind === "cloud" && canUseMeetingRecoveryCloud()) return { mode: "cloud", note };
     if (
       choice.kind === "local" &&

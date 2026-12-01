@@ -1870,21 +1870,15 @@ export default function SettingsPage({
       onConfirm: async () => {
         setIsRemovingModels(true);
         try {
-          const results = await Promise.allSettled([
-            window.electronAPI?.deleteAllWhisperModels?.(),
-            window.electronAPI?.deleteAllParakeetModels?.(),
-            window.electronAPI?.modelDeleteAll?.(),
-          ]);
-
-          const anyFailed = results.some(
-            (r) =>
-              r.status === "rejected" || (r.status === "fulfilled" && r.value && !r.value.success)
-          );
-
-          if (anyFailed) {
+          const result = await window.electronAPI.modelDeleteAll({ includeSpeech: true });
+          if (!result.success) {
             showAlertDialog({
               title: t("settingsPage.developer.removeModels.failedTitle"),
-              description: t("settingsPage.developer.removeModels.failedDescription"),
+              description: t(
+                result.code === "MEETING_MODEL_IN_USE"
+                  ? "transcription.deleteModel.recordingInProgress"
+                  : "settingsPage.developer.removeModels.failedDescription"
+              ),
             });
           } else {
             // Every local model is gone, so no local selection can still resolve.

@@ -1,3 +1,4 @@
+const fs = require("node:fs");
 const { registryData, listRunnableLocalModels } = require("../models/registryData.js");
 const { getModelType } = require("./parakeetModelInfo");
 
@@ -13,7 +14,13 @@ async function listSpeechModelInventory(manager, modelNames) {
     try {
       models.push(await manager.checkModelStatus(model));
     } catch (error) {
-      models.push(failedStatus(model, error));
+      const row = failedStatus(model, error);
+      // A failed read can still leave a model the user can delete. Check its
+      // own path independently; a catalog or storage failure proves no presence.
+      try {
+        if (fs.existsSync(manager.getModelPath(model))) row.filesPresent = true;
+      } catch {}
+      models.push(row);
     }
   }
   return { models, cache_dir: manager.getModelsDir(), success: true };

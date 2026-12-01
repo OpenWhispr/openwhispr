@@ -2,6 +2,7 @@ import { refreshEnterpriseIdentityForUse } from "./enterpriseIdentityStore";
 import { getManagedTranscriptionResolution } from "../services/managedTranscription";
 import { create } from "zustand";
 import {
+  answerMeetingModelRecovery,
   canUseMeetingRecoveryCloud,
   checkMeetingModel,
   recoverMeetingModel,
@@ -535,9 +536,13 @@ let stoppingSeed: {
   recorderName?: string;
 } | null = null;
 let preparePromise: Promise<void> | null = null;
-let awaitingMeetingAdmission: {
+interface PendingMeetingStart {
+  args: StartRecordingArgs;
   background: boolean;
-  noteId: number | null;
+  choosingModel: boolean;
+}
+let awaitingMeetingAdmission: {
+  pending: PendingMeetingStart;
   sessionId: string;
   result: Promise<StartRecordingResult>;
 } | null = null;
@@ -655,12 +660,13 @@ function isMeetingAllowedByPolicy(policy: PolicyDecisionSnapshot): boolean {
 
 async function resolveReadyMeetingStart(
   operation: MeetingRecordingStartOperation,
-  args: StartRecordingArgs,
+  pending: PendingMeetingStart,
   previousIssue?: MeetingModelIssue
 ): Promise<{
   options: ReturnType<typeof getMeetingTranscriptionOptions>;
   args: StartRecordingArgs;
 } | null> {
+  const { args } = pending;
   const options = getMeetingTranscriptionOptions();
   const start = { args, options };
   if (options.provider !== "local" || !("localProvider" in options)) return start;
@@ -675,7 +681,9 @@ async function resolveReadyMeetingStart(
     previousIssue?.modelId === modelId
       ? previousIssue
       : await checkMeetingModel(modelProvider, modelId);
+  if (!operation.isCurrent()) return null;
   if (!issue && !removed) return start;
+  pending.choosingModel = true;
   // Release suppression of unrelated reminders while this note waits for a user choice.
   if (args.noteSessionId) {
     await window.electronAPI.meetingNoteOpenedWithoutRecording?.(args.noteSessionId);
@@ -685,7 +693,7 @@ async function resolveReadyMeetingStart(
     operation,
     issue ?? { modelId, inventoryError: false, modelAvailable: true },
     modelProvider,
-    awaitingMeetingAdmission?.background ?? false,
+    pending.background,
     args
   ).catch((error: unknown) => {
     if (operation.isCurrent()) reportMeetingError(describeMeetingSetupError(error));
@@ -1080,15 +1088,31 @@ async function startRecordingAttempt(
   if (args.canAutoStart && !args.canAutoStart()) return false;
   const background = args.startSource === "prompt" || args.startSource === "calendar-join";
   if (awaitingMeetingAdmission) {
-    if (awaitingMeetingAdmission.noteId === args.noteId) {
-      if (!background) {
-        awaitingMeetingAdmission.background = false;
-        showMeetingModelRecovery(awaitingMeetingAdmission.sessionId);
+    const { pending, sessionId, result } = awaitingMeetingAdmission;
+    if (pending.args.noteId === args.noteId) {
+      if (args.noteSessionId && args.noteSessionId !== pending.args.noteSessionId) {
+        pending.args.noteSessionId = args.noteSessionId;
+        if (pending.choosingModel) {
+          await window.electronAPI.meetingNoteOpenedWithoutRecording?.(args.noteSessionId);
+        }
       }
-      return awaitingMeetingAdmission.result;
+      if (
+        args.startSource === "record-button" &&
+        (pending.background || pending.args.canAutoStart)
+      ) {
+        // Keep admission for this note, but re-read the route with the user's manual consent.
+        pending.args = { ...args, noteSessionId: args.noteSessionId ?? pending.args.noteSessionId };
+        answerMeetingModelRecovery(sessionId, { kind: "cancel" });
+      }
+      if (!background) {
+        pending.background = false;
+        showMeetingModelRecovery(sessionId);
+      }
+      return result;
     }
-    void meetingRecordingStartCoordinator.cancelActiveStart(awaitingMeetingAdmission.sessionId);
+    void meetingRecordingStartCoordinator.cancelActiveStart(sessionId);
   }
+  const pending: PendingMeetingStart = { args: { ...args }, background, choosingModel: false };
   const sessionId = createMeetingRecordingSessionId();
   let automaticStartSuppressed = false;
   let automaticStartCancelled = false;
@@ -1101,26 +1125,29 @@ async function startRecordingAttempt(
       await refresh;
       if (!startOperation.isCurrent()) {
         automaticStartCancelled = Boolean(
-          args.canAutoStart || window.electronAPI?.checkMeetingRecordingStart
+          pending.args.canAutoStart || window.electronAPI?.checkMeetingRecordingStart
         );
         return;
       }
     }
-    const policy = usePolicyStore.getState();
-    if (!isMeetingAllowedByPolicy(policy)) {
+    const refuseBlockedMeeting = (): boolean => {
+      const policy = usePolicyStore.getState();
+      if (isMeetingAllowedByPolicy(policy)) return false;
       logger.warn("Meeting recording blocked by workspace policy", {}, "meeting");
       const refusal = isAudioFeatureAllowed(policy, "meeting")
         ? (transcriptionChoiceRefusal(policy, getSettings(), "meeting")?.code ?? "policyRestricted")
         : meetingPolicyRefusalError(policy);
       reportMeetingError(refusal);
       void window.electronAPI?.meetingRecordingRefused?.({
-        noteId: args.noteId,
-        startSource: args.startSource,
+        noteId: pending.args.noteId,
+        startSource: pending.args.startSource,
         reason: refusal,
       });
       recordingDisabled = true;
-      return;
-    }
+      return true;
+    };
+    const policyCheckedRequest = pending.args;
+    if (refuseBlockedMeeting()) return;
 
     // Resolve the managed route before any capture so a failure never lights the mic indicator.
     const managed = getManagedTranscriptionResolution("realtime");
@@ -1139,8 +1166,8 @@ async function startRecordingAttempt(
       logger.warn("Meeting recording disabled by administrator", {}, "meeting");
       reportMeetingError("policyRestricted");
       void window.electronAPI?.meetingRecordingRefused?.({
-        noteId: args.noteId,
-        startSource: args.startSource,
+        noteId: pending.args.noteId,
+        startSource: pending.args.startSource,
         reason: "POLICY_MEETING_RECORDING_DISABLED",
       });
       recordingDisabled = true;
@@ -1150,12 +1177,12 @@ async function startRecordingAttempt(
     await meetingRecordingStopBarrier.waitForPendingStop();
     if (!startOperation.isCurrent()) {
       automaticStartCancelled = Boolean(
-        args.canAutoStart || window.electronAPI?.checkMeetingRecordingStart
+        pending.args.canAutoStart || window.electronAPI?.checkMeetingRecordingStart
       );
       return;
     }
     if (isRecordingFlag || isStartingFlag) return;
-    if (args.canAutoStart && !args.canAutoStart()) {
+    if (pending.args.canAutoStart?.() === false) {
       automaticStartSuppressed = true;
       return;
     }
@@ -1177,7 +1204,7 @@ async function startRecordingAttempt(
       (usePolicyStore.getState().policy?.meetings?.externalAttendees ?? "allowed") !== "allowed";
     const admission = api?.checkMeetingRecordingStart
       ? await api
-          .checkMeetingRecordingStart({ noteId: args.noteId, sessionId })
+          .checkMeetingRecordingStart({ noteId: pending.args.noteId, sessionId })
           .catch(() => ({ success: false as const, code: "POLICY_ATTENDEES_UNVERIFIABLE" }))
       : required
         ? { success: false as const, code: "POLICY_ATTENDEES_UNVERIFIABLE" }
@@ -1185,7 +1212,7 @@ async function startRecordingAttempt(
     if (
       admission.success === false ||
       !startOperation.isCurrent() ||
-      (args.canAutoStart && !args.canAutoStart())
+      pending.args.canAutoStart?.() === false
     ) {
       unsubscribeAdmission?.();
       releaseAdmission();
@@ -1198,8 +1225,8 @@ async function startRecordingAttempt(
         recordingDisabled = true;
         reportMeetingError(admission.code);
         void api?.meetingRecordingRefused?.({
-          noteId: args.noteId,
-          startSource: args.startSource,
+          noteId: pending.args.noteId,
+          startSource: pending.args.startSource,
           reason: admission.code,
         });
       } else {
@@ -1215,11 +1242,26 @@ async function startRecordingAttempt(
       initialSystemAudioAccess =
         (await (api?.checkSystemAudioAccess?.() ?? DEFAULT_SYSTEM_AUDIO_ACCESS)) ??
         getFallbackSystemAudioAccess();
-      if (startOperation.isCurrent() && (!args.canAutoStart || args.canAutoStart())) {
-        readyStart = await resolveReadyMeetingStart(startOperation, args, previousIssue);
-        if (!readyStart) automaticStartCancelled = true;
-      } else if (startOperation.isCurrent()) {
-        automaticStartSuppressed = true;
+      while (startOperation.isCurrent()) {
+        const requested = pending.args;
+        if (requested.canAutoStart?.() === false) {
+          automaticStartSuppressed = true;
+          break;
+        }
+        if (requested !== policyCheckedRequest && refuseBlockedMeeting()) break;
+        pending.choosingModel = false;
+        const isCurrent = (): boolean => startOperation.isCurrent() && pending.args === requested;
+        const resolved = await resolveReadyMeetingStart(
+          { ...startOperation, isCurrent },
+          pending,
+          previousIssue
+        );
+        if (pending.args === requested) {
+          readyStart = resolved;
+          if (!readyStart) automaticStartCancelled = true;
+          break;
+        }
+        previousIssue = undefined;
       }
     } catch (error) {
       reportMeetingError(describeMeetingSetupError(error));
@@ -2135,7 +2177,7 @@ async function startRecordingAttempt(
     window.electronAPI?.checkMeetingRecordingStart ||
     getSettings().meetingTranscriptionMode === "local"
   ) {
-    awaitingMeetingAdmission = { sessionId, noteId: args.noteId, result, background };
+    awaitingMeetingAdmission = { sessionId, pending, result };
   }
   return result;
 }
@@ -2176,7 +2218,7 @@ export function markRecordingNoteDeletedByUser(noteId: number): () => void {
 // The recording's note was deleted, on its own or with its folder. Saves to it stop at
 // once; unless the user deleted it here, the recording goes on in a copy.
 function noteLeftRecording(noteId: number): void {
-  if (awaitingMeetingAdmission?.noteId === noteId) {
+  if (awaitingMeetingAdmission?.pending.args.noteId === noteId) {
     void meetingRecordingStartCoordinator.cancelActiveStart(awaitingMeetingAdmission.sessionId);
   }
   if (!isRecordingFlag || noteId !== useMeetingRecordingStore.getState().recordingNoteId) return;

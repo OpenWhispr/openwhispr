@@ -16,7 +16,6 @@ import { DownloadProgressBar } from "./ui/DownloadProgressBar";
 import { ConfirmDialog } from "./ui/dialog";
 import { useDialogs } from "../hooks/useDialogs";
 import {
-  getModelDeleteConfirmation,
   LOCAL_MODELS_CHANGED_EVENT,
   useModelDownload,
   type DownloadProgress,
@@ -90,6 +89,11 @@ interface LocalModel {
   success?: boolean;
   size_mb?: number;
   downloaded?: boolean;
+  filesPresent?: boolean;
+}
+
+function hasModelFiles(model: LocalModel): boolean {
+  return Boolean(model.downloaded || model.filesPresent);
 }
 
 interface LocalModelCardProps {
@@ -100,6 +104,7 @@ interface LocalModelCardProps {
   actualSizeMb?: number;
   isSelected: boolean;
   isDownloaded: boolean;
+  filesPresent: boolean;
   isDownloading: boolean;
   isCancelling: boolean;
   isInstalling: boolean;
@@ -125,6 +130,7 @@ function LocalModelCard({
   actualSizeMb,
   isSelected,
   isDownloaded,
+  filesPresent,
   isDownloading,
   isCancelling,
   isInstalling,
@@ -151,7 +157,7 @@ function LocalModelCard({
   return (
     <div
       onClick={handleClick}
-      aria-disabled={policyBlocked || unavailable || undefined}
+      aria-disabled={(!filesPresent && (policyBlocked || unavailable)) || undefined}
       title={
         policyBlocked
           ? t(policyRefusal?.hintKey ?? "models.policy.modelBlocked")
@@ -206,7 +212,7 @@ function LocalModelCard({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {isDownloaded ? (
+          {filesPresent && !isDownloading ? (
             <>
               {isSelected && !policyBlocked && !unavailable && (
                 <span className="text-xs font-medium text-primary px-2 py-0.5 bg-primary/10 rounded-sm">
@@ -221,7 +227,7 @@ function LocalModelCard({
                 aria-label={t("common.delete")}
                 size="icon"
                 variant="ghost"
-                className={`size-6 text-muted-foreground/70 hover:text-destructive ${policyBlocked ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-[color,opacity,transform] active:scale-95`}
+                className={`size-6 text-muted-foreground/70 hover:text-destructive ${policyBlocked || unavailable ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-[color,opacity,transform] active:scale-95`}
               >
                 <Trash2 size={12} />
               </Button>
@@ -635,7 +641,7 @@ export default function TranscriptionModelPicker({
       usesParakeetManager(internalLocalProvider) &&
       !parakeetModels.some(
         (model) =>
-          model.downloaded && getASRModelOrganization(model.model) === internalLocalProvider
+          hasModelFiles(model) && getASRModelOrganization(model.model) === internalLocalProvider
       )
     )
       setInternalLocalProvider("whisper");
@@ -703,9 +709,9 @@ export default function TranscriptionModelPicker({
     const installedInFamily = (providerId: string): boolean =>
       usesParakeetManager(providerId)
         ? parakeetModels.some(
-            (model) => model.downloaded && getASRModelOrganization(model.model) === providerId
+            (model) => hasModelFiles(model) && getASRModelOrganization(model.model) === providerId
           )
-        : localModels.some((model) => model.downloaded);
+        : localModels.some(hasModelFiles);
     const approvedInFamily = (providerId: string): boolean =>
       (usesParakeetManager(providerId)
         ? Object.keys(PARAKEET_MODEL_INFO).filter(
@@ -769,7 +775,7 @@ export default function TranscriptionModelPicker({
         if (result?.success) {
           setLocalModels(result.models);
           if (transcriptionContext !== "meeting") validateAndSelectModel(result.models);
-        }
+        } else setLocalModels([]);
       } catch (error) {
         logger.error("Failed to load models", { error }, "models");
         setLocalModels([]);
@@ -785,9 +791,7 @@ export default function TranscriptionModelPicker({
     const load = async () => {
       try {
         const result = await window.electronAPI?.listParakeetModels();
-        if (result?.success) {
-          setParakeetModels(result.models);
-        }
+        setParakeetModels(result?.success ? result.models : []);
       } catch (error) {
         logger.error("Failed to load Parakeet models", { error }, "models");
         setParakeetModels([]);
@@ -1164,7 +1168,7 @@ export default function TranscriptionModelPicker({
   const {
     downloads: whisperDownloads,
     downloadModel,
-    deleteModel,
+    confirmDeleteModel,
     isDownloadingModel,
     cancelDownload,
     isCancellingModel,
@@ -1176,7 +1180,7 @@ export default function TranscriptionModelPicker({
   const {
     downloads: parakeetDownloads,
     downloadModel: downloadParakeetModel,
-    deleteModel: deleteParakeetModel,
+    confirmDeleteModel: confirmDeleteParakeetModel,
     isDownloadingModel: isDownloadingParakeetModel,
     cancelDownload: cancelParakeetDownload,
     isCancellingModel: isCancellingParakeetModel,
@@ -1295,14 +1299,11 @@ export default function TranscriptionModelPicker({
   ]);
 
   const handleDelete = useCallback(
-    (modelType: "whisper" | "parakeet", modelId: string) => {
-      showConfirmDialog({
-        ...getModelDeleteConfirmation(t, modelType, modelId),
-        onConfirm: () =>
-          modelType === "whisper" ? deleteModel(modelId) : deleteParakeetModel(modelId),
-      });
-    },
-    [showConfirmDialog, deleteModel, deleteParakeetModel, t]
+    (modelType: "whisper" | "parakeet", modelId: string) =>
+      modelType === "whisper"
+        ? confirmDeleteModel(modelId, showConfirmDialog)
+        : confirmDeleteParakeetModel(modelId, showConfirmDialog),
+    [showConfirmDialog, confirmDeleteModel, confirmDeleteParakeetModel]
   );
 
   const currentCloudProvider = useMemo<TranscriptionProviderData | undefined>(
@@ -1515,6 +1516,7 @@ export default function TranscriptionModelPicker({
         ? Object.entries(WHISPER_MODEL_INFO).map(([modelId, info]) => ({
             model: modelId,
             downloaded: false,
+            success: false,
             size_mb: info.sizeMb,
           }))
         : localModels;
@@ -1524,7 +1526,7 @@ export default function TranscriptionModelPicker({
         {modelsToRender
           .filter(
             (model) =>
-              model.downloaded ||
+              hasModelFiles(model) ||
               isLocalModelAllowedByPolicy(policyState, "transcription", model.model)
           )
           .map((model) => {
@@ -1551,6 +1553,7 @@ export default function TranscriptionModelPicker({
                 policyBlocked={!isLocalModelAllowedByPolicy(policyState, "transcription", modelId)}
                 policyRefusal={localModelRowRefusal(policyState, "transcription")}
                 isDownloaded={model.downloaded ?? false}
+                filesPresent={hasModelFiles(model)}
                 unavailable={model.success === false}
                 isDownloading={isDownloadingModel(modelId)}
                 isCancelling={isCancellingModel(modelId)}
@@ -1583,6 +1586,7 @@ export default function TranscriptionModelPicker({
         ? Object.entries(PARAKEET_MODEL_INFO).map(([modelId, info]) => ({
             model: modelId,
             downloaded: false,
+            success: false,
             size_mb: info.sizeMb,
           }))
         : parakeetModels
@@ -1593,7 +1597,7 @@ export default function TranscriptionModelPicker({
         {modelsToRender
           .filter(
             (model) =>
-              model.downloaded ||
+              hasModelFiles(model) ||
               isLocalModelAllowedByPolicy(policyState, "transcription", model.model)
           )
           .map((model) => {
@@ -1623,6 +1627,7 @@ export default function TranscriptionModelPicker({
                 policyRefusal={localModelRowRefusal(policyState, "transcription")}
                 unavailable={model.success === false || parakeetCapability?.supported === false}
                 isDownloaded={model.downloaded ?? false}
+                filesPresent={hasModelFiles(model)}
                 isDownloading={isDownloadingParakeetModel(modelId)}
                 isCancelling={isCancellingParakeetModel(modelId)}
                 isInstalling={parakeetDownloads[modelId]?.phase === "installing"}

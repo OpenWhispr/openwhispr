@@ -20,6 +20,7 @@ const MOCKS = {
   "/hooks/useUsage": `export const useUsage = () => null;`,
   "/hooks/useSettings": `export const useSettings = () => ({});`,
   "/stores/settingsStore": `
+    import { create } from "zustand";
     const state = {
       setUploadTranscriptionMode() {},
       setUploadCloudTranscriptionMode() {},
@@ -27,16 +28,17 @@ const MOCKS = {
       useCleanupModel: false,
       preferredLanguage: "en",
     };
-    export const useSettingsStore = (selector) => selector(state);
-    export const getSettings = () => state;
+    export const useSettingsStore = create(() => state);
+    export const getSettings = useSettingsStore.getState;
     export const selectPolicyEffectiveSettings = (settings) => settings;
     export const selectIsCloudCleanupMode = () => false;
-    export const selectResolvedUploadTranscription = () => ({
+    export const selectResolvedUploadTranscription = (settings) => ({
       useLocalWhisper: false,
       cloudTranscriptionMode: "openwhispr",
       cloudTranscriptionProvider: "openai",
       cloudTranscriptionModel: "whisper-1",
       transcriptionMode: "cloud",
+      ...settings.uploadRoute,
     });
   `,
   "/stores/batchQueueStore": `export const useBatchQueue = () => globalThis.__uploadBatch;`,
@@ -165,7 +167,7 @@ async function renderUploadAudio(
       container,
       (node) => node.getAttribute("aria-label") === "notes.upload.dropOrBrowse"
     );
-  return { container, calls, zone, usePolicyStore };
+  return { container, calls, zone, usePolicyStore, vite };
 }
 
 test("an upload upgrade exposes and clears a click-only referral before retrying checkout", async (t) => {
@@ -343,4 +345,54 @@ test("the default Meetings folder and its subfolders are listed but take no uplo
     ["4", "false"],
     ["5", "false"],
   ]);
+});
+
+test("unavailable local upload models clear a previously ready route", async (t) => {
+  const exactChecks = [];
+  const offered = [{ model: "base", success: false, downloaded: false, filesPresent: true }];
+  const { container, zone, vite } = await renderUploadAudio(t, {
+    mocks: {
+      "/stores/enterpriseIdentityStore": `export const useManagedScopeResolution = () => ({ kind: "manual" });`,
+    },
+    electronAPI: {
+      listWhisperModels: async () => ({
+        success: true,
+        models: offered,
+      }),
+      checkModelStatus: async (model) => {
+        exactChecks.push(model);
+        if (model === "retired-working") return { success: true, downloaded: true };
+        throw new Error("Model is unreadable");
+      },
+    },
+  });
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore");
+  const selectModel = async (whisperModel) => {
+    await React.act(async () =>
+      useSettingsStore.setState({
+        uploadRoute: { useLocalWhisper: true, localTranscriptionProvider: "whisper", whisperModel },
+      })
+    );
+    await settle();
+  };
+
+  await selectModel("retired-working");
+  assert.ok(zone(), "a readable retired selection can upload");
+  await selectModel("base");
+  assert.deepEqual(exactChecks, ["retired-working"], "the offered row already gives its status");
+  assert.equal(zone(), null);
+  assert.match(container.textContent, /notes\.upload\.noProviderTitle/);
+
+  await selectModel("retired-working");
+  assert.ok(zone());
+  await selectModel("retired-unreadable");
+  assert.deepEqual(exactChecks, ["retired-working", "retired-working", "retired-unreadable"]);
+  assert.equal(zone(), null);
+  assert.match(container.textContent, /notes\.upload\.noProviderTitle/);
+
+  offered.push({ model: "small", success: true, downloaded: true });
+  await selectModel("base");
+  assert.equal(zone(), null, "another installed model cannot run the selected upload route");
+  await selectModel("small");
+  assert.ok(zone());
 });

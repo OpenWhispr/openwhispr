@@ -949,6 +949,7 @@
     "deleteModel": {
       "title": "Modell löschen",
       "description": "Möchten Sie dieses Modell wirklich löschen? Sie müssen es erneut herunterladen, wenn Sie es wieder verwenden möchten.",
+      "recordingInProgress": "Beende die Aufnahme, bevor du das verwendete Modell löschst.",
       "usedByNoteRecording": "Die Notizaufnahme verwendet {{model}}. Wenn Sie das Modell löschen, wählen Sie vor Ihrer nächsten Aufnahme eine andere Transkriptionsoption."
     },
     "parakeet": {

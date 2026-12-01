@@ -949,6 +949,7 @@
     "deleteModel": {
       "title": "刪除模型",
       "description": "確定要刪除此模型嗎？如果之後要使用，需要重新下載。",
+      "recordingInProgress": "請先停止錄音，再刪除錄音正在使用的模型。",
       "usedByNoteRecording": "筆記錄音使用 {{model}}。刪除後，你需要在下次錄音前選擇其他轉錄方式。"
     },
     "parakeet": {

@@ -592,6 +592,105 @@ test("an unreadable Whisper row preserves the saved selection and leaves healthy
   assert.deepEqual(selections, ["tiny"]);
 });
 
+for (const [provider, model, unknown] of [
+  ["whisper", "base", "tiny"],
+  ["nvidia", "parakeet-tdt-0.6b-v3", "nemotron-speech-streaming-en-0.6b"],
+]) {
+  test(`Settings can delete unreadable ${provider} files without selecting or overwriting them`, async (t) => {
+    const deleted = [];
+    const selected = [];
+    const list = async () => ({
+      success: true,
+      models: [
+        deleted.length
+          ? { model, downloaded: false, success: true }
+          : { model, downloaded: false, success: false, filesPresent: true },
+        { model: unknown, downloaded: false, success: false },
+      ],
+    });
+    const remove = async (id) => {
+      deleted.push(id);
+      return { success: true };
+    };
+    const panel = await mount(t, {
+      overrides: {
+        mode: "local",
+        selectedLocalProvider: provider,
+        onLocalModelSelect: (id) => selected.push(id),
+      },
+      electronAPI: {
+        ...DOWNLOADS,
+        checkParakeetInstallation: async () => ({ supported: true }),
+        [provider === "whisper" ? "listWhisperModels" : "listParakeetModels"]: list,
+        [provider === "whisper" ? "deleteWhisperModel" : "deleteParakeetModel"]: remove,
+      },
+    });
+    const card = (id) => panel.find((node) => node.props?.modelId === id)[0];
+    const markup = (id) => require("react-dom/server").renderToStaticMarkup(card(id));
+    assert.match(markup(model), /aria-label="common.delete"/);
+    assert.doesNotMatch(markup(model), /common.download|common.active/);
+    assert.doesNotMatch(markup(unknown), /common.delete|common.download|common.active/);
+    await act(async () => card(model).props.onDelete());
+    const dialog = panel.find(
+      (node) => node.props?.open && typeof node.props.onConfirm === "function"
+    )[0];
+    await act(async () => dialog.props.onConfirm());
+    assert.deepEqual(deleted, [model]);
+    assert.deepEqual(selected, []);
+    await panel.setProps({ mode: "cloud" });
+    await panel.setProps({ mode: "local" });
+    assert.match(markup(model), /common.download/);
+  });
+}
+
+test("a failed inventory does not offer to download over unknown files", async (t) => {
+  const panel = await mount(t, {
+    overrides: { mode: "local", selectedLocalProvider: "whisper" },
+    electronAPI: {
+      ...DOWNLOADS,
+      listWhisperModels: async () => ({ success: false, models: [] }),
+      listParakeetModels: async () => {
+        throw new Error("inventory offline");
+      },
+    },
+  });
+  for (const [provider, model] of [
+    ["whisper", "base"],
+    ["nvidia", "parakeet-tdt-0.6b-v3"],
+  ]) {
+    await panel.selectTab(provider);
+    const card = panel.find((node) => node.props?.modelId === model)[0];
+    assert.doesNotMatch(
+      require("react-dom/server").renderToStaticMarkup(card),
+      /common.download|common.delete/
+    );
+  }
+});
+
+test("an unsupported, unapproved family remains browsable to delete its known files", async (t) => {
+  const model = "parakeet-tdt-0.6b-v3";
+  const panel = await mount(t, {
+    policy: managedSpeech(["base"]),
+    overrides: { mode: "local", selectedLocalProvider: "whisper" },
+    electronAPI: {
+      ...DOWNLOADS,
+      checkParakeetInstallation: async () => ({ supported: false }),
+      listWhisperModels: async () => ({ success: true, models: [] }),
+      listParakeetModels: async () => ({
+        success: true,
+        models: [{ model, downloaded: false, success: false, filesPresent: true }],
+      }),
+    },
+  });
+  assert.deepEqual(tabIds(panel), ["whisper", "nvidia"]);
+  await panel.selectTab("nvidia");
+  const card = panel.find((node) => node.props?.modelId === model)[0];
+  assert.match(
+    require("react-dom/server").renderToStaticMarkup(card),
+    /aria-label="common.delete"/
+  );
+});
+
 test("opening Note Recording leaves a missing Whisper selection for the user to replace", async (t) => {
   const selections = [];
   const panel = await mount(t, {

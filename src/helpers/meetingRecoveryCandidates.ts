@@ -88,6 +88,21 @@ function describeCandidate(
   };
 }
 
+type MeetingEngineCapability = Pick<ParakeetCheckResult, "working" | "supported" | "runtimes">;
+type MeetingDecoder = "whisper" | "offline" | "online";
+
+function meetingDecoder(provider: LocalTranscriptionProvider, modelId: string): MeetingDecoder {
+  return provider === "whisper"
+    ? "whisper"
+    : (getRunnableSpeechModel("parakeetModels", modelId)?.runtime ?? "offline");
+}
+
+function checkDecoderLaunch(decoder: MeetingDecoder): Promise<MeetingEngineCapability> {
+  return decoder === "whisper"
+    ? window.electronAPI.checkWhisperInstallation(true)
+    : window.electronAPI.checkParakeetInstallation(decoder);
+}
+
 function installed(result: WhisperModelResult): boolean {
   if (!result.success) throw new Error("Could not check installed speech models");
   return result.downloaded && !result.isInstalling && !result.isDownloading;
@@ -140,8 +155,25 @@ export async function loadMeetingRecoveryCandidates(
       }
     }
   }
-  if (incomplete && !candidates.length) throw new Error("Could not check installed speech models");
-  return candidates.sort(
+  const decoders = candidates.map(({ provider, modelId }) => meetingDecoder(provider, modelId));
+  const uniqueDecoders = [...new Set(decoders)];
+  const launches = await Promise.allSettled(uniqueDecoders.map(checkDecoderLaunch));
+  const working = uniqueDecoders.filter((decoder, index) => {
+    const launch = launches[index];
+    if (launch.status === "rejected") {
+      incomplete = true;
+      return false;
+    }
+    const capability = launch.value;
+    return (
+      capability.working &&
+      capability.supported !== false &&
+      (decoder === "whisper" || capability.runtimes?.[decoder] !== false)
+    );
+  });
+  const runnable = candidates.filter((_candidate, index) => working.includes(decoders[index]));
+  if (incomplete && !runnable.length) throw new Error("Could not check installed speech models");
+  return runnable.sort(
     (first, second) =>
       Number(second.modelId === originalModelId) - Number(first.modelId === originalModelId) ||
       Number(second.usedForDictation) - Number(first.usedForDictation) ||
@@ -149,20 +181,15 @@ export async function loadMeetingRecoveryCandidates(
   );
 }
 
-type MeetingEngineCapability = Pick<ParakeetCheckResult, "working" | "supported" | "runtimes">;
-
 export async function checkMeetingRecoveryInstallation(
   provider: LocalTranscriptionProvider,
   modelId: string
 ): Promise<MeetingEngineCapability | null> {
   const api = window.electronAPI;
-  const whisper = provider === "whisper";
-  const [status, engine] = await Promise.all(
-    whisper
-      ? ([api.checkModelStatus(modelId), api.checkWhisperInstallation()] as const)
-      : ([api.checkParakeetModelStatus(modelId), api.checkParakeetInstallation()] as const)
-  );
-  return installed(status) ? engine : null;
+  const status = await (provider === "whisper"
+    ? api.checkModelStatus(modelId)
+    : api.checkParakeetModelStatus(modelId));
+  return installed(status) ? checkDecoderLaunch(meetingDecoder(provider, modelId)) : null;
 }
 
 export function isMeetingRecoveryCandidateEligible(

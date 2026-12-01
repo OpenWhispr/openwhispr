@@ -5399,8 +5399,8 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("check-whisper-installation", async (event) => {
-      return this.whisperManager.checkWhisperInstallation();
+    ipcMain.handle("check-whisper-installation", async (_event, verifyExecutable) => {
+      return this.whisperManager.checkWhisperInstallation(verifyExecutable);
     });
 
     ipcMain.handle("get-audio-diagnostics", async () => {
@@ -5459,12 +5459,43 @@ class IPCHandlers {
       return this.whisperManager.listWhisperModels();
     });
 
+    const isMeetingSpeechModelInUse = (family, model) => {
+      if (!meetingLocalMode) return false;
+      const activeFamily = isSherpaLocalProvider(meetingLocalProvider) ? "parakeet" : "whisper";
+      if (family && family !== activeFamily) return false;
+      if (model == null || model === meetingLocalModel) return true;
+      // Retired Whisper catalog entries can reference the same weights under another ID.
+      return (
+        activeFamily === "whisper" &&
+        this.whisperManager.getModelPath(model) ===
+          this.whisperManager.getModelPath(meetingLocalModel)
+      );
+    };
+
+    // Serialize deletion with startup and the final decode so neither can lose its weights.
+    const deleteSpeechModel = (family, model, remove) =>
+      meetingTranscriptionLifecycle.runModelFileOperation(() => {
+        if (!isMeetingSpeechModelInUse(family, model)) return remove();
+        return {
+          success: false,
+          deleted: false,
+          model,
+          code: "MEETING_MODEL_IN_USE",
+          error: i18nMain.t("transcription.deleteModel.recordingInProgress"),
+        };
+      });
+
+    ipcMain.handle("is-meeting-speech-model-in-use", (_event, family, model) =>
+      isMeetingSpeechModelInUse(family, model)
+    );
     ipcMain.handle("delete-whisper-model", async (event, modelName) => {
-      return this.whisperManager.deleteWhisperModel(modelName);
+      return deleteSpeechModel("whisper", modelName, () =>
+        this.whisperManager.deleteWhisperModel(modelName)
+      );
     });
 
     ipcMain.handle("delete-all-whisper-models", async () => {
-      return this.whisperManager.deleteAllWhisperModels();
+      return deleteSpeechModel("whisper", null, () => this.whisperManager.deleteAllWhisperModels());
     });
 
     ipcMain.handle("cancel-whisper-download", async (event) => {
@@ -5763,8 +5794,8 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("check-parakeet-installation", async () => {
-      return this.parakeetManager.checkInstallation();
+    ipcMain.handle("check-parakeet-installation", async (_event, verifyRuntime) => {
+      return this.parakeetManager.checkInstallation(verifyRuntime);
     });
 
     ipcMain.handle("download-parakeet-model", async (event, modelName) => {
@@ -5827,11 +5858,15 @@ class IPCHandlers {
     });
 
     ipcMain.handle("delete-parakeet-model", async (_event, modelName) => {
-      return this.parakeetManager.deleteParakeetModel(modelName);
+      return deleteSpeechModel("parakeet", modelName, () =>
+        this.parakeetManager.deleteParakeetModel(modelName)
+      );
     });
 
     ipcMain.handle("delete-all-parakeet-models", async () => {
-      return this.parakeetManager.deleteAllParakeetModels();
+      return deleteSpeechModel("parakeet", null, () =>
+        this.parakeetManager.deleteAllParakeetModels()
+      );
     });
 
     ipcMain.handle("cancel-parakeet-download", async () => {
@@ -6751,16 +6786,42 @@ class IPCHandlers {
         llamaDir: require("./modelManagerBridge").default.getModelsDir(),
       };
     };
+    const retainedSpeechModels = (inUse) => {
+      const selected = Array.isArray(inUse) ? inUse : [];
+      return meetingLocalMode ? [...selected, meetingLocalModel] : selected;
+    };
     ipcMain.handle("list-retired-local-models", (_event, inUse) =>
-      require("./retiredLocalModels").listRetiredLocalModels(retiredModelDirs(), inUse)
+      require("./retiredLocalModels").listRetiredLocalModels(
+        retiredModelDirs(),
+        retainedSpeechModels(inUse)
+      )
     );
     ipcMain.handle("delete-retired-local-models", (_event, inUse) =>
-      require("./retiredLocalModels").deleteRetiredLocalModels(retiredModelDirs(), inUse)
+      meetingTranscriptionLifecycle.runModelFileOperation(() =>
+        require("./retiredLocalModels").deleteRetiredLocalModels(
+          retiredModelDirs(),
+          retainedSpeechModels(inUse)
+        )
+      )
     );
 
-    ipcMain.handle("model-delete-all", async () => {
+    ipcMain.handle("model-delete-all", async (_event, options) => {
       try {
         const modelManager = require("./modelManagerBridge").default;
+        if (options?.includeSpeech === true) {
+          return await deleteSpeechModel(null, null, async () => {
+            const removals = await Promise.allSettled([
+              this.whisperManager.deleteAllWhisperModels(),
+              this.parakeetManager.deleteAllParakeetModels(),
+              modelManager.deleteAllModels().then(() => ({ success: true })),
+            ]);
+            return {
+              success: removals.every(
+                (removal) => removal.status === "fulfilled" && removal.value.success
+              ),
+            };
+          });
+        }
         await modelManager.deleteAllModels();
         return { success: true };
       } catch (error) {

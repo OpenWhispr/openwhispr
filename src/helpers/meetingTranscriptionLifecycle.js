@@ -137,7 +137,7 @@ function createMeetingTranscriptionLifecycle({ start, stop, onError = () => {} }
     return startPromise;
   };
 
-  return { startSession, stopSession };
+  return { startSession, stopSession, runModelFileOperation: enqueue };
 }
 
 module.exports = createMeetingTranscriptionLifecycle;

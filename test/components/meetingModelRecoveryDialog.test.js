@@ -153,6 +153,34 @@ test("Auto recovery checks every spoken language against the decoder that will r
   assert.equal(await checkCandidate("nvidia", NEMOTRON), false);
 });
 
+test("recovery launch-checks each installed decoder once and rechecks only the chosen runtime", async () => {
+  const { loadMeetingRecoveryCandidates } = await vite.ssrLoadModule(
+    "/helpers/meetingRecoveryCandidates.ts"
+  );
+  const probes = [];
+  browser.electronAPI.checkWhisperInstallation = async (verify) => {
+    if (verify) probes.push("whisper");
+    return { working: true };
+  };
+  browser.electronAPI.checkParakeetInstallation = async (runtime) => {
+    if (runtime) probes.push(runtime);
+    return { working: true, runtimes: { offline: runtime !== "offline", online: true } };
+  };
+  const candidates = await loadMeetingRecoveryCandidates();
+  assert.deepEqual(probes.sort(), ["offline", "online", "whisper"]);
+  assert.equal(
+    candidates.some(({ modelId }) => modelId === COHERE),
+    false
+  );
+  probes.length = 0;
+  browser.electronAPI.checkParakeetModelStatus = async (model) => ({
+    model,
+    downloaded: true,
+    success: true,
+  });
+  assert.equal(await checkCandidate("nvidia", NEMOTRON), true);
+  assert.deepEqual(probes, ["online"]);
+});
 test("a working offline Sherpa binary cannot qualify a streaming model", async () => {
   const { loadMeetingRecoveryCandidates } = await vite.ssrLoadModule(
     "/helpers/meetingRecoveryCandidates.ts"
@@ -302,6 +330,34 @@ test("an unreadable model or provider still allows a verified replacement from t
   assert.deepEqual(choiceLog, [
     ["original", { kind: "local", modelId: NEMOTRON, provider: "nvidia" }],
   ]);
+});
+
+test("a workspace with no approved downloads explains the restriction and can still offer Cloud", async (t) => {
+  settings.setState({ isSignedIn: true });
+  const applyPolicy = (allowedModes, allowedLocalModels) =>
+    policy.setState({
+      status: "managed",
+      policy: managedPolicy({ transcription: { allowedModes, allowedLocalModels } }),
+    });
+  applyPolicy(["local"], []);
+  const ui = await mountChooser(t);
+  assert.ok(!ui.button("Download a local model"), "the workspace has no approved download");
+  assert.equal(ui.button("Use Cloud"), undefined);
+  assert.match(ui.dialog().textContent, /no approved local model in common/i);
+
+  await ui.act(() => applyPolicy(["local", "openwhispr"], ["unknown-local-model"]));
+  assert.ok(!ui.button("Download a local model"), "the workspace has no approved download");
+  assert.ok(ui.button("Use Cloud for this recording"));
+  assert.match(
+    ui.dialog().textContent,
+    /hasn't approved any on-device models this app version supports/i
+  );
+
+  await ui.act(() => applyPolicy(["local", "openwhispr"], ["tiny"]));
+  assert.ok(ui.button("Download a local model"), "an approved uninstalled model can be downloaded");
+  assert.ok(ui.button("Use Cloud for this recording"));
+  assert.equal(ui.button("Record with"), undefined);
+  assert.deepEqual(choiceLog, []);
 });
 
 test("when policy permits one installed model, the chooser offers it directly and waits for confirmation", async (t) => {

@@ -1,3 +1,4 @@
+const { canLaunchSpeechDecoder } = require("../utils/serverUtils");
 const {
   runLocalModelOperation,
   isLocalModelPolicyRefusal,
@@ -221,7 +222,7 @@ class ParakeetManager {
     debugLogger.info(`[Parakeet] Models: ${modelsStatus}`);
   }
 
-  async checkInstallation() {
+  async checkInstallation(verifyRuntime) {
     const offlinePath = this.serverManager.getBinaryPath("offline");
     const onlinePath = this.serverManager.getBinaryPath("online");
     const binaryPath = offlinePath || onlinePath;
@@ -239,11 +240,17 @@ class ParakeetManager {
       return { installed: false, working: false, supported: true };
     }
 
+    const runtimes = { offline: Boolean(offlinePath), online: Boolean(onlinePath) };
+    if (verifyRuntime === "offline" || verifyRuntime === "online") {
+      runtimes[verifyRuntime] = await canLaunchSpeechDecoder(
+        verifyRuntime === "offline" ? offlinePath : onlinePath
+      );
+    }
     return {
       installed: true,
-      working: true,
+      working: runtimes.offline || runtimes.online,
       supported: true,
-      runtimes: { offline: Boolean(offlinePath), online: Boolean(onlinePath) },
+      runtimes,
       path: binaryPath,
     };
   }
@@ -440,7 +447,7 @@ class ParakeetManager {
     const modelPath = this.getModelPath(modelName);
     const modelsDir = this.getModelsDir();
 
-    if (this.serverManager.isModelDownloaded(modelName)) {
+    if (this.serverManager.isModelDownloaded(modelName, isModelFileReadable)) {
       rememberInstalledModel("parakeetModels", "", modelName);
       return { model: modelName, downloaded: true, path: modelPath, success: true };
     }

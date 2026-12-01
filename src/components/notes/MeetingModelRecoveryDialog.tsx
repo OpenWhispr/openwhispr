@@ -5,17 +5,24 @@ import {
   type MeetingRecoveryCandidate,
 } from "../../helpers/meetingRecoveryCandidates";
 import { LOCAL_MODELS_CHANGED_EVENT } from "../../hooks/useModelDownload";
+import { usePolicySnapshot } from "../../hooks/usePolicy";
 import { subscribeAuthRequestContext } from "../../lib/authRequestContext";
-import { getRunnableSpeechModel, subscribeRegistry } from "../../models/registryData";
+import {
+  getRegistryData,
+  getRunnableSpeechModel,
+  subscribeRegistry,
+} from "../../models/registryData";
 import { useEnterpriseIdentityStore } from "../../stores/enterpriseIdentityStore";
 import {
   answerMeetingModelRecovery,
   canUseMeetingRecoveryCloud,
   type MeetingModelRecoveryRequest,
 } from "../../stores/meetingModelRecovery";
+import { allowedLocalModelIds, isModeAllowedByPolicy } from "../../stores/policyRules";
 import { usePolicyStore } from "../../stores/policyStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { openProviderSettings } from "../../utils/describeProviderError";
+import { LocalModelPolicyNotice } from "../ui/LocalModelPolicyNotice";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
 import { useToast } from "../ui/useToast";
@@ -44,6 +51,15 @@ function RecoveryChoices({ request }: { request: MeetingModelRecoveryRequest }):
   const [listFailed, setListFailed] = useState(false);
   const [selectedId, setSelectedId] = useState("");
   const cloudAvailable = useSyncExternalStore(subscribeCloud, canUseMeetingRecoveryCloud);
+  const policy = usePolicySnapshot();
+  const allowedIds = allowedLocalModelIds(policy, "transcription");
+  const { whisperModels, parakeetModels } = getRegistryData();
+  const canDownload =
+    isModeAllowedByPolicy(policy, "transcription", "local") &&
+    (allowedIds === null ||
+      allowedIds.some(
+        (id) => Object.hasOwn(whisperModels, id) || Object.hasOwn(parakeetModels, id)
+      ));
   const { modelId, sessionId, inventoryError } = request;
   const model =
     getRunnableSpeechModel("parakeetModels", modelId)?.name ??
@@ -193,7 +209,10 @@ function RecoveryChoices({ request }: { request: MeetingModelRecoveryRequest }):
             </p>
           </div>
         )}
-        {!inventoryFailed && candidates !== null && (
+        {!canDownload && candidates?.length === 0 && (
+          <LocalModelPolicyNotice scope="transcription" hasSupportedModel={false} />
+        )}
+        {canDownload && !inventoryFailed && candidates !== null && (
           <Button
             variant={selected || cloudAvailable ? "outline" : "default"}
             onClick={() => {
