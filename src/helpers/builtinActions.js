@@ -472,6 +472,19 @@ export const CHAT_ACTION_ON_MATERIAL_PREAMBLE = `The note I'm viewing has no AI 
  */
 export const NOTE_OUTPUT_MAX_TOKENS = 4096;
 
+/**
+ * Output caps Settings → Note formatting offers for an AI summary (#2367). The
+ * first is NOTE_OUTPUT_MAX_TOKENS, the default; a long meeting summarised by a
+ * cloud model can need more room than that, and only what the model writes is
+ * billed. A local model's window still bounds the reply in the main process.
+ */
+export const NOTE_OUTPUT_TOKEN_CHOICES = [NOTE_OUTPUT_MAX_TOKENS, 8192, 16384, 32000];
+
+/** Snaps an unknown value (a hand-edited localStorage entry) to the default. */
+export function snapNoteOutputTokens(value) {
+  return NOTE_OUTPUT_TOKEN_CHOICES.includes(value) ? value : NOTE_OUTPUT_MAX_TOKENS;
+}
+
 // Built-ins added once templates had sections; none has an older default to upgrade.
 const builtinTemplate = ({ key, name, description, prompt, sections, sortOrder }) => ({
   translationKey: `notes.actions.builtin.${key}`,

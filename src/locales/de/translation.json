@@ -3064,7 +3064,11 @@
     },
     "noteFormatting": {
       "autoGenerateTitle": "Notiztitel automatisch generieren",
-      "autoGenerateTitleDescription": "KI verwenden, um nach der Transkription oder Verbesserung einen kurzen Titel für Notizen zu generieren"
+      "autoGenerateTitleDescription": "KI verwenden, um nach der Transkription oder Verbesserung einen kurzen Titel für Notizen zu generieren",
+      "outputLimit": "Maximale Länge der Zusammenfassung",
+      "outputLimitDescription": "Die maximale Länge einer KI-Zusammenfassung in Tokens (je etwa ¾ eines Wortes). Erhöhen, wenn Zusammenfassungen langer Meetings mitten im Satz abbrechen. Cloud-Anbieter berechnen nur, was das Modell schreibt; lokale Modelle bleiben durch ihr Kontextfenster begrenzt.",
+      "outputLimitDefault": "{{value}} Tokens (Standard)",
+      "outputLimitOption": "{{value}} Tokens"
     },
     "transcription": {
       "customSetup": "Benutzerdefinierte Einrichtung",

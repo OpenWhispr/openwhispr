@@ -123,6 +123,7 @@ import {
   InferenceModeSelector,
 } from "./ui/SettingsSection";
 import type { InferenceModeOption } from "./ui/SettingsSection";
+import { NOTE_OUTPUT_MAX_TOKENS, NOTE_OUTPUT_TOKEN_CHOICES } from "../helpers/builtinActions";
 import { TabPanel } from "./ui/TabPanel";
 import { useSettingsLayout } from "./ui/useSettingsLayout";
 import { useUsage } from "../hooks/useUsage";
@@ -862,9 +863,11 @@ const CLEANUP_MODE_TOAST_KEY: Record<InferenceMode, string> = {
 };
 
 function NoteFormattingSettings() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const autoGenerateNoteTitle = useSettingsStore((s) => s.autoGenerateNoteTitle);
   const setAutoGenerateNoteTitle = useSettingsStore((s) => s.setAutoGenerateNoteTitle);
+  const noteOutputMaxTokens = useSettingsStore((s) => s.noteOutputMaxTokens);
+  const setNoteOutputMaxTokens = useSettingsStore((s) => s.setNoteOutputMaxTokens);
 
   return (
     <div className="space-y-4">
@@ -875,6 +878,34 @@ function NoteFormattingSettings() {
             description={t("settingsPage.noteFormatting.autoGenerateTitleDescription")}
           >
             <Toggle checked={autoGenerateNoteTitle} onChange={setAutoGenerateNoteTitle} />
+          </SettingsRow>
+        </SettingsPanelRow>
+        <SettingsPanelRow>
+          <SettingsRow
+            label={t("settingsPage.noteFormatting.outputLimit")}
+            description={t("settingsPage.noteFormatting.outputLimitDescription")}
+          >
+            <Select
+              value={String(noteOutputMaxTokens)}
+              onValueChange={(value) => setNoteOutputMaxTokens(Number(value))}
+            >
+              <SelectTrigger className="w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {/* From the store's whitelist, so an option can't snap back in the setter. */}
+                {NOTE_OUTPUT_TOKEN_CHOICES.map((tokens) => {
+                  const value = tokens.toLocaleString(i18n.language);
+                  return (
+                    <SelectItem key={tokens} value={String(tokens)}>
+                      {tokens === NOTE_OUTPUT_MAX_TOKENS
+                        ? t("settingsPage.noteFormatting.outputLimitDefault", { value })
+                        : t("settingsPage.noteFormatting.outputLimitOption", { value })}
+                    </SelectItem>
+                  );
+                })}
+              </SelectContent>
+            </Select>
           </SettingsRow>
         </SettingsPanelRow>
       </SettingsPanel>

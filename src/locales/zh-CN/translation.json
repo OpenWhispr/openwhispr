@@ -2309,7 +2309,11 @@
     },
     "noteFormatting": {
       "autoGenerateTitle": "自动生成笔记标题",
-      "autoGenerateTitleDescription": "使用 AI 在转录或增强后为笔记生成简短标题"
+      "autoGenerateTitleDescription": "使用 AI 在转录或增强后为笔记生成简短标题",
+      "outputLimit": "摘要长度上限",
+      "outputLimitDescription": "AI 摘要的最大长度，以 token 计（每个约 ¾ 个单词）。如果长会议的摘要在句子中间中断，请调高此值。云服务商只对模型实际写出的内容计费；本地模型仍受其上下文窗口限制。",
+      "outputLimitDefault": "{{value}} 个 token（默认）",
+      "outputLimitOption": "{{value}} 个 token"
     },
     "transcription": {
       "customSetup": "自定义设置",

@@ -2309,7 +2309,11 @@
     },
     "noteFormatting": {
       "autoGenerateTitle": "自動產生筆記標題",
-      "autoGenerateTitleDescription": "使用 AI 在轉錄或增強後為筆記產生簡短標題"
+      "autoGenerateTitleDescription": "使用 AI 在轉錄或增強後為筆記產生簡短標題",
+      "outputLimit": "摘要長度上限",
+      "outputLimitDescription": "AI 摘要的最大長度，以 token 計（每個約 ¾ 個單字）。如果長會議的摘要在句子中間中斷，請調高此值。雲端服務商只對模型實際寫出的內容計費；本機模型仍受其上下文視窗限制。",
+      "outputLimitDefault": "{{value}} 個 token（預設）",
+      "outputLimitOption": "{{value}} 個 token"
     },
     "transcription": {
       "customSetup": "自訂設定",

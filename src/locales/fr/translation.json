@@ -3070,7 +3070,11 @@
     },
     "noteFormatting": {
       "autoGenerateTitle": "Générer automatiquement les titres des notes",
-      "autoGenerateTitleDescription": "Utiliser l'IA pour générer un titre court pour les notes après la transcription ou l'amélioration"
+      "autoGenerateTitleDescription": "Utiliser l'IA pour générer un titre court pour les notes après la transcription ou l'amélioration",
+      "outputLimit": "Longueur maximale du résumé",
+      "outputLimitDescription": "La longueur maximale d'un résumé IA, en tokens (environ ¾ de mot chacun). À augmenter si les résumés de longues réunions s'arrêtent au milieu d'une phrase. Les fournisseurs cloud ne facturent que ce que le modèle écrit ; les modèles locaux restent limités par leur fenêtre de contexte.",
+      "outputLimitDefault": "{{value}} tokens (par défaut)",
+      "outputLimitOption": "{{value}} tokens"
     },
     "transcription": {
       "customSetup": "Configuration personnalisée",

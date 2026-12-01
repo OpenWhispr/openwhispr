@@ -192,6 +192,96 @@ test("note formatting asks for enough output tokens to hold a long meeting summa
   );
 });
 
+// A long meeting summarised by a cloud model can need more than the default cap,
+// which clipped it mid-sentence and saved it as complete (#2367).
+test("the summary cap follows Settings → Note formatting, and a rewrite doubles it", async (t) => {
+  const { store, calls, updates, vite } = await loadStore(t);
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { NOTE_OUTPUT_MAX_TOKENS } = await import("../../src/helpers/builtinActions.js");
+
+  assert.equal(useSettingsStore.getState().noteOutputMaxTokens, NOTE_OUTPUT_MAX_TOKENS);
+  useSettingsStore.getState().setNoteOutputMaxTokens(16384);
+  assert.equal(globalThis.localStorage.getItem("noteOutputMaxTokens"), "16384");
+
+  store.runBackgroundAction(
+    41,
+    "## Meeting Transcript\nAlice: we agreed to ship on Friday.",
+    "hash-41",
+    ACTION,
+    { modelId: "claude-sonnet-5-5", isCloudMode: true, isMeetingNote: true },
+    LABELS
+  );
+  await waitFor(() => updates.some((update) => update.noteId === 41), "the summary");
+  assert.equal(calls.at(-1).config.maxTokens, 16384);
+
+  store.runBackgroundAction(
+    42,
+    "## Current Summary\n- decided things",
+    "hash-42",
+    {
+      id: 4,
+      client_id: "c0ffee00-0000-4000-8000-000000000002",
+      kind: "action",
+      output: "summary",
+      name: "Shorten",
+      prompt: "Make it half as long.",
+    },
+    { modelId: "claude-sonnet-5-5", isCloudMode: true, isMeetingNote: true, fromSummary: true },
+    LABELS
+  );
+  await waitFor(() => updates.some((update) => update.noteId === 42), "the rewrite");
+  assert.equal(calls.at(-1).config.maxTokens, 2 * 16384);
+});
+
+test("a cap Settings doesn't offer snaps back to the default", async (t) => {
+  const { vite } = await loadStore(t);
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { NOTE_OUTPUT_MAX_TOKENS, NOTE_OUTPUT_TOKEN_CHOICES, snapNoteOutputTokens } =
+    await import("../../src/helpers/builtinActions.js");
+
+  assert.equal(
+    NOTE_OUTPUT_TOKEN_CHOICES[0],
+    NOTE_OUTPUT_MAX_TOKENS,
+    "the default is offered first"
+  );
+  for (const choice of NOTE_OUTPUT_TOKEN_CHOICES)
+    assert.equal(snapNoteOutputTokens(choice), choice);
+  for (const value of [0, -1, 12345, 1_000_000, NaN]) {
+    assert.equal(snapNoteOutputTokens(value), NOTE_OUTPUT_MAX_TOKENS);
+  }
+
+  useSettingsStore.getState().setNoteOutputMaxTokens(999_999);
+  assert.equal(useSettingsStore.getState().noteOutputMaxTokens, NOTE_OUTPUT_MAX_TOKENS);
+  assert.equal(
+    globalThis.localStorage.getItem("noteOutputMaxTokens"),
+    String(NOTE_OUTPUT_MAX_TOKENS)
+  );
+});
+
+test("a retry after the reasoning ran out never goes below the cap the user picked", async (t) => {
+  const { store, calls, updates, vite } = await loadStore(t);
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { REASONING_MODEL_MIN_OUTPUT_TOKENS } =
+    await import("../../src/services/ai/chatRequestBody.ts");
+  assert.ok(32000 > REASONING_MODEL_MIN_OUTPUT_TOKENS, "the largest cap is above the floor");
+  useSettingsStore.getState().setNoteOutputMaxTokens(32000);
+  globalThis.__processTextErrors = [await ranOutThinking()];
+
+  store.runBackgroundAction(
+    43,
+    "## Meeting Transcript\nAlice: we agreed to ship on Friday.",
+    "hash-43",
+    ACTION,
+    { modelId: "glm-5.3", isCloudMode: true, isMeetingNote: true },
+    LABELS
+  );
+  await waitFor(() => updates.some((update) => update.noteId === 43), "the notes from the retry");
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].config.maxTokens, 32000);
+  assert.equal(calls[1].config.maxTokens, 32000);
+});
+
 test("a truncated summary is still saved rather than discarded", async (t) => {
   // Deliberate: unlike a selection edit, where a partial replacement would
   // corrupt the user's own text, a clipped summary is still worth keeping.

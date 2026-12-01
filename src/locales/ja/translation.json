@@ -2309,7 +2309,11 @@
     },
     "noteFormatting": {
       "autoGenerateTitle": "ノートのタイトルを自動生成",
-      "autoGenerateTitleDescription": "文字起こしや改善後にAIを使用してノートの短いタイトルを生成します"
+      "autoGenerateTitleDescription": "文字起こしや改善後にAIを使用してノートの短いタイトルを生成します",
+      "outputLimit": "要約の最大長",
+      "outputLimitDescription": "AI 要約の最大長（トークン数。1 トークンはおよそ 0.75 語）。長い会議の要約が文の途中で途切れる場合は増やしてください。クラウドプロバイダーはモデルが書いた分だけ課金します。ローカルモデルは引き続きコンテキストウィンドウの制限を受けます。",
+      "outputLimitDefault": "{{value}} トークン（デフォルト）",
+      "outputLimitOption": "{{value}} トークン"
     },
     "transcription": {
       "customSetup": "カスタム設定",
