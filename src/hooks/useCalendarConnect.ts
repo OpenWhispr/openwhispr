@@ -19,11 +19,6 @@ export function useCalendarConnect() {
   const [appleDenied, setAppleDenied] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
 
-  const ensureSystemAudio = useCallback(async () => {
-    if (systemAudio.granted || !canManageSystemAudioInApp(systemAudio)) return true;
-    return systemAudio.request();
-  }, [systemAudio]);
-
   const connect = useCallback(
     async (provider: CalendarProvider) => {
       const controller = new AbortController();
@@ -36,11 +31,12 @@ export function useCalendarConnect() {
         // Awaited so the permission dialog doesn't race the OAuth browser window,
         // but a denial doesn't stop the connection: that left a user who declined
         // the prompt unable to connect any calendar at all.
-        await ensureSystemAudio();
+        if (!systemAudio.granted && canManageSystemAudioInApp(systemAudio)) {
+          await systemAudio.request();
+        }
 
         const result = await connectCalendar(provider, controller.signal);
         if (result === "denied") {
-          // Only a real permission denial sends the user to Privacy settings.
           setAppleDenied(true);
           setError(t("integrations.appleCalendar.permissionDeniedDescription"));
         } else if (result === "failed") {
@@ -51,7 +47,7 @@ export function useCalendarConnect() {
         setConnecting(null);
       }
     },
-    [ensureSystemAudio, t]
+    [systemAudio, t]
   );
 
   const cancel = useCallback(() => controllerRef.current?.abort(), []);

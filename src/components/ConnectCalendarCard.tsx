@@ -16,7 +16,7 @@ const PROVIDERS: Record<CalendarProvider, { name: string; logo: string }> = {
   apple: { name: "Apple", logo: appleCalendarLogo },
 };
 
-/** Home's calendar empty state: each provider connects in place, without a trip to Integrations. */
+/** Home's calendar empty state: each provider connects in place. */
 export default function ConnectCalendarCard() {
   const { t } = useTranslation();
   const { connecting, error, appleDenied, connect, cancel } = useCalendarConnect();
