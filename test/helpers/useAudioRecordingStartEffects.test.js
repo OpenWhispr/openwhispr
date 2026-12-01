@@ -38,6 +38,9 @@ export default class FakeAudioManager {
   getStreamingProviderName() {
     return globalThis.__startRoute.provider;
   }
+  getActiveStreamingProviderName() {
+    return this.getStreamingProviderName();
+  }
   isSttConfigStale() {
     return false;
   }
@@ -63,6 +66,12 @@ export default class FakeAudioManager {
       this.finishStart = resolve;
       globalThis.__startOnStart?.(this);
     });
+  }
+  stopStreamingCaptureDuringStart() {
+    if (globalThis.__startRoute.provider !== "assemblyai" || !this.state.isRecording) return false;
+    globalThis.__startEvents.push("mic-stopped");
+    this.report({ isRecording: false, isProcessing: true, isStreaming: false });
+    return true;
   }
   stopStreamingRecording() {
     this.report({ isRecording: false, isProcessing: false, isStreaming: false });
@@ -93,8 +102,9 @@ const RECORDING = { isRecording: true, isProcessing: false, isStreaming: true };
 const IDLE = { isRecording: false, isProcessing: false, isStreaming: false };
 
 const MANAGED_ORUKEET = { streaming: true, provider: "orukeet", mode: "openwhispr" };
+const SARVAM = { streaming: true, provider: "sarvam", mode: "byok" };
 
-async function mountHook(t, route = MANAGED_ORUKEET) {
+async function mountHook(t, route = MANAGED_ORUKEET, options) {
   let root = null;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
@@ -149,7 +159,7 @@ async function mountHook(t, route = MANAGED_ORUKEET) {
     // A stable identity: the hook rebuilds its AudioManager when the toast changes.
     const [toast, setToast] = React.useState(() => () => {});
     hook.rebuildManager = () => setToast(() => () => {});
-    hook.api = useAudioRecording(toast);
+    hook.api = useAudioRecording(toast, options);
     return null;
   }
   root = createRoot(container);
@@ -167,13 +177,42 @@ async function settle() {
 
 const STARTED = ["pause", "register", "start"];
 
-test("cue, media pause and Escape act when recording begins, not when the connect finishes", async (t) => {
-  const hook = await mountHook(t);
+for (const [name, route] of [
+  ["managed Orukeet", MANAGED_ORUKEET],
+  ["Sarvam", SARVAM],
+]) {
+  test(`${name}: cue, media pause and Escape act when recording begins, not when the connect finishes`, async (t) => {
+    const hook = await mountHook(t, route);
+    let activeManager;
+    globalThis.__startOnStart = (manager) => {
+      activeManager = manager;
+      manager.report(RECORDING);
+      // Mic status reports repeat the recording state while the connect is pending.
+      manager.report({ ...RECORDING, micCaptureStatus: "active" });
+    };
+
+    let started;
+    await React.act(async () => {
+      started = hook.api.startRecording();
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    await settle();
+    assert.deepEqual(globalThis.__startEvents, STARTED, "must not wait for the connect");
+
+    await React.act(async () => {
+      activeManager.finishStart(true);
+      await started;
+    });
+    assert.deepEqual(globalThis.__startEvents, STARTED, "must act once");
+  });
+}
+
+test("AssemblyAI cues once when capture begins while the provider is connecting", async (t) => {
+  const hook = await mountHook(t, { streaming: true, provider: "assemblyai", mode: "byok" });
   let activeManager;
   globalThis.__startOnStart = (manager) => {
     activeManager = manager;
     manager.report(RECORDING);
-    // Mic status reports repeat the recording state while the connect is pending.
     manager.report({ ...RECORDING, micCaptureStatus: "active" });
   };
 
@@ -183,13 +222,79 @@ test("cue, media pause and Escape act when recording begins, not when the connec
     await new Promise((resolve) => setImmediate(resolve));
   });
   await settle();
-  assert.deepEqual(globalThis.__startEvents, STARTED, "must not wait for the connect");
+  const eventsBeforeConnect = [...globalThis.__startEvents];
 
   await React.act(async () => {
     activeManager.finishStart(true);
     await started;
   });
-  assert.deepEqual(globalThis.__startEvents, STARTED, "must act once");
+  assert.deepEqual(eventsBeforeConnect, STARTED);
+  assert.deepEqual(globalThis.__startEvents, STARTED);
+});
+
+test("AssemblyAI stops capture and releases the start effects before connecting", async (t) => {
+  const hook = await mountHook(t, { streaming: true, provider: "assemblyai", mode: "byok" });
+  let activeManager;
+  globalThis.__startOnStart = (manager) => {
+    activeManager = manager;
+    manager.report(RECORDING);
+  };
+
+  let started;
+  await React.act(async () => {
+    started = hook.api.startRecording();
+  });
+  await settle();
+  await React.act(async () => {
+    await hook.api.stopRecording();
+  });
+  const beforeConnect = [...globalThis.__startEvents];
+  await React.act(async () => {
+    activeManager.report(IDLE);
+    activeManager.finishStart(true);
+    await started;
+  });
+
+  assert.equal(beforeConnect.includes("mic-stopped"), true);
+  assert.equal(beforeConnect.includes("unregister"), true);
+  assert.equal(beforeConnect.includes("resume"), true);
+  assert.equal(beforeConnect.includes("stop"), true);
+  assert.equal(globalThis.__startEvents.filter((event) => event === "stop").length, 1);
+});
+
+test("a dictation that a stop during the AssemblyAI connect finishes keeps its result pill", async (t) => {
+  const pills = [];
+  const hook = await mountHook(
+    t,
+    { streaming: true, provider: "assemblyai", mode: "byok" },
+    {
+      onDictationError: () => pills.push("pill"),
+      dismissDictationError: () => pills.push("dismiss"),
+    }
+  );
+  let activeManager;
+  globalThis.__startOnStart = (manager) => {
+    activeManager = manager;
+    manager.report(RECORDING);
+  };
+
+  let started;
+  await React.act(async () => {
+    started = hook.api.startRecording();
+  });
+  await settle();
+  await React.act(async () => {
+    await hook.api.stopRecording();
+  });
+  // The start finalizes the stopped capture, with no speech, before it resolves.
+  await React.act(async () => {
+    await activeManager.callbacks.onTranscriptionComplete({ success: true, text: "" });
+    activeManager.report(IDLE);
+    activeManager.finishStart(true);
+    await started;
+  });
+
+  assert.deepEqual(pills, ["dismiss", "pill"]);
 });
 
 test("a streaming start that falls back to batch cues once and stays paused with Escape held", async (t) => {
@@ -271,6 +376,22 @@ test("a stop during the connect resumes media and releases Escape", async (t) =>
   assert.equal(events.includes("stop"), true);
   assert.equal(events.at(-1), "resume");
   assert.equal(events.at(-2), "unregister");
+});
+
+test("Sarvam push-to-talk release reaches capture before the handshake completes", async (t) => {
+  const hook = await mountHook(t, SARVAM);
+  let released;
+  globalThis.__startOnStart = (manager) => {
+    manager.report({ ...RECORDING, isStreamingStartInProgress: true });
+    void hook.api.stopRecording();
+    released = !manager.getState().isRecording;
+    manager.finishStart(true);
+  };
+  await React.act(async () => {
+    await hook.api.startRecording();
+  });
+  assert.equal(released, true);
+  assert.equal(globalThis.__startEvents.filter((event) => event === "stop").length, 1);
 });
 
 test("Escape during the connect cancels, resumes media and releases the hotkey", async (t) => {

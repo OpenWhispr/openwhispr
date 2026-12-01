@@ -48,6 +48,7 @@ function createDatabaseManager() {
       cloud_id TEXT,
       sync_status TEXT NOT NULL DEFAULT 'synced',
       space_id INTEGER,
+      parent_folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL,
       account_id TEXT,
       deleted_at TEXT,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -65,6 +66,7 @@ function createDatabaseManager() {
       space_id INTEGER,
       client_note_id TEXT,
       cloud_id TEXT,
+      cloud_create_attempted INTEGER NOT NULL DEFAULT 0,
       sync_status TEXT NOT NULL DEFAULT 'synced',
       account_id TEXT,
       transcript TEXT,
@@ -148,6 +150,7 @@ function createDatabaseManager() {
   manager._registerKeyFolding();
   manager._initDeviceAccounts();
   manager._initWorkspaceScopes();
+  manager._initStandInOwnershipChecks();
   return { manager, sqlite };
 }
 
@@ -168,6 +171,22 @@ function installTransactionShim(sqlite) {
       }
     };
 }
+
+test("account deletion removes only its Salesforce export associations", (t) => {
+  const { manager, sqlite } = createDatabaseManager();
+  t.after(() => sqlite.close());
+  sqlite.exec(`CREATE TABLE salesforce_exports (account_id TEXT, activity_id TEXT);
+    INSERT INTO salesforce_exports VALUES ('account-a', 'task-a'), ('account-b', 'task-b');`);
+  manager.setActiveAccountId("account-a");
+  manager.deleteAccountData("account-a");
+  assert.deepEqual(
+    sqlite
+      .prepare("SELECT activity_id FROM salesforce_exports")
+      .all()
+      .map((row) => row.activity_id),
+    ["task-b"]
+  );
+});
 
 test("account scope shows the account's own personal rows and workspace rows, legacy rows only signed out", (t) => {
   const { manager, sqlite } = createDatabaseManager();

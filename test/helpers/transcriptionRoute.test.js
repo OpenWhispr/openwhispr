@@ -50,6 +50,7 @@ test("self-hosted mode without a URL fails closed unless the provider is custom"
     "corti",
     "gemini",
     "tinfoil",
+    "elevenlabs",
     "openrouter",
   ]) {
     const route = await resolve({
@@ -133,6 +134,30 @@ test("proxied providers carry their quirks as route data", async () => {
     14 * 1024 * 1024,
     "inline base64 audio must fit Gemini's 20 MB request cap"
   );
+  const geminiLive = await resolve({
+    cloudTranscriptionProvider: "gemini",
+    cloudTranscriptionModel: "gemini-3.5-transcribe-live",
+  });
+  assert.equal(
+    geminiLive.model,
+    "gemini-3.5-transcribe",
+    "the Live model streams only; a batch request takes the batch model"
+  );
+
+  const elevenlabs = await resolve({ cloudTranscriptionProvider: "elevenlabs" });
+  assert.equal(elevenlabs.transport, "proxied");
+  assert.equal(elevenlabs.provider, "elevenlabs");
+  assert.equal(elevenlabs.model, "scribe_v3");
+  assert.equal(elevenlabs.sizeCapBytes, 25 * 1024 * 1024);
+  assert.equal("endpoint" in elevenlabs, false, "the key never reaches an OpenAI-shaped endpoint");
+
+  const sarvam = await resolve({
+    cloudTranscriptionProvider: "sarvam",
+    cloudTranscriptionModel: "whisper-1",
+  });
+  assert.equal(sarvam.transport, "proxied");
+  assert.equal(sarvam.model, "saaras:v4", "a model left by another provider resets");
+  assert.equal(sarvam.sizeCapBytes, null, "Sarvam audio goes out in 30-second pieces");
 });
 
 test("byokFileSizeLimit matches the per-provider route caps", async () => {
@@ -230,6 +255,42 @@ test("realtime-only providers report a missing key ahead of the transport limita
   // their own missing key at the key read, with the store+env fallback.
   const groq = await resolve({ cloudTranscriptionProvider: "groq" }, { hasProviderKey: false });
   assert.equal(groq.transport, "http-batch");
+});
+
+test("AssemblyAI's Dictation model batches through the proxy; its realtime models don't", async () => {
+  const { ASSEMBLYAI_DICTATION_MODEL, isStreamingOnlySelection } = await load();
+
+  const route = await resolve({
+    cloudTranscriptionProvider: "assemblyai",
+    cloudTranscriptionModel: ASSEMBLYAI_DICTATION_MODEL,
+    preferredLanguage: "es",
+  });
+  assert.equal(route.transport, "proxied");
+  assert.equal(route.provider, "assemblyai");
+  assert.equal(route.model, "dictation");
+  assert.equal(route.language, "es");
+
+  const unsupported = await resolve({
+    cloudTranscriptionProvider: "assemblyai",
+    cloudTranscriptionModel: ASSEMBLYAI_DICTATION_MODEL,
+    preferredLanguage: "yo",
+  });
+  assert.equal(unsupported.language, undefined, "the Dictation API rejects codes outside its 32");
+
+  const missingKey = await resolve(
+    {
+      cloudTranscriptionProvider: "assemblyai",
+      cloudTranscriptionModel: ASSEMBLYAI_DICTATION_MODEL,
+    },
+    { hasProviderKey: false }
+  );
+  assert.equal(missingKey.code, "API_KEY_MISSING", "a missing key is named before any request");
+
+  assert.equal(isStreamingOnlySelection("assemblyai", ASSEMBLYAI_DICTATION_MODEL), false);
+  assert.equal(isStreamingOnlySelection("assemblyai", "universal-3-6-pro"), true);
+  assert.equal(isStreamingOnlySelection("assemblyai", undefined), true);
+  assert.equal(isStreamingOnlySelection("deepgram", ASSEMBLYAI_DICTATION_MODEL), true);
+  assert.equal(isStreamingOnlySelection("groq", "whisper-large-v3"), false);
 });
 
 test("a custom URL pointing at Tinfoil's host must use the attested proxy", async () => {
@@ -457,6 +518,92 @@ test("request overrides win: explicit model and effective language", async () =>
   );
   assert.equal(route.model, "whisper-large-v3");
   assert.equal(route.language, "ja");
+});
+
+test("hosted Whisper drops unsupported picker languages and preserves valid language hints", async () => {
+  for (const [provider, model] of [
+    ["openai", "whisper-1"],
+    ["groq", "whisper-large-v3-turbo"],
+    ["openrouter", "openai/whisper-1"],
+  ]) {
+    for (const [preferredLanguage, expected] of [
+      ["brx", undefined],
+      ["or", undefined],
+      ["hi-IN", "hi"],
+      ["haw", "haw"],
+    ]) {
+      const route = await resolve({
+        cloudTranscriptionProvider: provider,
+        cloudTranscriptionModel: model,
+        preferredLanguage,
+      });
+      assert.equal(route.model, model);
+      assert.equal(route.language, expected, `${provider} / ${preferredLanguage}`);
+    }
+  }
+  const sarvam = await resolve({ cloudTranscriptionProvider: "sarvam", preferredLanguage: "brx" });
+  assert.equal(sarvam.language, "brx");
+});
+
+test("GPT-4o transcription omits hints without a two-letter base code", async () => {
+  for (const cloudTranscriptionModel of [
+    "gpt-4o-transcribe",
+    "gpt-4o-mini-transcribe",
+    "gpt-4o-mini-transcribe-2025-12-15",
+  ]) {
+    for (const [preferredLanguage, expected] of [
+      ["brx", undefined],
+      ["hi-IN", "hi"],
+    ]) {
+      const route = await resolve({
+        cloudTranscriptionProvider: "openai",
+        cloudTranscriptionModel,
+        preferredLanguage,
+      });
+      assert.equal(route.language, expected, cloudTranscriptionModel);
+    }
+  }
+  const current = await resolve({
+    cloudTranscriptionProvider: "openai",
+    cloudTranscriptionModel: "gpt-transcribe",
+    preferredLanguage: "yue",
+  });
+  assert.equal(current.language, "yue");
+});
+
+test("every other provider leaves out a language only Sarvam transcribes", async () => {
+  for (const provider of ["mistral", "elevenlabs", "gemini", "tinfoil", "xai", "groq", "sarvam"]) {
+    const route = await resolve({ cloudTranscriptionProvider: provider, preferredLanguage: "or" });
+    assert.equal(route.language, provider === "sarvam" ? "or" : undefined, provider);
+    const hindi = await resolve({ cloudTranscriptionProvider: provider, preferredLanguage: "hi" });
+    if (provider !== "xai") assert.equal(hindi.language, "hi", provider);
+  }
+  // Corti needs a language, so it keeps its English default.
+  const corti = await resolve({ cloudTranscriptionProvider: "corti", preferredLanguage: "or" });
+  assert.equal(corti.language, "en");
+});
+
+test("gpt-transcribe and OpenWhispr Cloud leave out languages only Sarvam transcribes", async () => {
+  const { getCloudTranscriptionLanguageHint } = await import("../../src/utils/languageSupport.ts");
+  for (const [preferredLanguage, expected] of [
+    ["brx", undefined],
+    ["or", undefined],
+    ["hi-IN", "hi-IN"],
+    ["yue", "yue"],
+  ]) {
+    const route = await resolve({
+      cloudTranscriptionProvider: "openai",
+      cloudTranscriptionModel: "gpt-transcribe",
+      preferredLanguage,
+    });
+    assert.equal(route.language, expected && expected.split("-")[0], preferredLanguage);
+    assert.equal(
+      getCloudTranscriptionLanguageHint(preferredLanguage),
+      expected && expected.split("-")[0],
+      `cloud / ${preferredLanguage}`
+    );
+  }
+  assert.equal(getCloudTranscriptionLanguageHint("auto"), undefined);
 });
 
 const MANAGED_STT = {

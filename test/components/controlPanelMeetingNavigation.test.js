@@ -22,9 +22,9 @@ const MOCKS = {
       globalThis.__createNoteCheck = canAutoStart;
       return { createNote() {}, createNoteIn() {} };
     };
-    export const startRecordingForNote = async (note, _recorderName, canAutoStart) => {
+    export const startRecordingForNote = async (note, _recorderName, startSource, canAutoStart) => {
       if (canAutoStart && !canAutoStart()) return false;
-      globalThis.__starts.push(note.id);
+      globalThis.__starts.push([note.id, startSource]);
       return true;
     };`,
   "/ui/useToast": `
@@ -95,6 +95,7 @@ function electronApi(navigation, calls) {
     getFolderNoteCounts: async () => [],
     getNotes: async () => [],
     getContainerNotes: async () => [],
+    getNote: async () => NOTE,
     getTranscriptions: async () => [],
   };
   return new Proxy(known, {
@@ -103,7 +104,14 @@ function electronApi(navigation, calls) {
   });
 }
 
-async function mount(t, navigation, transcriptionStart, features = {}) {
+async function mount(
+  t,
+  navigation,
+  transcriptionStart,
+  features = {},
+  apiOverrides = {},
+  mockModules = {}
+) {
   let root;
   const unmount = async () => {
     const mounted = root;
@@ -121,7 +129,7 @@ async function mount(t, navigation, transcriptionStart, features = {}) {
   globalThis.__starts = [];
   installBrowserGlobals(t, {
     window: {
-      electronAPI: electronApi(navigation, calls),
+      electronAPI: Object.assign(electronApi(navigation, calls), apiOverrides),
       setTimeout: (fn, ms) => setTimeout(fn, ms),
       clearTimeout: (id) => clearTimeout(id),
     },
@@ -129,7 +137,7 @@ async function mount(t, navigation, transcriptionStart, features = {}) {
   const container = installHostDom(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "control-panel-meeting-navigation-",
-    mockModules: MOCKS,
+    mockModules: { ...MOCKS, ...mockModules },
   });
   calls.vite = vite;
   const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
@@ -176,7 +184,7 @@ const NOTIFICATION = {
 test("a meeting prompt records under automatic policy", async (t) => {
   const calls = await mount(t, NOTIFICATION, "automatic");
   await until(() => globalThis.__starts.length > 0);
-  assert.deepEqual(globalThis.__starts, [9]);
+  assert.deepEqual(globalThis.__starts, [[9, "prompt"]]);
   assert.equal(globalThis.__createNoteCheck(), true, "New note follows the policy too");
   assert.deepEqual(calls.noteOnly, []);
 });
@@ -190,15 +198,23 @@ test("a meeting prompt only opens the note under manual policy", async (t) => {
   assert.equal(globalThis.__createNoteCheck(), false, "New note follows the policy too");
 });
 
-test("a pending navigation hands its trigger and session to the notes view", async (t) => {
+test("a pending navigation hands its trigger, start source and session to the notes view", async (t) => {
   await mount(
     t,
-    { noteId: 9, folderId: null, event: null, trigger: "hotkey", noteSessionId: "session" },
+    {
+      noteId: 9,
+      folderId: null,
+      event: null,
+      trigger: "hotkey",
+      startSource: "tray",
+      noteSessionId: "session",
+    },
     "manual"
   );
   await until(() => globalThis.__notesProps?.meetingRecordingRequest);
   const request = globalThis.__notesProps.meetingRecordingRequest;
   assert.equal(request.trigger, "hotkey");
+  assert.equal(request.startSource, "tray");
   assert.equal(request.noteSessionId, "session");
   assert.equal(globalThis.__notesProps.canAutoStartMeeting, globalThis.__createNoteCheck);
 });
@@ -218,10 +234,210 @@ test("a navigation the panel unmounted before reading closes its session", async
   assert.deepEqual(calls.closed, ["session"], "main already gave this navigation away");
 });
 
+test("an older meeting's recording request waits for its saved note to load", async (t) => {
+  const saved = Promise.withResolvers();
+  const note = { ...NOTE, folder_id: 10, transcript: "Previously saved meeting words." };
+  t.after(() => saved.resolve(note));
+  let pageLoaded = false;
+  const { vite } = await mount(
+    t,
+    { noteId: 9, spaceId: 1, folderId: 10, trigger: "calendar-join", noteSessionId: "session" },
+    "automatic",
+    {},
+    {
+      getFolders: async () => [{ id: 10, space_id: 1, name: "Meetings", is_default: 1 }],
+      getNotes: async () => {
+        pageLoaded = true;
+        return Array.from({ length: 50 }, (_, index) => ({ ...note, id: 100 + index }));
+      },
+      getNote: async () => saved.promise,
+    }
+  );
+  await until(() => pageLoaded && globalThis.__notesProps);
+  assert.equal(globalThis.__notesProps.meetingRecordingRequest, null);
+
+  await React.act(async () => saved.resolve(note));
+  await until(() => globalThis.__notesProps.meetingRecordingRequest);
+
+  const store = await vite.ssrLoadModule("/stores/noteStore.ts");
+  assert.equal(globalThis.__notesProps.meetingRecordingRequest.noteId, 9);
+  assert.equal(store.getNoteFromStore(9)?.transcript, "Previously saved meeting words.");
+});
+
+for (const interruption of ["unmount", "account change", "note switch"]) {
+  test(`a delayed meeting load cannot request recording after ${interruption}`, async (t) => {
+    const saved = Promise.withResolvers();
+    t.after(() => saved.resolve(NOTE));
+    let requested = false;
+    const calls = await mount(
+      t,
+      { noteId: 9, spaceId: 1, folderId: null, trigger: "calendar-join", noteSessionId: "session" },
+      "automatic",
+      {},
+      {
+        getNote: async () => {
+          requested = true;
+          return saved.promise;
+        },
+      }
+    );
+    await until(() => requested && globalThis.__notesProps);
+    const store = await calls.vite.ssrLoadModule("/stores/noteStore.ts");
+    if (interruption === "unmount") await calls.unmount();
+    else {
+      await React.act(async () => {
+        if (interruption === "account change") store.resetForAccountChange();
+        else store.setActiveNoteId(123);
+      });
+    }
+
+    await React.act(async () => {
+      saved.resolve(NOTE);
+      await new Promise(setImmediate);
+    });
+
+    assert.equal(globalThis.__notesProps.meetingRecordingRequest, null);
+    assert.ok(calls.closed.includes("session"));
+    if (interruption === "account change") assert.equal(store.getNoteFromStore(9), null);
+  });
+}
+
+for (const unavailable of [null, { ...NOTE, deleted_at: "2026-11-17T10:00:00Z" }]) {
+  test(`an ${unavailable ? "already deleted" : "unavailable"} meeting never requests recording`, async (t) => {
+    const calls = await mount(
+      t,
+      { noteId: 9, spaceId: 1, folderId: null, trigger: "calendar-join", noteSessionId: "session" },
+      "automatic",
+      {},
+      { getNote: async () => unavailable }
+    );
+    await until(() => calls.closed.includes("session") && globalThis.__notesProps);
+    assert.equal(globalThis.__notesProps.meetingRecordingRequest, null);
+    assert.deepEqual(globalThis.__starts, []);
+  });
+}
+
 test("New chat from the menu opens a new chat, not the conversation Chat had open", async (t) => {
   const { vite } = await mount(t, null, "automatic", { agentEnabled: true });
   const { useChatTurnStore, selectChat } = await vite.ssrLoadModule("/stores/chatTurnStore.ts");
   selectChat({ kind: "conversation", conversationId: 7 });
   await React.act(async () => globalThis.__newNoteMenu.onNewChat());
   assert.deepEqual(useChatTurnStore.getState().selection, { kind: "new-chat" });
+});
+
+test("History retry cleans Sarvam's English output and translates it back to a Hindi target", async (t) => {
+  let provider = "sarvam";
+  let routeKind = null;
+  let duringRetry = () => {};
+  const calls = [];
+  const updates = [];
+  let rawText = "Good morning.";
+  globalThis.__retryReason = async (text, model, _agent, config) => {
+    calls.push([model, config.language]);
+    if (model !== "translation-model") return text;
+    return config.language === "ja" ? "会議の資料です。" : "सुप्रभात।";
+  };
+  t.after(() => {
+    delete globalThis.__historyRetry;
+    delete globalThis.__retryReason;
+  });
+  const { vite } = await mount(
+    t,
+    null,
+    "automatic",
+    {},
+    {
+      getDatabaseAccountScope: async () => ({ visibleAccountId: null }),
+      retryTranscription: async (_id, settings) => {
+        duringRetry(settings);
+        return {
+          success: true,
+          transcription: { id: 1, text: rawText, provider, route_kind: routeKind },
+        };
+      },
+      updateTranscriptionText: async (id, text) => {
+        updates.push(text);
+        return { success: true, transcription: { id, text, provider, route_kind: routeKind } };
+      },
+    },
+    {
+      "./HistoryView":
+        "export default (props) => { globalThis.__historyRetry = props.onRetryTranscription; return null; };",
+      "/hooks/useSettings": "export const useSettings = () => ({ useCleanupModel: true });",
+      "/services/ReasoningService":
+        "export default { processText: (...args) => globalThis.__retryReason(...args) };",
+    }
+  );
+  globalThis.window.location = { search: "" };
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  await React.act(async () => {
+    usePolicyStore.setState({ status: "unmanaged", policy: null });
+    useSettingsStore.setState({
+      transcriptionMode: "providers",
+      cloudTranscriptionMode: "byok",
+      useLocalWhisper: false,
+      cloudTranscriptionProvider: "sarvam",
+      sarvamMode: "translate",
+      preferredLanguage: "ja",
+      useCleanupModel: true,
+      cleanupMode: "providers",
+      cleanupProvider: "openai",
+      cleanupModel: "cleanup-model",
+      useDictationTranslation: true,
+      translationMode: "providers",
+      translationProvider: "openai",
+      translationModel: "translation-model",
+      translationTargetLanguage: "hi",
+      translationSourceLanguage: "hi",
+    });
+  });
+  await React.act(async () => globalThis.__historyRetry(1));
+  assert.deepEqual(calls.splice(0), [["cleanup-model", "en"]]);
+  routeKind = "translation";
+  await React.act(async () => globalThis.__historyRetry(1));
+  assert.deepEqual(calls.splice(0), [
+    ["cleanup-model", "en"],
+    ["translation-model", "hi"],
+  ]);
+  provider = "local";
+  await React.act(async () => globalThis.__historyRetry(1));
+  assert.deepEqual(calls.splice(0), [["cleanup-model", "hi"]]);
+  await React.act(async () => {
+    useSettingsStore.setState({
+      useDictationTranslation: false,
+      translationSourceLanguage: "auto",
+    });
+  });
+  await React.act(async () => globalThis.__historyRetry(1));
+  assert.deepEqual(calls.splice(0), [["cleanup-model", "auto"]]);
+  routeKind = null;
+  duringRetry = (settings) => {
+    assert.equal(settings.preferredLanguage, "ja");
+    useSettingsStore.setState({ preferredLanguage: "fr" });
+  };
+  await React.act(async () => globalThis.__historyRetry(1));
+  assert.deepEqual(calls.splice(0), [["cleanup-model", "ja"]]);
+  duringRetry = () => {};
+  provider = "sarvam";
+  rawText = "मेरा नाम राज है।";
+  routeKind = "translation";
+  await React.act(async () => {
+    useSettingsStore.setState({
+      sarvamMode: "transcribe",
+      useDictationTranslation: true,
+      translationSourceLanguage: "ja",
+      translationTargetLanguage: "ja",
+    });
+  });
+  await React.act(async () => globalThis.__historyRetry(1));
+  assert.deepEqual(calls.splice(0), [
+    ["cleanup-model", "auto"],
+    ["translation-model", "ja"],
+  ]);
+  await React.act(async () => useSettingsStore.setState({ translationTargetLanguage: "zh-CN" }));
+  duringRetry = () => useSettingsStore.setState({ translationTargetLanguage: "ja" });
+  updates.length = 0;
+  await React.act(async () => globalThis.__historyRetry(1));
+  assert.deepEqual(updates, ["会議の資料です。"]);
 });

@@ -22,6 +22,7 @@ import {
 import SidebarModal, { type SidebarItem } from "./ui/SidebarModal";
 import SettingsPage from "./SettingsPage";
 import WorkspaceSwitcher from "./WorkspaceSwitcher";
+import { usePlansBillingRequest } from "./settings/billing/usePlansBillingRequest";
 import { useAuth } from "../hooks/useAuth";
 import { workspaceCan } from "../lib/capabilities";
 import { settingsWorkspace } from "../lib/workspaceSwitcher";
@@ -67,6 +68,9 @@ export default function SettingsModal({
   const { t } = useTranslation();
   const { isSignedIn } = useAuth();
   const policyManaged = usePolicyStore((s) => s.managed);
+  const deviceManaged = usePolicyStore((s) => s.deviceManaged);
+  const workspaceManaged = usePolicyStore((s) => s.workspaceManaged);
+  const localOnly = usePolicyStore((s) => s.localOnly);
   const { workspaces, activeWorkspaceId, workspacesLoaded } = useWorkspaceStore(
     useShallow((s) => ({
       workspaces: s.workspaces,
@@ -115,6 +119,7 @@ export default function SettingsModal({
     initialSection ? LEGACY_SUB_TAB[initialSection] : undefined
   );
   const [prevOpen, setPrevOpen] = useState(open);
+  const [billingRequest, setBillingRequest] = usePlansBillingRequest(initialSection, activeSection);
 
   if (open && !prevOpen && initialSection) {
     setPrevOpen(open);
@@ -151,8 +156,12 @@ export default function SettingsModal({
         policyManaged
           ? {
               icon: <ShieldCheck className="h-3.5 w-3.5 shrink-0" />,
-              label: t("settingsModal.managedAccount"),
-              description: t("settingsModal.managedByOrg"),
+              label: deviceManaged
+                ? t(workspaceManaged ? "common.managedDeviceAndWorkspace" : "common.managedDevice")
+                : t("settingsModal.managedAccount"),
+              description: localOnly
+                ? t("common.deviceLocalOnly")
+                : t("settingsModal.managedByOrg"),
             }
           : undefined
       }
@@ -162,6 +171,8 @@ export default function SettingsModal({
         onNavigateToSection={handleSectionChange}
         initialSubTab={initialSubTab}
         onOpenTeamspace={onOpenTeamspace}
+        billingRequest={billingRequest}
+        onBillingRequestChange={setBillingRequest}
       />
     </SidebarModal>
   );

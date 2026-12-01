@@ -21,12 +21,15 @@ import {
   getLlmStreamingFirstByteTimeoutSeconds,
   llmRequestTimeoutError,
 } from "../helpers/llmRequestTimeout.js";
-import { streamText, stepCountIs } from "ai";
+import { streamText, stepCountIs, type LanguageModel } from "ai";
 import { compactTranscriptHistory } from "./ai/transcriptHistory";
 import { getAIModel } from "./ai/providers";
 import { localServerFetch, startLocalServer } from "./ai/localServerFetch";
 import { createEnterpriseChatModel } from "./ai/enterpriseChatModel";
-import { getManagedScopeResolution } from "../stores/enterpriseIdentityStore";
+import {
+  getManagedScopeResolution,
+  refreshEnterpriseIdentityForUse,
+} from "../stores/enterpriseIdentityStore";
 import type { InferenceScope } from "../config/inferenceScopes";
 import { PROVIDER_REGISTRY, type ProviderContext } from "./ai/inferenceProviders";
 import {
@@ -48,7 +51,14 @@ import {
   detectEndpointDialect,
   geminiCatalogThinkingFloor,
 } from "./ai/thinkingSuppressionDialects";
-import { abortOnCancel, isRequestCancelled, requestCancelledError } from "./ai/requestCancellation";
+import {
+  abortOnCancel,
+  cancelRequest,
+  isRequestCancelled,
+  requestCancelledError,
+  requestSignal,
+  trackRequest,
+} from "./ai/requestCancellation";
 import { openCodeSessionHeaders } from "./ai/openCodeSession";
 import { createStreamingThinkFilter } from "./ai/streamingThinkFilter";
 import { extractApiErrorMessage } from "./ai/apiErrorMessage";
@@ -61,7 +71,12 @@ import {
 } from "../helpers/providerHttpErrors.js";
 import { clearTinfoilClientCache } from "./ai/tinfoilClient";
 import { resolveChatRoute } from "../helpers/chatRouting";
-import { assertAgentAllowedByPolicy, assertReasoningAllowedByPolicy } from "./reasoningPolicy";
+import {
+  assertAgentAllowedByPolicy,
+  assertReasoningAllowedByPolicy,
+  onPolicyRestriction,
+  runningPolicyCheck,
+} from "./reasoningPolicy";
 import type { InferenceMode } from "../types/electron";
 import { usePolicyStore } from "../stores/policyStore";
 import i18n from "../i18n";
@@ -182,8 +197,7 @@ function createAgentStreamPolicyCheck(
   let running = false;
   const assertAllowed = (): void => {
     const state = usePolicyStore.getState();
-    const unresolved =
-      state.status === "error" || state.status === "loading" || state.status === "idle";
+    const unresolved = state.status === "loading" || state.status === "idle";
     // By account, not credential: a rotated token keeps the account's verdict.
     // A suspended policy blanks the account without naming another one, and a
     // guest who signs in had no account to lose: its verdict decides from here.
@@ -194,7 +208,8 @@ function createAgentStreamPolicyCheck(
         messageKey: "common.policyAccountChanged",
       });
     }
-    // An unresolved verdict says nothing new about work already running.
+    // An unresolved verdict says nothing new about work already running; a
+    // settled error, as in runningPolicyCheck, is a denial.
     if (running && unresolved) return;
     assertAgentSessionAllowedByPolicy(provider, mode, model);
     running = true;
@@ -275,12 +290,13 @@ class ReasoningService extends BaseReasoningService {
 
   // Managed enterprise access owns the route. Manual self-hosted and BYOK overrides are
   // dropped so a leftover endpoint or key can never outrank the administrator's provider.
-  private resolveManagedScope<T extends ReasoningConfig, P extends string | undefined>(
+  private async resolveManagedScope<T extends ReasoningConfig, P extends string | undefined>(
     model: string,
     provider: P,
     config: T,
     fallbackScope: InferenceScope
-  ): { model: string; provider: P; config: T; isManaged: boolean } {
+  ): Promise<{ model: string; provider: P; config: T; isManaged: boolean }> {
+    await refreshEnterpriseIdentityForUse();
     const inferenceScope = config.inferenceScope || fallbackScope;
     const managed = getManagedScopeResolution(inferenceScope, getSettings().enterpriseSetupMode);
     if (managed.kind === "error") {
@@ -420,7 +436,7 @@ class ReasoningService extends BaseReasoningService {
     // No systemPrompt override means the default cleanup path: a deterministic
     // transform, so zero temperature and a delimited transcript.
     const isCleanup = !config.systemPrompt;
-    const systemPrompt = config.systemPrompt || this.getSystemPrompt(agentName, config.toneStyle);
+    const systemPrompt = config.systemPrompt || this.getSystemPrompt(agentName, config);
     const userPrompt = isCleanup ? wrapCleanupTranscript(text) : text;
 
     const messages = [
@@ -602,9 +618,15 @@ class ReasoningService extends BaseReasoningService {
     text: string,
     model: string = "",
     agentName: string | null = null,
-    config: ReasoningConfig = {}
+    config: ReasoningConfig = {},
+    onScriptHandled?: () => void
   ): Promise<string> {
-    const managed = this.resolveManagedScope(model, config.provider, config, "dictationCleanup");
+    const managed = await this.resolveManagedScope(
+      model,
+      config.provider,
+      config,
+      "dictationCleanup"
+    );
     ({ model, config } = managed);
     const trimmedModel = model?.trim?.() || "";
     const settings = getSettings();
@@ -640,12 +662,15 @@ class ReasoningService extends BaseReasoningService {
     if (!providerId) {
       throw new Error("No reasoning provider selected");
     }
-    if (dispatchConfig.requiresAgent) assertAgentAllowedByPolicy();
-    assertReasoningAllowedByPolicy(
-      providerId,
-      resolveLlmDispatchMode(providerId, dispatchConfig),
-      trimmedModel
-    );
+    const assertAllowed = () => {
+      if (dispatchConfig.requiresAgent) assertAgentAllowedByPolicy();
+      assertReasoningAllowedByPolicy(
+        providerId,
+        resolveLlmDispatchMode(providerId, dispatchConfig),
+        trimmedModel
+      );
+    };
+    assertAllowed();
 
     if (!trimmedModel && providerId !== "openwhispr" && providerId !== "lan") {
       throw new Error("No reasoning model selected");
@@ -665,25 +690,27 @@ class ReasoningService extends BaseReasoningService {
     }
 
     const startTime = Date.now();
+    const requestId = dispatchConfig.requestId ?? crypto.randomUUID();
+    const release = requestSignal(requestId) ? () => {} : trackRequest(requestId);
+    const assertStillAllowed = runningPolicyCheck(assertAllowed);
+    const unsubscribe = onPolicyRestriction(assertStillAllowed, () => cancelRequest(requestId));
     try {
+      let cleanupApplied = providerId !== "openwhispr";
       const result = await handler.call({
         text,
         // A saved selection the catalog has retired must not reach the provider.
         model: resolveRetiredCloudModel(providerId, trimmedModel),
         agentName,
-        config: dispatchConfig,
+        config: { ...dispatchConfig, requestId },
         ctx: this.providerContext,
+        onManagedCleanupApplied: () => {
+          cleanupApplied = true;
+        },
       });
-
-      // An unresolved verdict says nothing new about an answer that has finished.
-      if (usePolicyStore.getState().status === "managed") {
-        assertReasoningAllowedByPolicy(
-          providerId,
-          resolveLlmDispatchMode(providerId, dispatchConfig),
-          trimmedModel
-        );
-      }
+      assertStillAllowed();
+      if (isRequestCancelled(requestId)) throw requestCancelledError();
       if (validateCleanup) assertValidCleanupOutput(text, result);
+      if (dispatchConfig.cleanupScript && cleanupApplied && result.trim()) onScriptHandled?.();
 
       logger.logReasoning("PROVIDER_SUCCESS", {
         provider: providerId,
@@ -700,6 +727,9 @@ class ReasoningService extends BaseReasoningService {
         error: (error as Error).message,
       });
       throw error;
+    } finally {
+      unsubscribe();
+      release();
     }
   }
 
@@ -758,6 +788,31 @@ class ReasoningService extends BaseReasoningService {
       abortController
     );
     assertStreamAllowed();
+    const unsubscribe = onPolicyRestriction(assertStreamAllowed, () => abortController.abort());
+    try {
+      return yield* this.streamTextFromEndpoint(
+        messages,
+        model,
+        provider,
+        config,
+        abortController,
+        route,
+        assertStreamAllowed
+      );
+    } finally {
+      unsubscribe();
+    }
+  }
+
+  private async *streamTextFromEndpoint(
+    messages: Array<{ role: string; content: string }>,
+    model: string,
+    provider: string,
+    config: ReasoningConfig & { systemPrompt: string },
+    abortController: AbortController,
+    route: ReturnType<typeof resolveChatRoute>,
+    assertStreamAllowed: () => void
+  ): AsyncGenerator<string, string | undefined, unknown> {
     const isLocalProvider = route.kind === "local";
     const isLanChat = route.kind === "self-hosted";
 
@@ -1016,7 +1071,7 @@ class ReasoningService extends BaseReasoningService {
     tools?: Record<string, import("ai").Tool>,
     signal?: AbortSignal
   ): AsyncGenerator<AgentStreamChunk, void, unknown> {
-    ({ model, provider, config } = this.resolveManagedScope(
+    ({ model, provider, config } = await this.resolveManagedScope(
       model,
       provider,
       config,
@@ -1134,16 +1189,27 @@ class ReasoningService extends BaseReasoningService {
       // No Tinfoil model offers a level, so this needn't wait for the registry refresh below.
       const reasoningEffort = chosenReasoningEffort(aiProvider, model, config, baseURL);
       // Resolving a Tinfoil model refreshes the registry, so read model config after it.
-      const aiModel = isEnterprise
-        ? createEnterpriseChatModel(provider as EnterpriseProvider, model, config.inferenceScope)
-        : await resolveStreamSetup(
-            getAIModel(aiProvider, model, apiKey, baseURL, {
-              disableThinking: openrouterDisableThinking,
-              reasoningEffort: provider === "openrouter" ? reasoningEffort : undefined,
-              ...(isLocalProvider ? { fetch: localServerFetch(model) } : {}),
-            }),
-            assertStreamAllowed
-          );
+      let aiModel: LanguageModel;
+      try {
+        aiModel = isEnterprise
+          ? createEnterpriseChatModel(provider as EnterpriseProvider, model, config.inferenceScope)
+          : await resolveStreamSetup(
+              getAIModel(aiProvider, model, apiKey, baseURL, {
+                mode,
+                signal: abortController.signal,
+                requiresAgent: true,
+                disableThinking: openrouterDisableThinking,
+                reasoningEffort: provider === "openrouter" ? reasoningEffort : undefined,
+                ...(isLocalProvider ? { fetch: localServerFetch(model) } : {}),
+              }),
+              assertStreamAllowed
+            );
+      } catch (error) {
+        assertStreamAllowed();
+        if (!abortController.signal.aborted) throw error;
+        yield { type: "done", finishReason: "abort" };
+        return;
+      }
 
       assertStreamAllowed();
       if (abortController.signal.aborted) {

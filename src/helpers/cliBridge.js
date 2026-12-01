@@ -319,7 +319,11 @@ class CliBridge {
       return;
     }
     // The cloud /v1 API answers every organization policy denial this way.
-    if (isAudioPolicyRefusal(err) || isLocalModelPolicyRefusal(err)) {
+    if (
+      isAudioPolicyRefusal(err) ||
+      isLocalModelPolicyRefusal(err) ||
+      err.code === "DEVICE_POLICY_BLOCKED"
+    ) {
       sendV1Error(res, 403, "forbidden", err.message);
       return;
     }
@@ -550,7 +554,12 @@ class CliBridge {
         "POST",
         "/v1/folders/create",
         ({ body }) => {
-          const result = db.createFolder(body?.name);
+          const result = db.createFolder(body?.name, null, body?.parent_folder_id);
+          if (result.error) {
+            const err = new Error(result.error);
+            err.code = "VALIDATION";
+            throw err;
+          }
           const folder = unwrapMutationResult(result, "folder");
           setImmediate(() => broadcastToWindows("folder-created", folder));
           return { data: folder };

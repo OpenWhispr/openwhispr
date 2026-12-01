@@ -6,6 +6,10 @@
 // table is unit-testable without Electron.
 
 const { readPolicyResponseError } = require("./policyResponseError");
+const {
+  DEFAULT_OPENAI_REALTIME_MODEL,
+  getHostedTranscriptionLanguageHint,
+} = require("../utils/languageSupport.ts");
 
 const dual = (streams, factory) =>
   streams === 2 ? Promise.all([factory(), factory()]) : factory();
@@ -98,12 +102,38 @@ const REALTIME_TOKEN_PROVIDERS = {
     return duplicate(streams, token);
   },
 
+  // OpenWhispr Cloud has no ElevenLabs session to mint, so the saved key is the
+  // credential in either mode. The server-side socket sends it as a header.
+  "elevenlabs-realtime": async ({ environmentManager }, options, streams) => {
+    if (options.purpose !== "meeting") {
+      throw new Error(
+        "ElevenLabs realtime credentials are only available for meeting transcription."
+      );
+    }
+    const apiKey = environmentManager.getElevenlabsKey();
+    if (!apiKey) {
+      throw new Error("No ElevenLabs API key configured. Add your key in Settings.");
+    }
+    return duplicate(streams, apiKey);
+  },
+
   "tinfoil-realtime": async ({ environmentManager }, options, streams) => {
     const apiKey = environmentManager.getTinfoilKey();
     if (!apiKey) {
       const err = new Error("No Tinfoil API key configured. Add your key in Settings.");
       err.code = "NO_API";
       throw err;
+    }
+    return duplicate(streams, apiKey);
+  },
+
+  "sarvam-realtime": async ({ environmentManager }, options, streams) => {
+    if (options.mode !== "byok") throw new Error("Sarvam AI requires a personal API key");
+    const apiKey = environmentManager.getSarvamKey();
+    if (!apiKey) {
+      throw Object.assign(new Error("No Sarvam AI API key configured. Add your key in Settings."), {
+        code: "NO_API",
+      });
     }
     return duplicate(streams, apiKey);
   },
@@ -117,7 +147,10 @@ const REALTIME_TOKEN_PROVIDERS = {
     const data = await postServerToken("/api/openai-realtime-token", {
       purpose: requirePurpose(options),
       model: options.model,
-      language: options.language,
+      language: getHostedTranscriptionLanguageHint(
+        options.model || DEFAULT_OPENAI_REALTIME_MODEL,
+        options.language
+      ),
       streams: streams || 1,
     });
     if (streams === 2) {
