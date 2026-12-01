@@ -30,7 +30,7 @@ import {
 import { extractApiErrorMessage } from "../apiErrorMessage";
 import { wrapCleanupTranscript } from "../../../config/prompts";
 import { openCodeSessionHeaders } from "../openCodeSession";
-import { openRouterHeaders } from "../../../helpers/openRouterHeaders";
+import { openRouterHeaders } from "../../../utils/openRouter";
 import {
   asProviderError,
   PROVIDER_ERROR_CODES,

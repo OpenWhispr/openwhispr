@@ -84,8 +84,8 @@ test("the chat transport sends no session id to other custom endpoints", async (
   assert.equal("X-OpenRouter-Title" in sent, false);
 });
 
-test("OpenRouter and Custom chat transports send app attribution alongside authentication", async (t) => {
-  for (const provider of ["openrouter", "custom"]) {
+for (const provider of ["openrouter", "custom"]) {
+  test(`the ${provider} chat transport sends OpenRouter app attribution alongside authentication`, async (t) => {
     const sent = new Headers(
       await captureChatHeaders(t, "https://openrouter.ai/api/v1", provider, {
         disableThinking: true,
@@ -94,5 +94,5 @@ test("OpenRouter and Custom chat transports send app attribution alongside authe
     assert.equal(sent.get("HTTP-Referer"), "https://openwhispr.com");
     assert.equal(sent.get("X-OpenRouter-Title"), "OpenWhispr");
     assert.equal(sent.get("Authorization"), "Bearer test-key");
-  }
-});
+  });
+}

@@ -96,21 +96,32 @@ test("self-hosted cleanup sends a session id to OpenCode Go", async (t) => {
   assert.match(sent[0].headers["x-opencode-session"], UUID_RE);
 });
 
-test("cleanup and streaming requests attribute Custom OpenRouter endpoints", async (t) => {
-  const service = await loadReasoningService(t, "openwhispr-openrouter-attribution-");
+function assertOpenRouterAttribution(sent) {
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].endpoint, "https://openrouter.ai/api/v1/chat/completions");
+  assert.equal(sent[0].headers["HTTP-Referer"], "https://openwhispr.com");
+  assert.equal(sent[0].headers["X-OpenRouter-Title"], "OpenWhispr");
+}
+
+test("self-hosted cleanup attributes requests to OpenRouter", async (t) => {
+  const reasoningService = await loadReasoningService(t, "openwhispr-openrouter-cleanup-test-");
   const sent = [];
   installCompletionRecorder(t, sent);
-  assert.equal(
-    await service.processText("clean this up", "some/model", null, {
-      lanUrl: "https://openrouter.ai/api/v1",
-    }),
-    "Cleaned"
-  );
+
+  const result = await reasoningService.processText("clean this up", "some/model", null, {
+    lanUrl: "https://openrouter.ai/api/v1",
+  });
+
+  assert.equal(result, "Cleaned");
+  assertOpenRouterAttribution(sent);
+});
+
+test("self-hosted streaming attributes requests to OpenRouter", async (t) => {
+  const reasoningService = await loadReasoningService(t, "openwhispr-openrouter-stream-test-");
+  const sent = [];
   installStreamRecorder(t, sent);
-  assert.equal(await streamAgainst(service, "https://openrouter.ai/api/v1"), "ok");
-  assert.equal(sent.length, 2);
-  for (const request of sent) {
-    assert.equal(request.headers["HTTP-Referer"], "https://openwhispr.com");
-    assert.equal(request.headers["X-OpenRouter-Title"], "OpenWhispr");
-  }
+
+  assert.equal(await streamAgainst(reasoningService, "https://openrouter.ai/api/v1"), "ok");
+
+  assertOpenRouterAttribution(sent);
 });

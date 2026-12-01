@@ -383,7 +383,7 @@ const {
   createUploadSlots,
   withoutChunkAnalytics,
 } = require("./cloudChunkPolicy");
-const { openRouterHeaders } = require("./openRouterHeaders");
+const { openRouterHeaders } = require("../utils/openRouter.ts");
 const { transcribeOpenRouterChunks } = require("./openRouterChunkedUpload");
 const { isAudioPolicyRefusal } = require("./audioPolicyRefusals");
 
@@ -14573,7 +14573,10 @@ class IPCHandlers {
                 });
               }
               const url = new URL(route.endpoint);
-              const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined;
+              const headers = {
+                ...openRouterHeaders(route.endpoint),
+                ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+              };
               const { text, warning, failedChunks, totalChunks } = await transcribeOpenRouterChunks(
                 {
                   inputPath: sourcePath,
@@ -14830,13 +14833,7 @@ class IPCHandlers {
                   ? { "api-key": apiKey }
                   : { Authorization: `Bearer ${apiKey}` }
               : undefined;
-            const data = await postMultipart(
-              url,
-              body,
-              boundary,
-              { ...headers, ...openRouterHeaders(transcriptionUrl) },
-              { signal }
-            );
+            const data = await postMultipart(url, body, boundary, headers, { signal });
 
             if (data.statusCode !== 200) {
               debugLogger.warn("BYOK file transcription failed", {

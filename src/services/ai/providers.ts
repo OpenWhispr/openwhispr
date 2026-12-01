@@ -8,7 +8,7 @@ import type { InferenceMode } from "../../types/electron";
 import { getTinfoilLanguageModel } from "./tinfoilClient";
 import { API_ENDPOINTS } from "../../config/constants";
 import { openCodeSessionHeaders } from "./openCodeSession";
-import { openRouterHeaders } from "../../helpers/openRouterHeaders";
+import { openRouterHeaders } from "../../utils/openRouter";
 import {
   assertAgentAllowedByPolicy,
   assertReasoningAllowedByPolicy,

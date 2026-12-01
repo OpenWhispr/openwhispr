@@ -12,8 +12,8 @@ import {
   isSecureHttpEndpoint,
   isAzureOpenAIEndpoint,
   buildAzureTranscriptionUrl,
-  matchesHost,
 } from "../utils/urlUtils.ts";
+import { isOpenRouterEndpoint } from "../utils/openRouter.ts";
 import {
   isOrukeetEndpoint,
   isSelfHostedTranscription,
@@ -69,12 +69,7 @@ const PROVIDER_KEY_MISSING_MESSAGE_KEY =
 const OPENROUTER_OUT_OF_CREDITS_MESSAGE_KEY =
   "hooks.audioRecording.errorDescriptions.openRouterOutOfCredits";
 
-// OpenRouter is reached from its own tab or from a Custom endpoint typed by
-// hand. Both post to this host and share its limits, so every OpenRouter rule
-// (credits, dictionary, upload pieces) keys on the host, not the provider id.
-export function isOpenRouterEndpoint(endpoint: string | null | undefined): boolean {
-  return matchesHost(endpoint, "openrouter.ai");
-}
+export { isOpenRouterEndpoint };
 
 // Audio Uploads to OpenRouter go out in 4-minute pieces (openRouterChunkedUpload.js):
 // its upstream providers stop after ~60 s of work per request. Self-hosted

@@ -60,7 +60,7 @@ import {
   trackRequest,
 } from "./ai/requestCancellation";
 import { openCodeSessionHeaders } from "./ai/openCodeSession";
-import { openRouterHeaders } from "../helpers/openRouterHeaders";
+import { openRouterHeaders } from "../utils/openRouter";
 import { createStreamingThinkFilter } from "./ai/streamingThinkFilter";
 import { extractApiErrorMessage } from "./ai/apiErrorMessage";
 import {

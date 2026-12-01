@@ -2298,6 +2298,8 @@ test("upload: a 30-minute OpenRouter file goes out in 4-minute pieces, comes bac
       fetches.forEach((f, i) => {
         assert.equal(f.url, "https://openrouter.ai/api/v1/audio/transcriptions");
         assert.equal(f.init.headers.Authorization, "Bearer ork-openrouter");
+        assert.equal(f.init.headers["HTTP-Referer"], "https://openwhispr.com");
+        assert.equal(f.init.headers["X-OpenRouter-Title"], "OpenWhispr");
         const body = f.init.body.toString("latin1");
         assert.match(body, new RegExp(`filename="chunk-00${i}\\.mp3"`));
         assert.match(body, /name="model"\r\n\r\ngoogle\/chirp-3\r\n/);
