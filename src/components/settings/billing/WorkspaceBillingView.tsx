@@ -45,8 +45,8 @@ export function WorkspaceBillingView({
   if (view.kind === "workspaceLoading") {
     return (
       <div className="space-y-2" aria-hidden="true">
-        <div className="h-4 w-36 rounded bg-foreground/5 animate-pulse" />
-        <div className="h-36 rounded-lg bg-foreground/5 animate-pulse" />
+        <div className="h-4 w-36 rounded bg-text-primary/5 animate-pulse" />
+        <div className="h-36 rounded-lg bg-text-primary/5 animate-pulse" />
       </div>
     );
   }

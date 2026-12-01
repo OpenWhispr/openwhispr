@@ -14,7 +14,7 @@ export function BillingBlock({
 }): ReactElement {
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="text-base font-medium text-foreground">{title}</h3>
+      <h3 className="text-base font-medium text-primary">{title}</h3>
       {children}
     </section>
   );
@@ -30,7 +30,7 @@ export function BillingBox({
   return (
     <div
       className={cn(
-        "overflow-hidden rounded-[10px] bg-surface-1",
+        "overflow-hidden rounded-[10px] bg-surface-secondary",
         padded === "details" && "px-3 py-2"
       )}
     >
@@ -41,7 +41,7 @@ export function BillingBox({
 
 export function BillingRow({ children }: { children: ReactNode }): ReactElement {
   return (
-    <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-3.5 first:border-t-0">
+    <div className="flex items-center justify-between gap-3 border-t border-default px-4 py-3.5 first:border-t-0">
       {children}
     </div>
   );
@@ -58,8 +58,8 @@ export function PlanName({
 }): ReactElement {
   return (
     <div className="flex min-w-0 items-center gap-1.5">
-      <Icon className="size-4 shrink-0 text-foreground" />
-      <span dir="auto" className="truncate text-base font-medium text-foreground">
+      <Icon className="size-4 shrink-0 text-primary" />
+      <span dir="auto" className="truncate text-base font-medium text-primary">
         {name}
       </span>
       {badge && (
@@ -78,13 +78,13 @@ export function PlanName({
 }
 
 const METER_FILL: Record<"normal" | "warning" | "destructive", string> = {
-  normal: "bg-primary",
-  warning: "bg-warning",
-  destructive: "bg-destructive",
+  normal: "bg-brand-solid",
+  warning: "bg-amber-solid",
+  destructive: "bg-red-solid",
 };
 
 const PENDING_HATCH =
-  "text-primary bg-[repeating-linear-gradient(125deg,currentColor_0_1.5px,transparent_1.5px_5px)]";
+  "text-brand-solid bg-[repeating-linear-gradient(125deg,currentColor_0_1.5px,transparent_1.5px_5px)]";
 
 export function UsageMeterRow({
   label,
@@ -110,17 +110,17 @@ export function UsageMeterRow({
       ? Math.min(clamped, Math.max(0, pending.percent))
       : 0;
   return (
-    <div className="flex items-center gap-3 border-t border-border px-4 py-3.5 first:border-t-0">
+    <div className="flex items-center gap-3 border-t border-default px-4 py-3.5 first:border-t-0">
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex min-w-0 items-baseline gap-2 text-sm">
-          <span dir="auto" className="truncate text-foreground">
+          <span dir="auto" className="truncate text-primary">
             {label}
           </span>
-          <span dir="auto" className="truncate text-muted-foreground">
+          <span dir="auto" className="truncate text-secondary">
             {value}
           </span>
         </div>
-        <div aria-hidden="true" className="flex h-3 overflow-hidden rounded-lg bg-surface-3">
+        <div aria-hidden="true" className="flex h-3 overflow-hidden rounded-lg bg-surface-tertiary">
           <div
             className={cn("h-full", METER_FILL[tone])}
             style={{ width: `${clamped - pendingPercent}%` }}
@@ -130,7 +130,7 @@ export function UsageMeterRow({
           )}
         </div>
         {(pending || caption) && (
-          <div className="flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground/70">
+          <div className="flex flex-wrap gap-x-2 gap-y-1 text-xs text-secondary/70">
             {pending && (
               <span className="inline-flex items-center gap-1.5">
                 <span className="sr-only">{pending.usedLabel}. </span>
@@ -149,12 +149,12 @@ export function UsageMeterRow({
 
 export function UsageValueRow({ label, value }: { label: string; value: ReactNode }): ReactElement {
   return (
-    <div className="flex flex-col gap-0.5 border-t border-border px-4 py-3.5 text-sm first:border-t-0">
-      <span dir="auto" className="truncate text-foreground">
+    <div className="flex flex-col gap-0.5 border-t border-default px-4 py-3.5 text-sm first:border-t-0">
+      <span dir="auto" className="truncate text-primary">
         {label}
       </span>
       {/* Inherits the row's direction: dir="auto" would put a bare number on the LTR side. */}
-      <span className="truncate text-muted-foreground">{value}</span>
+      <span className="truncate text-secondary">{value}</span>
     </div>
   );
 }
@@ -165,13 +165,13 @@ export function DetailRows({
   rows: Array<{ label: string; value: ReactNode }>;
 }): ReactElement {
   return (
-    <div className="flex flex-col divide-y divide-border">
+    <div className="flex flex-col divide-y divide-default">
       {rows.map((row, index) => (
         <div key={`${index}-${row.label}`} className="flex items-start gap-3 px-2 py-3">
-          <span dir="auto" className="w-[140px] shrink-0 text-xs text-muted-foreground/70">
+          <span dir="auto" className="w-[140px] shrink-0 text-xs text-secondary/70">
             {row.label}
           </span>
-          <span dir="auto" className="min-w-0 flex-1 truncate text-sm text-foreground">
+          <span dir="auto" className="min-w-0 flex-1 truncate text-sm text-primary">
             {row.value}
           </span>
         </div>
@@ -204,7 +204,7 @@ export function BillingBanner({
           {title}
         </p>
         {body && (
-          <p dir="auto" className="text-xs text-muted-foreground">
+          <p dir="auto" className="text-xs text-secondary">
             {body}
           </p>
         )}
@@ -238,8 +238,8 @@ export function PillButton({
       className={cn(
         "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-60",
         variant === "primary"
-          ? "bg-primary px-3.5 py-2 text-primary-foreground"
-          : "bg-surface-3 px-4 py-2 text-muted-foreground",
+          ? "bg-brand-solid px-3.5 py-2 text-on-solid"
+          : "bg-surface-tertiary px-4 py-2 text-secondary",
         className
       )}
     >
