@@ -419,7 +419,14 @@ export interface AnalyticsSummary {
 export type LeaderboardMetric =
   "total_words" | "words_per_minute" | "current_daily_streak" | "desktop_words" | "mobile_words";
 
-export type LeaderboardRange = "week" | "all";
+export type LeaderboardRange =
+  | "today"
+  | "last_7_days"
+  | "last_4_weeks"
+  | "last_6_months"
+  | "month_to_date"
+  | "quarter_to_date"
+  | "all";
 
 export interface AnalyticsParticipation {
   configured: boolean;
@@ -483,8 +490,6 @@ export interface Leaderboard {
   viewerUserId: string | null;
   metric: LeaderboardMetric;
   range: LeaderboardRange;
-  weekStart: string | null;
-  availableWeekStarts: string[];
   leaders: LeaderboardMember[];
   members: LeaderboardMember[];
   totalMembers: number;

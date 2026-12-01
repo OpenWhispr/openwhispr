@@ -1,5 +1,4 @@
 import type { AnalyticsSummary, Leaderboard, LeaderboardAccess } from "../types/electron";
-import type { LeaderboardWeekStartsCacheEntry } from "../helpers/leaderboard";
 
 // The last Insights answers for the signed-in account, kept while the app runs
 // so reopening Insights paints at once instead of waiting on the cloud. Memory
@@ -18,7 +17,6 @@ interface AccountInsights {
   summary: CachedInsight<AnalyticsSummary> | null;
   access: CachedInsight<LeaderboardAccess> | null;
   leaderboards: Map<string, CachedInsight<Leaderboard>>;
-  weekStarts: Map<string, LeaderboardWeekStartsCacheEntry>;
 }
 
 let current: AccountInsights | null = null;
@@ -45,7 +43,6 @@ function forAccount(accountId: string): AccountInsights {
       summary: null,
       access: null,
       leaderboards: new Map(),
-      weekStarts: new Map(),
     };
   }
   return current;
@@ -124,12 +121,6 @@ export function cacheLeaderboard(
   }
 }
 
-export function cachedLeaderboardWeekStarts(
-  accountId: string
-): Map<string, LeaderboardWeekStartsCacheEntry> {
-  return forAccount(accountId).weekStarts;
-}
-
 /**
  * For Refresh, a refused board, and anything that can move a roster or the
  * boards the account sees, such as joining or leaving the leaderboard, a
@@ -142,7 +133,6 @@ export function clearCachedLeaderboards({
   if (current) {
     current.access = null;
     current.leaderboards.clear();
-    current.weekStarts.clear();
   }
   // A refusal, or a change the caller's view already shows, chooses its own UI;
   // external changes need a new read.
