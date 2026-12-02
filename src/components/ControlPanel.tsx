@@ -49,7 +49,12 @@ import { startWorkspaceScopeBridge } from "../stores/workspaceScopeBridge";
 import { useEnsureDefaultWorkspace } from "../hooks/useWorkspace";
 import type { EnterpriseAudioTestLink } from "../types/enterpriseAudio";
 import { usePolicySnapshot, useMeetingAutoTranscriptionCheck } from "../hooks/usePolicy";
-import { getKeytermDictionaryWords, limitBatchKeyterms } from "../utils/snippets";
+import {
+  getEffectiveDictionaryWords,
+  getKeytermDictionaryWords,
+  limitBatchKeyterms,
+} from "../utils/snippets";
+import { sarvamTranscriptLanguage } from "../utils/sarvam";
 import { providerCleanupStandsIn } from "../helpers/dictationRouting";
 import { handleMeetingRecordingRequest } from "../helpers/meetingRecordingRequest";
 import { useMeetingNoteSession } from "../hooks/useMeetingNoteSession";
@@ -849,6 +854,7 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
           cloudTranscriptionProvider: s.cloudTranscriptionProvider,
           cloudTranscriptionModel: s.cloudTranscriptionModel,
           cloudTranscriptionBaseUrl: s.cloudTranscriptionBaseUrl,
+          sarvamMode: s.sarvamMode,
           cortiEnvironment: s.cortiEnvironment,
           cortiTenant: s.cortiTenant,
           parakeetModel: s.parakeetModel,
@@ -856,7 +862,10 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
           whisperModel: s.whisperModel,
           preferredLanguage: s.preferredLanguage,
           translationSourceLanguage: s.translationSourceLanguage,
-          keyterms: limitBatchKeyterms(getKeytermDictionaryWords(s)),
+          keyterms:
+            s.cloudTranscriptionProvider === "sarvam"
+              ? getEffectiveDictionaryWords(s)
+              : limitBatchKeyterms(getKeytermDictionaryWords(s)),
           transcriptionMode: s.transcriptionMode,
           remoteTranscriptionType: s.remoteTranscriptionType,
           remoteTranscriptionUrl: s.remoteTranscriptionUrl,
@@ -864,17 +873,26 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
         });
         if (result.success && result.transcription) {
           const rawText = result.transcription.text;
+          const translationRequested = result.transcription.route_kind === "translation";
+          const requestedLanguage =
+            (translationRequested ? s.translationSourceLanguage : s.preferredLanguage) || "auto";
+          const transcriptLanguage =
+            sarvamTranscriptLanguage(
+              result.transcription.provider,
+              s.sarvamMode,
+              requestedLanguage
+            ) ?? requestedLanguage;
           let finalTranscription = result.transcription;
 
           // A translation dictation must re-run cleanup-then-translate on retry, not plain cleanup.
           let handledTranslation = false;
-          let translationApplied = false;
+          let outputLanguage = transcriptLanguage;
           let scriptHandledText: string | undefined;
           let cleanupHandledScript = false;
           const markScriptHandled = (): void => {
             cleanupHandledScript = true;
           };
-          if (result.transcription.route_kind === "translation") {
+          if (translationRequested) {
             handledTranslation = true;
             try {
               const [
@@ -898,13 +916,16 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                       currentText,
                       getEffectiveCleanupModel(),
                       agentName,
-                      route.cleanupConfig,
+                      {
+                        ...route.cleanupConfig,
+                        ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                      },
                       markScriptHandled
                     ),
                   runTranslate: (currentText: string) =>
                     ReasoningService.processText(currentText, route.model, agentName, route.config),
                   shouldTranslate: shouldRunTranslateStep(
-                    settings.translationSourceLanguage,
+                    transcriptLanguage,
                     settings.translationTargetLanguage
                   ),
                   onCleanupError: (cleanupError: unknown) => {
@@ -934,9 +955,6 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                       "transcription"
                     ),
                 });
-                // The row holds rawText until the write below saves the translation (a
-                // failed write keeps it), so translationApplied is set again from the saved row.
-                translationApplied = translated && text === rawText;
                 if (cleanupRetained && cleanupHandledScript) scriptHandledText = text;
                 if (text !== rawText) {
                   const updated = await window.electronAPI.updateTranscriptionText(
@@ -946,8 +964,10 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                   );
                   if (updated.success && updated.transcription) {
                     finalTranscription = updated.transcription;
-                    translationApplied = translated && finalTranscription.text === text;
                   }
+                }
+                if (translated && finalTranscription.text === text) {
+                  outputLanguage = settings.translationTargetLanguage || "auto";
                 }
               } else {
                 // Translation disabled/unreachable since recording — fall through to cleanup.
@@ -988,12 +1008,7 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                     model,
                     getAgentName(),
                     {
-                      ...getCleanupLanguageContext(
-                        result.transcription.route_kind === "translation"
-                          ? s.translationSourceLanguage
-                          : s.preferredLanguage,
-                        s.chineseScriptPreference
-                      ),
+                      ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
                       disableThinking: getSettings().cleanupDisableThinking,
                       reasoningEffort: getSettings().cleanupReasoningEffort,
                       requireCompleteOutput: true,
@@ -1030,12 +1045,6 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
           // translate step moves the text into the target language, so anything else
           // still has to be scripted as the language that was dictated.
           try {
-            const outputLanguage =
-              result.transcription.route_kind === "translation"
-                ? (translationApplied
-                    ? s.translationTargetLanguage
-                    : s.translationSourceLanguage) || "auto"
-                : s.preferredLanguage;
             const target = resolveChineseScriptTarget(
               outputLanguage,
               s.chineseScriptPreference,
