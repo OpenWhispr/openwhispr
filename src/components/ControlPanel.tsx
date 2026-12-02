@@ -55,7 +55,7 @@ import {
   limitBatchKeyterms,
 } from "../utils/snippets";
 import { sarvamTranscriptLanguage } from "../utils/sarvam";
-import { savedAudioFourierAccount } from "../helpers/fourierPilotSelection";
+import { refreshFourierOffer, savedAudioFourierAccount } from "../helpers/fourierPilotSelection";
 import { providerCleanupStandsIn } from "../helpers/dictationRouting";
 import { handleMeetingRecordingRequest } from "../helpers/meetingRecordingRequest";
 import { useMeetingNoteSession } from "../hooks/useMeetingNoteSession";
@@ -847,6 +847,7 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
           });
           return;
         }
+        await refreshFourierOffer(s, user?.id);
         const result = await window.electronAPI.retryTranscription(id, {
           managed,
           fourierAccount: savedAudioFourierAccount(s, user?.id),

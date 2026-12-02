@@ -656,7 +656,29 @@ async function withCloudResponse(t, respond, id, settings = CLOUD_SETTINGS) {
   return retryHandler({ sender: { window: {} } }, id, settings);
 }
 
+const FOURIER_OFFER = {
+  optionalBatchModelAccount: "account-a",
+  optionalBatchModels: [{ id: "oruk-fourier-2b", languages: ["en"] }],
+};
+
+// Main asks for hosted Fourier only while its latest stt-config offers it.
+async function answerSttConfig(config, sender = { window: {} }) {
+  const originalFetchResponse = fetchResponse;
+  const originalApiUrl = process.env.OPENWHISPR_API_URL;
+  process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
+  fetchResponse = () => ({ ok: true, status: 200, json: async () => config });
+  try {
+    return await handlers.get("get-stt-config")({ sender });
+  } finally {
+    fetchResponse = originalFetchResponse;
+    if (originalApiUrl === undefined) delete process.env.OPENWHISPR_API_URL;
+    else process.env.OPENWHISPR_API_URL = originalApiUrl;
+    fetches.length = 0;
+  }
+}
+
 test("English history retries request the selected account's pilot for inline and chunked audio", async (t) => {
+  await answerSttConfig(FOURIER_OFFER);
   for (const [id, account, language, expected] of [
     [7, "account-a", "en-US", true],
     [9, "account-a", "en", true],
@@ -682,6 +704,44 @@ test("English history retries request the selected account's pilot for inline an
       }
     });
   }
+});
+
+test("a retry asks for no hosted Fourier once stt-config stops offering it", async (t) => {
+  for (const [name, config] of [
+    ["withdrawn", {}],
+    ["managed", { ...FOURIER_OFFER, managed: true }],
+    ["another account", { ...FOURIER_OFFER, optionalBatchModelAccount: "account-b" }],
+  ]) {
+    await t.test(name, async (sample) => {
+      await answerSttConfig(config);
+      const requests = [];
+      const result = await withCloudResponse(
+        sample,
+        (init) => {
+          requests.push(init.body.toString());
+          return { status: 200, body: { text: "part" } };
+        },
+        7,
+        { ...CLOUD_SETTINGS, fourierAccount: "account-a", preferredLanguage: "en" }
+      );
+      assert.equal(result.success, true);
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].includes('name="model"'), false);
+    });
+  }
+  // A restored pilot resumes the user's saved opt-in.
+  await answerSttConfig(FOURIER_OFFER);
+  const requests = [];
+  await withCloudResponse(
+    t,
+    (init) => {
+      requests.push(init.body.toString());
+      return { status: 200, body: { text: "part" } };
+    },
+    7,
+    { ...CLOUD_SETTINGS, fourierAccount: "account-a", preferredLanguage: "en" }
+  );
+  assert.equal(requests[0].includes('name="model"\r\n\r\noruk-fourier-2b\r\n'), true);
 });
 
 test("retry: switching accounts while routing never uploads the original account's recording", async (t) => {
@@ -2798,6 +2858,7 @@ test("only a voice draft owned by an opted-in account can request hosted Fourier
   t.after(() => handlers.get("delete-temp-audio")({}, draft));
   fsNode.writeFileSync(uploadTempFile, WAV_BUFFER);
   const transcribe = handlers.get("transcribe-audio-file-cloud");
+  await answerSttConfig(FOURIER_OFFER, {});
   for (const [file, account, language, expected] of [
     [draft, "account-a", "en", true],
     [draft, "account-b", "en", false],
