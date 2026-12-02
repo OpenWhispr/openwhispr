@@ -189,4 +189,41 @@ class BubblePolicyTest {
     assertEquals(0.95f, BubblePolicy.tabAlpha(0.95f), 0f)
     assertEquals(1f, BubblePolicy.tabAlpha(1f), 0f)
   }
+
+  private fun layer(
+    current: OverlayLayer = OverlayLayer.APP, accessibility: Boolean = true, locked: Boolean = false,
+    systemField: Boolean = false, busy: Boolean = false, touching: Boolean = false,
+  ) = BubblePolicy.overlayLayer(current, accessibility, locked, systemField, busy, touching)
+
+  @Test fun goesAboveTheShadeOnlyForATextBoxInASystemWindow() {
+    assertEquals(OverlayLayer.ABOVE_SHADE, layer(systemField = true))
+    assertEquals(OverlayLayer.APP, layer(systemField = false))
+    // An ordinary app field keeps the app layer, and the shade closing brings the bubble back to it.
+    assertEquals(OverlayLayer.APP, layer(current = OverlayLayer.ABOVE_SHADE, systemField = false))
+  }
+
+  @Test fun staysInTheAppLayerWithoutTheAccessibilityService() {
+    assertEquals(OverlayLayer.APP, layer(accessibility = false, systemField = true))
+    assertEquals(OverlayLayer.APP, layer(current = OverlayLayer.ABOVE_SHADE, accessibility = false, busy = true, touching = true))
+  }
+
+  @Test fun neverStaysAboveTheLockScreen() {
+    // The accessibility layer draws over the keyguard: a dictation in flight, a finger or a Reply box
+    // on the lock screen never keeps the bubble there.
+    assertEquals(OverlayLayer.APP, layer(current = OverlayLayer.ABOVE_SHADE, locked = true, busy = true))
+    assertEquals(OverlayLayer.APP, layer(current = OverlayLayer.ABOVE_SHADE, locked = true, touching = true))
+    assertEquals(OverlayLayer.APP, layer(locked = true, systemField = true))
+  }
+
+  @Test fun aDictationInFlightKeepsItsLayer() {
+    assertEquals(OverlayLayer.ABOVE_SHADE, layer(current = OverlayLayer.ABOVE_SHADE, busy = true))
+    assertEquals(OverlayLayer.APP, layer(current = OverlayLayer.APP, busy = true))
+    // A Reply box focused mid-dictation still lifts the bubble above the shade.
+    assertEquals(OverlayLayer.ABOVE_SHADE, layer(current = OverlayLayer.APP, busy = true, systemField = true))
+  }
+
+  @Test fun neverChangesLayerUnderAFinger() {
+    assertEquals(OverlayLayer.APP, layer(current = OverlayLayer.APP, systemField = true, touching = true))
+    assertEquals(OverlayLayer.ABOVE_SHADE, layer(current = OverlayLayer.ABOVE_SHADE, touching = true))
+  }
 }

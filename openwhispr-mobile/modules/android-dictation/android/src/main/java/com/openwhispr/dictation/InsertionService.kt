@@ -78,9 +78,20 @@ class InsertionService : AccessibilityService() {
     // The focused node's identity (window and source id) tells a newly focused field from typing in the same one.
     val key = field?.hashCode()
     val search = typing && runCatching { searchField(field!!) }.getOrDefault(false)
+    val system = typing && runCatching { inSystemWindow(field!!) }.getOrDefault(false)
     field?.recycle()
-    service.onTyping(typing, top, key, search)
+    service.onTyping(typing, top, key, search, system)
   }
+  /**
+   * Whether the field sits in a system window, such as a notification's inline Reply box in the
+   * pulled-down shade. Reads only the window's type.
+   */
+  private fun inSystemWindow(field: AccessibilityNodeInfo): Boolean {
+    val window = field.window ?: return false
+    return try { window.type == AccessibilityWindowInfo.TYPE_SYSTEM } finally { window.recycle() }
+  }
+  /** This service's window manager: the only one that can add a window above the notification shade. */
+  val overlayWindows get() = getSystemService(WINDOW_SERVICE) as android.view.WindowManager
   /** Reads the field's id, hint and description, and its nearest ancestors' ids and classes. */
   private fun searchField(field: AccessibilityNodeInfo): Boolean {
     val labels = mutableListOf<CharSequence?>(field.viewIdResourceName, field.contentDescription)

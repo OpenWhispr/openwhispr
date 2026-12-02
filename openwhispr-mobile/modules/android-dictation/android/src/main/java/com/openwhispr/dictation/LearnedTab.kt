@@ -38,7 +38,7 @@ data class LearnedTabText(val words: List<String>, val message: String, val undo
  */
 class LearnedTab(
   private val context: Context,
-  private val windows: WindowManager,
+  private val windows: OverlayWindows,
   private val font: Typeface,
   private val onUndo: (List<String>) -> Unit,
   /** Tapping "Won't learn" learns the words again (undo of the undo). */
