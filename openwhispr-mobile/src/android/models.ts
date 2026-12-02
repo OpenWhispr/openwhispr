@@ -64,10 +64,12 @@ export const ANDROID_MODELS = {
 } as const;
 export type AndroidModelId = keyof typeof ANDROID_MODELS;
 /**
- * The text model used until someone picks one. Qwen3.5 2B replaced Qwen3 1.7B here; people who
- * already have Qwen3 1.7B keep it (see `keepDownloadedTextModel` in settings/androidModels).
+ * The text model used until someone picks one: the smallest, so trying On device is a quick
+ * download. Qwen3.5 2B is the Recommended pick in the list for better quality. This replaced
+ * Qwen3 1.7B as the default; people who already have Qwen3 1.7B keep it (see
+ * `keepDownloadedTextModel` in settings/androidModels).
  */
-export const DEFAULT_TEXT_MODEL = 'qwen35-2b' as const;
+export const DEFAULT_TEXT_MODEL = 'qwen-small' as const;
 export function modelSupported(id: AndroidModelId): boolean {
   return !id.startsWith('moonshine-') || Number(Platform.Version) >= 26;
 }

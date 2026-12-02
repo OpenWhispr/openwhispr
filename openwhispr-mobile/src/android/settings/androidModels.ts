@@ -96,7 +96,7 @@ export async function upgradeSavedModels(): Promise<void> {
 }
 
 /**
- * Qwen3.5 2B became the default text model, but anyone who already downloaded Qwen3 1.7B (the
+ * Qwen 0.5B became the default text model, but anyone who already downloaded Qwen3 1.7B (the
  * old default) without picking it keeps it: their choice is saved before the new default applies.
  */
 export async function keepDownloadedTextModel(): Promise<void> {

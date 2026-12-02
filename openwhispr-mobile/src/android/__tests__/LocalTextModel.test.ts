@@ -2,7 +2,7 @@
 jest.mock('@/lib/retry', () => jest.requireActual('@/android/shared/lib/retry'));
 jest.mock('llama.rn', () => ({ initLlama: jest.fn() }));
 jest.mock('../models', () => ({
-  DEFAULT_TEXT_MODEL: 'qwen35-2b',
+  DEFAULT_TEXT_MODEL: 'qwen-small',
   modelPath: () => '/model.gguf',
   modelReady: async () => true,
 }));
@@ -168,8 +168,8 @@ it.each([
   ['qwen35-2b', 'qwen35-2b'],
   ['qwen-balanced', 'qwen-balanced'],
   ['qwen-small', 'qwen-small'],
-  [undefined, 'qwen35-2b'],
-  ['a-newer-build-model', 'qwen35-2b'],
+  [undefined, 'qwen-small'],
+  ['a-newer-build-model', 'qwen-small'],
 ])('uses the saved text model %s as %s', (saved, expected) => {
   mockConfig.androidTextModel = saved;
   try {

@@ -397,9 +397,9 @@ describe('new text model default', () => {
     mockConfigState.config = {};
     mockConfigState.updateConfig.mockClear();
   });
-  it('is Qwen3.5 2B', () => {
-    expect(DEFAULT_TEXT_MODEL).toBe('qwen35-2b');
-    expect(ANDROID_MODELS[DEFAULT_TEXT_MODEL].title).toBe('Qwen3.5 2B');
+  it('is the smallest model, Qwen 0.5B', () => {
+    expect(DEFAULT_TEXT_MODEL).toBe('qwen-small');
+    expect(ANDROID_MODELS[DEFAULT_TEXT_MODEL].title).toBe('Qwen 0.5B');
   });
   it('keeps Qwen3 1.7B for someone who downloaded it without picking it', async () => {
     await keepDownloadedTextModel();

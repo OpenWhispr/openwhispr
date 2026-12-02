@@ -28,11 +28,11 @@ jest.mock('expo-file-system/legacy', () => ({
   deleteAsync: jest.fn(async () => {}),
 }));
 jest.mock('../models', () => ({
-  DEFAULT_TEXT_MODEL: 'qwen35-2b',
+  DEFAULT_TEXT_MODEL: 'qwen-small',
   ANDROID_MODELS: {
     'parakeet-v3': { title: 'Parakeet' },
     'qwen-balanced': { title: 'Qwen' },
-    'qwen35-2b': { title: 'Qwen3.5' },
+    'qwen-small': { title: 'Qwen 0.5B' },
   },
 }));
 jest.mock('../deviceCheck', () => ({
