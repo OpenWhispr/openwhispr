@@ -835,15 +835,21 @@ test("a command waiting for the renderer is dropped if its account was replaced 
   win.sent.length = 0;
 
   let current = true;
-  assert.equal(manager.deliverCommand({ text: "what's next" }, { isCurrent: () => current }), true);
+  const droppedDelivery = manager.deliverCommand(
+    { text: "what's next" },
+    { isCurrent: () => current }
+  );
   assert.deepEqual(win.sent, [], "the new renderer is not ready yet");
   current = false;
   manager.markReady(fromAgent(win));
+  assert.equal(await droppedDelivery, false);
+  assert.equal(win.visible, false, "the window hides instead of staying open empty");
   assert.deepEqual(win.sent, []);
 
   win.contentsListeners.get("did-navigate")({}, "http://app/?agent=true", 200, "OK");
-  manager.deliverCommand({ text: "what's next" }, { isCurrent: () => true });
+  const delivered = manager.deliverCommand({ text: "what's next" }, { isCurrent: () => true });
   manager.markReady(fromAgent(win));
+  assert.equal(await delivered, true);
   assert.equal(win.sent.at(-1).channel, "agent-window-command");
 });
 

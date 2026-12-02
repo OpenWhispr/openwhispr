@@ -480,8 +480,35 @@ export function startChatSend(input: StartChatSendInput): boolean {
       } else showSaveError();
     } finally {
       noteDisposers.forEach((dispose) => dispose?.());
-      patch(() => ({ running: false, agentState: "idle", toolStatus: "", activeToolName: "" }));
-      patchEntry(ownerCurrent, () => ({ settling: false }));
+      // Always clear terminal running/settling state for the owning account even
+      // when a workspace switch tripped sameRoute(), so Main Chat never sticks on Stop.
+      if (operation.conversationId === null && !sameRoute() && ownerCurrent()) {
+        useChatTurnStore.setState((current) => {
+          const entries = { ...current.entries };
+          if (entries[operation.key]?.submissionId !== submissionId) return current;
+          delete entries[operation.key];
+          const stillSelected = chatSelectionKey(current.selection) === operation.key;
+          return {
+            entries,
+            newChatDraft: withQuestionReturned(current.newChatDraft, input.text),
+            ...(stillSelected
+              ? {
+                  selection: { kind: "new-chat" as const },
+                  newChatSkills: input.skills,
+                  selectionRevision: current.selectionRevision + 1,
+                }
+              : {}),
+          };
+        });
+      } else {
+        patchEntry(ownerCurrent, () => ({
+          running: false,
+          settling: false,
+          agentState: "idle",
+          toolStatus: "",
+          activeToolName: "",
+        }));
+      }
       submissions.delete(submissionId);
       // Even for a dropped chat: a delete that fails keeps its row, which must not stay busy.
       if (claimedId !== null) releaseChatConversation(claimedId);

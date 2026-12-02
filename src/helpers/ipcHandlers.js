@@ -2588,7 +2588,12 @@ class IPCHandlers {
         !(guard.accountId === null || typeof guard.accountId === "string") ||
         !Number.isSafeInteger(guard.authGeneration) ||
         guard.accountId !== this.databaseManager.activeAccountId ||
-        guard.authGeneration !== tokenStore.getState().generation);
+        (guard.authGeneration !== tokenStore.getState().generation &&
+          !(
+            guard.allowTokenRotation === true &&
+            guard.accountId !== null &&
+            Boolean(tokenStore.getState().token)
+          )));
     // Each handler takes at most one renderer argument, so the job's signal
     // always lands after it and can't be supplied by the renderer. onRefused
     // hears a refusal of work that did not go ahead, with that argument.
@@ -7662,8 +7667,10 @@ class IPCHandlers {
 
     // Runs doStream for the renderer's enterprise chat model shim; parts are
     // relayed verbatim over enterprise-stream-part, ending with {done}/{error}.
+    // Register cancellation before the policy verdict wait so Stop during
+    // policy loading never dispatches a billed stream.
     this.enterpriseStreamAborts = new Map();
-    handleRemoteProduct("enterprise-stream-start", async (event, payload) => {
+    ipcMain.handle("enterprise-stream-start", async (event, payload) => {
       const {
         isEnterpriseProvider,
         mapEnterpriseError,
@@ -7680,17 +7687,7 @@ class IPCHandlers {
       const requestKey = `${event.sender.id}:${streamId}`;
       if (this.enterpriseStreamAborts.has(requestKey))
         return { success: false, error: "Enterprise stream already started" };
-      let runtime;
       const abortController = new AbortController();
-      let signal = AbortSignal.any([
-        abortController.signal,
-        this._productRequestContext.getStore().signal,
-      ]);
-      const send = (message) => {
-        if (!signal.aborted && !event.sender.isDestroyed()) {
-          event.sender.send("enterprise-stream-part", { streamId, ...message });
-        }
-      };
       this.enterpriseStreamAborts.set(requestKey, abortController);
       this._enterpriseStreamProviders.set(requestKey, provider);
       // isDestroyed() stays false across reload/navigation, which wipes the
@@ -7702,83 +7699,102 @@ class IPCHandlers {
       const abortOnDestroyed = () => abortController.abort();
       event.sender.on("did-start-navigation", abortOnGone);
       event.sender.once("destroyed", abortOnDestroyed);
-      let idleTimer;
-      const resetIdleTimer = () => {
-        clearTimeout(idleTimer);
-        idleTimer = setTimeout(
-          () => abortController.abort(),
-          getLlmRequestTimeoutSeconds({ streaming: true }) * 1000
-        );
-      };
-      if (provider === "anthropic") resetIdleTimer();
-      try {
-        runtime = await resolveEnterpriseRuntime(event, provider, modelId, config || {});
-        if (runtime.enterprise.workspaceSignal)
-          signal = AbortSignal.any([signal, runtime.enterprise.workspaceSignal]);
-        signal.throwIfAborted();
-        if (!runtime.model) throw new Error("No model specified for enterprise streaming");
-        validateEnterpriseEndpoint(runtime.enterprise.azureEndpoint);
-
-        const { getEnterpriseAIModel } = require("./enterpriseAiProviders");
-        const model = await getEnterpriseAIModel(
-          runtime.provider,
-          runtime.model,
-          runtime.apiKey,
-          provider === "anthropic"
-            ? { ...runtime.enterprise, onStreamActivity: resetIdleTimer }
-            : runtime.enterprise
-        );
-        signal.throwIfAborted();
-
-        const { stream } = await model.doStream({
-          ...options,
-          abortSignal: signal,
-        });
-        const reader = stream.getReader();
-        let finished = false;
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
+      const startStream = createProductHandler(
+        "enterprise-stream-start",
+        async (streamEvent) => {
+          let runtime;
+          let signal = this._productRequestContext.getStore().signal;
+          const send = (message) => {
+            if (!signal.aborted && !streamEvent.sender.isDestroyed()) {
+              streamEvent.sender.send("enterprise-stream-part", { streamId, ...message });
+            }
+          };
+          let idleTimer;
+          const resetIdleTimer = () => {
+            clearTimeout(idleTimer);
+            idleTimer = setTimeout(
+              () => abortController.abort(),
+              getLlmRequestTimeoutSeconds({ streaming: true }) * 1000
+            );
+          };
+          if (provider === "anthropic") resetIdleTimer();
+          try {
+            runtime = await resolveEnterpriseRuntime(streamEvent, provider, modelId, config || {});
+            if (runtime.enterprise.workspaceSignal)
+              signal = AbortSignal.any([signal, runtime.enterprise.workspaceSignal]);
             signal.throwIfAborted();
-            if (done) break;
-            if (event.sender.isDestroyed()) {
-              abortController.abort();
-              break;
+            if (!runtime.model) throw new Error("No model specified for enterprise streaming");
+            validateEnterpriseEndpoint(runtime.enterprise.azureEndpoint);
+
+            const { getEnterpriseAIModel } = require("./enterpriseAiProviders");
+            const model = await getEnterpriseAIModel(
+              runtime.provider,
+              runtime.model,
+              runtime.apiKey,
+              provider === "anthropic"
+                ? { ...runtime.enterprise, onStreamActivity: resetIdleTimer }
+                : runtime.enterprise
+            );
+            signal.throwIfAborted();
+
+            const { stream } = await model.doStream({
+              ...options,
+              abortSignal: signal,
+            });
+            const reader = stream.getReader();
+            let finished = false;
+            try {
+              for (;;) {
+                const { done, value } = await reader.read();
+                signal.throwIfAborted();
+                if (done) break;
+                if (streamEvent.sender.isDestroyed()) {
+                  abortController.abort();
+                  break;
+                }
+                if (provider === "anthropic") {
+                  resetIdleTimer();
+                  if (value.type === "error") throw new Error("Managed Anthropic stream failed");
+                  if (value.type === "finish") finished = true;
+                }
+                send({ part: value });
+              }
+            } finally {
+              if (provider === "anthropic" && !finished) abortController.abort();
+              if (signal.aborted) await reader.cancel(signal.reason).catch(() => {});
+              reader.releaseLock();
             }
-            if (provider === "anthropic") {
-              resetIdleTimer();
-              if (value.type === "error") throw new Error("Managed Anthropic stream failed");
-              if (value.type === "finish") finished = true;
-            }
-            send({ part: value });
+            if (provider === "anthropic" && !finished)
+              throw new Error("Managed Anthropic stream interrupted");
+            send({ done: true });
+            return { success: true };
+          } catch (err) {
+            if (provider !== "anthropic") debugLogger.error("Enterprise stream error:", err);
+            const mappingConfig =
+              runtime?.provider === "bedrock" && runtime.enterprise?.bedrockRegion
+                ? { ...(config || {}), bedrockRegion: runtime.enterprise.bedrockRegion }
+                : config || {};
+            const mapped = mapEnterpriseError(provider, err, mappingConfig);
+            const errorPayload = {
+              error: mapped.message,
+              ...(mapped.code ? { code: mapped.code } : {}),
+              ...(mapped.messageKey ? { messageKey: mapped.messageKey } : {}),
+              ...(mapped.messageParams ? { messageParams: mapped.messageParams } : {}),
+              ...(mapped.retryable !== undefined ? { retryable: mapped.retryable } : {}),
+            };
+            send(errorPayload);
+            return { success: false, ...errorPayload };
+          } finally {
+            clearTimeout(idleTimer);
           }
-        } finally {
-          if (provider === "anthropic" && !finished) abortController.abort();
-          if (signal.aborted) await reader.cancel(signal.reason).catch(() => {});
-          reader.releaseLock();
-        }
-        if (provider === "anthropic" && !finished)
-          throw new Error("Managed Anthropic stream interrupted");
-        send({ done: true });
-        return { success: true };
-      } catch (err) {
-        if (provider !== "anthropic") debugLogger.error("Enterprise stream error:", err);
-        const mappingConfig =
-          runtime?.provider === "bedrock" && runtime.enterprise?.bedrockRegion
-            ? { ...(config || {}), bedrockRegion: runtime.enterprise.bedrockRegion }
-            : config || {};
-        const mapped = mapEnterpriseError(provider, err, mappingConfig);
-        const errorPayload = {
-          error: mapped.message,
-          ...(mapped.code ? { code: mapped.code } : {}),
-          ...(mapped.messageKey ? { messageKey: mapped.messageKey } : {}),
-          ...(mapped.messageParams ? { messageParams: mapped.messageParams } : {}),
-          ...(mapped.retryable !== undefined ? { retryable: mapped.retryable } : {}),
-        };
-        send(errorPayload);
-        return { success: false, ...errorPayload };
+        },
+        true,
+        abortController.signal
+      );
+      try {
+        if (event.sender.isDestroyed()) abortController.abort();
+        return await startStream(event, payload);
       } finally {
-        clearTimeout(idleTimer);
         this.enterpriseStreamAborts.delete(requestKey);
         this._enterpriseStreamProviders.delete(requestKey);
         if (!event.sender.isDestroyed()) {
@@ -7789,7 +7805,11 @@ class IPCHandlers {
     });
 
     ipcMain.handle("enterprise-stream-cancel", async (event, streamId) => {
-      this.enterpriseStreamAborts.get(`${event.sender.id}:${streamId}`)?.abort();
+      const reason = Object.assign(new Error("Request cancelled"), {
+        name: "AbortError",
+        code: "TRANSCRIPTION_CANCELLED",
+      });
+      this.enterpriseStreamAborts.get(`${event.sender.id}:${streamId}`)?.abort(reason);
     });
 
     // Lists the text models the account serves in the selected region,

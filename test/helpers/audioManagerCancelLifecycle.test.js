@@ -624,3 +624,74 @@ test("a cancelled voice-agent command's cloud reasoning failure notifies nothing
     "a cancelled agent command must notify nothing, not even Agent Unavailable"
   );
 });
+
+test("workspace switch during stopped batch segment assembly saves audio and reports actual save outcome", async (t) => {
+  const { AudioManager, window } = await loadAudioManager(t, {
+    cachePrefix: "openwhispr-batch-fence-test-",
+    settingsKey: "__batchFenceSettings",
+    settings: {
+      dataRetentionEnabled: true,
+      audioRetentionDays: 30,
+    },
+  });
+  const savedCalls = [];
+  const audioSaves = [];
+  const fencedEvents = [];
+  let ownerCurrent = true;
+  let persistId = 42;
+  window.electronAPI.saveTranscription = async (text, rawText, options) => {
+    savedCalls.push({ text, rawText, options });
+    return persistId ? { id: persistId } : { id: null };
+  };
+  window.electronAPI.saveTranscriptionAudio = async (id, arrayBuffer, meta) => {
+    audioSaves.push({ id, bytes: arrayBuffer.byteLength, meta });
+    return { success: true };
+  };
+
+  const runBatchFence = async () => {
+    const mergeDone = deferred();
+    const segment = new Blob([new Uint8Array(2048)], { type: "audio/webm" });
+    const merged = new Blob([new Uint8Array(4096)], { type: "audio/webm" });
+    const manager = Object.assign(Object.create(AudioManager.prototype), {
+      _batchSegments: [segment],
+      recordingStartTime: Date.now() - 1000,
+      recordingMimeType: "audio/webm",
+      isProcessing: true,
+      _processingCancellationGeneration: 0,
+      _recordingOwner: () => ownerCurrent,
+      micRecovery: { stop() {} },
+      _finalizeLocalPreview: () => Promise.resolve(null),
+      _stopBatchPcmTap: () => Promise.resolve(null),
+      mergeRecordedSegments: async () => {
+        await mergeDone.promise;
+        return merged;
+      },
+      onRouteFenced: (event) => fencedEvents.push(event),
+      onStateChange: () => {},
+    });
+    const pending = manager._finalizeBatchRecording(null, "test-stop");
+    ownerCurrent = false;
+    manager.cancelProcessing();
+    mergeDone.resolve();
+    await pending;
+  };
+
+  await runBatchFence();
+  assert.equal(savedCalls.length, 1, "recoverable audio is saved to history");
+  assert.equal(savedCalls[0].options.errorCode, "WORKSPACE_CHANGED");
+  assert.equal(audioSaves.length, 1, "merged audio bytes are persisted before spool finish");
+  assert.equal(audioSaves[0].bytes, 4096);
+  assert.deepEqual(fencedEvents, [{ saved: true }]);
+
+  // When retention/history is off, nothing is saved and the notice reports saved: false.
+  savedCalls.length = 0;
+  audioSaves.length = 0;
+  fencedEvents.length = 0;
+  ownerCurrent = true;
+  persistId = null;
+  globalThis.__batchFenceSettings.dataRetentionEnabled = false;
+  await runBatchFence();
+  assert.equal(savedCalls.length, 0);
+  assert.equal(audioSaves.length, 0);
+  assert.deepEqual(fencedEvents, [{ saved: false }]);
+});

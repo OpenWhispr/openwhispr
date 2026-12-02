@@ -18,6 +18,7 @@ import {
 } from "./policyRules";
 import { usePolicyStore } from "./policyStore";
 import { isManagedTranscriptionActive } from "../services/managedTranscription";
+import { captureInferenceOwner } from "./enterpriseIdentityStore";
 import { describeProviderError } from "../utils/describeProviderError";
 
 export type QueueItemStatus = "queued" | "downloading" | "transcribing" | "done" | "error";
@@ -68,21 +69,27 @@ export const useBatchQueueStore = create<BatchQueueStoreState>()(() => ({
 let runId = 0;
 let activeUploadRequestId: string | null = null;
 let activeUploadProgressCleanup: (() => void) | undefined;
+const itemTitleOwners = new Map<string, () => boolean>();
 
 function updateQueue(updater: (prev: QueueItem[]) => QueueItem[]) {
   useBatchQueueStore.setState((s) => ({ queue: updater(s.queue) }));
 }
 
 export function addFiles(files: Array<{ name: string; path: string; sizeBytes: number }>) {
-  const items: QueueItem[] = files.map((f) => ({
-    id: crypto.randomUUID(),
-    source: "file" as const,
-    name: f.name,
-    path: f.path,
-    sizeBytes: f.sizeBytes,
-    status: "queued" as const,
-    progress: 0,
-  }));
+  const titleOwner = captureInferenceOwner("noteFormatting");
+  const items: QueueItem[] = files.map((f) => {
+    const id = crypto.randomUUID();
+    itemTitleOwners.set(id, titleOwner);
+    return {
+      id,
+      source: "file" as const,
+      name: f.name,
+      path: f.path,
+      sizeBytes: f.sizeBytes,
+      status: "queued" as const,
+      progress: 0,
+    };
+  });
   updateQueue((prev) => [...prev, ...items]);
   return items;
 }
@@ -103,6 +110,7 @@ export function addUrls(urls: string[]) {
 }
 
 export function removeQueueItem(id: string) {
+  itemTitleOwners.delete(id);
   updateQueue((prev) => prev.filter((item) => item.id !== id));
 }
 
@@ -133,6 +141,7 @@ export function clearBatchQueue() {
   runId++;
   activeUploadProgressCleanup?.();
   activeUploadProgressCleanup = undefined;
+  itemTitleOwners.clear();
   useBatchQueueStore.setState({ queue: [], isProcessing: false });
 }
 
@@ -151,6 +160,7 @@ export function processBatchQueue(
   if (personalSettings && !isTranscriptionContextAllowed(policy, personalSettings, "upload"))
     return;
   const run = ++runId;
+  const batchTitleOwner = captureInferenceOwner("noteFormatting");
   useBatchQueueStore.setState((s) => ({
     isProcessing: true,
     queue: s.queue.map((item) =>
@@ -295,14 +305,15 @@ export function processBatchQueue(
       const finalText = transcriptionResult.text;
 
       // URL notes keep the video title; file notes get the same generated
-      // titles as the single-file flow.
+      // titles as the single-file flow unless the managed note-formatting route changed.
       let noteTitle = noteName;
       if (item.source === "file") {
-        noteTitle =
-          (await transcribeOpts.generateTitle?.(finalText)) ||
-          uploadTitleFallback(finalText, noteName);
+        const sameTitleOwner = itemTitleOwners.get(item.id) ?? batchTitleOwner;
+        const aiTitle = sameTitleOwner() ? await transcribeOpts.generateTitle?.(finalText) : null;
         if (run !== runId) return;
+        noteTitle = aiTitle || uploadTitleFallback(finalText, noteName);
       }
+      itemTitleOwners.delete(item.id);
 
       const noteRes = await saveUploadNote({
         title: noteTitle,

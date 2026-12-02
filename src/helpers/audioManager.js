@@ -1219,6 +1219,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     onPartialTranscript,
     onStreamingCommit,
     onTranslationFallback,
+    onRouteFenced,
   }) {
     this.onStateChange = onStateChange;
     this.onError = onError;
@@ -1227,6 +1228,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     this.onPartialTranscript = onPartialTranscript;
     this.onStreamingCommit = onStreamingCommit;
     this.onTranslationFallback = onTranslationFallback;
+    this.onRouteFenced = onRouteFenced;
   }
 
   // Fail-open: translation degraded/failed but raw text is still pasted. Surface why.
@@ -2141,13 +2143,31 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     const segments = finalSegment ? [...this._batchSegments, finalSegment] : this._batchSegments;
     this._batchSegments = [];
     const segmentsCount = segments.filter((segment) => segment?.size > 0).length;
+    const durationSeconds = this.recordingStartTime
+      ? (Date.now() - this.recordingStartTime) / 1000
+      : null;
+    const analyticsOccurredAt = new Date(this.recordingStartTime || Date.now()).toISOString();
+    const abandonBatch = async (blob = null) => {
+      if (!processingPipeline.sameOwner()) {
+        const recoverable = blob?.size ? blob : this.getLargestRecordedSegment(segments);
+        processingPipeline.resultHandled = this._keepRouteFencedDictation(
+          processingPipeline.sameOwner,
+          { durationSeconds, analyticsOccurredAt },
+          "",
+          recoverable?.size ? recoverable : null
+        );
+        await processingPipeline.resultHandled;
+      }
+      this.recordingStartTime = null;
+      this._settleProcessingPipeline(processingPipeline);
+    };
     let audioBlob = null;
     let salvagedRecording = false;
     try {
       audioBlob = await this.mergeRecordedSegments(segments);
     } catch (error) {
       if (wasCancelled()) {
-        this._settleProcessingPipeline(processingPipeline);
+        await abandonBatch();
         return;
       }
       logger.error("Failed to assemble recovered recording", { error: error.message }, "audio");
@@ -2156,7 +2176,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       salvagedRecording = !!audioBlob;
     }
     if (wasCancelled()) {
-      this._settleProcessingPipeline(processingPipeline);
+      await abandonBatch(audioBlob);
       return;
     }
     audioBlob = audioBlob || new Blob([], { type: this.recordingMimeType || "audio/webm" });
@@ -2172,10 +2192,6 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       "audio"
     );
 
-    const durationSeconds = this.recordingStartTime
-      ? (Date.now() - this.recordingStartTime) / 1000
-      : null;
-    const analyticsOccurredAt = new Date(this.recordingStartTime || Date.now()).toISOString();
     this.recordingStartTime = null;
     const recordingCheck = evaluateFinishedRecording({
       blobSize: audioBlob.size,
@@ -2199,7 +2215,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     // A preview policy refusal also forbids decoding the full recording.
     const previewStop = await previewStopPromise;
     if (wasCancelled()) {
-      this._settleProcessingPipeline(processingPipeline);
+      await abandonBatch(audioBlob);
       return;
     }
     this._streamingCommitActive = false;
@@ -2452,13 +2468,23 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   // A dictation fenced off a managed route it left is never sent anywhere else.
   // Its own audio and any transcript wait in history for a retry instead.
   _keepRouteFencedDictation(sameOwner, metadata = {}, transcript = "", audioBlob = null) {
-    if (sameOwner() || (!audioBlob && !transcript)) return undefined;
-    return this.saveFailedTranscription(
-      "Your account or workspace changed while you were dictating.",
-      "WORKSPACE_CHANGED",
-      metadata,
-      { transcript, audioBlob }
-    );
+    if (sameOwner()) return undefined;
+    if (!audioBlob && !transcript) {
+      this.onRouteFenced?.({ saved: false });
+      return Promise.resolve(false);
+    }
+    return Promise.resolve(
+      this.saveFailedTranscription(
+        "Your account or workspace changed while you were dictating.",
+        "WORKSPACE_CHANGED",
+        metadata,
+        { transcript, audioBlob }
+      )
+    ).then((saved) => {
+      const persisted = Boolean(saved);
+      this.onRouteFenced?.({ saved: persisted });
+      return persisted;
+    });
   }
 
   _shouldAbandonProcessingPipeline(pipeline) {
@@ -5370,7 +5396,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         this.lastAudioBlob = null;
         this.lastAudioMetadata = null;
       }
-      return;
+      return false;
     }
 
     try {
@@ -5419,6 +5445,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           this.lastAudioMetadata = null;
         }
       }
+      return Boolean(result?.id);
     } catch (error) {
       logger.error(
         "Failed to save failed transcription record",
@@ -5427,6 +5454,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         },
         "audio"
       );
+      return false;
     }
   }
 
@@ -6761,11 +6789,13 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     const analyticsOccurredAt = new Date(this.recordingStartTime || Date.now());
     const keepFencedTranscript = () => {
       const fencedText = finalText || this.streamingFinalText || this.streamingPartialText || "";
+      const fencedAudio =
+        fallbackBlob || this.getLargestRecordedSegment(this._streamingFallbackSegments || []);
       delivery.resultHandled = this._keepRouteFencedDictation(
         sameOwner,
         { durationSeconds, analyticsOccurredAt: analyticsOccurredAt.toISOString() },
         fencedText,
-        fallbackBlob
+        fencedAudio
       );
       return true;
     };

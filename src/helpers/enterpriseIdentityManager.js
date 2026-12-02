@@ -118,7 +118,9 @@ function isAuthorizationError(error) {
 }
 
 function anthropicVersion(config) {
-  return config.providers.find((record) => record.provider === "anthropic")?.version;
+  return config.providers.find(
+    (record) => record.provider === "anthropic" && record.mode !== "disabled"
+  )?.version;
 }
 
 function requiresEnforcedManagedAccess(config) {

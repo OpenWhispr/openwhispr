@@ -701,10 +701,13 @@ export const useAudioRecording = (toast, options = {}) => {
         });
         return;
       }
+      const canShowSaved =
+        saved &&
+        effectiveLocalHistoryEnabled(usePolicyStore.getState(), getSettings().dataRetentionEnabled);
       toast({
         title: t("hooks.audioRecording.workspaceChanged.title"),
         description: t(
-          saved
+          canShowSaved
             ? "hooks.audioRecording.workspaceChanged.descriptionSaved"
             : "hooks.audioRecording.workspaceChanged.description"
         ),
@@ -1331,6 +1334,9 @@ export const useAudioRecording = (toast, options = {}) => {
           variant: "destructive",
         });
       },
+      onRouteFenced: ({ saved }) => {
+        reportWorkspaceChanged(saved);
+      },
     });
 
     // Keep overlay content protection in sync with the screen-context setting
@@ -1352,7 +1358,13 @@ export const useAudioRecording = (toast, options = {}) => {
           logger.warn("Failed to stop the previous recording session", { error: error?.message });
         });
       } else if (state.isProcessing) {
+        const defersNoticeToPipeline =
+          typeof manager._keepRouteFencedDictation === "function" &&
+          Boolean(manager._activeProcessingPipeline || manager._streamingStopPromise);
         manager.cancelProcessing();
+        // Real AudioManager reports the actual save outcome via onRouteFenced once
+        // _keepRouteFencedDictation finishes; connecting/early-stop paths and stubs toast now.
+        if (defersNoticeToPipeline) return;
       } else if (state.isRecording) {
         // Cancelling releases the microphone and keeps the audio as a discarded
         // recording where retention allows, instead of transcribing it.
@@ -1360,7 +1372,7 @@ export const useAudioRecording = (toast, options = {}) => {
       } else {
         manager.cancelPreparedMicCapture?.();
       }
-      reportWorkspaceChanged(state.isProcessing);
+      reportWorkspaceChanged(false);
     };
     const unsubscribeRecordingOwner = subscribeInferenceRouteChange(
       stopIfRecordingOwnerChanged,

@@ -918,8 +918,10 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                 const { text, translated, cleanupRetained } = await executeTranslationChain({
                   text: rawText,
                   cleanupReachable: route.cleanupReachable,
-                  runCleanup: (currentText: string) =>
-                    ReasoningService.processText(
+                  runCleanup: (currentText: string) => {
+                    if (!sameOwner())
+                      throw new DOMException("Transcription cancelled", "AbortError");
+                    return ReasoningService.processText(
                       currentText,
                       getEffectiveCleanupModel(),
                       agentName,
@@ -928,14 +930,24 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                         ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
                       },
                       markScriptHandled
-                    ),
-                  runTranslate: (currentText: string) =>
-                    ReasoningService.processText(currentText, route.model, agentName, route.config),
+                    );
+                  },
+                  runTranslate: (currentText: string) => {
+                    if (!sameOwner())
+                      throw new DOMException("Transcription cancelled", "AbortError");
+                    return ReasoningService.processText(
+                      currentText,
+                      route.model,
+                      agentName,
+                      route.config
+                    );
+                  },
                   shouldTranslate: shouldRunTranslateStep(
                     transcriptLanguage,
                     settings.translationTargetLanguage
                   ),
                   onCleanupError: (cleanupError: unknown) => {
+                    if (!sameOwner()) return;
                     logger.warn(
                       "Cleanup step failed in translation chain, translating raw transcript",
                       { error: (cleanupError as Error).message },

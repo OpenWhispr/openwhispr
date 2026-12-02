@@ -988,7 +988,7 @@ test("the note database write uses the account guard captured before summary inf
   );
   await waitFor(() => received, "guarded note update");
   assert.equal(checkCount, 1);
-  assert.deepEqual(received, { writeGuard: guard });
+  assert.deepEqual(received, { writeGuard: { ...guard, allowTokenRotation: true } });
 });
 
 test("switching enterpriseSetupMode from auto to manual cancels a running optional managed summary", async (t) => {

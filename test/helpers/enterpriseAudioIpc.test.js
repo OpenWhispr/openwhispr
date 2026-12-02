@@ -476,6 +476,29 @@ test(
       "the cancelled note never dispatches after admission"
     );
 
+    const heldStreamPolicy = Promise.withResolvers();
+    loading = true;
+    fakeThis.refreshEffectivePolicy = () => heldStreamPolicy.promise;
+    const heldStream = handlers.get("enterprise-stream-start")(
+      { sender },
+      {
+        streamId: "held-stream",
+        provider: "anthropic",
+        modelId: "organization",
+        config,
+        options: { prompt: [] },
+      }
+    );
+    await handlers.get("enterprise-stream-cancel")({ sender }, "held-stream");
+    loading = false;
+    heldStreamPolicy.resolve(snapshot);
+    assert.equal((await heldStream).success, false);
+    assert.equal(
+      dispatch.mock.callCount(),
+      3,
+      "a stream cancelled while policy is loading must not dispatch a relay call"
+    );
+
     handlers.get("set-active-workspace-scope")(
       { sender },
       {

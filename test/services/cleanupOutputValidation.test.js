@@ -345,5 +345,61 @@ test("cleanup validates completed provider output using the request's prompt set
     await retry(row.id);
     assert.deepEqual(writes, [[chineseClean, chineseRaw]]);
     assert.equal(displayedRow.text, chineseClean);
+
+    // Switching workspaces mid-cleanup in a translation retry aborts before translate runs.
+    const { useEnterpriseIdentityStore, inferenceRoutingKey } = enterpriseIdentityModule;
+    useEnterpriseIdentityStore.setState({
+      accountId: "member",
+      workspaceId: "workspace-a",
+      authGeneration: 1,
+      status: "ready",
+      managedScopes: ["dictationCleanup", "dictationTranslation"],
+      enforcedScopes: ["dictationCleanup", "dictationTranslation"],
+      config: {
+        workspaceId: "workspace-a",
+        generation: 1,
+        providers: [
+          {
+            provider: "anthropic",
+            mode: "managed_required",
+            allowManualSetup: false,
+            config: {
+              allowedModels: ["claude-sonnet-4-6"],
+              scopeDefaults: {
+                dictationCleanup: "claude-sonnet-4-6",
+                dictationTranslation: "claude-sonnet-4-6",
+              },
+            },
+          },
+        ],
+      },
+    });
+    assert.equal(inferenceRoutingKey("dictationCleanup"), "managed:member:workspace-a");
+    assert.equal(inferenceRoutingKey("dictationTranslation"), "managed:member:workspace-a");
+    const processCalls = [];
+    const origProcessText = service.processText.bind(service);
+    service.processText = async (_text, _model, _agent, config) => {
+      processCalls.push(config?.requestPurpose || "cleanup");
+      useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
+      throw new Error("cleanup failed on workspace switch");
+    };
+    toasts.length = 0;
+    writes.length = 0;
+    await retry(row.id);
+    service.processText = origProcessText;
+    useEnterpriseIdentityStore.setState({
+      accountId: null,
+      workspaceId: null,
+      managedScopes: [],
+      enforcedScopes: [],
+      config: null,
+    });
+    assert.deepEqual(
+      processCalls,
+      ["cleanup"],
+      "translation must not run in workspace B after workspace switch during cleanup"
+    );
+    assert.deepEqual(writes, []);
+    assert.deepEqual(toasts, []);
   });
 });

@@ -296,3 +296,58 @@ test("a local model refusal stops a batch, as every later item would meet it too
   }
   assert.equal(isUploadPolicyRefusal({ code: "NETWORK_ERROR" }), false);
 });
+
+test("switching workspaces before a queued upload finishes skips title generation", async (t) => {
+  const { store, saved, results, vite } = await setup(t);
+  const { useEnterpriseIdentityStore, inferenceRoutingKey } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  useEnterpriseIdentityStore.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "ready",
+    managedScopes: ["noteFormatting"],
+    enforcedScopes: ["noteFormatting"],
+    config: {
+      workspaceId: "workspace-a",
+      generation: 1,
+      providers: [
+        {
+          provider: "anthropic",
+          mode: "managed_required",
+          allowManualSetup: false,
+          config: {
+            allowedModels: ["claude-sonnet-4-6"],
+            scopeDefaults: { noteFormatting: "claude-sonnet-4-6" },
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(inferenceRoutingKey("noteFormatting"), "managed:member:workspace-a");
+  store.clearBatchQueue();
+  store.addFiles([{ name: "meeting.wav", path: "/tmp/meeting.wav", sizeBytes: 1 }]);
+  let titleCalls = 0;
+  store.processBatchQueue(
+    {
+      transcription: {
+        ...transcription,
+        generateTitle: async () => {
+          titleCalls += 1;
+          return "Wrong workspace title";
+        },
+      },
+      folderId: null,
+    },
+    diarization
+  );
+  await flush();
+  useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
+  results[0]({ success: true, text: "Confidential workspace A transcript" });
+  await flush();
+
+  assert.equal(titleCalls, 0, "workspace A transcript must not be sent to workspace B for a title");
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0][0].title, "Audio");
+});

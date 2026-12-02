@@ -1106,6 +1106,34 @@ test("token-rotation clear preserves active Anthropic relay streams while evicti
   await assert.rejects(nextActive, { name: "AbortError" });
 });
 
+test("refreshing an Anthropic record with mode disabled aborts active relay streams", async (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-anthropic-disabled-"));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  let config = anthropicConfig();
+  const manager = createEnterpriseIdentityManager({
+    cachePath: path.join(tempDir, "config.json"),
+    getApiUrl: () => "https://api.example.com",
+    getAppVersion: () => "1.12.3",
+    tokenStore: { getState: () => ({ token: "openwhispr-session", generation: 4 }) },
+    proxyFetch: async (_url, { method, signal }) => {
+      if (method === "GET") return jsonResponse({ data: config });
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      );
+    },
+  });
+  const { anthropicRelay } = await manager.resolveProvider(chatRequest());
+  const active = anthropicRelay.send(relayBody);
+
+  config = {
+    ...anthropicConfig(),
+    generation: 2,
+    providers: [{ ...anthropicConfig().providers[0], mode: "disabled" }],
+  };
+  await manager.getConfig({ ...request(), forceRefresh: true });
+  await assert.rejects(active, { name: "AbortError" });
+});
+
 test("mapEnterpriseError maps Anthropic relay refusals without leaking upstream details", () => {
   const { mapEnterpriseError } = require("../../src/helpers/enterpriseProviderErrors");
   const cases = [

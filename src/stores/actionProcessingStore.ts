@@ -718,7 +718,7 @@ export function runBackgroundAction(
       const result = await window.electronAPI.updateNote(
         noteId,
         updates,
-        writeGuard ? { writeGuard } : undefined
+        writeGuard ? { writeGuard: { ...writeGuard, allowTokenRotation: true } } : undefined
       );
       if (!result?.success) {
         if (isCancelled()) return;
