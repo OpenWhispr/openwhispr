@@ -9,9 +9,9 @@ import { fableTranslations } from './translations';
  */
 export const fableEnglish = {
   whereProcessed: 'Where your voice is processed',
-  cloudSignedIn: 'Fastest. You’re signed in.',
-  cloudSignedOut: 'Fastest. Sign in to use it.',
-  deviceBody: 'Private. Works offline.',
+  cloudSignedIn: 'Reliable accuracy, no setup needed.',
+  cloudSignedOut: 'Reliable accuracy. Sign in to use it.',
+  deviceBody: 'Works offline. Nothing leaves your phone.',
   keyPlaceBody: 'Billed by your provider.',
   noTasksHere: 'No tasks here.',
   noTasksYet: 'No tasks here yet.',
