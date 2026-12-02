@@ -201,8 +201,10 @@ export const useAudioRecording = (toast, options = {}) => {
     if (recordingAttemptRef.current) {
       // Main keeps a cancelled attempt until its mic open settles and refuses
       // any other id, so a new press takes it over. The cancelled flow stays
-      // stale through its preparation generation.
+      // stale through its preparation generation, while the takeover captures
+      // the current inference route owner.
       recordingAttemptRef.current.abandoned = false;
+      recordingAttemptRef.current.sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES);
       return recordingAttemptRef.current;
     }
     const attempt = {
@@ -279,7 +281,12 @@ export const useAudioRecording = (toast, options = {}) => {
         if (!(await attempt.admission) || !current()) return false;
         const refresh = refreshEnterpriseIdentityForUse();
         if (refresh) {
-          await refresh;
+          try {
+            await refresh;
+          } catch (error) {
+            if (error?.name === "AbortError") return false;
+            throw error;
+          }
           policyState = usePolicyStore.getState();
           if (
             !current() ||
@@ -375,8 +382,6 @@ export const useAudioRecording = (toast, options = {}) => {
         if (!current()) {
           if (manager.getState().isStreaming || manager.getState().isStreamingStartInProgress) {
             await manager.cancelStreamingRecording();
-          } else if (!attempt.sameOwner()) {
-            if (manager.getState().isRecording) manager.stopRecording();
           } else {
             manager.cancelRecording();
           }
@@ -973,14 +978,16 @@ export const useAudioRecording = (toast, options = {}) => {
                     ? { text: selectedContext.text, source: "external" }
                     : null,
                 })
-              ).then((delivered) => {
-                if (delivered !== false) return;
-                toast({
-                  title: t("hooks.audioRecording.commandWorkspaceChanged.title"),
-                  description: t("hooks.audioRecording.commandWorkspaceChanged.description"),
-                  variant: "destructive",
-                });
-              });
+              )
+                .then((delivered) => {
+                  if (delivered !== false) return;
+                  toast({
+                    title: t("hooks.audioRecording.commandWorkspaceChanged.title"),
+                    description: t("hooks.audioRecording.commandWorkspaceChanged.description"),
+                    variant: "destructive",
+                  });
+                })
+                .catch(() => {});
             }
           } else {
             onDemoEventRef.current?.({
@@ -1332,7 +1339,7 @@ export const useAudioRecording = (toast, options = {}) => {
       } else {
         manager.cancelPreparedMicCapture?.();
       }
-      reportWorkspaceChanged();
+      reportWorkspaceChanged(state.isProcessing);
     };
     const unsubscribeRecordingOwner = subscribeInferenceRouteChange(
       stopIfRecordingOwnerChanged,

@@ -1,5 +1,5 @@
 // Main-process AI SDK factory for enterprise providers (Bedrock, Azure,
-// Vertex). These SDKs depend on Node-only APIs (fs, process, AWS/Azure/Google
+// Vertex, and Managed Anthropic). These SDKs depend on Node-only APIs (fs, process, AWS/Azure/Google
 // credential chains) and can't run in a Vite-bundled renderer, which is why
 // they live here and not in `src/services/ai/providers.ts`. The renderer's
 // counterpart handles cloud + local providers only.
@@ -50,12 +50,12 @@ function createManagedAnthropicModel(model, enterprise, thinkingOverride) {
           input_schema: { type: "object", properties, required, additionalProperties },
         };
       });
-      return relay.send(
+      const response = await relay.send(
         {
           model,
           messages,
           system,
-          max_tokens: Math.min(max_tokens, 32768),
+          ...(typeof max_tokens === "number" ? { max_tokens: Math.min(max_tokens, 32768) } : {}),
           temperature,
           stream,
           tools: localTools,
@@ -63,6 +63,26 @@ function createManagedAnthropicModel(model, enterprise, thinkingOverride) {
         },
         AbortSignal.any([init.signal, enterprise.workspaceSignal].filter(Boolean))
       );
+      // Reset the streaming idle timer on raw SSE bytes (including Anthropic
+      // keep-alive pings that the SDK swallows without emitting stream parts).
+      if (stream && typeof enterprise.onStreamActivity === "function" && response?.body) {
+        const onActivity = enterprise.onStreamActivity;
+        onActivity();
+        const body = response.body.pipeThrough(
+          new TransformStream({
+            transform(chunk, controller) {
+              onActivity();
+              controller.enqueue(chunk);
+            },
+          })
+        );
+        return new Response(body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+        });
+      }
+      return response;
     },
   })(model);
 }

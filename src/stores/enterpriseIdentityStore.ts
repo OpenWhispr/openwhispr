@@ -71,9 +71,9 @@ function readAnthropicModels(
 }
 
 /** Signing out forgets the account's choices in every workspace. */
-function forgetAnthropicModels(accountId: string | null): void {
-  if (!accountId) return;
-  const prefix = `${ANTHROPIC_MODELS_PREFIX}${accountId}:`;
+function forgetAnthropicModels(accountId: string | null, allAccounts = false): void {
+  if (!accountId && !allAccounts) return;
+  const prefix = allAccounts ? ANTHROPIC_MODELS_PREFIX : `${ANTHROPIC_MODELS_PREFIX}${accountId}:`;
   try {
     const keys: string[] = [];
     for (let index = 0; index < localStorage.length; index++) {
@@ -206,14 +206,12 @@ export const useEnterpriseIdentityStore = create<EnterpriseIdentityState>((set, 
     if (inFlightKey === key && inFlightPromise) return inFlightPromise;
     const sequence = ++requestSequence;
     const current = get();
-    const sameIdentity =
-      current.accountId === accountId &&
-      current.workspaceId === workspaceId &&
-      current.authGeneration === authGeneration;
+    const sameWorkspace = current.accountId === accountId && current.workspaceId === workspaceId;
+    const sameIdentity = sameWorkspace && current.authGeneration === authGeneration;
     set({
       accountId,
       workspaceId,
-      anthropicModels: sameIdentity
+      anthropicModels: sameWorkspace
         ? current.anthropicModels
         : readAnthropicModels(accountId, workspaceId),
       authGeneration,
@@ -311,8 +309,11 @@ export const useEnterpriseIdentityStore = create<EnterpriseIdentityState>((set, 
     inFlightKey = null;
     inFlightPromise = null;
     const { accountId } = get();
-    // A workspace-less moment for the same account is no sign-out.
-    if (options?.next?.accountId !== accountId) forgetAnthropicModels(accountId);
+    // A workspace-less moment for the same account is no sign-out. When signing
+    // out after a workspace-less transition or restart (`accountId` already
+    // null), sweep any remaining saved workspace model picks too.
+    if (!options?.next?.accountId) forgetAnthropicModels(accountId, true);
+    else if (options.next.accountId !== accountId) forgetAnthropicModels(accountId);
     clearManagedEnterpriseIdentity(options);
     set({
       accountId: null,
@@ -526,7 +527,7 @@ function isManagedSelectionAllowedByPolicy(
  * personal setup nothing to run on, so the workspace's own Anthropic record
  * serves a member who chose it, rather than every AI text request failing.
  */
-function effectiveSetupMode(
+export function effectiveSetupMode(
   setupMode: EnterpriseSetupMode,
   scope: ManagedEnterpriseScope
 ): EnterpriseSetupMode {
@@ -650,9 +651,12 @@ function scopeFailsClosed(
     const hint = state.enforcedScopes.length
       ? { enforced: state.enforcedScopes, enforcedAudioOperations: state.enforcedAudioOperations }
       : readPersistedScopes(state.accountId, state.workspaceId);
-    return hint.enforced.includes(scope) && covers(hint.enforcedAudioOperations)
-      ? "loading"
-      : false;
+    if (hint.enforced.includes(scope) && covers(hint.enforcedAudioOperations)) return "loading";
+    if (state.accountId && state.workspaceId && scope !== "transcription") {
+      const { status, policy } = usePolicyStore.getState();
+      if (status === "managed" && requiresManagedAnthropic(policy?.llm)) return "loading";
+    }
+    return false;
   }
   if (state.enforcedScopes.includes(scope) && covers(state.enforcedAudioOperations))
     return "unavailable";
@@ -716,6 +720,8 @@ export function useManagedScopeResolution(
   const config = useEnterpriseIdentityStore((state) => state.config);
   useEnterpriseIdentityStore((state) => state.anthropicModels);
   usePolicyStore((state) => state.policy);
+  usePolicyStore((state) => state.status);
+  usePolicyStore((state) => state.appVersion);
   const scopeHold = useEnterpriseIdentityStore((state) =>
     scopeFailsClosed(state, scope, setupMode, operation)
   );
@@ -769,6 +775,12 @@ function routesToManagedProvider(
   scope: InferenceRouteScope,
   setupMode: EnterpriseSetupMode
 ): boolean {
+  // An Anthropic-only policy holds every text scope for the workspace even when
+  // its provider record is missing or removed, so leaving it must still fence.
+  if (state.accountId && state.workspaceId) {
+    const { status, policy } = usePolicyStore.getState();
+    if (status === "managed" && requiresManagedAnthropic(policy?.llm)) return true;
+  }
   // While the first fetch is pending the cold-start hint stands in, so loading never flips the route.
   const hinted =
     (state.status === "idle" || state.status === "loading") && !state.config
@@ -778,8 +790,20 @@ function routesToManagedProvider(
   if (!state.managedScopes.includes(scope) && !hinted.managed.includes(scope)) return false;
   // A required record still routes in manual setup; an optional one does not.
   const mode = effectiveSetupMode(setupMode, scope);
-  if (state.config)
-    return resolveManagedEnterpriseScope(state.config, scope, mode).kind !== "manual";
+  if (state.config) {
+    const resolved = resolveManagedEnterpriseScope(state.config, scope, mode);
+    if (resolved.kind === "manual") return false;
+    if (
+      resolved.kind === "managed" &&
+      !isManagedSelectionAllowedByPolicy(scope, resolved.provider) &&
+      resolved.mode !== "managed_required" &&
+      resolved.allowManualSetup
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (state.status === "error") return mode === "managed";
   return mode !== "manual";
 }
 

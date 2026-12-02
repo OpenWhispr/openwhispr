@@ -1243,7 +1243,7 @@ class IPCHandlers {
     this._enterpriseAudioBinding = null;
     this._enterpriseAudioScope = null;
     this._enterpriseAudioScopeRevision = (this._enterpriseAudioScopeRevision ?? 0) + 1;
-    this.enterpriseIdentityManager?.clear();
+    this.enterpriseIdentityManager?.clear({ preserveActiveStreams: Boolean(token) });
     if (!token) {
       const scopeChanged = this.databaseManager.activeAccountId !== null;
       this._noteFilesSync?.flushSync();
@@ -7408,7 +7408,7 @@ class IPCHandlers {
             runtime = await resolveEnterpriseRuntime(
               event,
               provider,
-              config?.model || "test",
+              config?.managedContext ? config?.model : config?.model || "test",
               config
             );
             abortSignal?.throwIfAborted();
@@ -7440,12 +7440,16 @@ class IPCHandlers {
             { signal }
           );
         } else {
-          const model = await resolveModel();
+          const abortSignal = AbortSignal.any([
+            signal,
+            AbortSignal.timeout(config?.timeoutMs || 30_000),
+          ]);
+          const model = await resolveModel(abortSignal);
           await generateText({
             model,
             prompt: "Say hello in one word.",
             maxOutputTokens: CONNECTION_TEST_MAX_OUTPUT_TOKENS,
-            abortSignal: signal,
+            abortSignal,
             ...(provider === "anthropic" ? { maxRetries: 0 } : {}),
           });
         }
@@ -7585,7 +7589,13 @@ class IPCHandlers {
           }
 
           const reply = (generated || "").trim();
-          return { success: true, text: thinking ? stripLeakedThinking(reply) : reply };
+          const cleaned = thinking ? stripLeakedThinking(reply) : reply;
+          if (provider === "anthropic" && !cleaned) {
+            throw Object.assign(new Error("Anthropic returned an empty response"), {
+              messageKey: CLEANUP_EMPTY_REPLY_MESSAGE_KEY,
+            });
+          }
+          return { success: true, text: cleaned };
         } catch (err) {
           if (provider !== "anthropic") debugLogger.error("Enterprise reasoning error:", err);
           const mappingConfig =
@@ -7596,6 +7606,7 @@ class IPCHandlers {
           return {
             success: false,
             error: mapped.message,
+            code: err.code || mapped.code,
             // mapEnterpriseError matches provider failures, so a truncation falls through
             // to its generic mapping — keep the key the throw site set.
             messageKey: err.messageKey || mapped.messageKey,
@@ -7620,7 +7631,10 @@ class IPCHandlers {
           (config?.provider === "bedrock" && config.inferenceScope === "dictationCleanup");
         if (!cancellable) return processEnterpriseReasoning(event, text, model, agentName, config);
         const { sender } = event;
-        const requestId = config.requestId ?? crypto.randomUUID();
+        const requestId =
+          typeof config?.requestId === "string" && config.requestId.trim()
+            ? config.requestId
+            : crypto.randomUUID();
         const controller = this._enterpriseReasoningRequests.begin(sender.id, requestId);
         const cancel = () => controller.abort();
         sender.once("destroyed", cancel);
@@ -7710,7 +7724,9 @@ class IPCHandlers {
           runtime.provider,
           runtime.model,
           runtime.apiKey,
-          runtime.enterprise
+          provider === "anthropic"
+            ? { ...runtime.enterprise, onStreamActivity: resetIdleTimer }
+            : runtime.enterprise
         );
         signal.throwIfAborted();
 
@@ -7752,8 +7768,15 @@ class IPCHandlers {
             ? { ...(config || {}), bedrockRegion: runtime.enterprise.bedrockRegion }
             : config || {};
         const mapped = mapEnterpriseError(provider, err, mappingConfig);
-        send({ error: mapped.message });
-        return { success: false, error: mapped.message };
+        const errorPayload = {
+          error: mapped.message,
+          ...(mapped.code ? { code: mapped.code } : {}),
+          ...(mapped.messageKey ? { messageKey: mapped.messageKey } : {}),
+          ...(mapped.messageParams ? { messageParams: mapped.messageParams } : {}),
+          ...(mapped.retryable !== undefined ? { retryable: mapped.retryable } : {}),
+        };
+        send(errorPayload);
+        return { success: false, ...errorPayload };
       } finally {
         clearTimeout(idleTimer);
         this.enterpriseStreamAborts.delete(requestKey);
@@ -9644,7 +9667,8 @@ class IPCHandlers {
         workspaceId: context.workspaceId,
         expectedAuthGeneration: context.authGeneration,
         inferenceScope: context.inferenceScope,
-        setupMode: context.setupMode,
+        setupMode:
+          provider === "anthropic" && context.setupMode === "manual" ? "auto" : context.setupMode,
         authHeaders,
       });
       workspaceSignal?.throwIfAborted();
@@ -9657,7 +9681,7 @@ class IPCHandlers {
       if (
         resolved.provider !== provider ||
         resolved.provider !== context.provider ||
-        resolved.generation !== context.generation ||
+        (provider !== "anthropic" && resolved.generation !== context.generation) ||
         resolved.version !== context.providerVersion
       ) {
         throw Object.assign(
@@ -14951,9 +14975,16 @@ class IPCHandlers {
         this._retireEnterpriseAudio(false, enterpriseAudioStopReason(owner, next));
         this._enterpriseAudioOwner = null;
       }
-      this._enterpriseAudioBinding = null;
-      this._enterpriseAudioScope = null;
-      this._enterpriseAudioScopeRevision = (this._enterpriseAudioScopeRevision ?? 0) + 1;
+      const keepsAudioScope =
+        this._enterpriseAudioScope &&
+        typeof next?.accountId === "string" &&
+        typeof next?.workspaceId === "string" &&
+        sameEnterpriseAudioScope(this._enterpriseAudioScope, next);
+      if (!keepsAudioScope) {
+        this._enterpriseAudioBinding = null;
+        this._enterpriseAudioScope = null;
+        this._enterpriseAudioScopeRevision = (this._enterpriseAudioScopeRevision ?? 0) + 1;
+      }
       this.enterpriseIdentityManager.clear({ keep: next });
     });
 

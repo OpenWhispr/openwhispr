@@ -12,7 +12,7 @@ import {
 import {
   captureInferenceOwner,
   getManagedScopeResolution,
-  useEnterpriseIdentityStore,
+  subscribeInferenceRouteChange,
 } from "./enterpriseIdentityStore";
 import { localModelRefusal } from "./policyRules";
 import { usePolicyStore } from "./policyStore";
@@ -541,7 +541,8 @@ export function runBackgroundAction(
     return;
   }
   const modelId = managed.kind === "managed" ? managed.model : options.modelId;
-  if (!modelId && !options.isCloudMode) {
+  const isCloudMode = managed.kind === "manual" && options.isCloudMode;
+  if (!modelId && !isCloudMode) {
     const blocked = settings.policyBlockedLocalScopes?.includes("noteFormatting");
     pushErrorEvent({
       noteId,
@@ -558,7 +559,7 @@ export function runBackgroundAction(
 
   const noteFormatting = selectResolvedNoteFormatting(settings);
   // A self-hosted config without a URL would fall through to a cloud provider.
-  if (!options.isCloudMode && noteFormatting.mode === "self-hosted" && !noteFormatting.remoteUrl) {
+  if (!isCloudMode && noteFormatting.mode === "self-hosted" && !noteFormatting.remoteUrl) {
     pushErrorEvent({ noteId, message: labels.noEndpoint });
     return;
   }
@@ -571,10 +572,8 @@ export function runBackgroundAction(
     if (activeRuns.get(noteId) === runId) cancelAction(noteId);
   };
   const unsubscribeAuth = subscribeAuthBoundary(cancelOwnedRun);
-  const unsubscribeOwner = useEnterpriseIdentityStore.subscribe(() => {
-    if (!sameOwner()) cancelOwnedRun();
-  });
-  const isCancelled = () => activeRuns.get(noteId) !== runId;
+  const unsubscribeOwner = subscribeInferenceRouteChange(cancelOwnedRun, "noteFormatting");
+  const isCancelled = () => activeRuns.get(noteId) !== runId || !sameOwner();
   processingFlags.set(noteId, true);
   setNoteState(noteId, { status: "processing", actionName: action.name, progress: null });
 
@@ -596,7 +595,7 @@ export function runBackgroundAction(
             isMeetingNote: options.isMeetingNote,
             hasPlainTranscript: options.hasPlainTranscript,
           });
-      const providerOverrides = buildNoteFormattingOverrides(noteFormatting, options.isCloudMode);
+      const providerOverrides = buildNoteFormattingOverrides(noteFormatting, isCloudMode);
       const systemPrompt = appendDictionarySuffix(
         instructions,
         // Any transcript is speech-to-text, which misspells names.
@@ -650,7 +649,10 @@ export function runBackgroundAction(
 
       let title: string | undefined;
       if (!editsSummary && options.allowTitleGeneration && getSettings().autoGenerateNoteTitle) {
-        const generated = await generateNoteTitle(enhanced, modelId, providerOverrides);
+        const generated = await generateNoteTitle(enhanced, modelId, {
+          ...providerOverrides,
+          requestId: runId,
+        });
         if (generated) title = generated;
       }
 
@@ -686,9 +688,12 @@ export function runBackgroundAction(
         updates,
         writeGuard ? { writeGuard } : undefined
       );
-      if (isCancelled()) return;
-      if (!result?.success) throw new Error(labels.actionFailed);
+      if (!result?.success) {
+        if (isCancelled()) return;
+        throw new Error(labels.actionFailed);
+      }
       const previousSummary = before?.enhanced_content ?? null;
+      // The DB write already succeeded, so offer Undo even if a cancel landed concurrently.
       pushAppliedEvent({
         noteId,
         action,

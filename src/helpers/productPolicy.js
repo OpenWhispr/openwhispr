@@ -50,7 +50,9 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
     const method = (request?.method || "GET").toUpperCase();
     let path;
     try {
-      path = new URL(args[0]?.path, "https://api.example.test").pathname.replace(/\/+$/, "");
+      path = decodeURIComponent(new URL(args[0]?.path, "https://api.example.test").pathname)
+        .replace(/\/{2,}/g, "/")
+        .replace(/\/+$/, "");
     } catch {
       return false;
     }
@@ -192,7 +194,7 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
         Array.isArray(prompt) &&
         prompt.some(
           (message) =>
-            Array.isArray(message.content) && message.content.some((part) => part.type === "file")
+            Array.isArray(message?.content) && message.content.some((part) => part?.type === "file")
         )
       )
         return false;

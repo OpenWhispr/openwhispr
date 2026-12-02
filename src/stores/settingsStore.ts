@@ -139,8 +139,9 @@ export const LLM_POLICY_PROVIDER_IDS = [
   "custom",
 ] as const;
 
-// Azure and Vertex remain intentionally unavailable in the desktop picker.
-export const LLM_ENTERPRISE_POLICY_PROVIDER_IDS = ["bedrock", "anthropic"] as const;
+// Azure, Vertex, and Managed Anthropic are not offered in the manual desktop
+// enterprise picker (Managed Anthropic routes exclusively via enterpriseIdentityStore).
+export const LLM_ENTERPRISE_POLICY_PROVIDER_IDS = ["bedrock"] as const;
 
 // Managed transcription is Azure-only in this phase.
 export const TRANSCRIPTION_ENTERPRISE_POLICY_PROVIDER_IDS = ["azure", "openai-compatible"] as const;
@@ -3715,6 +3716,14 @@ export function selectPolicyEffectiveSettings(
 
   for (const scope of Object.keys(INFERENCE_SCOPES) as InferenceScope[]) {
     const definition: InferenceScopeDefinition = INFERENCE_SCOPES[scope];
+    const managed = getManagedScopeResolution(scope, state.enterpriseSetupMode);
+    if (managed.kind !== "manual") {
+      writable[definition.storeKeys.mode] = "enterprise";
+      if (definition.storeKeys.cloudMode) writable[definition.storeKeys.cloudMode] = "byok";
+      writable[definition.storeKeys.provider] = managed.kind === "managed" ? managed.provider : "";
+      writable[definition.storeKeys.model] = managed.kind === "managed" ? managed.model : "";
+      continue;
+    }
     // An optional override with no model of its own is not a choice to clamp.
     const rawModel = state[definition.storeKeys.model] as string | undefined;
     if (definition.optional && !rawModel?.trim()) continue;

@@ -779,6 +779,7 @@ class ReasoningService extends BaseReasoningService {
     try {
       if (abortController.signal.aborted) return;
       const resolved = await this.resolveManagedScope(model, provider, config, "chatIntelligence");
+      if (abortController.signal.aborted) return;
       if (resolved.isManaged) {
         const scope = resolved.config.inferenceScope;
         const check = createAgentStreamPolicyCheck(
@@ -790,6 +791,21 @@ class ReasoningService extends BaseReasoningService {
         check();
         const unsubscribe = onPolicyRestriction(check, () => abortController.abort());
         try {
+          const chatMessages = messages
+            .filter(
+              (message, index) =>
+                !(
+                  index === 0 &&
+                  message.role === "system" &&
+                  message.content === config.systemPrompt
+                )
+            )
+            .map(({ role, content }) => {
+              if (role !== "user" && role !== "assistant" && role !== "system") {
+                throw new Error("Unsupported chat message role");
+              }
+              return { role: role as "user" | "assistant" | "system", content };
+            });
           const response = streamText({
             model: createEnterpriseChatModel(
               resolved.provider as EnterpriseTextProvider,
@@ -797,21 +813,23 @@ class ReasoningService extends BaseReasoningService {
               scope
             ),
             system: config.systemPrompt,
-            messages: messages.map(({ role, content }) => {
-              if (role !== "user" && role !== "assistant" && role !== "system") {
-                throw new Error("Unsupported chat message role");
-              }
-              return { role, content };
-            }),
+            messages: chatMessages,
             abortSignal: abortController.signal,
             maxOutputTokens: config.maxTokens,
             maxRetries: 0,
           });
           for await (const part of response.fullStream) {
+            if (abortController.signal.aborted) return;
             check();
-            if (part.type === "error") throw part.error;
+            if (part.type === "error") {
+              if (abortController.signal.aborted) return;
+              throw part.error;
+            }
             if (part.type === "text-delta") yield part.text;
           }
+        } catch (error) {
+          if (abortController.signal.aborted) return;
+          throw error;
         } finally {
           unsubscribe();
         }

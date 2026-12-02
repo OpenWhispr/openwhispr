@@ -28,6 +28,7 @@ import {
   selectPolicyEffectiveSettings,
   selectResolvedNoteFormatting,
 } from "../../stores/settingsStore";
+import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
 import { cn } from "../lib/utils";
 import logger from "../../utils/logger";
 import {
@@ -451,12 +452,19 @@ export default function PersonalNotesView({
     [commitDraft, persistPendingWrites, takePendingSnapshots]
   );
   const policyState = usePolicySnapshot();
+  const enterpriseSetupMode = useSettingsStore((s) => s.enterpriseSetupMode);
+  const managedNoteFormatting = useManagedScopeResolution("noteFormatting", enterpriseSetupMode);
   const noteFormatting = useSettingsStore(
     useShallow((settings) => {
       const effectiveSettings = selectPolicyEffectiveSettings(settings, policyState);
       return {
-        isCloudMode: selectIsCloudNoteFormattingMode(effectiveSettings),
-        modelId: selectResolvedNoteFormatting(effectiveSettings).model,
+        isCloudMode:
+          managedNoteFormatting.kind === "manual" &&
+          selectIsCloudNoteFormattingMode(effectiveSettings),
+        modelId:
+          managedNoteFormatting.kind === "managed"
+            ? managedNoteFormatting.model
+            : selectResolvedNoteFormatting(effectiveSettings).model,
       };
     })
   );

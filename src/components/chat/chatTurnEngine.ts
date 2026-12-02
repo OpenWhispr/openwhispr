@@ -1,5 +1,6 @@
 import {
   captureInferenceOwner,
+  getManagedScopeResolution,
   refreshEnterpriseIdentityForUse,
   subscribeInferenceRouteChange,
 } from "../../stores/enterpriseIdentityStore";
@@ -434,8 +435,9 @@ export function createChatTurnEngine(
   const cancel = ({ explicit }: { explicit: boolean }): void => {
     stops += 1;
     if (!current) return;
-    // Leaving after Stop must not turn a discarded answer back into one worth saving.
-    current.explicit ||= explicit;
+    // The first stop decides whether this turn was explicitly discarded (Stop)
+    // or implicitly fenced/detached (route change, leaving a note, unmount).
+    if (!current.controller.signal.aborted) current.explicit = explicit;
     current.controller.abort();
     current.scope.abort();
     current.clearTimers();
@@ -646,6 +648,15 @@ export function createChatTurnEngine(
           : null;
       const llmMode = llmConfig.mode || "openwhispr";
       const policyState = usePolicyStore.getState();
+      if (!isAgentAllowed(policyState)) {
+        answerWithLine(t("common.policyAgentRestricted"));
+        return;
+      }
+      const managedScope = getManagedScopeResolution(inferenceScope, settings.enterpriseSetupMode);
+      if (managedScope.kind === "error") {
+        answerWithLine(managedScope.messageKey ? t(managedScope.messageKey) : managedScope.message);
+        return;
+      }
       const policyProvider =
         llmMode === "openwhispr"
           ? "openwhispr"
@@ -653,20 +664,15 @@ export function createChatTurnEngine(
             ? "local"
             : llmConfig.provider;
       if (
-        !isAgentAllowed(policyState) ||
         !isLlmSelectionAllowed(policyState, {
           mode: llmMode,
           provider: policyProvider,
           model: llmConfig.model,
         })
       ) {
-        const agentAllowed = isAgentAllowed(policyState);
-        const refusal =
-          agentAllowed && llmMode === "local" ? localChoiceRefusal(policyState, "llm") : null;
+        const refusal = llmMode === "local" ? localChoiceRefusal(policyState, "llm") : null;
         answerWithLine(
-          !agentAllowed
-            ? t("common.policyAgentRestricted")
-            : t(refusal?.messageKey ?? "common.policyAiProcessingRestricted"),
+          t(refusal?.messageKey ?? "common.policyAiProcessingRestricted"),
           refusal ? { settingsTarget: refusal.settingsTarget } : undefined
         );
         return;
@@ -748,14 +754,12 @@ export function createChatTurnEngine(
       const policy = usePolicyStore.getState();
       const calendarConnected = selectCalendarConnected(settings);
       const managedAnthropic = llmMode === "enterprise" && llmConfig.provider === "anthropic";
-      const webSearchEnabled = !managedAnthropic && isWebSearchAllowed(policy);
+      // Policy rules already gate hosted web search (including Anthropic-only
+      // workspaces via keepsTextOffHostedProcessing) and connectors.
+      const webSearchEnabled = isWebSearchAllowed(policy);
       const connectorPlan = hasConnectorPlan(getUsageState(), readIsSubscribed());
       const connectorsAvailable =
-        !managedAnthropic &&
-        allowConnectors &&
-        settings.isSignedIn &&
-        connectorPlan &&
-        isConnectorsAllowed(policy);
+        allowConnectors && settings.isSignedIn && connectorPlan && isConnectorsAllowed(policy);
       let registry: ToolRegistry | null = null;
       let connectorsOffered = false;
       let interactions: InteractionToolOptions | undefined;
@@ -810,7 +814,8 @@ export function createChatTurnEngine(
         const keepNotesUnchanged = !!options?.keepNotesUnchanged;
         registry = createToolRegistry({
           isSignedIn: settings.isSignedIn,
-          cloudBackupEnabled: !managedAnthropic && settings.cloudBackupEnabled,
+          cloudBackupEnabled:
+            (!managedAnthropic || webSearchEnabled) && settings.cloudBackupEnabled,
           calendarConnected,
           searchScope: scope,
           scopeSpaceIds,
@@ -820,7 +825,7 @@ export function createChatTurnEngine(
           privateCreationAllowed: noteScope.privateCreationAllowed,
           openNoteId: turnOptions.openNoteId,
           webSearchEnabled,
-          productHelpEnabled: !managedAnthropic && productHelpEnabled,
+          productHelpEnabled,
           vocabulary: {
             getDictionary: () => getSettings().customDictionary,
             updateDictionary: (changes) =>
@@ -965,9 +970,7 @@ export function createChatTurnEngine(
       // A note's chat is about its note: other notes up front would compete with
       // it, and search_notes still reaches them when it doesn't answer.
       const [ragContext, attendeesContext] = await Promise.all([
-        groundingNote || managedAnthropic
-          ? ""
-          : buildRAGContext(userText, scopeSpaceIds, scope, protectNotes),
+        groundingNote ? "" : buildRAGContext(userText, scopeSpaceIds, scope, protectNotes),
         connectorsOffered ? buildNoteAttendeesContext(turnOptions.noteMeeting) : "",
       ]);
       if (cancelled()) return;

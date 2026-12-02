@@ -2796,7 +2796,7 @@ declare global {
         config: any
       ) => Promise<{ success: boolean; text?: string } & Partial<IpcErrorFields>>;
 
-      // Enterprise reasoning (Bedrock, Azure, Vertex)
+      // Enterprise reasoning (Bedrock, Azure, Vertex, Managed Anthropic)
       processEnterpriseReasoning: (
         text: string,
         modelId: string,
@@ -2806,6 +2806,7 @@ declare global {
         success: boolean;
         text?: string;
         error?: string;
+        code?: string;
         messageKey?: string;
         messageParams?: Record<string, string | number>;
         action?: string;
@@ -2826,7 +2827,14 @@ declare global {
         modelId: string;
         config: Record<string, unknown>;
         options: Record<string, unknown>;
-      }) => Promise<{ success: boolean; error?: string }>;
+      }) => Promise<{
+        success: boolean;
+        error?: string;
+        code?: string;
+        messageKey?: string;
+        messageParams?: Record<string, string>;
+        retryable?: boolean;
+      }>;
       enterpriseStreamCancel?: (streamId: string) => Promise<void>;
       onEnterpriseStreamPart?: (
         callback: (payload: {
@@ -2834,6 +2842,10 @@ declare global {
           part?: unknown;
           done?: boolean;
           error?: string;
+          code?: string;
+          messageKey?: string;
+          messageParams?: Record<string, string>;
+          retryable?: boolean;
         }) => void
       ) => () => void;
       listBedrockModels?: (config: Record<string, unknown>) => Promise<{

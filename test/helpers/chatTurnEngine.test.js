@@ -208,6 +208,71 @@ test("a managed route change mid-answer stops it and saves the partial reply as 
   assert.equal(fixture.state(), "idle");
 });
 
+test("a route-fenced stop followed by explicit cancel still keeps the partial reply on non-interactive chat", async (t) => {
+  const saved = [];
+  const fixture = await setup(t, {
+    options: {
+      allowInteractions: false,
+      onStreamComplete: (_id, content, _toolCalls, details) =>
+        saved.push({ content, status: details.turn?.status }),
+    },
+  });
+  fixture.identity.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    managedScopes: ["chatIntelligence"],
+  });
+  const finish = holdingStream(fixture, t);
+  const send = fixture.engine.send("hello", []);
+  for (let count = 0; count < 20 && fixture.state() !== "streaming"; count++) await flush();
+  await flush();
+
+  fixture.identity.setState({ workspaceId: "workspace-b" });
+  // Simulates Note Chat's noteId-change cleanup firing right after the route fence.
+  fixture.engine.cancel({ explicit: true });
+  finish();
+  await send;
+
+  assert.deepEqual(
+    saved.map((entry) => entry.content),
+    ["Partial answer"]
+  );
+});
+
+test("held managed Anthropic chat surfaces common.managedConfigUnavailable instead of generic policy restriction", async (t) => {
+  const { managedPolicy } = require("./harness/policyFixtures");
+  const fixture = await setup(t);
+  const { usePolicyStore } = await fixture.vite.ssrLoadModule("/stores/policyStore.ts");
+  usePolicyStore.setState({
+    status: "managed",
+    appVersion: "1.12.3",
+    policy: {
+      ...managedPolicy({
+        llm: { allowedModes: ["enterprise"], allowedEnterpriseProviders: ["anthropic"] },
+      }),
+      features: { agentEnabled: true, webSearchEnabled: false },
+    },
+  });
+  fixture.identity.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "ready",
+    config: { workspaceId: "workspace-a", generation: 1, providers: [] },
+    managedScopes: [],
+    enforcedScopes: [],
+  });
+  const inference = t.mock.method(fixture.service, "processTextStreamingAI", async function* () {});
+
+  await fixture.engine.send("hello", []);
+
+  assert.equal(inference.mock.callCount(), 0);
+  const reply = fixture.messages().at(-1);
+  assert.equal(reply.role, "assistant");
+  assert.match(reply.content, /Managed enterprise access is unavailable/i);
+});
+
 test("a personal workspace switch or token rotation leaves the answer running", async (t) => {
   const fixture = await setup(t);
   const auth = await fixture.vite.ssrLoadModule("/lib/authRequestContext.ts");

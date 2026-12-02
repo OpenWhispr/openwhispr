@@ -97,17 +97,35 @@ export function createEnterpriseChatModel(
       const stream = new ReadableStream<LanguageModelV3StreamPart>({
         start: (controller) => {
           let settled = false;
-          const fail = (message: string) => {
+          const fail = (
+            message: string,
+            meta?: {
+              messageKey?: string;
+              messageParams?: Record<string, string>;
+              code?: string;
+              retryable?: boolean;
+            }
+          ) => {
             if (settled) return;
             settled = true;
             stopListening();
-            controller.error(new Error(message));
+            const err = new Error(message) as Error & {
+              messageKey?: string;
+              messageParams?: Record<string, string>;
+              code?: string;
+              retryable?: boolean;
+            };
+            if (meta?.messageKey) err.messageKey = meta.messageKey;
+            if (meta?.messageParams) err.messageParams = meta.messageParams;
+            if (meta?.code) err.code = meta.code;
+            if (meta?.retryable !== undefined) err.retryable = meta.retryable;
+            controller.error(err);
           };
 
           unsubscribe = api.onEnterpriseStreamPart!((payload) => {
             if (payload.streamId !== streamId) return;
             if (payload.error) {
-              fail(payload.error);
+              fail(payload.error, payload);
             } else if (payload.done) {
               if (settled) return;
               settled = true;
@@ -136,7 +154,8 @@ export function createEnterpriseChatModel(
             options: pickSerializableOptions(options),
           })
             .then((result) => {
-              if (result && !result.success) fail(result.error || "Enterprise stream failed");
+              if (result && !result.success)
+                fail(result.error || "Enterprise stream failed", result);
             })
             .catch((error: Error) => fail(error.message));
         },

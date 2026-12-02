@@ -864,3 +864,58 @@ test("an Anthropic-only policy routes a member who chose personal setup to the w
     store.PERSONAL_INFERENCE_ROUTE
   );
 });
+
+test("held Anthropic-only workspace fences on leave, shows loading on cold start, and clears saved models on null-account sign-out", async (t) => {
+  const { useEnterpriseIdentityStore, usePolicyStore, getManagedScopeResolution, store } =
+    await boot(t);
+
+  // Cold start under Anthropic-only policy before the first config fetch settles shows LOADING, not UNAVAILABLE.
+  usePolicyStore.setState({ status: "managed", policy: anthropicPolicy });
+  useEnterpriseIdentityStore.setState({
+    accountId: "account-a",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "loading",
+    config: null,
+    managedScopes: [],
+    enforcedScopes: [],
+  });
+  assert.equal(
+    getManagedScopeResolution("dictationCleanup", "auto").code,
+    "MANAGED_CONFIG_LOADING"
+  );
+
+  // Even after provider removal (empty providers/scopes), leaving a held Anthropic-only workspace fences work.
+  useEnterpriseIdentityStore.setState({
+    status: "ready",
+    config: { ...anthropicConfig("workspace-a"), providers: [] },
+    managedScopes: [],
+    enforcedScopes: [],
+  });
+  assert.equal(
+    getManagedScopeResolution("dictationCleanup", "auto").code,
+    "MANAGED_CONFIG_UNAVAILABLE"
+  );
+  assert.equal(
+    store.inferenceRoutingKey("dictationCleanup", undefined, "auto"),
+    "managed:account-a:workspace-a"
+  );
+  const heldOwner = store.captureInferenceOwner("dictationCleanup");
+  usePolicyStore.setState({ status: "unmanaged", policy: null });
+  useEnterpriseIdentityStore.setState({
+    workspaceId: "workspace-personal",
+    config: null,
+    managedScopes: [],
+    enforcedScopes: [],
+  });
+  assert.equal(heldOwner(), false, "leaving a held Anthropic-only workspace fences in-flight work");
+
+  // Sign-out after a workspace-less transition (accountId already null) still wipes saved Anthropic models.
+  localStorage.setItem(
+    "managedAnthropicModels:account-a:workspace-a",
+    JSON.stringify({ dictationCleanup: "claude-sonnet-4-5" })
+  );
+  useEnterpriseIdentityStore.setState({ accountId: null, workspaceId: null });
+  useEnterpriseIdentityStore.getState().clear();
+  assert.equal(localStorage.getItem("managedAnthropicModels:account-a:workspace-a"), null);
+});

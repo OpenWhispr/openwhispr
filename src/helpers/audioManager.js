@@ -251,8 +251,12 @@ const neverCancelled = () => false;
 const MIN_SPARSE_RECORDING_DURATION_SECONDS = 3;
 const MIN_UNIQUE_WORD_GAIN = 2;
 
-function throwIfRecordingCancelled(wasCancelled) {
-  if (wasCancelled()) throw new DOMException("Transcription cancelled", "AbortError");
+function throwIfRecordingCancelled(wasCancelled, transcript = "") {
+  if (wasCancelled()) {
+    const error = new DOMException("Transcription cancelled", "AbortError");
+    if (typeof transcript === "string" && transcript) error.transcript = transcript;
+    throw error;
+  }
 }
 
 function createAssemblyAiAudioQueue(send) {
@@ -1975,7 +1979,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           this._previewSource = this._previewAudioContext.createMediaStreamSource(micStream);
           await this._previewAudioContext.audioWorklet.addModule(this.getWorkletBlobUrl());
           if (!sameOwner()) {
-            this.stopRecording();
+            this.cancelRecording();
             return false;
           }
 
@@ -2516,6 +2520,12 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     if (processingPipeline && this._activeProcessingPipeline !== processingPipeline) return;
     const wasCancelled = () => this._shouldAbandonProcessingPipeline(pipeline);
     if (wasCancelled()) {
+      pipeline.resultHandled = this._keepRouteFencedDictation(
+        pipeline.sameOwner,
+        metadata,
+        "",
+        audioBlob
+      );
       this._settleProcessingPipeline(pipeline);
       return;
     }
@@ -4289,7 +4299,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     });
     timings.transcriptionProcessingDurationMs = Math.round(performance.now() - transcriptionStart);
 
-    throwIfRecordingCancelled(wasCancelled);
+    throwIfRecordingCancelled(wasCancelled, result.text);
     if (this.isDictionaryEcho(result.text)) {
       throw dictionaryEchoError();
     }
@@ -4300,7 +4310,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       const reasoningStart = performance.now();
       const agentName = getAgentName();
       const screenContext = this.voiceAgentRequested ? await this.consumeScreenContext() : null;
-      throwIfRecordingCancelled(wasCancelled);
+      throwIfRecordingCancelled(wasCancelled, rawText);
       const route = resolveReasoningRoute(
         processedText,
         settings,
@@ -4647,7 +4657,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         });
         timings.reasoningProcessingDurationMs = Math.round(performance.now() - reasoningStart);
 
-        throwIfRecordingCancelled(wasCancelled);
+        throwIfRecordingCancelled(wasCancelled, proxyText);
         const source = (await this.isReasoningAvailable())
           ? `${providerName}-reasoned`
           : providerName;
@@ -4994,7 +5004,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         const text = await this.processTranscription(rawText, "openai", wasCancelled);
         timings.reasoningProcessingDurationMs = Math.round(performance.now() - reasoningStart);
 
-        throwIfRecordingCancelled(wasCancelled);
+        throwIfRecordingCancelled(wasCancelled, rawText);
         const source = (await this.isReasoningAvailable()) ? "openai-reasoned" : "openai";
         requestController.signal.throwIfAborted();
         logger.debug(
@@ -5040,7 +5050,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       }
     } catch (error) {
       requestController?.signal.throwIfAborted();
-      throwIfRecordingCancelled(wasCancelled);
+      if (wasCancelled()) {
+        if (typeof error?.transcript === "string" && error.transcript) throw error;
+        throwIfRecordingCancelled(wasCancelled);
+      }
       if (
         error.name === "AbortError" ||
         error.code === "AUTH_CONTEXT_CHANGED" ||
@@ -6736,7 +6749,28 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     const wasCancelled = () =>
       !sameOwner() || cancellationGeneration !== this._streamingCancellationGeneration;
     let cancelledSocketStop;
+    let fallbackBlob = null;
+    let finalText = "";
+    const durationSeconds = this.recordingStartTime
+      ? ((this._connectingCaptureStop?.endedAt ??
+          this._earlyStreamingCaptureStop?.stoppedAt ??
+          Date.now()) -
+          this.recordingStartTime) /
+        1000
+      : null;
+    const analyticsOccurredAt = new Date(this.recordingStartTime || Date.now());
+    const keepFencedTranscript = () => {
+      const fencedText = finalText || this.streamingFinalText || this.streamingPartialText || "";
+      delivery.resultHandled = this._keepRouteFencedDictation(
+        sameOwner,
+        { durationSeconds, analyticsOccurredAt: analyticsOccurredAt.toISOString() },
+        fencedText,
+        fallbackBlob
+      );
+      return true;
+    };
     const abandonFinalization = async () => {
+      if (!sameOwner()) keepFencedTranscript();
       this.cleanupStreamingAudio();
       this.cleanupStreamingListeners(sessionId);
       this._streamingFallbackSegments = [];
@@ -6753,12 +6787,6 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     };
 
     const stoppedCapture = this._earlyStreamingCaptureStop;
-    const durationSeconds = this.recordingStartTime
-      ? ((this._connectingCaptureStop?.endedAt ?? stoppedCapture?.stoppedAt ?? Date.now()) -
-          this.recordingStartTime) /
-        1000
-      : null;
-    const analyticsOccurredAt = new Date(this.recordingStartTime || Date.now());
 
     // Enter processing synchronously, before any mic/provider await. This is
     // the authoritative guard that makes a second hotkey a no-op for the full
@@ -6783,17 +6811,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     if (wasCancelled()) return abandonFinalization();
 
     const t0 = performance.now();
-    let finalText = this.streamingFinalText || "";
-    // Fenced off a managed route it left: the transcript stays on this device, never sent on.
-    const keepFencedTranscript = () => {
-      void this._keepRouteFencedDictation(
-        sameOwner,
-        { durationSeconds, analyticsOccurredAt: analyticsOccurredAt.toISOString() },
-        finalText || "",
-        fallbackBlob
-      );
-      return true;
-    };
+    finalText = this.streamingFinalText || "";
 
     const provider = this.getStreamingProvider(providerName);
     // Sarvam's session.end can take up to 15 seconds. Closing its socket settles
@@ -6846,7 +6864,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     // Stop fallback recorder before stopping media tracks
     await this.finishStreamingFallbackSegment();
     if (wasCancelled()) return abandonFinalization();
-    const fallbackBlob = await this.collectStreamingFallbackAudio();
+    fallbackBlob = await this.collectStreamingFallbackAudio();
     if (wasCancelled()) return abandonFinalization();
     if (fallbackBlob) {
       this.lastAudioBlob = fallbackBlob;

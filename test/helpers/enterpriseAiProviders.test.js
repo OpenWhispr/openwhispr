@@ -704,3 +704,70 @@ test("workspace Anthropic streams local tool calls and submits their results wit
     /active workspace/
   );
 });
+
+test("workspace Anthropic resets stream idle timer on raw SSE bytes including ping events", async () => {
+  const modelId = "claude-haiku-4-5";
+  let activityCalls = 0;
+  let capturedBody;
+  const sse = [
+    `event: message_start\ndata: ${JSON.stringify({
+      type: "message_start",
+      message: {
+        id: "m2",
+        type: "message",
+        role: "assistant",
+        model: modelId,
+        content: [],
+        usage: { input_tokens: 1, output_tokens: 0 },
+      },
+    })}\n\n`,
+    `event: ping\ndata: {"type":"ping"}\n\n`,
+    `event: ping\ndata: {"type":"ping"}\n\n`,
+    `event: content_block_start\ndata: ${JSON.stringify({
+      type: "content_block_start",
+      index: 0,
+      content_block: { type: "text", text: "" },
+    })}\n\n`,
+    `event: content_block_delta\ndata: ${JSON.stringify({
+      type: "content_block_delta",
+      index: 0,
+      delta: { type: "text_delta", text: "Done" },
+    })}\n\n`,
+    `event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n`,
+    `event: message_delta\ndata: ${JSON.stringify({
+      type: "message_delta",
+      delta: { stop_reason: "end_turn" },
+      usage: { output_tokens: 1 },
+    })}\n\n`,
+    `event: message_stop\ndata: {"type":"message_stop"}\n\n`,
+  ];
+  const model = await getEnterpriseAIModel("anthropic", modelId, "", {
+    onStreamActivity: () => {
+      activityCalls += 1;
+    },
+    anthropicRelay: {
+      baseURL: "https://api.example.com/api/workspaces/w/enterprise-providers/anthropic",
+      send: async (body) => {
+        capturedBody = body;
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream({
+          start(controller) {
+            for (const frame of sse) controller.enqueue(encoder.encode(frame));
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      },
+    },
+  });
+  const { stream } = await model.doStream({
+    prompt: [{ role: "user", content: [{ type: "text", text: "Think long" }] }],
+  });
+  const parts = await Array.fromAsync(stream);
+  assert.ok(parts.some((part) => part.type === "text-delta" && part.delta === "Done"));
+  assert.ok(activityCalls >= sse.length, "every raw SSE frame including ping refreshes activity");
+  assert.equal(Number.isNaN(capturedBody.max_tokens), false);
+});

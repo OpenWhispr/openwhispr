@@ -879,8 +879,9 @@ test("Anthropic dispatch binds the session, scope, model and record version to t
   status = 409;
   config = anthropicConfig(4, 2);
   await assert.rejects(anthropicRelay.send(body), { status, code: refusalCode });
-  assert.ok(sent[0].signal.aborted, "a changed record cancels accepted streams");
-  await assert.rejects(anthropicRelay.send(body), { name: "AbortError" });
+  assert.equal(sent[0].signal.aborted, false, "a version bump leaves accepted streams running");
+  await manager.getConfig(chatRequest());
+  await assert.rejects(anthropicRelay.send(body), { code: "MANAGED_CONFIG_CHANGED" });
   assert.equal(sent.length, 3, "a stale tool follow-up never dispatches again");
 
   status = 200;
@@ -996,7 +997,7 @@ test("a relay refusal whose refetch is refused evicts with the enforcement it la
   }
 });
 
-test("only an Anthropic version change cancels open relay streams", async (t) => {
+test("only removing Anthropic cancels open relay streams; version bumps block stale dispatches", async (t) => {
   const harness = createAnthropicHarness(t, () => jsonResponse({}));
   const { anthropicRelay } = await harness.manager.resolveProvider(chatRequest());
   await anthropicRelay.send(relayBody);
@@ -1005,10 +1006,19 @@ test("only an Anthropic version change cancels open relay streams", async (t) =>
   await harness.manager.getConfig(chatRequest({ forceRefresh: true }));
   assert.equal(harness.sent[0].signal.aborted, false);
   await anthropicRelay.send(relayBody);
+  // Adding a model bumps Anthropic's record version: accepted streams keep running,
+  // while stale dispatches on the old relay are rejected without hitting the network.
   harness.config = anthropicConfig(4, 3);
   await harness.manager.getConfig(chatRequest({ forceRefresh: true }));
-  assert.ok(harness.sent[1].signal.aborted);
-  await assert.rejects(anthropicRelay.send(relayBody), { name: "AbortError" });
+  assert.equal(harness.sent[1].signal.aborted, false);
+  await assert.rejects(anthropicRelay.send(relayBody), { code: "MANAGED_CONFIG_CHANGED" });
+  // Removing Anthropic cancels open relay streams immediately.
+  const next = await harness.manager.resolveProvider(chatRequest());
+  await next.anthropicRelay.send(relayBody);
+  harness.config = { ...anthropicConfig(4, 4), providers: [] };
+  await harness.manager.getConfig(chatRequest({ forceRefresh: true }));
+  assert.ok(harness.sent[2].signal.aborted);
+  await assert.rejects(next.anthropicRelay.send(relayBody), { name: "AbortError" });
 });
 
 test("clearing one identity leaves another identity's relay requests running", async (t) => {
@@ -1052,4 +1062,73 @@ test("clearing one identity leaves another identity's relay requests running", a
 
   manager.clear();
   await assert.rejects(kept, { name: "AbortError" });
+});
+
+test("token-rotation clear preserves active Anthropic relay streams while evicting cache", async (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-anthropic-rot-"));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  const cachePath = path.join(tempDir, "config.json");
+  let generation = 4;
+  let token = "token-1";
+  let resolveRelay;
+  const manager = createEnterpriseIdentityManager({
+    cachePath,
+    getApiUrl: () => "https://api.example.com",
+    getAppVersion: () => "1.12.3",
+    tokenStore: { getState: () => ({ token, generation }) },
+    proxyFetch: async (_url, { method, signal }) => {
+      if (method === "GET") return jsonResponse({ data: anthropicConfig() });
+      return new Promise((resolve, reject) => {
+        resolveRelay = () => resolve(jsonResponse({ ok: true }));
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    },
+  });
+  const { anthropicRelay } = await manager.resolveProvider(chatRequest());
+  const active = anthropicRelay.send(relayBody);
+  const state = settles(active);
+
+  generation = 5;
+  token = "token-2";
+  manager.clear({ preserveActiveStreams: true });
+  await flush();
+  assert.equal(state.settled, false, "routine token rotation keeps active relay streams alive");
+  resolveRelay();
+  const response = await active;
+  assert.equal(response.ok, true);
+
+  // Sign-out clear without preserveActiveStreams still aborts active streams.
+  const { anthropicRelay: nextRelay } = await manager.resolveProvider(
+    chatRequest({ expectedAuthGeneration: 5 })
+  );
+  const nextActive = nextRelay.send(relayBody);
+  manager.clear();
+  await assert.rejects(nextActive, { name: "AbortError" });
+});
+
+test("mapEnterpriseError maps Anthropic relay refusals without leaking upstream details", () => {
+  const { mapEnterpriseError } = require("../../src/helpers/enterpriseProviderErrors");
+  const cases = [
+    [{ status: 409, code: "MANAGED_CONFIG_CHANGED" }, "common.managedConfigLoading", true],
+    [{ status: 403, code: "SSO_REQUIRED" }, "enterprise.audio.errors.ssoRequired", undefined],
+    [{ status: 401, code: "AUTH_EXPIRED" }, "enterprise.audio.errors.signInRequired", undefined],
+    [{ status: 426, code: "UPDATE_REQUIRED" }, "models.policy.versionBlocked", undefined],
+    [{ status: 429, code: "rate_limit_error" }, "providerErrors.rateLimited", true],
+    [{ status: 529, code: "overloaded_error" }, "providerErrors.unavailable", true],
+    [{ status: 413, code: "PROMPT_TOO_LONG" }, "providerErrors.requestTooLarge", undefined],
+    [{ status: 400, code: "invalid_request_error" }, "providerErrors.badRequest", undefined],
+    [{ status: 403, code: "MODEL_NOT_ALLOWED" }, "common.policyAiProcessingRestricted", undefined],
+    [
+      { status: 404, code: "PROVIDER_NOT_CONFIGURED" },
+      "common.managedConfigUnavailable",
+      undefined,
+    ],
+  ];
+  for (const [errProps, expectedKey, expectedRetryable] of cases) {
+    const err = Object.assign(new Error("SECRET_UPSTREAM_BODY_DO_NOT_LEAK"), errProps);
+    const mapped = mapEnterpriseError("anthropic", err);
+    assert.equal(mapped.messageKey, expectedKey);
+    assert.equal(mapped.retryable, expectedRetryable);
+    assert.ok(!mapped.message.includes("SECRET_UPSTREAM_BODY"));
+  }
 });

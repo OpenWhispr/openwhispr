@@ -5,6 +5,7 @@ import type { EnterpriseTextProvider } from "../../models/ModelRegistry";
 import type { InferenceScope } from "../../config/inferenceScopes";
 import type { ManagedEnterpriseRequestContext } from "../../types/enterpriseIdentity";
 import {
+  effectiveSetupMode,
   getManagedScopeResolution,
   useEnterpriseIdentityStore,
 } from "../../stores/enterpriseIdentityStore";
@@ -59,7 +60,7 @@ export function getEnterpriseCallSettings(
           accountId: managedState.accountId,
           workspaceId: managedState.workspaceId,
           authGeneration: managedState.authGeneration,
-          setupMode: s.enterpriseSetupMode,
+          setupMode: effectiveSetupMode(s.enterpriseSetupMode, inferenceScope),
           inferenceScope,
           provider: resolution.provider,
           generation: managedState.config.generation,
@@ -68,7 +69,10 @@ export function getEnterpriseCallSettings(
       : undefined;
   if (provider === "anthropic") {
     if (managedContext?.provider !== "anthropic") {
-      throw new Error(i18n.t("common.policyAiProcessingRestricted"));
+      throw Object.assign(new Error(i18n.t("common.policyAiProcessingRestricted")), {
+        code: "POLICY_RESTRICTED",
+        messageKey: "common.policyAiProcessingRestricted",
+      });
     }
     return { managedContext };
   }

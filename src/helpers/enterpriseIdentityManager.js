@@ -386,9 +386,10 @@ function createEnterpriseIdentityManager({
     }
     const previous = configs.get(identity.cacheKey)?.config;
     if (previous && previous.generation !== config.generation) clearCloudCredentials(identity);
-    // The relay compares the Anthropic record's version, so other providers'
-    // edits leave its open streams alone.
-    if (previous && anthropicVersion(previous) !== anthropicVersion(config)) abortRelay(identity);
+    // Only disabling or removing Anthropic stops open relay streams; adding a
+    // model or updating defaults lets already-accepted streams finish.
+    if (previous && anthropicVersion(previous) != null && anthropicVersion(config) == null)
+      abortRelay(identity);
     configs.set(identity.cacheKey, { config, refreshedAt: now() });
     try {
       writeCache(cachePath, identity, config);
@@ -557,12 +558,13 @@ function createEnterpriseIdentityManager({
   }
 
   // The relay refused the Anthropic record as stale, removed or no longer
-  // allowed. Its streams were sent under that record, so they stop, and one
-  // refetch broadcasts what the workspace serves now. The envelope is never
-  // emptied here: its other providers stay authorized, and an access loss the
-  // refetch confirms evicts it with the enforcement it last held.
-  function refreshChangedConfig(identity) {
-    abortRelay(identity);
+  // allowed. Removed/disallowed records stop open streams immediately, while a
+  // version bump (e.g., an admin adding a model) refetches without cutting
+  // already-accepted streams. The envelope is never emptied here: other
+  // providers stay authorized, and a confirmed access loss evicts with prior
+  // enforcement intact.
+  function refreshChangedConfig(identity, { abortOpenStreams = true } = {}) {
+    if (abortOpenStreams) abortRelay(identity);
     const current = configs.get(identity.cacheKey);
     if (current) current.refreshedAt = 0;
     resolveConfig(identity, true).catch(() => {});
@@ -586,6 +588,12 @@ function createEnterpriseIdentityManager({
           ? AbortSignal.any([identitySignal, requestSignal])
           : identitySignal;
         signal.throwIfAborted();
+        const live = configs.get(identity.cacheKey)?.config;
+        if (live && anthropicVersion(live) !== resolution.record.version)
+          throw Object.assign(
+            new Error("Managed enterprise configuration changed. Retry the request."),
+            { code: "MANAGED_CONFIG_CHANGED" }
+          );
         if (!resolution.record.config.allowedModels.includes(body.model))
           throw Object.assign(new Error("Model is not allowed by workspace policy"), {
             code: "MODEL_NOT_ALLOWED",
@@ -602,20 +610,20 @@ function createEnterpriseIdentityManager({
           signal,
         });
         signal.throwIfAborted();
-        assertIdentityCurrent(identity);
         if (response.ok) return response;
         // A record the workspace changed, removed or no longer allows refetches
         // the envelope; concurrent refusals share that one request. Any other
         // refusal affects this call only.
         const refusal = await response.json().catch(() => null);
         signal.throwIfAborted();
-        const code = refusal?.code;
+        const code = refusal?.code ?? refusal?.error?.type;
         if (
           (response.status === 404 && code === "PROVIDER_NOT_CONFIGURED") ||
-          (response.status === 403 && code === "PROVIDER_NOT_ALLOWED") ||
-          (response.status === 409 && code === "MANAGED_CONFIG_CHANGED")
+          (response.status === 403 && code === "PROVIDER_NOT_ALLOWED")
         ) {
-          refreshChangedConfig(identity);
+          refreshChangedConfig(identity, { abortOpenStreams: true });
+        } else if (response.status === 409 && code === "MANAGED_CONFIG_CHANGED") {
+          refreshChangedConfig(identity, { abortOpenStreams: false });
         }
         throw Object.assign(new Error("The workspace Anthropic request was declined."), {
           status: response.status,
@@ -768,16 +776,22 @@ function createEnterpriseIdentityManager({
     };
   }
 
-  // Without `keep` everything goes (sign-out, a token change, reset). With it, a
-  // window moving to `keep` ends every other identity and leaves that one's
-  // requests and cache in place.
-  function clear({ keep } = {}) {
-    const kept = keep ? scopeKey(normalizeId(keep.accountId), normalizeId(keep.workspaceId)) : null;
+  // Without `keep` everything goes (sign-out, reset). On a routine token
+  // rotation (`preserveActiveStreams: true`), cached configs/credentials clear
+  // so subsequent requests re-fetch, while already-running relay streams stay
+  // alive. With `keep`, a window moving to `keep` ends every other identity and
+  // leaves that one's requests and cache in place.
+  function clear({ keep, preserveActiveStreams = false } = {}) {
+    const keepAccountId = normalizeId(keep?.accountId);
+    const keepWorkspaceId = normalizeId(keep?.workspaceId);
+    const kept = keepAccountId && keepWorkspaceId ? scopeKey(keepAccountId, keepWorkspaceId) : null;
     const leaving = (key) => !kept || keyScope(key) !== kept;
-    for (const [scope, controller] of sessionControllers) {
-      if (scope === kept) continue;
-      controller.abort();
-      sessionControllers.delete(scope);
+    if (!preserveActiveStreams) {
+      for (const [scope, controller] of sessionControllers) {
+        if (scope === kept) continue;
+        controller.abort();
+        sessionControllers.delete(scope);
+      }
     }
     for (const entries of [
       relayControllers,

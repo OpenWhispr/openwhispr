@@ -77,6 +77,11 @@ import {
   useIsNarrowWindow,
   useMeetingRecordingStore,
 } from "../stores/meetingRecordingStore";
+import {
+  captureInferenceOwner,
+  DICTATION_INFERENCE_SCOPES,
+  getManagedScopeResolution,
+} from "../stores/enterpriseIdentityStore";
 import ControlPanelSidebar from "./ControlPanelSidebar";
 import ControlPanelTopBar from "./ControlPanelTopBar";
 import { useControlPanelNavItems, type ControlPanelView } from "./controlPanelNav";
@@ -846,6 +851,7 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
           });
           return;
         }
+        const sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES);
         const result = await window.electronAPI.retryTranscription(id, {
           managed,
           useLocalWhisper: s.useLocalWhisper,
@@ -892,7 +898,7 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
           const markScriptHandled = (): void => {
             cleanupHandledScript = true;
           };
-          if (translationRequested) {
+          if (translationRequested && sameOwner()) {
             handledTranslation = true;
             try {
               const [
@@ -904,6 +910,7 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                 import("../helpers/audioManager"),
                 import("../stores/settingsStore"),
               ]);
+              if (!sameOwner()) return;
               const settings = getEffectiveSettings();
               const agentName = getAgentName();
               const route = resolveReasoningRoute(rawText, settings, agentName, false, true);
@@ -955,6 +962,7 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                       "transcription"
                     ),
                 });
+                if (!sameOwner()) return;
                 if (cleanupRetained && cleanupHandledScript) scriptHandledText = text;
                 if (text !== rawText) {
                   const updated = await window.electronAPI.updateTranscriptionText(
@@ -973,13 +981,21 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                 // Translation disabled/unreachable since recording — fall through to cleanup.
                 handledTranslation = false;
               }
-            } catch {
-              // Reasoning failed — keep the raw STT result
+            } catch (translationError) {
+              if (!sameOwner()) return;
+              // Surface managed/policy refusals rather than swallowing them silently.
+              if ((translationError as { messageKey?: string })?.messageKey) {
+                toast({
+                  title: t("hooks.audioRecording.translationFallback.failedTitle"),
+                  ...providerErrorToastProps(translationError, t),
+                  variant: "destructive",
+                });
+              }
             }
           }
 
           // Apply AI reasoning if enabled
-          if (!handledTranslation && useCleanupModel) {
+          if (!handledTranslation && useCleanupModel && sameOwner()) {
             try {
               const [
                 { default: ReasoningService },
@@ -988,46 +1004,62 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                 import("../services/ReasoningService"),
                 import("../stores/settingsStore"),
               ]);
-              const model = getEffectiveCleanupModel();
-              const isCloud = isCloudCleanupMode();
-              // A provider's own rewrite stands in for cleanup, as on a fresh dictation.
-              const providerCleanedText =
-                result.cleanedText?.trim() &&
-                providerCleanupStandsIn(getSettings(), {
-                  cleanupReachable: !!model || isCloud,
-                  providerLlmAllowed: canUseAssemblyAiRewrite(),
-                })
-                  ? result.cleanedText.trim()
-                  : "";
-              if (providerCleanedText) assertValidCleanupOutput(rawText, providerCleanedText);
-              if (providerCleanedText || model || isCloud) {
-                const reasonedText =
-                  providerCleanedText ||
-                  (await ReasoningService.processText(
-                    rawText,
-                    model,
-                    getAgentName(),
-                    {
-                      ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
-                      disableThinking: getSettings().cleanupDisableThinking,
-                      reasoningEffort: getSettings().cleanupReasoningEffort,
-                      requireCompleteOutput: true,
-                    },
-                    markScriptHandled
-                  ));
-                if (cleanupHandledScript) scriptHandledText = reasonedText;
-                if (hasTextContent(reasonedText) && reasonedText !== rawText) {
-                  const updated = await window.electronAPI.updateTranscriptionText(
-                    id,
-                    reasonedText,
-                    rawText
-                  );
-                  if (updated.success && updated.transcription) {
-                    finalTranscription = updated.transcription;
+              if (!sameOwner()) return;
+              const currentSettings = getSettings();
+              const managedCleanup = getManagedScopeResolution(
+                "dictationCleanup",
+                currentSettings.enterpriseSetupMode
+              );
+              if (managedCleanup.kind === "error") {
+                toast({
+                  title: t("app.toasts.cleanupFailed.title"),
+                  ...providerErrorToastProps(managedCleanup, t),
+                  variant: "destructive",
+                });
+              } else {
+                const model = getEffectiveCleanupModel();
+                const isCloud = isCloudCleanupMode();
+                // A provider's own rewrite stands in for cleanup, as on a fresh dictation.
+                const providerCleanedText =
+                  result.cleanedText?.trim() &&
+                  providerCleanupStandsIn(currentSettings, {
+                    cleanupReachable: !!model || isCloud,
+                    providerLlmAllowed: canUseAssemblyAiRewrite(),
+                  })
+                    ? result.cleanedText.trim()
+                    : "";
+                if (providerCleanedText) assertValidCleanupOutput(rawText, providerCleanedText);
+                if (providerCleanedText || model || isCloud) {
+                  const reasonedText =
+                    providerCleanedText ||
+                    (await ReasoningService.processText(
+                      rawText,
+                      model,
+                      getAgentName(),
+                      {
+                        ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                        disableThinking: currentSettings.cleanupDisableThinking,
+                        reasoningEffort: currentSettings.cleanupReasoningEffort,
+                        requireCompleteOutput: true,
+                      },
+                      markScriptHandled
+                    ));
+                  if (!sameOwner()) return;
+                  if (cleanupHandledScript) scriptHandledText = reasonedText;
+                  if (hasTextContent(reasonedText) && reasonedText !== rawText) {
+                    const updated = await window.electronAPI.updateTranscriptionText(
+                      id,
+                      reasonedText,
+                      rawText
+                    );
+                    if (updated.success && updated.transcription) {
+                      finalTranscription = updated.transcription;
+                    }
                   }
                 }
               }
             } catch (cleanupError) {
+              if (!sameOwner()) return;
               // The row keeps its raw transcript, so the retry must not look like it
               // cleaned anything — report why, the way dictation does (#2091).
               toast({

@@ -522,10 +522,19 @@ test("managed Anthropic dispatches every text scope through enterprise IPC", asy
     managedScopes: SCOPES,
     enforcedScopes: SCOPES,
   });
+  const readPersonalKey = t.mock.fn(() => {
+    throw new Error("Unexpected credential read");
+  });
+  window.electronAPI.getAnthropicKey = readPersonalKey;
+  window.electronAPI.getOpenAIKey = readPersonalKey;
   const ipc = t.mock.fn(async () => ({ success: true, text: "Company response" }));
   window.electronAPI.processEnterpriseReasoning = ipc;
   window.electronAPI.processAnthropicReasoning = () => assert.fail("personal Anthropic IPC");
   assert.equal(selectIsCloudCleanupMode(useSettingsStore.getState()), false);
+  const { LLM_ENTERPRISE_POLICY_PROVIDER_IDS } = await vite.ssrLoadModule(
+    "/stores/settingsStore.ts"
+  );
+  assert.deepEqual(LLM_ENTERPRISE_POLICY_PROVIDER_IDS, ["bedrock"]);
   for (const scope of SCOPES) {
     assert.equal(
       await service.processText("Synthetic", "personal-model", null, {
@@ -541,10 +550,27 @@ test("managed Anthropic dispatches every text scope through enterprise IPC", asy
     assert.equal(dispatchedModel, model);
     assert.equal(options.managedContext.inferenceScope, scope);
     assert.equal(options.managedContext.workspaceId, "workspace-a");
+    assert.equal(options.managedContext.setupMode, "auto");
     assert.equal(options.customApiKey, undefined);
     assert.equal(options.baseUrl, undefined);
     assert.equal(options.bedrockSecretAccessKey, undefined);
   }
+  assert.equal(readPersonalKey.mock.callCount(), 0);
+  // A member with saved enterpriseSetupMode="manual" under an Anthropic-only policy + managed_default
+  // must dispatch effective setupMode="auto", never stranding on raw "manual".
+  useSettingsStore.setState({ enterpriseSetupMode: "manual" });
+  useEnterpriseIdentityStore.setState({
+    config: {
+      ...config,
+      providers: [{ ...config.providers[0], mode: "managed_default", allowManualSetup: true }],
+    },
+  });
+  await service.processText("Synthetic manual", "personal-model", null, {
+    inferenceScope: "dictationCleanup",
+  });
+  assert.equal(ipc.mock.calls.at(-1).arguments[3].managedContext.setupMode, "auto");
+  useSettingsStore.setState({ enterpriseSetupMode: "auto" });
+  useEnterpriseIdentityStore.setState({ config });
   const { cancelRequest } = await vite.ssrLoadModule("/services/ai/requestCancellation.ts");
   const entered = Promise.withResolvers();
   const finish = Promise.withResolvers();
@@ -568,11 +594,6 @@ test("managed Anthropic dispatches every text scope through enterprise IPC", asy
   );
 
   useEnterpriseIdentityStore.setState({ status: "ready", config: { ...config, providers: [] } });
-  const readPersonalKey = t.mock.fn(() => {
-    throw new Error("Unexpected credential read");
-  });
-  window.electronAPI.getAnthropicKey = readPersonalKey;
-  window.electronAPI.getOpenAIKey = readPersonalKey;
   // The route still runs, to report the policy message instead of skipping cleanup.
   assert.equal(await service.isAvailable(), true);
   assert.equal(readPersonalKey.mock.callCount(), 0);

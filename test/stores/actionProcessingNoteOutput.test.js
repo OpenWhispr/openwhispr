@@ -988,3 +988,75 @@ test("the note database write uses the account guard captured before summary inf
   assert.equal(checkCount, 1);
   assert.deepEqual(received, { writeGuard: guard });
 });
+
+test("switching enterpriseSetupMode from auto to manual cancels a running optional managed summary", async (t) => {
+  const { store, calls, updates, vite } = await loadStore(t);
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({ enterpriseSetupMode: "auto" });
+  useEnterpriseIdentityStore.setState({
+    accountId: "owner",
+    workspaceId: "a",
+    authGeneration: 1,
+    status: "ready",
+    managedScopes: ["noteFormatting"],
+    config: {
+      workspaceId: "a",
+      generation: 1,
+      providers: [
+        {
+          provider: "anthropic",
+          mode: "managed_default",
+          allowManualSetup: true,
+          version: 1,
+          config: {
+            allowedModels: ["claude-haiku-4-5"],
+            scopeDefaults: { noteFormatting: "claude-haiku-4-5" },
+          },
+        },
+      ],
+    },
+  });
+  let finish;
+  globalThis.__processTextResult = new Promise((resolve) => {
+    finish = resolve;
+  });
+  store.runBackgroundAction(
+    404,
+    "Optional managed note",
+    "hash",
+    ACTION,
+    { modelId: "claude-haiku-4-5", isCloudMode: false, allowTitleGeneration: true },
+    LABELS
+  );
+  await waitFor(() => calls.length === 1, "summary request");
+  useSettingsStore.setState({ enterpriseSetupMode: "manual" });
+  finish("Workspace A summary");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(globalThis.__titleRequests, 0);
+  assert.deepEqual(updates, []);
+});
+
+test("a cancel landing concurrently with a committed updateNote still emits Undo", async (t) => {
+  const { store } = await loadStore(t);
+  let resolveUpdate;
+  globalThis.window.electronAPI.updateNote = () =>
+    new Promise((resolve) => {
+      resolveUpdate = () => resolve({ success: true });
+    });
+  store.runBackgroundAction(
+    405,
+    "Note content",
+    "hash",
+    ACTION,
+    { modelId: "m", isCloudMode: false },
+    LABELS
+  );
+  await waitFor(() => resolveUpdate, "updateNote started");
+  store.cancelAction(405);
+  resolveUpdate();
+  await waitFor(() => store.useActionProcessingStore.getState().appliedEvents.length > 0, "Undo");
+  assert.equal(store.consumeAppliedEvents()[0].noteId, 405);
+});
