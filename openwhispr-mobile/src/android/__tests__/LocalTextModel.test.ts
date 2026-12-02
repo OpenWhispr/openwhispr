@@ -7,7 +7,6 @@ jest.mock('../models', () => ({
   modelReady: async () => true,
 }));
 const mockConfig: { androidTextModel?: string } = { androidTextModel: 'qwen-balanced' };
-jest.mock('../settings/androidModels', () => ({ keepDownloadedTextModel: async () => undefined }));
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: { getState: () => ({ config: mockConfig }) },
 }));

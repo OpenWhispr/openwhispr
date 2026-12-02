@@ -4,7 +4,7 @@ import { useProcessingModeStore } from '@/android/shared/store/useProcessingMode
 import type { InferenceMode, InferenceSelection } from '@/android/providers/mobileProviders';
 import { getProviderCredentialReference } from '@/services/providers/ProviderCredentials';
 import type { UserConfig } from '@/android/types';
-import { keepDownloadedTextModel, upgradeSavedModels } from './androidModels';
+import { upgradeSavedModels } from './androidModels';
 import type { KeyProviderId } from './keyCheck';
 import { SHEET_TASKS, providerCanRun, startingModel, type SheetTask } from './ownKey';
 
@@ -170,7 +170,6 @@ export function watchLocalMode(): void {
     if (!upgraded) {
       upgraded = true;
       void upgradeSavedModels();
-      keepDownloadedTextModel().catch(() => undefined);
     }
   };
   check(useProcessingModeStore.getState().activeMode);

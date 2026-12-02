@@ -115,4 +115,4 @@ One `.dev` release build of this branch (APK SHA-256 `969914aeedc68dae65a9d42920
 
 The kills hit the foreground app and the bubble's foreground service, so the user loses the request. Qwen3.5's smaller context memory is the likely reason it stayed alive, but this is one phone and a handful of runs. Prompts and speech inputs were synthetic.
 
-Notes are not fixed. On the six v196 summary cases at temperature 0.3, Qwen3.5 with no penalty still invented tasks and owners, including the prompt's example task for Alice, as Qwen3 1.7B (0/6) and the earlier Qwen3.5 UD-Q4_K_XL run (1/6) did. Raw outputs are retained with the other screening results. No phone run, speed or memory measurement has been made.
+Notes are not fixed. On the six v196 summary cases at temperature 0.3, Qwen3.5 with no penalty still invented tasks and owners, including the prompt's example task for Alice, as Qwen3 1.7B (0/6) and the earlier Qwen3.5 UD-Q4_K_XL run (1/6) did. Raw outputs are retained with the other screening results. Those six cases ran on the host only; the phone results are in the table above.
