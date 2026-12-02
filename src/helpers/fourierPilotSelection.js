@@ -26,17 +26,24 @@ export function savedAudioFourierAccount(settings, accountId) {
     settings.useLocalWhisper ||
     settings.cloudTranscriptionMode !== "openwhispr" ||
     globalThis.localStorage?.getItem(FOURIER_PREFERENCE_PREFIX + accountId) !== "1" ||
-    getDictionaryHintWords(settings).some((word) => word.trim())
+    hasDictionaryHints(settings)
   )
     return undefined;
   return accountId;
+}
+
+// Any dictionary word, snippet trigger or shared hint, whether or not it fits
+// the transcription prompt, keeps a recording on the default model.
+function hasDictionaryHints(settings) {
+  return getDictionaryHintWords(settings).some((word) => word.trim());
 }
 
 export function selectedFourierBatch(config, settings, language) {
   if (
     settings?.useLocalWhisper ||
     settings?.cloudTranscriptionMode !== "openwhispr" ||
-    language?.toLowerCase().split(/[-_]/)[0] !== "en"
+    language?.toLowerCase().split(/[-_]/)[0] !== "en" ||
+    hasDictionaryHints(settings)
   )
     return false;
   const key = fourierPreferenceKey(config);

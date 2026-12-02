@@ -5416,8 +5416,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
     if (
       this.sttConfig?.optionalBatchModels &&
-      selectedFourierBatch(this.sttConfig, s, this.getEffectiveSttLanguage(s)) &&
-      !this.getWhisperPrompt(s)
+      selectedFourierBatch(this.sttConfig, s, this.getEffectiveSttLanguage(s))
     )
       return false;
 
