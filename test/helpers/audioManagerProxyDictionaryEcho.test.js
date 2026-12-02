@@ -17,6 +17,7 @@ const PROVIDERS = {
   mistral: "proxyMistralTranscription",
   xai: "proxyXaiTranscription",
   gemini: "proxyGeminiTranscription",
+  sarvam: "proxySarvamTranscription",
   elevenlabs: "proxyElevenlabsTranscription",
 };
 
@@ -31,7 +32,12 @@ async function setUp(t) {
     provider,
     text,
     sharedDictionaryHints = { space: ["Qdrant"], workspace: ["Zentrum"] },
-    { customDictionary = ["Piha", "Biscuit"], rejectHints = false, allowLocalFallback = false } = {}
+    {
+      customDictionary = ["Piha", "Biscuit"],
+      rejectHints = false,
+      allowLocalFallback = false,
+      model = provider === "mistral" ? "voxtral-mini-latest" : "model",
+    } = {}
   ) => {
     loaded.setSettings({
       useLocalWhisper: false,
@@ -61,7 +67,7 @@ async function setUp(t) {
     const result = await loaded
       .createManager({
         getEffectiveSttLanguage: () => "auto",
-        getTranscriptionModel: () => (provider === "mistral" ? "voxtral-mini-latest" : "model"),
+        getTranscriptionModel: () => model,
         getAPIKey: async () => "test-key",
         shouldStreamTranscription: () => false,
         processTranscription: async (value) => value,
@@ -75,6 +81,38 @@ async function setUp(t) {
 
 const PERSONAL_FIRST = "Piha, Biscuit, Qdrant, Zentrum.";
 const WHISPER_ORDER = "Zentrum, Qdrant, Piha, Biscuit.";
+
+test("Sarvam preserves a spoken keyterm and filters recitals only of terms sent", async (t) => {
+  const { transcribe } = await setUp(t);
+  const emptyShared = { space: [], workspace: [] };
+  const v4 = { model: "saaras:v4", customDictionary: ["PhonePe"] };
+  const single = await transcribe("sarvam", "PhonePe.", emptyShared, v4);
+  assert.equal(single.result.rawText, "PhonePe.");
+  assert.deepEqual(single.payload.keyterms, ["PhonePe"]);
+
+  const shared = { workspace: ["Bengaluru"] };
+  const terms = { ...v4, customDictionary: ["PhonePe", "Razorpay"] };
+  await assert.rejects(transcribe("sarvam", "PhonePe, Razorpay.", shared, terms), {
+    code: "DICTIONARY_ECHO",
+  });
+  const tail = await transcribe("sarvam", `${SPEECH} PhonePe, Razorpay.`, shared, terms);
+  assert.equal(tail.result.rawText, SPEECH);
+
+  const tooLong = ["a".repeat(65), "b".repeat(65)];
+  const unsent = await transcribe("sarvam", tooLong.join(", "), shared, {
+    ...v4,
+    customDictionary: tooLong,
+  });
+  assert.deepEqual(unsent.payload.keyterms, ["Bengaluru"]);
+  assert.equal(unsent.result.rawText, tooLong.join(", "));
+
+  const v3 = await transcribe("sarvam", "PhonePe, Razorpay.", shared, {
+    ...terms,
+    model: "saaras:v3",
+  });
+  assert.equal(v3.payload.keyterms, undefined);
+  assert.equal(v3.result.rawText, "PhonePe, Razorpay.");
+});
 
 test("Scribe dictation filters echoes only against hints accepted with the transcript", async (t) => {
   const { transcribe } = await setUp(t);

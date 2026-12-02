@@ -164,7 +164,8 @@
     "close": "Close"
   },
   "windows": {
-    "pttUnavailable": "OpenWhispr's key listener isn't available."
+    "pttUnavailable": "OpenWhispr's key listener isn't available.",
+    "listenerBlocked": "Windows blocked OpenWhispr's key listener, which antivirus software can do. Until you restart OpenWhispr, dictation uses \"{{hotkey}}\" in Tap mode, and Hold and modifier-only shortcuts are off."
   },
   "common": {
     "continue": "Continue",
@@ -414,6 +415,8 @@
           "endpointNotFound": "The endpoint does not expose an OpenAI-compatible model list.",
           "transcriptionEndpointNotFound": "Nothing takes transcriptions at this address.",
           "modelNotFound": "The selected model is not available from this provider.",
+          "sarvamSeatBudgetExhausted": "Your Sarvam AI seat has reached its spending limit. Raise the limit to continue.",
+          "sarvamNoCredits": "Your Sarvam AI account has no credits left. Add credits to continue.",
           "providerStatus": "The provider returned status {{status}}.",
           "timeout": "The connection test timed out.",
           "network": "The provider could not be reached.",
@@ -464,6 +467,7 @@
         "line": {
           "requiredByOrganization": "Required by your organization",
           "organizationModelsUnrunnable": "None of the models your organization approved runs on this computer",
+          "languageNotLocal": "Whisper doesn't transcribe {{languages}}, so it detects the language itself. Cloud providers such as Sarvam AI cover more languages.",
           "offToFit": "Off to fit the free space on this computer",
           "failed": "Couldn't download. Check your connection and retry"
         },
@@ -981,6 +985,14 @@
       "transportNote": "Tinfoil streams using Voxtral Mini 4B, and batches with Voxtral Small 24B.",
       "docsLink": "Read the docs"
     },
+    "sarvam": {
+      "outputMode": "Output mode",
+      "codemix": "Mixed languages (keep English words in Latin script)",
+      "transcribe": "Transcribe in the spoken language",
+      "verbatim": "Transcribe verbatim",
+      "translate": "Translate to English",
+      "translit": "Transliterate into Latin script"
+    },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr sends eligible words from your dictionary to ElevenLabs. ElevenLabs charges 20% more when those words are included."
     }
@@ -996,14 +1008,20 @@
         "screenContextSkipped": "Screen Context Skipped",
         "cloudLimitReached": "Weekly Cloud Limit Reached",
         "providerRateLimited": "Provider Rate Limited",
-        "outOfCredits": "Out of Credits"
+        "outOfCredits": "Out of Credits",
+        "micPermissionDenied": "Microphone Access Denied",
+        "micNotFound": "No Microphone Found",
+        "micInUse": "Microphone In Use",
+        "micMuted": "Microphone Muted"
       },
       "fallback": {
         "title": "Fallback Mode",
         "description": "Local Whisper failed. Used OpenAI API instead."
       },
       "errorActions": {
-        "viewTranscript": "View Transcript"
+        "viewTranscript": "View Transcript",
+        "openSoundSettings": "Sound Settings",
+        "soundSettingsFailed": "Couldn’t open settings"
       },
       "noAudio": {
         "title": "We didn’t catch that",
@@ -1047,7 +1065,12 @@
         "providerKeyMissing": "No API key is set for your transcription provider. Add it in Settings → Speech to Text.",
         "cleanupTruncated": "The AI model ran out of room before it finished cleaning up your dictation.",
         "cleanupDuplicated": "AI cleanup repeated the transcript. The original text was kept.",
-        "cleanupEmptyReply": "The AI model returned an empty reply instead of the cleaned-up dictation."
+        "cleanupEmptyReply": "The AI model returned an empty reply instead of the cleaned-up dictation.",
+        "micPermissionDenied": "Please grant microphone permission in your system settings and try again.",
+        "micNotFound": "No microphone was detected. Please connect a microphone and try again.",
+        "micInUse": "The microphone is being used by another application. Please close other apps and try again.",
+        "micInUseWindows": "Close the app using your microphone and retry. To prevent exclusive control, open Windows Settings → System → Sound → More sound settings (Sound Control Panel on Windows 10) → Recording. In your microphone’s Properties → Advanced, clear “Allow applications to take exclusive control of this device”. Apply the change, close Sound and return to your text field before retrying.",
+        "micMuted": "Your microphones stayed muted and produced no audio. Please check your sound input settings and try again."
       },
       "translationFallback": {
         "unreachableTitle": "Translation unavailable",
@@ -1351,7 +1374,7 @@
     "openSettings": "Open System Settings",
     "connectCalendar": "Connect your calendar",
     "connectCalendarDescription": "See your meetings and join them without leaving OpenWhispr.",
-    "connectCalendarButton": "Connect Calendar"
+    "finishInBrowser": "Finish connecting in your browser…"
   },
   "cleanupPrompt": "Cleanup",
   "developerSection": {
@@ -2792,6 +2815,9 @@
         "disableAllDescription": "Silence everything except error messages",
         "meetingDetection": "Meeting detection",
         "meetingDetectionDescription": "Notify when a meeting is detected so you can start recording",
+        "ignoredApps": "Ignored apps",
+        "ignoredAppsDescription": "Meeting detection doesn't prompt when these apps use the microphone",
+        "stopIgnoringApp": "Stop ignoring",
         "calendarReminders": "Calendar reminders",
         "calendarRemindersDescription": "Notify when a scheduled meeting is about to start"
       },
@@ -3573,6 +3599,8 @@
         "openai_whisper_1": "Original Whisper model",
         "groq_whisper_large_v3": "High accuracy speech recognition",
         "groq_whisper_large_v3_turbo": "216x real-time speed",
+        "sarvam_v4": "22 Indian languages, global English and dictionary hints",
+        "sarvam_v3": "22 Indian languages and Indian English",
         "mistral_voxtral_mini_latest": "Fast multilingual transcription",
         "gemini_3_5_transcribe": "Google's Gemini speech-to-text",
         "elevenlabs_scribe_v3": "Most accurate multilingual transcription",
@@ -4776,6 +4804,8 @@
       "internalAttendeesQuestion": "Is everyone in this meeting from your organization?",
       "internalAttendeesConfirm": "Yes, start",
       "recordingDisabledByOrg": "Meeting recording is disabled by your organization.",
+      "stoppedSarvamKeyChanged": "Recording stopped because the Sarvam API key changed.",
+      "noteUnavailable": "This note isn't available any more, so recording didn't start.",
       "stoppedAccountChanged": "Recording stopped because you signed out or switched accounts.",
       "stoppedPolicyUnresolved": "Recording stopped because your organization's settings couldn't be checked.",
       "stoppedWorkspaceChanged": "Recording stopped because you switched workspaces.",
@@ -5013,6 +5043,7 @@
         "finalizing": "Finalizing speakers…",
         "justYou": "Just you",
         "assumedHint": "assuming 2 — adjust if more",
+        "assumedHintAuto": "assuming 2 — more are detected automatically",
         "speakersLabel": "Speakers",
         "labelToggle": "Label speakers",
         "toggleAria": "Toggle speaker identification for this recording",
@@ -5350,6 +5381,9 @@
         "title": "Hotkey changed",
         "description": "\"{{original}}\" was unavailable. Using \"{{fallback}}\" instead. You can change this in Settings."
       },
+      "keyListenerBlocked": {
+        "title": "Key listener blocked"
+      },
       "hotkeyUnavailable": {
         "title": "Hotkey unavailable",
         "description": "The selected hotkey could not be registered. Please choose a different one in settings."
@@ -5612,7 +5646,8 @@
       "transcriptionFailed": "Couldn't transcribe that",
       "micUnavailable": "Couldn't open the mic",
       "regenerateFailed": "Couldn't regenerate that answer",
-      "dictationActive": "Dictation is using the mic"
+      "dictationActive": "Dictation is using the mic",
+      "answerAgain": "Answer this question again"
     },
     "composer": {
       "placeholder": "Dictate or type your question…",
@@ -6835,6 +6870,7 @@
     "start": "Take notes",
     "join": "Join and transcribe",
     "joinOnly": "Join meeting",
+    "ignoreApp": "Not a meeting? Don't ask for {{app}}",
     "folders": {
       "choose": "Choose meeting folder",
       "search": "Search folders",
@@ -6889,6 +6925,8 @@
     "noResponse": "Couldn't get a response from {{provider}}. Check your API key and connection.",
     "unknown": "{{provider}} returned an unexpected error.",
     "keyMissing": "No API key is set for {{provider}}. Add it in Settings → Language Model.",
+    "credentialChanged": "Your {{provider}} API key changed before transcription finished. Try again to use the new key.",
+    "settingsChanged": "Your transcription settings changed before transcription finished. Try again.",
     "selfHosted": {
       "authFailed": "Your server rejected the API key.",
       "accessDenied": "Your server denied access. The key may not include this model.",

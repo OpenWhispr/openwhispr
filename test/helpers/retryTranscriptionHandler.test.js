@@ -237,6 +237,7 @@ function anything() {
 }
 
 function buildFakeThis() {
+  let sarvamKey = "saved-sarvam-key";
   const dbRows = new Map([
     [7, { id: 7, audio_duration_ms: 1200 }],
     [8, { id: 8, audio_duration_ms: 1200 }],
@@ -281,6 +282,10 @@ function buildFakeThis() {
       getOpenAIKey: () => "sk-openai",
       getGroqKey: () => "gk-groq",
       getMistralKey: () => "mk-mistral",
+      getSarvamKey: () => sarvamKey,
+      saveSarvamKey: (key) => {
+        sarvamKey = key;
+      },
       getXaiKey: () => "xk-xai",
       getTinfoilKey: () => "tk-tinfoil",
       getAssemblyAIKey: () => "aai-assemblyai",
@@ -1185,6 +1190,181 @@ const invokeUpload = (payload, bytes = Buffer.from([1, 2, 3, 4])) => {
   );
 };
 
+test("a queued Sarvam upload refuses a replaced key even after the original key is restored", async (t) => {
+  const generation = handlers.get("get-sarvam-key-generation");
+  const save = handlers.get("save-sarvam-key");
+  const original = fakeThis.environmentManager.getSarvamKey();
+  t.after(() => save({ sender: {} }, original));
+  const options = { provider: "sarvam", sarvamKeyGeneration: generation() };
+  const priorRequests = fetches.length;
+  const unbound = await invokeUpload({ ...options, sarvamKeyGeneration: null });
+  assert.equal(unbound.code, "PROVIDER_CREDENTIAL_CHANGED");
+  // A run that began on another route saw its settings change, not its key.
+  assert.equal(unbound.messageKey, "providerErrors.settingsChanged");
+  for (const key of ["replacement", original]) {
+    save({ sender: {} }, key);
+    const result = await invokeUpload(options);
+    assert.equal(result.code, "PROVIDER_CREDENTIAL_CHANGED");
+    assert.equal(result.messageKey, "providerErrors.credentialChanged");
+    assert.deepEqual(result.messageParams, { provider: "Sarvam AI" });
+    assert.equal(result.success, false);
+    assert.equal(fetches.length, priorRequests);
+  }
+});
+
+test("Sarvam uploads and history retries use the selected output mode for each operation", async (t) => {
+  if (!require("../../src/helpers/ffmpegUtils").getFFmpegPath())
+    return t.skip("ffmpeg unavailable");
+  const { pcm16ToWav } = require("../../src/utils/audioUtils");
+  const wav = pcm16ToWav(Buffer.alloc(32000));
+  t.mock.method(fakeThis.audioStorageManager, "getAudioBuffer", () => wav);
+  const previousResponse = fetchResponse;
+  t.after(() => {
+    fetchResponse = previousResponse;
+  });
+  fetchResponse = () => Response.json({ transcript: "कल meeting है" });
+  fetches.length = 0;
+
+  const settings = {
+    provider: "sarvam",
+    model: "saaras:v4",
+    sarvamMode: "codemix",
+    keyterms: ["OpenWhispr"],
+    language: "hi",
+    transcriptionMode: "providers",
+  };
+  const upload = await invokeUpload(settings, wav);
+  const { path: filePath } = await handlers.get("save-temp-audio")({}, wav);
+  t.after(() => handlers.get("delete-temp-audio")({}, filePath));
+  const draft = await handlers.get("transcribe-audio-file-byok")(
+    { sender: { send() {} } },
+    { ...settings, filePath, purpose: "dictation" }
+  );
+  const retry = await invoke({
+    cloudTranscriptionProvider: "sarvam",
+    cloudTranscriptionModel: "saaras:v3",
+    cloudTranscriptionMode: "byok",
+    transcriptionMode: "providers",
+    sarvamMode: "verbatim",
+    preferredLanguage: "ta",
+    keyterms: ["OpenWhispr"],
+  });
+  assert.equal(upload.text, "कल meeting है");
+  assert.equal(draft.success, true);
+  assert.equal(retry.success, true);
+  assert.equal(fetches.length, 3);
+  for (const { url, init } of fetches) {
+    assert.equal(url, "https://api.sarvam.ai/speech-to-text");
+    assert.equal(init.headers["api-subscription-key"], "saved-sarvam-key");
+  }
+  const fields = ({ init: { body } }) =>
+    ["model", "mode", "language_code", "keyterms"].map((field) => body.get(field));
+  assert.deepEqual(fetches.map(fields), [
+    ["saaras:v4", "codemix", null, '["OpenWhispr"]'],
+    ["saaras:v4", "codemix", "hi-IN", '["OpenWhispr"]'],
+    ["saaras:v3", "verbatim", "ta-IN", null],
+  ]);
+});
+
+test("Sarvam file uploads preserve phrase times across audio cuts and silent pieces", async (t) => {
+  if (!require("../../src/helpers/ffmpegUtils").getFFmpegPath())
+    return t.skip("ffmpeg unavailable");
+  const { pcm16ToWav } = require("../../src/utils/audioUtils");
+  const wav = pcm16ToWav(Buffer.alloc(61 * 32000));
+  const original = fetchResponse;
+  t.after(() => {
+    fetchResponse = original;
+  });
+  const replies = [
+    {
+      transcript: "Good morning.",
+      timestamps: {
+        words: ["Good", "morning."],
+        start_time_seconds: [1, 2],
+        end_time_seconds: [1.5, 3],
+      },
+    },
+    { transcript: "" },
+    {
+      transcript: "Welcome.",
+      timestamps: { words: ["Welcome."], start_time_seconds: [0.5], end_time_seconds: [2] },
+    },
+  ];
+  fetchResponse = () => Response.json(replies.shift());
+  fetches.length = 0;
+  const result = await invokeUpload({ provider: "sarvam", timestamps: true }, wav);
+  assert.equal(result.provider, "sarvam");
+  assert.equal(result.text, "Good morning. Welcome.");
+  assert.deepEqual(result.segments, [
+    { text: "Good", start: 1, end: 1.5 },
+    { text: "morning.", start: 2, end: 3 },
+    { text: "Welcome.", start: 58.5, end: 60 },
+  ]);
+  assert.ok(fetches.every(({ init }) => init.body.get("with_timestamps") === "true"));
+});
+
+test("a partial Sarvam history retry saves the surviving text and reports the missing audio", async (t) => {
+  if (!require("../../src/helpers/ffmpegUtils").getFFmpegPath())
+    return t.skip("ffmpeg unavailable");
+  const { pcm16ToWav } = require("../../src/utils/audioUtils");
+  const wav = pcm16ToWav(Buffer.alloc(61 * 32000));
+  t.mock.method(fakeThis.audioStorageManager, "getAudioBuffer", () => wav);
+  const previousResponse = fetchResponse;
+  t.after(() => {
+    fetchResponse = previousResponse;
+  });
+  const replies = [
+    Response.json({ transcript: "First." }),
+    Response.json({ transcript: "Second." }),
+    Response.json({ error: { code: "invalid_request_error" } }, { status: 400 }),
+  ];
+  fetchResponse = () => replies.shift();
+  const result = await invoke({
+    cloudTranscriptionProvider: "sarvam",
+    cloudTranscriptionMode: "byok",
+    transcriptionMode: "providers",
+  });
+  assert.equal(result.success, true);
+  assert.equal(textUpdates.at(-1).text, "First. Second. [missing audio 0:58-1:01]");
+  assert.equal(result.warning, "1 of 3 chunks failed");
+});
+
+test("silent Sarvam uploads and retries report no speech while a chat take returns empty text", async (t) => {
+  if (!require("../../src/helpers/ffmpegUtils").getFFmpegPath())
+    return t.skip("ffmpeg unavailable");
+  const { pcm16ToWav } = require("../../src/utils/audioUtils");
+  const wav = pcm16ToWav(Buffer.alloc(32000));
+  t.mock.method(fakeThis.audioStorageManager, "getAudioBuffer", () => wav);
+  const previousResponse = fetchResponse;
+  t.after(() => {
+    fetchResponse = previousResponse;
+  });
+  fetchResponse = () => Response.json({ transcript: " " });
+
+  progressEvents.length = 0;
+  const upload = await invokeUpload({ provider: "sarvam", transcriptionMode: "providers" }, wav);
+  assert.ok(progressEvents.some(({ channel }) => channel === "upload-transcription-progress"));
+  const { path: filePath } = await handlers.get("save-temp-audio")({}, wav);
+  t.after(() => handlers.get("delete-temp-audio")({}, filePath));
+  const draftEvents = [];
+  const draft = await handlers.get("transcribe-audio-file-byok")(
+    { sender: { send: (channel) => draftEvents.push(channel) } },
+    { filePath, provider: "sarvam", transcriptionMode: "providers", purpose: "dictation" }
+  );
+  assert.equal(draft.success, true);
+  assert.equal(draft.text, "");
+  assert.ok(!draftEvents.includes("upload-transcription-progress"));
+  assert.equal(upload.code, "NO_SPEECH_DETECTED");
+  assert.equal(upload.success, false);
+  const retry = await invoke({
+    cloudTranscriptionProvider: "sarvam",
+    cloudTranscriptionMode: "byok",
+    transcriptionMode: "providers",
+  });
+  assert.equal(retry.success, false);
+  assert.equal(retry.code, "NO_SPEECH_DETECTED");
+});
+
 const whisperResponse = {
   text: "Send the report today. Thanks!",
   segments: [
@@ -1210,9 +1390,11 @@ test("retry: Groq writes only the retained dictation to both history fields", as
     cloudTranscriptionProvider: "groq",
     cloudTranscriptionModel: "whisper-large-v3",
     transcriptionMode: "providers",
+    preferredLanguage: "brx",
   });
   assert.equal(result.success, true);
   assert.equal(fetches.at(-1).init.body.get("response_format"), "verbose_json");
+  assert.equal(fetches.at(-1).init.body.get("language"), null);
   assert.deepEqual(update.mock.calls[0].arguments, [
     7,
     "Send the report today.",
@@ -1433,31 +1615,45 @@ test("canceling a live AssemblyAI request during authorization prevents its uplo
   assert.equal(fetches.length, 0);
 });
 
-test("live AssemblyAI cancellation affects only the sending window and rejects a late provider result", async (t) => {
-  const { deferred } = require("./harness/deferred");
-  const started = deferred();
-  const finish = deferred();
-  const sender = { id: 42 };
-  t.after(() => {
-    fetchResponse = defaultFetchResponse;
+for (const [provider, name] of [
+  ["assemblyai", "AssemblyAI"],
+  ["sarvam", "Sarvam"],
+]) {
+  test(`live ${name} cancellation affects only the sending window and rejects a late provider result`, async (t) => {
+    if (provider === "sarvam" && !require("../../src/helpers/ffmpegUtils").getFFmpegPath())
+      return t.skip("ffmpeg unavailable");
+    const { deferred } = require("./harness/deferred");
+    const started = deferred();
+    const finish = deferred();
+    const sender = { id: 42 };
+    t.after(() => {
+      fetchResponse = defaultFetchResponse;
+    });
+    fetchResponse = async (_url, init) => {
+      started.resolve(init.signal);
+      await finish.promise;
+      return provider === "sarvam"
+        ? Response.json({ transcript: "late transcript" })
+        : dictationResponse({ text: "late transcript" })();
+    };
+    const pending = handlers.get(`proxy-${provider}-transcription`)(
+      { sender },
+      {
+        audioBuffer:
+          provider === "sarvam"
+            ? require("../../src/utils/audioUtils").pcm16ToWav(Buffer.alloc(32000))
+            : new Uint8Array([1]),
+      }
+    );
+    const signal = await started.promise;
+    eventHandlers.get("cloud-transcribe-cancel")({ sender: { id: 43 } });
+    assert.equal(signal.aborted, false);
+    eventHandlers.get("cloud-transcribe-cancel")({ sender: { id: sender.id } });
+    finish.resolve();
+    assert.equal(signal.aborted, true);
+    assert.equal((await pending).code, "TRANSCRIPTION_CANCELLED");
   });
-  fetchResponse = async (_url, init) => {
-    started.resolve(init.signal);
-    await finish.promise;
-    return dictationResponse({ text: "late transcript" })();
-  };
-  const pending = handlers.get("proxy-assemblyai-transcription")(
-    { sender },
-    { audioBuffer: new Uint8Array([1]) }
-  );
-  const signal = await started.promise;
-  eventHandlers.get("cloud-transcribe-cancel")({ sender: { id: 43 } });
-  assert.equal(signal.aborted, false);
-  eventHandlers.get("cloud-transcribe-cancel")({ sender: { id: sender.id } });
-  finish.resolve();
-  assert.equal(signal.aborted, true);
-  assert.equal((await pending).code, "TRANSCRIPTION_CANCELLED");
-});
+}
 
 test("switching personal workspaces aborts an AssemblyAI upload and discards a late body", async (t) => {
   const { deferred } = require("./harness/deferred");
@@ -1850,6 +2046,155 @@ test("upload: ElevenLabs gets the file at its own endpoint, with no language hin
   assert.ok(fetches[0].init.signal instanceof AbortSignal);
 });
 
+// Scribe's words for two speakers; it names the speaker only when the request asks.
+// A space carries the speaker of the word before it, also where the speaker changes.
+const SCRIBE_WORDS = [
+  { text: "Good", type: "word", start: 0, end: 0.3, speaker_id: "speaker_0" },
+  { text: " ", type: "spacing", start: 0.3, end: 0.4, speaker_id: "speaker_0" },
+  { text: "morning.", type: "word", start: 0.4, end: 0.9, speaker_id: "speaker_0" },
+  { text: " ", type: "spacing", start: 0.9, end: 0.9, speaker_id: "speaker_0" },
+  { text: "Hello", type: "word", start: 1.4, end: 1.8, speaker_id: "speaker_1" },
+  { text: " ", type: "spacing", start: 1.8, end: 1.9, speaker_id: "speaker_1" },
+  { text: "there.", type: "word", start: 1.9, end: 2.3, speaker_id: "speaker_1" },
+];
+const UNLABELLED_WORDS = SCRIBE_WORDS.map(({ speaker_id: _speaker, ...word }) => word);
+const scribeResponse = (words) => Response.json({ text: "Good morning. Hello there.", words });
+const ELEVENLABS_UPLOAD = { provider: "elevenlabs", transcriptionMode: "providers" };
+
+test("upload: ElevenLabs returns timed segments, with speakers when Speaker detection asks", async (t) => {
+  const previous = fetchResponse;
+  t.after(() => {
+    fetchResponse = previous;
+  });
+  fetchResponse = (_url, { body }) =>
+    scribeResponse(body.has("diarize") ? SCRIBE_WORDS : UNLABELLED_WORDS);
+
+  fetches.length = 0;
+  const timed = await invokeUpload({ ...ELEVENLABS_UPLOAD, timestamps: true });
+  assert.deepEqual(timed, {
+    success: true,
+    text: "Good morning. Hello there.",
+    segments: [{ text: "Good morning. Hello there.", start: 0, end: 2.3 }],
+  });
+  assert.equal(fetches[0].init.body.has("timestamps_granularity"), false);
+  assert.equal(fetches[0].init.body.has("diarize"), false);
+
+  fetches.length = 0;
+  const labelled = await invokeUpload({ ...ELEVENLABS_UPLOAD, timestamps: true, diarize: true });
+  assert.deepEqual(labelled, {
+    success: true,
+    // Numbered by first appearance, as the Transcript tab numbers its speakers.
+    text: "[Speaker 1] 0:00 - 0:00\nGood morning.\n\n[Speaker 2] 0:01 - 0:02\nHello there.",
+    diarized: true,
+    segments: [
+      { text: "Good morning.", start: 0, end: 0.9, speaker: "speaker_0" },
+      { text: "Hello there.", start: 1.4, end: 2.3, speaker: "speaker_1" },
+    ],
+  });
+  assert.equal(fetches[0].init.body.get("diarize"), "true");
+  assert.equal(fetches[0].init.body.has("timestamps_granularity"), false);
+});
+
+// The renderer then warns that speaker labels could not be applied.
+test("upload: an ElevenLabs reply that names no speaker stays a plain transcript", async (t) => {
+  const debugLogger = require("../../src/helpers/debugLogger");
+  const warnings = [];
+  t.mock.method(debugLogger, "warn", (message) => warnings.push(message));
+  const previous = fetchResponse;
+  t.after(() => {
+    fetchResponse = previous;
+  });
+  fetchResponse = () => scribeResponse(UNLABELLED_WORDS);
+
+  assert.deepEqual(await invokeUpload({ ...ELEVENLABS_UPLOAD, diarize: true }), {
+    success: true,
+    text: "Good morning. Hello there.",
+    segments: [{ text: "Good morning. Hello there.", start: 0, end: 2.3 }],
+  });
+  assert.ok(warnings.includes("ElevenLabs diarization returned no usable speaker segments"));
+});
+
+// As for OpenAI and Mistral, whose uploads label speakers only when asked to.
+test("upload: speakers ElevenLabs names unasked are left out", async (t) => {
+  const previous = fetchResponse;
+  t.after(() => {
+    fetchResponse = previous;
+  });
+  fetchResponse = () => scribeResponse(SCRIBE_WORDS);
+
+  assert.deepEqual(await invokeUpload({ ...ELEVENLABS_UPLOAD, timestamps: true }), {
+    success: true,
+    text: "Good morning. Hello there.",
+    segments: [
+      { text: "Good morning.", start: 0, end: 0.9 },
+      { text: "Hello there.", start: 1.4, end: 2.3 },
+    ],
+  });
+});
+
+// The segments become the note's only copy of the text.
+test("upload: ElevenLabs words that fall short of the text give no segments", async (t) => {
+  const previous = fetchResponse;
+  t.after(() => {
+    fetchResponse = previous;
+  });
+
+  for (const words of [SCRIBE_WORDS.slice(0, 3), [], undefined]) {
+    fetchResponse = () => scribeResponse(words);
+    for (const diarize of [false, true]) {
+      assert.deepEqual(await invokeUpload({ ...ELEVENLABS_UPLOAD, timestamps: true, diarize }), {
+        success: true,
+        text: "Good morning. Hello there.",
+      });
+    }
+  }
+});
+
+test("upload: ElevenLabs preview numbers only the identified speakers", async (t) => {
+  const previous = fetchResponse;
+  t.after(() => {
+    fetchResponse = previous;
+  });
+  fetchResponse = () =>
+    Response.json({
+      text: "Opening. Hello.",
+      words: [
+        { text: "Opening.", type: "word", start: 0, end: 0.5, speaker_id: null },
+        { text: " ", type: "spacing" },
+        { text: "Hello.", type: "word", start: 1, end: 2, speaker_id: "speaker_0" },
+      ],
+    });
+
+  const result = await invokeUpload({ ...ELEVENLABS_UPLOAD, timestamps: true, diarize: true });
+  assert.equal(result.text, "0:00 - 0:00\nOpening.\n\n[Speaker 1] 0:01 - 0:02\nHello.");
+  assert.equal(result.diarized, true);
+  const { buildUploadTranscript } = await import("../../src/services/uploadNotes.ts");
+  const saved = JSON.parse(buildUploadTranscript(result.segments));
+  assert.deepEqual(
+    saved.map((segment) => segment.speaker),
+    [undefined, "speaker_0"]
+  );
+});
+
+// Only an upload reads them, so neither is forwarded, even from a request that names them.
+test("ElevenLabs dictation and Retry never ask for speaker labels or word times", async () => {
+  const asked = { diarize: true, timestamps: true };
+  fetches.length = 0;
+  const dictation = await handlers.get("proxy-elevenlabs-transcription")(
+    { sender: {} },
+    { audioBuffer: new ArrayBuffer(4), ...asked }
+  );
+  const retry = await invoke({ ...ELEVENLABS_SETTINGS, ...asked });
+
+  assert.equal(dictation.text, "transcribed");
+  assert.equal(retry.success, true);
+  assert.equal(fetches.length, 2);
+  for (const { init } of fetches) {
+    assert.equal(init.body.get("timestamps_granularity"), "none");
+    assert.equal(init.body.has("diarize"), false);
+  }
+});
+
 test("ElevenLabs dictation, Retry and Upload distinguish silence from an invalid provider response", async (t) => {
   const previous = fetchResponse;
   t.after(() => {
@@ -1868,7 +2213,7 @@ test("ElevenLabs dictation, Retry and Upload distinguish silence from an invalid
     );
     assert.equal(dictation.code, expectedCode);
     const retry = await invoke(ELEVENLABS_SETTINGS);
-    const upload = await invokeUpload({ provider: "elevenlabs", transcriptionMode: "providers" });
+    const upload = await invokeUpload(ELEVENLABS_UPLOAD);
     for (const result of [retry, upload]) {
       assert.equal(result.success, false);
       assert.equal(result.code, expectedCode);
