@@ -2948,7 +2948,8 @@ declare global {
       setHotkeyListeningMode?: (enabled: boolean) => Promise<{ success: boolean }>;
       getHotkeyModeInfo?: (hotkey?: string) => Promise<{
         isUsingGnome: boolean;
-        gnomeHoldReleaseHint?: boolean;
+        gnomeHoldReleaseKey?: string | null;
+        gnomeHoldInputAccessDenied?: boolean;
         isUsingHyprland: boolean;
         isUsingKDE: boolean;
         isUsingNativeShortcut: boolean;

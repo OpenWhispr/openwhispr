@@ -2019,7 +2019,9 @@
       },
       "hotkey": {
         "activationMode": "啟用模式",
-        "gnomeHoldReleaseHint": "如果錄音沒有停止，請先放開主鍵。例如，使用 Ctrl+Shift+D 時先放開 D。",
+        "gnomeHoldReleaseHint": "如果放開按鍵後錄音沒有停止，請先放開 {{key}}，再放開其他鍵。",
+        "gnomeHoldSetupTitle": "以任意順序放開按鍵",
+        "gnomeHoldSetupDescription": "取得鍵盤輸入裝置的存取權限後，無論先放開哪個鍵，錄音都會停止。",
         "description": "用來開始和停止語音輸入的組合鍵",
         "resetToDefault": "重置為 {{hotkey}}",
         "title": "語音輸入快捷鍵",

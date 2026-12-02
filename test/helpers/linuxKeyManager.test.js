@@ -76,21 +76,6 @@ afterEach(() => {
   setPlatform(originalPlatform);
 });
 
-test("the optional portal listener reports only timestamped physical strokes", () => {
-  const { LinuxKeyManager, spawnCalls } = loadManager();
-  const manager = new LinuxKeyManager({ portalRelease: true });
-  const strokes = [];
-  manager.on("physical-release", (...stroke) => strokes.push(stroke));
-  manager.setKeys(["Ctrl+Shift+D"]);
-  assert.deepEqual(spawnCalls[0].args, ["Ctrl+Shift+D", "--portal-release"]);
-  const { child } = spawnCalls[0];
-  child.stdout.emit("data", "READY\nPORTAL_RELEASE 123 ");
-  child.stdout.emit("data", "423\nPORTAL_RELEASE invalid\n");
-  manager.stop();
-  child.stdout.emit("data", "PORTAL_RELEASE 600 800\n");
-  assert.deepEqual(strokes, [[123, 423]]);
-});
-
 // Regression pin for #1594 / #2047. A watchdog here used to synthesize a release
 // (at 30s, later 5min), which both truncated long holds and made a forced stop
 // indistinguishable from the user letting go. The ceiling belongs to

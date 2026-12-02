@@ -9,7 +9,13 @@ export interface HyprlandConfigStatus {
 export interface HotkeyModeInfo {
   isUsingNativeShortcut: boolean;
   isUsingHyprland: boolean;
-  gnomeHoldReleaseHint: boolean;
+  /**
+   * GNOME only: the hotkey's main key, when Hold can stop only if that key is
+   * released before the modifiers (the evdev listener can't read the keyboard).
+   */
+  gnomeHoldReleaseKey: string | null;
+  /** GNOME only: joining the input group would let Hold stop in any release order. */
+  gnomeHoldInputAccessDenied: boolean;
   supportsPushToTalk: boolean;
   pushToTalkUnavailableReason: string | null;
   /** Linux only: the evdev listener cannot read /dev/input, which Hold needs. */
@@ -22,7 +28,8 @@ export interface HotkeyModeInfo {
 const DEFAULT_INFO: HotkeyModeInfo = {
   isUsingNativeShortcut: false,
   isUsingHyprland: false,
-  gnomeHoldReleaseHint: false,
+  gnomeHoldReleaseKey: null,
+  gnomeHoldInputAccessDenied: false,
   supportsPushToTalk: true,
   pushToTalkUnavailableReason: null,
   linuxInputAccessDenied: false,
@@ -53,7 +60,8 @@ export function useHotkeyModeInfo(scope: string, hotkey?: string): HotkeyModeInf
         setModeInfo({
           isUsingNativeShortcut: info.isUsingNativeShortcut,
           isUsingHyprland: info.isUsingHyprland,
-          gnomeHoldReleaseHint: info.gnomeHoldReleaseHint ?? false,
+          gnomeHoldReleaseKey: info.gnomeHoldReleaseKey ?? null,
+          gnomeHoldInputAccessDenied: info.gnomeHoldInputAccessDenied ?? false,
           supportsPushToTalk: info.supportsPushToTalk,
           pushToTalkUnavailableReason: info.pushToTalkUnavailableReason,
           linuxInputAccessDenied: info.linuxInputAccessDenied ?? false,

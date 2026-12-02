@@ -6730,14 +6730,12 @@ class IPCHandlers {
           : hotkeyManager.getCurrentHotkey();
       const isUsingNativeShortcut = this.windowManager.isUsingNativeShortcutHotkeys();
       const supportsPushToTalk = hotkeyManager.supportsPushToTalk(hotkey);
+      const gnomeHoldRelease = hotkeyManager.getGnomeHoldReleaseHelp(hotkey);
 
       return {
         isUsingGnome: this.windowManager.isUsingGnomeHotkeys(),
-        gnomeHoldReleaseHint:
-          supportsPushToTalk &&
-          this.windowManager.isUsingGnomeHotkeys() &&
-          process.env.XDG_SESSION_TYPE === "wayland" &&
-          Boolean(hotkey?.includes("+")),
+        gnomeHoldReleaseKey: gnomeHoldRelease.releaseKey,
+        gnomeHoldInputAccessDenied: gnomeHoldRelease.inputAccessDenied,
         isUsingHyprland: this.windowManager.isUsingHyprlandHotkeys(),
         isUsingKDE: this.windowManager.isUsingKDEHotkeys(),
         isUsingNativeShortcut,

@@ -35,9 +35,8 @@ function couldBeKeyboard(device) {
 // too would end the push by synthesizing a release, making a forced stop
 // indistinguishable from the user letting go.
 class LinuxKeyManager extends EventEmitter {
-  constructor({ portalRelease = false } = {}) {
+  constructor() {
     super();
-    this.portalRelease = portalRelease;
     this.isSupported = process.platform === "linux";
     this.hasReportedError = false;
     this.hasReportedUnavailable = false;
@@ -75,8 +74,7 @@ class LinuxKeyManager extends EventEmitter {
   _startKey(key, listenerPath) {
     let child;
     try {
-      const args = this.portalRelease ? [key, "--portal-release"] : [key];
-      child = spawn(listenerPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(listenerPath, [key], { stdio: ["ignore", "pipe", "pipe"] });
     } catch (error) {
       debugLogger.error("[LinuxKeyManager] Failed to spawn process", { error: error.message });
       this.reportError(error);
@@ -150,13 +148,6 @@ class LinuxKeyManager extends EventEmitter {
   }
 
   handleOutputLine(line, key) {
-    if (this.portalRelease) {
-      const stroke = /^PORTAL_RELEASE (\d+) (\d+)$/.exec(line);
-      if (stroke) {
-        this.emit("physical-release", Number(stroke[1]), Number(stroke[2]));
-        return;
-      }
-    }
     if (line === "READY") {
       debugLogger.debug("[LinuxKeyManager] Listener ready", { key });
       this.emit("ready", key);

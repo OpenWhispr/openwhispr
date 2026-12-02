@@ -1,5 +1,4 @@
 const crypto = require("crypto");
-const GnomePortalHold = require("./gnomePortalHold");
 const debugLogger = require("./debugLogger");
 const { i18nMain } = require("./i18nMain");
 
@@ -48,11 +47,6 @@ function readDict(value) {
   return new Map((value || []).map(([key, variant]) => [key, readVariant(variant)]));
 }
 
-function triggerDescription(shortcuts, shortcutId) {
-  const binding = shortcuts.find(([id]) => id === shortcutId);
-  return readDict(binding?.[1]).get("trigger_description");
-}
-
 class GnomeGlobalShortcutsPortal {
   constructor({
     shortcutId = "dictation",
@@ -74,10 +68,6 @@ class GnomeGlobalShortcutsPortal {
     this.generation = 0;
     this.callTimeoutMs = callTimeoutMs;
     this.requestTimeoutMs = requestTimeoutMs;
-    this.watchPhysicalReleases = false;
-    this.hold = null;
-    this.boundTrigger = null;
-    this.shortcutsChangedListener = null;
   }
 
   // One connection attempt at a time: a caller arriving mid-connect would
@@ -146,9 +136,6 @@ class GnomeGlobalShortcutsPortal {
     this.callback = callback;
 
     try {
-      if (this.watchPhysicalReleases && preferredTrigger.includes("+")) {
-        this.hold = GnomePortalHold.watch(preferredTrigger, callback);
-      }
       const sessionToken = this._newToken();
       const createRequestToken = this._newToken();
       const session = await this._request(
@@ -198,7 +185,6 @@ class GnomeGlobalShortcutsPortal {
       if (!shortcuts.some(([id]) => id === this.shortcutId)) {
         throw new Error(`Portal did not bind the ${this.shortcutId} shortcut`);
       }
-      if (this.hold) this.boundTrigger = triggerDescription(shortcuts, "dictation");
 
       debugLogger.log(`[GnomeGlobalShortcutsPortal] ${this.shortcutId} shortcut registered`);
       return REGISTRATION.BOUND;
@@ -218,9 +204,6 @@ class GnomeGlobalShortcutsPortal {
   async unregisterKeybinding() {
     this.generation += 1;
     this._removeShortcutListeners();
-    this.hold?.stop();
-    this.hold = null;
-    this.boundTrigger = null;
     this.callback = null;
     if (!this.sessionHandle || !this.bus) return;
 
@@ -268,44 +251,12 @@ class GnomeGlobalShortcutsPortal {
         this.callback?.(undefined, "up");
       }
     };
-    const hold = this.hold;
-    if (hold) {
-      const holdListener = (phase, fallback) => (args) => {
-        if (this.hold !== hold) return fallback(args);
-        const [session, id, timestamp] = args;
-        if (session === this.sessionHandle && id === "dictation") hold[phase](timestamp);
-      };
-      this.activationListener = holdListener("activated", this.activationListener);
-      this.deactivationListener = holdListener("deactivated", this.deactivationListener);
-    }
     bus.signals.on(activationSignal, this.activationListener);
     bus.signals.on(deactivationSignal, this.deactivationListener);
-    if (this.hold) {
-      this.shortcutsChangedListener = ([session, shortcuts]) => {
-        if (session !== this.sessionHandle || this.boundTrigger === null) return;
-        // GNOME can change the approved trigger without starting a new session.
-        // Compare the opaque descriptions; their localized text is not a keymap.
-        if (this.boundTrigger && this.boundTrigger === triggerDescription(shortcuts, "dictation"))
-          return;
-        this.hold?.stop();
-        this.hold = null;
-      };
-      bus.signals.on(
-        bus.mangle(PORTAL_PATH, GLOBAL_SHORTCUTS_INTERFACE, "ShortcutsChanged"),
-        this.shortcutsChangedListener
-      );
-    }
     try {
       await Promise.all([
         this._addMatch(this._shortcutMatch("Activated")),
         this._addMatch(this._shortcutMatch("Deactivated")),
-        hold &&
-          this._addMatch(this._shortcutMatch("ShortcutsChanged")).catch(() => {
-            if (this.hold === hold) {
-              hold.stop();
-              this.hold = null;
-            }
-          }),
       ]);
     } catch (err) {
       // Once superseded, these listeners are gone and any left belong to the newer registration.
@@ -316,14 +267,6 @@ class GnomeGlobalShortcutsPortal {
 
   _removeShortcutListeners() {
     if (!this.bus) return;
-    if (this.shortcutsChangedListener) {
-      this.bus.signals.removeListener(
-        this.bus.mangle(PORTAL_PATH, GLOBAL_SHORTCUTS_INTERFACE, "ShortcutsChanged"),
-        this.shortcutsChangedListener
-      );
-      this.shortcutsChangedListener = null;
-      this.bus.removeMatch(this._shortcutMatch("ShortcutsChanged"), () => {});
-    }
     if (this.activationListener) {
       this.bus.signals.removeListener(
         this.bus.mangle(PORTAL_PATH, GLOBAL_SHORTCUTS_INTERFACE, "Activated"),

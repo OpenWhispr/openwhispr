@@ -197,7 +197,6 @@ class GnomeShortcutManager {
     this.registeredSlots = new Set();
     // Set by HotkeyManager to debug-log each press: (slotName, action).
     this.onHotkeyEvent = null;
-    this.globalShortcutsPortal.watchPhysicalReleases = GnomeShortcutManager.isWayland();
   }
 
   static isGnome() {

@@ -42,7 +42,12 @@ import { isAgentAllowed, isScreenContextAllowed } from "../stores/policyRules";
 import { useSettingsStore } from "../stores/settingsStore";
 import { localSetupMinimumSpaceGb, type LocalSetupPlan } from "../config/localSetup";
 import type { LocalSetupHandOff } from "./onboarding/useLocalSetupDownloads";
-import { getDefaultHotkey, parseHotkeyList, serializeHotkeyList } from "../utils/hotkeys";
+import {
+  formatHotkeyLabel,
+  getDefaultHotkey,
+  parseHotkeyList,
+  serializeHotkeyList,
+} from "../utils/hotkeys";
 import {
   DEFAULT_ASSISTANT_ONBOARDING_HOTKEY,
   formatHotkeyInstruction,
@@ -87,6 +92,7 @@ import { discardPendingLocalSetup } from "./onboarding/pendingLocalModels";
 import { resolveAssistantDemoScenario } from "./onboarding/assistantDemoScenario";
 import { ActivationModeSelector } from "./ui/ActivationModeSelector";
 import LinuxPttSetupInfo from "./ui/LinuxPttSetupInfo";
+import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
 
 interface OnboardingFlowProps {
   onComplete: (options?: { openSettings?: boolean; setupMode?: OnboardingCompletionMode }) => void;
@@ -252,7 +258,8 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   } = useScreenRecordingPermission();
   const {
     supportsPushToTalk,
-    gnomeHoldReleaseHint,
+    gnomeHoldReleaseKey,
+    gnomeHoldInputAccessDenied,
     pushToTalkUnavailableReason,
     linuxInputAccessDenied,
     loaded: hotkeyModeLoaded,
@@ -1155,12 +1162,17 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
                     pushDisabledReason={pushToTalkUnavailableReason ?? undefined}
                   />
                 </div>
-                {/* Denied input access gets the setup box below instead. */}
-                {activationMode === "push" && gnomeHoldReleaseHint && (
+                {activationMode === "push" && gnomeHoldReleaseKey && (
                   <p className="mt-2 text-start text-xs leading-[1.4] text-[var(--onboarding-text-secondary)]">
-                    {t("settingsPage.general.hotkey.gnomeHoldReleaseHint")}
+                    <BidiInterpolatedText
+                      text={t("settingsPage.general.hotkey.gnomeHoldReleaseHint", {
+                        key: BIDI_VALUE_TOKEN,
+                      })}
+                      value={formatHotkeyLabel(gnomeHoldReleaseKey)}
+                    />
                   </p>
                 )}
+                {/* Denied input access gets the setup box below instead. */}
                 {pushToTalkUnavailableReason && !linuxInputAccessDenied && (
                   <p className="mt-2 text-start text-xs leading-[1.4] text-[var(--onboarding-text-secondary)]">
                     {pushToTalkUnavailableReason}
@@ -1168,6 +1180,9 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
                 )}
                 {platform === "linux" && (activationMode === "push" || linuxInputAccessDenied) && (
                   <LinuxPttSetupInfo isAvailable={!linuxInputAccessDenied} />
+                )}
+                {activationMode === "push" && gnomeHoldInputAccessDenied && (
+                  <LinuxPttSetupInfo isAvailable={false} releaseOrder />
                 )}
               </div>
             )}
