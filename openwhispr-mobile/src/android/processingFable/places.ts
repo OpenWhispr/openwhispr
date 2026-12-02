@@ -26,6 +26,7 @@ import {
   modelReady,
   removeAndroidModel,
   useModelDownloads,
+  DEFAULT_TEXT_MODEL,
   type AndroidModelId,
 } from '../models';
 import { LIVE_MODEL, isLiveProvider, meetingKey } from '../providers/liveMeeting';
@@ -458,7 +459,7 @@ export function kindOf(task: SheetTask): PhoneKind {
 }
 export function phoneModelOf(config: UserConfig | null, kind: PhoneKind): AndroidModelId {
   if (kind === 'speech') return config?.androidSpeechModel ?? 'parakeet-v3';
-  if (kind === 'text') return config?.androidTextModel ?? 'qwen-balanced';
+  if (kind === 'text') return config?.androidTextModel ?? DEFAULT_TEXT_MODEL;
   // The dictation model when it can do meetings, else the catalog's first meeting model.
   const dictation = config?.androidSpeechModel ?? 'parakeet-v3';
   return canTranscribeMeetings(dictation)

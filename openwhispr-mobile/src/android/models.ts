@@ -54,8 +54,22 @@ export const ANDROID_MODELS = {
     sha256: 'b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897',
     url: 'https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q4_K_M.gguf',
   },
+  'qwen35-2b': {
+    title: 'Qwen3.5 2B',
+    kind: 'text',
+    bytes: 1280835840,
+    sha256: 'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223',
+    url: 'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf',
+  },
 } as const;
 export type AndroidModelId = keyof typeof ANDROID_MODELS;
+/**
+ * The text model used until someone picks one: the smallest, so trying On device is a quick
+ * download. Qwen3.5 2B is the Recommended pick in the list for better quality. This replaced
+ * Qwen3 1.7B as the default; people who already have Qwen3 1.7B keep it (see
+ * `keepDownloadedTextModel` in settings/androidModels).
+ */
+export const DEFAULT_TEXT_MODEL = 'qwen-small' as const;
 export function modelSupported(id: AndroidModelId): boolean {
   return !id.startsWith('moonshine-') || Number(Platform.Version) >= 26;
 }

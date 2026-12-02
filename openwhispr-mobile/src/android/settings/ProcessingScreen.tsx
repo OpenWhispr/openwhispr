@@ -9,7 +9,7 @@ import { cloudAccessFor } from '@/lib/aiWorkflows';
 import { providerDisplayName } from '@/android/providers/mobileProviders';
 import { switchWorkflowMode } from '@/lib/workflowModeSwitch.android';
 import type { AndroidSpeechModelId } from '../speechSelection';
-import { ANDROID_MODELS, type AndroidModelId } from '../models';
+import { ANDROID_MODELS, DEFAULT_TEXT_MODEL, type AndroidModelId } from '../models';
 import { Badge, Group, ListRow, SettingsPage, useReduceMotion, useSettings } from './kit';
 import { useKeyCheckColors } from './KeyCheckMark';
 import type { KeyProviderId } from './keyCheck';
@@ -208,7 +208,7 @@ export default function ProcessingScreen() {
   const meetingId: AndroidModelId =
     meetingRows.find((row) => ready[row.id])?.id ?? meetingRows[0]?.id ?? 'parakeet-v3';
   const speechId: AndroidSpeechModelId = config?.androidSpeechModel ?? 'parakeet-v3';
-  const textId: AndroidModelId = config?.androidTextModel ?? 'qwen-balanced';
+  const textId: AndroidModelId = config?.androidTextModel ?? DEFAULT_TEXT_MODEL;
   const modelValue = (id: AndroidModelId) =>
     progress[id] !== undefined
       ? `${Math.min(99, Math.round(progress[id]! * 100))}%`

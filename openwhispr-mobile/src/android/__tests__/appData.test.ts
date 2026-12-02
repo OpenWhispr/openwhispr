@@ -8,6 +8,7 @@ const mockInitializeAuth = mockStep('auth');
 const mockLoadTranscripts = mockStep('transcripts');
 const mockLoadDictionary = mockStep('dictionary');
 const mockLoadSnippets = mockStep('snippets');
+const mockKeepTextModel = mockStep('keepTextModel');
 
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: { getState: () => ({ loadConfig: mockLoadConfig }) },
@@ -34,6 +35,10 @@ jest.mock('@/store/useSnippetsStore', () => ({
 }));
 jest.mock('@/android/store/useSnippetsStore', () => jest.requireMock('@/store/useSnippetsStore'));
 
+jest.mock('../settings/androidModels', () => ({
+  keepDownloadedTextModel: () => mockKeepTextModel(),
+}));
+
 import { bootAppData, forgetAppData } from '../appData';
 
 beforeEach(() => {
@@ -44,8 +49,14 @@ beforeEach(() => {
 
 it('loads config before auth and auth before the data stores', async () => {
   await bootAppData();
-  expect(mockCalls.slice(0, 2)).toEqual(['config', 'auth']);
-  expect(mockCalls.slice(2).sort()).toEqual(['dictionary', 'snippets', 'transcripts']);
+  expect(mockCalls.slice(0, 3)).toEqual(['config', 'keepTextModel', 'auth']);
+  expect(mockCalls.slice(3).sort()).toEqual(['dictionary', 'snippets', 'transcripts']);
+});
+
+it('keeps a downloaded Qwen3 1.7B before anything reads the text model, and boots if that fails', async () => {
+  mockKeepTextModel.mockRejectedValueOnce(new Error('disk'));
+  await bootAppData();
+  expect(mockCalls).toContain('auth');
 });
 
 it('boots once for concurrent callers', async () => {

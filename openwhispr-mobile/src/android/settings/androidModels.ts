@@ -1,4 +1,6 @@
+import * as FileSystem from 'expo-file-system/legacy';
 import { useConfigStore } from '@/android/store/useConfigStore';
+import { modelPath } from '../models';
 import type { InferenceSelection } from '@/android/providers/mobileProviders';
 import type { UserConfig } from '@/android/types';
 
@@ -91,4 +93,18 @@ export async function upgradeSavedModels(): Promise<void> {
   }
   if (rememberedChanged) change.rememberedInference = remembered;
   if (changed || rememberedChanged) await updateConfig(change, 'retired_move');
+}
+
+/**
+ * Qwen 0.5B became the default text model, but anyone who already downloaded Qwen3 1.7B (the
+ * old default) without picking it keeps it: their choice is saved before the new default applies.
+ */
+export async function keepDownloadedTextModel(): Promise<void> {
+  const { config, updateConfig } = useConfigStore.getState();
+  if (!config || config.androidTextModel) return;
+  const info = await FileSystem.getInfoAsync(modelPath('qwen-balanced'));
+  if (!info.exists || info.isDirectory) return;
+  // The config may have changed while the file was checked.
+  if (useConfigStore.getState().config?.androidTextModel) return;
+  await updateConfig({ androidTextModel: 'qwen-balanced' }, 'migration');
 }

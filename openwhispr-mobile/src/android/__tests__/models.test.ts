@@ -10,17 +10,26 @@ jest.mock('expo-file-system/legacy', () => ({
 jest.mock('../../../modules/android-dictation/src', () => ({
   AndroidDictation: { sha256: jest.fn() },
 }));
+const mockConfigState: {
+  config: { androidTextModel?: string } | null;
+  updateConfig: jest.Mock;
+} = { config: {}, updateConfig: jest.fn(async () => undefined) };
+jest.mock('@/android/store/useConfigStore', () => ({
+  useConfigStore: { getState: () => mockConfigState },
+}));
 import * as FileSystem from 'expo-file-system/legacy';
 import { AndroidDictation } from '../../../modules/android-dictation/src';
 import {
   ANDROID_MODELS,
   cancelAndroidDownload,
+  DEFAULT_TEXT_MODEL,
   downloadAndroidModel,
   modelPath,
   modelReady,
   useModelDownloads,
 } from '../models';
 import i18n from '../strings';
+import { keepDownloadedTextModel } from '../settings/androidModels';
 
 const id = 'qwen-small';
 const model = ANDROID_MODELS[id];
@@ -172,6 +181,16 @@ it('requires the current balanced artifact rather than accepting cached Qwen2.5 
     .mocked(AndroidDictation!.sha256)
     .mockResolvedValue('6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e');
   await expect(modelReady('qwen-balanced')).resolves.toBe(false);
+});
+
+it('pins Qwen3.5 2B to an exact Unsloth commit, size and checksum', () => {
+  expect(ANDROID_MODELS['qwen35-2b']).toMatchObject({
+    kind: 'text',
+    bytes: 1280835840,
+    sha256: 'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223',
+    url: 'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf',
+  });
+  expect(modelPath('qwen35-2b')).toMatch(/android-models\/qwen35-2b\.gguf$/);
 });
 
 it.each([
@@ -371,4 +390,38 @@ it('preserves an unrelated filesystem error rather than claiming storage is exha
     downloadAsync: jest.fn().mockRejectedValue(error),
   } as never);
   await expect(downloadAndroidModel(id)).rejects.toBe(error);
+});
+
+describe('new text model default', () => {
+  beforeEach(() => {
+    mockConfigState.config = {};
+    mockConfigState.updateConfig.mockClear();
+  });
+  it('is the smallest model, Qwen 0.5B', () => {
+    expect(DEFAULT_TEXT_MODEL).toBe('qwen-small');
+    expect(ANDROID_MODELS[DEFAULT_TEXT_MODEL].title).toBe('Qwen 0.5B');
+  });
+  it('keeps Qwen3 1.7B for someone who downloaded it without picking it', async () => {
+    await keepDownloadedTextModel();
+    expect(FileSystem.getInfoAsync).toHaveBeenCalledWith(modelPath('qwen-balanced'));
+    expect(mockConfigState.updateConfig).toHaveBeenCalledWith(
+      { androidTextModel: 'qwen-balanced' },
+      'migration',
+    );
+  });
+  it('leaves a new user without Qwen3 1.7B on the new default', async () => {
+    jest.mocked(FileSystem.getInfoAsync).mockImplementation(async (uri) => ({
+      exists: false,
+      isDirectory: false,
+      uri,
+    }));
+    await keepDownloadedTextModel();
+    expect(mockConfigState.updateConfig).not.toHaveBeenCalled();
+  });
+  it('never overrides a model someone picked', async () => {
+    mockConfigState.config = { androidTextModel: 'qwen-small' };
+    await keepDownloadedTextModel();
+    expect(FileSystem.getInfoAsync).not.toHaveBeenCalled();
+    expect(mockConfigState.updateConfig).not.toHaveBeenCalled();
+  });
 });

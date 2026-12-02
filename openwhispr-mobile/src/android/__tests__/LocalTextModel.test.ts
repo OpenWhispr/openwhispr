@@ -1,9 +1,14 @@
 // Forked unchanged in src/android/shared: one module for both paths in this test.
 jest.mock('@/lib/retry', () => jest.requireActual('@/android/shared/lib/retry'));
 jest.mock('llama.rn', () => ({ initLlama: jest.fn() }));
-jest.mock('../models', () => ({ modelPath: () => '/model.gguf', modelReady: async () => true }));
+jest.mock('../models', () => ({
+  DEFAULT_TEXT_MODEL: 'qwen-small',
+  modelPath: () => '/model.gguf',
+  modelReady: async () => true,
+}));
+const mockConfig: { androidTextModel?: string } = { androidTextModel: 'qwen-balanced' };
 jest.mock('@/store/useConfigStore', () => ({
-  useConfigStore: { getState: () => ({ config: { androidTextModel: 'qwen-balanced' } }) },
+  useConfigStore: { getState: () => ({ config: mockConfig }) },
 }));
 jest.mock('@/android/store/useConfigStore', () => jest.requireMock('@/store/useConfigStore'));
 jest.mock('../../../modules/android-dictation/src', () => ({
@@ -14,7 +19,7 @@ jest.mock('../../../modules/android-dictation/src', () => ({
 }));
 
 import { initLlama } from 'llama.rn';
-import { LocalTextModel } from '../LocalTextModel';
+import { LocalTextModel, selectedTextModel } from '../LocalTextModel';
 import { withRetry, createApiRetryStrategy } from '@/lib/retry';
 
 it('does not repeat failed native model initialization as a network retry', async () => {
@@ -113,17 +118,63 @@ it('disables thinking for balanced cleanup and returns only parsed answer conten
   }
 });
 
-it('does not expose reasoning when a balanced completion has no answer', async () => {
+it('runs Qwen3.5 on its non-thinking template without a presence penalty', async () => {
   const completion = jest.fn().mockResolvedValue({
-    text: '<think>internal reasoning</think>',
-    content: '',
-    reasoning_content: 'internal reasoning',
+    text: '<think>\n\n</think>\n\nEdited note.',
+    content: 'Edited note.',
+    reasoning_content: '',
   });
   jest.mocked(initLlama).mockResolvedValue({ completion, release: jest.fn() } as never);
   try {
-    await expect(LocalTextModel.processText({ text: 'a note' }, 'qwen-balanced')).rejects.toThrow();
+    await expect(
+      LocalTextModel.processText({ text: 'uh a note', temperature: 0.3 }, 'qwen35-2b'),
+    ).resolves.toEqual({ text: 'Edited note.', model: 'qwen35-2b' });
+    expect(completion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jinja: true,
+        enable_thinking: false,
+        reasoning_format: 'auto',
+        temperature: 0.3,
+        top_k: 20,
+        top_p: 0.8,
+        min_p: 0,
+        penalty_present: 0,
+      }),
+    );
   } finally {
     await LocalTextModel.release();
+  }
+});
+
+it.each(['qwen-balanced', 'qwen35-2b'] as const)(
+  'does not expose reasoning when a %s completion has no answer',
+  async (model) => {
+    const completion = jest.fn().mockResolvedValue({
+      text: '<think>internal reasoning</think>',
+      content: '',
+      reasoning_content: 'internal reasoning',
+    });
+    jest.mocked(initLlama).mockResolvedValue({ completion, release: jest.fn() } as never);
+    try {
+      await expect(LocalTextModel.processText({ text: 'a note' }, model)).rejects.toThrow();
+    } finally {
+      await LocalTextModel.release();
+    }
+  },
+);
+
+it.each([
+  ['qwen35-2b', 'qwen35-2b'],
+  ['qwen-balanced', 'qwen-balanced'],
+  ['qwen-small', 'qwen-small'],
+  [undefined, 'qwen-small'],
+  ['a-newer-build-model', 'qwen-small'],
+])('uses the saved text model %s as %s', (saved, expected) => {
+  mockConfig.androidTextModel = saved;
+  try {
+    expect(selectedTextModel()).toBe(expected);
+  } finally {
+    mockConfig.androidTextModel = 'qwen-balanced';
   }
 });
 

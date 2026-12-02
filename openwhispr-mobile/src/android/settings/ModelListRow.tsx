@@ -229,8 +229,9 @@ export function ModelListRow({
           ]
             .filter(Boolean)
             .join(' · ')
-      : row.line
-        ? `${t(row.line)} · ${formatSize(total)}`
+      : // The size shows on the right (and in the header once downloaded), so a line doesn't repeat it.
+        row.line
+        ? t(row.line)
         : formatSize(total);
 
   const trailing =

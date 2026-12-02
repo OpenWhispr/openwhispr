@@ -8,7 +8,7 @@ import { useCustomPromptsStore } from '@/android/shared/store/useCustomPromptsSt
 import { useProcessingModeStore } from '@/android/shared/store/useProcessingModeStore';
 import { resolveCustomPrompt } from '@/android/shared/config/prompts/registry';
 import { cloudAccessFor } from '@/lib/aiWorkflows';
-import type { UserConfig } from '@/android/types';
+import type { AndroidTextModelId, UserConfig } from '@/android/types';
 import { ANDROID_MODELS, type AndroidModelId } from '../models';
 import type { AndroidSpeechModelId } from '../speechSelection';
 import { BottomSheet, ListRow, useReduceMotion, useSettings } from '../settings/kit';
@@ -84,7 +84,7 @@ function PhoneModels({
       .updateConfig(
         kind === 'speech'
           ? { androidSpeechModel: id as AndroidSpeechModelId }
-          : { androidTextModel: id as 'qwen-small' | 'qwen-balanced' },
+          : { androidTextModel: id as AndroidTextModelId },
       );
   const remove = (id: AndroidModelId) => {
     // A meeting model that dictation also uses warns as the speech list does.
