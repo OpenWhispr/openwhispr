@@ -1027,7 +1027,8 @@
       },
       "workspaceChanged": {
         "title": "Dictado detenido",
-        "description": "Tu espacio de trabajo cambió mientras dictabas."
+        "description": "Tu cuenta o espacio de trabajo cambió mientras dictabas.",
+        "descriptionSaved": "Tu cuenta o espacio de trabajo cambió mientras dictabas. Su transcripción está en tu historial."
       },
       "micDisconnected": {
         "title": "Micrófono desconectado",

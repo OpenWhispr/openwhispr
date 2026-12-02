@@ -98,10 +98,15 @@ const transcriptionProviderBaseUrls = () => modelRegistryData.transcriptionProvi
 const transcriptionProviderName = (id) =>
   modelRegistryData.transcriptionProviders.find((p) => p.id === id)?.name || id;
 // Thinking counts toward max_tokens; the catalog names the value that turns it off.
-const anthropicThinkingOff = (modelId) =>
-  modelRegistryData.cloudProviders
-    .find((provider) => provider.id === "anthropic")
-    ?.models.find((model) => model.id === modelId)?.thinkingOff;
+// A pinned revision (claude-…-YYYYMMDD) shares its family alias's entry.
+const anthropicThinkingOff = (modelId) => {
+  const models =
+    modelRegistryData.cloudProviders.find((provider) => provider.id === "anthropic")?.models ?? [];
+  const alias = /^claude-[a-z0-9.-]+-\d{8}$/.test(modelId) ? modelId.slice(0, -9) : null;
+  return (
+    models.find((model) => model.id === modelId) ?? models.find((model) => model.id === alias)
+  )?.thinkingOff;
+};
 // With thinking turned off, Claude can open its text with a <thinking> block.
 const stripLeakedThinking = (text) => text.replace(/^<thinking>[\s\S]*?<\/thinking>\s*/i, "");
 // ipcMain.handle keeps only the message when a promise rejects, dropping custom
@@ -7430,10 +7435,11 @@ class IPCHandlers {
               { signal: controller.signal }
             );
           } else {
+            // Credential setup has deadlines of its own; the reply gets the whole timeout.
+            const model = await resolveModel(controller?.signal);
             const signal = AbortSignal.any(
               [controller?.signal, AbortSignal.timeout(timeoutMs)].filter(Boolean)
             );
-            const model = await resolveModel(signal);
             result = await generate(model, signal, provider === "anthropic");
           }
           runtime?.enterprise.workspaceSignal?.throwIfAborted();
@@ -9484,11 +9490,15 @@ class IPCHandlers {
           context?.provider !== provider ||
           active.accountId !== context.accountId ||
           active.authGeneration !== context.authGeneration ||
-          dictationWorkspace() !== context.workspaceId ||
-          !sameEnterpriseAudioScope(dictationWorkspaceBinding, context)
+          dictationWorkspace() !== context.workspaceId
         )
           throw new Error("Managed Anthropic requires the current workspace connection.");
-        workspaceSignal = dictationWorkspaceBinding.controller.signal;
+        // The binding of the current account and workspace, made again if a
+        // personal-to-managed change retired it, so switching away still stops this request.
+        workspaceSignal = observeDictationWorkspace({
+          accountId: context.accountId,
+          workspaceId: context.workspaceId,
+        });
       }
       if (!context)
         return {

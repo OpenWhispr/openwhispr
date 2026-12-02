@@ -20,14 +20,16 @@ import { inheritsFallbackEndpoint } from "./reasoningRouting.js";
 // running the instruction.
 export function resolveDictationAgentInference(settings, { isCloudAgent = false } = {}) {
   const managed = getManagedScopeResolution("dictationAgent", settings.enterpriseSetupMode);
-  if (managed.kind === "managed") {
+  // A held managed scope is still this command's route: it reaches
+  // ReasoningService, which reports why, instead of being pasted as dictation.
+  if (managed.kind === "managed" || managed.kind === "error") {
     return {
       reachable: settings.useDictationAgent,
-      model: managed.model,
-      displayProvider: managed.provider,
+      model: managed.kind === "managed" ? managed.model : "",
+      displayProvider: managed.kind === "managed" ? managed.provider : "enterprise",
       config: {
         inferenceScope: /** @type {const} */ ("dictationAgent"),
-        provider: managed.provider,
+        provider: managed.kind === "managed" ? managed.provider : undefined,
         disableThinking: settings.dictationAgentDisableThinking,
         reasoningEffort: settings.dictationAgentReasoningEffort,
       },

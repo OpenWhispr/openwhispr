@@ -4,10 +4,11 @@ import { cn } from "../lib/utils";
 import { BrandMarkIcon } from "../dictation/BrandMarkIcon";
 import AssistantNoteUndoListener from "../notes/AssistantNoteUndoListener";
 import { mirrorActiveAccountScope } from "../../lib/accountScopeMirror";
+import { subscribeAuthBoundary } from "../../lib/authRequestContext";
 import { usePolicyStore } from "../../stores/policyStore";
 import {
   isInferenceRouteCurrent,
-  subscribeInferenceBoundary,
+  subscribeInferenceRouteChange,
 } from "../../stores/enterpriseIdentityStore";
 import { isAgentAllowed, isScreenContextAllowed } from "../../stores/policyRules";
 import { getSettings, isCloudDictationAgentMode } from "../../stores/settingsStore";
@@ -900,15 +901,20 @@ export default function AgentWindow() {
     if (selectionEditRef.current) dropTake();
     else cancelTurn();
   }, [cancelCaretDelivery, cancelTurn, dropTake, replyId]);
-  useEffect(
-    () =>
-      subscribeInferenceBoundary(() => {
-        dropTake();
-        stopReading();
-        dispatch({ type: "setDraft", draft: "" });
-      }),
-    [dispatch, dropTake, stopReading]
-  );
+  useEffect(() => {
+    const reset = (): void => {
+      dropTake();
+      stopReading();
+      dispatch({ type: "setDraft", draft: "" });
+    };
+    // A take or draft begun on the agent's managed route never goes to another provider.
+    const offRoute = subscribeInferenceRouteChange(reset, "dictationAgent");
+    const offAuth = subscribeAuthBoundary(reset);
+    return () => {
+      offRoute();
+      offAuth();
+    };
+  }, [dispatch, dropTake, stopReading]);
   // Bumped when the user opens another chat, so the list starts again at the
   // newest message instead of wherever the previous chat was scrolled.
   const [openedChat, setOpenedChat] = useState(0);
@@ -1022,7 +1028,7 @@ export default function AgentWindow() {
       // Spoken on a managed route this window has since left: it says so rather than answer.
       if (
         command.inferenceRoute !== undefined &&
-        !isInferenceRouteCurrent(command.inferenceRoute)
+        !isInferenceRouteCurrent(command.inferenceRoute, "dictationAgent")
       ) {
         if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });
         dispatch({

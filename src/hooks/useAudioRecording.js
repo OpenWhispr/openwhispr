@@ -1,5 +1,6 @@
 import {
   captureInferenceOwner,
+  DICTATION_INFERENCE_SCOPES,
   inferenceRoutingKey,
   PERSONAL_INFERENCE_ROUTE,
   refreshEnterpriseIdentityForUse,
@@ -208,7 +209,7 @@ export const useAudioRecording = (toast, options = {}) => {
       id: crypto.randomUUID(),
       abandoned: false,
       admission: null,
-      sameOwner: captureInferenceOwner(),
+      sameOwner: captureInferenceOwner(DICTATION_INFERENCE_SCOPES),
     };
     recordingAttemptRef.current = attempt;
     reportedLifecycleRef.current = null;
@@ -666,11 +667,15 @@ export const useAudioRecording = (toast, options = {}) => {
     };
 
     // A dictation on a managed route ends when the route is left; it says so instead of vanishing.
-    const reportWorkspaceChanged = () => {
+    const reportWorkspaceChanged = (saved = false) => {
       window.electronAPI?.dismissDictationPreview?.();
       toast({
         title: t("hooks.audioRecording.workspaceChanged.title"),
-        description: t("hooks.audioRecording.workspaceChanged.description"),
+        description: t(
+          saved
+            ? "hooks.audioRecording.workspaceChanged.descriptionSaved"
+            : "hooks.audioRecording.workspaceChanged.description"
+        ),
         variant: "destructive",
       });
     };
@@ -865,7 +870,23 @@ export const useAudioRecording = (toast, options = {}) => {
             (await window.electronAPI?.accountChangedSince?.(result.analyticsOccurredAt));
 
           if (sameOwner && !sameOwner()) {
-            reportWorkspaceChanged();
+            // Its managed route was left, so it is neither pasted nor answered on
+            // another one. The transcript stays on this device, as any dictation's does.
+            const persisted = await audioManagerRef.current
+              .saveTranscription(result.text, result.rawText ?? result.text, {
+                clientTranscriptionId: result.clientTranscriptionId,
+                ...(result.analyticsOccurredAt
+                  ? { analyticsOccurredAt: result.analyticsOccurredAt }
+                  : {}),
+              })
+              .catch(() => false);
+            reportWorkspaceChanged(
+              persisted &&
+                effectiveLocalHistoryEnabled(
+                  usePolicyStore.getState(),
+                  getSettings().dataRetentionEnabled
+                )
+            );
             return;
           }
 
@@ -925,7 +946,7 @@ export const useAudioRecording = (toast, options = {}) => {
               // A conversational wake-word command is answered in the agent window.
               // Main checks the account again when it delivers the command, and
               // a managed command's workspace too.
-              const inferenceRoute = inferenceRoutingKey();
+              const inferenceRoute = inferenceRoutingKey("dictationAgent");
               void Promise.resolve(
                 window.electronAPI?.submitAgentCommand?.({
                   ...command,
@@ -1291,14 +1312,18 @@ export const useAudioRecording = (toast, options = {}) => {
       } else if (state.isProcessing) {
         manager.cancelProcessing();
       } else if (state.isRecording) {
-        // Normal finalization releases the microphone and discards stale audio before transcription.
-        manager.stopRecording();
+        // Cancelling releases the microphone and keeps the audio as a discarded
+        // recording where retention allows, instead of transcribing it.
+        manager.cancelRecording();
       } else {
         manager.cancelPreparedMicCapture?.();
       }
       reportWorkspaceChanged();
     };
-    const unsubscribeRecordingOwner = subscribeInferenceRouteChange(stopIfRecordingOwnerChanged);
+    const unsubscribeRecordingOwner = subscribeInferenceRouteChange(
+      stopIfRecordingOwnerChanged,
+      DICTATION_INFERENCE_SCOPES
+    );
     const loadAndWarmSttConfig = (warmOptions) => {
       const manager = audioManagerRef.current;
       loadSttConfig(manager).then((installed) => {

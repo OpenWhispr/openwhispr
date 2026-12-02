@@ -556,8 +556,11 @@ function createEnterpriseIdentityManager({
     return pending;
   }
 
-  // The relay refused a stale Anthropic record. Its streams were sent under the
-  // old record, so they stop; one refetch broadcasts the new envelope as usual.
+  // The relay refused the Anthropic record as stale, removed or no longer
+  // allowed. Its streams were sent under that record, so they stop, and one
+  // refetch broadcasts what the workspace serves now. The envelope is never
+  // emptied here: its other providers stay authorized, and an access loss the
+  // refetch confirms evicts it with the enforcement it last held.
   function refreshChangedConfig(identity) {
     abortRelay(identity);
     const current = configs.get(identity.cacheKey);
@@ -601,27 +604,17 @@ function createEnterpriseIdentityManager({
         signal.throwIfAborted();
         assertIdentityCurrent(identity);
         if (response.ok) return response;
-        // Only a record the workspace removed or no longer allows retires the
-        // envelope, and a changed one refetches it. Any other refusal affects
-        // this call only: retiring the envelope would also stop the workspace's
-        // independently authorized audio.
+        // A record the workspace changed, removed or no longer allows refetches
+        // the envelope; concurrent refusals share that one request. Any other
+        // refusal affects this call only.
         const refusal = await response.json().catch(() => null);
         signal.throwIfAborted();
         const code = refusal?.code;
         if (
           (response.status === 404 && code === "PROVIDER_NOT_CONFIGURED") ||
-          (response.status === 403 && code === "PROVIDER_NOT_ALLOWED")
+          (response.status === 403 && code === "PROVIDER_NOT_ALLOWED") ||
+          (response.status === 409 && code === "MANAGED_CONFIG_CHANGED")
         ) {
-          const prior = configs.get(identity.cacheKey)?.config;
-          const summary = managedScopesForConfig(prior);
-          evictIdentity(
-            identity,
-            code,
-            requiresEnforcedManagedAccess(prior),
-            summary.enforced,
-            summary.enforcedAudioOperations
-          );
-        } else if (response.status === 409 && code === "MANAGED_CONFIG_CHANGED") {
           refreshChangedConfig(identity);
         }
         throw Object.assign(new Error("The workspace Anthropic request was declined."), {

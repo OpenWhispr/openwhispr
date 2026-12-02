@@ -31,7 +31,7 @@ export const enterpriseProvider: InferenceProvider = {
     const userContent = config.systemPrompt ? text : wrapCleanupTranscript(text);
     const supportsTemperature =
       provider === "anthropic"
-        ? getCloudModel(model)?.supportsTemperature === true
+        ? getCloudModel(model, "anthropic")?.supportsTemperature === true
         : getOpenAiApiConfig(model).supportsTemperature;
 
     const startTime = Date.now();

@@ -34,6 +34,7 @@ import {
   setManagedAnthropicModel,
   useManagedScopeResolution,
 } from "../../stores/enterpriseIdentityStore";
+import { requiresManagedAnthropic } from "../../stores/policyRules";
 import { modeSwitchPatch } from "../../utils/llmModeSwitch";
 import { requestSignIn } from "../../utils/requestSignIn";
 import TestConnectionButton from "../TestConnectionButton";
@@ -80,6 +81,9 @@ export default function InferenceConfigEditor({
   const setEnterpriseSetupMode = useSettingsStore((s) => s.setEnterpriseSetupMode);
   const managed = useManagedScopeResolution(scope, enterpriseSetupMode);
   const managedAvailable = useManagedScopeResolution(scope, "managed");
+  // Under an Anthropic-only policy personal setup has nothing to run on.
+  const personalSetupBlocked =
+    policyState.status === "managed" && requiresManagedAnthropic(policyState.policy?.llm);
 
   const { modes, effectiveMode, isModeAllowed } = usePolicyModeOptions<InferenceModeOption>(
     (
@@ -197,6 +201,17 @@ export default function InferenceConfigEditor({
             <p className="mt-0.5 text-xs text-muted-foreground">
               {managed.messageKey ? t(managed.messageKey) : managed.message}
             </p>
+            {enterpriseSetupMode === "manual" && managedAvailable.kind === "managed" && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-2"
+                onClick={() => setEnterpriseSetupMode("managed")}
+              >
+                {t("settingsPage.aiModels.managedEnterprise.useManaged")}
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -249,16 +264,18 @@ export default function InferenceConfigEditor({
               })}
             />
           )}
-          {managed.mode !== "managed_required" && managed.allowManualSetup && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setEnterpriseSetupMode("manual")}
-            >
-              {t("settingsPage.aiModels.managedEnterprise.usePersonalSetup")}
-            </Button>
-          )}
+          {managed.mode !== "managed_required" &&
+            managed.allowManualSetup &&
+            !personalSetupBlocked && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setEnterpriseSetupMode("manual")}
+              >
+                {t("settingsPage.aiModels.managedEnterprise.usePersonalSetup")}
+              </Button>
+            )}
         </div>
       </div>
     );

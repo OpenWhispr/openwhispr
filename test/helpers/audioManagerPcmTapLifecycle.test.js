@@ -300,6 +300,7 @@ test("batch dictation keeps its managed route across a delayed transcript", asyn
       isSignedIn: true,
       cloudTranscriptionMode: "openwhispr",
       useCleanupModel: true,
+      dataRetentionEnabled: true,
     },
     {
       "/stores/settingsStore": `
@@ -335,6 +336,12 @@ test("batch dictation keeps its managed route across a delayed transcript", asyn
   };
   const reason = t.mock.fn(async () => "cleaned");
   const publish = t.mock.fn();
+  const saved = [];
+  window.electronAPI.saveTranscription = async (...args) => {
+    saved.push(args);
+    return { id: 7 };
+  };
+  window.electronAPI.saveTranscriptionAudio = async () => ({ success: true });
   manager.processWithReasoningModel = reason;
   manager.onTranscriptionComplete = publish;
   assert.equal(await manager.startRecording(), true);
@@ -344,7 +351,11 @@ test("batch dictation keeps its managed route across a delayed transcript", asyn
   useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
   decoded.resolve({ success: true, text: "Workspace A words" });
   await finalizing;
+  await new Promise(setImmediate);
   assert.equal(reason.mock.callCount(), 0);
   assert.equal(publish.mock.callCount(), 0);
   assert.equal(manager.isProcessing, false);
+  assert.equal(saved.length, 1, "the recording is kept on this device instead of dropped");
+  assert.equal(saved[0][2].status, "failed");
+  assert.equal(saved[0][2].errorCode, "WORKSPACE_CHANGED");
 });

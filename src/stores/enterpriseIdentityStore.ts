@@ -1,6 +1,5 @@
 import type { InferenceScope } from "../config/inferenceScopes";
 import { create } from "zustand";
-import { subscribeAuthBoundary } from "../lib/authRequestContext";
 import {
   clearManagedEnterpriseIdentity,
   type ClearEnterpriseIdentityOptions,
@@ -350,10 +349,15 @@ function nonEnterpriseAge(): number | undefined {
 export function refreshEnterpriseIdentityForUse(): Promise<void> | undefined {
   if (usePolicyStore.getState().localOnly) return;
   const age = nonEnterpriseAge();
-  const { accountId, workspaceId, authGeneration } = useEnterpriseIdentityStore.getState();
+  const state = useEnterpriseIdentityStore.getState();
+  const { accountId, workspaceId } = state;
   // On first sign-in the new workspace can require a managed provider before
-  // the renderer has any persisted hint about its routing policy.
-  let pending = inFlightPromise;
+  // the renderer has any persisted hint about its routing policy, so an
+  // identity's first answer is awaited. A refresh of an identity whose answer
+  // is held (a poll or a focus refresh) never delays a request.
+  const awaitingFirstAnswer =
+    (state.status === "idle" || state.status === "loading") && !state.config;
+  let pending = awaitingFirstAnswer ? inFlightPromise : null;
   if (!pending && age !== undefined && (age < 0 || age >= CONFIG_REFRESH_MS)) {
     pending = refreshCurrentManagedIdentity() ?? null;
   }
@@ -363,11 +367,8 @@ export function refreshEnterpriseIdentityForUse(): Promise<void> | undefined {
     do {
       await pending;
       const current = useEnterpriseIdentityStore.getState();
-      if (
-        current.accountId !== accountId ||
-        current.workspaceId !== workspaceId ||
-        current.authGeneration !== authGeneration
-      ) {
+      // A token rotation keeps the account and workspace, so routing still holds.
+      if (current.accountId !== accountId || current.workspaceId !== workspaceId) {
         throw new DOMException(
           "Enterprise identity changed before provider selection",
           "AbortError"
@@ -520,6 +521,20 @@ function isManagedSelectionAllowedByPolicy(
     : isLlmSelectionAllowed(policy, selection);
 }
 
+/**
+ * The setup mode a text scope routes by. An Anthropic-only policy leaves
+ * personal setup nothing to run on, so the workspace's own Anthropic record
+ * serves a member who chose it, rather than every AI text request failing.
+ */
+function effectiveSetupMode(
+  setupMode: EnterpriseSetupMode,
+  scope: ManagedEnterpriseScope
+): EnterpriseSetupMode {
+  if (setupMode !== "manual" || scope === "transcription") return setupMode;
+  const { status, policy } = usePolicyStore.getState();
+  return status === "managed" && requiresManagedAnthropic(policy?.llm) ? "auto" : setupMode;
+}
+
 function resolveScope(
   config: ManagedEnterpriseConfig | null,
   requestedScope: ManagedEnterpriseScope,
@@ -547,7 +562,7 @@ function resolveScope(
   const resolution = resolveManagedEnterpriseScope(
     config,
     scope,
-    setupMode,
+    effectiveSetupMode(setupMode, scope),
     operation
   ) as ManagedEnterpriseScopeResolution;
   if (
@@ -714,66 +729,156 @@ type RoutingIdentity = Pick<
 
 export const PERSONAL_INFERENCE_ROUTE = "personal";
 
+/** The text scopes routes are tracked for. The vision override follows the agent scope. */
+const INFERENCE_ROUTE_SCOPES = [
+  "dictationCleanup",
+  "dictationAgent",
+  "dictationTranslation",
+  "noteFormatting",
+  "chatIntelligence",
+] as const;
+type InferenceRouteScope = (typeof INFERENCE_ROUTE_SCOPES)[number];
+
+/** What a dictation can send for text inference: cleanup, a command or selection edit, translation. */
+export const DICTATION_INFERENCE_SCOPES: readonly InferenceScope[] = [
+  "dictationCleanup",
+  "dictationAgent",
+  "dictationTranslation",
+];
+
+function routeScope(scope: InferenceScope): InferenceRouteScope {
+  return (scope === "dictationAgentVision" ? "dictationAgent" : scope) as InferenceRouteScope;
+}
+
+function routeScopes(scopes: InferenceScope | readonly InferenceScope[]): InferenceRouteScope[] {
+  return [...new Set((typeof scopes === "string" ? [scopes] : scopes).map(routeScope))];
+}
+
+// The settings store owns the member's setup mode and imports this module, so
+// it hands over a reader instead of being imported here.
+let readRoutingSetupMode = (): EnterpriseSetupMode => "auto";
+
 /**
- * Where text inference goes: the workspace's managed provider, or the member's
- * own setup. A personal route stays personal across workspace switches and
- * token rotations; main checks credentials again at dispatch.
+ * Whether `scope`'s text goes to the workspace's managed provider, or is held
+ * for it, in this identity state. Policy counts only where an Anthropic-only
+ * policy leaves personal setup nothing to run on; a same-account policy refresh
+ * keeps its verdict, so loading never flips a route.
  */
-export function inferenceRoutingKey(
-  state: RoutingIdentity = useEnterpriseIdentityStore.getState()
-): string {
-  const { accountId, workspaceId } = state;
+function routesToManagedProvider(
+  state: RoutingIdentity,
+  scope: InferenceRouteScope,
+  setupMode: EnterpriseSetupMode
+): boolean {
   // While the first fetch is pending the cold-start hint stands in, so loading never flips the route.
   const hinted =
     (state.status === "idle" || state.status === "loading") && !state.config
-      ? readPersistedScopes(accountId, workspaceId).managed
-      : [];
-  const managesText = [...state.managedScopes, ...state.enforcedScopes, ...hinted].some(
-    (scope) => scope !== "transcription"
+      ? readPersistedScopes(state.accountId, state.workspaceId)
+      : EMPTY_SCOPES;
+  if (state.enforcedScopes.includes(scope) || hinted.enforced.includes(scope)) return true;
+  if (!state.managedScopes.includes(scope) && !hinted.managed.includes(scope)) return false;
+  // A required record still routes in manual setup; an optional one does not.
+  const mode = effectiveSetupMode(setupMode, scope);
+  if (state.config)
+    return resolveManagedEnterpriseScope(state.config, scope, mode).kind !== "manual";
+  return mode !== "manual";
+}
+
+/**
+ * Where `scope`'s text inference goes: the workspace's managed provider, or the
+ * member's own setup. A personal route stays personal across workspace switches
+ * and token rotations; main checks credentials again at dispatch.
+ */
+export function inferenceRoutingKey(
+  scope: InferenceScope,
+  state: RoutingIdentity = useEnterpriseIdentityStore.getState(),
+  setupMode: EnterpriseSetupMode = readRoutingSetupMode()
+): string {
+  return routesToManagedProvider(state, routeScope(scope), setupMode)
+    ? `managed:${state.accountId}:${state.workspaceId}`
+    : PERSONAL_INFERENCE_ROUTE;
+}
+
+function currentRoutes(): Record<InferenceRouteScope, string> {
+  const state = useEnterpriseIdentityStore.getState();
+  const setupMode = readRoutingSetupMode();
+  return Object.fromEntries(
+    INFERENCE_ROUTE_SCOPES.map((scope) => [scope, inferenceRoutingKey(scope, state, setupMode)])
+  ) as Record<InferenceRouteScope, string>;
+}
+
+let inferenceRoutes = currentRoutes();
+const inferenceOwnerGenerations = Object.fromEntries(
+  INFERENCE_ROUTE_SCOPES.map((scope) => [scope, 0])
+) as Record<InferenceRouteScope, number>;
+const inferenceRouteListeners = new Set<{
+  scopes: InferenceRouteScope[] | null;
+  listener: () => void;
+}>();
+
+function reevaluateInferenceRoutes(): void {
+  const next = currentRoutes();
+  const left: InferenceRouteScope[] = [];
+  for (const scope of INFERENCE_ROUTE_SCOPES) {
+    // Leaving a managed route fences its work: that workspace's audio and text
+    // must not reach another provider. Personal work belongs to the member and
+    // may finish on the provider the workspace now manages.
+    if (
+      next[scope] !== inferenceRoutes[scope] &&
+      inferenceRoutes[scope] !== PERSONAL_INFERENCE_ROUTE
+    )
+      left.push(scope);
+  }
+  inferenceRoutes = next;
+  if (!left.length) return;
+  for (const scope of left) inferenceOwnerGenerations[scope]++;
+  for (const { scopes, listener } of [...inferenceRouteListeners])
+    if (!scopes || scopes.some((scope) => left.includes(scope))) listener();
+}
+useEnterpriseIdentityStore.subscribe(reevaluateInferenceRoutes);
+// An Anthropic-only policy decides whether personal setup can route at all.
+usePolicyStore.subscribe(reevaluateInferenceRoutes);
+
+/** Lets the settings store supply the member's setup mode and report changes to it. */
+export function bindInferenceRouteSetupMode(
+  read: () => EnterpriseSetupMode,
+  subscribe: (onChange: () => void) => unknown
+): void {
+  readRoutingSetupMode = read;
+  subscribe(reevaluateInferenceRoutes);
+  reevaluateInferenceRoutes();
+}
+
+/**
+ * Captures the routes of the scopes some work will use. The check turns false
+ * once any of them leaves the managed route it was on, and stays false even if
+ * that route is selected again.
+ */
+export function captureInferenceOwner(
+  scopes: InferenceScope | readonly InferenceScope[]
+): () => boolean {
+  const captured = routeScopes(scopes).map(
+    (scope) => [scope, inferenceOwnerGenerations[scope]] as const
   );
-  return managesText ? `managed:${accountId}:${workspaceId}` : PERSONAL_INFERENCE_ROUTE;
+  return () =>
+    captured.every(([scope, generation]) => inferenceOwnerGenerations[scope] === generation);
 }
 
-let inferenceRoute = inferenceRoutingKey();
-let inferenceOwnerGeneration = 0;
-const inferenceRouteListeners = new Set<() => void>();
-useEnterpriseIdentityStore.subscribe((current) => {
-  const route = inferenceRoutingKey(current);
-  if (route === inferenceRoute) return;
-  const left = inferenceRoute;
-  inferenceRoute = route;
-  // Leaving a managed route fences its work: that workspace's audio and text
-  // must not reach another provider. Personal work belongs to the member and
-  // may finish on the provider the workspace now manages.
-  if (left === PERSONAL_INFERENCE_ROUTE) return;
-  inferenceOwnerGeneration++;
-  for (const listener of inferenceRouteListeners) listener();
-});
-
-/** Work stays cancelled even if its original route is selected again. */
-export function captureInferenceOwner(): () => boolean {
-  const generation = inferenceOwnerGeneration;
-  return () => generation === inferenceOwnerGeneration;
+/** Whether work started on `route` may still run: it was personal, or `scope`'s managed route holds. */
+export function isInferenceRouteCurrent(route: string, scope: InferenceScope): boolean {
+  return route === PERSONAL_INFERENCE_ROUTE || route === inferenceRoutingKey(scope);
 }
 
-/** Whether work started on `route` may still run: it was personal, or its managed route holds. */
-export function isInferenceRouteCurrent(route: string): boolean {
-  return route === PERSONAL_INFERENCE_ROUTE || route === inferenceRoutingKey();
-}
-
-/** Fires when a managed route that running work started on is left. */
-export function subscribeInferenceRouteChange(listener: () => void): () => void {
-  inferenceRouteListeners.add(listener);
+/**
+ * Fires when one of `scopes` leaves a managed route that running work may have
+ * started on. Without scopes it fires for any of them.
+ */
+export function subscribeInferenceRouteChange(
+  listener: () => void,
+  scopes?: InferenceScope | readonly InferenceScope[]
+): () => void {
+  const entry = { scopes: scopes === undefined ? null : routeScopes(scopes), listener };
+  inferenceRouteListeners.add(entry);
   return () => {
-    inferenceRouteListeners.delete(listener);
-  };
-}
-
-export function subscribeInferenceBoundary(listener: () => void): () => void {
-  const offAuth = subscribeAuthBoundary(listener);
-  const offRoute = subscribeInferenceRouteChange(listener);
-  return () => {
-    offAuth();
-    offRoute();
+    inferenceRouteListeners.delete(entry);
   };
 }

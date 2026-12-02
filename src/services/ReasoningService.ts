@@ -298,10 +298,18 @@ class ReasoningService extends BaseReasoningService {
     config: T,
     fallbackScope: InferenceScope
   ): Promise<{ model: string; provider: P; config: T; isManaged: boolean }> {
-    const sameOwner = captureInferenceOwner();
-    await refreshEnterpriseIdentityForUse();
-    if (!sameOwner()) throw requestCancelledError();
     const inferenceScope = config.inferenceScope || fallbackScope;
+    const sameOwner = captureInferenceOwner(inferenceScope);
+    const requestGeneration = this.requestCancellationGeneration;
+    await refreshEnterpriseIdentityForUse();
+    // A cancel while the identity refreshed comes before any provider registered
+    // the request, so it is honored here or the request would still be sent.
+    if (
+      !sameOwner() ||
+      requestGeneration !== this.requestCancellationGeneration ||
+      isRequestCancelled(config.requestId)
+    )
+      throw requestCancelledError();
     const managed = getManagedScopeResolution(inferenceScope, getSettings().enterpriseSetupMode);
     if (managed.kind === "error") {
       throw Object.assign(new Error(managed.message), {
@@ -1888,7 +1896,9 @@ class ReasoningService extends BaseReasoningService {
       const settings = getSettings();
       // Mirrors processText's precedence: managed access outranks every manual route.
       const managed = getManagedScopeResolution("dictationCleanup", settings.enterpriseSetupMode);
-      if (managed.kind === "error") return false;
+      // A held managed scope still runs its route, which reports the policy
+      // message: a command is never pasted as text, nor cleanup skipped silently.
+      if (managed.kind === "error") return true;
       if (managed.kind === "managed") {
         logger.logReasoning("API_KEY_CHECK", { managedEnterprise: true });
         return true;

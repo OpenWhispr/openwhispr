@@ -451,10 +451,11 @@ export function createChatTurnEngine(
     options?: SendToAIOptions
   ): Promise<void> => {
     cancel({ explicit: true });
-    const sameRoute = captureInferenceOwner();
+    const turnOptions = getOptions();
+    const routeScope = turnOptions.inferenceScope ?? "chatIntelligence";
+    const sameRoute = captureInferenceOwner(routeScope);
     const sendNumber = ++latestSend;
     const stopsAtStart = stops;
-    const turnOptions = getOptions();
     const pendingWriteGuard = window.electronAPI.getNoteWriteGuard?.().catch(() => null);
     const { claimConversation } = turnOptions;
     const claim =
@@ -525,7 +526,7 @@ export function createChatTurnEngine(
     // reply is kept: the conversation belongs to the account, which is unchanged.
     const offRouteChange = subscribeInferenceRouteChange(() => {
       if (current === control) cancel({ explicit: false });
-    });
+    }, routeScope);
     const isCurrent = (): boolean => current === control && ownerCurrent();
     const cancelled = (): boolean => control.controller.signal.aborted || !ownerCurrent();
     const setMessages: ChatTurnSink["setMessages"] = (update) => {

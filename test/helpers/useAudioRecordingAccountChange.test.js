@@ -27,7 +27,8 @@ export default class FakeAudioManager {
   }
   cancelPreparedMicCapture() {}
   cleanup() {}
-  async saveTranscription() {
+  async saveTranscription(...args) {
+    (this.saved ||= []).push(args);
     return true;
   }
 }
@@ -194,7 +195,7 @@ test("a managed command carries the time, route and workspace it was spoken unde
   await React.act(async () => {
     await manager.callbacks.onTranscriptionComplete(
       { ...voiceCommandResult },
-      captureInferenceOwner()
+      captureInferenceOwner(["dictationCleanup", "dictationAgent", "dictationTranslation"])
     );
   });
 
@@ -213,7 +214,7 @@ test("a personal command carries its route and no workspace for main to check", 
   await React.act(async () => {
     await manager.callbacks.onTranscriptionComplete(
       { ...voiceCommandResult },
-      captureInferenceOwner()
+      captureInferenceOwner(["dictationCleanup", "dictationAgent", "dictationTranslation"])
     );
   });
 
@@ -237,7 +238,7 @@ for (const [route, identity, kept] of [
     await React.act(async () => {
       await manager.callbacks.onTranscriptionComplete(
         { ...voiceCommandResult },
-        captureInferenceOwner()
+        captureInferenceOwner(["dictationCleanup", "dictationAgent", "dictationTranslation"])
       );
     });
     assert.equal(commands.length, kept ? 1 : 0);
@@ -315,3 +316,48 @@ test("with local history off, the dropped command's notice doesn't promise a sav
     en.hooks.audioRecording.commandAccountChanged.descriptionNotSaved
   );
 });
+
+for (const keepHistory of [true, false]) {
+  test(`a dictation whose managed route was left is ${keepHistory ? "kept in history" : "not saved"}, never pasted`, async (t) => {
+    const { manager, commands, toasts, useEnterpriseIdentityStore, captureInferenceOwner } =
+      await renderHook(t, false, { keepHistory });
+    useEnterpriseIdentityStore.setState({
+      ...managedIdentity,
+      managedScopes: ["dictationCleanup"],
+    });
+    const sameOwner = captureInferenceOwner([
+      "dictationCleanup",
+      "dictationAgent",
+      "dictationTranslation",
+    ]);
+    useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b", managedScopes: [] });
+    await React.act(async () => {
+      await manager.callbacks.onTranscriptionComplete(
+        {
+          success: true,
+          text: "Cleaned under the workspace",
+          rawText: "cleaned under the workspace",
+          clientTranscriptionId: "dictation-1",
+          analyticsOccurredAt: "2026-12-01T10:00:00.000Z",
+        },
+        sameOwner
+      );
+    });
+    assert.deepEqual(manager.saved, [
+      [
+        "Cleaned under the workspace",
+        "cleaned under the workspace",
+        { clientTranscriptionId: "dictation-1", analyticsOccurredAt: "2026-12-01T10:00:00.000Z" },
+      ],
+    ]);
+    assert.equal(commands.length, 0);
+    assert.deepEqual(
+      toasts.map((toast) => toast.description),
+      [
+        keepHistory
+          ? en.hooks.audioRecording.workspaceChanged.descriptionSaved
+          : en.hooks.audioRecording.workspaceChanged.description,
+      ]
+    );
+  });
+}

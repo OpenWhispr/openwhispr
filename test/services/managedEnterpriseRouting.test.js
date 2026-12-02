@@ -573,7 +573,8 @@ test("managed Anthropic dispatches every text scope through enterprise IPC", asy
   });
   window.electronAPI.getAnthropicKey = readPersonalKey;
   window.electronAPI.getOpenAIKey = readPersonalKey;
-  assert.equal(await service.isAvailable(), false);
+  // The route still runs, to report the policy message instead of skipping cleanup.
+  assert.equal(await service.isAvailable(), true);
   assert.equal(readPersonalKey.mock.callCount(), 0);
   const AudioManager = (await vite.ssrLoadModule("/helpers/audioManager.js")).default;
   useSettingsStore.setState({ useCleanupModel: true, useDictationAgent: false });
@@ -618,4 +619,87 @@ test("enterprise chat cancellation never starts an aborted request and releases 
   assert.equal(subscribed, 0);
   assert.equal(cancel.mock.callCount(), 1);
   assert.equal(cancel.mock.calls[0].arguments[0], started.mock.calls[0].arguments[0].streamId);
+});
+
+test("a managed chat turn's tool steps keep its workspace and follow a token rotation", async (t) => {
+  const started = [];
+  let listener;
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        onEnterpriseStreamPart: (next) => {
+          listener = next;
+          return () => {};
+        },
+        enterpriseStreamStart: async (payload) => {
+          started.push(payload);
+          listener({ streamId: payload.streamId, done: true });
+          return { success: true };
+        },
+      },
+    },
+  });
+  const vite = await createRendererServer(t, { cachePrefix: "managed-chat-steps-" });
+  const { createEnterpriseChatModel } = await vite.ssrLoadModule(
+    "/services/ai/enterpriseChatModel.ts"
+  );
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  usePolicyStore.setState({
+    status: "managed",
+    policy: buildPolicy({ llmModes: ["enterprise"], llmEnterpriseProviders: ["anthropic"] }),
+  });
+  const config = (workspaceId, generation) => ({
+    workspaceId,
+    version: 1,
+    generation,
+    providers: [
+      {
+        provider: "anthropic",
+        mode: "managed_required",
+        allowManualSetup: false,
+        version: 1,
+        config: {
+          allowedModels: ["claude-haiku-4-5"],
+          scopeDefaults: { chatIntelligence: "claude-haiku-4-5" },
+        },
+      },
+    ],
+  });
+  useEnterpriseIdentityStore.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "ready",
+    config: config("workspace-a", 1),
+  });
+  const model = createEnterpriseChatModel("anthropic", "claude-haiku-4-5");
+  const step = async () => {
+    const { stream } = await model.doStream({ prompt: [] });
+    const reader = stream.getReader();
+    while (!(await reader.read()).done);
+  };
+  await step();
+  useEnterpriseIdentityStore.setState({ authGeneration: 2, config: config("workspace-a", 2) });
+  await step();
+  assert.deepEqual(
+    started.map(({ config: { managedContext } }) => [
+      managedContext.workspaceId,
+      managedContext.authGeneration,
+      managedContext.generation,
+    ]),
+    [
+      ["workspace-a", 1, 1],
+      ["workspace-a", 2, 2],
+    ],
+    "a later step carries the rotated token and the current configuration"
+  );
+  useEnterpriseIdentityStore.setState({
+    workspaceId: "workspace-b",
+    config: config("workspace-b", 1),
+  });
+  await assert.rejects(step(), { code: "MANAGED_CONFIG_CHANGED" });
+  assert.equal(started.length, 2, "a step never moves to another workspace");
 });

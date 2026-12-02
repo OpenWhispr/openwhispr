@@ -328,6 +328,11 @@ test(
       });
     assert.equal((await run({ managedContext: undefined })).success, false);
     assert.equal(dispatch.mock.callCount(), 0);
+    // The workspace becomes Enterprise while the app runs: its personal-scope
+    // binding is retired, and managed requests still dispatch afterwards.
+    const scope = { accountId: "account-a", workspaceId: "workspace-a", authGeneration: 1 };
+    identityOptions.broadcast({ ...scope, config: null, code: "ENTERPRISE_REQUIRED" });
+    identityOptions.broadcast({ ...scope, config: { generation: 1, providers: [] }, code: null });
     const pending = run({ requestId: "recording" });
     const signal = await entered.promise;
     const enteredNote = Promise.withResolvers();
@@ -402,7 +407,14 @@ test(
         model: "claude-haiku-5-5",
         generation: 1,
         version: 1,
-        config: { allowedModels: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-haiku-4-5"] },
+        config: {
+          allowedModels: [
+            "claude-haiku-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-4-5",
+            "claude-haiku-5-5-20261015",
+          ],
+        },
         anthropicRelay: {
           baseURL: "https://api.example.test/relay",
           signal: new AbortController().signal,
@@ -431,6 +443,8 @@ test(
         ["claude-sonnet-5-5", true, { type: "between_tools" }],
         ["claude-haiku-4-5", true, undefined],
         ["claude-haiku-5-5", false, undefined],
+        // An administrator may approve a pinned revision of a catalog model.
+        ["claude-haiku-5-5-20261015", true, { type: "disabled" }],
       ]) {
         const result = await handlers.get("process-enterprise-reasoning")(
           { sender },

@@ -1,5 +1,6 @@
 import {
   captureInferenceOwner,
+  DICTATION_INFERENCE_SCOPES,
   getManagedScopeResolution,
   refreshEnterpriseIdentityForUse,
 } from "../stores/enterpriseIdentityStore.ts";
@@ -1761,7 +1762,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     return stream;
   }
 
-  async startRecording(forceDefaultMic = false, sameOwner = captureInferenceOwner()) {
+  async startRecording(
+    forceDefaultMic = false,
+    sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES)
+  ) {
     let prepared = null;
     let preparedAdopted = false;
     let freshTap = null;
@@ -2382,11 +2386,23 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
   _startProcessingPipeline() {
     const pipeline = {
-      sameOwner: this._recordingOwner ?? captureInferenceOwner(),
+      sameOwner: this._recordingOwner ?? captureInferenceOwner(DICTATION_INFERENCE_SCOPES),
       cancellationGeneration: this._processingCancellationGeneration ?? 0,
     };
     this._activeProcessingPipeline = pipeline;
     return pipeline;
+  }
+
+  // A dictation fenced off a managed route it left is never sent anywhere else.
+  // Its own audio and any transcript wait in history for a retry instead.
+  _keepRouteFencedDictation(sameOwner, metadata = {}, transcript = "", audioBlob = null) {
+    if (sameOwner() || (!audioBlob && !transcript)) return undefined;
+    return this.saveFailedTranscription(
+      "Your account or workspace changed while you were dictating.",
+      "WORKSPACE_CHANGED",
+      metadata,
+      { transcript, audioBlob }
+    );
   }
 
   _shouldAbandonProcessingPipeline(pipeline) {
@@ -2481,7 +2497,15 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       const refresh = refreshEnterpriseIdentityForUse();
       if (refresh) {
         await refresh;
-        if (wasCancelled()) return;
+        if (wasCancelled()) {
+          pipeline.resultHandled = this._keepRouteFencedDictation(
+            pipeline.sameOwner,
+            metadata,
+            "",
+            audioBlob
+          );
+          return;
+        }
         settings = getSettings();
       }
       const useLocalWhisper = settings.useLocalWhisper;
@@ -2567,6 +2591,12 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       }
 
       if (wasCancelled() || !this.isProcessing) {
+        pipeline.resultHandled = this._keepRouteFencedDictation(
+          pipeline.sameOwner,
+          metadata,
+          result?.text || "",
+          audioBlob
+        );
         return;
       }
 
@@ -2596,7 +2626,15 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       // waits for it, so a main process that hangs on the paste or the save
       // can't take the audio with it.
       await this._completeActivationCapture(pipeline.activationCapture, result);
-      if (wasCancelled()) return;
+      if (wasCancelled()) {
+        pipeline.resultHandled = this._keepRouteFencedDictation(
+          pipeline.sameOwner,
+          metadata,
+          result.text || "",
+          audioBlob
+        );
+        return;
+      }
       this._recordDictationCompleted(result);
       pipeline.resultHandled = this.onTranscriptionComplete?.(result, pipeline.sameOwner);
 
@@ -2631,8 +2669,15 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
       if (wasCancelled()) {
         // The user cancelled mid-pipeline; the aborted request's rejection is
-        // the expected outcome, not a failure to report or persist.
+        // the expected outcome, not a failure to report or persist. A route
+        // change is no choice of the user's, so that recording is kept.
         logger.info("Transcription cancelled by user", { errorAtMs }, "performance");
+        pipeline.resultHandled = this._keepRouteFencedDictation(
+          pipeline.sameOwner,
+          metadata,
+          typeof error?.transcript === "string" ? error.transcript : "",
+          audioBlob
+        );
         return;
       }
 
@@ -3509,10 +3554,17 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     const useReasoning =
       !!s.useCleanupModel || dictationAgentReachable(s) || translationChainReachable(s);
     const now = Date.now();
+    // A managed setup that loads, fails or changes provider decides the answer anew.
+    const managedKey = (() => {
+      const managed = getManagedScopeResolution("dictationCleanup", s.enterpriseSetupMode);
+      return managed.kind === "managed" ? `managed:${managed.provider}` : managed.kind;
+    })();
     const cacheValid =
       this.reasoningAvailabilityCache &&
       now < this.reasoningAvailabilityCache.expiresAt &&
-      this.cachedReasoningPreference === useReasoning;
+      this.cachedReasoningPreference === useReasoning &&
+      this.cachedReasoningManagedKey === managedKey;
+    this.cachedReasoningManagedKey = managedKey;
 
     if (cacheValid) {
       return this.reasoningAvailabilityCache.value;
@@ -5212,13 +5264,17 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     errorMessage,
     errorCode = null,
     metadata = {},
-    { transcript = "", clientTranscriptionId } = {}
+    { transcript = "", clientTranscriptionId, audioBlob = this.lastAudioBlob } = {}
   ) {
+    // A caller that names its own audio leaves the last recording's to its owner.
+    const ownsLastAudio = audioBlob === this.lastAudioBlob;
     const { dataRetentionEnabled, audioRetentionDays } = getEffectiveRetentionPreferences();
     if (!dataRetentionEnabled) {
       logger.debug("Skipping failed transcription save — data retention disabled", {}, "audio");
-      this.lastAudioBlob = null;
-      this.lastAudioMetadata = null;
+      if (ownsLastAudio) {
+        this.lastAudioBlob = null;
+        this.lastAudioMetadata = null;
+      }
       return;
     }
 
@@ -5241,13 +5297,13 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         }
       );
 
-      if (result?.id && this.lastAudioBlob) {
+      if (result?.id && audioBlob) {
         if (audioRetentionDays > 0) {
           try {
             const durationMs = metadata?.durationSeconds
               ? Math.round(metadata.durationSeconds * 1000)
               : null;
-            const arrayBuffer = await this.lastAudioBlob.arrayBuffer();
+            const arrayBuffer = await audioBlob.arrayBuffer();
             await window.electronAPI.saveTranscriptionAudio(result.id, arrayBuffer, {
               durationMs,
               provider: null,
@@ -5263,8 +5319,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
             );
           }
         }
-        this.lastAudioBlob = null;
-        this.lastAudioMetadata = null;
+        if (ownsLastAudio) {
+          this.lastAudioBlob = null;
+          this.lastAudioMetadata = null;
+        }
       }
     } catch (error) {
       logger.error(
@@ -5762,7 +5820,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     return route === "language_unsupported" ? route : undefined;
   }
 
-  async startStreamingRecording(forceDefaultMic = false, sameOwner = captureInferenceOwner()) {
+  async startStreamingRecording(
+    forceDefaultMic = false,
+    sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES)
+  ) {
     let acquiredStream = null;
     let usedPreparedCapture = false;
     let sessionId = null;
@@ -6465,7 +6526,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
     const providerName = this.getActiveStreamingProviderName();
     const cancellationGeneration = this._streamingCancellationGeneration;
-    const sameOwner = this._recordingOwner ?? captureInferenceOwner();
+    const sameOwner = this._recordingOwner ?? captureInferenceOwner(DICTATION_INFERENCE_SCOPES);
     const wasCancelled = () =>
       !sameOwner() || cancellationGeneration !== this._streamingCancellationGeneration;
     const abandonFinalization = async () => {
@@ -6513,6 +6574,16 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
     const t0 = performance.now();
     let finalText = this.streamingFinalText || "";
+    // Fenced off a managed route it left: the transcript stays on this device, never sent on.
+    const keepFencedTranscript = () => {
+      void this._keepRouteFencedDictation(
+        sameOwner,
+        { durationSeconds, analyticsOccurredAt: analyticsOccurredAt.toISOString() },
+        finalText || "",
+        fallbackBlob
+      );
+      return true;
+    };
 
     const provider = this.getStreamingProvider(providerName);
     let acknowledgedFinal = null;
@@ -6648,7 +6719,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     }
 
     this.cleanupStreamingListeners(sessionId);
-    if (wasCancelled()) return true;
+    if (wasCancelled()) return keepFencedTranscript();
 
     logger.info(
       "Streaming stop timing",
@@ -6774,7 +6845,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           },
           wasCancelled
         );
-        if (wasCancelled()) return true;
+        if (wasCancelled()) return keepFencedTranscript();
         if (batchResult?.text) {
           finalText = batchResult.text;
           usedBatchFallback = true;
@@ -6786,7 +6857,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           );
         }
       } catch (languageFallbackErr) {
-        if (wasCancelled()) return true;
+        if (wasCancelled()) return keepFencedTranscript();
         failLanguageFallback(languageFallbackErr);
       }
     }
@@ -6799,7 +6870,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       const reasoningStart = performance.now();
       const agentName = getAgentName();
       const screenContext = this.voiceAgentRequested ? await this.consumeScreenContext() : null;
-      if (wasCancelled()) return true;
+      if (wasCancelled()) return keepFencedTranscript();
       const route = resolveReasoningRoute(
         finalText,
         stSettings,
@@ -6959,7 +7030,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           usedCloudReasoning = chainResult.usedCloudReasoning || usedCloudReasoning;
         }
       } catch (reasonError) {
-        if (wasCancelled()) return true;
+        if (wasCancelled()) return keepFencedTranscript();
         if (reasonError.selectionEditFatal) {
           this.pendingSelectionEdit = null;
           attachTranscript(reasonError, rawStreamingText);
@@ -6984,7 +7055,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         }
         if (route.kind === "agent") this._notifyAgentReasoningFailed();
       }
-      if (wasCancelled()) return true;
+      if (wasCancelled()) return keepFencedTranscript();
     }
 
     // If streaming produced no text, fall back to batch — routed so BYOK audio
@@ -7056,7 +7127,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
                   wasCancelled
                 )
               : await this.processWithOpenAIAPI(fallbackBlob, { durationSeconds }, wasCancelled);
-          if (wasCancelled()) return true;
+          if (wasCancelled()) return keepFencedTranscript();
           if (batchResult?.text) {
             finalText = batchResult.text;
             usedBatchFallback = true;
@@ -7066,7 +7137,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           }
         } catch (fallbackErr) {
           // The cancelled upload's rejection is the expected outcome.
-          if (wasCancelled()) return true;
+          if (wasCancelled()) return keepFencedTranscript();
           logger.error("Batch fallback failed", { error: fallbackErr.message }, "streaming");
           failBatchFallback(fallbackErr);
         }
@@ -7079,7 +7150,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         finalText = await this.finalizeChineseScript(finalText, stSettings, {
           afterCleanup: scriptHandled,
         });
-        if (wasCancelled()) return true;
+        if (wasCancelled()) return keepFencedTranscript();
       }
       const tBeforePaste = performance.now();
       const clientTotalMs = Math.round(tBeforePaste - t0);
@@ -7094,7 +7165,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         provider: batchFallbackResult?.source || `${providerName}-streaming`,
         model: batchFallbackResult ? null : streamingSttModel || null,
       };
-      if (wasCancelled()) return true;
+      if (wasCancelled()) return keepFencedTranscript();
       const completion = {
         success: true,
         rawText: batchFallbackResult?.rawText ?? rawStreamingText,
@@ -7102,7 +7173,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         selectionEdit: this.pendingSelectionEdit,
       };
       await this._completeActivationCapture(delivery.activationCapture, completion);
-      if (wasCancelled()) return true;
+      if (wasCancelled()) return keepFencedTranscript();
       this._recordDictationCompleted({
         ...completion,
         clientTranscriptionId,

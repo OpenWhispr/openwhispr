@@ -801,7 +801,9 @@ function createAnthropicHarness(t, respond) {
     proxyFetch: async (_url, init) => {
       if (init.method === "GET") {
         harness.configCalls += 1;
-        return jsonResponse({ data: harness.config });
+        return harness.configStatus
+          ? jsonResponse({ error: "refused" }, harness.configStatus)
+          : jsonResponse({ data: harness.config });
       }
       harness.sent.push(init);
       return respond();
@@ -934,7 +936,7 @@ for (const [status, code] of [
   [404, "PROVIDER_NOT_CONFIGURED"],
   [403, "PROVIDER_NOT_ALLOWED"],
 ]) {
-  test(`a ${code} relay refusal still evicts the workspace envelope`, async (t) => {
+  test(`a ${code} relay refusal refetches the workspace envelope instead of emptying it`, async (t) => {
     let refused = false;
     const harness = createAnthropicHarness(t, () =>
       refused ? jsonResponse({ error: "secret upstream details", code }, status) : jsonResponse({})
@@ -942,15 +944,57 @@ for (const [status, code] of [
     const { anthropicRelay } = await harness.manager.resolveProvider(chatRequest());
     await anthropicRelay.send(relayBody);
     refused = true;
-    await assert.rejects(anthropicRelay.send(relayBody), { status, code });
-    assert.ok(harness.sent[0].signal.aborted);
+    // The workspace removed Anthropic; its other providers stay as they were.
+    harness.config = { ...anthropicConfig(3, 2), providers: [] };
+    // The first refusal also stops the other request sent under the same record.
+    const settled = await Promise.allSettled([
+      anthropicRelay.send(relayBody),
+      anthropicRelay.send(relayBody),
+    ]);
+    assert.deepEqual(
+      settled.map((result) => result.status),
+      ["rejected", "rejected"]
+    );
+    assert.ok(settled.some((result) => result.reason?.code === code));
+    assert.ok(harness.sent[0].signal.aborted, "streams sent under the refused record stop");
+    await harness.manager.getConfig(chatRequest());
+    assert.equal(harness.configCalls, 2, "concurrent refusals share one refetch");
     assert.equal(harness.snapshots.length, 2);
-    assert.equal(harness.snapshots[1].config, null);
-    assert.equal(harness.snapshots[1].code, code);
-    assert.equal(harness.snapshots[1].enforcementRequired, true);
-    assert.deepEqual(JSON.parse(fs.readFileSync(harness.cachePath, "utf8")).entries, []);
+    assert.ok(
+      harness.snapshots.every((snapshot) => snapshot.config !== null),
+      "no refusal broadcasts an empty envelope that would claim nothing is enforced"
+    );
+    assert.deepEqual(harness.snapshots[1].config.providers, []);
+    assert.equal(JSON.parse(fs.readFileSync(harness.cachePath, "utf8")).entries.length, 1);
   });
 }
+
+test("a relay refusal whose refetch is refused evicts with the enforcement it last held", async (t) => {
+  let refused = false;
+  const harness = createAnthropicHarness(t, () =>
+    refused
+      ? jsonResponse({ error: "secret upstream details", code: "PROVIDER_NOT_ALLOWED" }, 403)
+      : jsonResponse({})
+  );
+  const { anthropicRelay } = await harness.manager.resolveProvider(chatRequest());
+  await anthropicRelay.send(relayBody);
+  refused = true;
+  const fetchConfig = harness.manager.getConfig;
+  // Membership was revoked: the config request is refused as well.
+  harness.configStatus = 403;
+  const settled = await Promise.allSettled([
+    anthropicRelay.send(relayBody),
+    anthropicRelay.send(relayBody),
+  ]);
+  assert.ok(settled.every((result) => result.status === "rejected"));
+  await fetchConfig(chatRequest()).catch(() => {});
+  const evictions = harness.snapshots.filter((snapshot) => snapshot.config === null);
+  assert.ok(evictions.length >= 1);
+  for (const eviction of evictions) {
+    assert.equal(eviction.enforcementRequired, true);
+    assert.ok(eviction.enforcedScopes.includes("chatIntelligence"));
+  }
+});
 
 test("only an Anthropic version change cancels open relay streams", async (t) => {
   const harness = createAnthropicHarness(t, () => jsonResponse({}));

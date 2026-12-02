@@ -82,6 +82,64 @@ test("Anthropic-only members can select approved models and never see a key setu
   assert.deepEqual(setupControls(), []);
 });
 
+test("personal setup is not offered, and cannot strand a member, under an Anthropic-only policy", async (t) => {
+  const panel = await mountSettingsPanel(t, {
+    module: "/components/settings/InferenceConfigEditor.tsx",
+    props: { scope: "dictationCleanup" },
+    settings: { enterpriseSetupMode: "manual" },
+    policy: {
+      status: "managed",
+      policy: managedPolicy({
+        llm: { allowedModes: ["enterprise"], allowedEnterpriseProviders: ["anthropic"] },
+      }),
+    },
+  });
+  const { useEnterpriseIdentityStore } = await panel.vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  await act(() =>
+    useEnterpriseIdentityStore.setState({
+      accountId: "member",
+      authGeneration: 1,
+      workspaceId: "test-workspace",
+      status: "ready",
+      config: {
+        workspaceId: "test-workspace",
+        version: 1,
+        generation: 1,
+        providers: [
+          {
+            provider: "anthropic",
+            mode: "managed_default",
+            allowManualSetup: true,
+            version: 1,
+            config: {
+              allowedModels: ["claude-haiku-4-5"],
+              scopeDefaults: { dictationCleanup: "claude-haiku-4-5" },
+            },
+          },
+        ],
+      },
+    })
+  );
+  assert.equal(panel.find((node) => node.props?.role === "alert").length, 0);
+  assert.deepEqual(
+    panel
+      .find((node) => typeof node.props?.onValueChange === "function")
+      .map((node) => node.props.value),
+    ["claude-haiku-4-5"],
+    "a member who once chose personal setup still gets the approved model"
+  );
+  assert.deepEqual(
+    panel.find(
+      (node) =>
+        node.props?.children === "settingsPage.aiModels.managedEnterprise.usePersonalSetup" &&
+        node.props.onClick
+    ),
+    []
+  );
+});
+
 test("managed workspaces only offer enterprise providers supported by desktop policy", async (t) => {
   const panel = await mountSettingsPanel(t, {
     module: modulePath,

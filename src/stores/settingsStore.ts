@@ -115,7 +115,7 @@ import {
   WHISPER_DECODER_PROMPT_CHARS,
 } from "../utils/dictionaryPromptCap";
 import type { EnterpriseSetupMode } from "../types/enterpriseIdentity";
-import { getManagedScopeResolution } from "./enterpriseIdentityStore";
+import { bindInferenceRouteSetupMode, getManagedScopeResolution } from "./enterpriseIdentityStore";
 import { syncAfterLocalWrite } from "../services/syncAfterLocalWrite";
 
 let _ReasoningService: typeof import("../services/ReasoningService").default | null = null;
@@ -3162,6 +3162,15 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       s.setChatAgentCloudMode(settings.chatAgentCloudMode);
   },
 }));
+
+// Choosing personal setup moves optional managed scopes to the member's own route.
+bindInferenceRouteSetupMode(
+  () => useSettingsStore.getState().enterpriseSetupMode,
+  (onChange) =>
+    useSettingsStore.subscribe((state, previous) => {
+      if (state.enterpriseSetupMode !== previous.enterpriseSetupMode) onChange();
+    })
+);
 
 // Which shared words reach the prompt also depends on the personal words and
 // snippet triggers ahead of them and on the script bias beside them, so main's

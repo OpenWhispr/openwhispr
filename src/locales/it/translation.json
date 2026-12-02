@@ -1027,7 +1027,8 @@
       },
       "workspaceChanged": {
         "title": "Dettatura interrotta",
-        "description": "Il tuo workspace è cambiato mentre dettavi."
+        "description": "Il tuo account o workspace è cambiato mentre dettavi.",
+        "descriptionSaved": "Il tuo account o workspace è cambiato mentre dettavi. La trascrizione si trova nella tua cronologia."
       },
       "micDisconnected": {
         "title": "Microfono disconnesso",

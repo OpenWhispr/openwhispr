@@ -566,7 +566,7 @@ export function runBackgroundAction(
   const runId = crypto.randomUUID();
   activeRuns.set(noteId, runId);
   const releaseRequests = trackRequest(runId);
-  const sameOwner = captureInferenceOwner();
+  const sameOwner = captureInferenceOwner("noteFormatting");
   const cancelOwnedRun = (): void => {
     if (activeRuns.get(noteId) === runId) cancelAction(noteId);
   };

@@ -554,11 +554,16 @@ export function resolveEffectivePolicySelection(
     };
   }
   if (mode === "enterprise") {
+    // Personal Anthropic shares its id with workspace-managed Anthropic, which
+    // has no manual route, so a text provider chosen in another mode never
+    // carries into enterprise mode.
+    const carriesOver = selection.mode === "enterprise" || scope !== "llm";
     return {
       mode,
-      provider: allowedEnterpriseProviders.includes(selection.provider)
-        ? selection.provider
-        : allowedEnterpriseProviders[0],
+      provider:
+        carriesOver && allowedEnterpriseProviders.includes(selection.provider)
+          ? selection.provider
+          : allowedEnterpriseProviders[0],
     };
   }
   return { mode, provider: selection.provider };

@@ -705,33 +705,162 @@ test("the inference route changes only when work leaves a managed route", async 
     workspaceId: "workspace-a",
     authGeneration: 1,
   });
-  const personal = captureInferenceOwner();
-  assert.equal(inferenceRoutingKey(), store.PERSONAL_INFERENCE_ROUTE);
+  const personal = captureInferenceOwner("chatIntelligence");
+  assert.equal(inferenceRoutingKey("chatIntelligence"), store.PERSONAL_INFERENCE_ROUTE);
   useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
   useEnterpriseIdentityStore.setState({ authGeneration: 2 });
   assert.equal(personal(), true, "a personal workspace switch or token rotation fences nothing");
 
   // The cold-start hint routes a loading workspace as managed; entering one fences nothing.
   useEnterpriseIdentityStore.setState({ workspaceId: "workspace-c", status: "loading" });
-  const route = inferenceRoutingKey();
+  const route = inferenceRoutingKey("chatIntelligence");
   assert.equal(route, "managed:account-a:workspace-c");
   assert.equal(personal(), true);
-  const managed = captureInferenceOwner();
+  const managed = captureInferenceOwner("chatIntelligence");
   const refreshing = useEnterpriseIdentityStore.getState().refresh("account-a", "workspace-c", 3);
   assert.equal(managed(), true, "a token rotation's refresh keeps the managed route");
   answer();
   await refreshing;
-  assert.equal(inferenceRoutingKey(), route);
+  assert.equal(inferenceRoutingKey("chatIntelligence"), route);
   assert.equal(managed(), true);
   assert.equal(left, 0);
 
   useEnterpriseIdentityStore.setState({ workspaceId: "workspace-d", status: "idle", config: null });
   assert.equal(managed(), false);
   assert.equal(left, 1);
-  assert.equal(isInferenceRouteCurrent(route), false);
-  assert.equal(isInferenceRouteCurrent(store.PERSONAL_INFERENCE_ROUTE), true);
+  assert.equal(isInferenceRouteCurrent(route, "chatIntelligence"), false);
+  assert.equal(isInferenceRouteCurrent(store.PERSONAL_INFERENCE_ROUTE, "chatIntelligence"), true);
 
   useEnterpriseIdentityStore.setState({ workspaceId: "workspace-c" });
-  assert.equal(isInferenceRouteCurrent(route), true);
+  assert.equal(isInferenceRouteCurrent(route, "chatIntelligence"), true);
   assert.equal(managed(), false, "work stays cancelled when its route comes back");
+});
+
+function optionalCleanupConfig(workspaceId) {
+  const config = structuredClone(bedrockRequired);
+  config.workspaceId = workspaceId;
+  config.providers[0] = {
+    ...config.providers[0],
+    mode: "managed_default",
+    allowManualSetup: true,
+    config: {
+      ...config.providers[0].config,
+      scopeDefaults: { dictationCleanup: "m" },
+    },
+  };
+  return config;
+}
+
+test("a workspace switch fences only the scopes that left a managed route", async (t) => {
+  const { useEnterpriseIdentityStore, store } = await boot(t);
+  const { captureInferenceOwner, inferenceRoutingKey } = store;
+  let chatLeft = 0;
+  let dictationLeft = 0;
+  t.after(store.subscribeInferenceRouteChange(() => chatLeft++, "chatIntelligence"));
+  t.after(
+    store.subscribeInferenceRouteChange(() => dictationLeft++, store.DICTATION_INFERENCE_SCOPES)
+  );
+  useEnterpriseIdentityStore.setState({
+    accountId: "account-a",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "ready",
+    config: optionalCleanupConfig("workspace-a"),
+    managedScopes: ["dictationCleanup"],
+  });
+  assert.equal(inferenceRoutingKey("dictationCleanup"), "managed:account-a:workspace-a");
+  assert.equal(inferenceRoutingKey("chatIntelligence"), store.PERSONAL_INFERENCE_ROUTE);
+  const chat = captureInferenceOwner("chatIntelligence");
+  const dictation = captureInferenceOwner(store.DICTATION_INFERENCE_SCOPES);
+
+  useEnterpriseIdentityStore.setState({
+    workspaceId: "workspace-b",
+    status: "ready",
+    config: null,
+    managedScopes: [],
+  });
+  assert.equal(chat(), true, "chat on the member's own provider keeps running");
+  assert.equal(chatLeft, 0);
+  assert.equal(dictation(), false, "a dictation cleaned up by the managed provider stops");
+  assert.equal(dictationLeft, 1);
+});
+
+test("personal setup routes optional managed scopes to the member's own setup", async (t) => {
+  const { useEnterpriseIdentityStore, store } = await boot(t);
+  const { captureInferenceOwner, inferenceRoutingKey } = store;
+  let setupMode = "auto";
+  let setupModeChanged = () => {};
+  store.bindInferenceRouteSetupMode(
+    () => setupMode,
+    (onChange) => {
+      setupModeChanged = onChange;
+    }
+  );
+  t.after(() =>
+    store.bindInferenceRouteSetupMode(
+      () => "auto",
+      () => {}
+    )
+  );
+  useEnterpriseIdentityStore.setState({
+    accountId: "account-a",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "ready",
+    config: optionalCleanupConfig("workspace-a"),
+    managedScopes: ["dictationCleanup"],
+  });
+  const managed = captureInferenceOwner("dictationCleanup");
+  setupMode = "manual";
+  setupModeChanged();
+  assert.equal(inferenceRoutingKey("dictationCleanup"), store.PERSONAL_INFERENCE_ROUTE);
+  assert.equal(managed(), false, "work begun on the managed route stops when it is left");
+
+  const personal = captureInferenceOwner("dictationCleanup");
+  useEnterpriseIdentityStore.setState({
+    workspaceId: "workspace-b",
+    config: null,
+    managedScopes: [],
+  });
+  assert.equal(personal(), true, "a workspace switch leaves personal-setup work alone");
+
+  // A required record still routes in manual setup.
+  useEnterpriseIdentityStore.setState({
+    workspaceId: "workspace-a",
+    config: bedrockRequired,
+    managedScopes: SCOPES,
+  });
+  assert.equal(inferenceRoutingKey("chatIntelligence"), "managed:account-a:workspace-a");
+});
+
+test("an Anthropic-only policy routes a member who chose personal setup to the workspace's Anthropic", async (t) => {
+  const { useEnterpriseIdentityStore, usePolicyStore, getManagedScopeResolution, store } =
+    await boot(t);
+  const config = anthropicConfig("workspace-a");
+  config.providers[0] = { ...config.providers[0], mode: "managed_default", allowManualSetup: true };
+  useEnterpriseIdentityStore.setState({
+    accountId: "account-a",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "ready",
+    config,
+    managedScopes: SCOPES,
+  });
+
+  usePolicyStore.setState({ policy: anthropicPolicy });
+  const chosen = getManagedScopeResolution("dictationCleanup", "manual");
+  assert.equal(chosen.kind, "managed", "personal setup cannot run, so the managed route serves");
+  assert.equal(chosen.provider, "anthropic");
+  assert.equal(
+    store.inferenceRoutingKey("dictationCleanup", undefined, "manual"),
+    "managed:account-a:workspace-a",
+    "the fence follows the route the text really takes"
+  );
+
+  usePolicyStore.setState({ policy });
+  assert.equal(getManagedScopeResolution("dictationCleanup", "manual").kind, "manual");
+  assert.equal(
+    store.inferenceRoutingKey("dictationCleanup", undefined, "manual"),
+    store.PERSONAL_INFERENCE_ROUTE
+  );
 });
