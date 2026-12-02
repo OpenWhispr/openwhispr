@@ -737,4 +737,14 @@ test("an enrolled English dictation leaves the managed stream and requests Fouri
   await manager.processWithOpenWhisprCloud(new Blob([new Uint8Array(32)]));
   assert.equal(received[1].fourierAccount, undefined);
   assert.equal(received[1].prompt, "Kisfeld");
+
+  // A shared word that doesn't fit the prompt still counts, as on retry.
+  manager.getWhisperPrompt = () => "";
+  globalThis.__fallbackCleanupSettings.sharedDictionaryHints = {
+    space: [],
+    workspace: ["Kisfeld"],
+  };
+  t.after(() => delete globalThis.__fallbackCleanupSettings?.sharedDictionaryHints);
+  await manager.processWithOpenWhisprCloud(new Blob([new Uint8Array(32)]));
+  assert.equal(received[2].fourierAccount, undefined);
 });

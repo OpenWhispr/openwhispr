@@ -47,6 +47,7 @@ test("cloud Fourier selection is opt-in, scoped to the account and explicit Engl
     { sharedDictionaryHints: { space: [], workspace: ["Amaya"] } },
   ]) {
     assert.equal(savedAudioFourierAccount({ ...settings, ...hints }, "a"), undefined);
+    assert.equal(use(config, { ...settings, ...hints }), false);
   }
 });
 
