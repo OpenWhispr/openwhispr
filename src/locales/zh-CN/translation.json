@@ -164,7 +164,8 @@
     "close": "关闭"
   },
   "windows": {
-    "pttUnavailable": "OpenWhispr 按键监听器不可用。"
+    "pttUnavailable": "OpenWhispr 按键监听器不可用。",
+    "listenerBlocked": "Windows 阻止了 OpenWhispr 按键监听器，杀毒软件可能会这样做。在重启 OpenWhispr 之前，听写将以点按模式使用 \"{{hotkey}}\"，按住模式和仅含修饰键的快捷键均已停用。"
   },
   "common": {
     "continue": "继续",
@@ -414,6 +415,8 @@
           "endpointNotFound": "该端点未提供兼容 OpenAI 的模型列表。",
           "transcriptionEndpointNotFound": "此地址不接受转录请求。",
           "modelNotFound": "所选模型无法从此服务商获得。",
+          "sarvamSeatBudgetExhausted": "你的 Sarvam AI 席位已达到支出上限。请提高上限后继续。",
+          "sarvamNoCredits": "你的 Sarvam AI 账户已没有余额。请充值后继续。",
           "providerStatus": "服务商返回了状态码 {{status}}。",
           "timeout": "连接测试超时。",
           "network": "无法连接到服务商。",
@@ -464,6 +467,7 @@
         "line": {
           "requiredByOrganization": "你的组织要求使用",
           "organizationModelsUnrunnable": "你的组织批准的模型都无法在此电脑上运行",
+          "languageNotLocal": "Whisper 无法转写{{languages}}，因此会自行检测语言。Sarvam AI 等云服务提供商支持更多语言。",
           "offToFit": "已关闭，以适应这台电脑的可用空间",
           "failed": "无法下载。请检查网络连接后重试"
         },
@@ -981,6 +985,14 @@
       "transportNote": "Tinfoil 流式转录使用 Voxtral Mini 4B，批量转录使用 Voxtral Small 24B。",
       "docsLink": "查看文档"
     },
+    "sarvam": {
+      "outputMode": "输出模式",
+      "codemix": "混合语言（英文单词保留拉丁字母）",
+      "transcribe": "按原语言转写",
+      "verbatim": "逐字转写",
+      "translate": "翻译成英语",
+      "translit": "转写为拉丁字母"
+    },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr 会将词典中符合条件的词条发送给 ElevenLabs。包含这些词条时，ElevenLabs 会加收 20% 的费用。"
     }
@@ -996,14 +1008,20 @@
         "screenContextSkipped": "已跳过屏幕上下文",
         "cloudLimitReached": "已达本周云端上限",
         "providerRateLimited": "服务商速率限制",
-        "outOfCredits": "余额不足"
+        "outOfCredits": "余额不足",
+        "micPermissionDenied": "麦克风访问被拒绝",
+        "micNotFound": "未找到麦克风",
+        "micInUse": "麦克风正被占用",
+        "micMuted": "麦克风已静音"
       },
       "fallback": {
         "title": "回退模式",
         "description": "本地 Whisper 失败，已改用 OpenAI API。"
       },
       "errorActions": {
-        "viewTranscript": "查看转录"
+        "viewTranscript": "查看转录",
+        "openSoundSettings": "声音设置",
+        "soundSettingsFailed": "无法打开设置"
       },
       "noAudio": {
         "title": "我们没听清",
@@ -1047,7 +1065,12 @@
         "providerKeyMissing": "尚未为您的转录服务商设置 API 密钥。请在“设置 → 语音转文字”中添加。",
         "cleanupTruncated": "AI 模型的输出长度达到上限，未能完成听写清理。",
         "cleanupDuplicated": "AI 清理重复了转录内容。已保留原始文本。",
-        "cleanupEmptyReply": "AI 模型返回了空响应，没有生成清理后的文本。"
+        "cleanupEmptyReply": "AI 模型返回了空响应，没有生成清理后的文本。",
+        "micPermissionDenied": "请在系统设置中授予麦克风权限，然后重试。",
+        "micNotFound": "未检测到麦克风。请连接麦克风后重试。",
+        "micInUse": "麦克风正被其他应用程序使用。请关闭其他应用后重试。",
+        "micInUseWindows": "请关闭正在使用麦克风的应用后重试。要阻止应用独占麦克风，请打开 Windows 设置 → 系统 → 声音 → 更多声音设置（Windows 10 中为“声音控制面板”）→ 录制。在麦克风的“属性 → 高级”中，取消勾选“允许应用程序独占控制该设备”。应用更改，关闭“声音”窗口并返回文本输入框后再重试。",
+        "micMuted": "您的麦克风一直处于静音状态，未采集到音频。请检查声音输入设置后重试。"
       },
       "translationFallback": {
         "unreachableTitle": "翻译不可用",
@@ -2037,6 +2060,9 @@
         "disableAllDescription": "静音除错误消息外的所有内容",
         "meetingDetection": "会议检测",
         "meetingDetectionDescription": "检测到会议时通知您以便开始录音",
+        "ignoredApps": "已忽略的应用",
+        "ignoredAppsDescription": "这些应用使用麦克风时，会议检测不会提示",
+        "stopIgnoringApp": "取消忽略",
         "calendarReminders": "日历提醒",
         "calendarRemindersDescription": "预定会议即将开始时通知您"
       },
@@ -3474,6 +3500,8 @@
         "openai_whisper_1": "原始 Whisper 模型",
         "groq_whisper_large_v3_turbo": "216 倍实时速度",
         "groq_whisper_large_v3": "Large v3 模型，快速且精准",
+        "sarvam_v4": "支持 22 种印度语言、全球英语口音和词典提示",
+        "sarvam_v3": "支持 22 种印度语言和印度英语",
         "mistral_voxtral_mini_latest": "快速多语言转录",
         "gemini_3_5_transcribe": "Google Gemini 语音转文字",
         "elevenlabs_scribe_v3": "最精准的多语言转录",
@@ -4216,6 +4244,8 @@
       "internalAttendeesQuestion": "本次会议的所有参与者都属于你的组织吗？",
       "internalAttendeesConfirm": "是，开始",
       "recordingDisabledByOrg": "您的组织已禁用会议录音。",
+      "stoppedSarvamKeyChanged": "Sarvam API 密钥已更改，录制已停止。",
+      "noteUnavailable": "此笔记已不可用，因此未开始录制。",
       "stoppedAccountChanged": "由于您已退出登录或切换了账号，录音已停止。",
       "stoppedPolicyUnresolved": "由于无法检查您的组织设置，录音已停止。",
       "stoppedWorkspaceChanged": "由于您切换了工作区，录音已停止。",
@@ -4453,6 +4483,7 @@
         "finalizing": "正在完成发言者识别…",
         "justYou": "只有你",
         "assumedHint": "默认 2 人——如有更多请调整",
+        "assumedHintAuto": "默认 2 人——更多发言人会自动识别",
         "speakersLabel": "发言人数",
         "labelToggle": "标记发言者",
         "toggleAria": "切换本次录音的发言者识别",
@@ -4989,6 +5020,9 @@
         "title": "快捷键已更改",
         "description": "\"{{original}}\" 不可用，已改用 \"{{fallback}}\"。您可以在设置中更改。"
       },
+      "keyListenerBlocked": {
+        "title": "按键监听器已被阻止"
+      },
       "hotkeyUnavailable": {
         "title": "快捷键不可用",
         "description": "无法注册所选快捷键。请在设置中选择其他快捷键。"
@@ -5251,7 +5285,8 @@
       "transcriptionFailed": "无法转写",
       "micUnavailable": "无法打开麦克风",
       "regenerateFailed": "无法重新生成回答",
-      "dictationActive": "听写正在使用麦克风"
+      "dictationActive": "听写正在使用麦克风",
+      "answerAgain": "请重新回答这个问题"
     },
     "composer": {
       "placeholder": "说出或输入你的问题…",
@@ -6341,7 +6376,7 @@
     "openSettings": "打开系统设置",
     "connectCalendar": "连接您的日历",
     "connectCalendarDescription": "无需离开 OpenWhispr 即可查看并加入您的会议。",
-    "connectCalendarButton": "连接日历"
+    "finishInBrowser": "请在浏览器中完成连接…"
   },
   "notesView": {
     "searchPlaceholder": "搜索笔记…",
@@ -6834,6 +6869,7 @@
     "start": "开始记录",
     "join": "加入并转录",
     "joinOnly": "加入会议",
+    "ignoreApp": "不是会议？不再为 {{app}} 询问",
     "folders": {
       "choose": "选择会议文件夹",
       "search": "搜索文件夹",
@@ -6888,6 +6924,8 @@
     "noResponse": "未能收到 {{provider}} 的响应。请检查你的 API 密钥和网络连接。",
     "unknown": "{{provider}} 返回了一个意外错误。",
     "keyMissing": "尚未为 {{provider}} 设置 API 密钥。请在“设置 → 语言模型”中添加。",
+    "credentialChanged": "转写完成前，{{provider}} API 密钥已更改。请重试以使用新密钥。",
+    "settingsChanged": "转写完成前，转写设置已更改。请重试。",
     "selfHosted": {
       "authFailed": "你的服务器拒绝了 API 密钥。",
       "accessDenied": "你的服务器拒绝了访问。该密钥可能不包含此模型。",

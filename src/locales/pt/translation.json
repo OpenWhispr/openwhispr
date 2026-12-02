@@ -143,7 +143,8 @@
     "loginItems": "As configurações de itens de início não estão disponíveis nesta plataforma."
   },
   "windows": {
-    "pttUnavailable": "O listener de teclas do OpenWhispr não está disponível."
+    "pttUnavailable": "O listener de teclas do OpenWhispr não está disponível.",
+    "listenerBlocked": "O Windows bloqueou o listener de teclas do OpenWhispr, algo que um antivírus pode fazer. Até você reiniciar o OpenWhispr, o ditado usa \"{{hotkey}}\" no modo Toque, e Segurar e os atalhos só com teclas modificadoras ficam desativados."
   },
   "common": {
     "continue": "Continuar",
@@ -393,6 +394,8 @@
           "endpointNotFound": "O endpoint não expõe uma lista de modelos compatível com OpenAI.",
           "transcriptionEndpointNotFound": "Este endereço não aceita transcrições.",
           "modelNotFound": "O modelo selecionado não está disponível neste provedor.",
+          "sarvamSeatBudgetExhausted": "Sua licença do Sarvam AI atingiu o limite de gastos. Aumente o limite para continuar.",
+          "sarvamNoCredits": "Sua conta do Sarvam AI está sem créditos. Adicione créditos para continuar.",
           "providerStatus": "O provedor retornou o status {{status}}.",
           "timeout": "O teste de conexão expirou.",
           "network": "Não foi possível contatar o provedor.",
@@ -443,6 +446,7 @@
         "line": {
           "requiredByOrganization": "Exigido pela sua organização",
           "organizationModelsUnrunnable": "Nenhum dos modelos aprovados pela sua organização funciona neste computador",
+          "languageNotLocal": "O Whisper não transcreve {{languages}}, então detecta o idioma sozinho. Provedores em nuvem como a Sarvam AI oferecem suporte a mais idiomas.",
           "offToFit": "Desativado para caber no espaço livre deste computador",
           "failed": "Não foi possível baixar. Verifique sua conexão e tente novamente"
         },
@@ -960,6 +964,14 @@
       "transportNote": "O Tinfoil transmite com o Voxtral Mini 4B e processa em lote com o Voxtral Small 24B.",
       "docsLink": "Ver a documentação"
     },
+    "sarvam": {
+      "outputMode": "Modo de saída",
+      "codemix": "Idiomas mistos (manter as palavras em inglês no alfabeto latino)",
+      "transcribe": "Transcrever no idioma falado",
+      "verbatim": "Transcrever palavra por palavra",
+      "translate": "Traduzir para inglês",
+      "translit": "Transliterar para o alfabeto latino"
+    },
     "elevenlabs": {
       "keytermsNote": "O OpenWhispr envia à ElevenLabs os termos compatíveis do seu dicionário. A ElevenLabs cobra 20% a mais quando esses termos são incluídos."
     }
@@ -975,14 +987,20 @@
         "screenContextSkipped": "Contexto de tela ignorado",
         "cloudLimitReached": "Limite semanal da nuvem atingido",
         "providerRateLimited": "Limite de taxa do provedor",
-        "outOfCredits": "Sem créditos"
+        "outOfCredits": "Sem créditos",
+        "micPermissionDenied": "Acesso ao microfone negado",
+        "micNotFound": "Nenhum microfone encontrado",
+        "micInUse": "Microfone em uso",
+        "micMuted": "Microfone silenciado"
       },
       "fallback": {
         "title": "Modo de fallback",
         "description": "O Whisper local falhou. A API da OpenAI foi usada no lugar."
       },
       "errorActions": {
-        "viewTranscript": "Ver transcrição"
+        "viewTranscript": "Ver transcrição",
+        "openSoundSettings": "Configurações de som",
+        "soundSettingsFailed": "Falha ao abrir"
       },
       "noAudio": {
         "title": "Não conseguimos entender",
@@ -1026,7 +1044,12 @@
         "providerKeyMissing": "Nenhuma chave de API definida para seu provedor de transcrição. Adicione-a em Configurações → Voz para texto.",
         "cleanupTruncated": "O modelo de IA ficou sem espaço antes de terminar a limpeza do seu ditado.",
         "cleanupDuplicated": "A limpeza por IA repetiu a transcrição. O texto original foi mantido.",
-        "cleanupEmptyReply": "O modelo de IA devolveu uma resposta vazia em vez do ditado limpo."
+        "cleanupEmptyReply": "O modelo de IA devolveu uma resposta vazia em vez do ditado limpo.",
+        "micPermissionDenied": "Conceda permissão de microfone nas configurações do sistema e tente novamente.",
+        "micNotFound": "Nenhum microfone foi detectado. Conecte um microfone e tente novamente.",
+        "micInUse": "O microfone está sendo usado por outro aplicativo. Feche os outros aplicativos e tente novamente.",
+        "micInUseWindows": "Feche o aplicativo que está usando o microfone e tente novamente. Para impedir o controle exclusivo, abra Configurações → Sistema → Som → Mais configurações de som (Painel de Controle de Som no Windows 10) → Gravação. Nas propriedades do microfone, abra Avançado e desmarque a opção que permite que aplicativos assumam o controle exclusivo do dispositivo. Aplique a alteração, feche a janela Som e volte ao campo de texto antes de tentar novamente.",
+        "micMuted": "Seus microfones continuaram silenciados e não captaram áudio. Verifique as configurações de entrada de som e tente novamente."
       },
       "translationFallback": {
         "unreachableTitle": "Tradução indisponível",
@@ -2016,6 +2039,9 @@
         "disableAllDescription": "Silenciar tudo exceto mensagens de erro",
         "meetingDetection": "Detecção de reuniões",
         "meetingDetectionDescription": "Notificar quando uma reunião for detectada para iniciar a gravação",
+        "ignoredApps": "Apps ignorados",
+        "ignoredAppsDescription": "A detecção de reuniões não avisa quando estes apps usam o microfone",
+        "stopIgnoringApp": "Parar de ignorar",
         "calendarReminders": "Lembretes do calendário",
         "calendarRemindersDescription": "Notificar quando uma reunião agendada está prestes a começar"
       },
@@ -3460,6 +3486,8 @@
         "openai_whisper_1": "Modelo Whisper original",
         "groq_whisper_large_v3_turbo": "Velocidade 216x em tempo real",
         "groq_whisper_large_v3": "Modelo Large v3, rápido e preciso",
+        "sarvam_v4": "22 idiomas indianos, inglês global e termos do dicionário",
+        "sarvam_v3": "22 idiomas indianos e inglês indiano",
         "mistral_voxtral_mini_latest": "Transcrição multilíngue rápida",
         "gemini_3_5_transcribe": "Fala para texto Gemini do Google",
         "elevenlabs_scribe_v3": "A transcrição multilíngue mais precisa",
@@ -4223,6 +4251,8 @@
       "internalAttendeesQuestion": "Todas as pessoas nesta reunião fazem parte da sua organização?",
       "internalAttendeesConfirm": "Sim, iniciar",
       "recordingDisabledByOrg": "A gravação de reuniões foi desativada pela sua organização.",
+      "stoppedSarvamKeyChanged": "A gravação foi interrompida porque a chave da API da Sarvam mudou.",
+      "noteUnavailable": "Esta nota não está mais disponível, então a gravação não foi iniciada.",
       "stoppedAccountChanged": "A gravação parou porque você saiu da conta ou trocou de conta.",
       "stoppedPolicyUnresolved": "A gravação parou porque não foi possível verificar as configurações da sua organização.",
       "stoppedWorkspaceChanged": "A gravação parou porque você trocou de espaço de trabalho.",
@@ -4460,6 +4490,7 @@
         "finalizing": "Finalizando participantes…",
         "justYou": "Só você",
         "assumedHint": "assumindo 2 — ajuste se houver mais",
+        "assumedHintAuto": "assumindo 2 — os demais são detectados automaticamente",
         "speakersLabel": "Participantes",
         "labelToggle": "Rotular participantes",
         "toggleAria": "Alternar identificação de participantes para esta gravação",
@@ -5017,6 +5048,9 @@
         "title": "Atalho alterado",
         "description": "\"{{original}}\" não estava disponível. Usando \"{{fallback}}\" em vez disso. Você pode alterar isso nas Configurações."
       },
+      "keyListenerBlocked": {
+        "title": "Listener de teclas bloqueado"
+      },
       "hotkeyUnavailable": {
         "title": "Atalho indisponível",
         "description": "Não foi possível registrar o atalho selecionado. Escolha outro nas configurações."
@@ -5279,7 +5313,8 @@
       "transcriptionFailed": "Não foi possível transcrever",
       "micUnavailable": "Não foi possível abrir o microfone",
       "regenerateFailed": "Não foi possível gerar a resposta novamente",
-      "dictationActive": "O ditado está usando o microfone"
+      "dictationActive": "O ditado está usando o microfone",
+      "answerAgain": "Responda a esta pergunta de novo"
     },
     "composer": {
       "placeholder": "Dite ou digite sua pergunta…",
@@ -6369,7 +6404,7 @@
     "openSettings": "Abrir Configurações do Sistema",
     "connectCalendar": "Conecte seu calendário",
     "connectCalendarDescription": "Veja suas reuniões e entre nelas sem sair do OpenWhispr.",
-    "connectCalendarButton": "Conectar calendário"
+    "finishInBrowser": "Conclua a conexão no navegador…"
   },
   "notesView": {
     "searchPlaceholder": "Pesquisar notas…",
@@ -6862,6 +6897,7 @@
     "start": "Fazer anotações",
     "join": "Entrar e transcrever",
     "joinOnly": "Entrar na reunião",
+    "ignoreApp": "Não é uma reunião? Não perguntar sobre o {{app}}",
     "folders": {
       "choose": "Escolher pasta da reunião",
       "search": "Pesquisar pastas",
@@ -6916,6 +6952,8 @@
     "noResponse": "Não foi possível obter uma resposta de {{provider}}. Verifique sua chave de API e sua conexão.",
     "unknown": "{{provider}} retornou um erro inesperado.",
     "keyMissing": "Nenhuma chave de API definida para {{provider}}. Adicione-a em Configurações → Modelo de linguagem.",
+    "credentialChanged": "Sua chave da API da {{provider}} mudou antes de a transcrição terminar. Tente novamente para usar a nova chave.",
+    "settingsChanged": "Suas configurações de transcrição mudaram antes de a transcrição terminar. Tente novamente.",
     "selfHosted": {
       "authFailed": "Seu servidor rejeitou a chave de API.",
       "accessDenied": "Seu servidor negou o acesso. A chave pode não incluir este modelo.",
