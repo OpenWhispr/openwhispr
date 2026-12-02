@@ -1,3 +1,4 @@
+const childProcess = require("node:child_process");
 const fs = require("fs");
 const net = require("net");
 const os = require("os");
@@ -31,27 +32,48 @@ async function findAvailablePort(rangeStart, rangeEnd) {
   throw new Error(`No available ports in range ${rangeStart}-${rangeEnd}`);
 }
 
-function resolveBinaryPath(binaryName) {
-  const candidates = [];
-
-  if (process.resourcesPath) {
-    candidates.push(path.join(process.resourcesPath, "bin", binaryName));
+function isExecutableFile(candidate) {
+  try {
+    if (!fs.statSync(candidate).isFile()) return false;
+    // Windows selects the packaged .exe; POSIX also requires execute permission.
+    if (process.platform !== "win32") fs.accessSync(candidate, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
   }
+}
 
-  const projectBinDir = path.resolve(__dirname, "..", "..", "resources", "bin");
-  candidates.push(path.join(projectBinDir, binaryName));
+const pendingDecoderLaunches = new Map();
 
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      try {
-        fs.statSync(candidate);
-        return candidate;
-      } catch {
-        // Can't access binary
-      }
+// --help loads the decoder and exits before opening a model or listening on a port.
+// Only recovery requests this check: a Windows execute ACL or missing native
+// dependency is visible when the loader starts, even on a readable binary.
+function canLaunchSpeechDecoder(binary) {
+  if (!binary) return Promise.resolve(false);
+  const pending = pendingDecoderLaunches.get(binary);
+  if (pending) return pending;
+  const launch = new Promise((resolve) => {
+    childProcess.execFile(
+      binary,
+      ["--help"],
+      { windowsHide: true, timeout: 5000, killSignal: "SIGKILL" },
+      (error) => resolve(!error)
+    );
+  }).finally(() => pendingDecoderLaunches.delete(binary));
+  pendingDecoderLaunches.set(binary, launch);
+  return launch;
+}
+
+function resolveBinaryPath(...binaryNames) {
+  const directories = [];
+  if (process.resourcesPath) directories.push(path.join(process.resourcesPath, "bin"));
+  directories.push(path.resolve(__dirname, "..", "..", "resources", "bin"));
+  for (const directory of directories) {
+    for (const name of binaryNames) {
+      const candidate = path.join(directory, name);
+      if (isExecutableFile(candidate)) return candidate;
     }
   }
-
   return null;
 }
 
@@ -86,6 +108,8 @@ function getAvailableParallelism() {
 module.exports = {
   findAvailablePort,
   isPortAvailable,
+  isExecutableFile,
+  canLaunchSpeechDecoder,
   resolveBinaryPath,
   gracefulStopProcess,
   getAvailableParallelism,

@@ -1,4 +1,5 @@
 const { getRunnableSpeechModel } = require("../models/registryData.js");
+const { resolveSherpaModelLanguage } = require("./sherpaModelLanguage.js");
 
 const TRANSDUCER_MODEL_FILES = [
   "encoder.int8.onnx",
@@ -49,19 +50,8 @@ function isSherpaLocalProvider(provider) {
   return provider === "nvidia" || provider === "cohere";
 }
 
-// Cohere Transcribe has no auto language detection — the WS server is started
-// for exactly one language. Maps the app language (e.g. "auto", "zh-CN") to a
-// supported code, falling back to English. Self-detecting models get null.
 function resolveModelLanguage(modelName, language) {
-  if (getModelType(modelName) !== "cohere-transcribe") return null;
-  const base =
-    typeof language === "string"
-      ? language.trim().replace(/_/g, "-").split("-")[0].toLowerCase()
-      : "";
-  const supported = getModelInfo(modelName)?.supportedLanguages || [];
-  if (supported.includes(base)) return base;
-  // English when the model offers it, otherwise a language the model can actually run.
-  return supported.length === 0 || supported.includes("en") ? "en" : supported[0];
+  return resolveSherpaModelLanguage(getModelInfo(modelName), language);
 }
 
 module.exports = {

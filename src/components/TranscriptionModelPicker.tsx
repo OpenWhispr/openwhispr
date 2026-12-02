@@ -16,7 +16,12 @@ import ModelCardList from "./ui/ModelCardList";
 import { DownloadProgressBar } from "./ui/DownloadProgressBar";
 import { ConfirmDialog } from "./ui/dialog";
 import { useDialogs } from "../hooks/useDialogs";
-import { useModelDownload, type DownloadProgress } from "../hooks/useModelDownload";
+import {
+  LOCAL_MODELS_CHANGED_EVENT,
+  useModelDownload,
+  type DownloadProgress,
+  type LocalModelsChange,
+} from "../hooks/useModelDownload";
 import {
   getDictationTranscriptionProviders,
   getTranscriptionProviders,
@@ -79,12 +84,18 @@ import {
 import { getCachedPlatform } from "../utils/platform";
 import { pickWhisperGpuBackend } from "../utils/whisperGpuPack";
 import logger from "../utils/logger";
-import type { ParakeetCheckResult } from "../types/electron";
+import type { LocalTranscriptionProvider, ParakeetCheckResult } from "../types/electron";
 
 interface LocalModel {
   model: string;
+  success?: boolean;
   size_mb?: number;
   downloaded?: boolean;
+  filesPresent?: boolean;
+}
+
+function hasModelFiles(model: LocalModel): boolean {
+  return Boolean(model.downloaded || model.filesPresent);
 }
 
 interface LocalModelCardProps {
@@ -95,6 +106,7 @@ interface LocalModelCardProps {
   actualSizeMb?: number;
   isSelected: boolean;
   isDownloaded: boolean;
+  filesPresent: boolean;
   isDownloading: boolean;
   isCancelling: boolean;
   isInstalling: boolean;
@@ -120,6 +132,7 @@ function LocalModelCard({
   actualSizeMb,
   isSelected,
   isDownloaded,
+  filesPresent,
   isDownloading,
   isCancelling,
   isInstalling,
@@ -146,7 +159,7 @@ function LocalModelCard({
   return (
     <div
       onClick={handleClick}
-      aria-disabled={policyBlocked || unavailable || undefined}
+      aria-disabled={(!filesPresent && (policyBlocked || unavailable)) || undefined}
       title={
         policyBlocked
           ? t(policyRefusal?.hintKey ?? "models.policy.modelBlocked")
@@ -201,7 +214,7 @@ function LocalModelCard({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {isDownloaded ? (
+          {filesPresent && !isDownloading ? (
             <>
               {isSelected && !policyBlocked && !unavailable && (
                 <span className="text-xs font-medium text-primary px-2 py-0.5 bg-primary/10 rounded-sm">
@@ -216,7 +229,7 @@ function LocalModelCard({
                 aria-label={t("common.delete")}
                 size="icon"
                 variant="ghost"
-                className={`size-6 text-muted-foreground/70 hover:text-destructive ${policyBlocked ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-[color,opacity,transform] active:scale-95`}
+                className={`size-6 text-muted-foreground/70 hover:text-destructive ${policyBlocked || unavailable ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-[color,opacity,transform] active:scale-95`}
               >
                 <Trash2 size={12} />
               </Button>
@@ -281,7 +294,7 @@ interface TranscriptionModelPickerProps {
   selectedCloudModel: string;
   onCloudModelSelect: (modelId: string) => void;
   selectedLocalModel: string;
-  onLocalModelSelect: (modelId: string, providerId?: string) => void;
+  onLocalModelSelect: (modelId: string, providerId: LocalTranscriptionProvider) => void;
   selectedLocalProvider?: string;
   onLocalProviderSelect?: (providerId: string) => void;
   useLocalWhisper: boolean;
@@ -641,7 +654,7 @@ export default function TranscriptionModelPicker({
       usesParakeetManager(internalLocalProvider) &&
       !parakeetModels.some(
         (model) =>
-          model.downloaded && getASRModelOrganization(model.model) === internalLocalProvider
+          hasModelFiles(model) && getASRModelOrganization(model.model) === internalLocalProvider
       )
     )
       setInternalLocalProvider("whisper");
@@ -709,9 +722,9 @@ export default function TranscriptionModelPicker({
     const installedInFamily = (providerId: string): boolean =>
       usesParakeetManager(providerId)
         ? parakeetModels.some(
-            (model) => model.downloaded && getASRModelOrganization(model.model) === providerId
+            (model) => hasModelFiles(model) && getASRModelOrganization(model.model) === providerId
           )
-        : localModels.some((model) => model.downloaded);
+        : localModels.some(hasModelFiles);
     const approvedInFamily = (providerId: string): boolean =>
       (usesParakeetManager(providerId)
         ? Object.keys(PARAKEET_MODEL_INFO).filter(
@@ -758,7 +771,7 @@ export default function TranscriptionModelPicker({
     // committed selection can be a foreign id (a Parakeet model while nvidia
     // is committed) — only replace ids this list owns.
     const currentEntry = loadedModels.find((m) => m.model === current);
-    if (!currentEntry || currentEntry.downloaded) return;
+    if (!currentEntry || currentEntry.success === false || currentEntry.downloaded) return;
 
     const downloaded = loadedModels.filter(
       (m) =>
@@ -774,8 +787,8 @@ export default function TranscriptionModelPicker({
         const result = await window.electronAPI?.listWhisperModels();
         if (result?.success) {
           setLocalModels(result.models);
-          validateAndSelectModel(result.models);
-        }
+          if (transcriptionContext !== "meeting") validateAndSelectModel(result.models);
+        } else setLocalModels([]);
       } catch (error) {
         logger.error("Failed to load models", { error }, "models");
         setLocalModels([]);
@@ -785,15 +798,13 @@ export default function TranscriptionModelPicker({
     const queuedLoad = localModelsLoadQueueRef.current.then(load);
     localModelsLoadQueueRef.current = queuedLoad;
     return queuedLoad;
-  }, [validateAndSelectModel]);
+  }, [transcriptionContext, validateAndSelectModel]);
 
   const loadParakeetModels = useCallback(() => {
     const load = async () => {
       try {
         const result = await window.electronAPI?.listParakeetModels();
-        if (result?.success) {
-          setParakeetModels(result.models);
-        }
+        setParakeetModels(result?.success ? result.models : []);
       } catch (error) {
         logger.error("Failed to load Parakeet models", { error }, "models");
         setParakeetModels([]);
@@ -989,12 +1000,19 @@ export default function TranscriptionModelPicker({
   }, [effectiveLocal]);
 
   useEffect(() => {
-    const handleModelsCleared = () => {
-      loadLocalModels();
-      loadParakeetModels();
+    const refresh = (event: Event) => {
+      const change = (event as CustomEvent<LocalModelsChange>).detail;
+      // Each download hook already refreshes its family when the transfer settles.
+      if (change?.action === "download") return;
+      if (!change || change.modelType === "whisper") void loadLocalModels();
+      if (!change || change.modelType === "parakeet") void loadParakeetModels();
     };
-    window.addEventListener("openwhispr-models-cleared", handleModelsCleared);
-    return () => window.removeEventListener("openwhispr-models-cleared", handleModelsCleared);
+    window.addEventListener("openwhispr-models-cleared", refresh);
+    window.addEventListener(LOCAL_MODELS_CHANGED_EVENT, refresh);
+    return () => {
+      window.removeEventListener("openwhispr-models-cleared", refresh);
+      window.removeEventListener(LOCAL_MODELS_CHANGED_EVENT, refresh);
+    };
   }, [loadLocalModels, loadParakeetModels]);
 
   const readGpuStatus = useCallback(async () => {
@@ -1163,7 +1181,7 @@ export default function TranscriptionModelPicker({
   const {
     downloads: whisperDownloads,
     downloadModel,
-    deleteModel,
+    confirmDeleteModel,
     isDownloadingModel,
     cancelDownload,
     isCancellingModel,
@@ -1175,7 +1193,7 @@ export default function TranscriptionModelPicker({
   const {
     downloads: parakeetDownloads,
     downloadModel: downloadParakeetModel,
-    deleteModel: deleteParakeetModel,
+    confirmDeleteModel: confirmDeleteParakeetModel,
     isDownloadingModel: isDownloadingParakeetModel,
     cancelDownload: cancelParakeetDownload,
     isCancellingModel: isCancellingParakeetModel,
@@ -1294,23 +1312,11 @@ export default function TranscriptionModelPicker({
   ]);
 
   const handleDelete = useCallback(
-    (modelId: string) => {
-      showConfirmDialog({
-        title: t("transcription.deleteModel.title"),
-        description: t("transcription.deleteModel.description"),
-        onConfirm: async () => {
-          await deleteModel(modelId, async () => {
-            const result = await window.electronAPI?.listWhisperModels();
-            if (result?.success) {
-              setLocalModels(result.models);
-              validateAndSelectModel(result.models);
-            }
-          });
-        },
-        variant: "destructive",
-      });
-    },
-    [showConfirmDialog, deleteModel, validateAndSelectModel, t]
+    (modelType: "whisper" | "parakeet", modelId: string) =>
+      modelType === "whisper"
+        ? confirmDeleteModel(modelId, showConfirmDialog)
+        : confirmDeleteParakeetModel(modelId, showConfirmDialog),
+    [showConfirmDialog, confirmDeleteModel, confirmDeleteParakeetModel]
   );
 
   const currentCloudProvider = useMemo<TranscriptionProviderData | undefined>(
@@ -1520,11 +1526,12 @@ export default function TranscriptionModelPicker({
   }, [effectiveLocal, whisperDownloads, parakeetDownloads]);
 
   const renderLocalModels = () => {
-    const modelsToRender =
+    const modelsToRender: LocalModel[] =
       localModels.length === 0
         ? Object.entries(WHISPER_MODEL_INFO).map(([modelId, info]) => ({
             model: modelId,
             downloaded: false,
+            success: false,
             size_mb: info.sizeMb,
           }))
         : localModels;
@@ -1534,7 +1541,7 @@ export default function TranscriptionModelPicker({
         {modelsToRender
           .filter(
             (model) =>
-              model.downloaded ||
+              hasModelFiles(model) ||
               isLocalModelAllowedByPolicy(policyState, "transcription", model.model)
           )
           .map((model) => {
@@ -1561,13 +1568,15 @@ export default function TranscriptionModelPicker({
                 policyBlocked={!isLocalModelAllowedByPolicy(policyState, "transcription", modelId)}
                 policyRefusal={localModelRowRefusal(policyState, "transcription")}
                 isDownloaded={model.downloaded ?? false}
+                filesPresent={hasModelFiles(model)}
+                unavailable={model.success === false}
                 isDownloading={isDownloadingModel(modelId)}
                 isCancelling={isCancellingModel(modelId)}
                 isInstalling={whisperDownloads[modelId]?.phase === "installing"}
                 recommended={info.recommended}
                 provider="whisper"
                 onSelect={() => handleWhisperModelSelect(modelId)}
-                onDelete={() => handleDelete(modelId)}
+                onDelete={() => handleDelete("whisper", modelId)}
                 onDownload={() =>
                   downloadModel(modelId, (downloadedId) => {
                     setLocalModels((prev) =>
@@ -1585,32 +1594,14 @@ export default function TranscriptionModelPicker({
     );
   };
 
-  const handleParakeetDelete = useCallback(
-    (modelId: string) => {
-      showConfirmDialog({
-        title: t("transcription.deleteModel.title"),
-        description: t("transcription.deleteModel.description"),
-        onConfirm: async () => {
-          await deleteParakeetModel(modelId, async () => {
-            const result = await window.electronAPI?.listParakeetModels();
-            if (result?.success) {
-              setParakeetModels(result.models);
-            }
-          });
-        },
-        variant: "destructive",
-      });
-    },
-    [showConfirmDialog, deleteParakeetModel, t]
-  );
-
   // Organization tabs share the sherpa-onnx inventory and installation backend.
   const renderParakeetModels = () => {
-    const modelsToRender = (
+    const modelsToRender: LocalModel[] = (
       parakeetModels.length === 0
         ? Object.entries(PARAKEET_MODEL_INFO).map(([modelId, info]) => ({
             model: modelId,
             downloaded: false,
+            success: false,
             size_mb: info.sizeMb,
           }))
         : parakeetModels
@@ -1621,7 +1612,7 @@ export default function TranscriptionModelPicker({
         {modelsToRender
           .filter(
             (model) =>
-              model.downloaded ||
+              hasModelFiles(model) ||
               isLocalModelAllowedByPolicy(policyState, "transcription", model.model)
           )
           .map((model) => {
@@ -1649,8 +1640,9 @@ export default function TranscriptionModelPicker({
                 }
                 policyBlocked={!isLocalModelAllowedByPolicy(policyState, "transcription", modelId)}
                 policyRefusal={localModelRowRefusal(policyState, "transcription")}
-                unavailable={parakeetCapability?.supported === false}
+                unavailable={model.success === false || parakeetCapability?.supported === false}
                 isDownloaded={model.downloaded ?? false}
+                filesPresent={hasModelFiles(model)}
                 isDownloading={isDownloadingParakeetModel(modelId)}
                 isCancelling={isCancellingParakeetModel(modelId)}
                 isInstalling={parakeetDownloads[modelId]?.phase === "installing"}
@@ -1658,7 +1650,7 @@ export default function TranscriptionModelPicker({
                 provider={getASRModelOrganization(modelId)}
                 modelCardUrl={info.modelCardUrl}
                 onSelect={() => handleParakeetModelSelect(modelId)}
-                onDelete={() => handleParakeetDelete(modelId)}
+                onDelete={() => handleDelete("parakeet", modelId)}
                 onDownload={() =>
                   downloadParakeetModel(modelId, (downloadedId) => {
                     setParakeetModels((prev) =>

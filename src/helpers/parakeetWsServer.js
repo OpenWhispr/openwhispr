@@ -129,20 +129,15 @@ class ParakeetWsServer {
     this.stopController = new AbortController();
     this.activeTranscriptions = new Set();
     this.healthCheckInterval = null;
-    this.cachedBinaryPaths = {};
   }
 
   getWsBinaryPath(runtime = "offline") {
-    if (this.cachedBinaryPaths[runtime]) return this.cachedBinaryPaths[runtime];
-
     const platformArch = `${process.platform}-${process.arch}`;
     const prefix = runtime === "online" ? "sherpa-onnx-online-ws" : "sherpa-onnx-ws";
     const binaryName =
       process.platform === "win32" ? `${prefix}-${platformArch}.exe` : `${prefix}-${platformArch}`;
 
-    const resolved = resolveBinaryPath(binaryName);
-    if (resolved) this.cachedBinaryPaths[runtime] = resolved;
-    return resolved;
+    return resolveBinaryPath(binaryName);
   }
 
   isAvailable(runtime = "offline") {

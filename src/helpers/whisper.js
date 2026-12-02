@@ -1,3 +1,4 @@
+const { canLaunchSpeechDecoder } = require("../utils/serverUtils");
 const {
   runLocalModelOperation,
   isLocalModelPolicyRefusal,
@@ -10,6 +11,7 @@ const fs = require("fs");
 const fsPromises = require("fs").promises;
 const path = require("path");
 const debugLogger = require("./debugLogger");
+const { listSpeechModelInventory } = require("./localTranscriptionModels");
 const { warnGpuFallback } = require("./gpuFallbackLog");
 const {
   downloadFile,
@@ -25,6 +27,7 @@ const { createAbortError } = require("./abortError");
 const {
   getCacheRoot,
   getModelsDirForService,
+  isModelFileReadable,
   pathHasProblematicChars,
 } = require("./modelDirUtils");
 
@@ -312,7 +315,7 @@ class WhisperManager extends EventEmitter {
   }
 
   isModelDownloaded(modelName) {
-    return fs.existsSync(this.getModelPath(modelName));
+    return isModelFileReadable(this.getModelPath(modelName));
   }
 
   getVadModelPath() {
@@ -634,7 +637,7 @@ class WhisperManager extends EventEmitter {
     return this.serverManager.getStatus();
   }
 
-  async checkWhisperInstallation() {
+  async checkWhisperInstallation(verifyExecutable = false) {
     const serverPath = this.serverManager.getServerBinaryPath();
     if (!serverPath) {
       return { installed: false, working: false };
@@ -642,7 +645,7 @@ class WhisperManager extends EventEmitter {
 
     return {
       installed: true,
-      working: this.serverManager.isAvailable(),
+      working: verifyExecutable === true ? await canLaunchSpeechDecoder(serverPath) : true,
       path: serverPath,
     };
   }
@@ -915,7 +918,7 @@ class WhisperManager extends EventEmitter {
     const modelPath = this.getModelPath(modelName);
     const modelsDir = this.getModelsDir();
 
-    if (fs.existsSync(modelPath)) {
+    if (isModelFileReadable(modelPath)) {
       const stats = await fsPromises.stat(modelPath);
       rememberInstalledModel("whisperModels", "", modelName);
       return {
@@ -1034,7 +1037,7 @@ class WhisperManager extends EventEmitter {
       totalBytes: activeDownload ? this.currentDownloadProcess.totalBytes : 0,
     };
 
-    if (fs.existsSync(modelPath)) {
+    if (isModelFileReadable(modelPath)) {
       const stats = await fsPromises.stat(modelPath);
       return {
         model: modelName,
@@ -1051,19 +1054,7 @@ class WhisperManager extends EventEmitter {
   }
 
   async listWhisperModels() {
-    const models = getValidModelNames();
-    const modelInfo = [];
-
-    for (const model of models) {
-      const status = await this.checkModelStatus(model);
-      modelInfo.push(status);
-    }
-
-    return {
-      models: modelInfo,
-      cache_dir: this.getModelsDir(),
-      success: true,
-    };
+    return listSpeechModelInventory(this, getValidModelNames());
   }
 
   async deleteWhisperModel(modelName) {

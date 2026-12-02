@@ -34,7 +34,6 @@ import {
   parseTranscriptSegments,
   speakerlessTranscriptText,
 } from "../../utils/parseTranscriptSegments";
-import { isExplicitSpeakerCount, resolveExpectedSpeakerCount } from "../../utils/participants";
 import {
   buildLlmTranscript,
   buildMeetingContext,
@@ -101,7 +100,7 @@ import {
   orderFoldersAsTree,
 } from "./shared";
 import { isRegenerableNoteTitle } from "../../helpers/regenerableNoteTitle";
-import { isMeetingAutoEndEligible } from "../../helpers/meetingRecordingSession";
+import { getMeetingNoteRecordingArgs } from "../../helpers/meetingRecordingNote";
 import { handleMeetingRecordingRequest } from "../../helpers/meetingRecordingRequest";
 import { markIntroSeen, NOTES_STRUCTURE_INTRO, shouldShowIntro } from "../../lib/versionedIntro";
 import { useModalGate } from "../../stores/modalGateStore";
@@ -973,16 +972,9 @@ export default function PersonalNotesView({
     const note = activeNote;
     void handleMeetingRecordingRequest({
       args: {
-        noteId: meetingRecordingRequest.noteId,
-        noteTitle: note.title,
-        folderId: note.folder_id,
-        noteTranscript: note.transcript ?? null,
+        ...getMeetingNoteRecordingArgs(note),
+        noteSessionId: meetingRecordingRequest.noteSessionId,
         recorderName: recordingRecorderName(note, user, t),
-        diarizationEnabled:
-          note.diarization_enabled == null ? null : note.diarization_enabled === 1,
-        expectedCount: resolveExpectedSpeakerCount(note),
-        expectedCountIsExplicit: isExplicitSpeakerCount(note.expected_speaker_count),
-        autoEndEligible: isMeetingAutoEndEligible(note),
         startSource: meetingRecordingRequest.startSource,
       },
       trigger: meetingRecordingRequest.trigger,

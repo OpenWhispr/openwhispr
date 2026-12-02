@@ -122,13 +122,9 @@ class ParakeetServerManager {
     return getModelsDirForService("parakeet");
   }
 
-  isModelDownloaded(modelName) {
+  isModelDownloaded(modelName, fileExists = fs.existsSync) {
     const modelDir = path.join(this.getModelsDir(), modelName);
-    if (!fs.existsSync(modelDir)) return false;
-
-    return getRequiredModelFiles(modelName).every((file) =>
-      fs.existsSync(path.join(modelDir, file))
-    );
+    return getRequiredModelFiles(modelName).every((file) => fileExists(path.join(modelDir, file)));
   }
 
   async _ensureWav(audioBuffer) {

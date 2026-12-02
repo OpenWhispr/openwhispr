@@ -680,6 +680,19 @@ export function isTranscriptionContextAllowed(
   );
 }
 
+/** A removed personal model may open the chooser before an allowed replacement exists. */
+export function canChooseMeetingModel(
+  state: PolicyDecisionSnapshot,
+  settings: Pick<SettingsState, "meetingTranscriptionMode" | "meetingRemovedLocalModel">
+): boolean {
+  return (
+    settings.meetingTranscriptionMode === "local" &&
+    !!settings.meetingRemovedLocalModel &&
+    isAudioFeatureAllowed(state, "meeting") &&
+    isModeAllowedByPolicy(state, "transcription", "local")
+  );
+}
+
 /** Why a transcription context is refused, when choosing another local model would fix it. */
 export function transcriptionChoiceRefusal(
   state: PolicyDecisionSnapshot,
