@@ -191,9 +191,9 @@ class BubblePolicyTest {
   }
 
   private fun layer(
-    current: OverlayLayer = OverlayLayer.APP, accessibility: Boolean = true, systemField: Boolean = false,
-    busy: Boolean = false, touching: Boolean = false,
-  ) = BubblePolicy.overlayLayer(current, accessibility, systemField, busy, touching)
+    current: OverlayLayer = OverlayLayer.APP, accessibility: Boolean = true, locked: Boolean = false,
+    systemField: Boolean = false, busy: Boolean = false, touching: Boolean = false,
+  ) = BubblePolicy.overlayLayer(current, accessibility, locked, systemField, busy, touching)
 
   @Test fun goesAboveTheShadeOnlyForATextBoxInASystemWindow() {
     assertEquals(OverlayLayer.ABOVE_SHADE, layer(systemField = true))
@@ -205,6 +205,14 @@ class BubblePolicyTest {
   @Test fun staysInTheAppLayerWithoutTheAccessibilityService() {
     assertEquals(OverlayLayer.APP, layer(accessibility = false, systemField = true))
     assertEquals(OverlayLayer.APP, layer(current = OverlayLayer.ABOVE_SHADE, accessibility = false, busy = true, touching = true))
+  }
+
+  @Test fun neverStaysAboveTheLockScreen() {
+    // The accessibility layer draws over the keyguard: a dictation in flight, a finger or a Reply box
+    // on the lock screen never keeps the bubble there.
+    assertEquals(OverlayLayer.APP, layer(current = OverlayLayer.ABOVE_SHADE, locked = true, busy = true))
+    assertEquals(OverlayLayer.APP, layer(current = OverlayLayer.ABOVE_SHADE, locked = true, touching = true))
+    assertEquals(OverlayLayer.APP, layer(locked = true, systemField = true))
   }
 
   @Test fun aDictationInFlightKeepsItsLayer() {

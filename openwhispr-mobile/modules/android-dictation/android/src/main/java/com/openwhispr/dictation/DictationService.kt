@@ -2,7 +2,10 @@ package com.openwhispr.dictation
 
 import android.animation.ValueAnimator
 import android.app.*
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -20,6 +23,7 @@ import android.view.*
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import java.io.File
 import kotlin.math.abs
 
@@ -141,6 +145,9 @@ class DictationService : Service() {
     application.registerActivityLifecycleCallbacks(screens)
     windows = getSystemService(WINDOW_SERVICE) as WindowManager
     overlays = OverlayWindows(windows)
+    ContextCompat.registerReceiver(this, screenChanges, IntentFilter().apply {
+      addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
+    }, ContextCompat.RECEIVER_NOT_EXPORTED)
     dockRight = preferences.getBoolean("dockRight", true)
     savedTop = preferences.getInt("top", -1).takeIf { it >= 0 }
     hiddenUntil = preferences.getLong("hiddenUntil", 0L)
@@ -276,8 +283,7 @@ class DictationService : Service() {
   }
   fun updateVisibility() {
     val busy = state != BubbleState.READY || stopping
-    // Never moved mid-callback: a move removes and re-adds the window that may be handling a touch.
-    handler.removeCallbacks(layerCheck); handler.post(layerCheck)
+    checkLayer()
     if (appVisible && !practiceVisible) {
       closeMenu()
       if (state != BubbleState.READY) why = "app_foreground"
@@ -314,10 +320,19 @@ class DictationService : Service() {
   private fun syncLayer() {
     val busy = state != BubbleState.READY || stopping
     val accessibility = InsertionService.instance
-    val next = BubblePolicy.overlayLayer(overlays.layer, accessibility != null, typing && systemField, busy, touched || dragging)
+    val locked = !power.isInteractive || keyguard.isKeyguardLocked
+    val next = BubblePolicy.overlayLayer(overlays.layer, accessibility != null, locked, typing && systemField, busy, touched || dragging)
     if (next != overlays.layer) overlays.moveTo(next, accessibility?.overlayWindows)
   }
   private val layerCheck = Runnable { syncLayer() }
+  /** Never moved mid-callback: a move removes and re-adds the window that may be handling a touch. */
+  private fun checkLayer() { handler.removeCallbacks(layerCheck); handler.post(layerCheck) }
+  private val power by lazy { getSystemService(PowerManager::class.java) }
+  private val keyguard by lazy { getSystemService(KeyguardManager::class.java) }
+  /** The screen turning off, on or unlocking: the bubble leaves the accessibility layer before the lock screen shows. */
+  private val screenChanges = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) = checkLayer()
+  }
   fun leavePractice() {
     closeMenu()
     if (state == BubbleState.LISTENING) finish(true)
@@ -727,7 +742,7 @@ class DictationService : Service() {
       MotionEvent.ACTION_UP -> {
         handler.removeCallbacks(holdForMenu); handler.removeCallbacks(holdToTalk); touched = false
         // A layer change waits for the finger to lift; this runs after the touch is handled.
-        handler.removeCallbacks(layerCheck); handler.post(layerCheck)
+        checkLayer()
         // Released on the ✕: the take is thrown away. Anywhere else pastes.
         if (talking) { talking = false; finish(overCancel(event)); return }
         if (open != null) {
@@ -752,7 +767,7 @@ class DictationService : Service() {
       }
       MotionEvent.ACTION_CANCEL -> {
         handler.removeCallbacks(holdForMenu); handler.removeCallbacks(holdToTalk); touched = false
-        handler.removeCallbacks(layerCheck); handler.post(layerCheck)
+        checkLayer()
         // The system took the touch: a hold-to-talk take is discarded, as before the menu.
         if (talking) { talking = false; finish(true) }
         bubble.holdRing(false); release(bubble)
@@ -1098,7 +1113,7 @@ class DictationService : Service() {
     root?.let { runCatching { overlays.removeView(it) } }; root = null; face = null; menu = null; column = null; cancelButton = null
     InsertionService.instance?.clearTarget(); deliver("onCancel")
     DebugLog.event('I', "bubble", "service.destroyed", "state" to state)
-    application.unregisterActivityLifecycleCallbacks(screens); HeadlessPipeline.stop(this)
+    application.unregisterActivityLifecycleCallbacks(screens); runCatching { unregisterReceiver(screenChanges) }; HeadlessPipeline.stop(this)
     instance = null; emit?.invoke("onStatusChange", emptyMap()); super.onDestroy()
   }
 }
