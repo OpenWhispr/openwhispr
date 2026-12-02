@@ -144,7 +144,7 @@ export interface ParakeetModelInfo {
   language: string;
   supportedLanguages: string[];
   runtime?: "offline" | "online";
-  modelType?: "transducer" | "cohere-transcribe";
+  modelType?: "transducer" | "cohere-transcribe" | "gigaam-ctc";
   /** Verified sherpa decoder type; skips redundant encoder loading during detection. */
   sherpaModelType?: "nemo_transducer";
   organization?: { id: string; name: string };
@@ -154,6 +154,7 @@ export interface ParakeetModelInfo {
   downloadUrl: string;
   extractDir: string;
   sha256?: string;
+  tokensSha256?: string;
   minAppVersion?: string;
 }
 

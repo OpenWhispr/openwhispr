@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Download, Trash2, Cloud, Lock, X, Zap, Check, CircleAlert } from "./icons";
 import { ProviderIcon } from "./ui/ProviderIcon";
 import { LocalModelPolicyNotice } from "./ui/LocalModelPolicyNotice";
-import { ProviderTabs } from "./ui/ProviderTabs";
+import { ProviderTabs, type ProviderTabItem } from "./ui/ProviderTabs";
 import ModelCardList from "./ui/ModelCardList";
 import { DownloadProgressBar } from "./ui/DownloadProgressBar";
 import { ConfirmDialog } from "./ui/dialog";
@@ -56,8 +56,8 @@ import {
   usePolicySnapshot,
 } from "../hooks/usePolicy";
 import {
-  LOCAL_ASR_ORGANIZATIONS,
   getASRModelOrganization,
+  getLocalASROrganizations,
   getSelectedASROrganization,
   usesParakeetManager,
 } from "../helpers/localASROrganization";
@@ -152,7 +152,7 @@ function LocalModelCard({
           ? t(policyRefusal?.hintKey ?? "models.policy.modelBlocked")
           : unavailable
             ? t("transcription.parakeet.unavailable")
-            : undefined
+            : description
       }
       className={`relative w-full text-start overflow-hidden rounded-md border transition-colors duration-200 group ${
         isSelected ? cardStyles.modelCard.selected : cardStyles.modelCard.default
@@ -424,9 +424,6 @@ const PROVIDER_CREDENTIALS: Record<
 
 const TINFOIL_AUDIO_DOCS_URL = "https://docs.tinfoil.sh/models/audio";
 
-const LOCAL_PROVIDER_TABS: Array<{ id: string; name: string; disabled?: boolean }> =
-  LOCAL_ASR_ORGANIZATIONS;
-
 interface ModeToggleProps {
   useLocalWhisper: boolean;
   onModeChange: (useLocal: boolean) => void;
@@ -573,9 +570,12 @@ export default function TranscriptionModelPicker({
   const [parakeetModels, setParakeetModels] = useState<LocalModel[]>([]);
   const [parakeetCapability, setParakeetCapability] = useState<ParakeetCheckResult | null>(null);
   const [browsedCloudProvider, setBrowsedCloudProvider] = useState<string | null>(null);
-  const [internalLocalProvider, setInternalLocalProvider] = useState(
-    getSelectedASROrganization(selectedLocalProvider, selectedLocalModel)
+  const selectedLocalOrganization = getSelectedASROrganization(
+    selectedLocalProvider,
+    selectedLocalModel,
+    registryVersion
   );
+  const [internalLocalProvider, setInternalLocalProvider] = useState(selectedLocalOrganization);
   const hasLoadedRef = useRef(false);
   const hasLoadedParakeetRef = useRef(false);
   const [gpuBackend, setGpuBackend] = useState<"cuda" | "vulkan" | null>(null);
@@ -606,12 +606,8 @@ export default function TranscriptionModelPicker({
   const gpuBackendName = gpuBackend === "cuda" ? "CUDA" : "Vulkan";
 
   useEffect(() => {
-    const organization = getSelectedASROrganization(selectedLocalProvider, selectedLocalModel);
-    if (organization !== internalLocalProvider) {
-      setInternalLocalProvider(organization);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync prop→state: only re-run when the prop changes
-  }, [selectedLocalProvider, selectedLocalModel]);
+    setInternalLocalProvider(selectedLocalOrganization);
+  }, [selectedLocalProvider, selectedLocalModel, selectedLocalOrganization]);
 
   useEffect(() => {
     let cancelled = false;
@@ -719,25 +715,36 @@ export default function TranscriptionModelPicker({
           )
         : Object.keys(WHISPER_MODEL_INFO)
       ).some((id) => isLocalModelAllowedByPolicy(policyState, "transcription", id));
-    return LOCAL_PROVIDER_TABS.filter(
-      (provider) =>
-        !policyRestricted || installedInFamily(provider.id) || approvedInFamily(provider.id)
-    ).map((provider) =>
-      usesParakeetManager(provider.id) &&
-      parakeetCapability?.supported === false &&
-      !installedInFamily(provider.id)
-        ? {
-            ...provider,
-            disabled: true,
-            disabledLabel: parakeetCapability.minimumMacOSVersion
-              ? t("transcription.parakeet.requiresMacOS", {
-                  version: parakeetCapability.minimumMacOSVersion,
-                })
-              : t("transcription.parakeet.unavailable"),
-          }
-        : provider
-    );
-  }, [localModels, parakeetCapability, parakeetModels, policyRestricted, policyState, t]);
+    const tabs: ProviderTabItem[] = getLocalASROrganizations(registryVersion);
+    return tabs
+      .filter(
+        (provider) =>
+          !policyRestricted || installedInFamily(provider.id) || approvedInFamily(provider.id)
+      )
+      .map((provider) =>
+        usesParakeetManager(provider.id) &&
+        parakeetCapability?.supported === false &&
+        !installedInFamily(provider.id)
+          ? {
+              ...provider,
+              disabled: true,
+              disabledLabel: parakeetCapability.minimumMacOSVersion
+                ? t("transcription.parakeet.requiresMacOS", {
+                    version: parakeetCapability.minimumMacOSVersion,
+                  })
+                : t("transcription.parakeet.unavailable"),
+            }
+          : provider
+      );
+  }, [
+    localModels,
+    parakeetCapability,
+    parakeetModels,
+    policyRestricted,
+    policyState,
+    registryVersion,
+    t,
+  ]);
 
   useEffect(() => {
     selectedLocalModelRef.current = selectedLocalModel;
@@ -955,10 +962,9 @@ export default function TranscriptionModelPicker({
 
   // Tabs are browse state, so moving off a filtered one saves nothing.
   const fallbackLocalTab =
-    policyRestricted &&
-    familyInventoryLoaded &&
+    (!policyRestricted || familyInventoryLoaded) &&
     !localProviderTabs.some((provider) => provider.id === internalLocalProvider)
-      ? localProviderTabs.find((provider) => !("disabled" in provider && provider.disabled))?.id
+      ? localProviderTabs.find((provider) => !provider.disabled)?.id
       : undefined;
   useEffect(() => {
     if (fallbackLocalTab) setInternalLocalProvider(fallbackLocalTab);
@@ -1542,6 +1548,7 @@ export default function TranscriptionModelPicker({
             const info = WHISPER_MODEL_INFO[modelId] ?? {
               name: modelId,
               description: t("transcription.fallback.whisperModelDescription"),
+              descriptionKey: undefined,
               size: t("common.unknown"),
               recommended: false,
             };
@@ -1551,7 +1558,11 @@ export default function TranscriptionModelPicker({
                 key={modelId}
                 modelId={modelId}
                 name={info.name}
-                description={info.description}
+                description={
+                  info.descriptionKey
+                    ? t(info.descriptionKey, { defaultValue: info.description })
+                    : info.description
+                }
                 size={info.size}
                 actualSizeMb={model.size_mb}
                 isSelected={
@@ -1629,6 +1640,7 @@ export default function TranscriptionModelPicker({
             const info = PARAKEET_MODEL_INFO[modelId] ?? {
               name: modelId,
               description: t("transcription.fallback.parakeetModelDescription"),
+              descriptionKey: undefined,
               modelCardUrl: undefined,
               size: t("common.unknown"),
               language: "en",
@@ -1640,7 +1652,11 @@ export default function TranscriptionModelPicker({
                 key={modelId}
                 modelId={modelId}
                 name={info.name}
-                description={info.description}
+                description={
+                  info.descriptionKey
+                    ? t(info.descriptionKey, { defaultValue: info.description })
+                    : info.description
+                }
                 size={info.size}
                 actualSizeMb={model.size_mb}
                 isSelected={
@@ -1903,6 +1919,7 @@ export default function TranscriptionModelPicker({
             selectedId={internalLocalProvider}
             onSelect={handleLocalProviderChange}
             colorScheme="purple"
+            wrap
           />
 
           <LocalModelPolicyNotice

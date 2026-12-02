@@ -14,6 +14,12 @@ const COHERE_TRANSCRIBE_MODEL_FILES = [
   "tokens.txt",
 ];
 
+const MODEL_FILES = {
+  "cohere-transcribe": COHERE_TRANSCRIBE_MODEL_FILES,
+  "gigaam-ctc": ["model.int8.onnx", "tokens.txt"],
+  transducer: TRANSDUCER_MODEL_FILES,
+};
+
 function getModelInfo(modelName) {
   return getRunnableSpeechModel("parakeetModels", modelName) ?? undefined;
 }
@@ -23,9 +29,8 @@ function getModelRuntime(modelName) {
 }
 
 function getModelType(modelName) {
-  return getModelInfo(modelName)?.modelType === "cohere-transcribe"
-    ? "cohere-transcribe"
-    : "transducer";
+  const type = getModelInfo(modelName)?.modelType;
+  return Object.hasOwn(MODEL_FILES, type) ? type : "transducer";
 }
 
 function getSherpaModelType(modelName) {
@@ -39,9 +44,7 @@ function getSherpaModelType(modelName) {
 }
 
 function getRequiredModelFiles(modelName) {
-  return getModelType(modelName) === "cohere-transcribe"
-    ? COHERE_TRANSCRIBE_MODEL_FILES
-    : TRANSDUCER_MODEL_FILES;
+  return MODEL_FILES[getModelType(modelName)];
 }
 
 // Both providers route to the parakeet/sherpa-onnx stack; only whisper differs.

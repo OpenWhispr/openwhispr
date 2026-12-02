@@ -17,6 +17,7 @@ export interface PrivateModeReadiness {
  */
 export async function getPrivateModeReadiness(
   _legacyModelName?: string,
+  purpose?: 'dictation' | 'upload',
 ): Promise<PrivateModeReadiness> {
   const modelName = LocalTranscriptionService.preferredEngineDescriptor().label;
 
@@ -24,7 +25,7 @@ export async function getPrivateModeReadiness(
     return { status: 'unavailable', modelName };
   }
 
-  const ready = await LocalTranscriptionService.isReadyForLanguage();
+  const ready = await LocalTranscriptionService.isReadyForLanguage(purpose);
   return { status: ready ? 'ready' : 'missing', modelName };
 }
 

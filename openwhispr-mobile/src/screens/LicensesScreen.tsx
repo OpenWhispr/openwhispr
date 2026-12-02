@@ -41,6 +41,26 @@ const ENTRIES: LicenseEntry[] = [
     url: 'https://github.com/FluidInference/FluidAudio',
   },
   {
+    name: 'GigaAM v4 CTC',
+    license: 'MIT',
+    copyright: '© The GigaAM team and contributors',
+    note: 'ONNX conversion and packaging by Maksim Popkov.',
+    url: 'https://huggingface.co/ai-babai/gigaam-v4-onnx',
+  },
+  {
+    name: 'Sherpa-ONNX',
+    license: 'Apache-2.0',
+    copyright: '© The Sherpa-ONNX contributors',
+    note: 'On-device GigaAM speech recognition runtime.',
+    url: 'https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.3/LICENSE',
+  },
+  {
+    name: 'ONNX Runtime',
+    license: 'MIT',
+    copyright: '© Microsoft Corporation and contributors',
+    url: 'https://github.com/microsoft/onnxruntime/blob/v1.28.2/LICENSE',
+  },
+  {
     name: 'whisper.cpp / whisper.rn',
     license: 'MIT',
     copyright: '© Georgi Gerganov and contributors',

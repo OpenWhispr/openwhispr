@@ -266,6 +266,32 @@
         "id": "oruk",
         "name": "Oruk"
       }
+    },
+    "gigaam-v4-ctc": {
+      "name": "GigaAM v4 CTC",
+      "description": "English and Russian speech recognition with punctuation",
+      "descriptionKey": "models.descriptions.parakeet.gigaam_v4_ctc",
+      "minAppVersion": "1.12.3",
+      "size": "242MB",
+      "sizeMb": 242.08178,
+      "expectedSizeBytes": 242080937,
+      "language": "multilingual",
+      "supportedLanguages": [
+        "en",
+        "ru"
+      ],
+      "downloadUrl": "https://huggingface.co/ai-babai/gigaam-v4-onnx/resolve/b383b237364db47ff2e0682cde51be5396c97b7b/ctc-e2e/model.int8.onnx",
+      "extractDir": "gigaam-v4-ctc-int8",
+      "runtime": "offline",
+      "modelType": "gigaam-ctc",
+      "sha256": "0f61ec8ca69517cb68e24531c5000053b80ab84cf7071cc294571edfae493462",
+      "license": "MIT",
+      "modelCardUrl": "https://huggingface.co/ai-babai/gigaam-v4-onnx",
+      "tokensSha256": "c6a37fab667d53c37e66835c90083808daa116c3993c5e93ce518b5a3896de6e",
+      "organization": {
+        "id": "gigaam",
+        "name": "GigaAM"
+      }
     }
   },
   "cloudProviders": [

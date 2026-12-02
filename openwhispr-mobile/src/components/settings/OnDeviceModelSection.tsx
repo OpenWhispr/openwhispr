@@ -29,7 +29,11 @@ function modelInUse(languages: string[], availability: LocalEngineAvailability):
   const choice = selectLocalEngine(languages, availability);
   if (choice.engine === 'none') return 'No model is downloaded yet.';
   const key: LocalModelKey =
-    choice.engine === 'whisper' ? 'whisper-base' : `parakeet-${choice.version}`;
+    choice.engine === 'parakeet'
+      ? `parakeet-${choice.version}`
+      : choice.engine === 'gigaam'
+        ? 'gigaam-v4-ctc'
+        : 'whisper-base';
   // Automatic uses the only downloaded model even when it misses a language.
   const missesLanguages = localModelCoversLanguages(key, languages)
     ? ''
@@ -55,7 +59,7 @@ export function OnDeviceModelSection({
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
-      LocalTranscriptionService.getAvailability()
+      LocalTranscriptionService.getAvailability(scope)
         .then((next) => {
           if (!cancelled) setAvailability(next);
         })
@@ -67,7 +71,7 @@ export function OnDeviceModelSection({
       };
       // completedCount re-runs this when a download finishes while this page is open.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [completedCount]),
+    }, [completedCount, scope]),
   );
 
   if (!availability) return null;

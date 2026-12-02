@@ -83,6 +83,7 @@
       "./plugins/settings-bundle/withSettingsBundle",
       "./plugins/hotkey-dictation/withHotkeyDictation",
       "./plugins/speaker-diarization/withSpeakerDiarization",
+      "./plugins/gigaam-runtime/withGigaamRuntime",
       "expo-web-browser",
       "expo-image",
       "expo-video",

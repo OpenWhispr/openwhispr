@@ -29,14 +29,23 @@ function listArtifacts(catalog) {
     ["whisperModels", "whisper"],
     ["parakeetModels", "archive"],
   ])
-    for (const [id, model] of Object.entries(catalog[section] || {}))
+    for (const [id, model] of Object.entries(catalog[section] || {})) {
+      const isCtc = model.modelType === "gigaam-ctc";
       artifacts.push({
         key: `${section}/${id}`,
-        kind,
+        kind: isCtc ? "onnx" : kind,
         url: model.downloadUrl,
         sha256: model.sha256,
         size: model.expectedSizeBytes,
       });
+      if (isCtc)
+        artifacts.push({
+          key: `${section}/${id}#tokens`,
+          kind: "tokens",
+          url: new URL("tokens.txt", model.downloadUrl).href,
+          sha256: model.tokensSha256,
+        });
+    }
   return artifacts;
 }
 
@@ -73,6 +82,16 @@ async function hashDownload(fetch, url, maxBytes) {
   return { sha256: hash.digest("hex"), size };
 }
 
+async function huggingFaceArtifactMetadata(entry, kind, url, fetch) {
+  const size = entry.lfs?.size ?? entry.size;
+  // Hugging Face's Git blobs (such as tokens.txt) have no LFS SHA-256.
+  if (kind === "tokens" && !entry.lfs) {
+    const { sha256 } = await hashDownload(fetch, url.href, size);
+    return { sha256, size };
+  }
+  return { sha256: entry.lfs?.oid, size };
+}
+
 async function checkHuggingFace(artifact, url, fetch) {
   const [, org, repo, , revision, ...rest] = url.pathname.split("/");
   const file = rest.join("/");
@@ -86,7 +105,7 @@ async function checkHuggingFace(artifact, url, fetch) {
   );
   const entry = listing?.find((item) => item.path === file);
   if (!entry) return [...problems, `${file} does not exist in ${org}/${repo} at ${revision}`];
-  const actual = { sha256: entry.lfs?.oid, size: entry.lfs?.size ?? entry.size };
+  const actual = await huggingFaceArtifactMetadata(entry, artifact.kind, url, fetch);
   if (artifact.sha256 && actual.sha256 !== artifact.sha256)
     problems.push(`sha256 is ${actual.sha256 ?? "not published"}, catalog says ${artifact.sha256}`);
   if (artifact.size && actual.size !== artifact.size)

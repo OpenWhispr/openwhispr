@@ -13,7 +13,7 @@ export type KeyboardDirectDisabledReason =
   | 'custom_prompt'
   | 'policy'
   | 'word_limit'
-  // Local Mode resolves to Whisper, which the keyboard can't run.
+  // The keyboard hands Whisper and GigaAM dictations to the main app.
   | 'local_engine_unsupported'
   // Local Mode with no model installed.
   | 'local_model_missing';
@@ -94,6 +94,7 @@ function localDisabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabl
     case 'parakeet':
       return inputs.cleanupEnabled && inputs.customCleanupPrompt ? 'custom_prompt' : null;
     case 'whisper':
+    case 'gigaam':
       return 'local_engine_unsupported';
     default:
       return 'local_model_missing';

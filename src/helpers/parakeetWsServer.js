@@ -109,6 +109,53 @@ function writeWindowsHotwordsFile(file, content) {
   });
 }
 
+function getModelArgs(type, modelDir, language) {
+  switch (type) {
+    case "gigaam-ctc":
+      return [
+        `--nemo-ctc-model=${path.join(modelDir, "model.int8.onnx")}`,
+        "--model-type=nemo_ctc",
+        "--feat-dim=64",
+      ];
+    case "cohere-transcribe":
+      return [
+        `--cohere-transcribe-encoder=${path.join(modelDir, "encoder.int8.onnx")}`,
+        `--cohere-transcribe-decoder=${path.join(modelDir, "decoder.int8.onnx")}`,
+        `--cohere-transcribe-language=${language}`,
+      ];
+    default:
+      return [
+        `--encoder=${path.join(modelDir, "encoder.int8.onnx")}`,
+        `--decoder=${path.join(modelDir, "decoder.int8.onnx")}`,
+        `--joiner=${path.join(modelDir, "joiner.int8.onnx")}`,
+      ];
+  }
+}
+
+function getServerArgs(modelName, modelDir, runtime, language, port) {
+  const sherpaModelType = getSherpaModelType(modelName);
+  return [
+    `--tokens=${path.join(modelDir, "tokens.txt")}`,
+    ...getModelArgs(getModelType(modelName), modelDir, language),
+    ...(runtime === "offline" && sherpaModelType ? [`--model-type=${sherpaModelType}`] : []),
+    `--port=${port}`,
+    ...(runtime === "online"
+      ? [
+          // --num-threads is ONNX intra-op parallelism for the single dictation
+          // stream; --num-work-threads only spreads across concurrent streams.
+          `--num-threads=${INTRA_OP_THREADS}`,
+          "--num-work-threads=2",
+          // Default 10ms decode-loop tick adds idle time to faster-than-realtime decode.
+          "--loop-interval-ms=2",
+          `--end-tail-padding=${ONLINE_END_TAIL_PADDING_S}`,
+          // Nonzero --warm-up aborts startup for non-zipformer2 models; _warmUp()
+          // covers it app-side.
+          "--warm-up=0",
+        ]
+      : [`--num-threads=${INTRA_OP_THREADS}`, `--num-work-threads=${OFFLINE_WORK_THREADS}`]),
+  ];
+}
+
 class ParakeetWsServer {
   constructor() {
     this.process = null;
@@ -268,19 +315,6 @@ class ParakeetWsServer {
     this.modelRuntime = runtime;
     this.language = language;
 
-    const modelArgs =
-      getModelType(modelName) === "cohere-transcribe"
-        ? [
-            `--cohere-transcribe-encoder=${path.join(modelDir, "encoder.int8.onnx")}`,
-            `--cohere-transcribe-decoder=${path.join(modelDir, "decoder.int8.onnx")}`,
-            `--cohere-transcribe-language=${language}`,
-          ]
-        : [
-            `--encoder=${path.join(modelDir, "encoder.int8.onnx")}`,
-            `--decoder=${path.join(modelDir, "decoder.int8.onnx")}`,
-            `--joiner=${path.join(modelDir, "joiner.int8.onnx")}`,
-          ];
-    const sherpaModelType = getSherpaModelType(modelName);
     // sherpa encodes hotwords with the model's sentencepiece vocabulary.
     const bpeVocab = path.join(modelDir, "bpe.vocab");
     const useHotwords = Boolean(hotwords) && fs.existsSync(bpeVocab);
@@ -289,26 +323,7 @@ class ParakeetWsServer {
         modelName,
       });
     }
-    const args = [
-      `--tokens=${path.join(modelDir, "tokens.txt")}`,
-      ...modelArgs,
-      ...(runtime === "offline" && sherpaModelType ? [`--model-type=${sherpaModelType}`] : []),
-      `--port=${this.port}`,
-      ...(runtime === "online"
-        ? [
-            // --num-threads is ONNX intra-op parallelism for the single dictation
-            // stream; --num-work-threads only spreads across concurrent streams.
-            `--num-threads=${INTRA_OP_THREADS}`,
-            "--num-work-threads=2",
-            // Default 10ms decode-loop tick adds idle time to faster-than-realtime decode.
-            "--loop-interval-ms=2",
-            `--end-tail-padding=${ONLINE_END_TAIL_PADDING_S}`,
-            // Nonzero --warm-up aborts startup for non-zipformer2 models; _warmUp()
-            // covers it app-side.
-            "--warm-up=0",
-          ]
-        : [`--num-threads=${INTRA_OP_THREADS}`, `--num-work-threads=${OFFLINE_WORK_THREADS}`]),
-    ];
+    const args = getServerArgs(modelName, modelDir, runtime, language, port);
 
     let hotwordsDir = null;
     try {

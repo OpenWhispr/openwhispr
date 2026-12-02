@@ -928,6 +928,7 @@ export class TranscriptionService {
       language,
       prompt: prompt || undefined,
       model: getPickedLocalModel(requestContext === 'file' ? 'upload' : 'dictation'),
+      ...(requestContext === 'file' ? { purpose: 'upload' as const } : {}),
     });
     if (__DEV__) {
       console.log(
