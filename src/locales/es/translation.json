@@ -2127,6 +2127,7 @@
       },
       "hotkey": {
         "activationMode": "Modo de activación",
+        "gnomeHoldReleaseHint": "Si la grabación continúa, suelta primero la tecla principal. En Ctrl+Mayús+D, suelta primero la D.",
         "description": "La combinación de teclas que inicia y detiene el dictado por voz",
         "resetToDefault": "Restablecer a {{hotkey}}",
         "title": "Atajo de dictado",

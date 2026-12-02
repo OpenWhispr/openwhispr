@@ -2075,6 +2075,7 @@
       },
       "hotkey": {
         "activationMode": "啟用模式",
+        "gnomeHoldReleaseHint": "如果錄音沒有停止，請先放開主鍵。例如，使用 Ctrl+Shift+D 時先放開 D。",
         "description": "用來開始和停止語音輸入的組合鍵",
         "resetToDefault": "重置為 {{hotkey}}",
         "title": "語音輸入快捷鍵",

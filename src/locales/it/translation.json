@@ -2075,6 +2075,7 @@
       },
       "hotkey": {
         "activationMode": "Modalità di attivazione",
+        "gnomeHoldReleaseHint": "Se la registrazione continua, rilascia prima il tasto principale. Per Ctrl+Maiusc+D, rilascia prima D.",
         "description": "La combinazione di tasti che avvia e ferma la dettatura vocale",
         "resetToDefault": "Ripristina a {{hotkey}}",
         "title": "Scorciatoia di dettatura",

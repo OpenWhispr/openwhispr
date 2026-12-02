@@ -48,6 +48,12 @@
 2. Ensure the correct input device is selected
 3. Linux doesn't have app-level microphone permissions like macOS/Windows
 
+### Hold keeps recording after I release the shortcut on GNOME Wayland
+
+Release the main key before the modifiers. For Ctrl+Shift+D, lift D while Ctrl and Shift are still down. A single-key shortcut such as F8 also works with Hold.
+
+GNOME can omit the release event when you lift a modifier first. OpenWhispr can also use a matching physical release when it has access to the keyboard. If the keyboard is inaccessible or GNOME has assigned a different trigger, the key-first release order works without changing permissions.
+
 ### Empty Transcriptions
 
 **Symptoms:** History shows "you" or empty entries

@@ -244,6 +244,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   } = useScreenRecordingPermission();
   const {
     supportsPushToTalk,
+    gnomeHoldReleaseHint,
     pushToTalkUnavailableReason,
     linuxInputAccessDenied,
     loaded: hotkeyModeLoaded,
@@ -1147,6 +1148,11 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
                   />
                 </div>
                 {/* Denied input access gets the setup box below instead. */}
+                {activationMode === "push" && gnomeHoldReleaseHint && (
+                  <p className="mt-2 text-start text-xs leading-[1.4] text-[var(--onboarding-text-secondary)]">
+                    {t("settingsPage.general.hotkey.gnomeHoldReleaseHint")}
+                  </p>
+                )}
                 {pushToTalkUnavailableReason && !linuxInputAccessDenied && (
                   <p className="mt-2 text-start text-xs leading-[1.4] text-[var(--onboarding-text-secondary)]">
                     {pushToTalkUnavailableReason}

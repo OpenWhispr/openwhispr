@@ -5438,6 +5438,11 @@ class IPCHandlers {
 
       return {
         isUsingGnome: this.windowManager.isUsingGnomeHotkeys(),
+        gnomeHoldReleaseHint:
+          supportsPushToTalk &&
+          this.windowManager.isUsingGnomeHotkeys() &&
+          process.env.XDG_SESSION_TYPE === "wayland" &&
+          Boolean(hotkey?.includes("+")),
         isUsingHyprland: this.windowManager.isUsingHyprlandHotkeys(),
         isUsingKDE: this.windowManager.isUsingKDEHotkeys(),
         isUsingNativeShortcut,

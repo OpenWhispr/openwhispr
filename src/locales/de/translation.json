@@ -2835,6 +2835,7 @@
       },
       "hotkey": {
         "activationMode": "Aktivierungsmodus",
+        "gnomeHoldReleaseHint": "Wenn die Aufnahme weiterläuft, lass die Haupttaste zuerst los. Bei Strg+Umschalt+D ist das D.",
         "description": "Die Tastenkombination, die das Sprachdiktat startet und stoppt",
         "resetToDefault": "Auf {{hotkey}} zurücksetzen",
         "title": "Diktat-Hotkey",

@@ -2054,6 +2054,7 @@
       },
       "hotkey": {
         "activationMode": "Modo de ativação",
+        "gnomeHoldReleaseHint": "Se a gravação continuar, solte primeiro a tecla principal. Para Ctrl+Shift+D, solte D primeiro.",
         "description": "A combinação de teclas que inicia e para o ditado por voz",
         "resetToDefault": "Redefinir para {{hotkey}}",
         "title": "Atalho de ditado",

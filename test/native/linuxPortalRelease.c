@@ -46,5 +46,32 @@ int main(void) {
     assert(map_key_name("ArrowLeft") == KEY_LEFT);
     assert(map_key_name("Enter") == KEY_ENTER);
     assert(map_key_name("PrintScreen") == KEY_SYSRQ);
+
+    parse_hotkey("LOGO+ALT+Page_Up");
+    assert(target_key == KEY_PAGEUP && require_super && require_alt && !require_shift);
+    parse_hotkey("CTRL+Page_Down");
+    assert(target_key == KEY_PAGEDOWN && require_ctrl && !require_super);
+    parse_hotkey("SHIFT+Scroll_Lock");
+    assert(target_key == KEY_SCROLLLOCK && require_shift);
+    parse_hotkey("CTRL+comma");
+    assert(target_key == KEY_COMMA && require_ctrl && !require_shift);
+    parse_hotkey("CTRL+SHIFT+grave");
+    assert(target_key == KEY_GRAVE && require_shift);
+    parse_hotkey("CTRL+asciitilde");
+    assert(target_key == KEY_GRAVE && require_ctrl && require_shift);
+    parse_hotkey("CTRL+at");
+    assert(target_key == KEY_2 && is_required_modifier(KEY_LEFTSHIFT));
+    parse_hotkey("ALT+question");
+    assert(target_key == KEY_SLASH && require_alt && require_shift);
+    parse_hotkey("CTRL+XF86Launch7");
+    assert(target_key == 0);
+    parse_hotkey("NUM+CTRL+d");
+    assert(target_key == 0);
+
+    portal_release = 0;
+    parse_hotkey("Control+Super");
+    assert(use_modifiers_only && require_ctrl && require_super);
+    parse_hotkey("Ctrl+question");
+    assert(target_key == 0 && !require_shift);
     return 0;
 }

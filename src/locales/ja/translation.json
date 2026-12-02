@@ -2075,6 +2075,7 @@
       },
       "hotkey": {
         "activationMode": "起動モード",
+        "gnomeHoldReleaseHint": "録音が止まらない場合は、修飾キーより先にメインのキーを離してください。Ctrl+Shift+D なら、最初に D を離します。",
         "description": "音声ディクテーションの開始/停止に使用するキーの組み合わせ",
         "resetToDefault": "{{hotkey}}にリセット",
         "title": "ディクテーションホットキー",

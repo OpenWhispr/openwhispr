@@ -165,6 +165,9 @@ static int map_key_name(const char *name) {
         if (strcasecmp(name, "Return") == 0 || strcasecmp(name, "Enter") == 0) return KEY_ENTER;
         if (strcasecmp(name, "Backspace") == 0) return KEY_BACKSPACE;
         if (strcasecmp(name, "Delete") == 0) return KEY_DELETE;
+        if (strcasecmp(name, "Page_Up") == 0) return KEY_PAGEUP;
+        if (strcasecmp(name, "Page_Down") == 0) return KEY_PAGEDOWN;
+        if (strcasecmp(name, "Scroll_Lock") == 0) return KEY_SCROLLLOCK;
         if (strcasecmp(name, "Up") == 0 || strcasecmp(name, "ArrowUp") == 0) return KEY_UP;
         if (strcasecmp(name, "Down") == 0 || strcasecmp(name, "ArrowDown") == 0) return KEY_DOWN;
         if (strcasecmp(name, "Left") == 0 || strcasecmp(name, "ArrowLeft") == 0) return KEY_LEFT;
@@ -216,6 +219,40 @@ static int map_key_name(const char *name) {
     return -1;
 }
 
+/* GNOME can encode Shift in the keysym itself. These are the physical US
+ * keys used by the shortcut picker in gnomeShortcut.js; the portal's press
+ * timestamp must still match before the app accepts a physical release. */
+static int map_portal_punctuation(const char *name, int *shift) {
+    static const struct {
+        const char *plain;
+        const char *shifted;
+        int code;
+    } keys[] = {
+        { "grave", "asciitilde", KEY_GRAVE },
+        { "1", "exclam", KEY_1 }, { "2", "at", KEY_2 },
+        { "3", "numbersign", KEY_3 }, { "4", "dollar", KEY_4 },
+        { "5", "percent", KEY_5 }, { "6", "asciicircum", KEY_6 },
+        { "7", "ampersand", KEY_7 }, { "8", "asterisk", KEY_8 },
+        { "9", "parenleft", KEY_9 }, { "0", "parenright", KEY_0 },
+        { "minus", "underscore", KEY_MINUS }, { "equal", "plus", KEY_EQUAL },
+        { "bracketleft", "braceleft", KEY_LEFTBRACE },
+        { "bracketright", "braceright", KEY_RIGHTBRACE },
+        { "backslash", "bar", KEY_BACKSLASH },
+        { "semicolon", "colon", KEY_SEMICOLON },
+        { "apostrophe", "quotedbl", KEY_APOSTROPHE },
+        { "comma", "less", KEY_COMMA }, { "period", "greater", KEY_DOT },
+        { "slash", "question", KEY_SLASH },
+    };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        if (strcmp(name, keys[i].plain) == 0) return keys[i].code;
+        if (strcmp(name, keys[i].shifted) == 0) {
+            *shift = 1;
+            return keys[i].code;
+        }
+    }
+    return -1;
+}
+
 static void parse_hotkey(const char *hotkey) {
     char buf[256];
     strncpy(buf, hotkey, sizeof(buf) - 1);
@@ -244,7 +281,8 @@ static void parse_hotkey(const char *hotkey) {
             require_alt = 1;
         } else if (strcasecmp(token, "Shift") == 0) {
             require_shift = 1;
-        } else if (strcasecmp(token, "Super") == 0 ||
+        } else if ((portal_release && strcasecmp(token, "LOGO") == 0) ||
+                   strcasecmp(token, "Super") == 0 ||
                    strcasecmp(token, "Meta") == 0 ||
                    strcasecmp(token, "Win") == 0 ||
                    strcasecmp(token, "Command") == 0 ||
@@ -252,6 +290,13 @@ static void parse_hotkey(const char *hotkey) {
             require_super = 1;
         } else {
             int code = map_key_name(token);
+            if (portal_release) {
+                if (code < 0) code = map_portal_punctuation(token, &require_shift);
+                if (code < 0 || target_key != 0) {
+                    target_key = 0;
+                    return;
+                }
+            }
             if (code >= 0)
                 target_key = code;
         }

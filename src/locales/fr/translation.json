@@ -2841,6 +2841,7 @@
       },
       "hotkey": {
         "activationMode": "Mode d'activation",
+        "gnomeHoldReleaseHint": "Si l’enregistrement continue, relâchez d’abord la touche principale. Pour Ctrl+Maj+D, relâchez D en premier.",
         "description": "La combinaison de touches qui démarre et arrête la dictée vocale",
         "resetToDefault": "Réinitialiser à {{hotkey}}",
         "title": "Raccourci de dictée",

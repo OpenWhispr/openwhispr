@@ -116,6 +116,50 @@ test("portal requests time out and remove their response listener", async () => 
   assert.equal(removedMatches.length, 1);
 });
 
+test("a portal rebind stops the old physical observer and keeps the new shortcut usable", async (t) => {
+  const bus = createBus();
+  const Portal = loadPortal(() => bus);
+  const portal = new Portal();
+  portal.watchPhysicalReleases = true;
+  const GnomePortalHold = require("../../src/helpers/gnomePortalHold");
+  const stop = t.mock.fn();
+  t.mock.method(
+    GnomePortalHold,
+    "watch",
+    (_key, callback) => new GnomePortalHold(callback, { stop })
+  );
+  const session = "/org/freedesktop/portal/desktop/session/1";
+  const binding = (trigger) => [["dictation", [["trigger_description", ["s", [trigger]]]]]];
+  portal._request = async (member) =>
+    member === "CreateSession"
+      ? [["session_handle", ["o", [session]]]]
+      : [["shortcuts", ["a(sa{sv})", [binding("Ctrl+D")]]]];
+  const phases = [];
+  await portal.registerKeybinding("CTRL+d", (_key, phase) => phases.push(phase));
+  const base = Number(process.hrtime.bigint() / 1_000_000n) - 2000;
+  const signal = (member, ...args) =>
+    bus.signals.emit(
+      bus.mangle(
+        "/org/freedesktop/portal/desktop",
+        "org.freedesktop.portal.GlobalShortcuts",
+        member
+      ),
+      [session, ...args]
+    );
+  signal("ShortcutsChanged", binding("Ctrl+D"));
+  signal("Activated", "dictation", base >>> 0);
+  portal.hold.physicalRelease(base, base + 200);
+  assert.deepEqual(phases, ["down", "up"]);
+  signal("ShortcutsChanged", binding("Pause"));
+  assert.equal(stop.mock.callCount(), 1);
+  signal("Activated", "dictation", (base + 300) >>> 0);
+  assert.deepEqual(phases, ["down", "up", "down"]);
+  signal("Deactivated", "dictation", (base + 2000) >>> 0);
+  assert.deepEqual(phases, ["down", "up", "down", "up"]);
+  await portal.unregisterKeybinding();
+  assert.equal(bus.signals.eventNames().length, 0);
+});
+
 test("close waits for Session.Close before ending the connection", async () => {
   const GnomeGlobalShortcutsPortal = loadPortal(() => createBus());
   const portal = new GnomeGlobalShortcutsPortal();

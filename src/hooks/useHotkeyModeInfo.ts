@@ -9,6 +9,7 @@ export interface HyprlandConfigStatus {
 export interface HotkeyModeInfo {
   isUsingNativeShortcut: boolean;
   isUsingHyprland: boolean;
+  gnomeHoldReleaseHint: boolean;
   supportsPushToTalk: boolean;
   pushToTalkUnavailableReason: string | null;
   /** Linux only: the evdev listener cannot read /dev/input, which Hold needs. */
@@ -21,6 +22,7 @@ export interface HotkeyModeInfo {
 const DEFAULT_INFO: HotkeyModeInfo = {
   isUsingNativeShortcut: false,
   isUsingHyprland: false,
+  gnomeHoldReleaseHint: false,
   supportsPushToTalk: true,
   pushToTalkUnavailableReason: null,
   linuxInputAccessDenied: false,
@@ -49,6 +51,7 @@ export function useHotkeyModeInfo(scope: string, hotkey?: string): HotkeyModeInf
         setModeInfo({
           isUsingNativeShortcut: info.isUsingNativeShortcut,
           isUsingHyprland: info.isUsingHyprland,
+          gnomeHoldReleaseHint: info.gnomeHoldReleaseHint ?? false,
           supportsPushToTalk: info.supportsPushToTalk,
           pushToTalkUnavailableReason: info.pushToTalkUnavailableReason,
           linuxInputAccessDenied: info.linuxInputAccessDenied ?? false,

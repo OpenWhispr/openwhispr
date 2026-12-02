@@ -2075,6 +2075,7 @@
       },
       "hotkey": {
         "activationMode": "激活模式",
+        "gnomeHoldReleaseHint": "如果录音没有停止，请先松开主键。例如，使用 Ctrl+Shift+D 时先松开 D。",
         "description": "用于开始和停止语音听写的组合键",
         "resetToDefault": "重置为 {{hotkey}}",
         "title": "听写快捷键",

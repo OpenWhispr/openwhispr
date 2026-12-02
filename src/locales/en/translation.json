@@ -2835,6 +2835,7 @@
       },
       "hotkey": {
         "activationMode": "Activation Mode",
+        "gnomeHoldReleaseHint": "If recording stays on, release the main key first. For Ctrl+Shift+D, release D first.",
         "description": "The key combination that starts and stops voice dictation",
         "resetToDefault": "Reset to {{hotkey}}",
         "title": "Dictation Hotkey",

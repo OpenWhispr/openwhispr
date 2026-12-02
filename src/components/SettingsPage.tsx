@@ -1577,6 +1577,7 @@ export default function SettingsPage({
     isUsingNativeShortcut,
     isUsingHyprland,
     hyprlandConfigStatus,
+    gnomeHoldReleaseHint,
     pushToTalkUnavailableReason,
     linuxInputAccessDenied,
   } = useHotkeyModeInfo("settings", dictationKey);
@@ -4173,6 +4174,11 @@ EOF`,
                       />
                     </div>
                     {/* Denied input access gets the setup box below instead. */}
+                    {activationMode === "push" && gnomeHoldReleaseHint && (
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        {t("settingsPage.general.hotkey.gnomeHoldReleaseHint")}
+                      </p>
+                    )}
                     {pushToTalkUnavailableReason && !linuxInputAccessDenied && (
                       <p className="mt-2 text-xs text-muted-foreground">
                         {pushToTalkUnavailableReason}
