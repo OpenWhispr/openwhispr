@@ -2071,6 +2071,9 @@
       },
       "hotkey": {
         "activationMode": "Modo de activación",
+        "gnomeHoldReleaseHint": "Si la grabación no se detiene al soltar las teclas, suelta {{key}} antes que las demás.",
+        "gnomeHoldSetupTitle": "La grabación puede detenerse sin importar el orden de las teclas",
+        "gnomeHoldSetupDescription": "Con acceso a los dispositivos de entrada del teclado, la grabación se detiene sin importar qué tecla sueltes primero.",
         "description": "La combinación de teclas que inicia y detiene el dictado por voz",
         "resetToDefault": "Restablecer a {{hotkey}}",
         "title": "Atajo de dictado",

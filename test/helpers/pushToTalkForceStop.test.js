@@ -111,6 +111,32 @@ test("a physical release stops dictation without reporting a forced stop", (t) =
   assert.deepEqual(channels(), ["prepare-dictation", "start-dictation", "stop-dictation"]);
 });
 
+// GNOME's portal starts a Hold with no hotkey argument, and Mutter sends no
+// Deactivated when a modifier is released before the hotkey's own key. The evdev
+// listener kept on the dictation hotkey in Hold reports that release through
+// main.js's dispatchNativeKeyUp, and it may stop only a push started for the same
+// key, so the portal's push has to carry the dictation hotkey.
+test("a GNOME portal Hold stops on the key listener's release of the dictation hotkey", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+  t.after(() => Object.defineProperty(process, "platform", originalPlatform));
+
+  const { manager, channels } = makeManager();
+  manager.hotkeyManager.getCurrentHotkey = () => "Control+Shift+D";
+  manager._cachedActivationMode = "push";
+  const portalCallback = manager.createHotkeyCallback();
+
+  await portalCallback(undefined, "down");
+  t.mock.timers.tick(150);
+  manager.handleWindowsPushKeyUp("Control+Shift+F9");
+  assert.deepEqual(channels(), ["prepare-dictation", "start-dictation"], "another key's release");
+  manager.handleWindowsPushKeyUp("Control+Shift+D");
+
+  assert.deepEqual(channels(), ["prepare-dictation", "start-dictation", "stop-dictation"]);
+});
+
 // The safety ceiling ends the push while the trigger keys are still physically
 // down. The renderer has to know, or it pastes into those held modifiers and the
 // transcript is lost with no error (#2047).

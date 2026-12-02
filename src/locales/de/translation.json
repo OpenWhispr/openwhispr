@@ -2774,6 +2774,9 @@
       },
       "hotkey": {
         "activationMode": "Aktivierungsmodus",
+        "gnomeHoldReleaseHint": "Wenn die Aufnahme beim Loslassen nicht stoppt, lassen Sie {{key}} vor den anderen Tasten los.",
+        "gnomeHoldSetupTitle": "Die Aufnahme kann in jeder Tastenreihenfolge enden",
+        "gnomeHoldSetupDescription": "Mit Zugriff auf die Tastatureingabegeräte stoppt die Aufnahme, egal welche Taste Sie zuerst loslassen.",
         "description": "Die Tastenkombination, die das Sprachdiktat startet und stoppt",
         "resetToDefault": "Auf {{hotkey}} zurücksetzen",
         "title": "Diktat-Hotkey",

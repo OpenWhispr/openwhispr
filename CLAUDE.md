@@ -109,6 +109,7 @@ OpenWhispr is an Electron-based desktop dictation application that uses whisper.
   - Integrates with KDEShortcutManager for KDE Wayland support
   - Each press and release of a bound hotkey writes a debug-level `Hotkey event` line (`logHotkeyEvent`: source, action, key, owning slots, activation mode; key names only). Unbound keys and hotkey capture are skipped, since the macOS listener reports every right modifier and side mouse button. Every `globalShortcut` registration goes through `registerGlobalShortcut`, which logs a held key once and leaves keys the Windows/Linux listener watches to that listener; GNOME, KDE and Hyprland report through their `onHotkeyEvent` hook, and `handleMacPushModifierUp` logs the release of a macOS compound hold
 - **gnomeShortcut.js**: GNOME Wayland global shortcut integration
+  - Dictation Hold presses and releases through the Global Shortcuts portal, but Mutter sends no `Deactivated` when a modifier is released before the hotkey's own key. In Hold, `reconcileNativeKeyListeners` (windowManager.js) keeps the Linux key listener on the dictation hotkey as a spare release source that covers that order; it needs `/dev/input` access. Without it, `HotkeyManager.getGnomeHoldReleaseHelp` has Settings and onboarding name the key to release first and, when access is denied, show the input group setup (`LinuxPttSetupInfo` with `releaseOrder`).
   - Uses D-Bus service to receive hotkey toggle commands
   - Registers shortcuts via gsettings (visible in GNOME Settings → Keyboard → Shortcuts)
   - Converts Electron hotkey format to GNOME keysym format
@@ -709,9 +710,9 @@ On GNOME Wayland, Electron's `globalShortcut` API doesn't work due to Wayland's 
 
 **IPC Integration**:
 
-- `get-hotkey-mode-info`: Returns `{ isUsingGnome, isUsingHyprland, isUsingNativeShortcut }` to renderer
-- UI hides activation mode selector when `isUsingNativeShortcut` is true
-- Forces tap-to-talk mode (push-to-talk not supported)
+- `get-hotkey-mode-info`: Returns the backend flags (`isUsingGnome`, `isUsingHyprland`, `isUsingKDE`, `isUsingNativeShortcut`) and Hold availability (`supportsPushToTalk`, `pushToTalkUnavailableReason`, `linuxInputAccessDenied`, `gnomeHoldReleaseKey`, `gnomeHoldInputAccessDenied`) to the renderer
+- Settings keeps the activation mode selector on Linux; elsewhere it hides it when `isUsingNativeShortcut` is true
+- Hold goes through the Global Shortcuts portal (GNOME 48+) and needs a hotkey with a regular key; see `gnomeShortcut.js` under Helper Modules for the modifier-first release
 
 **Hotkey Format Conversion**:
 
@@ -1136,7 +1137,7 @@ UI icons come from `src/components/icons/` (vendored Nucleo core outline compone
   - Uses native GNOME shortcuts via D-Bus and gsettings (no special permissions needed)
   - Hotkeys visible in GNOME Settings → Keyboard → Shortcuts → Custom
   - Default fallback: `F8` when `Control+Super` cannot be registered
-  - Push-to-talk unavailable (GNOME shortcuts only fire single toggle event)
+  - Hold uses the Global Shortcuts portal (GNOME 48+); gsettings shortcuts only fire a single toggle
   - Falls back to X11/globalShortcut if GNOME integration fails
   - D-Bus transport: `@homebridge/dbus-native` (pure JavaScript, no native addons)
 
