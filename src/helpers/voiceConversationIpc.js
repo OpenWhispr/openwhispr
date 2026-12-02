@@ -16,7 +16,7 @@ const {
 const { checkVoiceConversationReadiness } = require("./voiceConversationReadiness");
 const { BYOK_API_KEYS } = require("../config/secretKeys");
 const { createDownloadSignal } = require("./downloadUtils");
-const { registryData, listRunnableLocalModels } = require("../models/registryData.js");
+const { getRunnableSpeechModel, listRunnableLocalModels } = require("../models/registryData.js");
 const { getParakeetCapability } = require("./parakeetCapability");
 
 const WORKER_IDLE_STOP_MS = 5 * 60 * 1000;
@@ -79,7 +79,7 @@ function registerVoiceConversationIpc({
       isParakeetDownloaded: (name) =>
         getParakeetCapability().supported && usable(parakeetManager, name),
       whisperModels: [preferredWhisper, ...WHISPER_PREFERENCE].filter(
-        (name) => Boolean(name) && Object.hasOwn(registryData.whisperModels, name)
+        (name) => Boolean(name) && Boolean(getRunnableSpeechModel("whisperModels", name))
       ),
       isWhisperDownloaded: (name) => usable(whisperManager, name),
     });
@@ -232,6 +232,7 @@ function registerVoiceConversationIpc({
   ipcMain.handle("voice-conversation:start", async (event, options = {}) => {
     if (!isFromCallWindow(event)) throw new Error("not-call-window");
     if (!voiceModels.getVoiceModelStatus().ready) throw new Error("voice-models-missing");
+    await parakeetManager.localModelPolicy?.resolve().catch(() => {});
     const recognizer = recognizerFor(options);
     if (!recognizer) throw new Error("speech-model-missing");
     sender = event.sender;
@@ -331,7 +332,8 @@ function registerVoiceConversationIpc({
 
   ipcMain.on("voice-conversation:mic", (event, samples) => {
     // One Silero window per message; anything else isn't our session's mic.
-    if (!session || session.inputPaused || event.sender !== sender) return;
+    if (!session || session.inputPaused || !isFromCallWindow(event) || event.sender !== sender)
+      return;
     if (!(samples instanceof Float32Array) || samples.length > VAD_SAMPLE_RATE) return;
     voiceWorker.notify("vad-feed", { samples });
   });
@@ -339,7 +341,8 @@ function registerVoiceConversationIpc({
   // Microphone off, or a card asking for a secret: nothing heard meanwhile becomes a
   // turn, and speech cut off by the pause doesn't commit later.
   ipcMain.handle("voice-conversation:pause-input", (event, sessionId, paused) => {
-    if (!session || event.sender !== sender || sessionId !== session.id) return false;
+    if (!session || !isFromCallWindow(event) || event.sender !== sender || sessionId !== session.id)
+      return false;
     session.inputPaused = paused === true;
     voiceWorker.notify("vad-reset", { sessionId });
     return true;
@@ -348,12 +351,16 @@ function registerVoiceConversationIpc({
   // A reply paused for the user's speech: a word or two ends the turn at its first pause,
   // so a backchannel or a stop word doesn't wait out the end-of-turn silence.
   ipcMain.on("voice-conversation:hold-reply", (event, sessionId, held) => {
-    if (!session || event.sender !== sender || sessionId !== session.id) return;
+    if (!session || !isFromCallWindow(event) || event.sender !== sender || sessionId !== session.id)
+      return;
     voiceWorker.notify("reply-held", { held: held === true });
   });
 
   // The call's language changed: later turns are heard by a model that knows it.
-  ipcMain.handle("voice-conversation:set-language", (event, sessionId, request = {}) => {
+  ipcMain.handle("voice-conversation:set-language", async (event, sessionId, request = {}) => {
+    if (!session || !isFromCallWindow(event) || event.sender !== sender || sessionId !== session.id)
+      return false;
+    await parakeetManager.localModelPolicy?.resolve().catch(() => {});
     if (!session || event.sender !== sender || sessionId !== session.id) return false;
     const recognizer = recognizerFor(request);
     if (!recognizer) return false;
@@ -370,7 +377,7 @@ function registerVoiceConversationIpc({
   });
 
   ipcMain.handle("voice-conversation:speak", (event, request = {}) => {
-    if (!session || event.sender !== sender) return { cancelled: true };
+    if (!session || !isFromCallWindow(event) || event.sender !== sender) return { cancelled: true };
     return voiceWorker.request("speak", {
       utteranceId: request.utteranceId,
       text: request.text,
@@ -380,7 +387,8 @@ function registerVoiceConversationIpc({
 
   // A handful of short, fixed lines; anything else isn't what this is for.
   ipcMain.handle("voice-conversation:prepare-speech", (event, request = {}) => {
-    if (!session || event.sender !== sender || !voiceWorker.running) return { queued: 0 };
+    if (!session || !isFromCallWindow(event) || event.sender !== sender || !voiceWorker.running)
+      return { queued: 0 };
     if (!Array.isArray(request.texts)) return { queued: 0 };
     const lines = request.texts.filter((text) => typeof text === "string" && text.length <= 200);
     return voiceWorker.request("prepare-speech", {
@@ -452,23 +460,28 @@ function registerVoiceConversationIpc({
   });
 
   let modelDownload = null;
+  let previousDownload = Promise.resolve();
   ipcMain.handle("voice-conversation:download-models", async (event) => {
     if (!isFromCallWindow(event)) throw new Error("not-call-window");
     if (modelDownload) return modelDownload.promise;
     // downloadFile takes this { aborted, onAbort } signal, not an AbortSignal.
     const { signal, abort } = createDownloadSignal();
+    const waitForPrevious = previousDownload;
     const entry = { abort, promise: null };
-    const promise = voiceModels
-      .downloadVoiceModels({
+    const promise = (async () => {
+      // Wait for an aborted download's file cleanup before reusing the same .tmp/archive paths.
+      await waitForPrevious;
+      if (signal.aborted) throw Object.assign(new Error("Download cancelled"), { isAbort: true });
+      return voiceModels.downloadVoiceModels({
         signal,
         onProgress: (progress) => {
           if (!event.sender.isDestroyed())
             event.sender.send("voice-conversation:download-progress", progress);
         },
-      })
-      .finally(() => {
-        if (modelDownload === entry) modelDownload = null;
       });
+    })().finally(() => {
+      if (modelDownload === entry) modelDownload = null;
+    });
     entry.promise = promise;
     modelDownload = entry;
     return promise;
@@ -478,7 +491,10 @@ function registerVoiceConversationIpc({
     if (!isFromCallWindow(event)) return { cancelled: false };
     const current = modelDownload;
     modelDownload = null;
-    current?.abort();
+    if (current) {
+      previousDownload = current.promise.catch(() => {});
+      current.abort();
+    }
     return { cancelled: Boolean(current) };
   });
 
@@ -501,7 +517,7 @@ function registerVoiceConversationIpc({
   // A late stop from an earlier session (stop, then start again quickly) must not end
   // the new one, so it names the session it means.
   ipcMain.handle("voice-conversation:stop", (event, sessionId) => {
-    if (!session || event.sender !== sender) return { stopped: false };
+    if (!session || !isFromCallWindow(event) || event.sender !== sender) return { stopped: false };
     if (sessionId != null && sessionId !== session.id) return { stopped: false };
     endSession();
     voiceWorker.notify("vad-reset", {});

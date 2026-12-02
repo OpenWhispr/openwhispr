@@ -422,11 +422,11 @@ function createSlackConnector({ api, auth, directory, credentials }) {
   // more try after refreshing the bound login, then a reconnect.
   async function lookupWithRefresh(lookup, binding, access) {
     const first = await lookup(access);
-    if (!RETRY_AFTER_REFRESH.has(first.error)) return first;
+    if (!RETRY_AFTER_REFRESH.has(first.error)) return { ...first, access };
     const refreshed = await auth.getAccessToken(binding, { forceRefresh: true });
     if (!refreshed.ok) return { error: refreshed.errorCode };
     const second = await lookup(refreshed);
-    if (!RETRY_AFTER_REFRESH.has(second.error)) return second;
+    if (!RETRY_AFTER_REFRESH.has(second.error)) return { ...second, access: refreshed };
     return { error: refusedAgain(binding).errorCode };
   }
 
@@ -444,7 +444,9 @@ function createSlackConnector({ api, auth, directory, credentials }) {
       cacheKey
     );
     if (found.error) return { error: found.error };
-    return found.candidate?.kind === "channel" ? { candidate: found.candidate } : {};
+    return found.candidate?.kind === "channel"
+      ? { candidate: found.candidate, access: found.access }
+      : {};
   }
 
   function findTargetWithRefresh(parsed, binding, access, cacheKey) {
@@ -691,10 +693,11 @@ function createSlackConnector({ api, auth, directory, credentials }) {
 
       // Another channel picked on the card goes out only if the bound login
       // is still in it; a thread reply or DM ignores the edit.
+      let current = access;
       const picked =
         channelPickable(payload) && edits.channel !== undefined && edits.channel !== target.id;
       if (picked) {
-        const found = await findPickedChannel(edits.channel, binding, access);
+        const found = await findPickedChannel(edits.channel, binding, current);
         if (found.error) {
           return {
             state: "failed",
@@ -709,13 +712,13 @@ function createSlackConnector({ api, auth, directory, credentials }) {
             message: failureMessage("not_in_channel", "the channel picked on the card"),
           };
         }
+        if (found.access) current = found.access;
         target = { kind: "channel", id: found.candidate.id, label: found.candidate.label };
       }
       // Who the receipt and the model name, when the card changed it.
       const sentTo = picked ? { destinationLabel: target.label } : {};
 
       let channel = target.id;
-      let current = access;
       if (target.kind === "user" || target.kind === "group") {
         // Opening a DM creates it in Slack, so it happens only after the user
         // pressed Send (spec §5 invariant 2). A group's id lists its people.

@@ -977,13 +977,11 @@ export function useVoiceCall({
           { error: failed?.message || String(error), name: failed?.name },
           "voice-call"
         );
-        await mic?.stop().catch(() => {});
-        if (sessionId !== null) await api.stop(sessionId).catch(() => {});
+        const player = playerRef.current;
         sessionIdRef.current = null;
-        await playerRef.current?.close().catch(() => {});
         playerRef.current = null;
         releaseVoiceState();
-        return refuse({
+        const refused = refuse({
           ready: false,
           reason:
             failed?.name === "NotAllowedError"
@@ -992,6 +990,10 @@ export function useVoiceCall({
                 ? "meeting-recording"
                 : "start-failed",
         });
+        await mic?.stop().catch(() => {});
+        if (sessionId !== null) await api.stop(sessionId).catch(() => {});
+        await player?.close().catch(() => {});
+        return refused;
       }
     },
     [api, endOnItsOwn, finishUtteranceIfDrained, openMic, prepareLines, releaseVoiceState]

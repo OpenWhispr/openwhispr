@@ -91,27 +91,36 @@ export function useAgentChat({
       .catch(noop);
     return sending;
   }, []);
+  const canSendInNoteScope = useCallback(
+    async (options?: SendToAIOptions): Promise<boolean> => {
+      if (persistence.noteId === undefined) return false;
+      if (persistence.noteId != null) {
+        const version = persistence.getSessionVersion();
+        const note = await window.electronAPI?.getNote?.(persistence.noteId);
+        const scopeSpaceIds = await resolveAssistantScopeSpaceIds();
+        if (
+          version !== persistence.getSessionVersion() ||
+          options?.voice?.isCurrent?.() === false
+        ) {
+          return false;
+        }
+        if (note && !scopeSpaceIds.includes(note.space_id)) return false;
+      }
+      return true;
+    },
+    [persistence]
+  );
+
   // An answer to a card left from an earlier turn goes on as a message of the app's.
   const sendWithSkill = useCallback(
     (text: string, options?: SendToAIOptions): Promise<boolean> =>
       track(
         (async () => {
-          if (persistence.noteId === undefined) return false;
-          if (persistence.noteId != null) {
-            const version = persistence.getSessionVersion();
-            const note = await window.electronAPI?.getNote?.(persistence.noteId);
-            const scopeSpaceIds = await resolveAssistantScopeSpaceIds();
-            if (
-              version !== persistence.getSessionVersion() ||
-              options?.voice?.isCurrent?.() === false
-            )
-              return false;
-            if (note && !scopeSpaceIds.includes(note.space_id)) return false;
-          }
+          if (!(await canSendInNoteScope(options))) return false;
           return sendMessage(text, { ...options, ...skillSendOptions() });
         })()
       ),
-    [sendMessage, skillSendOptions, persistence, track]
+    [canSendInNoteScope, sendMessage, skillSendOptions, track]
   );
   useInterruptedInteractions(persistence, sendWithSkill);
 
@@ -170,18 +179,22 @@ export function useAgentChat({
         return send(requestText, options);
       }
       let fallbackToSend = false;
+      const version = getSessionVersion();
+      const isStale = () =>
+        version !== getSessionVersion() || options?.voice?.isCurrent?.() === false;
       return track(
         (async () => {
           setSubmissionInFlight(true);
           let claim: Awaited<ReturnType<typeof claimConversation>> = false;
           let streamStarted = false;
           try {
+            if (!(await canSendInNoteScope(options)) || isStale()) return false;
             // Claimed before the request is rewritten, as a send claims before saving: a
             // conversation another window holds stays as saved. A claim this window didn't
             // hold brings the conversation as it is saved now.
             claim = await claimConversation(conversationId);
             if (claim === false) return false;
-            if (options?.voice?.isCurrent?.() === false) return false;
+            if (isStale()) return false;
             const messages = claim.messages ?? messagesRef.current;
             const request = joinedRequest(messages);
             if (!request) {
@@ -192,7 +205,7 @@ export function useAgentChat({
               return false;
             }
             const dbId = request.dbId ?? (await resolveMessageDbId?.(request.id));
-            if (options?.voice?.isCurrent?.() === false) return false;
+            if (isStale()) return false;
             const replied = messages.at(-1)?.role === "assistant";
             const reply = replied ? messages.at(-1) : undefined;
             const joined: Message = {
@@ -232,8 +245,10 @@ export function useAgentChat({
       );
     },
     [
+      canSendInNoteScope,
       claimConversation,
       conversationId,
+      getSessionVersion,
       resolveMessageDbId,
       send,
       sendToAI,

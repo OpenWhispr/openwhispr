@@ -673,6 +673,9 @@ export function createChatTurnEngine(
     let carriedSkillNames: ReadonlySet<string> = new Set();
     try {
       if (!cancelled()) await runSend();
+    } catch (error) {
+      if (!cancelled() && speechOutcome === "stopped") speechOutcome = "error";
+      throw error;
     } finally {
       speech?.onEnd(speechOutcome);
       toolScope.abort();

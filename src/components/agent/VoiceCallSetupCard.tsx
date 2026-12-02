@@ -6,7 +6,8 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { LOCAL_MODEL_REFUSAL_MESSAGE_KEYS } from "../../stores/policyRules";
 import type { VoiceCallStartFailure } from "./useVoiceCall";
 import type { VoiceModelDownloadState } from "./useVoiceModelDownload";
-import { useLanguageName, VoiceLicenseNotice } from "./VoiceCallSettings";
+import { VoiceLicenseNotice } from "./VoiceCallSettings";
+import { useLanguageName } from "./useVoiceLanguageName";
 
 type Action = "download" | "settings" | "llmSettings" | "micSettings" | "language" | "retry";
 
@@ -38,7 +39,7 @@ const ACTION_LABELS: Record<Action, string> = {
 interface VoiceCallSetupCardProps {
   failure: VoiceCallStartFailure;
   modelDownload: VoiceModelDownloadState;
-  /** Try the call again (after the voice models downloaded). */
+  /** Try starting the call again (e.g. after a transient start failure). */
   onRetry: () => void;
   onChangeLanguage: () => void;
   onClose: () => void;

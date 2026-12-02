@@ -1530,6 +1530,7 @@ export default function AgentWindow() {
       if (refuseIfRestricted()) return;
       setRefusal(null);
       if (showActiveCall()) return;
+      setCallAfterTake(false);
       // Typing shows no take: what was said so far starts the draft, as Keyboard does.
       if (listening) voice.stop("draft");
       openedByTakeRef.current = false;
@@ -1700,6 +1701,7 @@ export default function AgentWindow() {
         void startListening();
         return;
       case "keyboard":
+        setCallAfterTake(false);
         // What was said so far becomes the start of the typed draft.
         if (listening) voice.stop("draft");
         openedByTakeRef.current = false;
@@ -1908,6 +1910,7 @@ export default function AgentWindow() {
   retryCallRef.current = retryCall;
   // Minimized over a waiting card, a call keeps that card behind its pill.
   const collapse = () => {
+    window.clearTimeout(callPanelTimerRef.current);
     if (state.call && pendingCard) setHiddenCallCard(pendingCard.id);
     dispatch({ type: "collapse", pending: Boolean(pendingCard) });
   };
@@ -1947,6 +1950,7 @@ export default function AgentWindow() {
           minimizeCall();
           return;
         }
+        window.clearTimeout(callPanelTimerRef.current);
         setCallPanel("entering");
         dispatch({ type: "expand" });
       }}

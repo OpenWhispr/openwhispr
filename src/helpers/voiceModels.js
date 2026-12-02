@@ -95,13 +95,32 @@ function defaultDeps() {
     // Windows' tar can't read bz2; the bundled decoder runs in a worker, off the main thread.
     extractTarBz2: (archivePath, destDir, signal) => {
       const controller = new AbortController();
-      if (signal?.aborted) controller.abort();
-      else signal?.onAbort?.(() => controller.abort());
-      return runSystemTar(archivePath, destDir, { signal: controller.signal }).catch((error) => {
-        if (signal?.aborted) throw error;
-        logger.debug("System tar failed, falling back to JS extraction", { error: error.message });
-        return extractModelArchive(archivePath, destDir, signal);
-      });
+      const previousAbort = signal?.onAbort;
+      const abort = () => {
+        controller.abort();
+        if (typeof previousAbort === "function") previousAbort();
+      };
+      if (signal?.aborted) {
+        controller.abort();
+      } else {
+        // Downloads pass createDownloadSignal's plain { aborted, onAbort } object;
+        // also support standard AbortSignal callers.
+        if (signal && "onAbort" in signal) signal.onAbort = abort;
+        signal?.addEventListener?.("abort", abort, { once: true });
+      }
+      const detach = () => {
+        if (signal?.onAbort === abort) signal.onAbort = previousAbort;
+        signal?.removeEventListener?.("abort", abort);
+      };
+      return runSystemTar(archivePath, destDir, { signal: controller.signal })
+        .finally(detach)
+        .catch((error) => {
+          if (signal?.aborted) throw error;
+          logger.debug("System tar failed, falling back to JS extraction", {
+            error: error.message,
+          });
+          return extractModelArchive(archivePath, destDir, signal);
+        });
     },
     logger,
   };
@@ -141,8 +160,7 @@ async function extractArchiveModel(
     await extractTarBz2(archivePath, stagingDir, signal).catch((error) => {
       if (!signal?.aborted) throw error;
     });
-    // System tar doesn't watch the signal, and the JS extractor rejects with its
-    // own message: either way a cancel during extraction lands here.
+    // Normalize any cancellation error from system tar or the JS extractor.
     if (signal?.aborted) {
       throw Object.assign(new Error("Download cancelled"), { isAbort: true });
     }

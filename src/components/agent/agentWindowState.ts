@@ -124,7 +124,18 @@ export function agentWindowReducer(
       return { ...state, layout: "modal" };
     case "collapse":
       // A call's compact layout follows what shows above its pill (callCompact).
-      if (state.call) return { ...state, layout: "pill" };
+      // Minimizing a stopped call leaves the stopped call rather than stranding a dead pill.
+      if (state.call) {
+        if (state.call.stopped) {
+          return {
+            ...state,
+            call: null,
+            input: state.call.returnTo.input,
+            layout: action.pending ? "pill" : compactLayout(state.call.returnTo.input),
+          };
+        }
+        return { ...state, layout: "pill" };
+      }
       return { ...state, layout: action.pending ? "pill" : compactLayout(state.input) };
     case "useKeyboard":
       return {

@@ -580,7 +580,8 @@ async function commitDraft(key: string): Promise<void> {
   const userEdits = userEditsOf(entry);
   // Where it went, when that isn't where the first prepare said: as main
   // reports it, or else as the card showed it (a channel picked on it, or a
-  // reconnect that prepared it again). A Send whose answer was lost reports nothing.
+  // reconnect that prepared it again), including unknown outcomes so the user
+  // knows which destination to check.
   const shownDestination =
     channel && entry.preview.channel !== undefined ? channel.label : entry.preview.destinationLabel;
   const reported =

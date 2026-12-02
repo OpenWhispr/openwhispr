@@ -56,20 +56,39 @@ function joinWithSilence(parts, silenceSamples) {
 async function createSupertonicTts({ ort, sessionOptions, paths, numThreads }) {
   const options = sessionOptions(numThreads);
   const load = (file) => ort.InferenceSession.create(file, options);
-  const durationPredictor = await load(paths.durationPredictor);
-  const textEncoder = await load(paths.textEncoder);
-  const vectorEstimator = await load(paths.vectorEstimator);
-  const vocoder = await load(paths.vocoder);
+  let durationPredictor = null;
+  let textEncoder = null;
+  let vectorEstimator = null;
+  let vocoder = null;
+  let sampleRate;
+  let samplesPerLatent;
+  let latentChannels;
+  let indexer;
+  let styles;
+  try {
+    durationPredictor = await load(paths.durationPredictor);
+    textEncoder = await load(paths.textEncoder);
+    vectorEstimator = await load(paths.vectorEstimator);
+    vocoder = await load(paths.vocoder);
 
-  const { ae, ttl } = JSON.parse(fs.readFileSync(paths.ttsJson, "utf8"));
-  const sampleRate = ae.sample_rate;
-  const samplesPerLatent = ae.base_chunk_size * ttl.chunk_compress_factor;
-  const latentChannels = ttl.latent_dim * ttl.chunk_compress_factor;
-  const indexerFile = fs.readFileSync(paths.unicodeIndexer);
-  const indexer = new Int32Array(
-    indexerFile.buffer.slice(indexerFile.byteOffset, indexerFile.byteOffset + indexerFile.length)
-  );
-  const styles = parseVoiceStyles(fs.readFileSync(paths.voiceStyle));
+    const { ae, ttl } = JSON.parse(fs.readFileSync(paths.ttsJson, "utf8"));
+    sampleRate = ae.sample_rate;
+    samplesPerLatent = ae.base_chunk_size * ttl.chunk_compress_factor;
+    latentChannels = ttl.latent_dim * ttl.chunk_compress_factor;
+    const indexerFile = fs.readFileSync(paths.unicodeIndexer);
+    indexer = new Int32Array(
+      indexerFile.buffer.slice(indexerFile.byteOffset, indexerFile.byteOffset + indexerFile.length)
+    );
+    styles = parseVoiceStyles(fs.readFileSync(paths.voiceStyle));
+  } catch (error) {
+    await Promise.allSettled([
+      durationPredictor?.release?.(),
+      textEncoder?.release?.(),
+      vectorEstimator?.release?.(),
+      vocoder?.release?.(),
+    ]);
+    throw error;
+  }
   const float32 = (data, dims) => new ort.Tensor("float32", data, dims);
 
   async function synthesizeChunk(text, { sid, speed, lang, numSteps, isCancelled }) {

@@ -1358,3 +1358,30 @@ test("a stale same-call microphone reopen failure does not end the call after a 
   assert.equal(hook.current.session, "active");
   assert.equal(hook.current.micMuted, false);
 });
+
+test("a failed start awaiting stop teardown never clobbers a call started immediately after", async (t) => {
+  const { hook, pending, state, act, begin, openMic } = await mountVoiceCall(t);
+  let resolveStop;
+  state.holdStop = () => new Promise((resolve) => (resolveStop = resolve));
+
+  await begin();
+  await act(() => pending.readiness[0].resolve({ ready: true }));
+  await act(() => pending.start[0].resolve({ sessionId: 7, sampleRate: 44100 }));
+  // Reject openMic so start() enters catch and awaits api.stop(7).
+  await act(() => pending.mic[0].reject(new Error("mic unavailable")));
+  assert.equal(hook.current.failure?.reason, "start-failed");
+  assert.equal(hook.current.session, "off");
+
+  // User retries immediately while the failed start's api.stop(7) is still pending.
+  await begin();
+  await act(() => pending.readiness[1].resolve({ ready: true }));
+  await act(() => pending.start[1].resolve({ sessionId: 8, sampleRate: 44100 }));
+  await act(() => pending.mic[1].resolve(openMic()));
+  assert.equal(hook.current.session, "active");
+  assert.equal(hook.current.failure, null);
+
+  // Settling the first start's stop teardown must not disrupt the active second call.
+  await act(() => resolveStop?.());
+  assert.equal(hook.current.session, "active");
+  assert.equal(hook.current.failure, null);
+});

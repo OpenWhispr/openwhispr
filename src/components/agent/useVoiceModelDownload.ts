@@ -76,10 +76,15 @@ export function useVoiceModelDownload({
         if (generation !== generationRef.current) return;
         downloadingRef.current = false;
         setDownload(null);
-        const cancelled = isCancellation(error?.message);
+        const rawMessage = error?.message ?? "";
+        const message = rawMessage.replace(
+          /^Error invoking remote method '[^']+': (?:\w*Error: )?/,
+          ""
+        );
+        const cancelled = isCancellation(message);
         setFailed(!cancelled);
         setErrorMessage(
-          !cancelled && error?.message?.toLowerCase().includes("disk space") ? error.message : null
+          !cancelled && message.toLowerCase().includes("disk space") ? message : null
         );
       });
   }, []);

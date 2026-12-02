@@ -308,3 +308,55 @@ test("every voice model is pinned to a hash and none follows a moving branch", (
     assert.doesNotMatch(model.url, /\/resolve\/main\//, model.id);
   }
 });
+
+test("defaultDeps extractTarBz2 bridges createDownloadSignal.onAbort to systemTar's AbortSignal", async (t) => {
+  const Module = require("node:module");
+  const { createDownloadSignal } = require("../../src/helpers/downloadUtils");
+  const dir = tempDir(t);
+  touch(dir, "silero_vad.onnx");
+  touch(dir, "smart-turn-v3.2-cpu.onnx");
+
+  let tarSignal = null;
+  let resolveTar;
+  const originalLoad = Module._load;
+  Module._load = function loadWithStubs(request, parent, isMain) {
+    if (request === "./downloadUtils") {
+      return {
+        checkDiskSpace: async () => ({ ok: true, availableBytes: Infinity }),
+        downloadFile: async (url, dest) => {
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, pinnedHashOf(url));
+        },
+        verifyFileSha256: async () => {},
+      };
+    }
+    if (request === "./systemTar") {
+      return {
+        runSystemTar: (_archive, _dest, { signal }) => {
+          tarSignal = signal;
+          return new Promise((_resolve, reject) => {
+            resolveTar = () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+            signal.addEventListener("abort", resolveTar, { once: true });
+          });
+        },
+      };
+    }
+    if (request === "./debugLogger") return { debug() {}, warn() {}, info() {}, error() {} };
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  t.after(() => {
+    Module._load = originalLoad;
+  });
+
+  const { signal, abort } = createDownloadSignal();
+  const prevAbort = () => {};
+  signal.onAbort = prevAbort;
+
+  const downloading = downloadVoiceModels({ modelsDir: dir, signal });
+  while (!tarSignal) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(tarSignal.aborted, false);
+  abort();
+  assert.equal(tarSignal.aborted, true, "real createDownloadSignal.abort() aborts systemTar");
+  await assert.rejects(downloading, /Download cancelled/);
+  assert.equal(signal.onAbort, prevAbort, "previous onAbort handler is restored on cleanup");
+});

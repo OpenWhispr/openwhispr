@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useRef, useState, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, Minus, Plus, Search, X } from "../icons";
 import { cn } from "../lib/utils";
@@ -11,13 +11,13 @@ import {
 } from "../ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { useSettingsStore } from "../../stores/settingsStore";
-import { getLanguageLabel } from "../../utils/languageSupport";
 import {
   VOICE_CALL_LANGUAGES,
   VOICE_CALL_SPEED,
   VOICE_CALL_VOICES,
 } from "../../utils/voiceCallSettings";
 import type { VoiceCallLanguage } from "../../services/voice/types";
+import { useLanguageName } from "./useVoiceLanguageName";
 
 // A control at the right of a row: the voice and language menus' triggers.
 const MENU_TRIGGER =
@@ -42,24 +42,6 @@ const VOICE_LABELS = {
     kind: "agentWindow.call.settings.female",
   },
 } as const;
-
-/** Names a call language in the app's language, or in `locale` when given. */
-export function useLanguageName(locale?: string) {
-  const { t, i18n } = useTranslation();
-  const lng = locale ?? i18n.language;
-  return useMemo(() => {
-    let names: Intl.DisplayNames | null = null;
-    try {
-      names = new Intl.DisplayNames([lng], { type: "language" });
-    } catch {
-      names = null;
-    }
-    return (language: VoiceCallLanguage) =>
-      language === "auto"
-        ? t("agentWindow.call.settings.autoDetect", { lng })
-        : (names?.of(language) ?? getLanguageLabel(language));
-  }, [lng, t]);
-}
 
 /**
  * Which call languages a downloaded speech model can hear now; null until
@@ -236,7 +218,10 @@ export function VoiceCallSettings({ onClose }: { onClose: () => void }) {
     if (!menu || !panel || !trigger) return undefined;
     const observer = new ResizeObserver(() => {
       const triggerTop = trigger.getBoundingClientRect().top - panel.getBoundingClientRect().top;
-      const height = Math.max(0, Math.ceil(menu.offsetHeight + MENU_OFFSET - triggerTop));
+      // Measure natural content height (scrollHeight) rather than offsetHeight so Radix's
+      // available-height cap doesn't clamp the compact window before it can expand for the menu.
+      const naturalHeight = Math.max(menu.offsetHeight, menu.scrollHeight);
+      const height = Math.max(0, Math.ceil(naturalHeight + MENU_OFFSET - triggerTop));
       setMenuRoom({ menu, height });
     });
     observer.observe(menu);
@@ -276,7 +261,7 @@ export function VoiceCallSettings({ onClose }: { onClose: () => void }) {
         </div>
         <div className="flex h-11 items-center justify-between">
           <span className="text-[15px]">{t("agentWindow.call.settings.voice")}</span>
-          <DropdownMenu>
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger
               className={MENU_TRIGGER}
               aria-label={t("agentWindow.call.settings.voice")}

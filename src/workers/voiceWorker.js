@@ -96,7 +96,9 @@ const playable = (samples, sampleRate, { speed }) =>
 const preparedSpeech = createPreparedSpeech({
   synthesize: (text, profile) =>
     enqueueTts(async () => {
-      const audio = await tts.generate(text, generationRequest(profile));
+      const activeTts = tts;
+      if (!activeTts) throw new Error("voice worker not configured");
+      const audio = await activeTts.generate(text, generationRequest(profile));
       return playable(audio.samples, audio.sampleRate, profile);
     }),
   onError: (error) => log("warn", "speech preparation failed", { error: error?.message }),
@@ -147,42 +149,62 @@ async function runConfigure({
   const prevTts = tts;
   const prevVad = vad;
   const prevSmartTurn = smartTurn;
+  preparedSpeech.clear();
+  resetTurnState({ sessionId });
   tts = null;
   vad = null;
   smartTurn = null;
+  // Drain in-flight ONNX runs before releasing the sessions they hold.
+  await Promise.allSettled([ttsQueue, vadQueue, classifyQueue]);
   await Promise.allSettled([
     prevTts?.release?.(),
     prevVad?.release?.(),
     prevSmartTurn?.release?.(),
   ]);
-  tts = await createSupertonicTts({
-    ...runtime,
-    paths: ttsConfig.supertonic,
-    numThreads: ttsConfig.numThreads,
-  });
-  preparedSpeech.clear();
-  numSteps = steps;
-  const vadConfig = await loadSmartTurn(smartTurnConfig, requestedVadConfig);
-  vad = await createSileroVad({ ...runtime, config: vadConfig.sileroVad });
-  const { maxSilenceMs, maxTurnMs, threshold } = smartTurnConfig || {};
-  endpointer = createTurnEndpointer({
-    smartTurn: Boolean(smartTurn),
-    maxSilenceMs,
-    maxTurnMs,
-    threshold,
-  });
-  resetTurnState({ sessionId });
-  log("info", "configured", {
-    loadMs: Date.now() - started,
-    sampleRate: tts.sampleRate,
-    smartTurn: Boolean(smartTurn),
-    minSilenceDuration: vadConfig.sileroVad.minSilenceDuration,
-  });
-  return {
-    sampleRate: tts.sampleRate,
-    loadMs: Date.now() - started,
-    smartTurn: Boolean(smartTurn),
-  };
+  let nextTts = null;
+  let nextVad = null;
+  try {
+    nextTts = await createSupertonicTts({
+      ...runtime,
+      paths: ttsConfig.supertonic,
+      numThreads: ttsConfig.numThreads,
+    });
+    numSteps = steps;
+    const vadConfig = await loadSmartTurn(smartTurnConfig, requestedVadConfig);
+    nextVad = await createSileroVad({ ...runtime, config: vadConfig.sileroVad });
+    tts = nextTts;
+    vad = nextVad;
+    const { maxSilenceMs, maxTurnMs, threshold } = smartTurnConfig || {};
+    endpointer = createTurnEndpointer({
+      smartTurn: Boolean(smartTurn),
+      maxSilenceMs,
+      maxTurnMs,
+      threshold,
+    });
+    resetTurnState({ sessionId });
+    log("info", "configured", {
+      loadMs: Date.now() - started,
+      sampleRate: tts.sampleRate,
+      smartTurn: Boolean(smartTurn),
+      minSilenceDuration: vadConfig.sileroVad.minSilenceDuration,
+    });
+    return {
+      sampleRate: tts.sampleRate,
+      loadMs: Date.now() - started,
+      smartTurn: Boolean(smartTurn),
+    };
+  } catch (error) {
+    const partialSmartTurn = smartTurn;
+    tts = null;
+    vad = null;
+    smartTurn = null;
+    await Promise.allSettled([
+      nextTts?.release?.(),
+      nextVad?.release?.(),
+      partialSmartTurn?.release?.(),
+    ]);
+    throw error;
+  }
 }
 
 function configure(params) {
@@ -194,7 +216,8 @@ function configure(params) {
 function speak({ utteranceId, text, profile }) {
   const receivedAt = Date.now();
   const run = async () => {
-    if (!tts) throw new Error("voice worker not configured");
+    const activeTts = tts;
+    if (!activeTts) throw new Error("voice worker not configured");
     if (cancelledUtterances.has(utteranceId)) return { cancelled: true };
     const started = Date.now();
     // Time spent behind earlier chunks (e.g. a cancelled answer's in-flight chunk).
@@ -206,13 +229,13 @@ function speak({ utteranceId, text, profile }) {
     }
     let firstAudioMs = null;
     const isCancelled = () => cancelledUtterances.has(utteranceId);
-    await tts.generate(text, {
+    await activeTts.generate(text, {
       ...generationRequest(profile),
       isCancelled,
       onChunk: (chunk) => {
         if (isCancelled()) return;
         if (firstAudioMs === null) firstAudioMs = Date.now() - started;
-        emit("tts-audio", { utteranceId, samples: playable(chunk, tts.sampleRate, profile) });
+        emit("tts-audio", { utteranceId, samples: playable(chunk, activeTts.sampleRate, profile) });
       },
     });
     if (isCancelled()) return { cancelled: true };
@@ -229,15 +252,17 @@ function classify({ requestId, fromSample, toSample }) {
   const audio = micRing.slice(fromSample, toSample);
   const run = async () => {
     // A newer pause superseded this one while it waited behind a running call.
-    if (requestId !== latestClassifyId || !smartTurn) return;
+    const activeSmartTurn = smartTurn;
+    if (requestId !== latestClassifyId || !activeSmartTurn) return;
     let probability = null;
     const samplesBefore = micRing.totalSamples;
     const started = performance.now();
     try {
-      probability = await smartTurn.predict(audio);
+      probability = await activeSmartTurn.predict(audio);
     } catch (error) {
       log("error", "smart turn prediction failed", { error: error?.message });
     }
+    if (requestId !== latestClassifyId || smartTurn !== activeSmartTurn) return;
     // Multithreaded WASM run() blocks this thread, so no mic frames arrive while it
     // runs; stamp the decision with the wall time it took, not the stalled mic clock.
     const elapsedSamples = Math.round(((performance.now() - started) * VAD_SAMPLE_RATE) / 1000);
@@ -271,18 +296,20 @@ function applyTurnActions(actions) {
 }
 
 async function readMicFrame(samples, generation) {
+  const activeVad = vad;
+  if (!activeVad) return;
   micRing.push(samples);
-  await vad.acceptWaveform(samples);
-  if (generation !== vadGeneration) return;
-  const detected = vad.isDetected();
+  await activeVad.acceptWaveform(samples);
+  if (generation !== vadGeneration || vad !== activeVad) return;
+  const detected = activeVad.isDetected();
   if (detected && !vadSpeaking) {
     emit("speech-start", { sessionId: turnSessionId });
     applyTurnActions(endpointer.onSpeechStart());
   }
   vadSpeaking = detected;
-  while (!vad.isEmpty()) {
-    const segment = vad.front();
-    vad.pop();
+  while (!activeVad.isEmpty()) {
+    const segment = activeVad.front();
+    activeVad.pop();
     applyTurnActions(
       endpointer.onSegment({
         samples: segment.samples,

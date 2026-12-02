@@ -3233,8 +3233,29 @@ test("VoiceCallSetupCard surfaces disk-space download errors directly", async (t
   await view.settle();
 
   await React.act(async () => {
-    rejectDownload(new Error("Not enough disk space for voice models."));
+    rejectDownload(
+      new Error(
+        "Error invoking remote method 'voice-conversation:download-models': Error: Not enough disk space. Need ~414MB, only 50MB available."
+      )
+    );
   });
   await view.settle();
-  assert.match(view.host.textContent, /Not enough disk space/);
+  assert.match(view.host.textContent, /Not enough disk space\. Need ~414MB, only 50MB available\./);
+  assert.doesNotMatch(view.host.textContent, /Error invoking remote method/);
+});
+
+test("minimizing a stopped call leaves the stopped call instead of stranding a dead compact pill", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+  await React.act(async () => view.button("End call").click());
+  await view.settle();
+  assert.match(view.host.textContent, /Back to typing/);
+
+  await React.act(async () => view.button("Minimize").click());
+  await view.settle();
+  assert.doesNotMatch(view.host.textContent, /Back to typing/);
+  assert.equal(view.layout(), "typing");
 });

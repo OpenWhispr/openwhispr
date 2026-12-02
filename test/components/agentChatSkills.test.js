@@ -34,7 +34,7 @@ async function mountChat(t, { messages, ...electronAPI } = {}) {
           setMessages(update) { globalThis.__agentSkillCalls.rewrites.push(update(messages)); },
           async createConversation() { return 1; },
           async loadConversation(id, beforeOpen) { beforeOpen?.(); return { id }; },
-          getSessionVersion: () => 1,
+          getSessionVersion: () => globalThis.__agentSkillCalls.sessionVersion ?? 1,
           handleNewChat() {}, async forkConversation() { return 2; },
           saveAssistantMessage() {},
           async claimConversation(id) {
@@ -277,10 +277,13 @@ test("sendJoined aborts without rewriting or updating SQLite if the call ended d
       resolveClaim = () => resolve({ release: async () => (released += 1) });
     });
   let current = true;
-  const sending = view.chat().sendJoined("Prep my meeting with Dana", {
-    voice: { replyLanguage: null, isCurrent: () => current },
+  let sending;
+  await React.act(async () => {
+    sending = view.chat().sendJoined("Prep my meeting with Dana", {
+      voice: { replyLanguage: null, isCurrent: () => current },
+    });
+    await settle();
   });
-  await settle();
   current = false;
   resolveClaim();
   const sent = await React.act(async () => sending);
@@ -304,4 +307,34 @@ test("sendJoined resolves a pending user message dbId before updating SQLite", a
     view.chat().sendJoined("Prep my meeting with Dana", { voice: { replyLanguage: null } })
   );
   assert.deepEqual(updates, [[42, "Prep my meeting with Dana", undefined]]);
+});
+
+test("sendJoined aborts and releases its claim if sessionVersion changes during resolveMessageDbId", async (t) => {
+  const view = await mountChat(t, {
+    messages: [{ id: "u1", role: "user", content: "Prep my meeting", isStreaming: false }],
+  });
+  const updates = [];
+  let released = 0;
+  let resolveDbId;
+  globalThis.window.electronAPI.updateAgentMessage = async (...args) => updates.push(args);
+  view.calls.claim = async () => ({ release: async () => (released += 1) });
+  view.calls.resolveDbId = () => new Promise((resolve) => (resolveDbId = resolve));
+  view.calls.sessionVersion = 1;
+
+  let sending;
+  await React.act(async () => {
+    sending = view
+      .chat()
+      .sendJoined("Prep my meeting with Dana", { voice: { replyLanguage: null } });
+    await settle();
+  });
+  view.calls.sessionVersion = 2;
+  resolveDbId(42);
+  const sent = await React.act(async () => sending);
+
+  assert.equal(sent, false);
+  assert.equal(released, 1);
+  assert.deepEqual(view.calls.rewrites, []);
+  assert.deepEqual(updates, []);
+  assert.equal(view.calls.regenerated.length, 0);
 });

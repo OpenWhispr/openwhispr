@@ -56,17 +56,25 @@ const voiceWorker = new FakeVoiceWorker();
 let voiceModelsReady = true;
 let nextDownloadPromise = null;
 let downloadStarts = 0;
+let appIsPackaged = false;
 
 const originalLoad = Module._load;
 Module._load = function loadVoiceIpcWithStubs(request, parent, isMain) {
   if (request === "electron") {
     return {
-      app: { isPackaged: false },
+      app: {
+        get isPackaged() {
+          return appIsPackaged;
+        },
+      },
       ipcMain: {
         handle: (channel, handler) => handlers.set(channel, handler),
         on: (channel, listener) => listeners.set(channel, listener),
       },
     };
+  }
+  if (request === "./voiceHarnessRunner") {
+    return { runVoiceHarness: async () => {} };
   }
   if (request === "./debugLogger") return { info() {}, warn() {}, error() {}, debug() {} };
   if (request === "./voiceWorkerClient") return voiceWorker;
@@ -91,13 +99,12 @@ Module._load = function loadVoiceIpcWithStubs(request, parent, isMain) {
   if (request === "./downloadUtils") {
     return {
       createDownloadSignal: () => {
-        const listeners = [];
-        const signal = { aborted: false, onAbort: (fn) => listeners.push(fn) };
+        const signal = { aborted: false, onAbort: null };
         return {
           signal,
           abort: () => {
             signal.aborted = true;
-            for (const fn of listeners) fn();
+            signal.onAbort?.();
           },
         };
       },
@@ -111,10 +118,13 @@ Module._load = function loadVoiceIpcWithStubs(request, parent, isMain) {
       "parakeet-tdt-0.6b-v3": { supportedLanguages: ["en", "es", "fr", "de"] },
       "parakeet-unified-en-0.6b": { supportedLanguages: ["en"] },
     };
+    const whisperModels = { base: {}, turbo: {} };
     return {
-      registryData: { parakeetModels, whisperModels: { base: {}, turbo: {} } },
+      registryData: { parakeetModels, whisperModels },
+      getRunnableSpeechModel: (section, id) =>
+        section === "whisperModels" ? whisperModels[id] : parakeetModels[id],
       listRunnableLocalModels: (section) =>
-        Object.entries(section === "parakeetModels" ? parakeetModels : {}),
+        Object.entries(section === "parakeetModels" ? parakeetModels : whisperModels),
     };
   }
   return originalLoad.call(this, request, parent, isMain);
@@ -177,6 +187,7 @@ const stop = (sessionId) =>
 async function startSession(options) {
   const webContents = fakeRenderer();
   const started = start(webContents, options);
+  await settle();
   voiceWorker.configure?.resolve();
   await started;
   return webContents;
@@ -235,6 +246,7 @@ test("only the call window can start a session", async () => {
 test("a stop during the worker load wins", async () => {
   const webContents = fakeRenderer();
   const started = start(webContents);
+  await settle();
   await stop();
   voiceWorker.configure.resolve();
   await started;
@@ -259,6 +271,7 @@ test("a worker that fails to load ends the session", async () => {
   voiceWorker.running = false;
   const webContents = fakeRenderer();
   const started = start(webContents);
+  await settle();
   voiceWorker.configure.reject(new Error("load failed"));
 
   await assert.rejects(started, /load failed/);
@@ -469,6 +482,7 @@ test("a speech model the organization refuses is reported before any download", 
 test("paused input never becomes a turn, and the pause resets turn detection", async () => {
   const webContents = fakeRenderer();
   const started = start(webContents);
+  await settle();
   voiceWorker.configure?.resolve();
   const { sessionId } = await started;
   voiceWorker.notified.length = 0;
@@ -568,6 +582,7 @@ test("prepared speech only reaches a running session's worker, and only short li
 test("a language changed mid-call is heard by a model that knows it from the next turn", async () => {
   const webContents = fakeRenderer();
   const started = start(webContents, { language: "en" });
+  await settle();
   voiceWorker.configure?.resolve();
   const { sessionId } = await started;
   const setLanguage = (language) =>
@@ -592,6 +607,7 @@ test("a language changed mid-call is heard by a model that knows it from the nex
 test("speech the worker heard before the next call's reset never reaches that call", async () => {
   const first = fakeRenderer();
   const started = start(first);
+  await settle();
   voiceWorker.configure?.resolve();
   const { sessionId: firstId } = await started;
   await stop(firstId);
@@ -611,6 +627,7 @@ test("speech the worker heard before the next call's reset never reaches that ca
 test("speech waiting to be decoded keeps the language it was spoken in", async () => {
   const webContents = fakeRenderer();
   const started = start(webContents, { language: "en" });
+  await settle();
   voiceWorker.configure?.resolve();
   const { sessionId } = await started;
   speak();
@@ -748,13 +765,13 @@ test("an unknown preferredWhisper never masks an organization refusal, and macOS
   }
 });
 
-test("cancel-download clears the slot immediately so a rapid retry starts a new download", async () => {
+test("cancel-download waits for aborted cleanup before a rapid retry starts a fresh download", async () => {
   callWindow = fakeRenderer();
   downloadStarts = 0;
   let resolveFirst;
   nextDownloadPromise = ({ signal }) =>
     downloadStarts === 1
-      ? new Promise((resolve, reject) => {
+      ? new Promise((_resolve, reject) => {
           resolveFirst = () => reject(new Error(signal.aborted ? "Download cancelled" : "failed"));
         })
       : Promise.resolve({ ready: true });
@@ -766,23 +783,121 @@ test("cancel-download clears the slot immediately so a rapid retry starts a new 
     const cancelled = handlers.get("voice-conversation:cancel-download")({ sender: callWindow });
     assert.deepEqual(cancelled, { cancelled: true });
 
-    // Retrying while the cancelled download is still cleaning up starts a fresh download.
-    const second = await handlers.get("voice-conversation:download-models")({ sender: callWindow });
-    assert.equal(downloadStarts, 2);
-    assert.deepEqual(second, { ready: true });
+    // Retrying immediately returns a fresh promise that waits for the aborted download to unwind
+    // before touching the same .tmp/archive paths.
+    const secondPromise = handlers.get("voice-conversation:download-models")({
+      sender: callWindow,
+    });
+    await settle();
+    assert.equal(downloadStarts, 1, "retry waits until the aborted download finishes cleanup");
 
     resolveFirst();
     await assert.rejects(first, /Download cancelled/);
+    const second = await secondPromise;
+    assert.equal(downloadStarts, 2);
+    assert.deepEqual(second, { ready: true });
   } finally {
     nextDownloadPromise = null;
   }
 });
 
-test("harness-enabled refuses requests from non-call windows", async () => {
+test("start and set-language await localModelPolicy.resolve() before resolving a recognizer", async () => {
   callWindow = fakeRenderer();
+  const originalResolve = localModelPolicy.resolve;
+  let resolved = false;
+  blockedModels.add("parakeet-tdt-0.6b-v3");
+  blockedModels.add("parakeet-unified-en-0.6b");
+  blockedModels.add("base");
+  localModelPolicy.resolve = async () => {
+    resolved = true;
+    blockedModels.clear();
+  };
+  try {
+    const starting = handlers.get("voice-conversation:start")(
+      { sender: callWindow },
+      { language: "en" }
+    );
+    await settle();
+    assert.equal(resolved, true);
+    voiceWorker.configure?.resolve();
+    const { sessionId } = await starting;
+
+    resolved = false;
+    blockedModels.add("parakeet-tdt-0.6b-v3");
+    const changed = await handlers.get("voice-conversation:set-language")(
+      { sender: callWindow },
+      sessionId,
+      { language: "es" }
+    );
+    assert.equal(resolved, true);
+    assert.equal(changed, true);
+
+    await handlers.get("voice-conversation:stop")({ sender: callWindow }, sessionId);
+  } finally {
+    localModelPolicy.resolve = originalResolve;
+    blockedModels.clear();
+  }
+});
+
+test("harness-enabled allows only the call window in unpackaged builds and refuses packaged builds", async () => {
+  const prevEnv = process.env.OPENWHISPR_VOICE_HARNESS;
+  const savedHandlers = new Map(handlers);
+  const savedListeners = new Map(listeners);
+  const harnessCallWindow = fakeRenderer();
   const outsider = fakeRenderer();
-  assert.equal(
-    await handlers.get("voice-conversation:harness-enabled")({ sender: outsider }),
-    false
-  );
+  const register = () => {
+    const prevLoad = Module._load;
+    Module._load = function loadHarnessStub(request, parent, isMain) {
+      if (request === "./voiceHarnessRunner") return { runVoiceHarness: async () => {} };
+      return prevLoad.call(this, request, parent, isMain);
+    };
+    try {
+      return registerVoiceConversationIpc({
+        parakeetManager: {
+          localModelPolicy,
+          isModelDownloaded: () => true,
+          startServer: async () => {},
+          transcribeLocalParakeet: async () => ({ text: "" }),
+        },
+        whisperManager: {
+          localModelPolicy,
+          isModelDownloaded: () => true,
+          resolveGpuStartOptions: () => ({}),
+          startServer: async () => {},
+          transcribeLocalWhisper: async () => ({ text: "" }),
+        },
+        isFromCallWindow: (event) => event?.sender === harnessCallWindow,
+      });
+    } finally {
+      Module._load = prevLoad;
+    }
+  };
+  try {
+    process.env.OPENWHISPR_VOICE_HARNESS = "1";
+    appIsPackaged = false;
+    register();
+    assert.equal(
+      await handlers.get("voice-conversation:harness-enabled")({ sender: harnessCallWindow }),
+      true
+    );
+    assert.equal(
+      await handlers.get("voice-conversation:harness-enabled")({ sender: outsider }),
+      false
+    );
+
+    appIsPackaged = true;
+    register();
+    assert.equal(
+      await handlers.get("voice-conversation:harness-enabled")({ sender: harnessCallWindow }),
+      false
+    );
+  } finally {
+    appIsPackaged = false;
+    if (prevEnv === undefined) delete process.env.OPENWHISPR_VOICE_HARNESS;
+    else process.env.OPENWHISPR_VOICE_HARNESS = prevEnv;
+    handlers.clear();
+    for (const [k, v] of savedHandlers) handlers.set(k, v);
+    listeners.clear();
+    for (const [k, v] of savedListeners) listeners.set(k, v);
+  }
 });
