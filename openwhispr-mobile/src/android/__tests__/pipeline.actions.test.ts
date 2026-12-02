@@ -127,8 +127,17 @@ jest.mock('@/android/store/useTranscriptStore', () =>
 );
 
 const routes: Record<TranscriptionProvider, TranscriptionJobRoute> = {
-  local: { provider: 'local', cleanupRoute: { mode: 'local', scope: 'cleanup' } },
-  cloud: { provider: 'cloud', cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' } },
+  // Actions snapshot the Assistant's route beside cleanup's (createAndroidJob).
+  local: {
+    provider: 'local',
+    cleanupRoute: { mode: 'local', scope: 'cleanup' },
+    agentRoute: { mode: 'local', scope: 'agent' },
+  },
+  cloud: {
+    provider: 'cloud',
+    cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
+    agentRoute: { mode: 'openwhispr', scope: 'agent' },
+  },
   byok: {
     provider: 'byok',
     inferenceRoute: {
@@ -142,6 +151,14 @@ const routes: Record<TranscriptionProvider, TranscriptionJobRoute> = {
     cleanupRoute: {
       mode: 'providers',
       scope: 'cleanup',
+      providerId: 'openai',
+      modelId: 'gpt-5-mini',
+      endpoint: 'https://api.openai.com/v1',
+      credentialRef: 'provider.openai',
+    },
+    agentRoute: {
+      mode: 'providers',
+      scope: 'agent',
       providerId: 'openai',
       modelId: 'gpt-5-mini',
       endpoint: 'https://api.openai.com/v1',
@@ -189,8 +206,8 @@ describe.each(['local', 'cloud', 'byok'] as const)('%s speech for Android action
             mode === 'edit'
               ? 'Selected document (JSON string):\n"Apples and milk."\n\nEditing instruction:\noriginal words\n\nReturn the replacement JSON object.'
               : 'original words',
-          inferenceRoute: route.cleanupRoute,
-          inferenceScope: 'cleanup',
+          inferenceRoute: route.agentRoute,
+          inferenceScope: 'agent',
           signal,
         }),
       );
@@ -430,12 +447,17 @@ describe('the Assistant task on Processing', () => {
       new AbortController().signal,
       jest.fn(),
     );
-    expect(jest.mocked(ReasoningService.processText).mock.calls[0][0].routing).toEqual({
-      isPrivateNote: true,
-    });
+    // Its route is the phone's (keepTextLocal), which can't fall back to Cloud.
+    expect(ReasoningService.processText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        inferenceRoute: { mode: 'local', scope: 'agent' },
+        inferenceScope: 'agent',
+      }),
+    );
   });
 
-  it('follows Text cleanup while nothing is saved for the Assistant', async () => {
+  it("runs an unsaved Assistant on its own route, never on Text cleanup's", async () => {
+    mockConfig.current = { ...baseConfig, inference: { cleanup: { mode: 'local' } } };
     await processAndroidAudio(
       audio,
       job('write', { ...routes.local, agentRoute }),
@@ -443,10 +465,7 @@ describe('the Assistant task on Processing', () => {
       jest.fn(),
     );
     expect(ReasoningService.processText).toHaveBeenCalledWith(
-      expect.objectContaining({
-        inferenceRoute: routes.local.cleanupRoute,
-        inferenceScope: 'cleanup',
-      }),
+      expect.objectContaining({ inferenceRoute: agentRoute, inferenceScope: 'agent' }),
     );
   });
 
@@ -504,11 +523,11 @@ describe('the Assistant log line', () => {
     expect(
       assistantLogLine(
         'translate',
-        { scope: 'cleanup', route: { mode: 'local', scope: 'cleanup' } },
+        { scope: 'agent', route: { mode: 'local', scope: 'agent' } },
         '',
         40,
       ),
-    ).toBe('[android-assistant] mode=translate task=cleanup route=local answeredBy=? elapsedMs=40');
+    ).toBe('[android-assistant] mode=translate task=agent route=local answeredBy=? elapsedMs=40');
   });
 
   it('is written for each take, without the spoken or written text', async () => {

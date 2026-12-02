@@ -326,13 +326,16 @@ it('upgrades a Local Mode config from before the Cloud defaults before anything 
     noteChatSplit: true,
     noteChatEnabled: true,
     notesLocalModeSplit: true,
+    assistantSplit: true,
     inference: {
       dictation: { mode: 'local' },
       upload: { mode: 'local' },
       cleanup: { mode: 'local' },
       notes: { mode: 'local' },
+      // The Assistant ran where cleanup did, so it keeps that, held the same way.
+      agent: { mode: 'local' },
     },
-    pinnedInference: ['upload', 'cleanup', 'notes'],
+    pinnedInference: ['upload', 'cleanup', 'notes', 'agent'],
   };
   expect(useConfigStore.getState().config).toEqual(upgraded);
   expect(mockSaveConfig).toHaveBeenCalledWith(upgraded);
@@ -346,7 +349,7 @@ it('still upgrades the loaded config when saving it fails', async () => {
 
   expect(useConfigStore.getState().config).toMatchObject({
     localModeUpgraded: true,
-    pinnedInference: ['upload', 'cleanup', 'notes'],
+    pinnedInference: ['upload', 'cleanup', 'notes', 'agent'],
   });
   expect(useConfigStore.getState().error).toBeNull();
 });
@@ -357,6 +360,7 @@ it('leaves an upgraded config alone', async () => {
     localModeUpgraded: true,
     noteChatSplit: true,
     notesLocalModeSplit: true,
+    assistantSplit: true,
   };
   mockGetConfig.mockResolvedValue(config);
 
@@ -375,6 +379,7 @@ it('starts a new install on the Cloud defaults', async () => {
     localModeUpgraded: true,
     noteChatSplit: true,
     notesLocalModeSplit: true,
+    assistantSplit: true,
   });
   expect(mockSaveConfig).not.toHaveBeenCalled();
 });
@@ -401,6 +406,7 @@ it('splits note chat from the voice assistant before anything reads the config',
     noteChatSplit: true,
     noteChatEnabled: true,
     notesLocalModeSplit: true,
+    assistantSplit: true,
     inference: { agent: groq, noteChat: groq },
   };
   expect(useConfigStore.getState().config).toEqual(split);
@@ -463,6 +469,85 @@ describe('note formatting leaving Local Mode', () => {
       ...upgradedBefore,
       defaultMode: 'cloud',
       notesLocalModeSplit: true,
+      assistantSplit: true,
+    });
+  });
+});
+
+// The Assistant followed Text cleanup's selection while nothing was saved for it, so moving cleanup
+// moved the Assistant too. It now keeps what it ran on as its own selection.
+describe('the Assistant splitting from Text cleanup', () => {
+  const before = { localModeUpgraded: true, noteChatSplit: true, notesLocalModeSplit: true };
+  const groq = { mode: 'providers', providerId: 'groq', modelId: 'llama' };
+
+  it("gives an unsaved Assistant cleanup's selection, remembered providers and hold", async () => {
+    mockGetConfig.mockResolvedValue({
+      ...before,
+      defaultMode: 'cloud',
+      inference: { cleanup: groq },
+      rememberedInference: { cleanup: { groq } },
+      pinnedInference: ['cleanup'],
+    });
+
+    await useConfigStore.getState().loadConfig();
+
+    const split = {
+      ...before,
+      defaultMode: 'cloud',
+      assistantSplit: true,
+      inference: { cleanup: groq, agent: groq },
+      rememberedInference: { cleanup: { groq }, agent: { groq } },
+      pinnedInference: ['cleanup', 'agent'],
+    };
+    expect(useConfigStore.getState().config).toEqual(split);
+    expect(mockSaveConfig).toHaveBeenCalledWith(split);
+  });
+
+  it("keeps the Assistant's own selection and remembered providers", async () => {
+    const openai = { mode: 'providers', providerId: 'openai', modelId: 'gpt' };
+    mockGetConfig.mockResolvedValue({
+      ...before,
+      defaultMode: 'cloud',
+      inference: { cleanup: { mode: 'local' }, agent: openai },
+      rememberedInference: { cleanup: { groq }, agent: { openai } },
+    });
+
+    await useConfigStore.getState().loadConfig();
+
+    expect(useConfigStore.getState().config).toMatchObject({
+      assistantSplit: true,
+      inference: { cleanup: { mode: 'local' }, agent: openai },
+      rememberedInference: { agent: { openai } },
+    });
+    expect(useConfigStore.getState().config?.rememberedInference?.agent).toEqual({ openai });
+  });
+
+  it('leaves both unset when nothing is saved for cleanup, since they share the default', async () => {
+    mockGetConfig.mockResolvedValue({ ...before, defaultMode: 'cloud' });
+
+    await useConfigStore.getState().loadConfig();
+
+    expect(useConfigStore.getState().config).toEqual({
+      ...before,
+      defaultMode: 'cloud',
+      assistantSplit: true,
+    });
+  });
+
+  it('then moves only the task the user changes', async () => {
+    mockGetConfig.mockResolvedValue({
+      ...before,
+      defaultMode: 'cloud',
+      inference: { cleanup: { mode: 'local' } },
+    });
+    await useConfigStore.getState().loadConfig();
+
+    const { config, updateConfig } = useConfigStore.getState();
+    await updateConfig({ inference: { ...config?.inference, cleanup: { mode: 'openwhispr' } } });
+
+    expect(useConfigStore.getState().config?.inference).toEqual({
+      cleanup: { mode: 'openwhispr' },
+      agent: { mode: 'local' },
     });
   });
 });
