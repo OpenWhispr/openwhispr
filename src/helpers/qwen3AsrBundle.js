@@ -16,6 +16,9 @@ function decoderArgs(dir) {
     `--qwen3-asr-encoder=${path.join(dir, "encoder.int8.onnx")}`,
     `--qwen3-asr-decoder=${path.join(dir, "decoder.int8.onnx")}`,
     `--qwen3-asr-tokenizer=${path.join(dir, "tokenizer")}`,
+    // sherpa's default of 128 can cut off a segment dense with digits (one token
+    // each) with only a log line. Decoding still stops at the KV cache's length.
+    "--qwen3-asr-max-new-tokens=256",
   ];
 }
 
