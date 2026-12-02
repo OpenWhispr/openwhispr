@@ -69,12 +69,18 @@ describe('MarkdownRenderer tables', () => {
     expect(cellText(getByText('$25')).props.selectable).toBe(true);
   });
 
-  it('unescapes escaped dollars outside inline code spans', () => {
+  it('unescapes escaped dollars outside inline code spans and in headings', () => {
     const { getByText } = render(
-      <MarkdownRenderer content={'Run echo \\$HOME/\\$USER and **\\$a** and `\\$raw`'} />,
+      <MarkdownRenderer
+        content={
+          '# Echo \\$HOME/\\$USER\n\nRun echo \\$HOME/\\$USER and **\\$a** and \\\\\\$b and C:\\$Recycle.Bin and `\\$raw`'
+        }
+      />,
     );
+    expect(getByText('Echo $HOME/$USER')).toBeOnTheScreen();
     expect(getByText(/Run echo \$HOME\/\$USER and/)).toBeOnTheScreen();
     expect(getByText('$a')).toBeOnTheScreen();
+    expect(getByText(/\\\$b and C:\\\$Recycle\.Bin/)).toBeOnTheScreen();
     expect(getByText(/\\\$raw/)).toBeOnTheScreen();
   });
 });

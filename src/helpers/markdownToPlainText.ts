@@ -93,6 +93,13 @@ function hasOpenEmphasis(text: string, marker: string): boolean {
   return count % 2 === 1;
 }
 
+const unescapePathDollars = (resource: string): string =>
+  resource.includes("/") && !/^(?:https?|ftp):\/\//i.test(resource)
+    ? resource.replace(/(\\+)\$/g, (_match, slashes: string) => {
+        return "\\".repeat(Math.floor(slashes.length / 2)) + "$";
+      })
+    : resource;
+
 function stripInline(text: string): string {
   // Code, URL destinations and file paths are data, even when they contain
   // markdown punctuation. Use a prefix absent from the input to avoid collisions.
@@ -117,14 +124,13 @@ function stripInline(text: string): string {
     .replace(
       /(["'])((?:[a-z]:\\|\\\\[^\s\\]+\\|[a-z0-9_.-]+\\|~\/|\.{1,2}\/|\/|[a-z0-9_.-]+\/)[^\r\n]*?)\1/gi,
       (match, quote: string, path: string): string =>
-        path.includes("/") || hasWindowsPathStructure(path) ? quote + preserve(path) + quote : match
+        path.includes("/") || hasWindowsPathStructure(path)
+          ? quote + preserve(unescapePathDollars(path)) + quote
+          : match
     )
     .replace(LITERAL_RESOURCE, (resource: string, offset: number, source: string): string => {
       if (!resource.includes("/") && !hasWindowsPathStructure(resource)) return resource;
-      const normalized =
-        resource.includes("/") && !/^(?:https?|ftp):\/\//i.test(resource)
-          ? resource.replace(/\\\$/g, "$")
-          : resource;
+      const normalized = unescapePathDollars(resource);
       // Earlier resources cannot open emphasis; only the surrounding prose can.
       resourceContext += source.slice(resourceEnd, offset);
       resourceEnd = offset + resource.length;

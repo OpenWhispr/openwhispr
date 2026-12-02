@@ -22,7 +22,13 @@ const tertiaryBg = PlatformColor('tertiarySystemBackground') as unknown as strin
 
 type InlineSegment = { text: string; bold?: boolean; italic?: boolean; code?: boolean };
 
-const unescapeDollar = (s: string) => s.replace(/\\\$/g, '$');
+const unescapeDollar = (s: string) =>
+  s.replace(/(\\+)\$/g, (match, slashes: string, offset: number) => {
+    if (slashes.length === 1 && offset >= 2 && /[a-zA-Z]:/.test(s.slice(offset - 2, offset))) {
+      return match;
+    }
+    return '\\'.repeat(Math.floor(slashes.length / 2)) + '$';
+  });
 
 function parseInline(text: string): InlineSegment[] {
   const segments: InlineSegment[] = [];
@@ -200,7 +206,7 @@ export function MarkdownRenderer({ content, selectable = false }: MarkdownRender
                 marginBottom: 4,
               }}
             >
-              {el.content}
+              {unescapeDollar(el.content)}
             </Text>
           );
         }
@@ -219,7 +225,7 @@ export function MarkdownRenderer({ content, selectable = false }: MarkdownRender
                 marginBottom: 3,
               }}
             >
-              {el.content}
+              {unescapeDollar(el.content)}
             </Text>
           );
         }
@@ -238,7 +244,7 @@ export function MarkdownRenderer({ content, selectable = false }: MarkdownRender
                 marginBottom: 2,
               }}
             >
-              {el.content}
+              {unescapeDollar(el.content)}
             </Text>
           );
         }

@@ -124,6 +124,14 @@ test("markdown escapes resolve to the escaped character", async () => {
     markdownToPlainText(String.raw`Run echo \$HOME/\$USER now and \$\$x\$\$`),
     "Run echo $HOME/$USER now and $$x$$"
   );
+  assert.equal(
+    markdownToPlainText(String.raw`Run "/tmp/\$a/\$b" and /tmp/\\\$c`),
+    'Run "/tmp/$a/$b" and /tmp/\\$c'
+  );
+  assert.equal(
+    markdownToPlainText(String.raw`Open C:\$Recycle.Bin`),
+    String.raw`Open C:\$Recycle.Bin`
+  );
 });
 
 test("plain-text conventions a human would type are never altered", async () => {

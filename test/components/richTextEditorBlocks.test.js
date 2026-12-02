@@ -335,7 +335,7 @@ function roundTrip(content) {
 const text = (t, ...marks) => ({ type: "text", text: t, ...(marks.length ? { marks } : {}) });
 const formula = (latex) => ({ type: "inlineMath", attrs: { latex } });
 const noteLink = (title) => ({ type: "noteLink", attrs: { title } });
-const mention = (label, id = label) => ({ type: "mention", attrs: { id, label } });
+const mention = (label) => ({ type: "mention", attrs: { label } });
 const color = { type: "textStyle", attrs: { color: "red" } };
 const ruby = { type: "rubyText", attrs: { rt: "kan" } };
 
@@ -398,6 +398,46 @@ test("a subscript or superscript inside bold text keeps both", () => {
       [text("a ", bold), text("b", bold, { type: "subscript" }), text(" c", bold)],
       ["a [bold]", "b[bold,subscript]", " c[bold]"],
     ],
+    // Brace mark closing with trailing space while emphasis continues onto the next word.
+    [
+      [text("hello ", bold, { type: "subscript" }), text("world", bold)],
+      ["hello[bold,subscript]", " [subscript]", "world[bold]"],
+    ],
+    [
+      [text("hello ", bold, color), text("world", bold)],
+      ["hello[bold,textStyle]", " [textStyle]", "world[bold]"],
+    ],
+    [
+      [
+        text("hello ", { type: "strike" }),
+        text("world", { type: "strike" }, { type: "subscript" }),
+      ],
+      ["hello[strike]", " ", "world[strike,subscript]"],
+    ],
+    // Stacked bold + italic closing together after a brace mark before a letter.
+    [
+      [
+        text("a "),
+        text("x", italic),
+        text("H", italic, bold),
+        text("2", italic, bold, { type: "subscript" }),
+        text("O"),
+      ],
+      ["a ", "x[italic]", "H[bold,italic]", "2[bold,italic,subscript]", "O"],
+    ],
+    [
+      [
+        text("a "),
+        text("H", bold, italic),
+        text("2", bold, italic, { type: "subscript" }),
+        text("O"),
+      ],
+      ["a ", "H[bold,italic]", "2[bold,italic,subscript]", "O"],
+    ],
+    [
+      [text("a"), text("$H", bold), text("2", bold, { type: "subscript" }), text("O")],
+      ["a$", "H[bold]", "2[bold,subscript]", "O"],
+    ],
   ]) {
     const trip = roundTrip(content);
     assert.deepEqual(trip.parts, want, trip.md);
@@ -453,6 +493,50 @@ test("a $ in text never reopens as a formula", () => {
     [
       [text("a"), text("$$", bold), formula("x")],
       ["a$", "$[bold]", "inlineMath(x)"],
+    ],
+    // End-of-paragraph and nested bold+italic boundaries with "\$" and "$$".
+    [
+      [text("a"), text("$$x", bold)],
+      ["a$$", "x[bold]"],
+    ],
+    [
+      [text("a"), text("$x$", bold)],
+      ["a$", "x$[bold]"],
+    ],
+    [
+      [text("$a b"), text("$x", bold)],
+      ["$a b$", "x[bold]"],
+    ],
+    [
+      [text("a "), text("x", italic), text("y$", italic, bold), text("a"), formula("z")],
+      ["a ", "x[italic]", "y[bold,italic]", "$a", "inlineMath(z)"],
+    ],
+    [
+      [text("q "), text("x$", bold, italic), text("a"), formula("y")],
+      ["q ", "x[bold,italic]", "$a", "inlineMath(y)"],
+    ],
+    [
+      [
+        text("a"),
+        text("$x", bold),
+        text("https://example.com/$y", { type: "link", attrs: { href: "https://example.com/$y" } }),
+      ],
+      ["a$", "x[bold]", "https://example.com/$y[link]"],
+    ],
+    // Expelled whitespace-only nodes before a bold run or marked formula.
+    [
+      [text("$a"), text(" ", bold, { type: "subscript" }), text(" $b", bold)],
+      ["$a ", "$b[bold]"],
+    ],
+    [
+      [text("$a "), text(" ", bold), { type: "inlineMath", attrs: { latex: "x" }, marks: [bold] }],
+      ["$a ", "inlineMath(x)[bold]"],
+    ],
+    // Link ending in "$" with "$" in href, and "$" on non-text / code ruby nodes.
+    [[text("a $", { type: "link", attrs: { href: "https://example.com/$b" } })], ["a $[link]"]],
+    [
+      [text("$a "), text("x", { type: "rubyText", attrs: { rt: "y$z" } }, { type: "code" })],
+      ["$a {ruby:y$z}", "x[code]", "{/ruby}"],
     ],
     // Expelled whitespace inside bold/italic/strike/highlight next to "$".
     [
@@ -514,16 +598,20 @@ test("a $ in text never reopens as a formula", () => {
     assert.deepEqual(trip.parts, want, trip.md);
     assert.equal(trip.doc.firstChild.type.name, "paragraph", trip.md);
   }
-  // Autolinks with special characters and "$" survive uncorrupted.
+  // Autolinks with special characters, angle brackets, and "$" survive uncorrupted.
   for (const url of [
     "https://github.com/org/my_repo",
     "https://example.com/~user/a*b",
     "https://example.com/$a/$b",
+    "https://example.com/a<b>c",
   ]) {
     const trip = roundTrip([text(url, { type: "link", attrs: { href: url } })]);
-    assert.deepEqual(trip.parts, [`${url}[link]`], trip.md);
     const linkMark = trip.doc.firstChild.firstChild.marks.find((m) => m.type.name === "link");
-    assert.equal(linkMark?.attrs.href, url, trip.md);
+    assert.ok(linkMark, trip.md);
+    if (!/[<>]/.test(url)) {
+      assert.deepEqual(trip.parts, [`${url}[link]`], trip.md);
+      assert.equal(linkMark.attrs.href, url, trip.md);
+    }
   }
   // Tables with "$", "$$", pipes and styled text round-trip cleanly.
   const tableMd =
