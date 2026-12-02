@@ -70,11 +70,15 @@ export function useHotkeyModeInfo(scope: string, hotkey?: string): HotkeyModeInf
     const unsubscribeLinux = window.electronAPI?.onLinuxHotkeyUnrecognized?.((refusedKey) => {
       if (!hotkey || parseHotkeyList(hotkey).includes(refusedKey)) void checkHotkeyMode();
     });
+    const unsubscribeLinuxPermission = window.electronAPI?.onLinuxPttPermissionDenied?.(() => {
+      void checkHotkeyMode();
+    });
     void checkHotkeyMode();
     return () => {
       cancelled = true;
       unsubscribeWindows?.();
       unsubscribeLinux?.();
+      unsubscribeLinuxPermission?.();
     };
   }, [scope, hotkey]);
 

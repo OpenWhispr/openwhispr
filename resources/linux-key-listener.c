@@ -304,15 +304,15 @@ static int read_watched_keys(int fd, unsigned char *key_bits) {
     return watches_device_keys(key_bits);
 }
 
-static int add_device(const char *path, unsigned char *available_keys) {
-    if (!available_keys && device_count >= MAX_DEVICES)
+static int add_device(const char *path, unsigned char *available_keys, int check_only) {
+    if (!check_only && device_count >= MAX_DEVICES)
         return -1;
 
     int fd = open(path, O_RDONLY | O_NONBLOCK);
     if (fd < 0) {
         if (errno == EACCES || errno == EPERM) {
             permission_denied_count++;
-            if (!available_keys) fprintf(stderr, "Permission denied: %s\n", path);
+            if (!check_only) fprintf(stderr, "Permission denied: %s\n", path);
         }
         return -1;
     }
@@ -325,6 +325,9 @@ static int add_device(const char *path, unsigned char *available_keys) {
 
     if (available_keys) {
         for (int i = 0; i < KEY_BITS_SIZE; i++) available_keys[i] |= key_bits[i];
+    }
+
+    if (check_only) {
         close(fd);
         return 0;
     }
@@ -355,7 +358,7 @@ static void remove_device(int fd) {
     }
 }
 
-static int scan_devices(unsigned char *available_keys) {
+static int scan_devices(unsigned char *available_keys, int check_only) {
     DIR *dir = opendir(INPUT_DIR);
     if (!dir) return errno == EACCES || errno == EPERM ? EXIT_INPUT_ACCESS_DENIED : 1;
 
@@ -381,11 +384,11 @@ static int scan_devices(unsigned char *available_keys) {
             }
         }
         if (!already_open)
-            add_device(path, available_keys);
+            add_device(path, available_keys, check_only);
     }
     closedir(dir);
     /* With no denied nodes an absent device can still be hotplugged. */
-    if (available_keys && permission_denied_count &&
+    if (check_only && permission_denied_count &&
         !hotkey_satisfied(available_keys))
         return EXIT_INPUT_ACCESS_DENIED;
     return 0;
@@ -443,7 +446,7 @@ int main(int argc, char *argv[]) {
 
     if (check_only) {
         unsigned char available_keys[KEY_BITS_SIZE] = {0};
-        return scan_devices(available_keys);
+        return scan_devices(available_keys, 1);
     }
 
     fprintf(stderr, "Listening for: %s\n", hotkey);
@@ -469,9 +472,10 @@ int main(int argc, char *argv[]) {
         epoll_ctl(epoll_fd, EPOLL_CTL_ADD, inotify_fd, &ev);
     }
 
-    scan_devices(NULL);
+    unsigned char available_keys[KEY_BITS_SIZE] = {0};
+    scan_devices(available_keys, 0);
 
-    if (device_count == 0 && permission_denied_count > 0) {
+    if (permission_denied_count > 0 && !hotkey_satisfied(available_keys)) {
         printf("NO_PERMISSION\n");
         fflush(stdout);
     } else if (device_count == 0) {
@@ -497,7 +501,7 @@ int main(int argc, char *argv[]) {
                 char inbuf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
                 ssize_t len = read(inotify_fd, inbuf, sizeof(inbuf));
                 if (len > 0)
-                    scan_devices(NULL);
+                    scan_devices(NULL, 0);
                 continue;
             }
 

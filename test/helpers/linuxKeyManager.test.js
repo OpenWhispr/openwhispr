@@ -404,3 +404,21 @@ test("a readable typing keyboard cannot stand in for an inaccessible media key",
     reason: "input_access_denied",
   });
 });
+
+test("checkAvailability refuses unrecognized hotkeys synchronously when all input devices are readable", (t) => {
+  const LinuxKeyManager = loadManagerWithRealFs();
+  stubBinaryFound(t, true);
+  stubInputDir(t, { entries: ["event0"], readable: ["/dev/input/event0"] });
+
+  const manager = new LinuxKeyManager();
+  assert.deepEqual(manager.checkAvailability("Control+Plus"), {
+    available: false,
+    reason: "unrecognized_key",
+  });
+  assert.deepEqual(manager.checkAvailability("Up+Down"), {
+    available: false,
+    reason: "unrecognized_key",
+  });
+  assert.deepEqual(manager.checkAvailability("RightControl+Up"), { available: true });
+  assert.deepEqual(manager.checkAvailability("Control+Up"), { available: true });
+});

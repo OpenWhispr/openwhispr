@@ -15,6 +15,137 @@ const KEY_A = 30n;
 const UNRECOGNIZED_KEY_EXIT_CODE = 2;
 const INPUT_ACCESS_DENIED_EXIT_CODE = 3;
 
+// Mirrors parse_hotkey() and KEY_NAMES[] in resources/linux-key-listener.c so
+// checkAvailability(hotkey) refuses unrecognized hotkeys synchronously on the
+// first attempt even when all /dev/input nodes are readable.
+const MAX_HOTKEY_BYTES = 255;
+
+const LISTENER_MODIFIERS = new Set([
+  "commandorcontrol",
+  "control",
+  "ctrl",
+  "cmdorctrl",
+  "alt",
+  "option",
+  "shift",
+  "super",
+  "meta",
+  "win",
+  "command",
+  "cmd",
+  "rightalt",
+  "rightoption",
+  "rightcontrol",
+  "rightctrl",
+  "rightshift",
+  "rightsuper",
+  "rightwin",
+  "rightmeta",
+  "rightcommand",
+  "rightcmd",
+]);
+
+const LISTENER_KEY_NAMES = new Set([
+  "f1",
+  "f2",
+  "f3",
+  "f4",
+  "f5",
+  "f6",
+  "f7",
+  "f8",
+  "f9",
+  "f10",
+  "f11",
+  "f12",
+  "f13",
+  "f14",
+  "f15",
+  "f16",
+  "f17",
+  "f18",
+  "f19",
+  "f20",
+  "f21",
+  "f22",
+  "f23",
+  "f24",
+  "space",
+  "escape",
+  "esc",
+  "tab",
+  "enter",
+  "return",
+  "backspace",
+  "delete",
+  "del",
+  "insert",
+  "ins",
+  "home",
+  "end",
+  "pageup",
+  "pagedown",
+  "up",
+  "arrowup",
+  "down",
+  "arrowdown",
+  "left",
+  "arrowleft",
+  "right",
+  "arrowright",
+  "pause",
+  "printscreen",
+  "print",
+  "scrolllock",
+  "numlock",
+  "capslock",
+  "backquote",
+  "num0",
+  "num1",
+  "num2",
+  "num3",
+  "num4",
+  "num5",
+  "num6",
+  "num7",
+  "num8",
+  "num9",
+  "numdec",
+  "numadd",
+  "numsub",
+  "nummult",
+  "numdiv",
+  "mediaplaypause",
+  "mediastop",
+  "medianexttrack",
+  "mediaprevioustrack",
+  "volumeup",
+  "volumedown",
+  "volumemute",
+]);
+
+const SINGLE_CHAR_KEY_PATTERN = /^[a-z0-9`\-=[\]\\;',./]$/i;
+
+function isRecognizedHotkey(hotkey) {
+  if (typeof hotkey !== "string" || hotkey.length === 0) return false;
+  if (Buffer.byteLength(hotkey, "utf8") > MAX_HOTKEY_BYTES) return false;
+
+  let hasTargetKey = false;
+  for (const rawPart of hotkey.split("+")) {
+    const token = rawPart.replace(/^ +| +$/g, "");
+    if (!token) return false;
+    const lowered = token.toLowerCase();
+    if (LISTENER_MODIFIERS.has(lowered)) continue;
+    if (LISTENER_KEY_NAMES.has(lowered) || SINGLE_CHAR_KEY_PATTERN.test(token)) {
+      if (hasTargetKey) return false;
+      hasTargetKey = true;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
 // The keyboard test of watches_device_keys() in linux-key-listener.c, read from
 // sysfs, where the kernel prints the capability bitmaps its ioctl returns: hex
 // words, most significant first, so the bits wanted here sit in the last word
@@ -238,7 +369,12 @@ class LinuxKeyManager extends EventEmitter {
       if (!hotkey && couldBeKeyboard(device)) return { available: true };
     }
 
-    if (!denied) return { available: true };
+    if (!denied) {
+      if (hotkey && !isRecognizedHotkey(hotkey)) {
+        return { available: false, reason: "unrecognized_key" };
+      }
+      return { available: true };
+    }
     if (hotkey && readable) {
       // In a mixed-permission setup the readable node could supply the whole
       // chord, just its modifiers, or unrelated gamepad buttons.
@@ -319,5 +455,7 @@ class LinuxKeyManager extends EventEmitter {
     return null;
   }
 }
+
+LinuxKeyManager.isRecognizedHotkey = isRecognizedHotkey;
 
 module.exports = LinuxKeyManager;

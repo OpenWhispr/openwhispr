@@ -4,6 +4,7 @@ const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const LinuxKeyManager = require("../../src/helpers/linuxKeyManager");
 
 const EXPECTED = `Control+Up: ctrl KEY_UP
 Control+Shift+Down: ctrl shift KEY_DOWN
@@ -68,9 +69,56 @@ KEY_UP
 exit: 2
 `;
 
-// linux-key-listener drives Linux Hold without a desktop backend, and in GNOME
-// Hold it is the spare release source. A key name it couldn't map used to be
-// dropped, leaving the hotkey's modifiers alone to start dictation.
+// Keeps LinuxKeyManager.isRecognizedHotkey in lockstep with linux-key-listener.c
+// on every platform (macOS/Windows CI included).
+test("LinuxKeyManager.isRecognizedHotkey matches linux-key-listener.c's table and refusal rules", () => {
+  const cSource = fs.readFileSync(
+    path.join(__dirname, "../../resources/linux-key-listener.c"),
+    "utf8"
+  );
+  const tableStart = cSource.indexOf("static const struct key_name KEY_NAMES[] = {");
+  const tableEnd = cSource.indexOf("};", tableStart);
+  assert.notEqual(tableStart, -1);
+  assert.notEqual(tableEnd, -1);
+  const cKeyNames = [...cSource.slice(tableStart, tableEnd).matchAll(/\{\s*"([^"]+)"\s*,/g)].map(
+    (match) => match[1]
+  );
+  assert.ok(cKeyNames.length > 50, "extracted KEY_NAMES entries from linux-key-listener.c");
+
+  for (const name of cKeyNames) {
+    assert.equal(LinuxKeyManager.isRecognizedHotkey(name), true, `bare ${name}`);
+    assert.equal(LinuxKeyManager.isRecognizedHotkey(`Control+${name}`), true, `Control+${name}`);
+  }
+
+  for (const line of EXPECTED.trim().split("\n")) {
+    const colon = line.indexOf(":");
+    if (
+      colon === -1 ||
+      line.startsWith("after refusal:") ||
+      line.startsWith("media node,") ||
+      line.startsWith("keyboard,") ||
+      line.startsWith("keypad Enter,") ||
+      line.startsWith("exit:")
+    ) {
+      continue;
+    }
+    const hotkey = line.slice(0, colon);
+    const expectedRecognized = line.slice(colon + 2) !== "refused";
+    assert.equal(
+      LinuxKeyManager.isRecognizedHotkey(hotkey),
+      expectedRecognized,
+      `parity for "${hotkey}"`
+    );
+  }
+
+  assert.equal(LinuxKeyManager.isRecognizedHotkey("   "), false);
+  assert.equal(LinuxKeyManager.isRecognizedHotkey("+Up"), false);
+  assert.equal(LinuxKeyManager.isRecognizedHotkey(`Control+${"A".repeat(250)}`), false);
+});
+
+// linux-key-listener drives Linux Hold without a desktop backend, and in GNOME,
+// KDE and Hyprland Hold it is the spare release source. A key name it couldn't
+// map used to be dropped, leaving the hotkey's modifiers alone to start dictation.
 test(
   "the key listener watches every key the picker stores and refuses names it doesn't know",
   { skip: process.platform !== "linux", timeout: 60_000 },
