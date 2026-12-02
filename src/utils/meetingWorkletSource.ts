@@ -9,61 +9,64 @@
 // case that already worked, a mic on input 1: half the level, under main's mic
 // gate and echo detector thresholds, and a voice that cancels when one channel
 // is the other inverted. So the worklet keeps reading channel 0, and moves to
-// another channel only when channel 0 plainly carries nothing and that one does.
+// another channel only when channel 0 plainly carries nothing and that one
+// carries speech.
 // The meeting counterpart of #2893 / #3437.
 
 /**
  * A channel-0-first channel selector. The output is always exactly one input
  * channel (bit for bit, apart from a 20 ms crossfade when the choice changes),
- * and it is channel 0 unless channel 0 has been dead for a while:
+ * and it is channel 0 unless channel 0 carries nothing while another channel
+ * carries speech:
  *
- * - Each channel's loudness is the 90th percentile of its energy per 100 ms over
- *   the last 10 s, measured on a high-passed copy (no DC or mains hum). Slots
- *   not yet filled count as silence, so from the first second on, a click, a
- *   pop or a burst under a second can't move it, while speech in more than a
- *   tenth of the window does.
- * - Another channel is taken only when, for a whole second, it has been at
- *   least 20 dB louder than the chosen one. Leaving channel 0 also needs channel
- *   0 to look dead: no more than 20 dB over its own floor (its 10th
- *   percentile). Both read channel 0 at the loudest it has recently been (that
- *   level falls 0.5 dB a second), so a live voice, which sits 30 dB or more over
- *   its room noise, keeps channel 0 through pauses and long listens whatever
- *   another input does, while an unused input, or one that only picks up a
- *   little crosstalk, doesn't.
- * - Channel 0 is taken back once, for a second, it has shown signal 10 dB over
- *   its own floor (its 10th percentile) and been within 10 dB of the chosen
- *   channel, both over the last 3 s. Going back is the safe direction, so it
- *   reads the shorter window.
- * - No decision is made before a second of audio, and the state starts over
- *   when the channel count changes or on `reset()` (a new device behind the
- *   same node).
+ * - Loudness is read from each channel's energy per 100 ms over the last 10 s,
+ *   measured on a high-passed copy (no DC or mains hum). Segments in which every
+ *   channel is exactly zero (the app's mute, a device warming up) are skipped.
+ * - A channel "carries speech" when its 90th percentile is at least 12 dB over
+ *   its own floor (its 10th percentile): steady hiss, buzz or a line hum, whose
+ *   loudness barely varies, never does.
+ * - Channel 0 is "live" once its 90th percentile, counting unfilled slots as
+ *   silence (so a pop when the device opens never counts), is 6 dB over its
+ *   floor (more than any steady sound varies) and within 40 dB of the loudest
+ *   channel: a
+ *   second mic in the room hears the other at -10 to -30 dB, while an
+ *   interface's own crosstalk into an unused input is far lower. Once
+ *   live, it is kept until the device changes: no pause, listen or sound on
+ *   another input moves the output off it.
+ * - Until then, after at least 3 s of audio, a channel that carries speech and
+ *   is at least 20 dB louder than channel 0 takes over once that has held for a
+ *   second. Its loudness counts unfilled slots as silence, so a burst under a
+ *   second never qualifies.
+ * - If channel 0 turns live after that (the user starts talking into it), it is
+ *   taken back after a second.
+ * - The state starts over when the channel count changes or on `reset()` (mic
+ *   recovery: a new device behind the same node).
  *
  * Every window is counted in samples, so it holds at any sample rate and block
- * size. Kept as source text, like the rest of the worklet:
- * Function.prototype.toString isn't safe, since transforms (esbuild's
- * keepNames) add module-level helpers. Tests evaluate this same text.
+ * size, and nothing allocates once the channel count is known. Kept as source
+ * text, like the rest of the worklet: Function.prototype.toString isn't safe,
+ * since transforms (esbuild's keepNames) add module-level helpers. Tests
+ * evaluate this same text.
  */
 export const CHANNEL_SELECTOR_SOURCE = `
 function createChannelSelector(sampleRate) {
   const SEGMENT_SECONDS = 0.1;
   const WINDOW_SEGMENTS = 100;
-  const RETURN_SEGMENTS = 30;
-  const MIN_SEGMENTS = 10;
-  const PERCENTILE = 0.9;
-  const FLOOR_PERCENTILE = 0.1;
-  const ALIVE_RATIO = 10;
-  const DEAD_RATIO = 100;
+  const LIVE_MIN_SEGMENTS = 10;
+  const LEAVE_MIN_SEGMENTS = 30;
+  const HIGH_PERCENTILE = 0.9;
+  const LOW_PERCENTILE = 0.1;
+  const SPEECH_RATIO = 16;
+  const LIVE_SPREAD_RATIO = 4;
+  const LIVE_WITHIN_RATIO = 10000;
   const SWITCH_RATIO = 100;
-  const RETURN_RATIO = 10;
   const HOLD_SEGMENTS = 10;
-  const MEMORY_DECAY_DB_PER_SECOND = 0.5;
   const MIN_LEVEL = 1e-10;
   const CROSSFADE_SECONDS = 0.02;
   const HIGH_PASS_HZ = 200;
 
   const segmentSamples = Math.max(1, Math.round(SEGMENT_SECONDS * sampleRate));
   const crossfadeSamples = Math.max(1, Math.round(CROSSFADE_SECONDS * sampleRate));
-  const memoryDecay = Math.pow(10, -(MEMORY_DECAY_DB_PER_SECOND * SEGMENT_SECONDS) / 10);
 
   const w0 = (2 * Math.PI * HIGH_PASS_HZ) / sampleRate;
   const alpha = Math.sin(w0) / Math.SQRT2;
@@ -79,11 +82,14 @@ function createChannelSelector(sampleRate) {
   let filters = [];
   let sums = new Float64Array(0);
   let rings = [];
-  let levels = new Float64Array(0);
+  let high = new Float64Array(0);
+  let low = new Float64Array(0);
+  let padded = new Float64Array(0);
   let segmentFill = 0;
+  let segmentAllZero = true;
   let ringIndex = 0;
   let ringFilled = 0;
-  let channel0Memory = 0;
+  let channel0Live = false;
   let selected = 0;
   let previous = 0;
   let fadeLeft = 0;
@@ -100,11 +106,14 @@ function createChannelSelector(sampleRate) {
       rings.push(new Float64Array(WINDOW_SEGMENTS));
     }
     sums = new Float64Array(count);
-    levels = new Float64Array(count);
+    high = new Float64Array(count);
+    low = new Float64Array(count);
+    padded = new Float64Array(count);
     segmentFill = 0;
+    segmentAllZero = true;
     ringIndex = 0;
     ringFilled = 0;
-    channel0Memory = 0;
+    channel0Live = false;
     selected = 0;
     previous = 0;
     fadeLeft = 0;
@@ -112,16 +121,20 @@ function createChannelSelector(sampleRate) {
     pendingSegments = 0;
   };
 
-  // The p-th percentile of the newest n segments, a slot not filled yet
-  // counting as silence.
-  const percentile = (ring, n, p) => {
+  // Sorts the newest n segments of a ring into scratch (insertion sort, no
+  // allocation); slots not filled yet count as silence.
+  const sortNewest = (ring, n) => {
     for (let k = 0; k < n; k++) {
-      scratch[k] = k < ringFilled ? ring[(ringIndex - 1 - k + 2 * WINDOW_SEGMENTS) % WINDOW_SEGMENTS] : 0;
+      const v = k < ringFilled ? ring[(ringIndex - 1 - k + 2 * WINDOW_SEGMENTS) % WINDOW_SEGMENTS] : 0;
+      let j = k - 1;
+      while (j >= 0 && scratch[j] > v) {
+        scratch[j + 1] = scratch[j];
+        j--;
+      }
+      scratch[j + 1] = v;
     }
-    const view = scratch.subarray(0, n);
-    view.sort();
-    return view[Math.min(n - 1, Math.floor(p * n))];
   };
+  const at = (n, p) => Math.max(MIN_LEVEL, scratch[Math.min(n - 1, Math.floor(p * n))]);
 
   const choose = (target) => {
     if (target === selected) return;
@@ -132,41 +145,35 @@ function createChannelSelector(sampleRate) {
 
   // Runs once per 100 ms segment: which channel should carry the meeting now?
   const decide = () => {
+    let loudest = MIN_LEVEL;
     for (let c = 0; c < channelCount; c++) {
-      levels[c] = Math.max(MIN_LEVEL, percentile(rings[c], WINDOW_SEGMENTS, PERCENTILE));
+      sortNewest(rings[c], ringFilled);
+      high[c] = at(ringFilled, HIGH_PERCENTILE);
+      low[c] = at(ringFilled, LOW_PERCENTILE);
+      sortNewest(rings[c], WINDOW_SEGMENTS);
+      padded[c] = at(WINDOW_SEGMENTS, HIGH_PERCENTILE);
+      if (padded[c] > loudest) loudest = padded[c];
     }
-    channel0Memory = Math.max(levels[0], channel0Memory * memoryDecay);
-    if (ringFilled < MIN_SEGMENTS) return;
+    const speaks = (c) => high[c] >= SPEECH_RATIO * low[c];
+
+    if (
+      !channel0Live &&
+      ringFilled >= LIVE_MIN_SEGMENTS &&
+      padded[0] >= LIVE_SPREAD_RATIO * low[0] &&
+      padded[0] * LIVE_WITHIN_RATIO >= loudest
+    ) {
+      channel0Live = true;
+    }
 
     let target = -1;
-    let back = false;
-    if (selected !== 0) {
-      const floor0 = Math.max(MIN_LEVEL, percentile(rings[0], ringFilled, FLOOR_PERCENTILE));
-      const recent0 = Math.max(MIN_LEVEL, percentile(rings[0], RETURN_SEGMENTS, PERCENTILE));
-      const recentSelected = Math.max(
-        MIN_LEVEL,
-        percentile(rings[selected], RETURN_SEGMENTS, PERCENTILE)
-      );
-      back = recent0 >= ALIVE_RATIO * floor0 && recent0 * RETURN_RATIO >= recentSelected;
-    }
-    if (back) {
-      target = 0;
-    } else {
-      const reference = selected === 0 ? Math.max(levels[0], channel0Memory) : levels[selected];
-      const floor0 = Math.max(MIN_LEVEL, percentile(rings[0], ringFilled, FLOOR_PERCENTILE));
-      const mayLeave = selected !== 0 || reference <= DEAD_RATIO * floor0;
+    if (channel0Live) {
+      if (selected !== 0) target = 0;
+    } else if (selected === 0 && ringFilled >= LEAVE_MIN_SEGMENTS) {
       let best = -1;
-      for (let c = 0; c < channelCount; c++) {
-        if (c !== selected && (best < 0 || levels[c] > levels[best])) best = c;
+      for (let c = 1; c < channelCount; c++) {
+        if (best < 0 || padded[c] > padded[best]) best = c;
       }
-      if (
-        mayLeave &&
-        best >= 0 &&
-        levels[best] > MIN_LEVEL &&
-        levels[best] >= SWITCH_RATIO * reference
-      ) {
-        target = best;
-      }
+      if (best > 0 && speaks(best) && padded[best] >= SWITCH_RATIO * high[0]) target = best;
     }
 
     if (target < 0) {
@@ -199,6 +206,7 @@ function createChannelSelector(sampleRate) {
         if (v !== v) v = 0;
         else if (v > 1) v = 1;
         else if (v < -1) v = -1;
+        if (v !== 0) segmentAllZero = false;
         const st = filters[c];
         let f = hpB0 * v + hpB1 * st[0] + hpB0 * st[1] - hpA1 * st[2] - hpA2 * st[3];
         if (Math.abs(f) < 1e-30) f = 0;
@@ -210,14 +218,15 @@ function createChannelSelector(sampleRate) {
       }
       segmentFill++;
       if (segmentFill >= segmentSamples) {
-        for (let c = 0; c < count; c++) {
-          rings[c][ringIndex] = sums[c] / segmentFill;
-          sums[c] = 0;
+        if (!segmentAllZero) {
+          for (let c = 0; c < count; c++) rings[c][ringIndex] = sums[c] / segmentFill;
+          ringIndex = (ringIndex + 1) % WINDOW_SEGMENTS;
+          if (ringFilled < WINDOW_SEGMENTS) ringFilled++;
+          decide();
         }
-        ringIndex = (ringIndex + 1) % WINDOW_SEGMENTS;
-        if (ringFilled < WINDOW_SEGMENTS) ringFilled++;
+        for (let c = 0; c < count; c++) sums[c] = 0;
         segmentFill = 0;
-        decide();
+        segmentAllZero = true;
       }
     }
 
