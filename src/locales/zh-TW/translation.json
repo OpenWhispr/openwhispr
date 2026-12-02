@@ -5010,6 +5010,8 @@
     "redownloadNeededDescription": "此版本的 OpenWhispr 無法使用已安裝的 GPU 加速包。請重新下載以重新啟用 GPU 加速。",
     "redownloadButton": "重新下載 GPU 加速包",
     "downloadFailed": "無法下載 GPU 加速包。",
+    "removeFailed": "無法移除所有 {{backend}} 檔案，因此已關閉 {{backend}} 加速。如需釋放空間，請結束 OpenWhispr 並刪除此資料夾：",
+    "blockedByWindows": "Windows 已封鎖此檔案。智慧型應用程式控制、應用程式控制原則或防毒軟體可能會封鎖下載的 GPU 加速包。",
     "remove": "移除",
     "dismiss": "暫時不要",
     "cancel": "取消"

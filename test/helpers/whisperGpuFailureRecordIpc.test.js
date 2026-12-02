@@ -123,7 +123,7 @@ function anything() {
   });
 }
 
-function createHandlers({ downloadError = null } = {}) {
+function createHandlers({ downloadError = null, deleteError = null } = {}) {
   const IPCHandlers = require(handlersModulePath);
   const WhisperManager = require(whisperModulePath);
   // The real manager, so the status reports the pack main has in use from the
@@ -142,14 +142,19 @@ function createHandlers({ downloadError = null } = {}) {
     isDownloading: () => false,
     getCudaBinaryPath: () => null,
     download,
-    delete: async () => ({ success: true }),
+    delete: async () =>
+      deleteError
+        ? { success: false, error: deleteError, path: "/userData/bin/whisper-cuda" }
+        : { success: true },
   };
   const whisperVulkanManager = {
     isDownloaded: () => true,
     needsUpdate: () => false,
     isDownloading: () => false,
+    binDir: "/userData/bin/whisper-vulkan",
     download,
-    delete: async () => ({ success: true, deletedCount: 1 }),
+    // The shared pack manager's own result, which the Vulkan handler reads
+    delete: async () => ({ deletedCount: 1, freedBytes: 1, error: deleteError }),
   };
   whisperManager.setGpuBinaryManagers({ cuda: whisperCudaManager, vulkan: whisperVulkanManager });
   // What each .env rewrite would persist, captured at the moment of the write
@@ -271,6 +276,65 @@ test("deleting the CUDA pack and re-downloading Vulkan clear their reasons too",
   assert.equal(process.env.WHISPER_GPU_FAILED_REASON_VULKAN, DEVICE_LOST);
   await invoke("download-vulkan-whisper-binary");
   assert.equal(process.env.WHISPER_GPU_FAILED_REASON_VULKAN, undefined);
+});
+
+test("#3511: a Remove that leaves the CUDA files switches the pack off, and says so", async () => {
+  const { serverManager, invoke } = createHandlers({ deleteError: "EBUSY: resource busy" });
+  process.env.WHISPER_CUDA_ENABLED = "true";
+  serverManager.emit("cuda-fallback", { reason: "could not launch (UNKNOWN)" });
+  broadcasts.length = 0;
+
+  const result = await invoke("delete-cuda-whisper-binary");
+
+  assert.deepEqual(result, {
+    success: false,
+    error: "EBUSY: resource busy",
+    path: "/userData/bin/whisper-cuda",
+  });
+  // A pack on disk is used unless its flag says "false"
+  assert.equal(process.env.WHISPER_CUDA_ENABLED, "false");
+  assert.equal(process.env.WHISPER_GPU_FAILED, undefined);
+  assert.equal(process.env.WHISPER_GPU_FAILED_REASON_CUDA, undefined);
+  const status = await invoke("get-cuda-whisper-status");
+  assert.equal(status.downloaded, false, "never shown as ready while switched off");
+  assert.equal(status.inUse, false);
+  assert.deepEqual(toldToReread(), [
+    ["dictation", undefined],
+    ["control-panel", undefined],
+  ]);
+});
+
+test("#3511: a Remove that leaves the Vulkan files switches the pack off too", async () => {
+  const { invoke } = createHandlers({ deleteError: "EPERM: operation not permitted" });
+  process.env.WHISPER_VULKAN_ENABLED = "true";
+  process.env.WHISPER_VULKAN_DEVICE = "1";
+
+  const result = await invoke("delete-vulkan-whisper-binary");
+
+  assert.deepEqual(result, {
+    success: false,
+    deletedCount: 1,
+    error: "EPERM: operation not permitted",
+    path: "/userData/bin/whisper-vulkan",
+  });
+  assert.equal(process.env.WHISPER_VULKAN_ENABLED, "false");
+  assert.equal(process.env.WHISPER_VULKAN_DEVICE, undefined);
+  assert.equal((await invoke("get-vulkan-whisper-status")).downloaded, false);
+});
+
+test("a Remove that deletes the files clears the flag, so a re-download turns it back on", async () => {
+  const { invoke } = createHandlers();
+  process.env.WHISPER_CUDA_ENABLED = "true";
+  process.env.WHISPER_VULKAN_ENABLED = "true";
+
+  assert.equal((await invoke("delete-cuda-whisper-binary")).success, true);
+  assert.deepEqual(await invoke("delete-vulkan-whisper-binary"), {
+    success: true,
+    deletedCount: 1,
+  });
+
+  assert.equal(process.env.WHISPER_CUDA_ENABLED, undefined);
+  assert.equal(process.env.WHISPER_VULKAN_ENABLED, undefined);
 });
 
 test("each pack's status says whether it is the pack main has in use", async () => {

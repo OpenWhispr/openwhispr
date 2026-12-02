@@ -77,6 +77,7 @@ import {
   type ProviderConnectionConfig,
 } from "../hooks/useConnectionAutoCheck";
 import { getCachedPlatform } from "../utils/platform";
+import { isGpuLaunchBlockedByWindows } from "../utils/whisperGpuFailureHint";
 import { pickWhisperGpuBackend } from "../utils/whisperGpuPack";
 import logger from "../utils/logger";
 import type { ParakeetCheckResult } from "../types/electron";
@@ -595,6 +596,13 @@ export default function TranscriptionModelPicker({
   const [gpuNeedsUpdate, setGpuNeedsUpdate] = useState(false);
   // Why the last pack download failed (cleared by the next attempt)
   const [gpuDownloadError, setGpuDownloadError] = useState<string | null>(null);
+  // A Remove that left the pack's files on disk: main switched the pack off,
+  // and the user can delete the folder by hand (#3511). Kept across re-reads,
+  // cleared by the next pack action.
+  const [gpuRemoveFailure, setGpuRemoveFailure] = useState<{
+    backend: string;
+    path: string | null;
+  } | null>(null);
   // The running download was started before Settings was last opened, so no
   // pending call here will report its end: its status is polled instead
   const [gpuResumedDownload, setGpuResumedDownload] = useState(false);
@@ -1111,6 +1119,7 @@ export default function TranscriptionModelPicker({
   const handleGpuDownload = async () => {
     setGpuDownloading(true);
     setGpuDownloadError(null);
+    setGpuRemoveFailure(null);
     gpuDownloadCancelledRef.current = false;
     try {
       const result =
@@ -1134,16 +1143,22 @@ export default function TranscriptionModelPicker({
 
   const handleGpuRetry = async () => {
     setGpuFailed(false);
+    setGpuRemoveFailure(null);
     const result = await window.electronAPI?.whisperGpuRetry?.();
     setGpuActivating(!!result?.willRestart);
   };
 
   const handleGpuDelete = async () => {
+    setGpuRemoveFailure(null);
+    const removedBackendName = gpuBackendName;
     const result =
       gpuBackend === "cuda"
         ? await window.electronAPI?.deleteCudaWhisperBinary?.()
         : await window.electronAPI?.deleteVulkanWhisperBinary?.();
-    if (result?.success) {
+    if (result?.error) {
+      setGpuRemoveFailure({ backend: removedBackendName, path: result.path ?? null });
+    }
+    if (result?.success || result?.error) {
       setGpuDownloaded(false);
       setGpuFailed(false);
       setGpuNeedsUpdate(false);
@@ -1956,6 +1971,11 @@ export default function TranscriptionModelPicker({
                           {gpuFailReason}
                         </p>
                       )}
+                      {isGpuLaunchBlockedByWindows(gpuFailReason, getCachedPlatform()) && (
+                        <p className="mt-1 text-xs leading-snug text-muted-foreground">
+                          {t("gpu.blockedByWindows")}
+                        </p>
+                      )}
                     </GpuWarningRow>
                   ) : (
                     <div className="flex items-center justify-between">
@@ -2035,6 +2055,19 @@ export default function TranscriptionModelPicker({
                     {t("gpu.downloadFailed")}
                     {gpuDownloadError && ` ${gpuDownloadError}`}
                   </p>
+                )}
+                {gpuRemoveFailure && (
+                  <div className="mt-2 text-xs leading-snug text-destructive">
+                    <p>{t("gpu.removeFailed", { backend: gpuRemoveFailure.backend })}</p>
+                    {gpuRemoveFailure.path && (
+                      <p
+                        dir="ltr"
+                        className="mt-1 break-all font-mono text-[11px] text-muted-foreground select-text"
+                      >
+                        {gpuRemoveFailure.path}
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
             )}

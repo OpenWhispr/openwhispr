@@ -5084,6 +5084,8 @@
     "redownloadNeededDescription": "Esta versión de OpenWhispr no puede usar tu paquete GPU instalado. Vuelve a descargarlo para volver a activar la aceleración GPU.",
     "redownloadButton": "Volver a descargar el paquete GPU",
     "downloadFailed": "No se pudo descargar el paquete GPU.",
+    "removeFailed": "No se pudieron eliminar todos los archivos de {{backend}}, así que la aceleración {{backend}} está desactivada. Para liberar espacio, cierra OpenWhispr y elimina esta carpeta:",
+    "blockedByWindows": "Windows bloqueó este archivo. El Control inteligente de aplicaciones, una directiva de control de aplicaciones o un antivirus pueden bloquear los paquetes GPU descargados.",
     "remove": "Eliminar",
     "dismiss": "Ahora no",
     "cancel": "Cancelar"

@@ -391,6 +391,52 @@ test("delete: removes only the pack's own directory; other packs untouched", asy
   assert.deepEqual(llamaResult, { success: true, deletedCount: 2 });
 });
 
+test("#3511: delete reports a pack Windows wouldn't let go of instead of calling it removed", async (t) => {
+  const cudaDir = seedPack("whisper-cuda", ["whisper-server-linux-x64-cuda", "libggml-cuda.so"]);
+  const rmCalls = [];
+  t.mock.method(fs.promises, "rm", async (target, options) => {
+    rmCalls.push({ target, options });
+    throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${target}'`), {
+      code: "EBUSY",
+    });
+  });
+  const manager = new WhisperCudaManager();
+
+  const result = await manager.delete();
+
+  assert.equal(result.success, false);
+  assert.match(result.error, /EBUSY/);
+  assert.equal(result.path, cudaDir);
+  assert.ok(fs.existsSync(path.join(cudaDir, "whisper-server-linux-x64-cuda")), "still on disk");
+  // A file antivirus or Smart App Control is scanning is retried, not given up on
+  assert.equal(rmCalls.length, 1);
+  assert.ok(rmCalls[0].options.maxRetries > 0);
+});
+
+test("#3511: delete counts a pack removed once its binary is gone, leftover libs aside", async (t) => {
+  const cudaDir = seedPack("whisper-cuda", ["whisper-server-linux-x64-cuda", "libggml-cuda.so"]);
+  const eperm = () => Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+  // The binary went, a locked companion library stayed
+  const rm = t.mock.method(fs.promises, "rm", async () => {
+    fs.unlinkSync(path.join(cudaDir, "whisper-server-linux-x64-cuda"));
+    throw eperm();
+  });
+
+  const result = await new WhisperCudaManager().delete();
+
+  assert.equal(result.success, true);
+  assert.equal(result.error, undefined);
+
+  // The Vulkan pack's wrapper passes the error through as it is
+  const vulkanDir = seedPack("whisper-vulkan", ["whisper-server-linux-x64-vulkan"]);
+  rm.mock.mockImplementation(async () => {
+    throw eperm();
+  });
+  const vulkanResult = await new WhisperVulkanManager().delete();
+  assert.match(vulkanResult.error, /EPERM/);
+  assert.ok(fs.existsSync(vulkanDir));
+});
+
 test("install isolation: packs sharing lib names cannot clobber each other", async () => {
   state.release = makeRelease("whisper-server-linux-x64-cuda.zip");
   state.extractedFiles = {

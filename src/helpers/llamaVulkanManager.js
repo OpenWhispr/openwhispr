@@ -40,6 +40,8 @@ class LlamaVulkanManager extends GpuBinaryManager {
   }
 
   async deleteBinary() {
+    // llama-server tries the next backend whenever this pack can't start, so
+    // leftover files never block inference; the result stays as it was
     const { deletedCount } = await this.delete();
     return { success: true, deletedCount };
   }

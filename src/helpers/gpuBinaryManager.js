@@ -19,6 +19,9 @@ const { getSafeTempDir } = require("./safeTempDir");
 
 const DISK_SPACE_MULTIPLIER = 2.5;
 const FALLBACK_ASSET_SIZE = 100_000_000;
+// Node waits retryDelay, then 2x, 3x… between tries: about 1.5 s in all
+const DELETE_MAX_RETRIES = 5;
+const DELETE_RETRY_DELAY_MS = 100;
 
 function githubReleaseHeaders() {
   const headers = { Accept: "application/vnd.github+json" };
@@ -277,30 +280,58 @@ class GpuBinaryManager {
     return false;
   }
 
+  // `error` is set when the pack's binary is still on disk afterwards. A pack
+  // on disk is used unless its WHISPER_*_ENABLED flag says "false", so callers
+  // must not report it removed (#3511).
   async delete() {
-    if (!this._getAssetConfig()) return { deletedCount: 0, freedBytes: 0 };
+    const assetConfig = this._getAssetConfig();
+    if (!assetConfig) return { deletedCount: 0, freedBytes: 0, error: null };
 
     let deletedCount = 0;
     let freedBytes = 0;
-
+    let entries = [];
     try {
-      const entries = await fsPromises.readdir(this.binDir);
-      for (const entry of entries) {
-        try {
-          const stats = await fsPromises.stat(path.join(this.binDir, entry));
-          freedBytes += stats.size;
-          deletedCount++;
-        } catch {
-          // Still deleted with the directory below
-        }
-      }
-      await fsPromises.rm(this.binDir, { recursive: true, force: true });
+      entries = await fsPromises.readdir(this.binDir);
     } catch {
       // Pack directory may not exist
     }
+    for (const entry of entries) {
+      try {
+        const stats = await fsPromises.stat(path.join(this.binDir, entry));
+        freedBytes += stats.size;
+        deletedCount++;
+      } catch {
+        // Still deleted with the directory below
+      }
+    }
+
+    let rmError = null;
+    try {
+      // Windows refuses to delete a file while antivirus or Smart App Control
+      // still has it open to scan, usually for a moment only
+      await fsPromises.rm(this.binDir, {
+        recursive: true,
+        force: true,
+        maxRetries: DELETE_MAX_RETRIES,
+        retryDelay: DELETE_RETRY_DELAY_MS,
+      });
+    } catch (err) {
+      rmError = err;
+    }
+
+    // Leftover companion libraries alone can't run, so only the binary counts
+    if (fs.existsSync(path.join(this.binDir, assetConfig.outputName))) {
+      const error = rmError?.message || "pack binary is still on disk";
+      debugLogger.warn(`${this.config.name} binary could not be deleted`, {
+        error,
+        code: rmError?.code,
+        path: this.binDir,
+      });
+      return { deletedCount, freedBytes, error };
+    }
 
     debugLogger.info(`${this.config.name} binary deleted`, { deletedCount, freedBytes });
-    return { deletedCount, freedBytes };
+    return { deletedCount, freedBytes, error: null };
   }
 }
 

@@ -2661,7 +2661,9 @@ declare global {
         error?: string;
       }>;
       cancelCudaWhisperDownload: () => Promise<{ success: boolean }>;
-      deleteCudaWhisperBinary: () => Promise<{ success: boolean }>;
+      /** `error` and `path` are set when the pack's files stayed on disk: main
+       * then switched the pack off (WHISPER_CUDA_ENABLED=false). */
+      deleteCudaWhisperBinary: () => Promise<{ success: boolean; error?: string; path?: string }>;
       onCudaDownloadProgress: (
         callback: (data: {
           downloadedBytes: number;
@@ -2679,7 +2681,13 @@ declare global {
         error?: string;
       }>;
       cancelVulkanWhisperDownload: () => Promise<{ success: boolean }>;
-      deleteVulkanWhisperBinary: () => Promise<{ success: boolean; deletedCount?: number }>;
+      /** Like deleteCudaWhisperBinary: `error` and `path` mean the files stayed and the pack is off. */
+      deleteVulkanWhisperBinary: () => Promise<{
+        success: boolean;
+        deletedCount?: number;
+        error?: string;
+        path?: string;
+      }>;
       onVulkanWhisperDownloadProgress: (
         callback: (data: {
           downloadedBytes: number;
