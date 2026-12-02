@@ -56,6 +56,31 @@ test("a stop requested during startup waits for startup and tears down that sess
   assert.deepEqual(events, ["start:meeting-1:begin", "start:meeting-1:end", "stop:meeting-1"]);
 });
 
+test("owner loss cancels reconnect during a user stop and preserves its audit reason", async () => {
+  const owner = createOwnerWebContents();
+  const wait = createDeferred();
+  const events = [];
+  const lifecycle = createMeetingTranscriptionLifecycle({
+    start: async () => ({ success: true }),
+    stop: async (id, reason) => {
+      events.push([id, reason]);
+      await wait.promise;
+      return { success: true };
+    },
+    onOwnerLost: (id) => events.push([id, "cancel reconnect"]),
+  });
+  await lifecycle.startSession({ sessionId: "take", ownerWebContents: owner });
+  const stopped = lifecycle.stopSession("take", "user");
+  await Promise.resolve();
+  owner.emit("render-process-gone");
+  wait.resolve();
+  await stopped;
+  assert.deepEqual(events, [
+    ["take", "user"],
+    ["take", "cancel reconnect"],
+  ]);
+});
+
 test("owner loss during startup tears down after the deferred start settles", async () => {
   const startDeferred = createDeferred();
   const stopCompleted = createDeferred();
@@ -242,4 +267,32 @@ test("a replacement start waits for a deferred accepted stop to finish", async (
   await Promise.resolve();
   assert.deepEqual(stops, ["meeting-1"]);
   assert.equal(activeCaptureSessionId, "meeting-2");
+});
+
+// #3029: the audit log says why a recording stopped; the first stop's reason wins.
+test("a stop passes its reason through, owner loss stops as window-lost", async () => {
+  const reasons = [];
+  const lifecycle = createMeetingTranscriptionLifecycle({
+    start: async ({ sessionId }) => ({ success: true, sessionId }),
+    stop: async (sessionId, reason) => {
+      reasons.push([sessionId, reason]);
+      return { success: true };
+    },
+  });
+
+  await lifecycle.startSession({ sessionId: "s1", ownerWebContents: createOwnerWebContents() });
+  const first = lifecycle.stopSession("s1", "auto-end");
+  const second = lifecycle.stopSession("s1", "user");
+  assert.equal(first, second);
+  await first;
+
+  const owner = createOwnerWebContents();
+  await lifecycle.startSession({ sessionId: "s2", ownerWebContents: owner });
+  owner.emit("destroyed");
+  await lifecycle.stopSession("s2");
+
+  assert.deepEqual(reasons, [
+    ["s1", "auto-end"],
+    ["s2", "window-lost"],
+  ]);
 });

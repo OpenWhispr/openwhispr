@@ -26,7 +26,10 @@ import { compactTranscriptHistory } from "./ai/transcriptHistory";
 import { getAIModel } from "./ai/providers";
 import { localServerFetch, startLocalServer } from "./ai/localServerFetch";
 import { createEnterpriseChatModel } from "./ai/enterpriseChatModel";
-import { getManagedScopeResolution } from "../stores/enterpriseIdentityStore";
+import {
+  getManagedScopeResolution,
+  refreshEnterpriseIdentityForUse,
+} from "../stores/enterpriseIdentityStore";
 import type { InferenceScope } from "../config/inferenceScopes";
 import { PROVIDER_REGISTRY, type ProviderContext } from "./ai/inferenceProviders";
 import {
@@ -287,12 +290,13 @@ class ReasoningService extends BaseReasoningService {
 
   // Managed enterprise access owns the route. Manual self-hosted and BYOK overrides are
   // dropped so a leftover endpoint or key can never outrank the administrator's provider.
-  private resolveManagedScope<T extends ReasoningConfig, P extends string | undefined>(
+  private async resolveManagedScope<T extends ReasoningConfig, P extends string | undefined>(
     model: string,
     provider: P,
     config: T,
     fallbackScope: InferenceScope
-  ): { model: string; provider: P; config: T; isManaged: boolean } {
+  ): Promise<{ model: string; provider: P; config: T; isManaged: boolean }> {
+    await refreshEnterpriseIdentityForUse();
     const inferenceScope = config.inferenceScope || fallbackScope;
     const managed = getManagedScopeResolution(inferenceScope, getSettings().enterpriseSetupMode);
     if (managed.kind === "error") {
@@ -432,7 +436,7 @@ class ReasoningService extends BaseReasoningService {
     // No systemPrompt override means the default cleanup path: a deterministic
     // transform, so zero temperature and a delimited transcript.
     const isCleanup = !config.systemPrompt;
-    const systemPrompt = config.systemPrompt || this.getSystemPrompt(agentName, config.toneStyle);
+    const systemPrompt = config.systemPrompt || this.getSystemPrompt(agentName, config);
     const userPrompt = isCleanup ? wrapCleanupTranscript(text) : text;
 
     const messages = [
@@ -614,9 +618,15 @@ class ReasoningService extends BaseReasoningService {
     text: string,
     model: string = "",
     agentName: string | null = null,
-    config: ReasoningConfig = {}
+    config: ReasoningConfig = {},
+    onScriptHandled?: () => void
   ): Promise<string> {
-    const managed = this.resolveManagedScope(model, config.provider, config, "dictationCleanup");
+    const managed = await this.resolveManagedScope(
+      model,
+      config.provider,
+      config,
+      "dictationCleanup"
+    );
     ({ model, config } = managed);
     const trimmedModel = model?.trim?.() || "";
     const settings = getSettings();
@@ -685,6 +695,7 @@ class ReasoningService extends BaseReasoningService {
     const assertStillAllowed = runningPolicyCheck(assertAllowed);
     const unsubscribe = onPolicyRestriction(assertStillAllowed, () => cancelRequest(requestId));
     try {
+      let cleanupApplied = providerId !== "openwhispr";
       const result = await handler.call({
         text,
         // A saved selection the catalog has retired must not reach the provider.
@@ -692,10 +703,14 @@ class ReasoningService extends BaseReasoningService {
         agentName,
         config: { ...dispatchConfig, requestId },
         ctx: this.providerContext,
+        onManagedCleanupApplied: () => {
+          cleanupApplied = true;
+        },
       });
       assertStillAllowed();
       if (isRequestCancelled(requestId)) throw requestCancelledError();
       if (validateCleanup) assertValidCleanupOutput(text, result);
+      if (dispatchConfig.cleanupScript && cleanupApplied && result.trim()) onScriptHandled?.();
 
       logger.logReasoning("PROVIDER_SUCCESS", {
         provider: providerId,
@@ -1056,7 +1071,7 @@ class ReasoningService extends BaseReasoningService {
     tools?: Record<string, import("ai").Tool>,
     signal?: AbortSignal
   ): AsyncGenerator<AgentStreamChunk, void, unknown> {
-    ({ model, provider, config } = this.resolveManagedScope(
+    ({ model, provider, config } = await this.resolveManagedScope(
       model,
       provider,
       config,

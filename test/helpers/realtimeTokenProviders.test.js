@@ -16,6 +16,7 @@ const deps = (overrides = {}) => ({
     getDeepgramKey: () => "dg-key",
     getAssemblyAIKey: () => "aai-key",
     getGeminiKey: () => "gm-key",
+    getElevenlabsKey: () => "xi-key",
     ...overrides.environmentManager,
   },
   proxyFetch: overrides.proxyFetch || (async () => jsonResponse(200, { token: "aai-token" })),
@@ -235,6 +236,11 @@ test("wire bodies identify dictation and meetings explicitly, including single-s
     language: undefined,
     purpose: "dictation",
   });
+  await fetchRealtimeTokenForProvider("openai-realtime", cloudDeps, {
+    mode: "openwhispr",
+    language: "brx",
+    purpose: "dictation",
+  });
   // Meeting with system audio.
   await fetchRealtimeTokenForProvider(
     "openai-realtime",
@@ -250,7 +256,7 @@ test("wire bodies identify dictation and meetings explicitly, including single-s
     {
       mode: "openwhispr",
       model: "gpt-4o-mini-transcribe",
-      language: undefined,
+      language: "brx",
       purpose: "meeting",
     },
     { streams: 1 }
@@ -269,6 +275,7 @@ test("wire bodies identify dictation and meetings explicitly, including single-s
         path: "/api/openai-realtime-token",
         body: { language: "de", streams: 1, purpose: "dictation" },
       },
+      { path: "/api/openai-realtime-token", body: { streams: 1, purpose: "dictation" } },
       { path: "/api/openai-realtime-token", body: { streams: 1, purpose: "dictation" } },
       {
         path: "/api/openai-realtime-token",
@@ -430,4 +437,61 @@ test("server tokens: only session refusals count as sign-in refusals", async () 
     isSignInRefusal(await refusal({ proxyFetch: async () => jsonResponse(500, null) })),
     false
   );
+});
+
+test("elevenlabs uses the saved key for both streams and fails without one", async () => {
+  const { fetchRealtimeTokenForProvider } = await load();
+  let minted = 0;
+  const counting = deps({
+    postServerToken: async () => {
+      minted++;
+      return { token: "server-token" };
+    },
+  });
+  assert.equal(
+    await fetchRealtimeTokenForProvider("elevenlabs-realtime", counting, {
+      mode: "byok",
+      purpose: "meeting",
+    }),
+    "xi-key"
+  );
+  assert.deepEqual(
+    await fetchRealtimeTokenForProvider(
+      "elevenlabs-realtime",
+      counting,
+      { mode: "byok", purpose: "meeting" },
+      { streams: 2 }
+    ),
+    ["xi-key", "xi-key"]
+  );
+  assert.equal(minted, 0, "OpenWhispr Cloud never mints for ElevenLabs");
+
+  await assert.rejects(
+    fetchRealtimeTokenForProvider(
+      "elevenlabs-realtime",
+      deps({ environmentManager: { getElevenlabsKey: () => "" } }),
+      { mode: "byok", purpose: "meeting" }
+    ),
+    /No ElevenLabs API key configured/
+  );
+});
+
+test("ElevenLabs credentials are read only for a meeting", async () => {
+  const { fetchRealtimeTokenForProvider } = await load();
+  let reads = 0;
+  const credentials = deps({
+    environmentManager: {
+      getElevenlabsKey() {
+        reads++;
+        return "test-key";
+      },
+    },
+  });
+  for (const purpose of ["dictation", "upload", undefined]) {
+    await assert.rejects(
+      fetchRealtimeTokenForProvider("elevenlabs-realtime", credentials, { mode: "byok", purpose }),
+      /meeting/i
+    );
+  }
+  assert.equal(reads, 0);
 });

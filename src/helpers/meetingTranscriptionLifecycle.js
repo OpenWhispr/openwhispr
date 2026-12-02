@@ -1,4 +1,9 @@
-function createMeetingTranscriptionLifecycle({ start, stop, onError = () => {} }) {
+function createMeetingTranscriptionLifecycle({
+  start,
+  stop,
+  onOwnerLost = () => {},
+  onError = () => {},
+}) {
   let operationTail = Promise.resolve();
   const sessions = new Map();
 
@@ -36,11 +41,15 @@ function createMeetingTranscriptionLifecycle({ start, stop, onError = () => {} }
     return sessions.values().next().value ?? null;
   };
 
-  const stopSession = (expectedSessionId) => {
+  // The first stop's reason is the one that ended the session.
+  const stopSession = (expectedSessionId, reason) => {
     const session = resolveSession(expectedSessionId);
     if (!session) {
       return Promise.resolve({ success: false, reason: "stale-session" });
     }
+    // A user's stop may be draining a dropped track when its renderer goes away.
+    // Revoke that reconnect immediately while retaining the initial stop reason.
+    if (reason === "window-lost") onOwnerLost(session.sessionId);
     if (session.stopPromise) return session.stopPromise;
 
     session.stopRequested = true;
@@ -48,7 +57,7 @@ function createMeetingTranscriptionLifecycle({ start, stop, onError = () => {} }
     session.stopPromise = enqueue(async () => {
       try {
         if (!session.startSucceeded) return { success: true };
-        return await stop(session.sessionId);
+        return await stop(session.sessionId, reason);
       } finally {
         removeSession(session);
       }
@@ -66,7 +75,9 @@ function createMeetingTranscriptionLifecycle({ start, stop, onError = () => {} }
         session.ownerWebContents === ownerWebContents &&
         session.state !== "stopping"
       ) {
-        void stopSession(session.sessionId).catch((error) => onError(error, session.sessionId));
+        void stopSession(session.sessionId, "window-lost").catch((error) =>
+          onError(error, session.sessionId)
+        );
       }
     }
     const operationInProgress = [...sessions.values()].some(
@@ -111,7 +122,7 @@ function createMeetingTranscriptionLifecycle({ start, stop, onError = () => {} }
     });
 
     const handleOwnerLoss = () => {
-      void stopSession(sessionId).catch((error) => {
+      void stopSession(sessionId, "window-lost").catch((error) => {
         onError(error, sessionId);
       });
     };

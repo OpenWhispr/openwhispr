@@ -4,8 +4,11 @@
 // call sites is what broke default dictation in 1.8.2 (#1624: the
 // openai-realtime entry never sent `provider`, and the hardened main-process
 // allowlist rejected undefined). Pure module, mirrors meetingTranscriptionRouting.
-import { isOrukeetStreaming } from "./selfHostedTranscription.js";
-import { STREAMING_ONLY_PROVIDERS } from "./transcriptionRoute.ts";
+import { getEffectiveDictionaryWords } from "../utils/snippets.ts";
+import { resolveSarvamMode, sarvamKeyterms } from "../utils/sarvam.js";
+import { getProviderLanguageHint } from "../utils/languageSupport.ts";
+import { isOrukeetStreaming, isSelfHostedTranscription } from "./selfHostedTranscription.js";
+import { isStreamingOnlySelection, resolveByokModel } from "./transcriptionRoute.ts";
 import { registryData as modelRegistryData, subscribeRegistry } from "../models/registryData.js";
 import bundledRegistryData from "../models/modelRegistryData.json" with { type: "json" };
 
@@ -135,6 +138,8 @@ export function isRegistryStreamingModel(providerId, modelId) {
 const MANAGED_REALTIME_MODELS = new Set(["gpt-4o-mini-transcribe", "gpt-4o-transcribe"]);
 export const REALTIME_MODELS = new Set();
 export function isOpenAiRealtimeSelection(settings) {
+  // Cloud onboarding keeps the previous model, but the server chooses its streaming provider.
+  if (settings.cloudTranscriptionProvider === "openwhispr") return false;
   return settings.cloudTranscriptionMode === "byok"
     ? (settings.cloudTranscriptionProvider || "openai") === "openai" &&
         REALTIME_MODELS.has(settings.cloudTranscriptionModel)
@@ -204,16 +209,23 @@ export function resolveStreamingProviderName({ settings, context, sttConfig, lan
   ) {
     return "corti";
   }
+  if (
+    context === "dictation" &&
+    settings.cloudTranscriptionMode === "byok" &&
+    settings.cloudTranscriptionProvider === "sarvam"
+  )
+    return "sarvam";
   if (isGeminiLiveSelection(settings)) {
     return "gemini";
   }
-  // Realtime-only providers have no batch endpoint, so BYOK selection alone
-  // routes them, and their renderer channel name is the bare provider id. Ahead
+  // Realtime-only providers have no batch endpoint (AssemblyAI's Dictation model
+  // aside), so BYOK selection of a realtime model alone routes them, and their
+  // renderer channel name is the bare provider id. Ahead
   // of the REALTIME_MODELS check so a stale OpenAI model id in settings can't
   // hijack the provider, matching the tinfoil/corti precedent above.
   if (
     settings.cloudTranscriptionMode === "byok" &&
-    STREAMING_ONLY_PROVIDERS.has(settings.cloudTranscriptionProvider)
+    isStreamingOnlySelection(settings.cloudTranscriptionProvider, settings.cloudTranscriptionModel)
   ) {
     return settings.cloudTranscriptionProvider;
   }
@@ -243,13 +255,23 @@ export function buildStreamingSessionOptions({
   const options = {
     provider: providerName,
     sampleRate: 16000,
-    language: language && language !== "auto" ? language : undefined,
+    language:
+      language && language !== "auto" ? getProviderLanguageHint(providerName, language) : undefined,
     keyterms,
     model: settings.cloudTranscriptionModel,
     mode: settings.cloudTranscriptionMode === "byok" ? "byok" : "openwhispr",
     environment: settings.cortiEnvironment,
     tenant: settings.cortiTenant,
   };
+  if (providerName === "sarvam") {
+    // A model left over from another provider resolves as the batch fallback's does.
+    options.model = resolveByokModel("sarvam", options.model);
+    options.sarvamMode = resolveSarvamMode(settings.sarvamMode);
+    options.keyterms =
+      options.model === "saaras:v4"
+        ? sarvamKeyterms(getEffectiveDictionaryWords(settings))
+        : undefined;
+  }
   // Tinfoil realtime shows the live preview for normal dictation (#1120), but
   // assistant voice skips it because the agent window owns that surface.
   if (providerName === "tinfoil-realtime" && !voiceAgentRequested) {
@@ -260,6 +282,7 @@ export function buildStreamingSessionOptions({
     if (options.mode !== "byok" && pipelineOptions) options.pipelineOptions = pipelineOptions;
     if (options.mode === "byok") {
       options.baseUrl = settings.remoteTranscriptionUrl || settings.cloudTranscriptionBaseUrl;
+      options.transcriptionMode = isSelfHostedTranscription(settings) ? "self-hosted" : undefined;
     }
   }
   return options;
