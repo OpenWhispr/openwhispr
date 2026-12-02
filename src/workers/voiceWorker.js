@@ -63,6 +63,7 @@ let micRing = createSampleRing(MIC_RING_SAMPLES);
 let classifyQueue = Promise.resolve();
 let latestClassifyId = 0;
 let ttsQueue = Promise.resolve();
+let configureQueue = Promise.resolve();
 const cancelledUtterances = new Set();
 
 // One TTS instance, so every synthesis (answers and prepared lines) runs in order.
@@ -134,7 +135,7 @@ function resetTurnState({ sessionId = null } = {}) {
   latestClassifyId = 0;
 }
 
-async function configure({
+async function runConfigure({
   sessionId,
   tts: ttsConfig,
   numSteps: steps,
@@ -143,6 +144,17 @@ async function configure({
 }) {
   const runtime = loadVoiceOrt();
   const started = Date.now();
+  const prevTts = tts;
+  const prevVad = vad;
+  const prevSmartTurn = smartTurn;
+  tts = null;
+  vad = null;
+  smartTurn = null;
+  await Promise.allSettled([
+    prevTts?.release?.(),
+    prevVad?.release?.(),
+    prevSmartTurn?.release?.(),
+  ]);
   tts = await createSupertonicTts({
     ...runtime,
     paths: ttsConfig.supertonic,
@@ -171,6 +183,12 @@ async function configure({
     loadMs: Date.now() - started,
     smartTurn: Boolean(smartTurn),
   };
+}
+
+function configure(params) {
+  const result = configureQueue.then(() => runConfigure(params));
+  configureQueue = result.catch(() => {});
+  return result;
 }
 
 function speak({ utteranceId, text, profile }) {

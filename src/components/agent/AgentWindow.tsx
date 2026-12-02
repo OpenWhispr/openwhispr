@@ -64,6 +64,7 @@ import { useVoiceCall, type VoiceCallEndReason, type VoiceCallTurn } from "./use
 import { VoicePill, type VoiceCallStatus } from "./VoicePill";
 import { VoiceCallSettings } from "./VoiceCallSettings";
 import { VoiceCallSetupCard } from "./VoiceCallSetupCard";
+import { useVoiceModelDownload } from "./useVoiceModelDownload";
 import { useReadAloud } from "./useReadAloud";
 import { useAnswerNudge } from "./useAnswerNudge";
 import { AgentPill } from "./AgentPill";
@@ -207,14 +208,19 @@ const releaseCapture = (sessionId: string | null | undefined) => {
   if (sessionId) void window.electronAPI?.cancelSelectionEdit?.(sessionId).catch(() => {});
 };
 
-// A call's turn reads the field the user is in as they speak, wherever the
-// window's hotkey was last pressed: a writable one in another app, with
-// auto-paste on, takes the answer. A selection there is left alone.
+// A call's turn refreshes the app in front as the user speaks (for Slack
+// channel targeting, and when auto-paste is on, a writable field to type into).
+// A selection there is left alone.
 async function captureCallCaret(): Promise<string | null> {
-  if (!getSettings().autoPasteEnabled) return null;
+  const probeEditable = getSettings().autoPasteEnabled;
   const capture = await window.electronAPI
-    ?.captureSelectedText?.({ probeEditable: true, refreshTarget: true })
+    ?.captureSelectedText?.(
+      probeEditable
+        ? { probeEditable: true, refreshTarget: true }
+        : { probeEditable: false, refreshTarget: true, readSelection: false }
+    )
     .catch(() => null);
+  if (!probeEditable) return null;
   if (capture?.status === "editable") return capture.sessionId;
   if (capture?.status === "selected") releaseCapture(capture.sessionId);
   return null;
@@ -868,7 +874,7 @@ export default function AgentWindow() {
           ? sendJoinedRef.current(joinedRequest, options)
           : sendRef.current(text, options));
         // Never sent: the engine never heard of it, so it never ends it.
-        if (!sent) speech.onEnd("refused");
+        if (!sent) speech.onEnd(isCurrent() ? "refused" : "stopped");
       } catch {
         speech.onEnd("error");
       }
@@ -1029,6 +1035,8 @@ export default function AgentWindow() {
   useEffect(
     () =>
       useSettingsStore.subscribe((settings, previous) => {
+        const current = stateRef.current;
+        if (!current.visible || !current.call || current.call.stopped) return;
         const reason = voiceCallRef.current.failure?.reason;
         if (settings.voiceCallLanguage === previous.voiceCallLanguage) return;
         if (
@@ -1044,14 +1052,25 @@ export default function AgentWindow() {
     [dispatch]
   );
 
+  const retryCallRef = useRef(() => {});
+  const voiceModelDownload = useVoiceModelDownload({ onReady: () => retryCallRef.current() });
+  const { cancel: cancelVoiceModelDownload } = voiceModelDownload;
+
+  const leaveCall = useCallback(() => {
+    cancelVoiceModelDownload();
+    voiceCallRef.current.clearFailure();
+    dispatch({ type: "leaveCall" });
+  }, [cancelVoiceModelDownload, dispatch]);
+
   // End stops the call, what it is saying, and the turn it is running; the chat stays.
   const endCall = useCallback(() => {
     cancelCaretDelivery();
     if (chatBusyRef.current) cancelTurn();
+    cancelVoiceModelDownload();
     voiceCallRef.current.clearFailure();
     void endVoiceCall();
     dispatch({ type: "endCall" });
-  }, [cancelCaretDelivery, cancelTurn, dispatch, endVoiceCall]);
+  }, [cancelCaretDelivery, cancelTurn, cancelVoiceModelDownload, dispatch, endVoiceCall]);
 
   // The organization turned the assistant off mid-call: the call ends and says
   // why. A policy still loading (a refetch) leaves it running.
@@ -1146,7 +1165,7 @@ export default function AgentWindow() {
   // Main lets clicks through the empty part of a call's window (macOS): it hears whether
   // the pointer is over what the window shows, checked again once a new layout is on screen.
   usePointerOverContent(
-    callKeepsTranscriptWindow,
+    callKeepsTranscriptWindow && state.visible,
     `${state.layout}:${state.call !== null}:${surface.shown}`
   );
 
@@ -1333,11 +1352,12 @@ export default function AgentWindow() {
       subscribeAuthBoundary(() => {
         dropTake();
         stopReading();
+        cancelVoiceModelDownload();
         void endVoiceCall();
         dispatch({ type: "endCall" });
         dispatch({ type: "setDraft", draft: "" });
       }),
-    [dispatch, dropTake, endVoiceCall, stopReading]
+    [cancelVoiceModelDownload, dispatch, dropTake, endVoiceCall, stopReading]
   );
   // Bumped when the user opens another chat, so the list starts again at the
   // newest message instead of wherever the previous chat was scrolled.
@@ -1361,6 +1381,7 @@ export default function AgentWindow() {
   // the chat. It starts before the hide, so a command that reaches the window
   // meanwhile goes to the new chat, though the window still ends hidden.
   const close = useCallback(async () => {
+    cancelVoiceModelDownload();
     void endVoiceCall();
     newChat();
     pressRef.current += 1;
@@ -1368,7 +1389,7 @@ export default function AgentWindow() {
     setRefusal(null);
     await hideSurface();
     dispatch({ type: "hide" });
-  }, [dispatch, endVoiceCall, hideSurface, newChat]);
+  }, [cancelVoiceModelDownload, dispatch, endVoiceCall, hideSurface, newChat]);
 
   // A call already listens: a press or Ask assistant only brings it back into view.
   // A call Stopped in the transcript, or one that couldn't start (its setup card),
@@ -1377,10 +1398,11 @@ export default function AgentWindow() {
     const call = stateRef.current.call;
     if (!call) return false;
     if (!call.stopped && !voiceCallRef.current.failure) return true;
+    cancelVoiceModelDownload();
     voiceCallRef.current.clearFailure();
     dispatch({ type: "leaveCall" });
     return false;
-  }, [dispatch]);
+  }, [cancelVoiceModelDownload, dispatch]);
 
   const handleHotkey = useCallback(
     ({ external }: { external: boolean }) => {
@@ -1428,6 +1450,8 @@ export default function AgentWindow() {
     if (call && !call.stopped) {
       if (call.settings) {
         dispatch({ type: "callSettings", open: false });
+      } else if (voiceCallRef.current.failure) {
+        leaveCall();
       } else if (cardSending) {
         // As the white Stop does: only what is being said; the send and its outcome go on.
         voiceCallRef.current.stopSpeech();
@@ -1468,6 +1492,7 @@ export default function AgentWindow() {
     dispatch,
     dropTake,
     endCall,
+    leaveCall,
     listening,
     stopCallReply,
     stopRequest,
@@ -1508,6 +1533,7 @@ export default function AgentWindow() {
       });
     },
     dismiss: () => {
+      cancelVoiceModelDownload();
       void endVoiceCall();
       newChat();
       pressRef.current += 1;
@@ -1856,10 +1882,6 @@ export default function AgentWindow() {
                   : voiceCall.micMuted
                     ? "micOff"
                     : "listening";
-  const leaveCall = () => {
-    voiceCall.clearFailure();
-    dispatch({ type: "leaveCall" });
-  };
   const retryCall = () => {
     // A download that finished after the call was left or ended starts nothing.
     const call = stateRef.current.call;
@@ -1867,6 +1889,7 @@ export default function AgentWindow() {
     voiceCall.clearFailure();
     void voiceCall.start();
   };
+  retryCallRef.current = retryCall;
   // Minimized over a waiting card, a call keeps that card behind its pill.
   const collapse = () => {
     if (state.call && pendingCard) setHiddenCallCard(pendingCard.id);
@@ -1938,6 +1961,7 @@ export default function AgentWindow() {
   ) : voiceCall.failure ? (
     <VoiceCallSetupCard
       failure={voiceCall.failure}
+      modelDownload={voiceModelDownload}
       onRetry={retryCall}
       onChangeLanguage={() => dispatch({ type: "callSettings", open: true })}
       onClose={leaveCall}

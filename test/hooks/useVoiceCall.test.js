@@ -143,7 +143,9 @@ async function mountVoiceCall(t, { settings = {}, voiceState = true } = {}) {
     createPcmPlayer: (options) => {
       calls.playerOptions = options;
       return {
-        enqueue() {},
+        enqueue: () => {
+          calls.enqueued = (calls.enqueued ?? 0) + 1;
+        },
         flush: () => calls.player.push("flush"),
         pause: () => calls.player.push("pause"),
         resume: () => calls.player.push("resume"),
@@ -1255,4 +1257,51 @@ test("a reply cut off mid-synthesis doesn't keep the next turn from finishing", 
   assert.equal(heard, true, "the failed turn finished once the old speech settled");
   await say("Thanks.", 400);
   assert.equal(calls.turns.length, 3, "a word said next is a request, not talk over a reply");
+});
+
+test("end clears a setup failure even when no call session is active", async (t) => {
+  const { hook, pending, act, begin, started } = await mountVoiceCall(t);
+  await begin();
+  await act(() => pending.readiness[0].resolve({ ready: false, reason: "language-model-missing" }));
+  assert.equal(await started(), false);
+  assert.equal(hook.current.failure?.reason, "language-model-missing");
+
+  await act(() => hook.current.end());
+  assert.equal(hook.current.failure, null);
+});
+
+test("stopSpeech rotates the speech token so stale audio is dropped and rapid cancels stay distinct", async (t) => {
+  const { hook, calls, act, events, startListening, say } = await mountVoiceCall(t);
+  await startListening();
+  await say("send a message", 100);
+
+  await act(() =>
+    hook.current.announce({
+      question: { id: "q1", kind: "text", prompt: "Which channel?" },
+    })
+  );
+  const firstSpeechId = calls.spoken.at(-1).utteranceId;
+
+  await act(() => hook.current.stopSpeech());
+  assert.equal(calls.cancelledSpeech.at(-1), firstSpeechId);
+
+  // Stale audio from the cancelled speech token is dropped instead of playing aloud.
+  const enqueuedBefore = calls.enqueued ?? 0;
+  await act(() =>
+    events.emit({
+      type: "tts-audio",
+      utteranceId: firstSpeechId,
+      samples: new Float32Array([0.2, 0.2]),
+    })
+  );
+  assert.equal(calls.enqueued ?? 0, enqueuedBefore);
+
+  // The next announcement on the same turn uses a fresh speech token.
+  await act(() =>
+    hook.current.announce({
+      question: { id: "q2", kind: "text", prompt: "Confirm recipient?" },
+    })
+  );
+  const secondSpeechId = calls.spoken.at(-1).utteranceId;
+  assert.notEqual(secondSpeechId, firstSpeechId);
 });

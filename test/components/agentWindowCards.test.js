@@ -2435,7 +2435,11 @@ test("a hotkey press over a call that couldn't start starts a take", async (t) =
 test("a wake-word command over a call that couldn't start shows its reply", async (t) => {
   const view = await callThatCouldNotStart(t);
   await React.act(async () =>
-    view.main.handlers.command({ text: "What's the weather?", selectedContext: null, attachment: null })
+    view.main.handlers.command({
+      text: "What's the weather?",
+      selectedContext: null,
+      attachment: null,
+    })
   );
   await view.chat({
     busy: false,
@@ -3028,4 +3032,105 @@ test("Esc while a take is transcribing drops the take and keeps the chat", async
   assert.equal(globalThis.__chat.newChats, 0, "the chat stays");
   assert.equal(globalThis.__chat.cancels, 0);
   assert.equal(hides, 0);
+});
+
+test("closing a failed setup card never lets a later language change silently start a call in a hidden window", async (t) => {
+  const view = await mountWindow(t);
+  const { useSettingsStore } = await view.vite.ssrLoadModule("/stores/settingsStore.ts");
+  globalThis.__call.failWith = { reason: "language-model-missing" };
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+  assert.equal(globalThis.__call.starts, 1);
+
+  // Dismiss hides the window; changing voiceCallLanguage in Settings afterwards must not start a call.
+  await React.act(async () => view.main.handlers.dismiss());
+  await view.settle();
+  globalThis.__call.failWith = null;
+  await React.act(async () => useSettingsStore.setState({ voiceCallLanguage: "es" }));
+  await view.settle();
+  assert.equal(globalThis.__call.starts, 1);
+});
+
+test("a call refreshes the Slack target even when auto-paste is off, without requesting a selection read", async (t) => {
+  const view = await mountWindow(t);
+  const { useSettingsStore } = await view.vite.ssrLoadModule("/stores/settingsStore.ts");
+  await React.act(async () => useSettingsStore.setState({ autoPasteEnabled: false }));
+  const probes = [];
+  view.happyWindow.electronAPI.captureSelectedText = async (options) => {
+    probes.push(options);
+    return { status: "none" };
+  };
+  await callTurn(view, "Send that to Slack");
+  await view.settle();
+  assert.deepEqual(probes, [{ probeEditable: false, refreshTarget: true, readSelection: false }]);
+  assert.equal(globalThis.__chat.sentOptions[0].plainTextResponse, undefined);
+});
+
+test("a setup card download keeps progress across Minimize and cancels on Back to typing or Escape without leaving Stopped", async (t) => {
+  const view = await mountWindow(t);
+  let download = defer();
+  let cancelled = 0;
+  let onProgress = null;
+  view.happyWindow.electronAPI.voiceConversation = {
+    downloadModels: () => download.promise,
+    cancelModelDownload: async () => {
+      cancelled += 1;
+    },
+    onDownloadProgress: (listener) => {
+      onProgress = listener;
+      return () => {
+        onProgress = null;
+      };
+    },
+  };
+  globalThis.__call.failWith = { reason: "voice-models-missing", missingBytes: 100_000_000 };
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+  await React.act(async () => view.button("Download").click());
+  await view.settle();
+  await React.act(async () =>
+    onProgress?.({ model: "supertonic-tts", downloadedBytes: 42_000_000, totalBytes: 100_000_000 })
+  );
+  assert.match(view.host.textContent, /42%/);
+
+  // Minimizing from modal to compact preserves the active download and its progress.
+  await React.act(async () => view.button("Minimize").click());
+  await view.wait(220);
+  await view.settle();
+  assert.match(view.host.textContent, /42%/);
+  assert.equal(cancelled, 0);
+
+  // Leaving via Back to typing cancels the in-flight download cleanly.
+  const backButton = [...view.host.querySelectorAll("button")].find(
+    (b) => b.textContent.trim() === "Back to typing"
+  );
+  await React.act(async () => backButton.click());
+  await view.settle();
+  assert.equal(cancelled, 1);
+
+  // Starting again in the modal and pressing Escape cancels the download and leaves the call cleanly.
+  download = defer();
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+  await React.act(async () => view.button("Download").click());
+  await view.settle();
+  await React.act(async () =>
+    view.happyWindow.document.dispatchEvent(
+      new view.happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+    )
+  );
+  await view.settle();
+  assert.equal(cancelled, 2);
+  assert.doesNotMatch(view.host.textContent, /Back to typing/);
+  // Resolving the cancelled download later must not restart the call.
+  const startsAfterEscape = globalThis.__call.starts;
+  await React.act(async () => download.resolve({ ready: true }));
+  await view.settle();
+  assert.equal(globalThis.__call.starts, startsAfterEscape);
 });

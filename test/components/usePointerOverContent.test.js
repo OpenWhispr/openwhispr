@@ -71,6 +71,14 @@ test("main hears whether the pointer is over what the window shows, also after t
   listeners.get("root:mouseleave")();
   assert.deepEqual(reports, [true, false, true, false, true, false]);
 
+  // Hiding the window (enabled=false) forgets the last screen point so reopening
+  // does not report a stale hit before the pointer moves.
+  move(pill);
+  const countBeforeHide = asked.length;
+  await render({ enabled: false, arrangement: "pill:false:false" });
+  await render({ enabled: true, arrangement: "pill:true:true" });
+  assert.equal(asked.length, countBeforeHide);
+
   await React.act(async () => root.unmount());
   assert.equal(listeners.size, 0);
 });

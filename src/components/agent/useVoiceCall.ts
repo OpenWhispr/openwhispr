@@ -170,6 +170,9 @@ export function useVoiceCall({
   const playerRef = useRef<PcmPlayer | null>(null);
   const [chunker] = useState(() => createSpeechChunker());
   const utteranceRef = useRef<string | null>(null);
+  // Speech stream token rotated by stopSpeech() so stale chunks drop immediately
+  // without colliding with a new announcement under the same turn utteranceId.
+  const speechIdRef = useRef<string | null>(null);
   // Whether any of the reply being worked on was heard yet.
   const replyHeardRef = useRef(false);
   // Settles the latest turn's `heard`.
@@ -318,6 +321,7 @@ export function useVoiceCall({
     // reply still playing (they may finish the request a pause cut).
     if (heldForSpeechRef.current && !replyHeardRef.current) return;
     utteranceRef.current = null;
+    speechIdRef.current = null;
     resolveHeardRef.current();
     if (heldForSpeechRef.current) {
       holdForSpeech(false);
@@ -329,8 +333,8 @@ export function useVoiceCall({
 
   const speakChunk = useCallback(
     (text: string) => {
-      const utteranceId = utteranceRef.current;
-      if (!utteranceId || !api) return;
+      const speechId = speechIdRef.current;
+      if (!utteranceRef.current || !speechId || !api) return;
       // The first chunk fixes the voice, rate and language for the whole answer.
       profileRef.current ??= speechProfile(spokenLanguageFor(text));
       const turn = turnRef.current;
@@ -344,7 +348,7 @@ export function useVoiceCall({
       setSpeaking(true);
       void api
         .speak({
-          utteranceId,
+          utteranceId: speechId,
           text: spellOutDates(text, profileRef.current.language),
           profile: profileRef.current,
         })
@@ -400,14 +404,16 @@ export function useVoiceCall({
   const dropAnswer = useCallback(
     (outcome: "barge-in" | "stopped") => {
       const utteranceId = utteranceRef.current;
+      const speechId = speechIdRef.current ?? utteranceId;
       utteranceRef.current = null;
+      speechIdRef.current = null;
       holdForSpeech(false);
       heldChunksRef.current = null;
       chunker.reset();
       playerRef.current?.flush();
       setSpeaking(false);
       if (!utteranceId) return;
-      void api?.cancelSpeech(utteranceId).catch(() => {});
+      if (speechId) void api?.cancelSpeech(speechId).catch(() => {});
       if (!responseDoneRef.current) callbacksRef.current.onReplyDropped();
       logTurn(outcome);
     },
@@ -514,6 +520,9 @@ export function useVoiceCall({
   const end = useCallback(async () => {
     // A start() still awaiting sees the new generation and backs out.
     startGenerationRef.current += 1;
+    // Clear any setup failure even when no session is active so a later language
+    // change in Settings cannot silently start a call in a hidden window.
+    setFailure(null);
     if (!activeRef.current) return;
     activeRef.current = false;
     if (startCuePlayedRef.current) {
@@ -647,9 +656,12 @@ export function useVoiceCall({
 
   /** Stops only what is being said; the turn goes on, and what it says next is spoken. */
   const stopSpeech = useCallback(() => {
+    const previous = speechIdRef.current;
+    if (utteranceRef.current) speechIdRef.current = crypto.randomUUID();
     holdForSpeech(false);
     playerRef.current?.flush();
-    if (utteranceRef.current) void api?.cancelSpeech(utteranceRef.current).catch(() => {});
+    setSpeaking(false);
+    if (previous) void api?.cancelSpeech(previous).catch(() => {});
   }, [api, holdForSpeech]);
 
   /**
@@ -731,6 +743,7 @@ export function useVoiceCall({
         const text = joinedRequest ?? event.text;
         const utteranceId = crypto.randomUUID();
         utteranceRef.current = utteranceId;
+        speechIdRef.current = utteranceId;
         replyHeardRef.current = false;
         const heard = new Promise<void>((resolve) => {
           resolveHeardRef.current = resolve;
@@ -776,7 +789,7 @@ export function useVoiceCall({
           heard,
         });
       } else if (event.type === "tts-audio") {
-        if (event.utteranceId !== utteranceRef.current) return;
+        if (event.utteranceId !== speechIdRef.current) return;
         const turn = turnRef.current;
         if (turn && turn.firstAudioAt === undefined) {
           turn.firstAudioAt = Date.now();

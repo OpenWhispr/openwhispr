@@ -5098,11 +5098,15 @@ class IPCHandlers {
       // the window's hotkey was last pressed over; with the asking window
       // focused there is no field of another app to read.
       if (options.refreshTarget === true) {
-        if (event.sender.isFocused()) return { status: "none" };
+        if (event.sender.isFocused()) {
+          this.windowManager.agentWindow?._clearPressSlackTitle?.();
+          return { status: "none" };
+        }
         const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
         void this.selectionManager.captureTarget({ force: true });
         // As a press does: a Slack post the turn makes goes to the conversation open now.
         this.windowManager.agentWindow?._readSlackTitle(targetPidPromise);
+        if (options.readSelection === false) return { status: "none" };
       }
       return this.selectionManager.captureSelectedText({
         probeEditable: options.probeEditable === true,

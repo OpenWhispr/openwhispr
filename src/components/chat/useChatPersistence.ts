@@ -55,6 +55,8 @@ export interface ChatPersistence {
   claimConversation: (id: number) => Promise<false | ConversationClaim>;
   releaseConversation: (id: number) => Promise<void>;
   saveUserMessage: (text: string, options?: UserMessageDetails) => Promise<void>;
+  /** Resolves the persisted DB id of a user message saved in this session. */
+  resolveMessageDbId: (messageId: string) => Promise<number | null>;
   /** Saves a reply, or completes the one saved while it waited on the user. */
   saveAssistantMessage: (
     messageId: string,
@@ -294,7 +296,7 @@ export function useChatPersistence(options: UseChatPersistenceOptions = {}): Cha
       if (!conversationId) return;
       const accountVersion = accountVersionRef.current;
       const authGeneration = getAuthRequestContextSnapshot().observedGeneration;
-      void window.electronAPI
+      const pending = window.electronAPI
         ?.addAgentMessage?.(
           conversationId,
           "user",
@@ -309,11 +311,22 @@ export function useChatPersistence(options: UseChatPersistenceOptions = {}): Cha
             authGeneration === getAuthRequestContextSnapshot().observedGeneration &&
             row &&
             messageId
-          )
+          ) {
             setDbId(messageId, row.id);
-        });
+            return row.id;
+          }
+          return null;
+        })
+        .catch(() => null);
+      if (messageId && pending) savedRowsRef.current.set(messageId, pending);
     },
     [setDbId]
+  );
+
+  const resolveMessageDbId = useCallback(
+    async (messageId: string): Promise<number | null> =>
+      (await savedRowsRef.current.get(messageId)) ?? null,
+    []
   );
 
   const saveAssistantMessage = useCallback(
@@ -411,6 +424,7 @@ export function useChatPersistence(options: UseChatPersistenceOptions = {}): Cha
     createConversation,
     loadConversation,
     saveUserMessage,
+    resolveMessageDbId,
     saveAssistantMessage,
     forkConversation,
     handleNewChat,

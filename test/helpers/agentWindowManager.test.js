@@ -1029,3 +1029,42 @@ test("a Slack window title that can't be read is no title, and nothing is left u
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(unhandled, []);
 });
+
+test("on macOS click-through stays off during a drag and pointerOverContent resets on hide", async (t) => {
+  const { manager, win } = await openedManager({ platform: "darwin" });
+  t.after(() => manager.dragManager.cleanup());
+  manager.setLayout(fromAgent(win), { layout: "pill", call: true, focus: false });
+  manager.setPointerOverContent(fromAgent(win), true);
+  assert.equal(manager.passingClicks, false);
+
+  // Starting a drag then moving the cursor outside the clamped window must not
+  // turn click-through back on mid-drag (which would swallow mouseUp).
+  manager.setDragging(fromAgent(win), true);
+  manager.setPointerOverContent(fromAgent(win), false);
+  assert.equal(manager.passingClicks, false, "click-through stays off while dragging");
+  manager.setDragging(fromAgent(win), false);
+  assert.equal(manager.passingClicks, true, "click-through resumes once drag ends");
+
+  // Hiding while pointerOverContent is true resets it so the next call pill passes clicks.
+  manager.setPointerOverContent(fromAgent(win), true);
+  manager.hide(fromAgent(win));
+  assert.equal(manager.pointerOverContent, false);
+  manager.setLayout(fromAgent(win), { layout: "pill", call: true, focus: false });
+  assert.equal(manager.passingClicks, true);
+});
+
+test("_clearPressSlackTitle drops a stale Slack window title before the next request", async (t) => {
+  const eng = { appSignature: "Slack", windowTitle: "eng (Channel) - Acme - Slack" };
+  const { manager, win } = await openedManager({
+    windowManager: createWindowManager({
+      selectionManager: { captureTarget: async () => {}, getTargetAppContext: async () => eng },
+    }),
+  });
+  t.after(() => manager.dragManager.cleanup());
+  manager.requestStarted(fromAgent(win));
+  assert.equal(await manager.slackWindowTitle(fromAgent(win)), eng.windowTitle);
+
+  manager._clearPressSlackTitle();
+  manager.requestStarted(fromAgent(win));
+  assert.equal(await manager.slackWindowTitle(fromAgent(win)), null);
+});

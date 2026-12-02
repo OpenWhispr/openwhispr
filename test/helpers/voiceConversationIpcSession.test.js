@@ -630,3 +630,45 @@ test("Auto with only models for set languages offers another language", async ()
     downloadedWhisper.add("base");
   }
 });
+
+test("restarting a call during configure reuses the load and resets turn state for the new session", async () => {
+  // Force a cold worker so the first start invokes configure.
+  voiceWorker.running = false;
+  voiceWorker.emit("exit", { code: 0, killedForTimeout: false });
+  voiceWorker.notified.length = 0;
+
+  let configureCalls = 0;
+  const origRequest = voiceWorker.request.bind(voiceWorker);
+  voiceWorker.request = (method, payload) => {
+    if (method === "configure") configureCalls += 1;
+    return origRequest(method, payload);
+  };
+  try {
+    const renderer = fakeRenderer();
+    const first = start(renderer);
+    await settle();
+    assert.equal(configureCalls, 1);
+
+    // User cancels while configure is still loading, then immediately starts Call 2.
+    await stop();
+    const second = start(renderer);
+    await settle();
+    assert.equal(configureCalls, 1, "Call 2 reuses the in-flight configure instead of racing it");
+
+    voiceWorker.configure.resolve();
+    await first;
+    const secondInfo = await second;
+    assert.equal(
+      voiceWorker.turnSessionId,
+      secondInfo.sessionId,
+      "worker turn state is reset to Call 2's sessionId after shared configure finishes"
+    );
+
+    speak();
+    await settle();
+    assert.equal(transcriptions.length, 1, "Call 2 still hears speech");
+    await stop();
+  } finally {
+    voiceWorker.request = origRequest;
+  }
+});

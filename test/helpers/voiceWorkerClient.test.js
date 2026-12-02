@@ -88,3 +88,56 @@ test("a hung request is rejected, the worker killed, and only that exit reports 
   h.forks[1].emit("exit", 1);
   assert.deepEqual(exits.at(-1), [1, false]);
 });
+
+test("a timed-out stop detaches the dying worker so its late exit cannot kill the next one", async () => {
+  const h = createHarness();
+  const exits = [];
+  h.client.on("exit", ({ code }) => exits.push(code));
+
+  void h.client.request("speak", {}).catch(() => {});
+  await nextTurn();
+  const first = h.forks[0];
+  // Simulate a hung child whose exit event arrives after the shutdown timeout.
+  first.kill = () => {
+    first.killed = true;
+  };
+
+  const stopping = h.client.stop();
+  h.fire(3000);
+  await stopping;
+  assert.equal(first.killed, true);
+  assert.equal(h.client.running, false);
+  assert.deepEqual(exits, [null]);
+
+  // A fresh worker spawns immediately; the dying child's late exit must not touch it.
+  void h.client.request("speak", {}).catch(() => {});
+  await nextTurn();
+  assert.equal(h.forks.length, 2);
+  assert.equal(h.client.running, true);
+  first.emit("exit", 0);
+  assert.equal(h.client.running, true);
+  assert.deepEqual(exits, [null]);
+});
+
+test("a postMessage failure clears the request timeout so it cannot kill a later worker", async () => {
+  const h = createHarness();
+  void h.client.request("speak", {}).catch(() => {});
+  await nextTurn();
+  h.client.port.postMessage = () => {
+    throw new Error("port closed");
+  };
+
+  await assert.rejects(h.client.request("speak", {}), /port closed/);
+  // No timeout for the rejected request may still be pending.
+  assert.equal(h.client.pending.size, 1);
+});
+
+test("stop during an in-flight spawn kills the child once it spawns", async () => {
+  const h = createHarness();
+  const pendingRequest = h.client.request("speak", {});
+  const stopping = h.client.stop();
+  await assert.rejects(pendingRequest, /stopped during spawn/);
+  await stopping;
+  assert.equal(h.forks[0].killed, true);
+  assert.equal(h.client.running, false);
+});

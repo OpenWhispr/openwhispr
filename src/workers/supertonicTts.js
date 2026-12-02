@@ -147,7 +147,15 @@ async function createSupertonicTts({ ort, sessionOptions, paths, numThreads }) {
     };
   }
 
-  return { sampleRate, generate };
+  const release = () =>
+    Promise.allSettled([
+      durationPredictor.release?.(),
+      textEncoder.release?.(),
+      vectorEstimator.release?.(),
+      vocoder.release?.(),
+    ]);
+
+  return { sampleRate, generate, release };
 }
 
 module.exports = { createSupertonicTts };

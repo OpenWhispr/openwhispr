@@ -20,7 +20,11 @@ export function usePointerOverContent(enabled: boolean, arrangement: string) {
   });
 
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled) {
+      screenPointRef.current = null;
+      overRef.current = null;
+      return undefined;
+    }
     const report = reportRef.current;
     const move = (event: MouseEvent) => {
       screenPointRef.current = { x: event.screenX, y: event.screenY };

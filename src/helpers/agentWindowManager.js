@@ -207,6 +207,7 @@ class AgentWindowManager {
     } else if (dragging === true && this.window.isVisible()) {
       void this.dragManager.startWindowDrag(this.window);
     }
+    this._applyClickThrough();
   }
 
   // False refuses a recording while dictation owns the microphone.
@@ -388,6 +389,10 @@ class AgentWindowManager {
     return this.slackTitle;
   }
 
+  _clearPressSlackTitle() {
+    this.pressSlackTitle = null;
+  }
+
   _hide() {
     this.pressSlackTitle = null;
     this.slackTitle = null;
@@ -404,6 +409,7 @@ class AgentWindowManager {
     this.layout = "pill";
     this.wide = false;
     this.call = false;
+    this.pointerOverContent = false;
     if (this.anchor) this._applyBounds();
     this._applyClickThrough();
   }
@@ -488,7 +494,8 @@ class AgentWindowManager {
   _applyClickThrough() {
     const win = this.window;
     if (!win || win.isDestroyed()) return;
-    const passing = this._keepsTranscriptWindow() && !this.pointerOverContent;
+    const passing =
+      this._keepsTranscriptWindow() && !this.pointerOverContent && !this.dragManager.isDragActive();
     if (passing === this.passingClicks) return;
     this.passingClicks = passing;
     if (passing) win.setIgnoreMouseEvents(true, { forward: true });

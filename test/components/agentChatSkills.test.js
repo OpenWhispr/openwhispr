@@ -40,6 +40,9 @@ async function mountChat(t, { messages, ...electronAPI } = {}) {
           async claimConversation(id) {
             return globalThis.__agentSkillCalls.claim?.(id) ?? { release() {} };
           },
+          async resolveMessageDbId(id) {
+            return globalThis.__agentSkillCalls.resolveDbId?.(id) ?? null;
+          },
         }; }
       `,
       "/chat/useChatStreaming": `
@@ -193,7 +196,9 @@ test("a request a pause cut short leaves a conversation another window holds as 
   view.calls.claim = async () => false;
   let sent;
   await React.act(async () => {
-    sent = await view.chat().sendJoined("Prep my meeting with Dana", { voice: { replyLanguage: null } });
+    sent = await view
+      .chat()
+      .sendJoined("Prep my meeting with Dana", { voice: { replyLanguage: null } });
   });
   assert.equal(sent, false);
   assert.deepEqual(view.calls.rewrites, []);
@@ -259,4 +264,44 @@ test("a spoken turn waits for a restored card's answer to finish sending", async
   release(true);
   await settle();
   assert.equal(settled, true);
+});
+
+test("sendJoined aborts without rewriting or updating SQLite if the call ended during claim", async (t) => {
+  const view = await mountChat(t);
+  const updates = [];
+  let released = 0;
+  let resolveClaim;
+  globalThis.window.electronAPI.updateAgentMessage = async (...args) => updates.push(args);
+  view.calls.claim = () =>
+    new Promise((resolve) => {
+      resolveClaim = () => resolve({ release: async () => (released += 1) });
+    });
+  let current = true;
+  const sending = view.chat().sendJoined("Prep my meeting with Dana", {
+    voice: { replyLanguage: null, isCurrent: () => current },
+  });
+  await settle();
+  current = false;
+  resolveClaim();
+  const sent = await React.act(async () => sending);
+
+  assert.equal(sent, false);
+  assert.equal(released, 1, "the claim is released when the call ended");
+  assert.deepEqual(view.calls.rewrites, []);
+  assert.deepEqual(updates, []);
+  assert.equal(view.calls.regenerated.length, 0);
+});
+
+test("sendJoined resolves a pending user message dbId before updating SQLite", async (t) => {
+  const view = await mountChat(t, {
+    messages: [{ id: "u1", role: "user", content: "Prep my meeting", isStreaming: false }],
+  });
+  const updates = [];
+  globalThis.window.electronAPI.updateAgentMessage = async (...args) => updates.push(args);
+  view.calls.resolveDbId = async (id) => (id === "u1" ? 42 : null);
+
+  await React.act(async () =>
+    view.chat().sendJoined("Prep my meeting with Dana", { voice: { replyLanguage: null } })
+  );
+  assert.deepEqual(updates, [[42, "Prep my meeting with Dana", undefined]]);
 });

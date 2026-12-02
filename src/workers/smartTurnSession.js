@@ -29,7 +29,7 @@ async function createSmartTurnSession({ model, numThreads = 4 }) {
 
   // The first WASM run compiles kernels (~2x a warm run); pay it at load time.
   await predict(new Float32Array(16000));
-  return { predict };
+  return { predict, release: () => Promise.resolve(session.release?.()).catch(() => {}) };
 }
 
 module.exports = { createSmartTurnSession };

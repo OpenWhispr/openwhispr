@@ -180,27 +180,30 @@ async function createSileroVad({ ort, sessionOptions, config }) {
   let cell = emptyState();
   let modelGeneration = 0;
 
-  return createVoiceActivityDetector({
-    config,
-    readProbability: async (window) => {
-      const startedIn = modelGeneration;
-      const output = await session.run({
-        x: new ort.Tensor("float32", window, [1, window.length]),
-        h: hidden,
-        c: cell,
-      });
-      if (startedIn === modelGeneration) {
-        hidden = output.new_h;
-        cell = output.new_c;
-      }
-      return output.prob.data[0];
-    },
-    resetModel: () => {
-      modelGeneration += 1;
-      hidden = emptyState();
-      cell = emptyState();
-    },
-  });
+  return {
+    ...createVoiceActivityDetector({
+      config,
+      readProbability: async (window) => {
+        const startedIn = modelGeneration;
+        const output = await session.run({
+          x: new ort.Tensor("float32", window, [1, window.length]),
+          h: hidden,
+          c: cell,
+        });
+        if (startedIn === modelGeneration) {
+          hidden = output.new_h;
+          cell = output.new_c;
+        }
+        return output.prob.data[0];
+      },
+      resetModel: () => {
+        modelGeneration += 1;
+        hidden = emptyState();
+        cell = emptyState();
+      },
+    }),
+    release: () => Promise.resolve(session.release?.()).catch(() => {}),
+  };
 }
 
 module.exports = { createSampleBuffer, createSileroVad, createVoiceActivityDetector };

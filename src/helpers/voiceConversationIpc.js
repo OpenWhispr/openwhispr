@@ -56,6 +56,7 @@ function registerVoiceConversationIpc({
   let configuredKey = null;
   let configuredSampleRate = null;
   let configuredSmartTurn = false;
+  let configuring = null;
   const conversationEvents = new EventEmitter();
 
   // A model the organization's policy refuses would refuse every turn; `onPolicy`
@@ -191,6 +192,7 @@ function registerVoiceConversationIpc({
 
   voiceWorker.on("exit", ({ code, killedForTimeout }) => {
     configuredKey = null;
+    configuring = null;
     if (!session) return;
     // Mic frames would otherwise go nowhere while the renderer keeps listening.
     endSession();
@@ -247,17 +249,42 @@ function registerVoiceConversationIpc({
     let loadMs = 0;
     if (configuredKey !== configKey || !voiceWorker.running) {
       let result;
+      let shared = false;
       try {
-        result = await voiceWorker.request("configure", { ...config, sessionId });
+        if (configuring && configuring.configKey === configKey) {
+          shared = true;
+          result = await configuring.promise;
+        } else {
+          if (configuring) await configuring.promise.catch(() => {});
+          if (configuredKey === configKey && voiceWorker.running) {
+            shared = true;
+            result = {
+              sampleRate: configuredSampleRate,
+              loadMs: 0,
+              smartTurn: configuredSmartTurn,
+            };
+          } else {
+            const pending = voiceWorker.request("configure", { ...config, sessionId });
+            configuring = { configKey, promise: pending };
+            try {
+              result = await pending;
+            } finally {
+              if (configuring?.promise === pending) configuring = null;
+            }
+          }
+        }
       } catch (error) {
         if (session === starting) endSession();
         throw error;
       }
       configuredKey = configKey;
       configuredSmartTurn = result.smartTurn;
-      loadMs = result.loadMs;
+      loadMs = shared ? 0 : result.loadMs;
       starting.sampleRate = result.sampleRate;
       configuredSampleRate = result.sampleRate;
+      if (shared && session === starting) {
+        voiceWorker.notify("vad-reset", { sessionId });
+      }
     } else {
       voiceWorker.notify("vad-reset", { sessionId });
     }

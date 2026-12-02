@@ -20,6 +20,7 @@ class VoiceWorkerClient extends EventEmitter {
     this.pending = new Map();
     this.nextRequestId = 1;
     this.spawnPromise = null;
+    this.stopping = false;
     this.killedForTimeout = false;
   }
 
@@ -54,14 +55,30 @@ class VoiceWorkerClient extends EventEmitter {
       child.stderr?.on("data", forward);
       child.stdout?.on("data", forward);
       await new Promise((resolve, reject) => {
-        child.once("spawn", resolve);
-        child.once("error", reject);
+        const onSpawn = () => {
+          child.removeListener("error", onError);
+          resolve();
+        };
+        const onError = (error) => {
+          child.removeListener("spawn", onSpawn);
+          reject(error);
+        };
+        child.once("spawn", onSpawn);
+        child.once("error", onError);
       });
+      if (this.stopping) {
+        try {
+          child.kill();
+        } catch {
+          // Already gone.
+        }
+        throw new Error("voice worker stopped during spawn");
+      }
       const { port1, port2 } = new MessageChannelMain();
       port1.on("message", (event) => this._onMessage(event.data));
       port1.start();
       child.postMessage("init", [port2]);
-      child.on("exit", (code) => this._onExit(code));
+      child.on("exit", (code) => this._onExit(child, code));
       this.child = child;
       this.port = port1;
       debugLogger.info("voice worker spawned", { pid: child.pid });
@@ -86,7 +103,9 @@ class VoiceWorkerClient extends EventEmitter {
     else entry.resolve(message.result);
   }
 
-  _onExit(code) {
+  _onExit(child, code) {
+    // A worker already detached by a timed-out stop() cannot clobber a newer one.
+    if (child !== this.child) return;
     debugLogger.warn("voice worker exited", { code, pending: this.pending.size });
     this.child = null;
     try {
@@ -109,6 +128,10 @@ class VoiceWorkerClient extends EventEmitter {
     await this._spawn();
     const id = this.nextRequestId++;
     return new Promise((resolve, reject) => {
+      if (!this.port) {
+        reject(new Error("voice worker exited"));
+        return;
+      }
       const timeout = setTimeout(() => {
         if (!this.pending.delete(id)) return;
         reject(new Error(`voice worker timeout: ${method}`));
@@ -122,7 +145,13 @@ class VoiceWorkerClient extends EventEmitter {
         }
       }, REQUEST_TIMEOUT_MS);
       this.pending.set(id, { resolve, reject, timeout });
-      this.port.postMessage({ id, method, payload });
+      try {
+        this.port.postMessage({ id, method, payload });
+      } catch (error) {
+        this.pending.delete(id);
+        clearTimeout(timeout);
+        reject(error);
+      }
     });
   }
 
@@ -133,6 +162,14 @@ class VoiceWorkerClient extends EventEmitter {
   }
 
   async stop() {
+    if (this.spawnPromise) {
+      this.stopping = true;
+      try {
+        await this.spawnPromise.catch(() => {});
+      } finally {
+        this.stopping = false;
+      }
+    }
     if (!this.child) return;
     const child = this.child;
     this.notify("shutdown", {});
@@ -143,6 +180,9 @@ class VoiceWorkerClient extends EventEmitter {
         } catch {
           // Already gone.
         }
+        // Detach before resolving so a waiting start() respawns fresh instead of
+        // talking to a dying child whose late exit would tear the new call down.
+        this._onExit(child, null);
         resolve();
       }, SHUTDOWN_TIMEOUT_MS);
       child.once("exit", () => {

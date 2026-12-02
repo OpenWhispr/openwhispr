@@ -1,12 +1,11 @@
-import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "../icons";
 import { ICON_BUTTON, PILL_BUTTON, PRIMARY_PILL_BUTTON } from "../chat/interactions/cardStyles";
 import { openProviderSettings } from "../../utils/describeProviderError";
 import { useSettingsStore } from "../../stores/settingsStore";
-import { isCancellation } from "../../hooks/useModelDownload";
 import { LOCAL_MODEL_REFUSAL_MESSAGE_KEYS } from "../../stores/policyRules";
 import type { VoiceCallStartFailure } from "./useVoiceCall";
+import type { VoiceModelDownloadState } from "./useVoiceModelDownload";
 import { useLanguageName, VoiceLicenseNotice } from "./VoiceCallSettings";
 
 type Action = "download" | "settings" | "llmSettings" | "micSettings" | "language" | "retry";
@@ -38,6 +37,7 @@ const ACTION_LABELS: Record<Action, string> = {
 
 interface VoiceCallSetupCardProps {
   failure: VoiceCallStartFailure;
+  modelDownload: VoiceModelDownloadState;
   /** Try the call again (after the voice models downloaded). */
   onRetry: () => void;
   onChangeLanguage: () => void;
@@ -47,6 +47,7 @@ interface VoiceCallSetupCardProps {
 /** Why a call couldn't start, with what fixes it: a download, Settings, or another language. */
 export function VoiceCallSetupCard({
   failure,
+  modelDownload,
   onRetry,
   onChangeLanguage,
   onClose,
@@ -54,48 +55,17 @@ export function VoiceCallSetupCard({
   const { t } = useTranslation();
   const nameOf = useLanguageName();
   const language = useSettingsStore((state) => state.voiceCallLanguage);
-  const [download, setDownload] = useState<{ percent: number } | null>(null);
-  const [downloadFailed, setDownloadFailed] = useState(false);
+  const {
+    download,
+    failed: downloadFailed,
+    start: startDownload,
+    cancel: cancelDownload,
+  } = modelDownload;
   const action = ACTIONS[failure.reason];
   const missingBytes = "missingBytes" in failure ? (failure.missingBytes ?? 0) : 0;
-  // Each model reports its own bytes; the card shows them all as one download.
-  const bytesByModel = useRef(new Map<string, number>());
-  const downloading = download !== null;
-
-  useEffect(() => {
-    if (!downloading) return undefined;
-    bytesByModel.current.clear();
-    return window.electronAPI?.voiceConversation?.onDownloadProgress(
-      ({ model, downloadedBytes, totalBytes }) => {
-        bytesByModel.current.set(model, downloadedBytes);
-        const done = [...bytesByModel.current.values()].reduce((sum, bytes) => sum + bytes, 0);
-        const total = missingBytes || totalBytes;
-        if (total > 0) setDownload({ percent: Math.min(99, Math.round((done / total) * 100)) });
-      }
-    );
-  }, [downloading, missingBytes]);
-
-  const cancelDownload = () =>
-    void window.electronAPI?.voiceConversation?.cancelModelDownload().catch(() => {});
-
-  const startDownload = () => {
-    setDownloadFailed(false);
-    setDownload({ percent: 0 });
-    void window.electronAPI?.voiceConversation
-      ?.downloadModels()
-      .then((status) => {
-        setDownload(null);
-        if (status.ready) onRetry();
-        else setDownloadFailed(true);
-      })
-      .catch((error: Error) => {
-        setDownload(null);
-        setDownloadFailed(!isCancellation(error?.message));
-      });
-  };
 
   const run = (chosen: Action) => {
-    if (chosen === "download") startDownload();
+    if (chosen === "download") startDownload(missingBytes);
     else if (chosen === "settings") openProviderSettings("speechToText");
     else if (chosen === "llmSettings") openProviderSettings("llms");
     else if (chosen === "micSettings") void window.electronAPI?.openMicrophoneSettings?.();
