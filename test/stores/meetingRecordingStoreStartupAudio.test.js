@@ -404,11 +404,10 @@ test("buffered system audio tells main when it was captured, like buffered mic a
   await session.store.stopRecording();
 });
 
-// The worklet reads only channel 0, so a default (stereo, "max") node streamed
-// only a stereo device's left channel; explicit mono mixes both down (#2893).
-const EXPLICIT_MONO = { channelCount: 1, channelCountMode: "explicit" };
-
-test("meeting mic and system loopback worklets mix stereo input down to mono", async (t) => {
+// The worklet mixes channels itself, keeping a one-channel voice at full level
+// (meetingWorkletSource.ts), so its node must hand over every channel rather
+// than let Web Audio average them first. Meeting counterpart of #2893 / #3437.
+test("meeting mic and system loopback worklets ask Web Audio for every channel", async (t) => {
   const session = await pendingStartup(t, { loopback: true });
   session.ready.resolve({
     ...CONNECTED,
@@ -424,7 +423,8 @@ test("meeting mic and system loopback worklets mix stereo input down to mono", a
     ["system", session.worklets[1]],
   ]) {
     assert.equal(worklet.args[1], "meeting-pcm-processor", label);
-    assert.deepEqual(worklet.args[2], EXPLICIT_MONO, `${label} worklet must be explicit mono`);
+    assert.equal(worklet.args[2]?.channelCountMode, "max", `${label} worklet gets every channel`);
+    assert.equal(worklet.args[2]?.channelCount, undefined, `${label} worklet isn't forced mono`);
   }
   await session.store.stopRecording();
 });

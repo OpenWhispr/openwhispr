@@ -59,6 +59,7 @@ import {
   selectBaseSegments,
 } from "../utils/diarizationCompletion";
 import { createSerialQueue } from "../utils/serialQueue";
+import { buildMeetingWorkletSource } from "../utils/meetingWorkletSource";
 import { reduceMeetingSegmentEvent, type MeetingSegmentEvent } from "./meetingSegmentReducer";
 import {
   pickSpeakerForRange,
@@ -181,12 +182,10 @@ const MEETING_MIC_PRIMARY_AUDIO_CONSTRAINTS = {
   autoGainControl: false,
 } as const;
 
-// The worklet reads only its first input channel. An explicit mono node makes
-// Web Audio mix a stereo mic or loopback down (0.5·(L+R)) before it, as pcmTap
-// and FFmpeg's -ac 1 do, instead of dropping the right channel (#2893).
+// Hand the worklet every channel of the stream: it mixes them down itself,
+// keeping a voice on one channel at full level (see meetingWorkletSource.ts).
 const MEETING_WORKLET_NODE_OPTIONS: AudioWorkletNodeOptions = {
-  channelCount: 1,
-  channelCountMode: "explicit",
+  channelCountMode: "max",
 };
 
 const SYSTEM_SPEAKER_CARRY_FORWARD_MS = 8_000;
@@ -380,44 +379,7 @@ const getMeetingWorkletBlobUrl = (() => {
   return () => {
     if (blobUrl) return blobUrl;
 
-    const code = `
-const BUFFER_SIZE = ${MEETING_AUDIO_BUFFER_SIZE};
-class MeetingPCMProcessor extends AudioWorkletProcessor {
-  constructor() {
-    super();
-    this._buffer = new Int16Array(BUFFER_SIZE);
-    this._offset = 0;
-    this._stopped = false;
-    this.port.onmessage = (event) => {
-      if (event.data === "stop") {
-        if (this._offset > 0) {
-          const partial = this._buffer.slice(0, this._offset);
-          this.port.postMessage(partial.buffer, [partial.buffer]);
-          this._buffer = new Int16Array(BUFFER_SIZE);
-          this._offset = 0;
-        }
-        this._stopped = true;
-      }
-    };
-  }
-  process(inputs) {
-    if (this._stopped) return false;
-    const input = inputs[0]?.[0];
-    if (!input) return true;
-    for (let i = 0; i < input.length; i++) {
-      const s = Math.max(-1, Math.min(1, input[i]));
-      this._buffer[this._offset++] = s < 0 ? s * 0x8000 : s * 0x7fff;
-      if (this._offset >= BUFFER_SIZE) {
-        this.port.postMessage(this._buffer.buffer, [this._buffer.buffer]);
-        this._buffer = new Int16Array(BUFFER_SIZE);
-        this._offset = 0;
-      }
-    }
-    return true;
-  }
-}
-registerProcessor("meeting-pcm-processor", MeetingPCMProcessor);
-`;
+    const code = buildMeetingWorkletSource(MEETING_AUDIO_BUFFER_SIZE);
 
     blobUrl = URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
     return blobUrl;
