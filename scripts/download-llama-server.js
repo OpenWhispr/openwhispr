@@ -11,12 +11,10 @@ const {
   setExecutable,
   cleanupFiles,
 } = require("./lib/download-utils");
+const { LLAMA_CPP_TAG, LLAMA_SERVER_BIN_SUBDIR } = require("../src/helpers/llamaCppRelease");
+const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("../src/helpers/whisperCppRelease");
 
 const LLAMA_CPP_REPO = "ggml-org/llama.cpp";
-
-// Pinned to a tested build that loads current GGUF models. whisper-server is
-// statically linked, so bumping this can't affect local Whisper.
-const LLAMA_CPP_TAG = process.env.LLAMA_CPP_VERSION || "b12110";
 
 const BINARIES = {
   "darwin-arm64": {
@@ -39,6 +37,10 @@ const BINARIES = {
     binaryPath: "build/bin/llama-server.exe",
     outputName: "llama-server-win32-x64-cpu.exe",
     libPattern: "*.dll",
+    // llama.cpp's DLLs link the MSVC runtime but the archive doesn't ship it;
+    // download-whisper-cpp.js puts it in bin, and the Windows loader only
+    // looks beside the exe (CUS-113)
+    runtimeLibraries: WINDOWS_MSVC_RUNTIME_LIBRARIES,
   },
   "linux-x64-cpu": {
     platformArch: "linux-x64",
@@ -50,6 +52,31 @@ const BINARIES = {
 };
 
 const BIN_DIR = path.join(__dirname, "..", "resources", "bin");
+const LLAMA_DIR = path.join(BIN_DIR, LLAMA_SERVER_BIN_SUBDIR);
+
+// Builds before LLAMA_SERVER_BIN_SUBDIR put llama.cpp's files in bin itself,
+// where whisper-server loads them; a checkout or cache from then still has them.
+const LEGACY_BIN_FILE = /^(lib)?(ggml|llama|mtmd)([-.]|$)|^libomp\.dll$/i;
+
+function removeLegacyBinFiles(binDir = BIN_DIR) {
+  for (const entry of fs.readdirSync(binDir, { withFileTypes: true })) {
+    if (entry.isDirectory() || !LEGACY_BIN_FILE.test(entry.name)) continue;
+    fs.unlinkSync(path.join(binDir, entry.name));
+    console.log(
+      `  Removed ${entry.name} from bin (llama.cpp now lives in bin/${LLAMA_SERVER_BIN_SUBDIR})`
+    );
+  }
+}
+
+function copyRuntimeLibraries(config, binDir = BIN_DIR, llamaDir = LLAMA_DIR) {
+  const missing = [];
+  for (const library of config.runtimeLibraries || []) {
+    const source = path.join(binDir, library);
+    if (fs.existsSync(source)) fs.copyFileSync(source, path.join(llamaDir, library));
+    else missing.push(library);
+  }
+  return missing;
+}
 
 let cachedRelease = null;
 
@@ -69,7 +96,15 @@ async function downloadBinary(key, config, release, isForce = false) {
     return false;
   }
 
-  const outputPath = path.join(BIN_DIR, config.outputName);
+  const missingRuntime = copyRuntimeLibraries(config);
+  if (missingRuntime.length > 0) {
+    console.error(
+      `  ${key}: ${missingRuntime.join(", ")} missing from ${BIN_DIR}; run npm run download:whisper-cpp first`
+    );
+    return false;
+  }
+
+  const outputPath = path.join(LLAMA_DIR, config.outputName);
 
   if (fs.existsSync(outputPath) && !isForce) {
     console.log(`  ${key}: Already exists (use --force to re-download)`);
@@ -106,7 +141,7 @@ async function downloadBinary(key, config, release, isForce = false) {
       console.log(`  ${key}: Extracted to ${config.outputName}`);
 
       if (config.libPattern) {
-        for (const libName of copyLibraries(extractDir, BIN_DIR, config.libPattern)) {
+        for (const libName of copyLibraries(extractDir, LLAMA_DIR, config.libPattern)) {
           console.log(`  ${key}: Copied library ${libName}`);
         }
       }
@@ -142,7 +177,8 @@ async function main() {
 
   console.log(`\nDownloading llama-server binaries (${release.tag})...\n`);
 
-  fs.mkdirSync(BIN_DIR, { recursive: true });
+  fs.mkdirSync(LLAMA_DIR, { recursive: true });
+  removeLegacyBinFiles();
 
   const args = parseArgs();
 
@@ -169,7 +205,7 @@ async function main() {
     }
 
     if (args.shouldCleanup) {
-      cleanupFiles(BIN_DIR, "llama-server", `llama-server-${args.platformArch}`);
+      cleanupFiles(LLAMA_DIR, "llama-server", `llama-server-${args.platformArch}`);
     }
   } else {
     console.log("Downloading binaries for all platforms:");
@@ -183,11 +219,11 @@ async function main() {
 
   console.log("\n---");
 
-  const files = fs.readdirSync(BIN_DIR).filter((f) => f.startsWith("llama-server"));
+  const files = fs.readdirSync(LLAMA_DIR).filter((f) => f.startsWith("llama-server"));
   if (files.length > 0) {
     console.log("Available llama-server binaries:\n");
     files.forEach((f) => {
-      const stats = fs.statSync(path.join(BIN_DIR, f));
+      const stats = fs.statSync(path.join(LLAMA_DIR, f));
       console.log(`  - ${f} (${Math.round(stats.size / 1024 / 1024)}MB)`);
     });
   } else {
@@ -196,4 +232,8 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+if (require.main === module) {
+  main().catch(console.error);
+}
+
+module.exports = { BINARIES, copyRuntimeLibraries, removeLegacyBinFiles };

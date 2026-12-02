@@ -364,7 +364,7 @@ Offline semantic search that finds notes by meaning, not just keywords. Used by 
 ### Build Scripts (scripts/)
 
 - **download-whisper-cpp.js**: Downloads whisper.cpp binaries from GitHub releases
-- **download-llama-server.js**: Downloads llama.cpp server for local LLM inference
+- **download-llama-server.js**: Downloads llama.cpp server for local LLM inference into `resources/bin/llama/` (`LLAMA_SERVER_BIN_SUBDIR`, `src/helpers/llamaCppRelease.js`), never `resources/bin` itself: whisper-server's `ggml_backend_load_all()` loads every ggml library beside it, and llama.cpp's (another ggml version) aborted it at startup on Windows in 1.12.1. On Windows it copies whisper's MSVC runtime DLLs into that folder, since llama.cpp's DLLs link them and its archive doesn't ship them. It deletes llama.cpp files an older layout left in `resources/bin`, and `afterPack.js` fails a build with a ggml library there
 - **download-windows-key-listener.js**: Downloads prebuilt Windows key listener binary
 - **download-windows-mic-listener.js**: Downloads prebuilt Windows mic listener binary
 - **download-sherpa-onnx.js**: Downloads sherpa-onnx binaries for Parakeet support

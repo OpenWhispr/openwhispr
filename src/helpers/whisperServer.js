@@ -161,6 +161,41 @@ function getGpuProofKey(gpuSignature, modelPath) {
   return `${gpuSignature}|${process.env.TRANSCRIPTION_GPU_UUID || ""}|${modelPath}`;
 }
 
+function buildWhisperSpawnEnv({
+  serverBinaryDir,
+  usingCuda,
+  platform = process.platform,
+  baseEnv = process.env,
+}) {
+  const env = { ...baseEnv };
+  const pathSep = platform === "win32" ? ";" : ":";
+
+  if (platform === "win32") {
+    const safeTmp = getSafeTempDir();
+    env.TEMP = safeTmp;
+    env.TMP = safeTmp;
+    // ggml prints no backtrace on Windows, but its handler setup asserts and
+    // aborts when a ggml DLL from another build was loaded and unloaded in the
+    // process first (llama.cpp's DLLs beside whisper-server did that in 1.12.1)
+    env.GGML_NO_BACKTRACE = "1";
+  }
+
+  env.PATH = serverBinaryDir + pathSep + (baseEnv.PATH || "");
+  if (platform === "linux" && usingCuda) {
+    env.LD_LIBRARY_PATH = [serverBinaryDir, baseEnv.LD_LIBRARY_PATH].filter(Boolean).join(":");
+  }
+
+  // Select GPU by UUID + PCI_BUS_ID order so the device is unambiguous. See #531.
+  if (usingCuda) {
+    env.CUDA_DEVICE_ORDER = "PCI_BUS_ID";
+    if (baseEnv.TRANSCRIPTION_GPU_UUID) {
+      env.CUDA_VISIBLE_DEVICES = baseEnv.TRANSCRIPTION_GPU_UUID;
+    }
+  }
+
+  return env;
+}
+
 function parseWhisperGpuBackend(output) {
   const match = String(output || "").match(
     /whisper_backend_init_gpu: using (CUDA|Vulkan)\d+ backend/i
@@ -636,30 +671,8 @@ class WhisperServerManager extends EventEmitter {
 
     // Check for FFmpeg first - only use --convert flag if FFmpeg is available
     const ffmpegPath = this.getFFmpegPath();
-    const spawnEnv = { ...process.env };
-    const pathSep = process.platform === "win32" ? ";" : ":";
-
-    if (process.platform === "win32") {
-      const safeTmp = getSafeTempDir();
-      spawnEnv.TEMP = safeTmp;
-      spawnEnv.TMP = safeTmp;
-    }
-
     const serverBinaryDir = path.dirname(serverBinary);
-    spawnEnv.PATH = serverBinaryDir + pathSep + (process.env.PATH || "");
-    if (process.platform === "linux" && usingCuda) {
-      spawnEnv.LD_LIBRARY_PATH = [serverBinaryDir, process.env.LD_LIBRARY_PATH]
-        .filter(Boolean)
-        .join(":");
-    }
-
-    // Select GPU by UUID + PCI_BUS_ID order so the device is unambiguous. See #531.
-    if (usingCuda) {
-      spawnEnv.CUDA_DEVICE_ORDER = "PCI_BUS_ID";
-      if (process.env.TRANSCRIPTION_GPU_UUID) {
-        spawnEnv.CUDA_VISIBLE_DEVICES = process.env.TRANSCRIPTION_GPU_UUID;
-      }
-    }
+    const spawnEnv = buildWhisperSpawnEnv({ serverBinaryDir, usingCuda });
 
     const args = buildWhisperServerArgs({
       modelPath,
@@ -676,7 +689,7 @@ class WhisperServerManager extends EventEmitter {
     this.canConvert = !!ffmpegPath;
     if (ffmpegPath) {
       const ffmpegDir = path.dirname(ffmpegPath);
-      spawnEnv.PATH = ffmpegDir + pathSep + spawnEnv.PATH;
+      spawnEnv.PATH = ffmpegDir + path.delimiter + spawnEnv.PATH;
     } else {
       debugLogger.warn("FFmpeg not found - whisper-server will only accept 16kHz mono WAV");
     }
@@ -1378,6 +1391,7 @@ class WhisperServerManager extends EventEmitter {
 
 module.exports = WhisperServerManager;
 module.exports.buildWhisperServerArgs = buildWhisperServerArgs;
+module.exports.buildWhisperSpawnEnv = buildWhisperSpawnEnv;
 module.exports.INFERENCE_DECODER_FIELDS = INFERENCE_DECODER_FIELDS;
 module.exports.parseVulkanDevices = parseVulkanDevices;
 module.exports.resolveVulkanPinAction = resolveVulkanPinAction;

@@ -14,6 +14,7 @@ const { getSafeTempDir } = require("./safeTempDir");
 const { app } = require("electron");
 const sidecarPidFile = require("./sidecarPidFile");
 const { BIN_SUBDIR: LLAMA_VULKAN_BIN_SUBDIR } = require("./llamaVulkanManager");
+const { LLAMA_SERVER_BIN_SUBDIR } = require("./llamaCppRelease");
 const { BASELINE_CONTEXT_SIZE } = require("./llamaContextPolicy");
 
 // Range kept clear of cliBridge (8200-8219) to avoid port-bind collisions.
@@ -156,9 +157,11 @@ class LlamaServerManager {
     const resolveBinary = (name) => {
       const candidates = [];
       if (process.resourcesPath) {
-        candidates.push(path.join(process.resourcesPath, "bin", name));
+        candidates.push(path.join(process.resourcesPath, "bin", LLAMA_SERVER_BIN_SUBDIR, name));
       }
-      candidates.push(path.join(__dirname, "..", "..", "resources", "bin", name));
+      candidates.push(
+        path.join(__dirname, "..", "..", "resources", "bin", LLAMA_SERVER_BIN_SUBDIR, name)
+      );
 
       for (const candidate of candidates) {
         try {

@@ -12,6 +12,7 @@
 //    on distros that restrict unprivileged user namespaces).
 // 3. Fails the build if required binaries (ffmpeg-static, ps-list vendor exe,
 //    onnx worker script) are missing from app.asar.unpacked/.
+// 4. Fails the build if a ggml library sits beside whisper-server in bin/.
 
 const fs = require("fs");
 const path = require("path");
@@ -284,6 +285,21 @@ function verifyWindowsFastPaste(binDir) {
   }
 }
 
+// whisper-server's ggml_backend_load_all() loads every ggml library in its own
+// folder. llama.cpp's, built against another ggml version, abort it at startup
+// on Windows (1.12.1), so they belong in bin/llama (download-llama-server.js).
+const GGML_LIBRARY = /^(lib)?ggml.*\.(dll|dylib|so(\.\d+)*)$/i;
+
+function verifyNoGgmlBesideWhisperServer(binDir) {
+  if (!fs.existsSync(binDir)) return;
+  const strays = fs.readdirSync(binDir).filter((name) => GGML_LIBRARY.test(name));
+  if (strays.length > 0) {
+    throw new Error(
+      `afterPack: ${strays.join(", ")} must not ship in ${binDir} — whisper-server loads every ggml library beside it and crashes on another build's; run npm run download:llama-server to move llama.cpp into bin/llama`
+    );
+  }
+}
+
 function verifyUnpackedBinaries(context) {
   const unpackedDir = path.join(resolveResourcesDir(context), "app.asar.unpacked");
   const unpackedModulesDir = path.join(unpackedDir, "node_modules");
@@ -361,6 +377,7 @@ exports.default = async function (context) {
   wrapLinuxBinary(context);
   verifyMeetingAecHelper(context);
   verifyUnpackedBinaries(context);
+  verifyNoGgmlBesideWhisperServer(path.join(resolveResourcesDir(context), "bin"));
   if (shouldVerifyLinuxSqliteBaseline(context.electronPlatformName, Arch[context.arch])) {
     verifyLinuxSqliteBaseline(context.appOutDir, `${context.packager.executableName}-app`);
   }
@@ -371,4 +388,5 @@ exports.default = async function (context) {
 exports.verifyWindowsOnnxRuntimePrivatized = verifyWindowsOnnxRuntimePrivatized;
 exports.verifyWindowsKeyListener = verifyWindowsKeyListener;
 exports.verifyWindowsFastPaste = verifyWindowsFastPaste;
+exports.verifyNoGgmlBesideWhisperServer = verifyNoGgmlBesideWhisperServer;
 exports.verifyRegistryPinned = verifyRegistryPinned;
