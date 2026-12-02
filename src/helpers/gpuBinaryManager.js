@@ -252,7 +252,13 @@ class GpuBinaryManager {
         );
       }
 
-      await fsPromises.rm(this.binDir, { recursive: true, force: true });
+      // Same retries as delete(): the old pack can be briefly locked on Windows
+      await fsPromises.rm(this.binDir, {
+        recursive: true,
+        force: true,
+        maxRetries: DELETE_MAX_RETRIES,
+        retryDelay: DELETE_RETRY_DELAY_MS,
+      });
       await fsPromises.rename(stagingDir, this.binDir);
       stagingDir = null;
 
