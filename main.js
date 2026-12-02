@@ -738,7 +738,8 @@ function initializeCoreManagers() {
   windowManager.permissionGuide = new PermissionGuideManager(windowManager);
   windowManager.agentWindow = new AgentWindowManager(windowManager);
   if (process.platform === "linux") {
-    windowManager.hotkeyManager.nativeListenerProbe = () => linuxKeyManager.checkAvailability();
+    windowManager.hotkeyManager.nativeListenerProbe = (hotkey) =>
+      linuxKeyManager.checkAvailability(hotkey);
   } else if (process.platform === "win32") {
     windowManager.hotkeyManager.nativeListenerProbe = () => windowsKeyManager.checkAvailability();
   }
@@ -2170,6 +2171,25 @@ async function startApp() {
             browserWindow.webContents.send("linux-ptt-permission-denied");
           }
         }
+      });
+
+      // Only dictation holds, and only in Hold does it need the listener for a
+      // regular key, which is the only kind it can refuse. With no desktop
+      // backend nothing else reports the press, so Hold can't work: say so,
+      // and move to Tap if it was the main hotkey. GNOME, KDE and Hyprland
+      // still hold through their own shortcut, without the spare release.
+      nativeKeyManager.on("unrecognized-key", (key) => {
+        if (!hotkeyManager.reliesOnLinuxKeyListener()) return;
+        if (windowManager.getActivationMode() !== "push") return;
+        if (!hotkeyManager.slotHasHotkey("dictation", key)) return;
+        hotkeyManager.notifyHotkeyFailure(key, {
+          error: hotkeyManager.getPushToTalkUnavailableReason(key),
+        });
+        dropUnsupportedStartupHold().catch((err) => {
+          debugLogger.warn("[Push-to-Talk] Leaving Hold for an unrecognized key failed", {
+            error: err.message,
+          });
+        });
       });
     }
 

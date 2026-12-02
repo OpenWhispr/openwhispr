@@ -25,6 +25,10 @@
 #define INPUT_DIR      "/dev/input"
 #define KEY_BITS_SIZE  (KEY_MAX / 8 + 1)
 
+/* Its own exit code, so linuxKeyManager.js reads a hotkey this listener can't
+ * watch apart from a listener that failed to run, and doesn't start it again. */
+#define EXIT_UNRECOGNIZED_KEY 2
+
 static volatile sig_atomic_t running = 1;
 static int hotkey_active = 0;
 
@@ -113,52 +117,74 @@ static void emit_key_up(void) {
     }
 }
 
+struct key_name {
+    const char *name;
+    int code;
+};
+
+/* The named keys the hotkey picker (HotkeyInput.tsx) stores, plus Electron's
+ * accelerator aliases for them, matched ignoring case. Single characters are
+ * mapped in map_key_name. */
+static const struct key_name KEY_NAMES[] = {
+    { "F1", KEY_F1 },   { "F2", KEY_F2 },   { "F3", KEY_F3 },   { "F4", KEY_F4 },
+    { "F5", KEY_F5 },   { "F6", KEY_F6 },   { "F7", KEY_F7 },   { "F8", KEY_F8 },
+    { "F9", KEY_F9 },   { "F10", KEY_F10 }, { "F11", KEY_F11 }, { "F12", KEY_F12 },
+    { "F13", KEY_F13 }, { "F14", KEY_F14 }, { "F15", KEY_F15 }, { "F16", KEY_F16 },
+    { "F17", KEY_F17 }, { "F18", KEY_F18 }, { "F19", KEY_F19 }, { "F20", KEY_F20 },
+    { "F21", KEY_F21 }, { "F22", KEY_F22 }, { "F23", KEY_F23 }, { "F24", KEY_F24 },
+
+    { "Space", KEY_SPACE },
+    { "Escape", KEY_ESC },          { "Esc", KEY_ESC },
+    { "Tab", KEY_TAB },
+    { "Enter", KEY_ENTER },         { "Return", KEY_ENTER },
+    { "Backspace", KEY_BACKSPACE },
+    { "Delete", KEY_DELETE },       { "Del", KEY_DELETE },
+    { "Insert", KEY_INSERT },       { "Ins", KEY_INSERT },
+    { "Home", KEY_HOME },
+    { "End", KEY_END },
+    { "PageUp", KEY_PAGEUP },
+    { "PageDown", KEY_PAGEDOWN },
+    { "Up", KEY_UP },               { "ArrowUp", KEY_UP },
+    { "Down", KEY_DOWN },           { "ArrowDown", KEY_DOWN },
+    { "Left", KEY_LEFT },           { "ArrowLeft", KEY_LEFT },
+    { "Right", KEY_RIGHT },         { "ArrowRight", KEY_RIGHT },
+    { "Pause", KEY_PAUSE },
+    { "PrintScreen", KEY_SYSRQ },   { "Print", KEY_SYSRQ },
+    { "ScrollLock", KEY_SCROLLLOCK },
+    { "NumLock", KEY_NUMLOCK },
+    { "CapsLock", KEY_CAPSLOCK },
+    { "Backquote", KEY_GRAVE },
+
+    { "num0", KEY_KP0 }, { "num1", KEY_KP1 }, { "num2", KEY_KP2 }, { "num3", KEY_KP3 },
+    { "num4", KEY_KP4 }, { "num5", KEY_KP5 }, { "num6", KEY_KP6 }, { "num7", KEY_KP7 },
+    { "num8", KEY_KP8 }, { "num9", KEY_KP9 },
+    { "numdec", KEY_KPDOT },
+    { "numadd", KEY_KPPLUS },
+    { "numsub", KEY_KPMINUS },
+    { "nummult", KEY_KPASTERISK },
+    { "numdiv", KEY_KPSLASH },
+
+    { "MediaPlayPause", KEY_PLAYPAUSE },
+    { "MediaStop", KEY_STOPCD },
+    { "MediaNextTrack", KEY_NEXTSONG },
+    { "MediaPreviousTrack", KEY_PREVIOUSSONG },
+    { "VolumeUp", KEY_VOLUMEUP },
+    { "VolumeDown", KEY_VOLUMEDOWN },
+    { "VolumeMute", KEY_MUTE },
+
+    { "RightAlt", KEY_RIGHTALT },         { "RightOption", KEY_RIGHTALT },
+    { "RightControl", KEY_RIGHTCTRL },    { "RightCtrl", KEY_RIGHTCTRL },
+    { "RightShift", KEY_RIGHTSHIFT },
+    { "RightSuper", KEY_RIGHTMETA },      { "RightWin", KEY_RIGHTMETA },
+    { "RightMeta", KEY_RIGHTMETA },       { "RightCommand", KEY_RIGHTMETA },
+    { "RightCmd", KEY_RIGHTMETA },
+};
+
 static int map_key_name(const char *name) {
-    if (strcasecmp(name, "F1") == 0) return KEY_F1;
-    if (strcasecmp(name, "F2") == 0) return KEY_F2;
-    if (strcasecmp(name, "F3") == 0) return KEY_F3;
-    if (strcasecmp(name, "F4") == 0) return KEY_F4;
-    if (strcasecmp(name, "F5") == 0) return KEY_F5;
-    if (strcasecmp(name, "F6") == 0) return KEY_F6;
-    if (strcasecmp(name, "F7") == 0) return KEY_F7;
-    if (strcasecmp(name, "F8") == 0) return KEY_F8;
-    if (strcasecmp(name, "F9") == 0) return KEY_F9;
-    if (strcasecmp(name, "F10") == 0) return KEY_F10;
-    if (strcasecmp(name, "F11") == 0) return KEY_F11;
-    if (strcasecmp(name, "F12") == 0) return KEY_F12;
-
-    if (strcasecmp(name, "F13") == 0) return KEY_F13;
-    if (strcasecmp(name, "F14") == 0) return KEY_F14;
-    if (strcasecmp(name, "F15") == 0) return KEY_F15;
-    if (strcasecmp(name, "F16") == 0) return KEY_F16;
-    if (strcasecmp(name, "F17") == 0) return KEY_F17;
-    if (strcasecmp(name, "F18") == 0) return KEY_F18;
-    if (strcasecmp(name, "F19") == 0) return KEY_F19;
-    if (strcasecmp(name, "F20") == 0) return KEY_F20;
-    if (strcasecmp(name, "F21") == 0) return KEY_F21;
-    if (strcasecmp(name, "F22") == 0) return KEY_F22;
-    if (strcasecmp(name, "F23") == 0) return KEY_F23;
-    if (strcasecmp(name, "F24") == 0) return KEY_F24;
-
-    if (strcasecmp(name, "Space") == 0) return KEY_SPACE;
-    if (strcasecmp(name, "Escape") == 0 || strcasecmp(name, "Esc") == 0) return KEY_ESC;
-    if (strcasecmp(name, "Tab") == 0) return KEY_TAB;
-    if (strcasecmp(name, "Pause") == 0) return KEY_PAUSE;
-    if (strcasecmp(name, "ScrollLock") == 0) return KEY_SCROLLLOCK;
-    if (strcasecmp(name, "Insert") == 0) return KEY_INSERT;
-    if (strcasecmp(name, "Home") == 0) return KEY_HOME;
-    if (strcasecmp(name, "End") == 0) return KEY_END;
-    if (strcasecmp(name, "PageUp") == 0) return KEY_PAGEUP;
-    if (strcasecmp(name, "PageDown") == 0) return KEY_PAGEDOWN;
-
-    if (strcmp(name, "`") == 0 || strcasecmp(name, "Backquote") == 0) return KEY_GRAVE;
-
-    if (strcasecmp(name, "RightAlt") == 0 || strcasecmp(name, "RightOption") == 0) return KEY_RIGHTALT;
-    if (strcasecmp(name, "RightControl") == 0 || strcasecmp(name, "RightCtrl") == 0) return KEY_RIGHTCTRL;
-    if (strcasecmp(name, "RightShift") == 0) return KEY_RIGHTSHIFT;
-    if (strcasecmp(name, "RightSuper") == 0 || strcasecmp(name, "RightWin") == 0 ||
-        strcasecmp(name, "RightMeta") == 0 || strcasecmp(name, "RightCommand") == 0 ||
-        strcasecmp(name, "RightCmd") == 0) return KEY_RIGHTMETA;
+    for (size_t i = 0; i < sizeof(KEY_NAMES) / sizeof(KEY_NAMES[0]); i++) {
+        if (strcasecmp(name, KEY_NAMES[i].name) == 0)
+            return KEY_NAMES[i].code;
+    }
 
     if (strlen(name) == 1) {
         char c = name[0];
@@ -177,6 +203,7 @@ static int map_key_name(const char *name) {
         case '3': return KEY_3; case '4': return KEY_4; case '5': return KEY_5;
         case '6': return KEY_6; case '7': return KEY_7; case '8': return KEY_8;
         case '9': return KEY_9;
+        case '`': return KEY_GRAVE;
         case '-': return KEY_MINUS;   case '=': return KEY_EQUAL;
         case '[': return KEY_LEFTBRACE;  case ']': return KEY_RIGHTBRACE;
         case '\\': return KEY_BACKSLASH; case ';': return KEY_SEMICOLON;
@@ -188,54 +215,92 @@ static int map_key_name(const char *name) {
     return -1;
 }
 
-static void parse_hotkey(const char *hotkey) {
-    char buf[256];
-    strncpy(buf, hotkey, sizeof(buf) - 1);
-    buf[sizeof(buf) - 1] = '\0';
-
+static void clear_hotkey(void) {
     require_ctrl = 0;
     require_alt = 0;
     require_shift = 0;
     require_super = 0;
     use_modifiers_only = 0;
     target_key = 0;
-
-    char *token = strtok(buf, "+");
-    while (token) {
-        while (*token == ' ') token++;
-        char *end = token + strlen(token) - 1;
-        while (end > token && *end == ' ') *end-- = '\0';
-
-        if (strcasecmp(token, "CommandOrControl") == 0 ||
-            strcasecmp(token, "Control") == 0 ||
-            strcasecmp(token, "Ctrl") == 0 ||
-            strcasecmp(token, "CmdOrCtrl") == 0) {
-            require_ctrl = 1;
-        } else if (strcasecmp(token, "Alt") == 0 ||
-                   strcasecmp(token, "Option") == 0) {
-            require_alt = 1;
-        } else if (strcasecmp(token, "Shift") == 0) {
-            require_shift = 1;
-        } else if (strcasecmp(token, "Super") == 0 ||
-                   strcasecmp(token, "Meta") == 0 ||
-                   strcasecmp(token, "Win") == 0 ||
-                   strcasecmp(token, "Command") == 0 ||
-                   strcasecmp(token, "Cmd") == 0) {
-            require_super = 1;
-        } else {
-            int code = map_key_name(token);
-            if (code >= 0)
-                target_key = code;
-        }
-
-        token = strtok(NULL, "+");
-    }
-
-    if (target_key == 0 && (require_ctrl || require_alt || require_shift || require_super))
-        use_modifiers_only = 1;
 }
 
-static int is_keyboard_device(int fd) {
+/* Takes one '+'-separated part of the hotkey; 0 when it names nothing. */
+static int apply_hotkey_token(const char *token) {
+    if (strcasecmp(token, "CommandOrControl") == 0 ||
+        strcasecmp(token, "Control") == 0 ||
+        strcasecmp(token, "Ctrl") == 0 ||
+        strcasecmp(token, "CmdOrCtrl") == 0) {
+        require_ctrl = 1;
+    } else if (strcasecmp(token, "Alt") == 0 ||
+               strcasecmp(token, "Option") == 0) {
+        require_alt = 1;
+    } else if (strcasecmp(token, "Shift") == 0) {
+        require_shift = 1;
+    } else if (strcasecmp(token, "Super") == 0 ||
+               strcasecmp(token, "Meta") == 0 ||
+               strcasecmp(token, "Win") == 0 ||
+               strcasecmp(token, "Command") == 0 ||
+               strcasecmp(token, "Cmd") == 0) {
+        require_super = 1;
+    } else {
+        int code = map_key_name(token);
+        if (code <= 0)
+            return 0;
+        target_key = code;
+    }
+    return 1;
+}
+
+/* Returns 0, or -1 when any part of the hotkey (an empty one included) names
+ * no key this listener knows. Such a hotkey is refused rather than watched as
+ * its modifiers alone, which would fire on every shortcut that holds them:
+ * Ctrl+Shift+T for Ctrl+Shift+Up. Only a hotkey made of nothing but modifiers,
+ * such as Control+Super, is modifier-only. */
+static int parse_hotkey(const char *hotkey) {
+    char buf[256];
+    clear_hotkey();
+    if (strlen(hotkey) >= sizeof(buf))
+        return -1;
+    memcpy(buf, hotkey, strlen(hotkey) + 1);
+
+    char *part = buf;
+    for (;;) {
+        char *separator = strchr(part, '+');
+        if (separator)
+            *separator = '\0';
+
+        while (*part == ' ')
+            part++;
+        size_t len = strlen(part);
+        while (len > 0 && part[len - 1] == ' ')
+            part[--len] = '\0';
+
+        if (!apply_hotkey_token(part)) {
+            clear_hotkey();
+            return -1;
+        }
+        if (!separator)
+            break;
+        part = separator + 1;
+    }
+
+    use_modifiers_only = target_key == 0;
+    return 0;
+}
+
+static int has_key(const unsigned char *bits, int code) {
+    return (bits[code / 8] >> (code % 8)) & 1;
+}
+
+/* A keyboard (one with an A key, which is all couldBeKeyboard in
+ * linuxKeyManager.js checks), or a node that can send the watched key:
+ * media keys usually come from a separate "Consumer Control" node with no
+ * letters, while the modifiers come from the keyboard. */
+static int watches_device_keys(const unsigned char *key_bits) {
+    return has_key(key_bits, KEY_A) || (target_key > 0 && has_key(key_bits, target_key));
+}
+
+static int is_watched_device(int fd) {
     unsigned long ev_bits = 0;
     if (ioctl(fd, EVIOCGBIT(0, sizeof(ev_bits)), &ev_bits) < 0)
         return 0;
@@ -247,7 +312,7 @@ static int is_keyboard_device(int fd) {
     if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key_bits)), key_bits) < 0)
         return 0;
 
-    return (key_bits[KEY_A / 8] >> (KEY_A % 8)) & 1;
+    return watches_device_keys(key_bits);
 }
 
 static int add_device(const char *path) {
@@ -263,7 +328,7 @@ static int add_device(const char *path) {
         return -1;
     }
 
-    if (!is_keyboard_device(fd)) {
+    if (!is_watched_device(fd)) {
         close(fd);
         return -1;
     }
@@ -378,11 +443,9 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    parse_hotkey(argv[1]);
-
-    if (target_key == 0 && !use_modifiers_only) {
+    if (parse_hotkey(argv[1]) != 0) {
         fprintf(stderr, "Error: unrecognized key in '%s'\n", argv[1]);
-        return 1;
+        return EXIT_UNRECOGNIZED_KEY;
     }
 
     fprintf(stderr, "Listening for: %s (code=%d, ctrl=%d, alt=%d, shift=%d, super=%d, mod_only=%d)\n",

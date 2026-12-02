@@ -135,6 +135,51 @@ test("dropping a key kills its listener process and stops tracking it", () => {
   assert.equal(manager.listeners.size, 0);
 });
 
+// linux-key-listener exits 2 for a hotkey naming a key it doesn't know, rather
+// than watching that hotkey's modifiers alone. It would refuse it again.
+test("a hotkey the listener refuses is reported once and never started again", () => {
+  const { LinuxKeyManager, spawnCalls } = loadManager();
+  const manager = new LinuxKeyManager();
+  const refused = [];
+  const errors = [];
+  manager.on("unrecognized-key", (key) => refused.push(key));
+  manager.on("error", (error) => errors.push(error));
+
+  manager.setKeys(["Control+Plus"]);
+  spawnCalls[0].child.emit("close", 2, null);
+
+  assert.deepEqual(refused, ["Control+Plus"]);
+  assert.deepEqual(errors, [], "a hotkey it can't watch is not a broken listener");
+  assert.equal(manager.listeners.size, 0);
+  assert.deepEqual(manager.checkAvailability("Control+Plus"), {
+    available: false,
+    reason: "unrecognized_key",
+  });
+
+  manager.setKeys(["Control+Plus", "Control+Super"]);
+  assert.deepEqual(
+    spawnCalls.map((call) => call.args[0]),
+    ["Control+Plus", "Control+Super"],
+    "only the other key starts"
+  );
+  assert.deepEqual(refused, ["Control+Plus"]);
+});
+
+test("any other listener exit is still reported as an error", () => {
+  const { LinuxKeyManager, spawnCalls } = loadManager();
+  const manager = new LinuxKeyManager();
+  const events = [];
+  manager.on("unrecognized-key", () => events.push("unrecognized-key"));
+  manager.on("error", () => events.push("error"));
+
+  manager.setKeys(["Control+Up"]);
+  spawnCalls[0].child.emit("close", 1, null);
+
+  assert.deepEqual(events, ["error"]);
+  manager.setKeys(["Control+Up"]);
+  assert.equal(spawnCalls.length, 2, "a failed listener may be started again");
+});
+
 // checkAvailability mirrors the C listener's NO_PERMISSION rule, so these pin
 // the states it has to tell apart. loadManager's `fs` stub only carries
 // statSync, so these load the manager against the real fs and patch it per test.

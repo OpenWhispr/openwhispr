@@ -135,6 +135,7 @@ class HotkeyManager extends EventEmitter {
     this.nativeRegistrationPending = false;
     // Injected by main.js: LinuxKeyManager or WindowsKeyManager checkAvailability.
     // Kept as a function so this module never requires the manager it asks about.
+    // Hold passes its hotkey, which the Linux listener may have refused.
     this.nativeListenerProbe = null;
   }
 
@@ -581,12 +582,18 @@ class HotkeyManager extends EventEmitter {
     return (process.platform === "win32" && this.isInitialized) || this.reliesOnLinuxKeyListener();
   }
 
-  // Where Hold relies on the listener, a probe failure means Hold cannot work
-  // at all. Returns the reason to show the user, or null when nothing blocks it.
-  _pushToTalkListenerBlockReason() {
+  // Where Hold relies on the listener, a probe failure means Hold cannot work,
+  // at all or with this hotkey. Returns the reason to show the user, or null
+  // when nothing blocks it.
+  _pushToTalkListenerBlockReason(hotkey) {
     if (!this._holdReliesOnNativeListener() || !this.nativeListenerProbe) return null;
-    const { available, reason } = this.nativeListenerProbe();
-    return available ? null : this._nativeListenerFailureMessage(reason);
+    const { available, reason } = this.nativeListenerProbe(hotkey);
+    if (available) return null;
+    // The Linux listener refused this hotkey: the one reason about the key.
+    if (reason === "unrecognized_key") {
+      return i18nMain.t("hotkey.errors.holdKeyNotRecognized", { hotkey });
+    }
+    return this._nativeListenerFailureMessage(reason);
   }
 
   supportsPushToTalk(hotkey = this.currentHotkey) {
@@ -596,7 +603,7 @@ class HotkeyManager extends EventEmitter {
     if (this.isUsingNativeShortcut() && isModifierOnlyHotkey(hotkey)) {
       return false;
     }
-    if (this._pushToTalkListenerBlockReason()) {
+    if (this._pushToTalkListenerBlockReason(hotkey)) {
       return false;
     }
     if (this.useGnome && this.gnomeManager?.supportsPushToTalk) {
@@ -616,7 +623,7 @@ class HotkeyManager extends EventEmitter {
     if (this.isUsingNativeShortcut() && isModifierOnlyHotkey(hotkey)) {
       return i18nMain.t("hotkey.errors.holdNeedsRegularKey");
     }
-    return this._pushToTalkListenerBlockReason() ?? i18nMain.t("windows.pttUnavailable");
+    return this._pushToTalkListenerBlockReason(hotkey) ?? i18nMain.t("windows.pttUnavailable");
   }
 
   // Returns the dictation shortcut that works in Tap, or null if none does.

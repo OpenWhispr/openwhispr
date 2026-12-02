@@ -580,6 +580,110 @@ test("recreating the Windows dictation window after startup failure keeps the sa
   assert.deepEqual(writes, []);
 });
 
+// Runs main.js's native listener setup on Linux and reports `key` as one the
+// evdev listener refused, the way LinuxKeyManager does when it exits 2.
+async function refuseLinuxListenerKey(f, key) {
+  const main = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+  const helpers = main.slice(
+    main.indexOf("async function dropUnsupportedStartupHold() {"),
+    main.indexOf("// Main application startup")
+  );
+  const start = main.indexOf(
+    "  // Windows and Linux share the same native low-level key listener model"
+  );
+  const listenerSetup = main.slice(start, main.indexOf("\n}\n", start));
+  const linuxKeyManager = new EventEmitter();
+  vm.runInNewContext(`${helpers}\n${listenerSetup}`, {
+    process: { platform: "linux" },
+    hotkeyManager: f.manager,
+    linuxKeyManager,
+    windowManager: {
+      hotkeyManager: f.manager,
+      mainWindow: f.window,
+      getActivationMode: () => f.cache._cachedActivationMode,
+      setActivationModeCache: (mode) => f.cache.setActivationModeCache(mode),
+      initializeNativeKeyListeners: async () => {},
+    },
+    isLiveWindow: (candidate) => candidate && !candidate.isDestroyed(),
+    debugLogger: { debug() {}, warn() {} },
+    i18nMain: { t: (key) => key },
+    BrowserWindow: { getAllWindows: () => [f.window] },
+    ipcMain: { on() {} },
+  });
+  // LinuxKeyManager.checkAvailability once the listener has refused `key`.
+  f.manager.nativeListenerProbe = (hotkey) =>
+    hotkey === key ? { available: false, reason: "unrecognized_key" } : { available: true };
+  linuxKeyManager.emit("unrecognized-key", key);
+  await tick();
+}
+
+const holdKeyNotRecognized = (notifications, hotkey) =>
+  notifications.some(
+    ([event, data]) =>
+      event === "hotkey-registration-failed" &&
+      data.hotkey === hotkey &&
+      data.error === "hotkey.errors.holdKeyNotRecognized"
+  );
+
+// Without a desktop backend only the evdev listener reports a Hold, so a
+// hotkey it refused would leave dictation dead with nothing said.
+test("Linux without a desktop backend leaves Hold for a hotkey the listener refused", async () => {
+  const f = fixture(null, "", true, "linux");
+  f.env.DICTATION_KEY = "Control+Plus";
+  await f.cache.setActivationModeCache("push");
+  await f.manager.initializeHotkey(f.window, () => {});
+  await f.manager.registrationReady;
+  f.notifications.length = 0;
+
+  await refuseLinuxListenerKey(f, "Control+Plus");
+
+  assert.ok(holdKeyNotRecognized(f.notifications, "Control+Plus"));
+  assert.equal(f.cache._cachedActivationMode, "tap");
+  assert.ok(
+    f.notifications.some(
+      ([event, data]) =>
+        event === "setting-updated" &&
+        data.key === "activationMode" &&
+        data.value === "tap" &&
+        data.persist === false
+    )
+  );
+  assert.equal(await f.cache.setActivationModeCache("push"), false, "Hold stays refused");
+});
+
+test("a refused extra dictation hotkey is named while the main one keeps Hold", async () => {
+  const f = fixture(null, "", true, "linux");
+  f.env.DICTATION_KEY = "F8,Control+Plus";
+  await f.cache.setActivationModeCache("push");
+  await f.manager.initializeHotkey(f.window, () => {});
+  await f.manager.registrationReady;
+  f.notifications.length = 0;
+
+  await refuseLinuxListenerKey(f, "Control+Plus");
+
+  assert.ok(holdKeyNotRecognized(f.notifications, "Control+Plus"));
+  assert.equal(f.cache._cachedActivationMode, "push");
+});
+
+// GNOME's portal reports the press and release itself; the listener was only
+// the spare release source there.
+test("GNOME keeps Hold when the listener refuses its hotkey", async () => {
+  const f = fixture("GNOME", "Control+Plus");
+  f.manager.isInitialized = true;
+  f.manager.useGnome = true;
+  f.manager.gnomeManager = f.gnome;
+  f.manager.mainWindow = f.window;
+  f.manager.currentHotkey = "Control+Plus";
+  f.manager.activationMode = "push";
+  f.cache._cachedActivationMode = "push";
+
+  await refuseLinuxListenerKey(f, "Control+Plus");
+
+  assert.equal(f.cache._cachedActivationMode, "push");
+  assert.deepEqual(f.notifications, []);
+  assert.equal(f.manager.supportsPushToTalk("Control+Plus"), true);
+});
+
 for (const fallbackTiming of ["before hydration", "during hydration", "after hydration"]) {
   test(`the renderer shows the Tap fallback and keeps preferences when recovery happens ${fallbackTiming}`, async (t) => {
     let settingUpdated;

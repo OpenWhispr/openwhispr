@@ -10,11 +10,16 @@ const INPUT_SYSFS_DIR = "/sys/class/input";
 const EV_KEY = 1n;
 const KEY_A = 30n;
 
-// is_keyboard_device() in linux-key-listener.c, read from sysfs, where the kernel
-// prints the capability bitmaps its ioctl returns: hex words, most significant
-// first, so the bits wanted here sit in the last word (BigInt, since a 64-bit
-// word overflows a double). When sysfs cannot say, as in a sandbox without /sys,
-// the node counts as a keyboard rather than refuse a hotkey it may serve.
+// linux-key-listener.c exits with this when the hotkey names a key it can't
+// watch. It would refuse again, so the key is not started again.
+const UNRECOGNIZED_KEY_EXIT_CODE = 2;
+
+// The keyboard test of watches_device_keys() in linux-key-listener.c, read from
+// sysfs, where the kernel prints the capability bitmaps its ioctl returns: hex
+// words, most significant first, so the bits wanted here sit in the last word
+// (BigInt, since a 64-bit word overflows a double). When sysfs cannot say, as
+// in a sandbox without /sys, the node counts as a keyboard rather than refuse a
+// hotkey it may serve.
 function couldBeKeyboard(device) {
   const capabilities = path.join(INPUT_SYSFS_DIR, device, "device", "capabilities");
   const hasBit = (bitmap, bit) => {
@@ -41,6 +46,7 @@ class LinuxKeyManager extends EventEmitter {
     this.hasReportedError = false;
     this.hasReportedUnavailable = false;
     this.listeners = new Map(); // key string -> { child }
+    this.unrecognizedKeys = new Set();
   }
 
   /**
@@ -67,7 +73,9 @@ class LinuxKeyManager extends EventEmitter {
     }
 
     for (const key of desired) {
-      if (!this.listeners.has(key)) this._startKey(key, listenerPath);
+      if (!this.listeners.has(key) && !this.unrecognizedKeys.has(key)) {
+        this._startKey(key, listenerPath);
+      }
     }
   }
 
@@ -125,6 +133,14 @@ class LinuxKeyManager extends EventEmitter {
       // reports only unexpected exits — including signal crashes, where code is null.
       const wasTracked = this.listeners.get(key) === entry;
       if (wasTracked) this._stopKey(key);
+      if (wasTracked && code === UNRECOGNIZED_KEY_EXIT_CODE) {
+        this.unrecognizedKeys.add(key);
+        debugLogger.warn("[LinuxKeyManager] Listener doesn't recognize a key in the hotkey", {
+          key,
+        });
+        this.emit("unrecognized-key", key);
+        return;
+      }
       if (wasTracked && (code || signal)) {
         this.reportError(
           new Error(
@@ -186,11 +202,16 @@ class LinuxKeyManager extends EventEmitter {
    * one here. Any other readable node proves nothing: systemd grants the
    * session user every joystick.
    * Callers ask at registration time, because a hotkey only this listener can
-   * serve must not report success when the listener cannot run.
-   * @returns {{available: true} | {available: false, reason: "binary_missing" | "input_access_denied" | "input_devices_unavailable"}}
+   * serve must not report success when the listener cannot run. Given a
+   * hotkey, it also answers whether the listener refused that hotkey.
+   * @param {string} [hotkey]
+   * @returns {{available: true} | {available: false, reason: "binary_missing" | "unrecognized_key" | "input_access_denied" | "input_devices_unavailable"}}
    */
-  checkAvailability() {
+  checkAvailability(hotkey) {
     if (!this.resolveListenerBinary()) return { available: false, reason: "binary_missing" };
+    if (hotkey && this.unrecognizedKeys.has(hotkey)) {
+      return { available: false, reason: "unrecognized_key" };
+    }
 
     let devices;
     try {
