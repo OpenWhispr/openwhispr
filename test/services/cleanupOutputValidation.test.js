@@ -177,8 +177,7 @@ test("cleanup validates completed provider output using the request's prompt set
       getEffectiveDictionaryWords,
       getKeytermDictionaryWords,
       user: { id: "account-a" },
-      savedAudioFourierAccount: (await vite.ssrLoadModule("/helpers/fourierPilotSelection.js"))
-        .savedAudioFourierAccount,
+      ...(await vite.ssrLoadModule("/helpers/fourierPilotSelection.js")),
       limitBatchKeyterms,
       sarvamTranscriptLanguage: (await vite.ssrLoadModule("/utils/sarvam.js"))
         .sarvamTranscriptLanguage,

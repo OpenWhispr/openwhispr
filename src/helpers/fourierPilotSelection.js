@@ -17,8 +17,9 @@ export function fourierPreferenceKey(config) {
   return FOURIER_PREFERENCE_PREFIX + config.optionalBatchModelAccount;
 }
 
-// A retry or chat take is already batch. The API rechecks enrollment for its
-// authenticated owner on upload, so it needs no streaming bootstrap request.
+// A retry or chat take is already batch, so it needs no streaming bootstrap
+// request. Main asks for the model only while its latest stt-config still
+// offers the pilot to this account (see refreshFourierOffer).
 export function savedAudioFourierAccount(settings, accountId) {
   if (
     !accountId ||
@@ -40,4 +41,24 @@ export function selectedFourierBatch(config, settings, language) {
     return false;
   const key = fourierPreferenceKey(config);
   return !!key && globalThis.localStorage?.getItem(key) === "1";
+}
+
+const FOURIER_OFFER_REFRESH_TIMEOUT_MS = 3000;
+
+// Retries and chat takes don't load stt-config themselves. An opted-in account
+// refreshes main's view of the offer before uploading, so a withdrawn pilot is
+// no longer requested and an offered one isn't skipped as unknown. Resolves
+// either way, within a few seconds.
+export function refreshFourierOffer(settings, accountId) {
+  const getSttConfig = globalThis.window?.electronAPI?.getSttConfig;
+  if (!getSttConfig || !savedAudioFourierAccount(settings, accountId)) return Promise.resolve();
+  let timer;
+  return Promise.race([
+    Promise.resolve()
+      .then(getSttConfig)
+      .catch(() => {}),
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, FOURIER_OFFER_REFRESH_TIMEOUT_MS);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }

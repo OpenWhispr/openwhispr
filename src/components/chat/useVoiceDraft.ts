@@ -20,7 +20,7 @@ import {
 import i18n from "../../i18n";
 import { analyserRms } from "../../utils/audioLevel";
 import { subscribeAuthBoundary } from "../../lib/authRequestContext";
-import { savedAudioFourierAccount } from "../../helpers/fourierPilotSelection";
+import { refreshFourierOffer, savedAudioFourierAccount } from "../../helpers/fourierPilotSelection";
 
 export type VoiceDraftStatus = "idle" | "recording" | "transcribing";
 
@@ -279,6 +279,8 @@ export function useVoiceDraft({
       contextRef.current = context;
       analyserRef.current = analyser;
       setStatus("recording");
+      // Ready main's view of the hosted pilot before this take uploads.
+      void refreshFourierOffer(getSettings(), usePolicyStore.getState().accountId);
       return true;
     } catch (error) {
       teardownCapture();

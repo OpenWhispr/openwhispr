@@ -354,6 +354,11 @@ const byokSizeCapError = (sizeCapBytes) =>
   `File too large. Maximum size for bring-your-own-key is ${Math.floor(sizeCapBytes / (1024 * 1024))} MB.`;
 
 const CLOUD_INLINE_LIMIT = 4 * 1024 * 1024;
+// Hosted Fourier pilot: an offer older than the recheck window is refreshed in
+// the background; one older than the max age (or none) asks for no model.
+const FOURIER_MODEL = "oruk-fourier-2b";
+const FOURIER_OFFER_RECHECK_MS = 30 * 1000;
+const FOURIER_OFFER_MAX_AGE_MS = 15 * 60 * 1000;
 // The enterprise "Test Connection" probe only needs one word back, but the
 // Azure Responses API rejects max_output_tokens below 16.
 const CONNECTION_TEST_MAX_OUTPUT_TOKENS = 16;
@@ -9681,7 +9686,7 @@ class IPCHandlers {
         }
       )
     );
-    const handleSttConfigRequest = createCloudConfigRequestHandler({
+    const fetchSttConfig = createCloudConfigRequestHandler({
       getApiUrl,
       getAuthHeader,
       proxyFetch,
@@ -9689,15 +9694,71 @@ class IPCHandlers {
       logger: debugLogger,
       configPath: "stt-config",
     });
-    const fourierDictationFields = (accountId, language, authHeader) => {
-      if (!accountId || language?.toLowerCase() !== "en") return {};
+    // The account a bearer token belongs to, or null (cookie auth, signed out).
+    const bearerAccountId = (authHeader) => {
       const state = tokenStore.getState();
-      if (!state.token || authHeader.Authorization !== `Bearer ${state.token}`) return {};
-      const scope = accountScopeBinding.resolveActiveAccountScope({
-        ...state,
-        binding: accountScopeBinding.read(),
-      });
-      return scope?.accountId === accountId ? { model: "oruk-fourier-2b", language: "en" } : {};
+      if (!state.token || authHeader?.Authorization !== `Bearer ${state.token}`) return null;
+      return (
+        accountScopeBinding.resolveActiveAccountScope({
+          ...state,
+          binding: accountScopeBinding.read(),
+        })?.accountId ?? null
+      );
+    };
+    // What the last stt-config said about the hosted Fourier pilot, for the
+    // account it was fetched under. The renderer keeps an opt-in after the
+    // server withdraws the pilot (so a restored pilot resumes it), and history
+    // retries and voice drafts don't read stt-config, so main only asks for the
+    // model while the pilot is still offered. Mirrors fourierPreferenceKey.
+    let fourierOffer = null;
+    let fourierOfferRefresh = null;
+    const offeredFourierAccount = (config) =>
+      config?.success &&
+      !config.managed &&
+      typeof config.optionalBatchModelAccount === "string" &&
+      config.optionalBatchModels?.some(
+        (model) => model?.id === FOURIER_MODEL && model.languages?.includes("en")
+      )
+        ? config.optionalBatchModelAccount
+        : null;
+    const handleSttConfigRequest = async (event) => {
+      const fetchedFor = bearerAccountId(await getAuthHeader(event));
+      const config = await fetchSttConfig(event);
+      if (
+        config?.success &&
+        fetchedFor &&
+        bearerAccountId(await getAuthHeader(event)) === fetchedFor
+      ) {
+        fourierOffer = {
+          accountId: fetchedFor,
+          offered: offeredFourierAccount(config) === fetchedFor,
+          at: Date.now(),
+        };
+      }
+      return config;
+    };
+    const fourierDictationFields = (accountId, language, authHeader, event) => {
+      if (!accountId) return {};
+      const drop = (reason) => {
+        debugLogger.debug("Fourier pilot not requested", { reason }, "transcription");
+        return {};
+      };
+      if (language?.toLowerCase() !== "en") return drop("language");
+      if (bearerAccountId(authHeader) !== accountId) return drop("account");
+      const offer = fourierOffer?.accountId === accountId ? fourierOffer : null;
+      const age = offer ? Date.now() - offer.at : Infinity;
+      // Recheck in the background, so the next request follows a withdrawal or
+      // a restored pilot without holding this upload up.
+      if (age > FOURIER_OFFER_RECHECK_MS && event && !fourierOfferRefresh) {
+        fourierOfferRefresh = handleSttConfigRequest(event)
+          .catch(() => {})
+          .finally(() => {
+            fourierOfferRefresh = null;
+          });
+      }
+      if (!offer || age > FOURIER_OFFER_MAX_AGE_MS) return drop("offer-unknown");
+      if (!offer.offered) return drop("not-offered");
+      return { model: FOURIER_MODEL, language: "en" };
     };
     const handleNoteRecordingConfigRequest = createCloudConfigRequestHandler({
       getApiUrl,
@@ -9729,7 +9790,7 @@ class IPCHandlers {
         const multipartFields = {
           source: "dictation",
           language: opts.language,
-          ...fourierDictationFields(opts.fourierAccount, opts.language, authHeader),
+          ...fourierDictationFields(opts.fourierAccount, opts.language, authHeader, event),
           prompt: opts.prompt,
           sendLogs: opts.sendLogs,
           clientType: "desktop",
@@ -10031,7 +10092,7 @@ class IPCHandlers {
               if (apiUrl) {
                 const multipartFields = {
                   language: getCloudTranscriptionLanguageHint(language),
-                  ...fourierDictationFields(settings.fourierAccount, language, authHeader),
+                  ...fourierDictationFields(settings.fourierAccount, language, authHeader, event),
                   clientType: "desktop",
                   source: "dictation",
                   appVersion: app.getVersion(),
@@ -14878,7 +14939,7 @@ class IPCHandlers {
           const multipartFields = {
             source: purpose === "dictation" ? "dictation" : "file_upload",
             ...(purpose === "dictation"
-              ? fourierDictationFields(opts.fourierAccount, opts.language, authHeader)
+              ? fourierDictationFields(opts.fourierAccount, opts.language, authHeader, event)
               : {}),
             clientType: "desktop",
             appVersion: app.getVersion(),
