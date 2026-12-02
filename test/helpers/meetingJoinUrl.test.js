@@ -120,10 +120,24 @@ test("extractMeetingUrl keeps non-ASCII text that is part of the link", async ()
     "https://acme.webex.com/meet/josé.garcia",
     "https://zoom.us/my/名前",
     "https://zoom.us/j/123?uname=张三&pwd=abc",
+    "https://zoom.us/j/123?uname=O’Connor&pwd=abc",
+    "https://zoom.us/j/123?uname=Alex山田&pwd=abc",
+    "https://zoom.us/j/123?uname=山田・太郎&pwd=abc",
     "https://teams.microsoft.com/meet/123?p=Ünï",
+    "https://ｚｏｏｍ．ｕｓ/j/123456789",
+    "https://zoom。us/j/123456789",
   ];
   for (const url of urls) {
     assert.equal(extractMeetingUrl([`会议：${url}，密码 123`]), url);
+  }
+});
+
+test("extractMeetingUrl ends a passcode at text glued on after it", async () => {
+  const { extractMeetingUrl } = await load();
+  const zoom = "https://zoom.us/j/123456789?pwd=abc";
+  const texts = [`${zoom}会议`, `${zoom}研发R&D`, `‘${zoom}’&nbsp;下次`, `${zoom}。下一步&from=x`];
+  for (const text of texts) {
+    assert.equal(extractMeetingUrl([text]), zoom, text);
   }
 });
 
@@ -201,6 +215,8 @@ test("extractMeetingUrl strips brackets and Markdown around a link", async () =>
   for (const teams of teamsLinks) {
     assert.equal(extractMeetingUrl([`Join: ${teams}`]), teams);
   }
+  const named = "https://zoom.us/j/123456789?uname=Sam%28Ops%29&pwd=abc";
+  assert.equal(extractMeetingUrl([`Zoom (${named})`]), named);
 });
 
 test("extractMeetingUrl rejects meeting paths on untrusted hosts", async () => {

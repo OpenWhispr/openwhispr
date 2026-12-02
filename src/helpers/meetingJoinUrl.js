@@ -6,9 +6,17 @@ const SEPARATOR = String.raw`\p{P}\p{S}\p{Z}\p{C}`;
 // valid. Letters of other scripts end it ("123456789会议"), unless they start a
 // path segment or a query value ("/名前", "?uname=张三").
 const LINK_LETTER = String.raw`\p{scx=Latin}\p{M}\uff10-\uff19`;
+const FULL_WIDTH_DASH = String.raw`\uff0d\uff3f`;
+// A name in a query value stays whole when it runs straight into the next
+// parameter ("?uname=O’Connor&pwd=…", "?uname=Alex山田&pwd=…"): cutting it would
+// drop the passcode after it.
+const NAME_IN_QUERY = String.raw`(?<==[^\s"'<>&#=?]{0,200})[\p{L}\p{M}\p{N}\-.+_~%\u2019\u30fb\u00b7\u2027\u2010\u2011\u200c\u200d${FULL_WIDTH_DASH}]{1,200}(?=&(?:amp;)?[\w.\-]{1,30}=)`;
+// The URL parser reads "。", "．" and "｡" in a host as dots ("ｚｏｏｍ．ｕｓ").
+const HOST_DOT = String.raw`(?<=:\/\/[^/?#\\\s"'<>]{1,253})[\u3002\uff0e\uff61](?=[\p{L}\p{N}])`;
 const URL_PATTERN = new RegExp(
-  String.raw`https?:\/\/(?:(?!["'<>])[!-~]|[\uff0d\uff3f]|(?![${SEPARATOR}])[${LINK_LETTER}]` +
-    String.raw`|(?<=[/=])(?:(?![${SEPARATOR}])[^\0-\x7f]|[\uff0d\uff3f])+)+`,
+  String.raw`https?:\/\/(?:(?!["'<>])[!-~]|[${FULL_WIDTH_DASH}]|(?![${SEPARATOR}])[${LINK_LETTER}]` +
+    String.raw`|(?<=[/=])(?:(?![${SEPARATOR}])[^\0-\x7f]|[${FULL_WIDTH_DASH}])+` +
+    `|${NAME_IN_QUERY}|${HOST_DOT})+`,
   "giu"
 );
 // Sentence punctuation and wrapping ("(link)", "**link**", "`link`") after a link.
@@ -47,11 +55,11 @@ function isAllowedHostname(candidateHostname, allowedHostname, allowSubdomains) 
   );
 }
 
-// Keeps a closing bracket the link itself opened, even percent-encoded
-// ("?context={…}", "?context=%7b…}").
+// Keeps a closing bracket the link itself opened ("?context={…}"). Encoded
+// brackets count too, both ways: "%7b…}" keeps its "}", "(…%28Ops%29)" drops its ")".
 function trimTrailingPunctuation(value) {
   const brackets = { "(": 0, ")": 0, "[": 0, "]": 0, "{": 0, "}": 0 };
-  for (const char of value.replace(/%(?:28|5b|7b)/gi, decodeURIComponent)) {
+  for (const char of value.replace(/%(?:28|29|5b|5d|7b|7d)/gi, decodeURIComponent)) {
     if (char in brackets) brackets[char] += 1;
   }
   let end = value.length;
