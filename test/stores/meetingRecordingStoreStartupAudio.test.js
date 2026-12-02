@@ -161,6 +161,7 @@ async function pendingStartup(
   global.AudioWorkletNode = class extends Worklet {
     constructor(...args) {
       super(...args);
+      this.args = args;
       worklets.push(this);
     }
   };
@@ -191,6 +192,7 @@ async function pendingStartup(
       ready.resolve(result);
       await Promise.all([preparing, starting]);
     },
+    worklets,
     speak: (samples) => worklets[0]?.port.onmessage?.({ data: new Int16Array(samples).buffer }),
     speakSystem: (samples) =>
       worklets.at(-1)?.port.onmessage?.({ data: new Int16Array(samples).buffer }),
@@ -399,6 +401,31 @@ test("buffered system audio tells main when it was captured, like buffered mic a
   ]);
   assert.ok(session.capturedAt[0] >= before && session.capturedAt[0] <= after);
   assert.equal(session.capturedAt[1], undefined);
+  await session.store.stopRecording();
+});
+
+// The worklet reads only channel 0, so a default (stereo, "max") node streamed
+// only a stereo device's left channel; explicit mono mixes both down (#2893).
+const EXPLICIT_MONO = { channelCount: 1, channelCountMode: "explicit" };
+
+test("meeting mic and system loopback worklets mix stereo input down to mono", async (t) => {
+  const session = await pendingStartup(t, { loopback: true });
+  session.ready.resolve({
+    ...CONNECTED,
+    systemAudioMode: "loopback",
+    systemAudioStrategy: "loopback",
+  });
+  await session.availabilityRequested;
+  session.availability.resolve({ success: true });
+  await session.starting;
+  assert.equal(session.worklets.length, 2, "one worklet for the mic, one for system audio");
+  for (const [label, worklet] of [
+    ["mic", session.worklets[0]],
+    ["system", session.worklets[1]],
+  ]) {
+    assert.equal(worklet.args[1], "meeting-pcm-processor", label);
+    assert.deepEqual(worklet.args[2], EXPLICIT_MONO, `${label} worklet must be explicit mono`);
+  }
   await session.store.stopRecording();
 });
 
