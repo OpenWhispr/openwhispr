@@ -10,7 +10,7 @@ const FULL_WIDTH_DASH = String.raw`\uff0d\uff3f`;
 // A name in a query value stays whole when it runs straight into the next
 // parameter ("?uname=O’Connor&pwd=…", "?uname=Alex山田&pwd=…"): cutting it would
 // drop the passcode after it.
-const NAME_IN_QUERY = String.raw`(?<==[^\s"'<>&#=?]{0,200})[\p{L}\p{M}\p{N}\-.+_~%\u2019\u30fb\u00b7\u2027\u2010\u2011\u200c\u200d${FULL_WIDTH_DASH}]{1,200}(?=&(?:amp;)?[\w.\-]{1,30}=)`;
+const NAME_IN_QUERY = String.raw`(?<==[^\s"'<>&#=?]{0,200})[\p{L}\p{M}\p{N}\-.+_~%()\u2019\u30fb\u00b7\u2027\u2010\u2011\u200c\u200d${FULL_WIDTH_DASH}]{1,200}(?=&(?:amp;)?[\w.\-]{1,30}=)`;
 // The URL parser reads "。", "．" and "｡" in a host as dots ("ｚｏｏｍ．ｕｓ").
 const HOST_DOT = String.raw`(?<=:\/\/[^/?#\\\s"'<>]{1,253})[\u3002\uff0e\uff61](?=[\p{L}\p{N}])`;
 const URL_PATTERN = new RegExp(

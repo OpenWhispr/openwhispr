@@ -121,6 +121,7 @@ test("extractMeetingUrl keeps non-ASCII text that is part of the link", async ()
     "https://zoom.us/my/名前",
     "https://zoom.us/j/123?uname=张三&pwd=abc",
     "https://zoom.us/j/123?uname=O’Connor&pwd=abc",
+    "https://zoom.us/j/123?uname=O’Connor%20(Sales)&pwd=abc",
     "https://zoom.us/j/123?uname=Alex山田&pwd=abc",
     "https://zoom.us/j/123?uname=山田・太郎&pwd=abc",
     "https://teams.microsoft.com/meet/123?p=Ünï",
