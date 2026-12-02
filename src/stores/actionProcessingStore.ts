@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { subscribeAuthBoundary } from "../lib/authRequestContext";
+import { subscribeAccountBoundary } from "../lib/authRequestContext";
 import { NOTE_OUTPUT_MAX_TOKENS, NOTHING_TO_SUMMARIZE } from "../helpers/builtinActions";
 import { stripThinkingTags } from "../helpers/stripThinking";
 import { compileSummaryActionPrompt, compileTemplatePrompt } from "../helpers/templatePrompts";
@@ -568,11 +568,43 @@ export function runBackgroundAction(
   activeRuns.set(noteId, runId);
   const releaseRequests = trackRequest(runId);
   const sameOwner = captureInferenceOwner("noteFormatting");
-  const cancelOwnedRun = (): void => {
-    if (activeRuns.get(noteId) === runId) cancelAction(noteId);
+  const cancelWithNotice = (reason: "account" | "route"): void => {
+    if (activeRuns.get(noteId) !== runId) return;
+    cancelAction(noteId);
+    if (reason === "account") {
+      pushErrorEvent({
+        noteId,
+        message: "Your account changed, so this answer was stopped.",
+        messageKey: "common.policyAccountChanged",
+        notice: true,
+      });
+      return;
+    }
+    const nextManaged = getManagedScopeResolution(
+      "noteFormatting",
+      getSettings().enterpriseSetupMode
+    );
+    if (nextManaged.kind === "error") {
+      pushErrorEvent({
+        noteId,
+        message: nextManaged.message,
+        messageKey: nextManaged.messageKey,
+        notice: true,
+      });
+      return;
+    }
+    pushErrorEvent({
+      noteId,
+      message: "Your account or workspace changed while this action was running.",
+      messageKey: "common.policyAccountChanged",
+      notice: true,
+    });
   };
-  const unsubscribeAuth = subscribeAuthBoundary(cancelOwnedRun);
-  const unsubscribeOwner = subscribeInferenceRouteChange(cancelOwnedRun, "noteFormatting");
+  const unsubscribeAuth = subscribeAccountBoundary(() => cancelWithNotice("account"));
+  const unsubscribeOwner = subscribeInferenceRouteChange(
+    () => cancelWithNotice("route"),
+    "noteFormatting"
+  );
   const isCancelled = () => activeRuns.get(noteId) !== runId || !sameOwner();
   processingFlags.set(noteId, true);
   setNoteState(noteId, { status: "processing", actionName: action.name, progress: null });

@@ -1,6 +1,7 @@
 import {
   captureInferenceOwner,
   DICTATION_INFERENCE_SCOPES,
+  getManagedScopeResolution,
   inferenceRoutingKey,
   PERSONAL_INFERENCE_ROUTE,
   refreshEnterpriseIdentityForUse,
@@ -15,7 +16,7 @@ import { playStartCue, playStopCue } from "../utils/dictationCues";
 import { getSettings } from "../stores/settingsStore";
 import { expandSnippets, snippetLocale } from "../utils/snippets";
 import { getRecordingErrorTitle, getRecordingErrorDescription } from "../utils/recordingErrors";
-import { providerErrorActions } from "../utils/describeProviderError";
+import { providerErrorActions, providerErrorToastProps } from "../utils/describeProviderError";
 import {
   isAccessibilitySkipped,
   isPastePermissionNoticeDismissed,
@@ -688,6 +689,18 @@ export const useAudioRecording = (toast, options = {}) => {
     // A dictation on a managed route ends when the route is left; it says so instead of vanishing.
     const reportWorkspaceChanged = (saved = false) => {
       window.electronAPI?.dismissDictationPreview?.();
+      const managed = getManagedScopeResolution(
+        "dictationCleanup",
+        getSettings().enterpriseSetupMode
+      );
+      if (managed.kind === "error") {
+        toast({
+          title: t("hooks.audioRecording.workspaceChanged.title"),
+          ...providerErrorToastProps(managed, t),
+          variant: "destructive",
+        });
+        return;
+      }
       toast({
         title: t("hooks.audioRecording.workspaceChanged.title"),
         description: t(
@@ -1296,8 +1309,16 @@ export const useAudioRecording = (toast, options = {}) => {
           await persistencePromise;
         }
       },
-      onTranslationFallback: ({ reason }) => {
+      onTranslationFallback: ({ reason, error }) => {
         // Fail-open: the raw text was still pasted; the toast removes the silence.
+        if (error?.messageKey) {
+          toast({
+            title: t("hooks.audioRecording.translationFallback.failedTitle"),
+            ...providerErrorToastProps(error, t),
+            variant: "destructive",
+          });
+          return;
+        }
         toast({
           title:
             reason === "unreachable"

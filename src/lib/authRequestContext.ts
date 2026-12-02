@@ -167,6 +167,40 @@ export function subscribeAuthBoundary(onChange: () => void): () => void {
   };
 }
 
+/**
+ * Ends work only on sign-out or an actual account change — never on a routine
+ * same-account bearer token rotation.
+ */
+export function subscribeAccountBoundary(onChange: () => void): () => void {
+  let hadToken = snapshot.hasToken;
+  let accountId: string | null | undefined;
+  let active = true;
+  let broadcastReceived = false;
+  const unsubscribeAuth = subscribeAuthRequestContext(() => {
+    const signedOut = hadToken && !snapshot.hasToken;
+    hadToken = snapshot.hasToken;
+    if (signedOut) onChange();
+  });
+  const unsubscribeScope = window.electronAPI?.onActiveAccountScopeChanged?.((scope) => {
+    broadcastReceived = true;
+    const nextAccountId = scope?.accountId ?? null;
+    if (accountId !== undefined && accountId !== nextAccountId) {
+      accountId = nextAccountId;
+      onChange();
+      return;
+    }
+    accountId = nextAccountId;
+  });
+  void window.electronAPI?.getActiveAccountScope?.().then((scope) => {
+    if (active && !broadcastReceived) accountId = scope?.accountId ?? null;
+  });
+  return () => {
+    active = false;
+    unsubscribeAuth();
+    unsubscribeScope?.();
+  };
+}
+
 export function getAuthRequestContextSnapshot(): RendererAuthContextSnapshot {
   return snapshot;
 }

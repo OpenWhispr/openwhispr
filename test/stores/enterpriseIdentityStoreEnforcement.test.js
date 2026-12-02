@@ -918,4 +918,33 @@ test("held Anthropic-only workspace fences on leave, shows loading on cold start
   useEnterpriseIdentityStore.setState({ accountId: null, workspaceId: null });
   useEnterpriseIdentityStore.getState().clear();
   assert.equal(localStorage.getItem("managedAnthropicModels:account-a:workspace-a"), null);
+
+  // Cross-account personal -> managed transition fences Account A's work before it can dispatch to Account B.
+  usePolicyStore.setState({ status: "unmanaged", policy: null });
+  useEnterpriseIdentityStore.setState({
+    accountId: "account-a",
+    workspaceId: "workspace-personal-a",
+    authGeneration: 1,
+    status: "ready",
+    config: null,
+    managedScopes: [],
+    enforcedScopes: [],
+  });
+  const accountAPersonal = store.captureInferenceOwner("dictationCleanup");
+  assert.equal(accountAPersonal(), true);
+  usePolicyStore.setState({ status: "managed", policy: anthropicPolicy });
+  useEnterpriseIdentityStore.setState({
+    accountId: "account-b",
+    workspaceId: "workspace-b",
+    authGeneration: 2,
+    status: "ready",
+    config: anthropicConfig("workspace-b"),
+    managedScopes: SCOPES,
+    enforcedScopes: SCOPES,
+  });
+  assert.equal(
+    accountAPersonal(),
+    false,
+    "Account A's personal dictation must not dispatch into Account B's managed Anthropic"
+  );
 });

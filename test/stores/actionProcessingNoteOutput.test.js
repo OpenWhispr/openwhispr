@@ -958,7 +958,9 @@ test("a managed route change cancels a pending summary before title generation a
   assert.equal(globalThis.__titleRequests, 0);
   assert.deepEqual(updates, []);
   assert.deepEqual(store.consumeAppliedEvents(), []);
-  assert.deepEqual(store.consumeErrorEvents(), []);
+  const notices = store.consumeErrorEvents();
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].notice, true);
   assert.equal(store.useActionProcessingStore.getState().noteStates[402], undefined);
 });
 
@@ -1059,4 +1061,51 @@ test("a cancel landing concurrently with a committed updateNote still emits Undo
   resolveUpdate();
   await waitFor(() => store.useActionProcessingStore.getState().appliedEvents.length > 0, "Undo");
   assert.equal(store.consumeAppliedEvents()[0].noteId, 405);
+});
+
+test("routine same-account token rotation keeps personal note summaries running while sign-out cancels with notice", async (t) => {
+  const { store, calls, updates, vite } = await loadStore(t);
+  const auth = await vite.ssrLoadModule("/lib/authRequestContext.ts");
+  auth.observeAuthTokenStateEvent({ generation: 1, hasToken: true });
+  let finish;
+  globalThis.__processTextResult = new Promise((resolve) => {
+    finish = resolve;
+  });
+  store.runBackgroundAction(
+    406,
+    "Personal note",
+    "hash",
+    ACTION,
+    { modelId: "m", isCloudMode: false },
+    LABELS
+  );
+  await waitFor(() => calls.length === 1, "summary request started");
+  // Same-account JWT refresh bumps generation while keeping hasToken: true.
+  auth.observeAuthTokenStateEvent({ generation: 2, hasToken: true });
+  finish("# Notes\n- survived token rotation");
+  await waitFor(() => updates.length > 0, "summary persisted after token rotation");
+  assert.equal(updates[0].payload.enhanced_content, "# Notes\n- survived token rotation");
+
+  // Signing out cancels an in-flight summary and emits a user-visible notice.
+  let finishSecond;
+  globalThis.__processTextResult = new Promise((resolve) => {
+    finishSecond = resolve;
+  });
+  store.runBackgroundAction(
+    407,
+    "Personal note 2",
+    "hash",
+    ACTION,
+    { modelId: "m", isCloudMode: false },
+    LABELS
+  );
+  await waitFor(() => calls.length === 2, "second summary started");
+  auth.observeAuthTokenStateEvent({ generation: 3, hasToken: false });
+  finishSecond("# Notes\n- should not save");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(updates.length, 1);
+  const notices = store.consumeErrorEvents();
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].messageKey, "common.policyAccountChanged");
+  assert.equal(notices[0].notice, true);
 });

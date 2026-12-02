@@ -880,11 +880,22 @@ export function bindInferenceRouteSetupMode(
 export function captureInferenceOwner(
   scopes: InferenceScope | readonly InferenceScope[]
 ): () => boolean {
+  const startAccountId = useEnterpriseIdentityStore.getState().accountId;
   const captured = routeScopes(scopes).map(
     (scope) => [scope, inferenceOwnerGenerations[scope]] as const
   );
-  return () =>
-    captured.every(([scope, generation]) => inferenceOwnerGenerations[scope] === generation);
+  return () => {
+    const currentAccountId = useEnterpriseIdentityStore.getState().accountId;
+    const switchedAccount =
+      startAccountId !== null && currentAccountId !== null && currentAccountId !== startAccountId;
+    return captured.every(([scope, generation]) => {
+      if (inferenceOwnerGenerations[scope] !== generation) return false;
+      // Never let a personal-route task started under Account A dispatch into
+      // Account B's managed provider after an account switch.
+      if (switchedAccount && inferenceRoutingKey(scope) !== PERSONAL_INFERENCE_ROUTE) return false;
+      return true;
+    });
+  };
 }
 
 /** Whether work started on `route` may still run: it was personal, or `scope`'s managed route holds. */

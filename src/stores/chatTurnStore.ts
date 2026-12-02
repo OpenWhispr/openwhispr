@@ -17,6 +17,7 @@ import {
 import type { AgentState, Message } from "../components/chat/types";
 import { usePolicyStore } from "./policyStore";
 import { isAgentAllowed } from "./policyRules";
+import { captureInferenceOwner } from "./enterpriseIdentityStore";
 import { normalizeAgentSelectionContext } from "../utils/agentSelectionContext";
 
 export type ChatSelection =
@@ -273,12 +274,13 @@ export function startChatSend(input: StartChatSendInput): boolean {
     // Not the draft: the composer clears what it sends, and a starter card or skill draft isn't it.
     ...(conversationId === null ? { newChatError: null, newChatSkills: NO_CHAT_SKILLS } : {}),
   });
+  const sameRoute = captureInferenceOwner("chatIntelligence");
   const ownerCurrent = (): boolean =>
     useChatTurnStore.getState().accountGeneration === operation.generation &&
     (operation.conversationId === null ||
       (!deletedConversations.has(operation.conversationId) &&
         (conversationRevisions.get(operation.conversationId) ?? 0) === conversationRevision));
-  const active = (): boolean => ownerCurrent() && !operation.cancelled;
+  const active = (): boolean => ownerCurrent() && !operation.cancelled && sameRoute();
   const patchEntry = (
     allowed: () => boolean,
     update: (current: ChatTurnEntry) => Partial<ChatTurnEntry>

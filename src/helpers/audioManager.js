@@ -1230,8 +1230,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   }
 
   // Fail-open: translation degraded/failed but raw text is still pasted. Surface why.
-  notifyTranslationFallback(reason) {
-    this.onTranslationFallback?.({ reason });
+  notifyTranslationFallback(reason, error = null) {
+    this.onTranslationFallback?.({ reason, error });
   }
 
   setMicCaptureStatus(status) {
@@ -3795,7 +3795,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     } catch (translateError) {
       throwIfRecordingCancelled(wasCancelled);
       // Translate step threw: raw text is still pasted by the caller. Surface the failure.
-      this.notifyTranslationFallback("failed");
+      this.notifyTranslationFallback("failed", translateError);
       throw translateError;
     }
   }

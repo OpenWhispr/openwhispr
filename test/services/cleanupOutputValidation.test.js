@@ -161,6 +161,7 @@ test("cleanup validates completed provider output using the request's prompt set
     );
     const { providerErrorToastProps } = await vite.ssrLoadModule("/utils/describeProviderError.ts");
     const audioManagerModule = await vite.ssrLoadModule("/helpers/audioManager.js");
+    const enterpriseIdentityModule = await vite.ssrLoadModule("/stores/enterpriseIdentityStore.ts");
     const { executeTranslationChain, shouldRunTranslateStep } = await vite.ssrLoadModule(
       "/helpers/translationChain.js"
     );
@@ -174,6 +175,9 @@ test("cleanup validates completed provider output using the request's prompt set
         throw new Error(`Unexpected history retry import: ${id}`);
       },
       window,
+      captureInferenceOwner: enterpriseIdentityModule.captureInferenceOwner,
+      DICTATION_INFERENCE_SCOPES: enterpriseIdentityModule.DICTATION_INFERENCE_SCOPES,
+      getManagedScopeResolution: enterpriseIdentityModule.getManagedScopeResolution,
       getEffectiveDictionaryWords,
       getKeytermDictionaryWords,
       limitBatchKeyterms,
