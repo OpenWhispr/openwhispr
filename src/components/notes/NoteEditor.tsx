@@ -300,6 +300,9 @@ export default function NoteEditor({
 }: NoteEditorProps) {
   const { t } = useTranslation();
   const locale = useUiLocale();
+  const connectionStartStatus = useMeetingRecordingStore((state) =>
+    state.recordingNoteId === note.id ? state.connectionStartStatus : null
+  );
   const handleStartRecording = (): void => {
     markNoteEdited(note.id);
     onStartRecording();
@@ -1478,6 +1481,30 @@ export default function NoteEditor({
                 {t("notes.spaces.conflictKeep")}
               </button>
             </div>
+          </div>
+        )}
+
+        {connectionStartStatus && (
+          <div
+            className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex items-center gap-3 px-5 py-2 text-sm")}
+          >
+            <span role="status">
+              {t(
+                connectionStartStatus === "retrying"
+                  ? "notes.editor.retryingConnection"
+                  : "notes.editor.connectionStartFailed"
+              )}
+            </span>
+            {connectionStartStatus === "failed" && canEditNote && recordingAllowed && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={isProcessing}
+                onClick={handleStartRecording}
+              >
+                {t("notes.editor.retryConnection")}
+              </Button>
+            )}
           </div>
         )}
 

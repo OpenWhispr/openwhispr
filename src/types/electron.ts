@@ -4099,6 +4099,7 @@ declare global {
           speakerIndexBase?: number;
         } & PolicyFailureMetadata
       >;
+      onMeetingTranscriptionStartRetrying?: (callback: (sessionId: string) => void) => () => void;
       checkMeetingRecordingStart?: (options: {
         noteId: number | null;
         sessionId: string;

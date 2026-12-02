@@ -246,6 +246,7 @@ const LocalModelDownloadStatus = require("./localModelDownloadStatus");
 const { readLocalSetupSpace } = require("./localSetupSpace");
 const AgentStreamRequestRegistry = require("./agentStreamRequestRegistry");
 const createMeetingTranscriptionLifecycle = require("./meetingTranscriptionLifecycle");
+const { connectMeetingWithRetry } = require("./meetingConnectionStartup");
 const liveSpeakerIdentifier = require("./liveSpeakerIdentifier");
 const { supportsLiveSpeakerIdentification } = require("./liveSpeakerIdPolicy");
 const { resolveLiveSpeakerLimit, autoDisplayCount } = require("./liveSpeakerLimit");
@@ -11510,17 +11511,18 @@ class IPCHandlers {
     // `signal` ends a prepare whose account went away: it must not leave warm
     // connections minted for that account behind for the next one to reuse.
     const connectRealtimeStreaming = async (event, options, signal, startingKey) => {
+      signal.throwIfAborted();
       // Read before the key is, so a save during the token fetch marks these connections stale.
       const connectionKey = getMeetingConnectionKey(options);
       const StreamingClass = getMeetingStreamingClient(options.provider);
-      if (this._meetingMicStreaming?.isConnected) {
-        await this._meetingMicStreaming.disconnect();
-      }
-      if (this._meetingSystemStreaming?.isConnected) {
-        await this._meetingSystemStreaming.disconnect();
-      }
+      const previousStreams = [this._meetingMicStreaming, this._meetingSystemStreaming];
       this._meetingMicStreaming = null;
       this._meetingSystemStreaming = null;
+      meetingConnectionKey = null;
+      await Promise.all(
+        previousStreams.filter((stream) => stream?.isConnected).map((stream) => stream.disconnect())
+      );
+      signal.throwIfAborted();
       meetingConnectionOptions = options;
       const win = BrowserWindow.fromWebContents(event.sender);
 
@@ -11537,6 +11539,7 @@ class IPCHandlers {
         ...(await enterpriseMeetingConnectOptions(event, options)),
       };
       const { mode: systemAudioMode } = await getMeetingSystemAudioPlan();
+      signal.throwIfAborted();
       assertMeetingCredential(options, startingKey);
       let pairs;
       if (systemAudioMode !== "unsupported") {
@@ -11558,41 +11561,48 @@ class IPCHandlers {
           },
         ];
       }
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       assertMeetingCredential(options, startingKey);
-      meetingConnectionKey = connectionKey;
-
-      for (const { ref, source } of pairs) {
-        this[ref] = new StreamingClass();
-        attachMeetingStreamingHandlers(this[ref], win, source);
-      }
-
+      // Publish both tracks together. A late close from a failed warmup must
+      // never disconnect a replacement or launch live-session recovery.
+      const tracks = pairs.map((pair) => ({ ...pair, stream: new StreamingClass() }));
+      const cancelled = Promise.withResolvers();
+      const abort = () => cancelled.reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
       try {
-        await Promise.all(
-          pairs.map(({ ref, secret, source }) =>
-            this[ref].connect({
+        const connected = Promise.all(
+          tracks.map(({ stream, secret, source }) =>
+            stream.connect({
               apiKey: secret,
               token: secret,
               ...withMeetingSourceConnectOpts(connectOpts, source),
             })
           )
         );
+        await Promise.race([connected, cancelled.promise]);
         assertMeetingAllowed();
-        signal?.throwIfAborted();
+        signal.throwIfAborted();
         assertMeetingCredential(options, startingKey);
-        if (pairs.some(({ ref }) => !this[ref]?.isConnected)) {
-          throw new Error("Meeting transcription connection closed during startup.");
+        if (tracks.some(({ stream }) => !stream.isConnected)) {
+          throw Object.assign(
+            new Error("Meeting transcription connection closed during startup."),
+            {
+              code: "ECONNRESET",
+            }
+          );
         }
+        for (const { ref, source, stream } of tracks) {
+          this[ref] = stream;
+          attachMeetingStreamingHandlers(stream, win, source);
+        }
+        meetingConnectionKey = connectionKey;
       } catch (error) {
         await Promise.all(
-          pairs.map(({ ref }) =>
-            this[ref]?.disconnect({ commit: false }).catch(() => ({ text: "" }))
-          )
+          tracks.map(({ stream }) => stream.disconnect({ commit: false }).catch(() => {}))
         );
-        this._meetingMicStreaming = null;
-        this._meetingSystemStreaming = null;
-        meetingConnectionKey = null;
         throw error;
+      } finally {
+        signal.removeEventListener("abort", abort);
       }
 
       return win;
@@ -13036,11 +13046,21 @@ class IPCHandlers {
       meetingTranscriptionPrepareInProgress = true;
       meetingTranscriptionPreparePromise = (async () => {
         let timeoutHandle;
+        const timeoutController = new AbortController();
         try {
           await Promise.race([
-            connectRealtimeStreaming(event, options, signal, startingKey),
+            connectRealtimeStreaming(
+              event,
+              options,
+              AbortSignal.any([signal, timeoutController.signal]),
+              startingKey
+            ),
             new Promise((_, reject) => {
-              timeoutHandle = setTimeout(() => reject(new Error("Prepare timed out")), 15000);
+              timeoutHandle = setTimeout(() => {
+                const error = new Error("Prepare timed out");
+                timeoutController.abort(error);
+                reject(error);
+              }, 15000);
             }),
           ]);
           debugLogger.debug("Meeting transcription prepared (meeting streams warm)");
@@ -13069,7 +13089,7 @@ class IPCHandlers {
       return { success: true };
     });
 
-    const startMeetingTranscription = async (event, options = {}) => {
+    const startMeetingTranscription = async (event, options, signal) => {
       const startingKey = getMeetingConnectionKey(options);
       options = await resolveEnterpriseMeetingOptions(event, options);
       // Wait for any in-flight prepare to finish before starting
@@ -13237,7 +13257,21 @@ class IPCHandlers {
           });
         }
 
-        await connectRealtimeStreaming(event, options, undefined, startingKey);
+        await connectMeetingWithRetry(
+          () => {
+            assertMeetingAllowed();
+            return connectRealtimeStreaming(event, options, signal, startingKey);
+          },
+          signal,
+          (retry, code) => {
+            debugLogger.info(
+              "Retrying meeting transcription connection",
+              { retry, code },
+              "meeting"
+            );
+            event.sender.send("meeting-transcription-start-retrying", recordingSessionId);
+          }
+        );
         const realtimeWin = BrowserWindow.fromWebContents(event.sender);
         await startLiveSpeakerIdentification(realtimeWin, systemAudioMode);
         await startMeetingAec(systemAudioMode);
@@ -13748,7 +13782,8 @@ class IPCHandlers {
       start: async ({
         sessionId,
         ownerWebContents,
-        options: { transcriptionOptions, authGeneration },
+        signal,
+        options: { transcriptionOptions, authGeneration, policySignal },
       }) => {
         const admission = this._meetingAdmission.start(ownerWebContents, {
           ...transcriptionOptions,
@@ -13765,7 +13800,8 @@ class IPCHandlers {
         try {
           result = await startMeetingTranscription(
             { sender: ownerWebContents },
-            { ...transcriptionOptions, sessionId }
+            { ...transcriptionOptions, sessionId },
+            AbortSignal.any([signal, policySignal])
           );
         } finally {
           if (!result?.success) this._meetingAdmission.end(sessionId);
@@ -13800,7 +13836,7 @@ class IPCHandlers {
     handleAudioFeature(
       "meeting-transcription-start",
       "meeting",
-      (event, options = {}) => {
+      (event, options = {}, policySignal) => {
         const sessionId =
           typeof options.sessionId === "string" && options.sessionId.length > 0
             ? options.sessionId
@@ -13821,6 +13857,7 @@ class IPCHandlers {
           ownerWebContents: event.sender,
           options: {
             transcriptionOptions: options,
+            policySignal,
             authGeneration: tokenStore.getState().generation,
           },
         });

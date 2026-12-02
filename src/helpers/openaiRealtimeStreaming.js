@@ -48,7 +48,7 @@ async function createSocketWithTimeout(createSocket, timeoutMs, controller) {
     timer = setTimeout(() => {
       controller.abort();
       socketPromise.then((socket) => socket?.close?.()).catch(() => {});
-      reject(new Error("Realtime socket setup timeout"));
+      reject(Object.assign(new Error("Realtime socket setup timeout"), { code: "ETIMEDOUT" }));
     }, timeoutMs);
   });
   try {
@@ -201,7 +201,11 @@ class OpenAIRealtimeStreaming {
       this.connectionTimeout = setTimeout(() => {
         this.isConnecting = false;
         this.cleanup();
-        reject(new Error(`${this.providerLabel} connection timeout`));
+        reject(
+          Object.assign(new Error(`${this.providerLabel} connection timeout`), {
+            code: "ETIMEDOUT",
+          })
+        );
       }, this.connectTimeoutMs);
 
       this.ws = ws;
@@ -247,7 +251,9 @@ class OpenAIRealtimeStreaming {
           })
         );
         if (this.pendingReject) {
-          this.pendingReject(new Error(`WebSocket closed before ready (code: ${code})`));
+          const error = new Error(`WebSocket closed before ready (code: ${code})`);
+          if (code === 1006) error.code = "ECONNRESET";
+          this.pendingReject(error);
           this.pendingReject = null;
           this.pendingResolve = null;
         }
@@ -458,7 +464,16 @@ class OpenAIRealtimeStreaming {
               })
             );
           }
-          this.onError?.(new Error(errMsg));
+          const error = new Error(errMsg);
+          if (this.pendingReject) {
+            // A refused session configuration will never become ready. Preserve
+            // the provider's error instead of reporting a retryable timeout.
+            this.pendingReject(error);
+            this.pendingReject = null;
+            this.pendingResolve = null;
+            this.cleanup();
+          }
+          this.onError?.(error);
           break;
         }
 
@@ -663,6 +678,15 @@ class OpenAIRealtimeStreaming {
     if (!this.ws) return { text: this.getFullTranscript() };
 
     this.isDisconnecting = true;
+
+    if (!commit && this.pendingReject) {
+      this.pendingReject(new Error("Realtime connection cancelled"));
+      this.pendingReject = null;
+      this.pendingResolve = null;
+      this.cleanup();
+      this.isDisconnecting = false;
+      return { text: this.getFullTranscript() };
+    }
 
     if (this.ws.readyState === WebSocket.CONNECTING) {
       this.ws.once("open", () => this.ws?.close());

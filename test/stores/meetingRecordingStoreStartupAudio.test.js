@@ -93,6 +93,7 @@ async function pendingStartup(
     onDisplayRequest,
     settings = {},
     onAddModule,
+    noteArgs,
   } = {}
 ) {
   const ready = Promise.withResolvers();
@@ -108,6 +109,9 @@ async function pendingStartup(
   let closedContexts = 0;
   let mainStarts = 0;
   let mainStops = 0;
+  let sessionId;
+  let retryListener;
+  const releasedNotes = [];
   const noop = () => () => {};
   const api = {
     checkSystemAudioAccess: async () =>
@@ -118,10 +122,20 @@ async function pendingStartup(
       requested.resolve();
       return ready.promise;
     },
-    meetingTranscriptionStart: () => {
+    meetingTranscriptionStart: (options) => {
       mainStarts += 1;
+      sessionId = options.sessionId;
       requested.resolve();
       return prewarm ? Promise.resolve(CONNECTED) : ready.promise;
+    },
+    onMeetingTranscriptionStartRetrying: (listener) => {
+      retryListener = listener;
+      return () => {
+        retryListener = undefined;
+      };
+    },
+    meetingNoteOpenedWithoutRecording: async (id) => {
+      releasedNotes.push(id);
     },
     meetingTranscriptionStop: async () => {
       mainStops += 1;
@@ -224,7 +238,7 @@ async function pendingStartup(
   const store = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   const preparing = prewarm ? store.prepareTranscription() : Promise.resolve();
-  const starting = store.startRecording({ ...START_ARGS, canAutoStart });
+  const starting = store.startRecording({ ...START_ARGS, ...noteArgs, canAutoStart });
   t.after(async () => {
     ready.resolve(CONNECTED);
     availability.resolve({ success: true });
@@ -242,6 +256,8 @@ async function pendingStartup(
     capturedAt,
     starting,
     ready,
+    retrying: (id = sessionId) => retryListener?.(id),
+    releasedNotes,
     availabilityRequested: availabilityRequested.promise,
     availability,
     finish: async (result = CONNECTED) => {
@@ -258,6 +274,27 @@ async function pendingStartup(
     resources: () => ({ stoppedTracks, closedContexts, mainStarts, mainStops }),
   };
 }
+
+test("retry progress belongs to the starting note and exhaustion releases its reminder", async (t) => {
+  const session = await pendingStartup(t, {
+    noteArgs: { noteId: 23, noteSessionId: "reminder-23" },
+  });
+  const state = session.store.useMeetingRecordingStore.getState;
+  session.retrying("previous-start");
+  assert.equal(state().connectionStartStatus, null);
+  session.retrying();
+  assert.equal(state().connectionStartStatus, "retrying");
+  await session.finish({
+    success: false,
+    code: "MEETING_CONNECTION_RETRIES_EXHAUSTED",
+    error: "Connection timeout",
+  });
+  assert.equal(state().isRecording, false);
+  assert.equal(state().connectionStartStatus, "failed");
+  assert.equal(state().recordingNoteId, 23);
+  assert.deepEqual(session.releasedNotes, ["reminder-23"]);
+  assert.equal(session.resources().stoppedTracks, 1);
+});
 
 for (const prewarm of [false, true]) {
   test(`microphone speech during ${prewarm ? "prewarming" : "cloud connection"} is delivered after startup`, async (t) => {
@@ -701,9 +738,15 @@ test("cross-window storage events snap meetingMicChannel and sync hint dismissal
 
 test("stopping during a slow connect releases the microphone before main settles", async (t) => {
   const session = await pendingStartup(t);
+  session.retrying();
   const stopping = session.store.stopRecording();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(session.resources().stoppedTracks, 1, "the mic is off while main still connects");
+  assert.equal(
+    session.resources().mainStops,
+    1,
+    "stop cancels the pending main-process retry immediately"
+  );
   await session.finish();
   await stopping;
   assert.deepEqual(session.resources(), {

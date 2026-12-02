@@ -36,6 +36,28 @@ async function connectPreconfigured(streaming, socket) {
 const sentEvents = (socket, type) =>
   socket.sent.map((raw) => JSON.parse(raw)).filter((e) => e.type === type);
 
+test("a silent handshake times out with a retryable transport code", async () => {
+  const Streaming = (await load()).default;
+  const socket = makeFakeSocket(WS.OPEN);
+  const pending = new Streaming().connect({
+    apiKey: "test",
+    createSocket: async () => socket,
+    connectTimeoutMs: 10,
+  });
+  await assert.rejects(pending, { code: "ETIMEDOUT" });
+  assert.equal(socket.readyState, WS.CLOSED);
+});
+
+test("an explicit provider refusal before ready is reported immediately", async () => {
+  const Streaming = (await load()).default;
+  const socket = makeFakeSocket(WS.OPEN);
+  const pending = new Streaming().connect({ apiKey: "test", createSocket: async () => socket });
+  await new Promise((resolve) => setImmediate(resolve));
+  socket.emit("message", JSON.stringify({ type: "error", error: { message: "Invalid model" } }));
+  await assert.rejects(pending, { message: "Invalid model" });
+  assert.equal(socket.readyState, WS.CLOSED);
+});
+
 async function connectByok(streaming, socket, options) {
   const connected = streaming.connect({
     apiKey: "sk-test",

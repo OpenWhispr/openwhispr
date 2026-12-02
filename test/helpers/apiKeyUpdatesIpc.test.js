@@ -1296,6 +1296,48 @@ const resetMeeting = (t) => {
   target._meetingSystemStreaming = null;
 };
 
+for (const outcome of ["recover", "exhaust", "stop", "refused"]) {
+  test(`cold meeting connection after a failed handshake: ${outcome}`, async (t) => {
+    resetMeeting(t);
+    invoke("save-openai-key", "test");
+    const tracks = [];
+    const retries = [];
+    const options = { provider: "openai-realtime", mode: "byok", sessionId: "cold-start" };
+    let stopped;
+    const sender = {
+      ...editor,
+      send(channel, id) {
+        if (channel !== "meeting-transcription-start-retrying") return;
+        retries.push(id);
+        if (outcome === "stop")
+          stopped = handlers.get("meeting-transcription-stop")({ sender }, id, "user");
+      },
+    };
+    const connect = FakeStreaming.prototype.connect;
+    t.mock.method(FakeStreaming.prototype, "connect", async function (credentials) {
+      tracks.push(this);
+      // The microphone connects; the second track fails before it becomes ready.
+      if (tracks.length % 2 === 0 && (outcome !== "recover" || tracks.length === 2)) {
+        throw Object.assign(new Error("handshake failed"), {
+          code: outcome === "refused" ? "AUTH_REQUIRED" : "ETIMEDOUT",
+        });
+      }
+      return connect.call(this, credentials);
+    });
+    const result = await handlers.get("meeting-transcription-start")({ sender }, options);
+    await stopped;
+    assert.equal(result.success, outcome === "recover");
+    if (outcome === "exhaust") assert.equal(result.code, "MEETING_CONNECTION_RETRIES_EXHAUSTED");
+    if (outcome === "refused") assert.equal(result.code, "AUTH_REQUIRED");
+    const expectedRetries = { recover: 1, exhaust: 2, stop: 1, refused: 0 }[outcome];
+    assert.deepEqual(retries, Array(expectedRetries).fill(options.sessionId));
+    assert.equal(tracks.length, { recover: 4, exhaust: 6, stop: 2, refused: 2 }[outcome]);
+    const retired = outcome === "recover" ? tracks.slice(0, -2) : tracks;
+    assert.ok(retired.every((stream) => stream.disconnects === 1 && !stream.isConnected));
+    if (outcome === "recover") assertMeetingStreams(tracks.slice(-2));
+  });
+}
+
 for (const [provider, saveChannel, mode, tokenFor] of MEETING) {
   const options = { provider, mode };
 

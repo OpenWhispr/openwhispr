@@ -53,6 +53,7 @@ function createMeetingTranscriptionLifecycle({
     if (session.stopPromise) return session.stopPromise;
 
     session.stopRequested = true;
+    session.startController.abort();
     session.state = "stopping";
     session.stopPromise = enqueue(async () => {
       try {
@@ -91,6 +92,7 @@ function createMeetingTranscriptionLifecycle({
       sessionId,
       ownerWebContents,
       state: "queued",
+      startController: new AbortController(),
       startSucceeded: false,
       stopRequested: false,
       stopPromise: null,
@@ -107,7 +109,12 @@ function createMeetingTranscriptionLifecycle({
 
       session.state = "starting";
       try {
-        const result = await start({ sessionId, ownerWebContents, options });
+        const result = await start({
+          sessionId,
+          ownerWebContents,
+          options,
+          signal: session.startController.signal,
+        });
         session.startSucceeded = result?.success === true;
         if (!session.startSucceeded) {
           removeSession(session);
