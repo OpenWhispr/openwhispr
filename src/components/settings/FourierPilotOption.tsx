@@ -26,11 +26,17 @@ export function FourierPilotOption({ account }: { account: string }): React.JSX.
       pending = false;
       if (!current) return;
 
+      // A failed lookup (offline, a 5xx) says nothing about enrollment: keep the
+      // switch as it was and try again.
+      if (!config?.success) {
+        timer = setTimeout(refresh, STT_EXPERIMENT_CONFIG_TTL_MS);
+        return;
+      }
       const key =
-        config?.optionalBatchModelAccount === account ? fourierPreferenceKey(config) : null;
+        config.optionalBatchModelAccount === account ? fourierPreferenceKey(config) : null;
       setOption(key ? { account, key, enabled: localStorage.getItem(key) === "1" } : null);
-      // Recheck an advertised pilot or retry a failed lookup. Other accounts need no polling.
-      if (key || !config?.success) timer = setTimeout(refresh, STT_EXPERIMENT_CONFIG_TTL_MS);
+      // Recheck an advertised pilot. Other accounts need no polling.
+      if (key) timer = setTimeout(refresh, STT_EXPERIMENT_CONFIG_TTL_MS);
     };
 
     void refresh();

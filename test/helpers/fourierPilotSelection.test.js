@@ -49,3 +49,49 @@ test("cloud Fourier selection is opt-in, scoped to the account and explicit Engl
     assert.equal(savedAudioFourierAccount({ ...settings, ...hints }, "a"), undefined);
   }
 });
+
+test("an opted-in retry or chat take refreshes main's view of the offer, bounded in time", async (t) => {
+  const { refreshFourierOffer } = require("../../src/helpers/fourierPilotSelection.js");
+  const values = new Map([["openwhispr:fourier-english:a", "1"]]);
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: (k) => values.get(k) },
+  });
+  const getSttConfig = t.mock.fn(async () => ({ success: true }));
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { electronAPI: { getSttConfig } },
+  });
+  t.after(() => {
+    for (const [name, previous] of [
+      ["localStorage", previousStorage],
+      ["window", previousWindow],
+    ]) {
+      if (previous) Object.defineProperty(globalThis, name, previous);
+      else delete globalThis[name];
+    }
+  });
+  const settings = { cloudTranscriptionMode: "openwhispr" };
+
+  await refreshFourierOffer(settings, "a");
+  assert.equal(getSttConfig.mock.callCount(), 1);
+  // Not opted in, another lane, or a dictionary: nothing to refresh.
+  await refreshFourierOffer(settings, "b");
+  await refreshFourierOffer({ cloudTranscriptionMode: "byok" }, "a");
+  await refreshFourierOffer({ ...settings, customDictionary: ["Amaya"] }, "a");
+  assert.equal(getSttConfig.mock.callCount(), 1);
+
+  // A failed or stalled lookup never blocks the upload.
+  getSttConfig.mock.mockImplementationOnce(async () => {
+    throw new Error("offline");
+  });
+  await refreshFourierOffer(settings, "a");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  getSttConfig.mock.mockImplementationOnce(() => new Promise(() => {}));
+  const stalled = refreshFourierOffer(settings, "a");
+  t.mock.timers.tick(3000);
+  await stalled;
+  assert.equal(getSttConfig.mock.callCount(), 3);
+});

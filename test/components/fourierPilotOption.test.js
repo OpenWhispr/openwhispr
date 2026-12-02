@@ -92,3 +92,25 @@ test("a hidden dictation tab waits until shown and ignores its previous enrollme
   await React.act(async () => t.mock.timers.tick(30_000));
   assert.equal(getSttConfig.mock.callCount(), 2);
 });
+
+test("a failed enrollment lookup keeps the Fourier switch until a real answer withdraws it", async (t) => {
+  let config = eligible;
+  const getSttConfig = t.mock.fn(async () => config);
+  const { React, render, toggle } = await mountOption(t, getSttConfig);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await render("pilot");
+  assert.ok(toggle());
+
+  config = { success: false, code: "SERVER_ERROR" };
+  await React.act(async () => t.mock.timers.tick(30_000));
+  assert.ok(toggle(), "a 503 says nothing about enrollment");
+  getSttConfig.mock.mockImplementationOnce(async () => {
+    throw new Error("offline");
+  });
+  await React.act(async () => t.mock.timers.tick(30_000));
+  assert.ok(toggle());
+
+  config = { success: true };
+  await React.act(async () => t.mock.timers.tick(30_000));
+  assert.equal(toggle(), null);
+});
