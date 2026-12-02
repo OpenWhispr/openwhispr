@@ -1,7 +1,12 @@
 import { initLlama, type LlamaContext } from 'llama.rn';
 import Constants from 'expo-constants';
 import { modelPath, modelReady } from './models';
-import type { ReasoningRequest, ReasoningResponse, LocalReasoningReadiness } from '@/android/types';
+import type {
+  AndroidTextModelId,
+  ReasoningRequest,
+  ReasoningResponse,
+  LocalReasoningReadiness,
+} from '@/android/types';
 import { useConfigStore } from '@/android/store/useConfigStore';
 import { AndroidDictation } from '../../modules/android-dictation/src';
 import { withAndroidInference } from './inferenceQueue';
@@ -17,12 +22,28 @@ function exclusive<T>(work: () => Promise<T>): Promise<T> {
   queue = result.catch(() => undefined);
   return result;
 }
-export type AndroidTextModelId = 'qwen-small' | 'qwen-balanced';
+export type { AndroidTextModelId };
+const TEXT_MODELS: readonly AndroidTextModelId[] = ['qwen-small', 'qwen-balanced', 'qwen35-2b'];
 export function selectedTextModel(): AndroidTextModelId {
-  return useConfigStore.getState().config?.androidTextModel === 'qwen-small'
-    ? 'qwen-small'
-    : 'qwen-balanced';
+  const saved = useConfigStore.getState().config?.androidTextModel;
+  // A value this build doesn't know (a newer build's model) falls back to the default.
+  return saved && TEXT_MODELS.includes(saved) ? saved : 'qwen-balanced';
 }
+/**
+ * Models whose chat template thinks unless told not to. Each runs on that template with thinking
+ * off, and the answer is read from the parsed content. Qwen3.5 takes no presence penalty: its
+ * card's 2.0 (and Qwen3's 1.5) made it swap words, drop "not 7.5" and turn "might launch" into
+ * "is scheduled" in host cleanup screening, where 0 kept 12 of 13 fixtures intact.
+ */
+const NON_THINKING_SAMPLING: Partial<
+  Record<
+    AndroidTextModelId,
+    { top_k: number; top_p: number; min_p: number; penalty_present: number }
+  >
+> = {
+  'qwen-balanced': { top_k: 20, top_p: 0.8, min_p: 0, penalty_present: 1.5 },
+  'qwen35-2b': { top_k: 20, top_p: 0.8, min_p: 0, penalty_present: 0 },
+};
 export async function androidTextReadiness(): Promise<LocalReasoningReadiness> {
   return {
     status: (await modelReady(selectedTextModel())) ? 'ready' : 'modelNotReady',
@@ -70,6 +91,7 @@ export const LocalTextModel = {
           // Cancellation can arrive while native model initialization is pending.
           if (request.signal?.aborted) throw new Error(i18n.t('generationCancelled'));
           const startedAt = Date.now();
+          const sampling = NON_THINKING_SAMPLING[model];
           const result = await engine.completion({
             messages: [
               {
@@ -88,16 +110,13 @@ export const LocalTextModel = {
                   },
                 }
               : {}),
-            // Qwen3 defaults to thinking. Keep editing on its non-thinking chat template.
-            ...(model === 'qwen-balanced'
+            // Qwen3 and Qwen3.5 can think. Keep editing on their non-thinking chat template.
+            ...(sampling
               ? {
                   jinja: true,
                   enable_thinking: false,
                   reasoning_format: 'auto' as const,
-                  top_k: 20,
-                  top_p: 0.8,
-                  min_p: 0,
-                  penalty_present: 1.5,
+                  ...sampling,
                 }
               : {}),
             n_predict: Math.min(request.maxTokens ?? 384, 900),
@@ -122,7 +141,7 @@ export const LocalTextModel = {
               Date.now() - startedAt,
               JSON.stringify(result.timings),
             );
-          const text = (model === 'qwen-balanced' ? result.content : result.text)?.trim();
+          const text = (sampling ? result.content : result.text)?.trim();
           if (!text) throw new Error(i18n.t('emptyResponse'));
           return { text, model };
         } finally {

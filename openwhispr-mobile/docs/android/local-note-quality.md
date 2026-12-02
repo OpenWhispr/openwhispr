@@ -77,3 +77,25 @@ Private `v67-native-verification.json`, `v67-install-verification.json`, filtere
 ## V69 offline comparison — no app build
 
 Two further instruction variants were screened against grammar, paragraphs, conditional statements, questions and rough punctuation, with three seeds each and the same synthetic dictionary suffix used in v66. Both preserve paragraph breaks in all three runs and retain the tested conditions/questions. Both fail all three rough-punctuation runs; one leaves one agreement error and the other leaves two in every grammar run. All30 raw outputs and commands are retained, with `text-evaluation/v69-comparison-review.json` recording rejection. Neither variant is selected. No product prompt, model or sampling change and no local/EAS build follows this experiment.
+
+## Qwen3.5 2B option — 2 December 2026
+
+Added as a third selectable text model (`qwen35-2b`). Defaults are unchanged: Qwen3 1.7B stays the default, onboarding still picks Qwen 0.5B, and saved choices are kept. A saved model id this build doesn't know falls back to Qwen3 1.7B.
+
+- Base model: [Qwen3.5 2B](https://huggingface.co/Qwen/Qwen3.5-2B) at `15852e8c16360a2fea060d615a32b45270f8a8fc`, Apache-2.0.
+- Quantization: [Unsloth Qwen3.5 2B GGUF](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF), pinned revision `f6d5376be1edb4d416d56da11e5397a961aca8ae`, file `Qwen3.5-2B-Q4_K_M.gguf` (no official Qwen GGUF exists). Size 1,280,835,840 bytes. SHA-256 `aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223`, hashed locally and matching Hugging Face's LFS id.
+- Runtime: llama.rn 0.12.3 bundles llama.cpp b9254, which has the `qwen35` architecture, the Gated-DeltaNet CPU kernel and the template auto-parser. No upgrade. The gibberish in ggml-org/llama.cpp#20603 was on the Vulkan and Hexagon GPU backends; the reporter's CPU runs (`-ngl 0`) were correct, and the app runs `n_gpu_layers: 0`.
+- Inference: thinking off, parsed answer content, reasoning-only answers rejected (as Qwen3). Sampling is top_k 20, top_p 0.8, min_p 0 and **no presence penalty** (see below). `n_ctx` stays 4096.
+
+Host screening (llama.cpp b11701 on a Mac CPU, not a phone; greedy; the app's dictation cleanup prompt; the 13 fixtures above, one run each):
+
+| Setting | Fixtures intact (manual reading) | Failures |
+|---|---|---|
+| Qwen3 1.7B, presence 1.5 (current) | 10/13 | Question turned into a statement; quotation left uncleaned; paragraphs merged |
+| Qwen3.5 2B, presence 0 (shipped) | 12/13 | "OpenWhispr" → "OpenWhisp", "Local mode" → "Local" |
+| Qwen3.5 2B, presence 1.5 | 7/13 | Reversed a quoted fact, rewording, merged paragraphs, brand name |
+| Qwen3.5 2B, presence 2.0 (model card) | 5/13 | Dropped "not 7.5", "might launch" → "is scheduled", rewording |
+
+The host runtime also counts prompt tokens toward the presence penalty; llama.rn counts only generated ones, so the penalty rows overstate the effect on a phone. Generation ran at ~82 tok/s against Qwen3's ~100 on the host.
+
+Notes are not fixed. On the six v196 summary cases at temperature 0.3, Qwen3.5 with no penalty still invented tasks and owners, including the prompt's example task for Alice, as Qwen3 1.7B (0/6) and the earlier Qwen3.5 UD-Q4_K_XL run (1/6) did. Raw outputs are retained with the other screening results. No phone run, speed or memory measurement has been made.

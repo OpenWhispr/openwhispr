@@ -250,6 +250,7 @@ export const settingsEnglish = {
   englishOnlyFastest: 'English only, fastest',
   fasterOlder: 'Faster on older phones',
   bestQuality: 'Best quality',
+  newestModel: 'Newest model',
   // Processing v2
   defaultForEveryTask: 'Default for every task',
   tasks: 'Tasks',

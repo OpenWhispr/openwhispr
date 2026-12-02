@@ -174,6 +174,16 @@ it('requires the current balanced artifact rather than accepting cached Qwen2.5 
   await expect(modelReady('qwen-balanced')).resolves.toBe(false);
 });
 
+it('pins Qwen3.5 2B to an exact Unsloth commit, size and checksum', () => {
+  expect(ANDROID_MODELS['qwen35-2b']).toMatchObject({
+    kind: 'text',
+    bytes: 1280835840,
+    sha256: 'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223',
+    url: 'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf',
+  });
+  expect(modelPath('qwen35-2b')).toMatch(/android-models\/qwen35-2b\.gguf$/);
+});
+
 it.each([
   'Software caused connection abort',
   'Connection reset',

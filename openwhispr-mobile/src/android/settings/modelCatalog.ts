@@ -31,6 +31,7 @@ export const MODEL_ROWS: {
   { id: 'moonshine-tiny', kind: 'speech', name: 'Moonshine Tiny', line: 'englishOnlyFastest' },
   { id: 'qwen-balanced', kind: 'text', name: 'Qwen3 1.7B', line: 'bestQuality', recommended: true },
   { id: 'qwen-small', kind: 'text', name: 'Qwen 0.5B', line: 'fasterOlder' },
+  { id: 'qwen35-2b', kind: 'text', name: 'Qwen3.5 2B', line: 'newestModel' },
   {
     id: 'meeting-speakers',
     kind: 'diarization',
