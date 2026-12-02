@@ -28,6 +28,8 @@ const {
   WINDOWS_ONNXRUNTIME_PRIVATE_NAME,
   WINDOWS_ONNXRUNTIME_UPSTREAM_NAME,
 } = require("./download-sherpa-onnx");
+const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("../src/helpers/whisperCppRelease");
+const { LLAMA_SERVER_BIN_SUBDIR } = require("../src/helpers/llamaCppRelease");
 
 // ---------------------------------------------------------------------------
 // macOS resource binary signing
@@ -300,6 +302,21 @@ function verifyNoGgmlBesideWhisperServer(binDir) {
   }
 }
 
+// llama.cpp's DLLs import the MSVC runtime, which its archive doesn't ship, and
+// Windows only finds it beside the exe. Without it local AI dies at load on PCs
+// without the VC++ redistributable.
+function verifyWindowsLlamaRuntime(binDir) {
+  const llamaDir = path.join(binDir, LLAMA_SERVER_BIN_SUBDIR);
+  const missing = WINDOWS_MSVC_RUNTIME_LIBRARIES.filter(
+    (library) => !fs.existsSync(path.join(llamaDir, library))
+  );
+  if (missing.length > 0) {
+    throw new Error(
+      `afterPack: ${missing.join(", ")} missing from ${llamaDir} — run npm run download:whisper-cpp, then npm run download:llama-server; llama-server would die at load on PCs without the VC++ redistributable`
+    );
+  }
+}
+
 function verifyUnpackedBinaries(context) {
   const unpackedDir = path.join(resolveResourcesDir(context), "app.asar.unpacked");
   const unpackedModulesDir = path.join(unpackedDir, "node_modules");
@@ -340,6 +357,7 @@ function verifyUnpackedBinaries(context) {
     verifyWindowsOnnxRuntimePrivatized(binDir);
     verifyWindowsKeyListener(binDir);
     verifyWindowsFastPaste(binDir);
+    verifyWindowsLlamaRuntime(binDir);
   }
 
   console.log("  afterPack: verified unpacked bundled binaries");
@@ -389,4 +407,5 @@ exports.verifyWindowsOnnxRuntimePrivatized = verifyWindowsOnnxRuntimePrivatized;
 exports.verifyWindowsKeyListener = verifyWindowsKeyListener;
 exports.verifyWindowsFastPaste = verifyWindowsFastPaste;
 exports.verifyNoGgmlBesideWhisperServer = verifyNoGgmlBesideWhisperServer;
+exports.verifyWindowsLlamaRuntime = verifyWindowsLlamaRuntime;
 exports.verifyRegistryPinned = verifyRegistryPinned;

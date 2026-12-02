@@ -46,3 +46,20 @@ for (const library of [
     );
   });
 }
+
+const { verifyWindowsLlamaRuntime } = require("../../scripts/afterPack");
+const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("../../src/helpers/whisperCppRelease");
+
+test("passes when bin/llama carries the MSVC runtime", (t) => {
+  const dir = makeBinDir(
+    t,
+    WINDOWS_MSVC_RUNTIME_LIBRARIES.map((library) => `llama/${library}`)
+  );
+  assert.doesNotThrow(() => verifyWindowsLlamaRuntime(dir));
+});
+
+// Whisper's copies in bin don't count: the loader looks beside llama-server.
+test("fails when the MSVC runtime is only beside whisper-server", (t) => {
+  const dir = makeBinDir(t, [...WINDOWS_MSVC_RUNTIME_LIBRARIES, "llama/llama.dll"]);
+  assert.throws(() => verifyWindowsLlamaRuntime(dir), /msvcp140\.dll.*missing from .*llama/);
+});
