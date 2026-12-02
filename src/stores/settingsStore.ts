@@ -5,6 +5,7 @@ import {
 } from "../helpers/selfHostedSttHeaders.js";
 import { RETIRED_TINFOIL_MODEL_NAMES } from "../config/retiredCloudModelPolicy.js";
 import { create } from "zustand";
+import { resolveSarvamMode, type SarvamMode } from "../utils/sarvam.js";
 import { GENERATE_NOTES_KEY } from "../helpers/builtinActions";
 import { API_ENDPOINTS } from "../config/constants";
 import i18n, { normalizeUiLanguage } from "../i18n";
@@ -18,6 +19,7 @@ import type {
   LocalTranscriptionProvider,
   InferenceMode,
   LocalServerPrefs,
+  MeetingDetectionApp,
   SelfHostedType,
 } from "../types/electron";
 import type { CalendarAccount, MicrosoftCalendarAccount } from "../types/calendar";
@@ -269,6 +271,25 @@ function readString(key: string, fallback: string): string {
   return localStorage.getItem(key) ?? fallback;
 }
 
+export const SARVAM_MODE_KEYS = {
+  dictation: "sarvamMode",
+  meeting: "meetingSarvamMode",
+  upload: "uploadSarvamMode",
+} as const satisfies Record<TranscriptionPolicyContext, string>;
+
+// Only a choice from before the modes were split applies to all three contexts.
+// Mark fresh profiles too, leaving their unset modes free to follow the default.
+if (isBrowser && localStorage.getItem("sarvamModesMigrated") !== "true") {
+  const previousMode = localStorage.getItem(SARVAM_MODE_KEYS.dictation);
+  if (previousMode !== null) {
+    for (const key of [SARVAM_MODE_KEYS.meeting, SARVAM_MODE_KEYS.upload]) {
+      if (localStorage.getItem(key) === null)
+        localStorage.setItem(key, resolveSarvamMode(previousMode));
+    }
+  }
+  localStorage.setItem("sarvamModesMigrated", "true");
+}
+
 // Literal rather than an import from ModelRegistry: ModelRegistry imports this
 // store, so importing back would create a require cycle.
 const DEFAULT_COHERE_MODEL = "cohere-transcribe-03-2026";
@@ -486,6 +507,21 @@ function readStringArray(key: string, fallback: string[]): string[] {
     return Array.isArray(parsed) ? parsed : fallback;
   } catch {
     return fallback;
+  }
+}
+
+// Keeps only well-formed entries, so a hand-edited or corrupt value can't break
+// the Settings rows or the card's ignore action.
+function parseIgnoredApps(stored: string | null): MeetingDetectionApp[] {
+  try {
+    const parsed: unknown = JSON.parse(stored ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (app): app is MeetingDetectionApp =>
+        typeof app?.id === "string" && typeof app?.name === "string"
+    );
+  } catch {
+    return [];
   }
 }
 
@@ -1179,6 +1215,7 @@ export interface SettingsState
   notificationsEnabled: boolean;
   notifyMeetingDetection: boolean;
   notifyCalendarReminders: boolean;
+  meetingDetectionIgnoredApps: MeetingDetectionApp[];
   autoUpdatesEnabled: boolean;
   gcalPrimaryOnly: boolean;
   mcalPrimaryOnly: boolean;
@@ -1434,6 +1471,7 @@ export interface SettingsState
   setGroqApiKey: (key: string) => void;
   setXaiApiKey: (key: string) => void;
   setMistralApiKey: (key: string) => void;
+  setSarvamApiKey: (key: string) => void;
   setOpenrouterApiKey: (key: string) => void;
   setCortiClientId: (key: string) => void;
   setCortiClientSecret: (key: string) => void;
@@ -1444,6 +1482,11 @@ export interface SettingsState
   setElevenlabsApiKey: (key: string) => void;
   setCustomTranscriptionApiKey: (key: string) => void;
   setCleanupCustomApiKey: (key: string) => void;
+
+  sarvamMode: SarvamMode;
+  meetingSarvamMode: SarvamMode;
+  uploadSarvamMode: SarvamMode;
+  setSarvamMode: (mode: string, context?: TranscriptionPolicyContext) => void;
 
   // Corti (BYOK)
   cortiEnvironment: string;
@@ -1518,6 +1561,7 @@ export interface SettingsState
   setNotificationsEnabled: (value: boolean) => void;
   setNotifyMeetingDetection: (value: boolean) => void;
   setNotifyCalendarReminders: (value: boolean) => void;
+  setMeetingDetectionIgnoredApps: (apps: MeetingDetectionApp[]) => void;
   setAutoUpdatesEnabled: (enabled: boolean) => void;
   setGcalPrimaryOnly: (value: boolean) => void;
   setMcalPrimaryOnly: (value: boolean) => void;
@@ -1687,6 +1731,7 @@ const SECRET_IPC_SAVERS = {
   groq: "saveGroqKey",
   xai: "saveXaiKey",
   mistral: "saveMistralKey",
+  sarvam: "saveSarvamKey",
   openrouter: "saveOpenrouterKey",
   cortiClientId: "saveCortiClientId",
   cortiClientSecret: "saveCortiClientSecret",
@@ -1739,6 +1784,7 @@ const STALE_SECRET_LOCALSTORAGE_KEYS = [
   "groqApiKey",
   "xaiApiKey",
   "mistralApiKey",
+  "sarvamApiKey",
   "openrouterApiKey",
   "cortiClientId",
   "cortiClientSecret",
@@ -1836,6 +1882,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   cloudTranscriptionMode: readString("cloudTranscriptionMode", "openwhispr"),
   cleanupCloudMode: readString("cleanupCloudMode", "openwhispr"),
   cleanupCloudBaseUrl: readString("cleanupCloudBaseUrl", API_ENDPOINTS.OPENAI_BASE),
+  sarvamMode: resolveSarvamMode(readString("sarvamMode", "")),
+  meetingSarvamMode: resolveSarvamMode(readString("meetingSarvamMode", "")),
+  uploadSarvamMode: resolveSarvamMode(readString("uploadSarvamMode", "")),
   cortiEnvironment: readString("cortiEnvironment", "us"),
   cortiTenant: readString("cortiTenant", "base"),
   customDictionary: readStringArray("customDictionary", []),
@@ -1863,6 +1912,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   groqApiKey: "",
   xaiApiKey: "",
   mistralApiKey: "",
+  sarvamApiKey: "",
   openrouterApiKey: "",
   cortiClientId: "",
   cortiClientSecret: "",
@@ -1944,6 +1994,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   notificationsEnabled: readBoolean("notificationsEnabled", true),
   notifyMeetingDetection: readBoolean("notifyMeetingDetection", true),
   notifyCalendarReminders: readBoolean("notifyCalendarReminders", true),
+  meetingDetectionIgnoredApps: parseIgnoredApps(readString("meetingDetectionIgnoredApps", "[]")),
   autoUpdatesEnabled: readBoolean("autoUpdatesEnabled", true),
   ...(() => {
     let accounts: CalendarAccount[] = [];
@@ -2588,6 +2639,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setGeminiApiKey: createSecretSetter("geminiApiKey", "gemini", "gemini"),
   setGroqApiKey: createSecretSetter("groqApiKey", "groq", "groq"),
   setXaiApiKey: createSecretSetter("xaiApiKey", "xai"),
+  setSarvamMode: (mode, context = "dictation") =>
+    setStringSetting(SARVAM_MODE_KEYS[context], resolveSarvamMode(mode)),
+  setSarvamApiKey: createSecretSetter("sarvamApiKey", "sarvam"),
   setMistralApiKey: createSecretSetter("mistralApiKey", "mistral", "mistral"),
   setOpenrouterApiKey: createSecretSetter("openrouterApiKey", "openrouter", "openrouter"),
   setCortiClientId: (key: string) => {
@@ -2837,6 +2891,13 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setNotificationsEnabled: createBooleanSetter("notificationsEnabled"),
   setNotifyMeetingDetection: createBooleanSetter("notifyMeetingDetection"),
   setNotifyCalendarReminders: createBooleanSetter("notifyCalendarReminders"),
+  setMeetingDetectionIgnoredApps: (apps: MeetingDetectionApp[]) => {
+    if (isBrowser) localStorage.setItem("meetingDetectionIgnoredApps", JSON.stringify(apps));
+    set({ meetingDetectionIgnoredApps: apps });
+    if (isBrowser) {
+      void window.electronAPI?.syncNotificationPreferences?.({ meetingDetectionIgnoredApps: apps });
+    }
+  },
   setAutoUpdatesEnabled: (enabled: boolean) => {
     if (isBrowser) localStorage.setItem("autoUpdatesEnabled", String(enabled));
     set({ autoUpdatesEnabled: enabled });
@@ -3114,6 +3175,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (keys.groqApiKey !== undefined) s.setGroqApiKey(keys.groqApiKey);
     if (keys.xaiApiKey !== undefined) s.setXaiApiKey(keys.xaiApiKey);
     if (keys.mistralApiKey !== undefined) s.setMistralApiKey(keys.mistralApiKey);
+    if (keys.sarvamApiKey !== undefined) s.setSarvamApiKey(keys.sarvamApiKey);
     if (keys.openrouterApiKey !== undefined) s.setOpenrouterApiKey(keys.openrouterApiKey);
     if (keys.cortiClientId !== undefined) s.setCortiClientId(keys.cortiClientId);
     if (keys.cortiClientSecret !== undefined) s.setCortiClientSecret(keys.cortiClientSecret);
@@ -4146,6 +4208,7 @@ export async function initializeSettings(): Promise<void> {
         notifyMeetingDetection: state.notifyMeetingDetection,
         notifyCalendarReminders: state.notifyCalendarReminders,
         meetingProcessDetection: state.meetingProcessDetection,
+        meetingDetectionIgnoredApps: state.meetingDetectionIgnoredApps,
       });
     } catch (err) {
       logger.warn(
@@ -4166,6 +4229,7 @@ export async function initializeSettings(): Promise<void> {
         groq,
         xai,
         mistral,
+        sarvam,
         openrouter,
         cortiClientId,
         cortiClientSecret,
@@ -4194,6 +4258,7 @@ export async function initializeSettings(): Promise<void> {
         window.electronAPI.getGroqKey?.(),
         window.electronAPI.getXaiKey?.(),
         window.electronAPI.getMistralKey?.(),
+        window.electronAPI.getSarvamKey?.(),
         window.electronAPI.getOpenrouterKey?.(),
         window.electronAPI.getCortiClientId?.(),
         window.electronAPI.getCortiClientSecret?.(),
@@ -4224,6 +4289,7 @@ export async function initializeSettings(): Promise<void> {
         groqApiKey: groq || "",
         xaiApiKey: xai || "",
         mistralApiKey: mistral || "",
+        sarvamApiKey: sarvam || "",
         openrouterApiKey: openrouter || "",
         cortiClientId: cortiClientId || "",
         cortiClientSecret: cortiClientSecret || "",
@@ -4329,22 +4395,6 @@ export async function initializeSettings(): Promise<void> {
       );
     }
 
-    // Track what is actually registered, separately from the editable
-    // dictationKey preference so partial registrations never get persisted.
-    // May return constructor default during early startup; corrected by dictation-key-active event later.
-    try {
-      const activeKey = await window.electronAPI?.getActiveDictationKey?.();
-      if (activeKey) {
-        useSettingsStore.setState({ activeDictationKey: activeKey });
-      }
-    } catch (err) {
-      logger.warn(
-        "Failed to sync active dictation key on startup",
-        { error: (err as Error).message },
-        "settings"
-      );
-    }
-
     // Sync voice agent hotkey from main process
     try {
       const envKey = await window.electronAPI.getVoiceAgentKey?.();
@@ -4368,20 +4418,6 @@ export async function initializeSettings(): Promise<void> {
     } catch (err) {
       logger.warn(
         "Failed to sync translation hotkey on startup",
-        { error: (err as Error).message },
-        "settings"
-      );
-    }
-
-    try {
-      let envMode = await window.electronAPI.getActivationMode?.();
-      if (envMode && envMode !== state.activationMode) {
-        if (isBrowser) localStorage.setItem("activationMode", envMode);
-        useSettingsStore.setState({ activationMode: envMode });
-      }
-    } catch (err) {
-      logger.warn(
-        "Failed to sync activation mode on startup",
         { error: (err as Error).message },
         "settings"
       );
@@ -4632,6 +4668,8 @@ export async function initializeSettings(): Promise<void> {
     let value: unknown;
     if (BOOLEAN_SETTINGS.has(key)) {
       value = newValue === "true";
+    } else if (key === "meetingDetectionIgnoredApps") {
+      value = parseIgnoredApps(newValue);
     } else if (ARRAY_SETTINGS.has(key)) {
       try {
         const parsed = JSON.parse(newValue);
@@ -4655,6 +4693,8 @@ export async function initializeSettings(): Promise<void> {
       } else {
         value = parsed;
       }
+    } else if (key === "sarvamMode" || key === "meetingSarvamMode" || key === "uploadSarvamMode") {
+      value = resolveSarvamMode(newValue);
     } else if (key === "emailDraftTarget") {
       value = normalizeEmailDraftTarget(newValue);
     } else if (key === "toneStyles") {
@@ -4706,17 +4746,43 @@ export async function initializeSettings(): Promise<void> {
   });
 
   // Sync settings pushed from main process (e.g., hotkey changed in control panel)
-  window.electronAPI?.onSettingUpdated?.((data: { key: string; value: unknown }) => {
+  window.electronAPI?.onSettingUpdated?.((data) => {
     const state = useSettingsStore.getState();
     if (
       data.key in state &&
       typeof (state as unknown as Record<string, unknown>)[data.key] !== "function"
     ) {
-      localStorage.setItem(
-        data.key,
-        typeof data.value === "string" ? data.value : JSON.stringify(data.value)
-      );
+      if (data.persist !== false) {
+        localStorage.setItem(
+          data.key,
+          typeof data.value === "string" ? data.value : JSON.stringify(data.value)
+        );
+      }
       useSettingsStore.setState({ [data.key]: data.value });
     }
   });
+
+  // Read the active shortcut and mode after subscribing so a fallback during
+  // hydration reaches this window without persisting the temporary values.
+  try {
+    const activeKey = await window.electronAPI?.getActiveDictationKey?.();
+    if (activeKey) useSettingsStore.setState({ activeDictationKey: activeKey });
+  } catch (err) {
+    logger.warn(
+      "Failed to sync active dictation key on startup",
+      { error: (err as Error).message },
+      "settings"
+    );
+  }
+
+  try {
+    const mode = await window.electronAPI?.getActivationMode?.();
+    if (mode) useSettingsStore.setState({ activationMode: mode });
+  } catch (err) {
+    logger.warn(
+      "Failed to sync activation mode on startup",
+      { error: (err as Error).message },
+      "settings"
+    );
+  }
 }
