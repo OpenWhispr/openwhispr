@@ -11,6 +11,7 @@ const BYOK_KEY_BRIDGES = [
   { base: "groq", get: "getGroqKey", save: "saveGroqKey" },
   { base: "xai", get: "getXaiKey", save: "saveXaiKey" },
   { base: "mistral", get: "getMistralKey", save: "saveMistralKey" },
+  { base: "sarvam", get: "getSarvamKey", save: "saveSarvamKey" },
   { base: "openrouter", get: "getOpenrouterKey", save: "saveOpenrouterKey" },
   { base: "tinfoil", get: "getTinfoilKey", save: "saveTinfoilKey" },
   { base: "corti", get: "getCortiKey", save: "saveCortiKey" },
@@ -756,6 +757,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   proxyAssemblyAiTranscription: (data) =>
     ipcRenderer.invoke("proxy-assemblyai-transcription", data),
   proxyMistralTranscription: (data) => ipcRenderer.invoke("proxy-mistral-transcription", data),
+  proxySarvamTranscription: (data) => ipcRenderer.invoke("proxy-sarvam-transcription", data),
   proxyGeminiTranscription: (data) => ipcRenderer.invoke("proxy-gemini-transcription", data),
   proxyElevenlabsTranscription: (data) =>
     ipcRenderer.invoke("proxy-elevenlabs-transcription", data),
@@ -919,6 +921,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   requestSystemAudioAccess: () => ipcRenderer.invoke("request-system-audio-access"),
   openMicrophoneSettings: () => ipcRenderer.invoke("open-microphone-settings"),
   openSoundInputSettings: () => ipcRenderer.invoke("open-sound-input-settings"),
+  openRecordingDevicesSettings: () => ipcRenderer.invoke("open-recording-devices-settings"),
   openAccessibilitySettings: () => ipcRenderer.invoke("open-accessibility-settings"),
   openSystemAudioSettings: () => ipcRenderer.invoke("open-system-audio-settings"),
   openScreenRecordingSettings: () => ipcRenderer.invoke("open-screen-recording-settings"),
@@ -978,6 +981,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("transcribe-audio-file-cloud", filePath, options),
   cancelUploadTranscription: (requestId) =>
     ipcRenderer.invoke("cancel-upload-transcription", requestId),
+  getSarvamKeyGeneration: () => ipcRenderer.invoke("get-sarvam-key-generation"),
   transcribeAudioFileByok: (options) => ipcRenderer.invoke("transcribe-audio-file-byok", options),
   onUploadTranscriptionProgress: registerListener(
     "upload-transcription-progress",
@@ -1149,9 +1153,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Dictation realtime streaming
   dictationRealtimeWarmup: (options) => ipcRenderer.invoke("dictation-realtime-warmup", options),
   dictationRealtimeStart: (options) => ipcRenderer.invoke("dictation-realtime-start", options),
-  dictationRealtimeSend: (buffer) => ipcRenderer.send("dictation-realtime-send", buffer),
-  dictationRealtimeFinalize: () => ipcRenderer.invoke("dictation-realtime-finalize"),
-  dictationRealtimeStop: () => ipcRenderer.invoke("dictation-realtime-stop"),
+  dictationRealtimeSend: (buffer, captureId) =>
+    ipcRenderer.send("dictation-realtime-send", buffer, captureId),
+  reserveSarvamDictation: (captureId) => ipcRenderer.send("dictation-realtime-reserve", captureId),
+  releaseSarvamDictation: (captureId) => ipcRenderer.send("dictation-realtime-release", captureId),
+  dictationRealtimeFinalize: (captureId) =>
+    ipcRenderer.invoke("dictation-realtime-finalize", captureId),
+  dictationRealtimeStop: (captureId) => ipcRenderer.invoke("dictation-realtime-stop", captureId),
   onDictationRealtimePartial: registerListener(
     "dictation-realtime-partial",
     (callback) => (_event, data) => callback(data)
@@ -1221,7 +1229,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on("dictation-key-active", listener);
     return () => ipcRenderer.removeListener("dictation-key-active", listener);
   },
-  onWindowsPushToTalkUnavailable: registerListener("windows-ptt-unavailable"),
+  onWindowsPushToTalkUnavailable: registerListener(
+    "windows-ptt-unavailable",
+    (callback) => (_event, data) => callback(data)
+  ),
+  getPendingWindowsListenerBlocked: () =>
+    ipcRenderer.invoke("get-pending-windows-listener-blocked"),
   onLinuxPttPermissionDenied: registerListener(
     "linux-ptt-permission-denied",
     (callback) => () => callback()

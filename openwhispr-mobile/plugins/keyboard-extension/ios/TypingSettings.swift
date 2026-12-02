@@ -21,6 +21,10 @@ struct TypingSettings: Equatable {
   var swipeEnabled = true
   var smartTargetsEnabled = true
   var autocorrectEnabled = true
+
+  /// Set in the app's Keyboard settings, not the keyboard's menu. Off: the bar never shows, so the dictation pill keeps its
+  /// place. Corrections still apply at the word boundary, and backspace still takes them back.
+  var suggestionsEnabled = true
   /// False when the user types in a language the keyboard has no word list for: no
   /// suggestions, corrections, swipe or smart targets, which would all pull towards English
   /// or German words. The keys, haptics and trackpad stay.
@@ -40,6 +44,8 @@ struct TypingSettings: Equatable {
   static let swipeKey = "keyboard_swipe_typing_enabled"
   static let smartTargetsKey = "keyboard_smart_targets_enabled"
   static let autocorrectKey = "keyboard_autocorrect_enabled"
+  /// Written by the app only (src/lib/keyboardTypingSync.ts).
+  static let suggestionsKey = "keyboard_suggestions_enabled"
   /// Milliseconds since 1970, set by the app's "Clear learned words"; the keyboard drops
   /// what it learned before then.
   static let learnedWordsClearedAtKey = "keyboard_learned_words_cleared_at_ms"
@@ -77,6 +83,7 @@ struct TypingSettings: Equatable {
     swipeEnabled = defaults?.string(forKey: TypingSettings.swipeKey) != "0"
     smartTargetsEnabled = defaults?.string(forKey: TypingSettings.smartTargetsKey) != "0"
     autocorrectEnabled = defaults?.string(forKey: TypingSettings.autocorrectKey) != "0"
+    suggestionsEnabled = defaults?.string(forKey: TypingSettings.suggestionsKey) != "0"
   }
 
   /// Records a language picked in the keyboard. The layout follows the language only when

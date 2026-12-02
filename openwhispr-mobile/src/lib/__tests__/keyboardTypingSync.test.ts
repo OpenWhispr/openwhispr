@@ -54,7 +54,7 @@ describe('startKeyboardTypingSync', () => {
   it('leaves language and layout to the keyboard by default, with haptics on', async () => {
     const stop = startKeyboardTypingSync();
     await settle();
-    expect(store).toEqual({ keyboard_haptics_enabled: '1' });
+    expect(store).toEqual({ keyboard_haptics_enabled: '1', keyboard_suggestions_enabled: '1' });
     stop();
   });
 
@@ -63,6 +63,7 @@ describe('startKeyboardTypingSync', () => {
       keyboardTypingLanguage: 'de',
       keyboardTypingLayout: 'qwerty',
       keyboardHapticsEnabled: false,
+      keyboardSuggestionsEnabled: false,
     });
     const stop = startKeyboardTypingSync();
     await settle();
@@ -70,6 +71,7 @@ describe('startKeyboardTypingSync', () => {
       keyboard_typing_language: 'de',
       keyboard_typing_layout: 'qwerty',
       keyboard_haptics_enabled: '0',
+      keyboard_suggestions_enabled: '0',
     });
     stop();
   });

@@ -1,6 +1,7 @@
 import { resolvePrompt } from "./prompts/index";
 import { appendToneStyleSuffix, buildWritingStyleBlock } from "./prompts/toneStyle";
 import type { DictationToneStyle, ToneStyles, ToneAppCategory } from "./toneStyle";
+import type { ChineseScriptTarget } from "../utils/chineseScript";
 import { SOURCE_FIDELITY_RULE } from "../helpers/sourceFidelity.js";
 import {
   CONNECTOR_NAMES,
@@ -26,9 +27,16 @@ export function getCleanupSystemPrompt(
   customDictionary?: string[],
   language?: string,
   uiLanguage?: string,
-  toneStyle?: DictationToneStyle | null
+  toneStyle?: DictationToneStyle | null,
+  cleanupScript?: ChineseScriptTarget
 ): string {
-  const prompt = resolvePrompt("cleanup", { agentName, language, customDictionary, uiLanguage });
+  const prompt = resolvePrompt("cleanup", {
+    agentName,
+    language,
+    cleanupScript,
+    customDictionary,
+    uiLanguage,
+  });
   // A custom cleanup prompt is the user's own instruction, which the tone's
   // priority sentence would override; Cloud cleanup skips the tone the same way.
   if (useSettingsStore.getState().customPrompts.cleanup) return prompt;

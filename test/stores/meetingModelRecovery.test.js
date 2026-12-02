@@ -609,6 +609,39 @@ for (const admitted of [true, false]) {
   });
 }
 
+test("manual Record takes over an automatic resume while its saved transcript is loading", async (t) => {
+  const { store, starts, api, micRequests, useSettingsStore } = await setup(t);
+  useSettingsStore.setState({ meetingParakeetModel: installed });
+  store.useMeetingRecordingStore.setState({ recordingNoteId: startArgs.noteId });
+  const reading = Promise.withResolvers();
+  const finishRead = Promise.withResolvers();
+  const getNote = api.getNote;
+  api.getNote = async (id) => {
+    api.getNote = getNote;
+    reading.resolve();
+    await finishRead.promise;
+    return getNote(id);
+  };
+
+  const args = { ...startArgs, noteTranscript: "Earlier transcript" };
+  let automatic = true;
+  const detected = store.startRecording({
+    ...args,
+    startSource: "calendar-join",
+    canAutoStart: () => automatic,
+  });
+  await reading.promise;
+  automatic = false;
+  const manual = store.startRecording({ ...args, startSource: "record-button" });
+  assert.equal(micRequests(), 0);
+  finishRead.resolve();
+  assert.deepEqual(await Promise.all([detected, manual]), [true, true]);
+  assert.deepEqual(
+    starts.map(({ startSource }) => startSource),
+    ["record-button"]
+  );
+});
+
 test("a manual takeover refuses a newly configured route while workspace policy is unresolved", async (t) => {
   const { vite, store, api, starts, micRequests, useSettingsStore } = await setup(t);
   const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");

@@ -225,7 +225,6 @@ private extension KeyboardViewController {
   var touchTestIsTablet: Bool { metrics == .tablet }
   var touchTestLandscapeKeyHeight: CGFloat { KeyboardMetrics.landscape.keyHeight }
   var touchTestKeyboardHeight: CGFloat { metrics.keyboardHeight }
-  var touchTestStripTop: CGFloat { metrics.stripTop }
   var touchTestReviewExtraHeight: CGFloat { Metrics.agentReviewExtraHeight }
   var touchTestHeightConstant: CGFloat? { keyboardHeightConstraint?.constant }
   var touchTestLetters: [KeyButton] { characterButtons }
@@ -234,6 +233,13 @@ private extension KeyboardViewController {
   var touchTestShift: Bool { isShiftEnabled }
   var touchTestBuiltWithGlobe: Bool { keysBuiltWithGlobe }
   var touchTestToolbar: UIView { topBar }
+  var touchTestAgentButton: KeyButton { agentButton }
+  var touchTestPreviewFrame: CGRect { keyPopup.convert(keyPopup.bounds, to: view) }
+  var touchTestVisibleRowHeights: [CGFloat] {
+    if isNumberPadShown { return numberPadStack.arrangedSubviews.map { $0.bounds.height } }
+    let page = [lettersRowsStack, numbersRowsStack, symbolsRowsStack].first { !$0.isHidden }
+    return (page?.arrangedSubviews.map { $0.bounds.height } ?? []) + [touchTestReturn.bounds.height]
+  }
   func touchTestShowReviewCard(_ shown: Bool) {
     isAgentReviewShown = shown
     applyKeyboardHeight()
@@ -395,6 +401,7 @@ private enum KeyboardTouchTests {
     }
     checkFieldAwareKeys(&checks)
     checkLayoutChanges(&checks)
+    checkHostLayout(&checks)
     checkTyping(&checks)
     checkRollover(&checks)
     checkEdgeTouchDelay(&checks)
@@ -642,6 +649,14 @@ private enum KeyboardTouchTests {
     // Layout rounds a half-point margin (6.5pt) to the pixel grid: half a pixel either way.
     // These views have no screen, so a pixel is a whole point here.
     let rounding = 0.5 / max(root.contentScaleFactor, 1) + 0.01
+    if !landscape && !controller.touchTestIsTablet {
+      let pill = controller.uiTestPillFrame
+      let gapBelow = rows.convert(rows.bounds, to: root).minY - pill.maxY
+      checks.check(
+        "\(layout): dictation pill has a row gap above and below (\(pill.minY), \(gapBelow))",
+        gapBelow > 0 && abs(pill.minY - gapBelow) <= rounding
+      )
+    }
     checks.check(
       "\(layout): rows keep the keyboard's padding",
       abs(rows.frame.minX - padding.side) <= rounding
@@ -731,6 +746,48 @@ private enum KeyboardTouchTests {
     checks.check("twitter 123: return", !twitterKeyboard.touchTestReturn.isHidden && shortcuts().isEmpty)
     twitterKeyboard.touchTestTapMode()
     checks.check("twitter back on letters: @ and # again", shortcuts() == ["@", "#"])
+  }
+
+  @MainActor
+  static func checkHostLayout(_ checks: inout TouchChecks) {
+    TestEnvironment.reset()
+    defer { TestEnvironment.reset() }
+
+    for (width, tablet) in [(CGFloat(852), false), (CGFloat(1024), true)] {
+      TestEnvironment.tablet = tablet
+      TestEnvironment.landscape = !tablet
+      let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: width)
+      keyboard.touchTestAgentButton.isHidden = false
+      for button in [keyboard.touchTestOptionsButton, keyboard.touchTestAgentButton] {
+        let face = button.convert(button.bounds, to: keyboard.view)
+        let point = CGPoint(x: face.midX, y: face.minY - 6)
+        let hit = keyboard.view.hitTest(point, with: nil)
+        checks.check("\(width)pt: top padding routes to \(button.accessibilityLabel ?? "button")",
+                     hit?.isDescendant(of: button) == true)
+      }
+      if !tablet {
+        keyboard.touchTestPressLetter(0)
+        let firstKey = keyboard.touchTestLetters[0]
+        let face = firstKey.convert(firstKey.bounds, to: keyboard.view)
+        let preview = keyboard.touchTestPreviewFrame
+        checks.check("landscape: first key's 50pt preview head clears the keys",
+                     preview.minY >= 0 && preview.minY + 50 <= face.minY + 0.5)
+        checks.check("landscape: edge preview stays aligned with its key", abs(preview.minX - face.minX) < 0.5)
+      }
+    }
+
+    TestEnvironment.reset()
+    func checkRows(_ keyboard: KeyboardViewController, _ name: String) {
+      let heights = keyboard.touchTestVisibleRowHeights
+      // A 259pt host leaves 161pt for four rows after the toolbar, padding and gaps.
+      checks.check("259pt host: four evenly sized \(name) rows (\(heights))",
+                   heights.count == 4 && heights.allSatisfy { (40...41).contains($0) })
+    }
+    for page: TestPage in [.letters, .numbers, .symbols] {
+      checkRows(KeyboardViewController.makeLaidOutKeyboard(width: 402, page: page, height: 259), "\(page)")
+    }
+    TestEnvironment.proxy.keyboardType = .numberPad
+    checkRows(KeyboardViewController.makeLaidOutKeyboard(width: 402, height: 259), "number pad")
   }
 
   /// Layout follows rotation, the globe key, the real width, a short view and the review card.
@@ -824,7 +881,7 @@ private enum KeyboardTouchTests {
     // A docked iPad keyboard keeps the height it had before the rebuild.
     TestEnvironment.tablet = true
     let tablet = KeyboardViewController.makeLaidOutKeyboard(width: 1024)
-    checks.check("iPad: 309pt, with a gap above the toolbar", tablet.touchTestIsTablet && tablet.touchTestKeyboardHeight == 309 && tablet.touchTestStripTop > 0)
+    checks.check("iPad: 309pt, with a gap above the toolbar", tablet.touchTestIsTablet && tablet.touchTestKeyboardHeight == 309 && tablet.uiTestPillFrame.minY > 0)
     let floating = KeyboardViewController.makeLaidOutKeyboard(width: 320)
     checks.check("floating iPad keyboard: phone metrics", !floating.touchTestIsTablet)
   }
