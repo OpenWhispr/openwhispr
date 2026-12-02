@@ -182,8 +182,10 @@ const MEETING_MIC_PRIMARY_AUDIO_CONSTRAINTS = {
   autoGainControl: false,
 } as const;
 
-// Hand the worklet every channel of the stream: it mixes them down itself,
-// keeping a voice on one channel at full level (see meetingWorkletSource.ts).
+// The worklet mixes channels down itself, keeping a voice on one channel at
+// full level (meetingWorkletSource.ts), so its node must hand over every channel.
+// "max" is the default; it is spelled out so the node can't be made mono (Web
+// Audio's 0.5·(L+R)) without that showing here.
 const MEETING_WORKLET_NODE_OPTIONS: AudioWorkletNodeOptions = {
   channelCountMode: "max",
 };
@@ -2006,6 +2008,9 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
             nextSource.connect(micProcessor);
             if (micAnalyser) nextSource.connect(micAnalyser);
             micSource?.disconnect();
+            // A new device can carry its voice on another channel; the
+            // worklet's mixer starts over rather than keep the old one's state.
+            micProcessor.port.postMessage("reset");
             previous?.getTracks().forEach((track) => track.stop());
             micSource = nextSource;
             micStream = replacement;

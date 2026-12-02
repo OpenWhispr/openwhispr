@@ -141,9 +141,17 @@ async function pendingStartup(
   };
   installMicCaptureGlobals(t);
   const acquire = navigator.mediaDevices.getUserMedia;
+  const micTracks = [];
   navigator.mediaDevices.getUserMedia = async (...args) => {
     const stream = await acquire(...args);
-    for (const track of stream.getTracks()) track.stop = () => (stoppedTracks += 1);
+    for (const track of stream.getTracks()) {
+      track.stop = () => (stoppedTracks += 1);
+      track.listeners ??= {};
+      track.addEventListener = (type, listener) =>
+        (track.listeners[type] ??= new Set()).add(listener);
+      track.removeEventListener = (type, listener) => track.listeners[type]?.delete(listener);
+      micTracks.push(track);
+    }
     captured.resolve();
     return stream;
   };
@@ -162,6 +170,12 @@ async function pendingStartup(
     constructor(...args) {
       super(...args);
       this.args = args;
+      this.posted = [];
+      const post = this.port.postMessage;
+      this.port.postMessage = (message) => {
+        this.posted.push(message);
+        post.call(this.port, message);
+      };
       worklets.push(this);
     }
   };
@@ -193,6 +207,7 @@ async function pendingStartup(
       await Promise.all([preparing, starting]);
     },
     worklets,
+    micTracks,
     speak: (samples) => worklets[0]?.port.onmessage?.({ data: new Int16Array(samples).buffer }),
     speakSystem: (samples) =>
       worklets.at(-1)?.port.onmessage?.({ data: new Int16Array(samples).buffer }),
@@ -426,6 +441,34 @@ test("meeting mic and system loopback worklets ask Web Audio for every channel",
     assert.equal(worklet.args[2]?.channelCountMode, "max", `${label} worklet gets every channel`);
     assert.equal(worklet.args[2]?.channelCount, undefined, `${label} worklet isn't forced mono`);
   }
+  await session.store.stopRecording();
+});
+
+test("mic recovery tells the meeting worklet to start its channel mix over", async (t) => {
+  const session = await pendingStartup(t);
+  await session.finish();
+  const micWorklet = session.worklets[0];
+  const [track] = session.micTracks;
+  assert.ok(track?.listeners?.ended?.size, "recovery watches the microphone track");
+  const replacement = {
+    readyState: "live",
+    label: "Replacement Mic",
+    stop() {},
+    getSettings: () => ({}),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  navigator.mediaDevices.getUserMedia = async () => ({
+    getTracks: () => [replacement],
+    getAudioTracks: () => [replacement],
+    getVideoTracks: () => [],
+  });
+  track.readyState = "ended";
+  for (const listener of track.listeners.ended) listener();
+  for (let i = 0; i < 100 && !micWorklet.posted.includes("reset"); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(micWorklet.posted, ["reset"], "the mic worklet is reset once, and not stopped");
   await session.store.stopRecording();
 });
 
