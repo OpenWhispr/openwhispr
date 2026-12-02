@@ -2012,12 +2012,10 @@ class IPCHandlers {
   }
 
   // A pack switched off with WHISPER_*_ENABLED=false is never used, so the GPU
-  // card must not call it ready. A Remove that couldn't delete the files leaves
-  // a pack in this state (#3511).
-  _whisperGpuPackUsable(manager, enabledEnvVar) {
-    return (
-      !!manager?.isDownloaded() && (process.env[enabledEnvVar] || "").toLowerCase() !== "false"
-    );
+  // card must not call it ready or ask to re-download it. A Remove that
+  // couldn't delete the files leaves a pack in this state (#3511).
+  _whisperGpuPackEnabled(enabledEnvVar) {
+    return (process.env[enabledEnvVar] || "").toLowerCase() !== "false";
   }
 
   // A bundled whisper-server built for the GPU runs on it with no pack (#2168),
@@ -5768,11 +5766,12 @@ class IPCHandlers {
       if (!this.whisperCudaManager) {
         return { downloaded: false, needsUpdate: false, downloading: false, path: null, gpuInfo };
       }
+      const enabled = this._whisperGpuPackEnabled("WHISPER_CUDA_ENABLED");
       return {
-        downloaded: this._whisperGpuPackUsable(this.whisperCudaManager, "WHISPER_CUDA_ENABLED"),
-        needsUpdate: this.whisperCudaManager.needsUpdate(),
+        downloaded: enabled && this.whisperCudaManager.isDownloaded(),
+        needsUpdate: enabled && this.whisperCudaManager.needsUpdate(),
         downloading: this.whisperCudaManager.isDownloading(),
-        path: this.whisperCudaManager.getCudaBinaryPath(),
+        path: enabled ? this.whisperCudaManager.getCudaBinaryPath() : null,
         gpuInfo,
         ...this._whisperGpuFailureStatus("cuda"),
         inUse: this.whisperManager.resolveGpuPackInUse() === "cuda",
@@ -5817,6 +5816,9 @@ class IPCHandlers {
 
     ipcMain.handle("delete-cuda-whisper-binary", async () => {
       if (!this.whisperCudaManager) return { success: false };
+      if (this.whisperCudaManager.isSupported?.() === false) {
+        return { success: false, error: "Not supported on this platform" };
+      }
       const reloadModel = this._whisperReloadModel();
       // Stop the server first so the running binary can be deleted on Windows
       await this.whisperManager.stopServer().catch(() => {});
@@ -5839,9 +5841,10 @@ class IPCHandlers {
       const { detectVulkanGpu } = require("../utils/vulkanDetection");
       const { detectNvidiaGpu } = require("../utils/gpuDetection");
       const [vulkan, gpuInfo] = await Promise.all([detectVulkanGpu(), detectNvidiaGpu()]);
+      const enabled = this._whisperGpuPackEnabled("WHISPER_VULKAN_ENABLED");
       return {
-        downloaded: this._whisperGpuPackUsable(this.whisperVulkanManager, "WHISPER_VULKAN_ENABLED"),
-        needsUpdate: this.whisperVulkanManager?.needsUpdate() ?? false,
+        downloaded: enabled && (this.whisperVulkanManager?.isDownloaded() ?? false),
+        needsUpdate: enabled && (this.whisperVulkanManager?.needsUpdate() ?? false),
         downloading: this.whisperVulkanManager?.isDownloading() ?? false,
         vulkan,
         hasNvidiaGpu: gpuInfo.hasNvidiaGpu,
@@ -5887,6 +5890,9 @@ class IPCHandlers {
 
     ipcMain.handle("delete-vulkan-whisper-binary", async () => {
       if (!this.whisperVulkanManager) return { success: false };
+      if (this.whisperVulkanManager.isSupported?.() === false) {
+        return { success: false, error: "Not supported on this platform" };
+      }
       const reloadModel = this._whisperReloadModel();
       // Stop the server first so the running binary can be deleted on Windows
       await this.whisperManager.stopServer().catch(() => {});

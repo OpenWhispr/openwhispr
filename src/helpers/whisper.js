@@ -265,15 +265,20 @@ class WhisperManager extends EventEmitter {
   // runs on it; while a pack change restarts the server, it names the target),
   // else the installed pack that fell back to CPU, CUDA first, so its reason
   // and Retry show. null when neither applies (no pack, or a pack opted out
-  // with WHISPER_*_ENABLED=false that never failed): the card then chooses
-  // which pack to offer.
+  // with WHISPER_*_ENABLED=false): the card then chooses which pack to offer.
   resolveGpuPackInUse() {
     const { useCuda, useVulkan } = this.resolveGpuStartOptions();
     if (useCuda) return "cuda";
     if (useVulkan) return "vulkan";
     const failed = this.getFailedGpuBackends();
-    if (failed.includes("cuda") && this._cudaBinaryManager?.isDownloaded()) return "cuda";
-    if (failed.includes("vulkan") && this._vulkanBinaryManager?.isDownloaded()) return "vulkan";
+    const cudaEnabled = (process.env.WHISPER_CUDA_ENABLED || "").toLowerCase() !== "false";
+    const vulkanEnabled = (process.env.WHISPER_VULKAN_ENABLED || "").toLowerCase() !== "false";
+    if (cudaEnabled && failed.includes("cuda") && this._cudaBinaryManager?.isDownloaded()) {
+      return "cuda";
+    }
+    if (vulkanEnabled && failed.includes("vulkan") && this._vulkanBinaryManager?.isDownloaded()) {
+      return "vulkan";
+    }
     return null;
   }
 

@@ -90,7 +90,7 @@ class WhisperCudaManager extends GpuBinaryManager {
     }
     const { deletedCount, freedBytes, error } = await super.delete();
     return {
-      success: !error && deletedCount > 0,
+      success: !error,
       deleted_count: deletedCount,
       freed_bytes: freedBytes,
       freed_mb: Math.round(freedBytes / (1024 * 1024)),

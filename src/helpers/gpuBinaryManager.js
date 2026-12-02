@@ -293,23 +293,28 @@ class GpuBinaryManager {
     const assetConfig = this._getAssetConfig();
     if (!assetConfig) return { deletedCount: 0, freedBytes: 0, error: null };
 
-    let deletedCount = 0;
-    let freedBytes = 0;
-    let entries = [];
-    try {
-      entries = await fsPromises.readdir(this.binDir);
-    } catch {
-      // Pack directory may not exist
-    }
-    for (const entry of entries) {
+    const measureDir = async () => {
+      let count = 0;
+      let bytes = 0;
+      let entries = [];
       try {
-        const stats = await fsPromises.stat(path.join(this.binDir, entry));
-        freedBytes += stats.size;
-        deletedCount++;
+        entries = await fsPromises.readdir(this.binDir);
       } catch {
-        // Still deleted with the directory below
+        return { count: 0, bytes: 0 };
       }
-    }
+      for (const entry of entries) {
+        try {
+          const stats = await fsPromises.stat(path.join(this.binDir, entry));
+          bytes += stats.size;
+          count++;
+        } catch {
+          // Entry disappeared or is unreadable
+        }
+      }
+      return { count, bytes };
+    };
+
+    const before = await measureDir();
 
     let rmError = null;
     try {
@@ -325,6 +330,10 @@ class GpuBinaryManager {
       rmError = err;
     }
 
+    const after = rmError ? await measureDir() : { count: 0, bytes: 0 };
+    const deletedCount = Math.max(0, before.count - after.count);
+    const freedBytes = Math.max(0, before.bytes - after.bytes);
+
     // Leftover companion libraries alone can't run, so only the binary counts
     if (fs.existsSync(path.join(this.binDir, assetConfig.outputName))) {
       const error = rmError?.message || "pack binary is still on disk";
@@ -332,11 +341,23 @@ class GpuBinaryManager {
         error,
         code: rmError?.code,
         path: this.binDir,
+        deletedCount,
+        freedBytes,
       });
       return { deletedCount, freedBytes, error };
     }
 
-    debugLogger.info(`${this.config.name} binary deleted`, { deletedCount, freedBytes });
+    if (rmError) {
+      debugLogger.warn(`${this.config.name} binary deleted, but leftover files remain`, {
+        error: rmError.message,
+        code: rmError.code,
+        path: this.binDir,
+        deletedCount,
+        freedBytes,
+      });
+    } else {
+      debugLogger.info(`${this.config.name} binary deleted`, { deletedCount, freedBytes });
+    }
     return { deletedCount, freedBytes, error: null };
   }
 }
@@ -418,12 +439,19 @@ function detectOrphanedGpuPacks(packs) {
 // Vulkan): while one of them works, the other is never used and Settings
 // shows only the working one, so an outdated sibling isn't worth a notice.
 function detectOutdatedGpuPacks(packs) {
+  const isEnabled = (envVar) => (process.env[envVar] || "").toLowerCase() !== "false";
   return packs
     .filter(
       ({ manager, enabledEnvVar, group }) =>
-        (process.env[enabledEnvVar] || "").toLowerCase() !== "false" &&
+        isEnabled(enabledEnvVar) &&
         manager.needsUpdate() &&
-        !packs.some((other) => group && other.group === group && other.manager.isDownloaded())
+        !packs.some(
+          (other) =>
+            group &&
+            other.group === group &&
+            isEnabled(other.enabledEnvVar) &&
+            other.manager.isDownloaded()
+        )
     )
     .map(({ manager }) => manager.config.name);
 }

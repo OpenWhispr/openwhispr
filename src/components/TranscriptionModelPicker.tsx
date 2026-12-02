@@ -472,6 +472,7 @@ interface GpuWarningRowProps {
   actionLabel: string;
   onAction: () => void;
   onRemove: () => void;
+  disabled?: boolean;
   children?: ReactNode;
 }
 
@@ -481,6 +482,7 @@ function GpuWarningRow({
   actionLabel,
   onAction,
   onRemove,
+  disabled = false,
   children,
 }: GpuWarningRowProps) {
   const { t } = useTranslation();
@@ -492,13 +494,19 @@ function GpuWarningRow({
           <p className="text-xs font-medium text-foreground">{title}</p>
           <p className="mt-0.5 text-xs leading-snug text-muted-foreground">{description}</p>
           {children}
-          <Button onClick={onAction} size="sm" className="mt-2 h-7 px-3 text-xs">
+          <Button
+            onClick={onAction}
+            disabled={disabled}
+            size="sm"
+            className="mt-2 h-7 px-3 text-xs"
+          >
             {actionLabel}
           </Button>
         </div>
       </div>
       <Button
         onClick={onRemove}
+        disabled={disabled}
         size="sm"
         variant="ghost"
         className="h-6 shrink-0 px-2 text-xs text-muted-foreground hover:text-destructive"
@@ -607,6 +615,9 @@ export default function TranscriptionModelPicker({
   // pending call here will report its end: its status is polled instead
   const [gpuResumedDownload, setGpuResumedDownload] = useState(false);
   const gpuDownloadCancelledRef = useRef(false);
+  // Remove awaits server stop and ~1.5 s of delete retries on locked Windows files
+  const [gpuDeleting, setGpuDeleting] = useState(false);
+  const gpuDeletingRef = useRef(false);
   // A server reload with the new backend is in flight (Vulkan cold starts are slow)
   const [gpuActivating, setGpuActivating] = useState(false);
   // Live truth from the running server; "active" is never inferred from a download
@@ -1117,6 +1128,7 @@ export default function TranscriptionModelPicker({
   }, [readGpuStatus]);
 
   const handleGpuDownload = async () => {
+    if (gpuDeletingRef.current) return;
     setGpuDownloading(true);
     setGpuDownloadError(null);
     setGpuRemoveFailure(null);
@@ -1142,6 +1154,7 @@ export default function TranscriptionModelPicker({
   };
 
   const handleGpuRetry = async () => {
+    if (gpuDeletingRef.current) return;
     setGpuFailed(false);
     setGpuRemoveFailure(null);
     const result = await window.electronAPI?.whisperGpuRetry?.();
@@ -1149,22 +1162,33 @@ export default function TranscriptionModelPicker({
   };
 
   const handleGpuDelete = async () => {
+    if (gpuDeletingRef.current) return;
+    gpuDeletingRef.current = true;
+    setGpuDeleting(true);
     setGpuRemoveFailure(null);
     const removedBackendName = gpuBackendName;
-    const result =
-      gpuBackend === "cuda"
-        ? await window.electronAPI?.deleteCudaWhisperBinary?.()
-        : await window.electronAPI?.deleteVulkanWhisperBinary?.();
-    if (result?.error) {
-      setGpuRemoveFailure({ backend: removedBackendName, path: result.path ?? null });
-    }
-    if (result?.success || result?.error) {
-      setGpuDownloaded(false);
-      setGpuFailed(false);
-      setGpuNeedsUpdate(false);
-      setGpuDownloadError(null);
-      setGpuActivating(false);
-      setGpuActive(false);
+    try {
+      const result =
+        gpuBackend === "cuda"
+          ? await window.electronAPI?.deleteCudaWhisperBinary?.()
+          : await window.electronAPI?.deleteVulkanWhisperBinary?.();
+      if (result?.error) {
+        setGpuRemoveFailure({ backend: removedBackendName, path: result.path ?? null });
+      }
+      if (result?.success || result?.error) {
+        setGpuDownloaded(false);
+        setGpuFailed(false);
+        setGpuNeedsUpdate(false);
+        setGpuDownloadError(null);
+        setGpuActivating(false);
+        setGpuActive(false);
+      }
+    } catch (error) {
+      logger.error("Failed to remove GPU pack", error);
+      setGpuRemoveFailure({ backend: removedBackendName, path: null });
+    } finally {
+      gpuDeletingRef.current = false;
+      setGpuDeleting(false);
     }
   };
 
@@ -1962,6 +1986,7 @@ export default function TranscriptionModelPicker({
                       actionLabel={t("gpu.retryActivation")}
                       onAction={handleGpuRetry}
                       onRemove={handleGpuDelete}
+                      disabled={gpuDeleting}
                     >
                       {gpuFailReason && (
                         <p
@@ -2005,6 +2030,7 @@ export default function TranscriptionModelPicker({
                       </div>
                       <Button
                         onClick={handleGpuDelete}
+                        disabled={gpuDeleting}
                         size="sm"
                         variant="ghost"
                         className="h-6 px-2 text-xs text-muted-foreground hover:text-destructive"
@@ -2020,6 +2046,7 @@ export default function TranscriptionModelPicker({
                     actionLabel={t("gpu.redownloadButton")}
                     onAction={handleGpuDownload}
                     onRemove={handleGpuDelete}
+                    disabled={gpuDeleting}
                   />
                 ) : (
                   <div className="flex items-start gap-2.5">
@@ -2034,6 +2061,7 @@ export default function TranscriptionModelPicker({
                       <div className="flex items-center gap-2 mt-1.5">
                         <Button
                           onClick={handleGpuDownload}
+                          disabled={gpuDeleting}
                           size="sm"
                           variant="default"
                           className="h-6 px-2.5 text-xs"
@@ -2068,6 +2096,23 @@ export default function TranscriptionModelPicker({
                       </p>
                     )}
                   </div>
+                )}
+              </div>
+            )}
+
+          {internalLocalProvider === "whisper" &&
+            !gpuDownloading &&
+            (gpuDismissed || !gpuBackend) &&
+            gpuRemoveFailure && (
+              <div className="rounded-md border border-border bg-surface-1 p-2.5 text-xs leading-snug text-destructive">
+                <p>{t("gpu.removeFailed", { backend: gpuRemoveFailure.backend })}</p>
+                {gpuRemoveFailure.path && (
+                  <p
+                    dir="ltr"
+                    className="mt-1 break-all font-mono text-[11px] text-muted-foreground select-text"
+                  >
+                    {gpuRemoveFailure.path}
+                  </p>
                 )}
               </div>
             )}

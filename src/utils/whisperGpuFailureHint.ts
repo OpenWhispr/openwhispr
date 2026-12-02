@@ -1,8 +1,9 @@
 // The reason main saves when Windows refuses to start a GPU pack's binary
-// (describeLaunchError in whisperGpuFailureReason.js). Node names a launch
-// error libuv can't map, such as a binary Smart App Control or an App Control
-// policy blocks, UNKNOWN, and an access-denied refusal EPERM (#3511).
-const BLOCKED_LAUNCH_REASON = /^could not launch \((?:UNKNOWN|EPERM)\)$/;
+// (describeLaunchError / describeExitCode in whisperGpuFailureReason.js).
+// Node reports an unmapped CreateProcess failure such as Smart App Control or
+// an App Control policy as UNKNOWN, ERROR_ACCESS_DENIED as EPERM, and
+// ERROR_CANT_ACCESS_FILE / ERROR_ELEVATION_REQUIRED as EACCES (#3511).
+const BLOCKED_LAUNCH_REASON = /^could not launch \((?:UNKNOWN|EPERM|EACCES)\)$/;
 
 export function isGpuLaunchBlockedByWindows(
   reason: string | null | undefined,

@@ -1062,3 +1062,33 @@ test("a context step-down is recorded, so the server reports what it actually ha
   // prompt the server cannot take.
   assert.equal(manager.contextSize, 16384);
 });
+
+test("#3511: a launch error on Vulkan skips sibling Vulkan rungs and jumps straight to CPU", async () => {
+  const { manager, attempts, baseArgs, options } = makeLadder(() => false, {
+    contextSize: 32768,
+  });
+  manager.draftModelPath = "/models/draft.gguf";
+  manager._startWithBinary = async (binary, args) => {
+    const attempt = {
+      binary,
+      ctx: Number(args[args.indexOf("--ctx-size") + 1]),
+      draft: args.includes("-md"),
+    };
+    attempts.push(attempt);
+    if (binary === "/bin/vulkan") {
+      throw Object.assign(new Error("spawn UNKNOWN"), {
+        code: "UNKNOWN",
+        syscall: "spawn",
+        isLaunchError: true,
+      });
+    }
+  };
+
+  await manager._startWithGpuFallback(BINARIES, baseArgs, options, ["-md", "/models/draft.gguf"]);
+
+  assert.deepEqual(attempts, [
+    { binary: "/bin/vulkan", ctx: 32768, draft: true },
+    { binary: "/bin/cpu", ctx: 32768, draft: true },
+  ]);
+  assert.equal(manager.activeBackend, "cpu");
+});

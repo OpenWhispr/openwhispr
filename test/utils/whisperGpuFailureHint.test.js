@@ -12,6 +12,7 @@ test("#3511: a pack Windows refused to launch gets the Smart App Control hint", 
 
   assert.equal(isGpuLaunchBlockedByWindows(blocked("UNKNOWN"), "win32"), true);
   assert.equal(isGpuLaunchBlockedByWindows(blocked("EPERM"), "win32"), true);
+  assert.equal(isGpuLaunchBlockedByWindows(blocked("EACCES"), "win32"), true);
 });
 
 test("the hint stays off for other failures and other platforms", async () => {
@@ -25,5 +26,6 @@ test("the hint stays off for other failures and other platforms", async () => {
     false
   );
   assert.equal(isGpuLaunchBlockedByWindows(blocked("UNKNOWN"), "linux"), false);
+  assert.equal(isGpuLaunchBlockedByWindows(blocked("EACCES"), "linux"), false);
   assert.equal(isGpuLaunchBlockedByWindows(null, "win32"), false);
 });

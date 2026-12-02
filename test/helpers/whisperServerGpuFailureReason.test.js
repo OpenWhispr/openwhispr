@@ -417,6 +417,18 @@ test("#3511: a CPU binary that can't be launched fails with its error, without a
   assert.equal(manager.ready, false);
 });
 
+test("a CPU binary with an async spawn error (ENOENT) also skips the thread retry", async (t) => {
+  const manager = createManager(t);
+  behaviours.set(BINARY.cpu, { exit: { code: -2 } });
+
+  await assert.rejects(
+    manager._doStart(modelPath, {
+      threadResolution: { threads: 8, source: "auto", availableParallelism: 16 },
+    })
+  );
+  assert.equal(spawns.length, 1);
+});
+
 test("a Vulkan server that crashes on Windows reports the status code in hex", async (t) => {
   const manager = createManager(t);
   // A driver access violation prints nothing and exits with STATUS_ACCESS_VIOLATION

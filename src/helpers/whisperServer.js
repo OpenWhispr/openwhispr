@@ -829,8 +829,10 @@ class WhisperServerManager extends EventEmitter {
           }
         }
       }
-      // A binary that can't be launched fails the same way at any thread count
-      if (err !== launchError && shouldFallbackToDefaultThreads(threadResolution)) {
+      // A binary that can't be launched (sync spawn throw or negative libuv
+      // errno) fails the same way at any thread count
+      const isLaunchFailure = err === launchError || (typeof exitCode === "number" && exitCode < 0);
+      if (!isLaunchFailure && shouldFallbackToDefaultThreads(threadResolution)) {
         const defaultThreadResolution = createThreadResolution(
           null,
           "auto-fallback",
