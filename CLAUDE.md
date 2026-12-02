@@ -708,9 +708,9 @@ On GNOME Wayland, Electron's `globalShortcut` API doesn't work due to Wayland's 
 
 **IPC Integration**:
 
-- `get-hotkey-mode-info`: Returns `{ isUsingGnome, isUsingHyprland, isUsingNativeShortcut }` to renderer
-- UI hides activation mode selector when `isUsingNativeShortcut` is true
-- Forces tap-to-talk mode (push-to-talk not supported)
+- `get-hotkey-mode-info`: Returns the backend flags (`isUsingGnome`, `isUsingHyprland`, `isUsingKDE`, `isUsingNativeShortcut`) and Hold availability (`supportsPushToTalk`, `pushToTalkUnavailableReason`, `linuxInputAccessDenied`, `gnomeHoldReleaseKey`, `gnomeHoldInputAccessDenied`) to the renderer
+- Settings keeps the activation mode selector on Linux; elsewhere it hides it when `isUsingNativeShortcut` is true
+- Hold goes through the Global Shortcuts portal (GNOME 48+) and needs a hotkey with a regular key; see `gnomeShortcut.js` under Helper Modules for the modifier-first release
 
 **Hotkey Format Conversion**:
 
@@ -1135,7 +1135,7 @@ UI icons come from `src/components/icons/` (vendored Nucleo core outline compone
   - Uses native GNOME shortcuts via D-Bus and gsettings (no special permissions needed)
   - Hotkeys visible in GNOME Settings → Keyboard → Shortcuts → Custom
   - Default fallback: `F8` when `Control+Super` cannot be registered
-  - Push-to-talk unavailable (GNOME shortcuts only fire single toggle event)
+  - Hold uses the Global Shortcuts portal (GNOME 48+); gsettings shortcuts only fire a single toggle
   - Falls back to X11/globalShortcut if GNOME integration fails
   - D-Bus transport: `@homebridge/dbus-native` (pure JavaScript, no native addons)
 

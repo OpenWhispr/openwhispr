@@ -47,7 +47,8 @@ Module._load = function loadWithMocks(request, parent, isMain) {
   if (request === "electron") return electronStub;
   if (
     parent?.filename === handlersModulePath &&
-    (request.startsWith("./") || request.startsWith("../"))
+    (request.startsWith("./") || request.startsWith("../")) &&
+    request !== "./hotkeyList"
   ) {
     return anything();
   }
@@ -247,6 +248,14 @@ test("the GNOME Hold hint answers for the first of several requested hotkeys", a
   const info = await hotkeyModeInfo(GNOME, "linux", "Alt+Space, F9");
 
   assert.equal(info.gnomeHoldReleaseKey, "Space");
+});
+
+// The comma key is a valid hotkey, so a plain split on "," would ask about "Control+".
+test("the comma key survives the requested hotkey list", async () => {
+  const info = await hotkeyModeInfo(GNOME, "linux", "Control+,");
+
+  assert.equal(info.gnomeHoldReleaseKey, ",");
+  assert.equal(info.gnomeHoldInputAccessDenied, true);
 });
 
 for (const [label, backend, hotkey] of [

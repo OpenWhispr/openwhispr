@@ -48,18 +48,6 @@
 2. Ensure the correct input device is selected
 3. Linux doesn't have app-level microphone permissions like macOS/Windows
 
-### Hold keeps recording after I release the shortcut on GNOME
-
-GNOME doesn't report the release when you let go of a modifier before the shortcut's main key. With Ctrl+Shift+D, letting go of Ctrl first leaves recording on.
-
-OpenWhispr stops recording in any release order once it can read your keyboard. Add your user to the `input` group, then log out and back in:
-
-```bash
-sudo usermod -aG input $USER
-```
-
-Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and Shift are still down. A single-key shortcut such as F8 also works with Hold.
-
 ### Empty Transcriptions
 
 **Symptoms:** History shows "you" or empty entries
@@ -173,6 +161,18 @@ When you report the flicker, add `--log-level=debug` on its own line in the same
 3. Sign out and back in after installing or updating PipeWire packages
 4. Restart OpenWhispr and start meeting transcription again
 5. No screen-share chooser is expected for Linux system audio; OpenWhispr captures the default sink monitor directly through PipeWire
+
+### GNOME Hold Keeps Recording (Linux)
+
+GNOME doesn't report the release when you let go of a modifier before the shortcut's main key. With Ctrl+Shift+D, letting go of Ctrl first leaves recording on.
+
+OpenWhispr stops recording in any release order once it can read your keyboard. Add your user to the `input` group, then log out and back in:
+
+```bash
+sudo usermod -aG input $USER
+```
+
+Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and Shift are still down. A single-key shortcut such as F8 also works with Hold.
 
 ### Meeting Transcription Issues
 

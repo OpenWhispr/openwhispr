@@ -2775,7 +2775,7 @@
       "hotkey": {
         "activationMode": "Activation Mode",
         "gnomeHoldReleaseHint": "If recording doesn't stop when you let go, release {{key}} before the other keys.",
-        "gnomeHoldSetupTitle": "Release the keys in any order",
+        "gnomeHoldSetupTitle": "Recording can stop in any key order",
         "gnomeHoldSetupDescription": "With access to keyboard input devices, recording stops whichever key you release first.",
         "description": "The key combination that starts and stops voice dictation",
         "resetToDefault": "Reset to {{hotkey}}",

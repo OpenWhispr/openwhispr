@@ -2780,9 +2780,9 @@
       },
       "hotkey": {
         "activationMode": "Mode d'activation",
-        "gnomeHoldReleaseHint": "Si l’enregistrement ne s’arrête pas quand vous relâchez, relâchez {{key}} avant les autres touches.",
-        "gnomeHoldSetupTitle": "Relâchez les touches dans n’importe quel ordre",
-        "gnomeHoldSetupDescription": "Avec l’accès aux périphériques de saisie clavier, l’enregistrement s’arrête quelle que soit la touche relâchée en premier.",
+        "gnomeHoldReleaseHint": "Si l'enregistrement ne s'arrête pas quand vous relâchez les touches, relâchez d'abord {{key}}.",
+        "gnomeHoldSetupTitle": "L'enregistrement peut s'arrêter quel que soit l'ordre des touches",
+        "gnomeHoldSetupDescription": "Avec l'accès aux périphériques de saisie clavier, l'enregistrement s'arrête quelle que soit la touche relâchée en premier.",
         "description": "La combinaison de touches qui démarre et arrête la dictée vocale",
         "resetToDefault": "Réinitialiser à {{hotkey}}",
         "title": "Raccourci de dictée",

@@ -1998,9 +1998,9 @@
       },
       "hotkey": {
         "activationMode": "Modo de ativação",
-        "gnomeHoldReleaseHint": "Se a gravação não parar ao soltar, solte {{key}} antes das outras teclas.",
-        "gnomeHoldSetupTitle": "Solte as teclas por qualquer ordem",
-        "gnomeHoldSetupDescription": "Com acesso aos dispositivos de entrada do teclado, a gravação para seja qual for a tecla que soltar primeiro.",
+        "gnomeHoldReleaseHint": "Se a gravação não parar ao soltar as teclas, solte {{key}} primeiro.",
+        "gnomeHoldSetupTitle": "A gravação pode parar independentemente da ordem das teclas",
+        "gnomeHoldSetupDescription": "Com acesso aos dispositivos de entrada do teclado, a gravação é interrompida, seja qual for a tecla que você soltar primeiro.",
         "description": "A combinação de teclas que inicia e para o ditado por voz",
         "resetToDefault": "Redefinir para {{hotkey}}",
         "title": "Atalho de ditado",

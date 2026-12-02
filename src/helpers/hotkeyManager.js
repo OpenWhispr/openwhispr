@@ -597,10 +597,10 @@ class HotkeyManager extends EventEmitter {
   // offers the input group when access is what's missing.
   getGnomeHoldReleaseHelp(hotkey = this.currentHotkey) {
     const none = { releaseKey: null, inputAccessDenied: false };
-    if (!this.isUsingGnome() || !hotkey?.includes("+") || isModifierOnlyHotkey(hotkey)) {
+    // supportsPushToTalk already refuses modifier-only hotkeys on GNOME.
+    if (!this.isUsingGnome() || !hotkey?.includes("+") || !this.supportsPushToTalk(hotkey)) {
       return none;
     }
-    if (!this.supportsPushToTalk(hotkey)) return none;
     const probe = this.nativeListenerProbe?.();
     if (!probe || probe.available) return none;
     return {

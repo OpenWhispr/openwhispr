@@ -1,7 +1,7 @@
 /* Feeds the evdev listener a held Ctrl+Shift+D released in each order. GNOME's
  * portal sends no Deactivated when a modifier comes up before D, so in Hold this
- * listener's KEY_UP is what stops the recording, and it must come as soon as
- * the first key of the chord is released. */
+ * listener's KEY_UP is what stops the recording: not while the chord is held,
+ * and as soon as the first of its keys is released. */
 #define main listener_main
 #include "../../resources/linux-key-listener.c"
 #undef main
@@ -11,6 +11,7 @@ static void press_chord(void) {
     handle_key_event(KEY_LEFTSHIFT, 1);
     handle_key_event(KEY_D, 1);
     handle_key_event(KEY_D, 2); /* autorepeat while held */
+    printf("-- held\n");
 }
 
 int main(void) {

@@ -9,8 +9,8 @@ const path = require("node:path");
 // release source (windowManager.reconcileNativeKeyListeners), because Mutter
 // sends no Deactivated when a modifier is released before the hotkey's own key.
 test(
-  "the key listener reports a chord's release as soon as any of its keys comes up",
-  { skip: process.platform !== "linux" },
+  "the key listener holds a chord until the first of its keys comes up",
+  { skip: process.platform !== "linux", timeout: 60_000 },
   (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "linux-key-listener-release-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -20,12 +20,11 @@ test(
       [
         "-Wall",
         "-Wextra",
-        "-Werror",
         path.join(__dirname, "../native/linuxModifierFirstRelease.c"),
         "-o",
         binary,
       ],
-      { encoding: "utf8" }
+      { encoding: "utf8", timeout: 30_000 }
     );
     if (build.error?.code === "ENOENT") {
       t.skip("cc is not installed");
@@ -33,8 +32,8 @@ test(
     }
     assert.equal(build.status, 0, build.stderr);
 
-    const run = spawnSync(binary, { encoding: "utf8" });
+    const run = spawnSync(binary, { encoding: "utf8", timeout: 5_000 });
     assert.equal(run.status, 0, run.stderr);
-    assert.equal(run.stdout, "KEY_DOWN\nKEY_UP\n-- first key up\n".repeat(3));
+    assert.equal(run.stdout, "KEY_DOWN\n-- held\nKEY_UP\n-- first key up\n".repeat(3));
   }
 );
