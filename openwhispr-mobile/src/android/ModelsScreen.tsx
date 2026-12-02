@@ -185,9 +185,7 @@ export function ModelsContent({ onNavigate }: { onNavigate?: () => void } = {}) 
                   />
                   {(expandedModel === id || progress[id] !== undefined) && (
                     <>
-                      <Text style={styles.caption}>
-                        {modelDescription(id, t)}
-                      </Text>
+                      <Text style={styles.caption}>{modelDescription(id, t)}</Text>
                       {!languageSupported && (
                         <Text style={styles.body}>
                           {speechLanguageError(id as AndroidSpeechModelId)}
