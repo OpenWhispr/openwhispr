@@ -4437,7 +4437,8 @@ declare global {
       meetingNoteClosed?: (noteSessionId: string) => Promise<void>;
       getPendingNoteNavigation?: () => Promise<{
         noteId: number;
-        folderId: number | null;
+        folderId?: number | null;
+        recordingSessionId?: string;
       } | null>;
       onNoteNavigationPending?: (callback: () => void) => () => void;
       onPreviewText?: (callback: (text: string) => void) => () => void;

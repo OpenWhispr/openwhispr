@@ -317,6 +317,29 @@ for (const unavailable of [null, { ...NOTE, deleted_at: "2026-11-17T10:00:00Z" }
   });
 }
 
+test("returning to a recording opens its recovery copy", async (t) => {
+  const { vite } = await mount(
+    t,
+    null,
+    "automatic",
+    {},
+    { getPendingNoteNavigation: async () => ({ noteId: 8, recordingSessionId: "live" }) },
+    {
+      "/stores/meetingRecordingStore": `
+      const state = { isRecording: true, recordingNoteId: 9 };
+      export const getActiveRecordingSessionId = () => "live";
+      export const useMeetingRecordingStore = Object.assign((select) => select(state), {
+        getState: () => state,
+      });
+      export const useIsMeetingMode = () => false;
+      export const useIsNarrowWindow = () => false;
+    `,
+    }
+  );
+  const store = await vite.ssrLoadModule("/stores/noteStore.ts");
+  await until(() => store.getActiveNoteIdValue() === 9);
+});
+
 test("New chat from the menu opens a new chat, not the conversation Chat had open", async (t) => {
   const { vite } = await mount(t, null, "automatic", { agentEnabled: true });
   const { useChatTurnStore, selectChat } = await vite.ssrLoadModule("/stores/chatTurnStore.ts");

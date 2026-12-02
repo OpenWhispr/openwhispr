@@ -4807,6 +4807,7 @@
       "internalAttendeesConfirm": "Yes, start",
       "recordingDisabledByOrg": "Meeting recording is disabled by your organization.",
       "stoppedSarvamKeyChanged": "Recording stopped because the Sarvam API key changed.",
+      "recordingInAnotherNote": "Another note is recording. Stop that recording before starting one here.",
       "noteUnavailable": "This note isn't available any more, so recording didn't start.",
       "stoppedAccountChanged": "Recording stopped because you signed out or switched accounts.",
       "stoppedPolicyUnresolved": "Recording stopped because your organization's settings couldn't be checked.",

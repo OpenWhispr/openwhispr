@@ -225,7 +225,7 @@ test("a manual meeting start during a live recording surfaces that note, not a n
 
   await engine.startManualMeeting();
 
-  assert.deepEqual(noteNavigations, [{ noteId: 42 }]);
+  assert.deepEqual(noteNavigations, [{ noteId: 42, recordingSessionId: "s1" }]);
 });
 
 test("a live recording with no note id still blocks a second manual meeting", async () => {
@@ -1075,17 +1075,39 @@ test("a card closing on its own during a dictation holds the queue until the dic
   assert.equal(shown.length, 2);
 });
 
-test("a live recording keeps detection held whatever a note opened beside it reports", async () => {
-  const { engine, meetingNavigations } = createEngine();
-  engine.databaseManager = createJoinDatabase({ id: 41, folder_id: 7 }).databaseManager;
+for (const noteId of [40, null]) {
+  test(`calendar Join during a live recording preserves its note (${noteId})`, async () => {
+    const { engine, meetingNavigations, noteNavigations } = createEngine();
+    const { databaseManager, lookups, saved } = createJoinDatabase(null);
+    engine.databaseManager = databaseManager;
+    await engine.beginRecordingSession({ sessionId: "live", autoEndEligible: false, noteId });
+
+    await engine.joinCalendarMeeting("other");
+
+    assert.deepEqual(
+      noteNavigations,
+      noteId == null ? [] : [{ noteId, recordingSessionId: "live" }]
+    );
+    assert.deepEqual(meetingNavigations, []);
+    assert.deepEqual(lookups, []);
+    assert.deepEqual(saved, []);
+    assert.equal(engine._recordingSession.sessionId, "live");
+    engine.stop();
+  });
+}
+
+test("an explicit notes-only calendar join can open its note beside a live recording", async () => {
+  const { engine, meetingNavigations, noteNavigations } = createEngine();
+  engine.databaseManager = createJoinDatabase({
+    id: 41,
+    space_id: 1,
+    folder_id: 7,
+  }).databaseManager;
   await engine.beginRecordingSession({ sessionId: "live", autoEndEligible: false, noteId: 40 });
-  await engine.joinCalendarMeeting("other");
-  const id = meetingNavigations[0].noteSessionId;
-  engine.markMeetingNoteOnly(id);
-  assert.equal(engine._meetingModeActive, true, "the note opened, but the recording still runs");
-  engine.closeMeetingNote(id);
-  assert.equal(engine._meetingModeActive, true, "closing it doesn't end the recording's hold");
-  assert.equal(engine._recordingSession.sessionId, "live");
+  await engine.joinCalendarMeeting("other", "calendar-join", { notesOnly: true });
+  assert.deepEqual(noteNavigations, [{ noteId: 41, spaceId: 1, folderId: 7 }]);
+  assert.deepEqual(meetingNavigations, []);
+  assert.equal(engine._recordingSession.noteId, 40);
   engine.stop();
 });
 

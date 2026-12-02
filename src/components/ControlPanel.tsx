@@ -73,6 +73,7 @@ import {
   getManagedTranscriptionResolution,
 } from "../services/managedTranscription";
 import {
+  getActiveRecordingSessionId,
   useIsMeetingMode,
   useIsNarrowWindow,
   useMeetingRecordingStore,
@@ -605,8 +606,13 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
         setActiveFolderId(data.folderId);
         initializeNotes(null, 50, data.folderId);
       }
-      setActiveNoteId(data.noteId);
-      void ensureNoteLoaded(data.noteId);
+      // A recording can move to a recovery copy if its original note disappears.
+      const noteId =
+        data.recordingSessionId && data.recordingSessionId === getActiveRecordingSessionId()
+          ? (useMeetingRecordingStore.getState().recordingNoteId ?? data.noteId)
+          : data.noteId;
+      setActiveNoteId(noteId);
+      void ensureNoteLoaded(noteId);
       setActiveView("personal-notes");
     };
     drain();

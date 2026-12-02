@@ -86,7 +86,7 @@ for (const unresolvedPolicy of [false, true]) {
 
 async function pendingStartup(
   t,
-  { prewarm = false, loopback = false, canAutoStart, onDisplayRequest } = {}
+  { prewarm = false, loopback = false, canAutoStart, onDisplayRequest, noteId = null } = {}
 ) {
   const ready = Promise.withResolvers();
   const requested = Promise.withResolvers();
@@ -168,7 +168,7 @@ async function pendingStartup(
   const vite = await createRendererServer(t, { cachePrefix: "ow-meeting-startup-audio-" });
   const store = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
   const preparing = prewarm ? store.prepareTranscription() : Promise.resolve();
-  const starting = store.startRecording({ ...START_ARGS, canAutoStart });
+  const starting = store.startRecording({ ...START_ARGS, noteId, canAutoStart });
   t.after(async () => {
     ready.resolve(CONNECTED);
     availability.resolve({ success: true });
@@ -197,6 +197,29 @@ async function pendingStartup(
     resources: () => ({ stoppedTracks, closedContexts, mainStarts, mainStops }),
   };
 }
+
+test("only the owning note can reuse a starting or live recording", async (t) => {
+  const session = await pendingStartup(t, { noteId: 11 });
+  const start = (noteId, canAutoStart) =>
+    session.store.startRecording({ ...START_ARGS, noteId, canAutoStart });
+  assert.equal(await start(11), true);
+  assert.equal(await start(12), false);
+  const queued = start(12, () => true);
+  await session.finish();
+  assert.equal(await queued, false);
+  assert.equal(await start(12), false);
+  assert.equal(await start(11), true);
+  const state = session.store.useMeetingRecordingStore.getState();
+  assert.equal(state.recordingNoteId, 11);
+  assert.equal(state.error, "recordingInAnotherNote");
+  assert.equal(session.resources().mainStarts, 1);
+
+  await session.store.stopRecording();
+  assert.equal(await start(12), true);
+  assert.equal(session.store.useMeetingRecordingStore.getState().recordingNoteId, 12);
+  assert.equal(session.resources().mainStarts, 2);
+  await session.store.stopRecording();
+});
 
 for (const prewarm of [false, true]) {
   test(`microphone speech during ${prewarm ? "prewarming" : "cloud connection"} is delivered after startup`, async (t) => {

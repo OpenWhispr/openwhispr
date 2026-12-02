@@ -4248,6 +4248,7 @@
       "internalAttendeesConfirm": "是，开始",
       "recordingDisabledByOrg": "您的组织已禁用会议录音。",
       "stoppedSarvamKeyChanged": "Sarvam API 密钥已更改，录制已停止。",
+      "recordingInAnotherNote": "另一条笔记正在录音。请先停止该录音，再在此处开始录音。",
       "noteUnavailable": "此笔记已不可用，因此未开始录制。",
       "stoppedAccountChanged": "由于您已退出登录或切换了账号，录音已停止。",
       "stoppedPolicyUnresolved": "由于无法检查您的组织设置，录音已停止。",

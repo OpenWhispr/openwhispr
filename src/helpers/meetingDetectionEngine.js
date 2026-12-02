@@ -661,6 +661,17 @@ class MeetingDetectionEngine {
     return refusal;
   }
 
+  async _showActiveRecordingNote(options) {
+    const { sessionId, noteId } = this._recordingSession;
+    debugLogger.info("Meeting start ignored — a recording is live", { noteId }, "meeting");
+    if (noteId != null) {
+      await this.windowManager.queueNoteNavigation(
+        { noteId, recordingSessionId: sessionId },
+        options
+      );
+    }
+  }
+
   async startManualMeeting(options) {
     const refusal = await this._meetingStartRefusal(options?.startSource);
     if (refusal) {
@@ -671,12 +682,7 @@ class MeetingDetectionEngine {
 
     // A live meeting already owns a note: a second start would leave the recording
     // running in it behind a new, empty one. Surface the live note instead.
-    if (this._recordingSession) {
-      const { noteId } = this._recordingSession;
-      debugLogger.info("Manual meeting ignored — a recording is live", { noteId }, "meeting");
-      if (noteId != null) await this.windowManager.queueNoteNavigation({ noteId }, options);
-      return;
-    }
+    if (this._recordingSession) return this._showActiveRecordingNote(options);
 
     const activeEvents = this.databaseManager.getActiveEvents();
     if (activeEvents?.length > 0) {
@@ -732,6 +738,10 @@ class MeetingDetectionEngine {
     // opens the user's editable note, even when the invite refuses recording.
     if (code && trigger === "calendar-join" && getMeetingJoinUrl(event) && !options?.notesOnly)
       return attendeeRefusal;
+
+    if (this._recordingSession && !code && !options?.notesOnly) {
+      return this._showActiveRecordingNote(options);
+    }
 
     let note = this.databaseManager.getOwnNoteByCalendarEventId(event.id);
     let folderId = note?.folder_id ?? null;

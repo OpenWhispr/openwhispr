@@ -1133,17 +1133,20 @@ export interface StartRecordingArgs {
 
 export type StartRecordingResult = boolean | "cancelled";
 
-// Resolves false only when workspace policy refuses the recording or an automatic
-// start loses its consent. An automatic start cancelled before main setup, or an
-// explicit one cancelled before meeting admission while main's admission check is
-// available, reports "cancelled" so its note session can be released without
-// restoring the layout. Setup failures remain accepted and are reported through
-// the store.
+function acceptExistingRecording(noteId: number | null): boolean {
+  if (useMeetingRecordingStore.getState().recordingNoteId === noteId) return true;
+  reportMeetingError("recordingInAnotherNote");
+  return false;
+}
+
+// A different note cannot claim a recording that is already starting or live.
+// Cancellation before capture can release the request's note session without
+// restoring the layout. Setup errors are reported through the store.
 export async function startRecording(args: StartRecordingArgs): Promise<StartRecordingResult> {
-  if (isRecordingFlag && !isStartingFlag) return true;
-  // An automatic request must observe a pending start's outcome before its own
-  // note session can be released. Live recordings and explicit starts stay accepted.
-  if (isStartingFlag && !args.canAutoStart) return true;
+  // An automatic request waits for an in-progress start to settle.
+  if ((isRecordingFlag && !isStartingFlag) || (isStartingFlag && !args.canAutoStart)) {
+    return acceptExistingRecording(args.noteId);
+  }
   if (args.canAutoStart && !args.canAutoStart()) return false;
   if (awaitingMeetingAdmission) {
     if (awaitingMeetingAdmission.noteId === args.noteId) return awaitingMeetingAdmission.result;
@@ -1162,7 +1165,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
   let automaticStartCancelled = false;
   let recordingDisabled = false;
   const setup = meetingRecordingStartCoordinator.runStart(sessionId, async (startOperation) => {
-    if (isRecordingFlag || isStartingFlag) return;
+    if (isRecordingFlag || isStartingFlag) return acceptExistingRecording(args.noteId);
     const refresh = refreshEnterpriseIdentityForUse();
     if (refresh) {
       await refresh;
@@ -1221,7 +1224,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
       );
       return;
     }
-    if (isRecordingFlag || isStartingFlag) return;
+    if (isRecordingFlag || isStartingFlag) return acceptExistingRecording(args.noteId);
     if (args.canAutoStart && !args.canAutoStart()) {
       automaticStartSuppressed = true;
       return;
@@ -2237,9 +2240,9 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
     }
   });
   const result = setup
-    .then((): StartRecordingResult => {
+    .then((existingRecordingAccepted): StartRecordingResult => {
       if (automaticStartCancelled) return "cancelled";
-      return !recordingDisabled && !automaticStartSuppressed;
+      return existingRecordingAccepted ?? (!recordingDisabled && !automaticStartSuppressed);
     })
     .finally(() => {
       if (awaitingMeetingAdmission?.sessionId === sessionId) awaitingMeetingAdmission = null;
