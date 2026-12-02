@@ -46,7 +46,7 @@ for (const library of [
     const dir = makeBinDir(t, ["whisper-server-win32-x64.exe", library]);
     assert.throws(
       () => verifyNoGgmlBesideWhisperServer(dir),
-      new RegExp(`${library.replace(/\./g, "\\.")} must not ship`)
+      (error) => error.message.includes(`${library} must not ship`)
     );
   });
 }

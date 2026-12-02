@@ -135,9 +135,8 @@ test("afterPack fails a Windows package without the MSVC runtime beside llama-se
   });
   const { context, signed } = buildContext([], { appOutDir });
 
-  await assert.rejects(
-    afterPack(context),
-    new RegExp(`${WINDOWS_MSVC_RUNTIME_LIBRARIES[0].replace(/\./g, "\\.")}.*missing`)
+  await assert.rejects(afterPack(context), (error) =>
+    error.message.includes(`${WINDOWS_MSVC_RUNTIME_LIBRARIES[0]} missing from`)
   );
   assert.deepEqual(signed, []);
 });
