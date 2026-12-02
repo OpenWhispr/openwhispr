@@ -166,6 +166,9 @@ function getEntriesForPlatformArch(platformArch) {
 
 async function main() {
   console.log(`\n[llama-server] Using pinned version: ${LLAMA_CPP_TAG}`);
+  // Before the network, so an offline run still clears what crashes whisper-server
+  fs.mkdirSync(LLAMA_DIR, { recursive: true });
+  removeLegacyBinFiles();
   const release = await getRelease();
 
   if (!release) {
@@ -176,9 +179,6 @@ async function main() {
   }
 
   console.log(`\nDownloading llama-server binaries (${release.tag})...\n`);
-
-  fs.mkdirSync(LLAMA_DIR, { recursive: true });
-  removeLegacyBinFiles();
 
   const args = parseArgs();
 
