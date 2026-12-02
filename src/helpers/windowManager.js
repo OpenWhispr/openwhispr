@@ -124,6 +124,7 @@ class WindowManager {
     this._panelStartPosition = "bottom-right";
     this._activeHorizontalDirection = null;
     this._isDictatingToggle = false;
+    this.recordingWakeLock = getRecordingWakeLock();
     this._dictationLifecycleState = DICTATION_LIFECYCLE.IDLE;
     this._dictationAttempt = null;
     this._pendingMeetingNoteNavigation = null;
@@ -1093,7 +1094,7 @@ class WindowManager {
   syncUserRecording() {
     const recording = this._isDictatingToggle || Boolean(this.agentWindow?.isRecording());
     this.meetingDetectionEngine?.setUserRecording(recording);
-    getRecordingWakeLock().setActive("dictation", recording);
+    this.recordingWakeLock?.setActive("dictation", recording);
   }
 
   isDictationProcessing() {
