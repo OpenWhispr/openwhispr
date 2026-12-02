@@ -61,3 +61,25 @@ test("does not modify the environment it copies", () => {
   });
   assert.deepEqual(source, { PATH: "C:\\Windows" });
 });
+
+// whisper-server runs FFmpeg to convert uploads, so its folder leads PATH,
+// joined with the target platform's separator like the rest.
+test("puts FFmpeg's folder first on PATH with the platform's separator", () => {
+  const windows = buildWhisperSpawnEnv({
+    serverBinaryDir: "C:\\app\\resources\\bin",
+    ffmpegDir: "C:\\app\\ffmpeg",
+    usingCuda: false,
+    platform: "win32",
+    baseEnv: { PATH: "C:\\Windows" },
+  });
+  assert.equal(windows.PATH, "C:\\app\\ffmpeg;C:\\app\\resources\\bin;C:\\Windows");
+
+  const linux = buildWhisperSpawnEnv({
+    serverBinaryDir: "/app/bin",
+    ffmpegDir: "/app/ffmpeg",
+    usingCuda: false,
+    platform: "linux",
+    baseEnv,
+  });
+  assert.equal(linux.PATH, "/app/ffmpeg:/app/bin:/usr/bin");
+});

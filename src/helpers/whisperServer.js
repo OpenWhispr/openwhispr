@@ -163,6 +163,7 @@ function getGpuProofKey(gpuSignature, modelPath) {
 
 function buildWhisperSpawnEnv({
   serverBinaryDir,
+  ffmpegDir = null,
   usingCuda,
   platform = process.platform,
   baseEnv = process.env,
@@ -180,7 +181,8 @@ function buildWhisperSpawnEnv({
     env.GGML_NO_BACKTRACE = "1";
   }
 
-  env.PATH = serverBinaryDir + pathSep + (baseEnv.PATH || "");
+  env.PATH =
+    (ffmpegDir ? ffmpegDir + pathSep : "") + serverBinaryDir + pathSep + (baseEnv.PATH || "");
   if (platform === "linux" && usingCuda) {
     env.LD_LIBRARY_PATH = [serverBinaryDir, baseEnv.LD_LIBRARY_PATH].filter(Boolean).join(":");
   }
@@ -672,7 +674,11 @@ class WhisperServerManager extends EventEmitter {
     // Check for FFmpeg first - only use --convert flag if FFmpeg is available
     const ffmpegPath = this.getFFmpegPath();
     const serverBinaryDir = path.dirname(serverBinary);
-    const spawnEnv = buildWhisperSpawnEnv({ serverBinaryDir, usingCuda });
+    const spawnEnv = buildWhisperSpawnEnv({
+      serverBinaryDir,
+      ffmpegDir: ffmpegPath ? path.dirname(ffmpegPath) : null,
+      usingCuda,
+    });
 
     const args = buildWhisperServerArgs({
       modelPath,
@@ -687,10 +693,7 @@ class WhisperServerManager extends EventEmitter {
 
     // FFmpeg is required for pre-converting audio to 16kHz mono WAV
     this.canConvert = !!ffmpegPath;
-    if (ffmpegPath) {
-      const ffmpegDir = path.dirname(ffmpegPath);
-      spawnEnv.PATH = ffmpegDir + path.delimiter + spawnEnv.PATH;
-    } else {
+    if (!ffmpegPath) {
       debugLogger.warn("FFmpeg not found - whisper-server will only accept 16kHz mono WAV");
     }
 
