@@ -12,12 +12,14 @@
 #include <fcntl.h>
 #include <linux/input.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/epoll.h>
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
+#include <time.h>
 #include <unistd.h>
 
 #define MAX_DEVICES    64
@@ -27,6 +29,11 @@
 
 static volatile sig_atomic_t running = 1;
 static int hotkey_active = 0;
+/* In portal mode stdout carries only completed physical strokes of the
+ * configured chord. A disconnect or a resync is not a physical release. */
+static int portal_release = 0;
+static uint64_t event_ms = 0, press_ms = 0;
+static uint64_t other_press_ms = 0;
 
 static int require_ctrl = 0;
 static int require_alt = 0;
@@ -38,6 +45,8 @@ static int target_key = 0;
 static unsigned char held_keys[KEY_BITS_SIZE];
 
 static int device_fds[MAX_DEVICES];
+static unsigned char device_keys[MAX_DEVICES][KEY_BITS_SIZE];
+static int sync_lost[MAX_DEVICES];
 static int device_count = 0;
 static int permission_denied_count = 0;
 static int epoll_fd = -1;
@@ -100,15 +109,24 @@ static int is_required_modifier(int code) {
 static void emit_key_down(void) {
     if (!hotkey_active) {
         hotkey_active = 1;
-        printf("KEY_DOWN\n");
-        fflush(stdout);
+        press_ms = event_ms;
+        if (!portal_release) {
+            printf("KEY_DOWN\n");
+            fflush(stdout);
+        }
     }
 }
 
 static void emit_key_up(void) {
     if (hotkey_active) {
         hotkey_active = 0;
-        printf("KEY_UP\n");
+        if (portal_release) {
+            if (!press_ms || !event_ms) return;
+            printf("PORTAL_RELEASE %llu %llu\n",
+                   (unsigned long long)press_ms, (unsigned long long)event_ms);
+        } else {
+            printf("KEY_UP\n");
+        }
         fflush(stdout);
     }
 }
@@ -143,6 +161,16 @@ static int map_key_name(const char *name) {
     if (strcasecmp(name, "Space") == 0) return KEY_SPACE;
     if (strcasecmp(name, "Escape") == 0 || strcasecmp(name, "Esc") == 0) return KEY_ESC;
     if (strcasecmp(name, "Tab") == 0) return KEY_TAB;
+    if (portal_release) {
+        if (strcasecmp(name, "Return") == 0 || strcasecmp(name, "Enter") == 0) return KEY_ENTER;
+        if (strcasecmp(name, "Backspace") == 0) return KEY_BACKSPACE;
+        if (strcasecmp(name, "Delete") == 0) return KEY_DELETE;
+        if (strcasecmp(name, "Up") == 0 || strcasecmp(name, "ArrowUp") == 0) return KEY_UP;
+        if (strcasecmp(name, "Down") == 0 || strcasecmp(name, "ArrowDown") == 0) return KEY_DOWN;
+        if (strcasecmp(name, "Left") == 0 || strcasecmp(name, "ArrowLeft") == 0) return KEY_LEFT;
+        if (strcasecmp(name, "Right") == 0 || strcasecmp(name, "ArrowRight") == 0) return KEY_RIGHT;
+        if (strcasecmp(name, "Print") == 0 || strcasecmp(name, "PrintScreen") == 0) return KEY_SYSRQ;
+    }
     if (strcasecmp(name, "Pause") == 0) return KEY_PAUSE;
     if (strcasecmp(name, "ScrollLock") == 0) return KEY_SCROLLLOCK;
     if (strcasecmp(name, "Insert") == 0) return KEY_INSERT;
@@ -267,6 +295,14 @@ static int add_device(const char *path) {
         close(fd);
         return -1;
     }
+    if (portal_release) {
+        int clock_id = CLOCK_MONOTONIC;
+        if (ioctl(fd, EVIOCSCLOCKID, &clock_id) < 0 ||
+            ioctl(fd, EVIOCGKEY(KEY_BITS_SIZE), device_keys[device_count]) < 0) {
+            close(fd);
+            return -1;
+        }
+    }
 
     struct epoll_event ev = { .events = EPOLLIN, .data.fd = fd };
     if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, fd, &ev) < 0) {
@@ -275,6 +311,11 @@ static int add_device(const char *path) {
     }
 
     device_fds[device_count++] = fd;
+    if (portal_release) {
+        sync_lost[device_count - 1] = 0;
+        for (int b = 0; b < KEY_BITS_SIZE; b++)
+            held_keys[b] |= device_keys[device_count - 1][b];
+    }
 
     char name[256] = "Unknown";
     ioctl(fd, EVIOCGNAME(sizeof(name)), name);
@@ -289,6 +330,10 @@ static void remove_device(int fd) {
     for (int i = 0; i < device_count; i++) {
         if (device_fds[i] == fd) {
             device_fds[i] = device_fds[--device_count];
+            if (i != device_count) {
+                memcpy(device_keys[i], device_keys[device_count], KEY_BITS_SIZE);
+                sync_lost[i] = sync_lost[device_count];
+            }
             break;
         }
     }
@@ -366,6 +411,43 @@ static void handle_key_event(int code, int value) {
     }
 }
 
+/* Match Mutter's seat-wide key transitions. Releasing D on a second keyboard
+ * cannot end a chord whose D is still down on the first one. */
+static void portal_key_event(int device, const struct input_event *ev) {
+    int code = ev->code;
+    if (ev->value == 2) return;
+    uint64_t time_ms = (uint64_t)ev->input_event_sec * 1000 + ev->input_event_usec / 1000;
+    if (code != target_key && !is_required_modifier(code)) {
+        /* GNOME exposes milliseconds, so two base-key presses in one input
+         * report cannot be distinguished. Leave that stroke to the portal. */
+        if (ev->value == 1 && !is_modifier_code(code)) {
+            other_press_ms = time_ms;
+            if (press_ms == time_ms) press_ms = 0;
+        }
+        return;
+    }
+    int byte = code / 8, mask = 1 << (code % 8);
+    if (ev->value) device_keys[device][byte] |= mask;
+    else device_keys[device][byte] &= ~mask;
+    int pressed = 0;
+    for (int i = 0; i < device_count; i++) {
+        if (sync_lost[i]) return;
+        pressed |= device_keys[i][byte] & mask;
+    }
+    if (!!pressed == is_key_held(code)) return;
+    event_ms = time_ms;
+    handle_key_event(code, !!pressed);
+    if (pressed && code == target_key && other_press_ms == time_ms) press_ms = 0;
+    event_ms = 0;
+}
+
+static void restore_portal_state(void) {
+    hotkey_active = 0;
+    memset(held_keys, 0, sizeof(held_keys));
+    for (int i = 0; i < device_count; i++)
+        for (int b = 0; b < KEY_BITS_SIZE; b++) held_keys[b] |= device_keys[i][b];
+}
+
 int main(int argc, char *argv[]) {
     if (argc < 2) {
         fprintf(stderr, "Usage: %s <key>\n", argv[0]);
@@ -378,9 +460,10 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
+    portal_release = argc == 3 && strcmp(argv[2], "--portal-release") == 0;
     parse_hotkey(argv[1]);
 
-    if (target_key == 0 && !use_modifiers_only) {
+    if (target_key == 0 && (!use_modifiers_only || portal_release)) {
         fprintf(stderr, "Error: unrecognized key in '%s'\n", argv[1]);
         return 1;
     }
@@ -442,6 +525,9 @@ int main(int argc, char *argv[]) {
             }
 
             struct input_event ev;
+            int device = 0;
+            while (device < device_count && device_fds[device] != fd) device++;
+            if (device == device_count) continue;
             while (1) {
                 ssize_t n = read(fd, &ev, sizeof(ev));
                 if (n < 0) {
@@ -449,9 +535,11 @@ int main(int argc, char *argv[]) {
                         break;
                     if (errno == ENODEV) {
                         remove_device(fd);
-                        reset_held_keys();
-                        if (!modifiers_satisfied())
-                            emit_key_up();
+                        if (portal_release) restore_portal_state();
+                        else {
+                            reset_held_keys();
+                            if (!modifiers_satisfied()) emit_key_up();
+                        }
                     }
                     break;
                 }
@@ -459,14 +547,29 @@ int main(int argc, char *argv[]) {
                     break;
 
                 if (ev.type == EV_SYN && ev.code == SYN_DROPPED) {
+                    if (portal_release) {
+                        sync_lost[device] = 1;
+                        hotkey_active = 0;
+                        continue;
+                    }
                     reset_held_keys();
                     if (hotkey_active && !modifiers_satisfied())
                         emit_key_up();
                     continue;
                 }
 
-                if (ev.type == EV_KEY)
-                    handle_key_event(ev.code, ev.value);
+                if (portal_release && sync_lost[device]) {
+                    if (ev.type == EV_SYN && ev.code == SYN_REPORT &&
+                        ioctl(fd, EVIOCGKEY(KEY_BITS_SIZE), device_keys[device]) == 0) {
+                        sync_lost[device] = 0;
+                        restore_portal_state();
+                    }
+                    continue;
+                }
+                if (ev.type == EV_KEY) {
+                    if (portal_release) portal_key_event(device, &ev);
+                    else handle_key_event(ev.code, ev.value);
+                }
             }
         }
     }
