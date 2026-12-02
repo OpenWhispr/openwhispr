@@ -109,7 +109,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: resources/bin
-          key: linux-x64-bin-${{ hashFiles('scripts/download-*.js') }}
+          key: linux-x64-bin-${{ hashFiles('scripts/download-*.js', 'src/helpers/*CppRelease.js') }}
 
       - name: Download whisper.cpp binaries
         run: node scripts/download-whisper-cpp.js --current
@@ -225,7 +225,7 @@ jobs:
           path: resources/bin
           # Native helper sources are in the key so source changes cannot
           # restore stale helper binaries from the cache.
-          key: windows-x64-bin-${{ hashFiles('scripts/download-*.js', 'resources/windows-system-audio-helper.c', 'resources/windows-mic-listener.c') }}
+          key: windows-x64-bin-${{ hashFiles('scripts/download-*.js', 'src/helpers/*CppRelease.js', 'resources/windows-system-audio-helper.c', 'resources/windows-mic-listener.c') }}
 
       - name: Download whisper.cpp binaries
         run: node scripts/download-whisper-cpp.js --current
@@ -340,7 +340,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: resources/bin
-          key: macos-${{ matrix.arch }}-bin-${{ hashFiles('scripts/download-*.js', 'scripts/build-globe-listener.js', 'resources/macos-globe-listener.swift', 'scripts/build-macos-fast-paste.js', 'resources/macos-fast-paste.swift', 'scripts/build-media-remote.js', 'resources/macos-media-remote.swift', 'scripts/build-macos-audio-tap.js', 'resources/macos-audio-tap.swift') }}
+          key: macos-${{ matrix.arch }}-bin-${{ hashFiles('scripts/download-*.js', 'src/helpers/*CppRelease.js', 'scripts/build-globe-listener.js', 'resources/macos-globe-listener.swift', 'scripts/build-macos-fast-paste.js', 'resources/macos-fast-paste.swift', 'scripts/build-media-remote.js', 'resources/macos-media-remote.swift', 'scripts/build-macos-audio-tap.js', 'resources/macos-audio-tap.swift') }}
 
       - name: Compile macos-globe-listener binary
         run: npm run compile:globe -- --arch ${{ matrix.arch }}
