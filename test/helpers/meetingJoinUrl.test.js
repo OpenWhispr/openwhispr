@@ -96,6 +96,113 @@ test("extractMeetingUrl stops at full-width punctuation", async () => {
   );
 });
 
+test("extractMeetingUrl stops at other scripts, emoji and invisible characters", async () => {
+  const { extractMeetingUrl } = await load();
+  const zoom = "https://zoom.us/j/123456789";
+  const zeroWidthSpace = String.fromCharCode(0x200b);
+  const texts = [
+    `${zoom}会议`,
+    `${zoom}으로 참여`,
+    `${zoom}Присоединиться`,
+    `${zoom}${zeroWidthSpace}次`,
+    `${zoom}🎉`,
+    `“${zoom}”`,
+    `${zoom}…`,
+  ];
+  for (const text of texts) {
+    assert.equal(extractMeetingUrl([text]), zoom, text);
+  }
+});
+
+test("extractMeetingUrl keeps non-ASCII text that is part of the link", async () => {
+  const { extractMeetingUrl } = await load();
+  const urls = [
+    "https://acme.webex.com/meet/josé.garcia",
+    "https://zoom.us/my/名前",
+    "https://zoom.us/j/123?uname=张三&pwd=abc",
+    "https://teams.microsoft.com/meet/123?p=Ünï",
+  ];
+  for (const url of urls) {
+    assert.equal(extractMeetingUrl([`会议：${url}，密码 123`]), url);
+  }
+});
+
+test("extractMeetingUrl skips links with full-width letters or digits", async () => {
+  const { extractMeetingUrl } = await load();
+  assert.equal(extractMeetingUrl(["https://zoom.us/j/１２３４５６７８９"]), null);
+  assert.equal(extractMeetingUrl(["https://zoom.us/j/123４５６"]), null);
+  assert.equal(extractMeetingUrl(["https://meet.google.com/abc－defg－hij"]), null);
+  assert.equal(
+    extractMeetingUrl(["https://zoom.us/j/１２３", "https://meet.google.com/abc-defg-hij"]),
+    "https://meet.google.com/abc-defg-hij"
+  );
+  // The URL parser maps a full-width host to ASCII, and a query value can't stop
+  // the meeting from opening, so those links are kept.
+  for (const url of [
+    "https://ｚｏｏｍ.us/j/123456789",
+    "https://zoom.us/j/123?pwd=abc&uname=ＴＡＲＯ",
+    "https://zoom.us/j/123?pwd=abc&uname=山田－太郎",
+  ]) {
+    assert.equal(extractMeetingUrl([url]), url);
+  }
+});
+
+test("extractMeetingUrl moves on when a text is too long for the regex", async () => {
+  const { extractMeetingUrl } = await load();
+  const huge = "https://example.com/" + "会".repeat(4_500_000);
+  assert.equal(extractMeetingUrl([huge, "https://zoom.us/j/123"]), "https://zoom.us/j/123");
+});
+
+test("extractMeetingUrl ignores a meeting link nested in another link", async () => {
+  const { extractMeetingUrl } = await load();
+  const texts = [
+    "https://attacker.example/路径?next=https://zoom.us/my/alice",
+    "https://attacker.example/a路径?next=https://zoom.us/my/alice",
+    "https://attacker.example/x，?next=https://zoom.us/my/alice",
+    "https://例え.jp/?next=https://zoom.us/my/alice",
+  ];
+  for (const text of texts) {
+    assert.equal(extractMeetingUrl([text]), null, text);
+  }
+  assert.equal(
+    extractMeetingUrl([
+      "Agenda: https://docs.example.com/会议?ref=https://zoom.us/j/111 Join: https://zoom.us/j/222",
+    ]),
+    "https://zoom.us/j/222"
+  );
+  assert.equal(
+    extractMeetingUrl(["议程：https://docs.example.com/x，会议：https://zoom.us/j/222"]),
+    "https://zoom.us/j/222"
+  );
+  assert.equal(
+    extractMeetingUrl(["<a href='https://docs.example.com/'>Zoom=https://zoom.us/j/222</a>"]),
+    "https://zoom.us/j/222"
+  );
+});
+
+test("extractMeetingUrl strips brackets and Markdown around a link", async () => {
+  const { extractMeetingUrl } = await load();
+  const zoom = "https://zoom.us/j/123456789";
+  const texts = [
+    `会议：${zoom}(密码:123)`,
+    `[${zoom}]`,
+    `{${zoom}}`,
+    `**${zoom}**`,
+    "`" + zoom + "`",
+    `${zoom}|会议`,
+  ];
+  for (const text of texts) {
+    assert.equal(extractMeetingUrl([text]), zoom, text);
+  }
+  const teamsLinks = [
+    "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0?context={%22Tid%22:%22abc%22}",
+    "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0?context=%7b%22Tid%22%3a%22abc%22}",
+  ];
+  for (const teams of teamsLinks) {
+    assert.equal(extractMeetingUrl([`Join: ${teams}`]), teams);
+  }
+});
+
 test("extractMeetingUrl rejects meeting paths on untrusted hosts", async () => {
   const { extractMeetingUrl } = await load();
   const urls = [
