@@ -126,6 +126,7 @@ interface NativeDictation {
   decodeSampleAudio(uri: string, id: string): Promise<Recording>;
   sha256(uri: string): Promise<string>;
   transcribeParakeet(uri: string, modelDirectory: string): Promise<LocalSpeechResult>;
+  transcribeGigaam(uri: string, modelDirectory: string): Promise<LocalSpeechResult>;
   cancelParakeet(): void;
   releaseParakeet(): Promise<void>;
   transcribeMoonshine(

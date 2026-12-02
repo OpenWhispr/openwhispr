@@ -14,6 +14,7 @@ import ja from '../locales/ja/translation.json';
 import ar from '../locales/ar/translation.json';
 import { AndroidDictation } from '../../modules/android-dictation/src';
 import { SELECTION_EDIT_STRINGS } from './selectionEditStrings';
+import { GIGAAM_LANGUAGE_ERRORS } from './gigaamStrings';
 
 export const androidEnglish = en.android;
 const resources = { en, es, fr, de, pt, it, ru, 'zh-CN': zhCN, 'zh-TW': zhTW, ja, ar };
@@ -33,6 +34,8 @@ if (!i18n.isInitialized)
   });
 for (const [language, strings] of Object.entries(SELECTION_EDIT_STRINGS))
   i18n.addResourceBundle(language, 'android', strings, true, false);
+for (const [language, message] of Object.entries(GIGAAM_LANGUAGE_ERRORS))
+  i18n.addResourceBundle(language, 'android', { gigaamLanguageRequired: message }, true, false);
 
 export function observeAndroidLanguage(): () => void {
   const refresh = () => {

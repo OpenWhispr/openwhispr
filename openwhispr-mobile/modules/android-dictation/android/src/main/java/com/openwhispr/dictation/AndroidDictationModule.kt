@@ -162,6 +162,9 @@ class AndroidDictationModule : Module() {
     AsyncFunction("transcribeParakeet") { uri: String, modelDirectory: String, promise: Promise ->
       parakeet.transcribe(localFile(uri), localFile(modelDirectory), promise)
     }
+    AsyncFunction("transcribeGigaam") { uri: String, modelDirectory: String, promise: Promise ->
+      parakeet.transcribeGigaam(localFile(uri), localFile(modelDirectory), promise)
+    }
     Function("cancelParakeet") { if (speechRuntime.isInitialized()) parakeet.cancel() }
     AsyncFunction("releaseParakeet") { promise: Promise ->
       if (speechRuntime.isInitialized()) parakeet.release(promise) else promise.resolve(null)

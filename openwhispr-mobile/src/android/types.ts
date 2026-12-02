@@ -16,7 +16,7 @@ export type InferenceMode = 'openwhispr' | 'local' | 'providers';
 
 export interface UserConfig {
   androidTextModel?: 'qwen-small' | 'qwen-balanced';
-  androidSpeechModel?: 'parakeet-v3' | 'moonshine-tiny' | 'moonshine-small';
+  androidSpeechModel?: 'parakeet-v3' | 'moonshine-tiny' | 'moonshine-small' | 'gigaam-v4-ctc';
   androidHistoryDays?: number;
   insightsSyncEnabled?: boolean;
   androidBubbleSize?: number;

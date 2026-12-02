@@ -4,7 +4,7 @@ import { LocalSpeechModel } from './LocalSpeechModel';
 import { LocalTextModel, selectedTextModel, type AndroidTextModelId } from './LocalTextModel';
 import { selectedSpeechModel, type AndroidSpeechModelId } from './speechSelection';
 import { modelReady } from './models';
-import { speechModelSupportsLanguages } from './speechCapabilities';
+import { speechLanguageError, speechModelSupportsLanguages } from './speechCapabilities';
 import { getPreferredTranscriptionLanguages } from '@/android/shared/lib/transcriptionLanguage';
 import { buildProviderPrompt } from '@/android/reasoning/buildProviderPrompt';
 import { buildDictationHints } from '@/android/shared/lib/dictationHints';
@@ -78,9 +78,7 @@ export async function validateBenchmark(
 ): Promise<void> {
   assertActive(signal);
   if (!speechModelSupportsLanguages(selection.speech, selection.languages))
-    throw new Error(
-      i18n.t(selection.speech === 'parakeet-v3' ? 'unsupportedLanguage' : 'moonshineEnglishOnly'),
-    );
+    throw new Error(speechLanguageError(selection.speech));
   const ready = await Promise.all([modelReady(selection.speech), modelReady(selection.text)]);
   assertActive(signal);
   if (!ready.every(Boolean)) throw new Error(i18n.t('benchmarkDownloads'));

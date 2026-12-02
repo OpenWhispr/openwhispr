@@ -20,7 +20,8 @@ import {
 import { Button, Card, Row, useUiStyles } from './ui';
 import type { AndroidSpeechModelId } from './speechSelection';
 import type { UserConfig } from '@/android/types';
-import { speechModelSupportsLanguages } from './speechCapabilities';
+import { settingsT } from './settings/strings';
+import { speechLanguageError, speechModelSupportsLanguages } from './speechCapabilities';
 import { getPreferredTranscriptionLanguages } from '@/android/shared/lib/transcriptionLanguage';
 export function ModelsContent({ onNavigate }: { onNavigate?: () => void } = {}) {
   const { t } = useTranslation();
@@ -174,21 +175,23 @@ export function ModelsContent({ onNavigate }: { onNavigate?: () => void } = {}) 
                   {(expandedModel === id || progress[id] !== undefined) && (
                     <>
                       <Text style={styles.caption}>
-                        {t(
-                          kind === 'diarization'
-                            ? 'meetingSpeakerModelBody'
-                            : id === 'qwen-small'
-                              ? 'modelLight'
-                              : id === 'parakeet-v3'
-                                ? 'modelParakeet'
-                                : id.startsWith('moonshine-')
-                                  ? 'modelMoonshine'
-                                  : 'modelBalanced',
-                        )}
+                        {id === 'gigaam-v4-ctc'
+                          ? settingsT('gigaamLanguages')
+                          : t(
+                              kind === 'diarization'
+                                ? 'meetingSpeakerModelBody'
+                                : id === 'qwen-small'
+                                  ? 'modelLight'
+                                  : id === 'parakeet-v3'
+                                    ? 'modelParakeet'
+                                    : id.startsWith('moonshine-')
+                                      ? 'modelMoonshine'
+                                      : 'modelBalanced',
+                            )}
                       </Text>
                       {!languageSupported && (
                         <Text style={styles.body}>
-                          {t(id === 'parakeet-v3' ? 'unsupportedLanguage' : 'moonshineEnglishOnly')}
+                          {speechLanguageError(id as AndroidSpeechModelId)}
                         </Text>
                       )}
                       {!modelSupported(id) ? (

@@ -12,7 +12,11 @@ import {
   selectedSpeechModel,
   type AndroidSpeechModelId,
 } from './speechSelection';
-import { speechModelCoversRecording, speechModelSupportsLanguages } from './speechCapabilities';
+import {
+  speechLanguageError,
+  speechModelCoversRecording,
+  speechModelSupportsLanguages,
+} from './speechCapabilities';
 import { getPreferredTranscriptionLanguages } from '@/android/shared/lib/transcriptionLanguage';
 import { dlog, startTimer } from '@/android/lib/debugLog';
 import { meetingDebugRun } from './meetingModels';
@@ -53,31 +57,32 @@ export const LocalSpeechModel = {
       const usable = options.wordTimestamps
         ? speechModelSupportsLanguages(model, languages)
         : speechModelCoversRecording(model, languages);
-      if (!usable)
-        throw new Error(
-          i18n.t(model === 'parakeet-v3' ? 'unsupportedLanguage' : 'moonshineEnglishOnly'),
-        );
+      if (!usable) throw new Error(speechLanguageError(model));
       const ready = await modelReady(model);
       // Meetings only (word timings); dictation and uploads log on their own paths.
       if (options.wordTimestamps)
         dlog[ready ? 'info' : 'warn']('meet', 'model', { run: meetingDebugRun(), model, ready });
       if (!ready) throw new Error(i18n.t('speechDownloadNeeded'));
       await LocalTextModel.release();
-      if (model === 'parakeet-v3') await AndroidDictation!.releaseMoonshine();
+      const usesSherpa = model === 'parakeet-v3' || model === 'gigaam-v4-ctc';
+      if (usesSherpa) await AndroidDictation!.releaseMoonshine();
       else await AndroidDictation!.releaseParakeet();
       if (job !== generation || options.signal?.aborted) throw new Error(i18n.t('cancelled'));
       // The native engine decodes compressed uploads and owns its temporary PCM file.
       const cancel = () => {
-        if (model === 'parakeet-v3') AndroidDictation!.cancelParakeet();
+        if (usesSherpa) AndroidDictation!.cancelParakeet();
         else AndroidDictation!.cancelMoonshine();
       };
       options.signal?.addEventListener('abort', cancel, { once: true });
       const elapsed = startTimer();
-      const result = await (async () =>
-        model === 'parakeet-v3'
-          ? await AndroidDictation!.transcribeParakeet(uri, modelPath(model))
-          : await AndroidDictation!.transcribeMoonshine(uri, modelPath(model), model))().finally(
-        () => options.signal?.removeEventListener('abort', cancel),
+      const transcribe = async () => {
+        const directory = modelPath(model);
+        if (model === 'gigaam-v4-ctc') return AndroidDictation!.transcribeGigaam(uri, directory);
+        if (model === 'parakeet-v3') return AndroidDictation!.transcribeParakeet(uri, directory);
+        return AndroidDictation!.transcribeMoonshine(uri, directory, model);
+      };
+      const result = await transcribe().finally(() =>
+        options.signal?.removeEventListener('abort', cancel),
       );
       if (job !== generation || options.signal?.aborted) throw new Error(i18n.t('cancelled'));
       if (options.wordTimestamps)
