@@ -468,10 +468,13 @@ class ParakeetManager {
     try {
       await fsPromises.mkdir(modelsDir, { recursive: true });
 
-      const requiredSpace = parakeetDownloadSpace(
-        modelConfig.size,
-        modelType,
-        PARAKEET_DISK_SPACE_FACTOR
+      // A bundle resumes from what an earlier attempt verified, so only the rest needs room.
+      const alreadyStaged =
+        modelType === "qwen3-asr" ? await require("./qwen3AsrBundle").stagedBytes(modelPath) : 0;
+      const requiredSpace = Math.max(
+        0,
+        parakeetDownloadSpace(modelConfig.size, modelType, PARAKEET_DISK_SPACE_FACTOR) -
+          alreadyStaged
       );
       const spaceCheck = await checkDiskSpace(modelsDir, requiredSpace);
       if (!spaceCheck.ok) {
@@ -635,6 +638,11 @@ class ParakeetManager {
       if (isLocalModelPolicyRefusal(error)) throw error;
       if (error.isAbort || signal.aborted) {
         await fsPromises.unlink(archivePath).catch(() => {});
+        if (modelType === "qwen3-asr") {
+          await require("./qwen3AsrBundle")
+            .discardStaging(modelPath)
+            .catch(() => {});
+        }
         throw Object.assign(new Error("Download interrupted by user"), {
           code: "DOWNLOAD_CANCELLED",
         });
