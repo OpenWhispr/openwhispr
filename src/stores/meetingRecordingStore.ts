@@ -181,6 +181,14 @@ const MEETING_MIC_PRIMARY_AUDIO_CONSTRAINTS = {
   autoGainControl: false,
 } as const;
 
+// The worklet reads only its first input channel. An explicit mono node makes
+// Web Audio mix a stereo mic or loopback down (0.5·(L+R)) before it, as pcmTap
+// and FFmpeg's -ac 1 do, instead of dropping the right channel (#2893).
+const MEETING_WORKLET_NODE_OPTIONS: AudioWorkletNodeOptions = {
+  channelCount: 1,
+  channelCountMode: "explicit",
+};
+
 const SYSTEM_SPEAKER_CARRY_FORWARD_MS = 8_000;
 
 const buildTranscriptText = (segments: TranscriptSegment[]) =>
@@ -468,7 +476,11 @@ const createAudioPipeline = async ({
   await context.audioWorklet.addModule(getMeetingWorkletBlobUrl());
 
   const source = context.createMediaStreamSource(stream);
-  const processor = new AudioWorkletNode(context, "meeting-pcm-processor");
+  const processor = new AudioWorkletNode(
+    context,
+    "meeting-pcm-processor",
+    MEETING_WORKLET_NODE_OPTIONS
+  );
   const silentGain = context.createGain();
   silentGain.gain.value = 0;
 
