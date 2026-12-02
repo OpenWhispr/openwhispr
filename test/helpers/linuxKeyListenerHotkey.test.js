@@ -36,11 +36,13 @@ Control+Shift+Space: ctrl shift KEY_SPACE
 \`: KEY_GRAVE
 F8: KEY_F8
 CommandOrControl+F13: ctrl KEY_F13
-RightAlt: KEY_RIGHTALT
+RightAlt: right-alt modifiers-only
 Control + Up: ctrl KEY_UP
 Control+Super: ctrl super modifiers-only
 Control+Alt: ctrl alt modifiers-only
 Control+Foo: refused
+Up+Down: refused
+RightControl+Up: right-ctrl KEY_UP
 Control+Shift+Plus: refused
 LeftControl+Shift: refused
 Control+: refused
@@ -52,6 +54,17 @@ media node, MediaPlayPause: watched
 keyboard, MediaPlayPause: watched
 media node, F8: skipped
 media node, Control+Super: skipped
+keypad Enter, Control+Enter: watched
+KEY_DOWN
+KEY_UP
+KEY_DOWN
+KEY_UP
+KEY_DOWN
+KEY_UP
+KEY_DOWN
+KEY_UP
+KEY_DOWN
+KEY_UP
 exit: 2
 `;
 

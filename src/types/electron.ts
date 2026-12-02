@@ -3001,6 +3001,8 @@ declare global {
         message: string;
         hotkey: string | null;
       } | null>;
+      onLinuxHotkeyUnrecognized?: (callback: (hotkey: string) => void) => () => void;
+      takeLinuxHotkeyRefusals?: () => Promise<{ hotkey: string; error: string }[]>;
       onLinuxPttPermissionDenied?: (callback: () => void) => () => void;
 
       // Settings shortcut (Cmd+, / Ctrl+,)

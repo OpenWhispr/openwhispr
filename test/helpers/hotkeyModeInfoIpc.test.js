@@ -205,3 +205,38 @@ test("Windows with its key listener still offers Hold", async () => {
 test("renderers read the activation mode in effect, not the saved preference", async () => {
   assert.equal(await handlers.get("get-activation-mode")({}), "tap");
 });
+
+test("Hold reports a rejected alternate and preserves a comma-key shortcut", async () => {
+  const keys = [];
+  const info = await hotkeyModeInfo(
+    {
+      nativeListenerProbe(key) {
+        keys.push(key);
+        return key === "Control+Plus"
+          ? { available: false, reason: "unrecognized_key" }
+          : { available: true };
+      },
+    },
+    "linux",
+    "Control+,,Control+Plus"
+  );
+
+  assert.deepEqual(keys, ["Control+,", "Control+Plus"]);
+  assert.equal(info.supportsPushToTalk, false);
+  assert.match(info.pushToTalkUnavailableReason, /Control\+Plus/);
+  assert.equal(info.linuxInputAccessDenied, false);
+});
+
+test("a usable standalone media device does not prompt for keyboard access", async () => {
+  const info = await hotkeyModeInfo(
+    {
+      nativeListenerProbe: (key) =>
+        key === "MediaPlayPause" ? { available: true } : inputDenied(),
+    },
+    "linux",
+    "MediaPlayPause"
+  );
+
+  assert.equal(info.supportsPushToTalk, true);
+  assert.equal(info.linuxInputAccessDenied, false);
+});

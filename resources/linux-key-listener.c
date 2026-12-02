@@ -28,15 +28,22 @@
 /* Its own exit code, so linuxKeyManager.js reads a hotkey this listener can't
  * watch apart from a listener that failed to run, and doesn't start it again. */
 #define EXIT_UNRECOGNIZED_KEY 2
+#define EXIT_INPUT_ACCESS_DENIED 3
 
 static volatile sig_atomic_t running = 1;
 static int hotkey_active = 0;
 
-static int require_ctrl = 0;
-static int require_alt = 0;
-static int require_shift = 0;
-static int require_super = 0;
-static int use_modifiers_only = 0;
+enum modifier_side { OPTIONAL, EITHER_SIDE, RIGHT_SIDE };
+enum modifier_kind { CTRL, ALT, SHIFT, SUPER, MODIFIER_COUNT };
+static struct {
+    int left, right;
+    enum modifier_side required;
+} modifiers[MODIFIER_COUNT] = {
+    [CTRL] = { KEY_LEFTCTRL, KEY_RIGHTCTRL, OPTIONAL },
+    [ALT] = { KEY_LEFTALT, KEY_RIGHTALT, OPTIONAL },
+    [SHIFT] = { KEY_LEFTSHIFT, KEY_RIGHTSHIFT, OPTIONAL },
+    [SUPER] = { KEY_LEFTMETA, KEY_RIGHTMETA, OPTIONAL },
+};
 static int target_key = 0;
 
 static unsigned char held_keys[KEY_BITS_SIZE];
@@ -51,8 +58,8 @@ static void signal_handler(int sig) {
     running = 0;
 }
 
-static int is_key_held(int code) {
-    return (held_keys[code / 8] >> (code % 8)) & 1;
+static int has_key(const unsigned char *bits, int code) {
+    return (bits[code / 8] >> (code % 8)) & 1;
 }
 
 static void set_key(int code, int pressed) {
@@ -62,43 +69,35 @@ static void set_key(int code, int pressed) {
         held_keys[code / 8] &= ~(1 << (code % 8));
 }
 
-static int is_ctrl_held(void) {
-    return is_key_held(KEY_LEFTCTRL) || is_key_held(KEY_RIGHTCTRL);
+static int is_required_modifier(int code) {
+    for (int i = 0; i < MODIFIER_COUNT; i++) {
+        if (modifiers[i].required == OPTIONAL) continue;
+        if (modifiers[i].right == code ||
+            (modifiers[i].required == EITHER_SIDE && modifiers[i].left == code)) return 1;
+    }
+    return 0;
 }
 
-static int is_alt_held(void) {
-    return is_key_held(KEY_LEFTALT) || is_key_held(KEY_RIGHTALT);
+static int has_modifier_key(const unsigned char *bits, int index) {
+    return has_key(bits, modifiers[index].right) ||
+           (modifiers[index].required == EITHER_SIDE && has_key(bits, modifiers[index].left));
 }
 
-static int is_shift_held(void) {
-    return is_key_held(KEY_LEFTSHIFT) || is_key_held(KEY_RIGHTSHIFT);
-}
-
-static int is_super_held(void) {
-    return is_key_held(KEY_LEFTMETA) || is_key_held(KEY_RIGHTMETA);
-}
-
-static int modifiers_satisfied(void) {
-    if (require_ctrl && !is_ctrl_held()) return 0;
-    if (require_alt && !is_alt_held()) return 0;
-    if (require_shift && !is_shift_held()) return 0;
-    if (require_super && !is_super_held()) return 0;
+static int modifiers_satisfied(const unsigned char *bits) {
+    for (int i = 0; i < MODIFIER_COUNT; i++) {
+        if (modifiers[i].required != OPTIONAL && !has_modifier_key(bits, i)) return 0;
+    }
     return 1;
 }
 
-static int is_modifier_code(int code) {
-    return code == KEY_LEFTCTRL  || code == KEY_RIGHTCTRL  ||
-           code == KEY_LEFTALT   || code == KEY_RIGHTALT   ||
-           code == KEY_LEFTSHIFT || code == KEY_RIGHTSHIFT ||
-           code == KEY_LEFTMETA  || code == KEY_RIGHTMETA;
+/* HotkeyInput stores both physical Enter keys as the accelerator "Enter". */
+static int has_target_key(const unsigned char *bits) {
+    return target_key && (has_key(bits, target_key) ||
+                          (target_key == KEY_ENTER && has_key(bits, KEY_KPENTER)));
 }
 
-static int is_required_modifier(int code) {
-    if (require_ctrl && (code == KEY_LEFTCTRL || code == KEY_RIGHTCTRL)) return 1;
-    if (require_alt && (code == KEY_LEFTALT || code == KEY_RIGHTALT)) return 1;
-    if (require_shift && (code == KEY_LEFTSHIFT || code == KEY_RIGHTSHIFT)) return 1;
-    if (require_super && (code == KEY_LEFTMETA || code == KEY_RIGHTMETA)) return 1;
-    return 0;
+static int hotkey_satisfied(const unsigned char *bits) {
+    return modifiers_satisfied(bits) && (!target_key || has_target_key(bits));
 }
 
 static void emit_key_down(void) {
@@ -172,6 +171,14 @@ static const struct key_name KEY_NAMES[] = {
     { "VolumeDown", KEY_VOLUMEDOWN },
     { "VolumeMute", KEY_MUTE },
 
+    /* A left code in this table denotes a generic (either-side) modifier token. */
+    { "Control", KEY_LEFTCTRL },          { "Ctrl", KEY_LEFTCTRL },
+    { "CommandOrControl", KEY_LEFTCTRL }, { "CmdOrCtrl", KEY_LEFTCTRL },
+    { "Alt", KEY_LEFTALT },               { "Option", KEY_LEFTALT },
+    { "Shift", KEY_LEFTSHIFT },
+    { "Super", KEY_LEFTMETA },            { "Meta", KEY_LEFTMETA },
+    { "Win", KEY_LEFTMETA },              { "Command", KEY_LEFTMETA },
+    { "Cmd", KEY_LEFTMETA },
     { "RightAlt", KEY_RIGHTALT },         { "RightOption", KEY_RIGHTALT },
     { "RightControl", KEY_RIGHTCTRL },    { "RightCtrl", KEY_RIGHTCTRL },
     { "RightShift", KEY_RIGHTSHIFT },
@@ -216,38 +223,26 @@ static int map_key_name(const char *name) {
 }
 
 static void clear_hotkey(void) {
-    require_ctrl = 0;
-    require_alt = 0;
-    require_shift = 0;
-    require_super = 0;
-    use_modifiers_only = 0;
+    for (int i = 0; i < MODIFIER_COUNT; i++) modifiers[i].required = OPTIONAL;
     target_key = 0;
 }
 
-/* Takes one '+'-separated part of the hotkey; 0 when it names nothing. */
 static int apply_hotkey_token(const char *token) {
-    if (strcasecmp(token, "CommandOrControl") == 0 ||
-        strcasecmp(token, "Control") == 0 ||
-        strcasecmp(token, "Ctrl") == 0 ||
-        strcasecmp(token, "CmdOrCtrl") == 0) {
-        require_ctrl = 1;
-    } else if (strcasecmp(token, "Alt") == 0 ||
-               strcasecmp(token, "Option") == 0) {
-        require_alt = 1;
-    } else if (strcasecmp(token, "Shift") == 0) {
-        require_shift = 1;
-    } else if (strcasecmp(token, "Super") == 0 ||
-               strcasecmp(token, "Meta") == 0 ||
-               strcasecmp(token, "Win") == 0 ||
-               strcasecmp(token, "Command") == 0 ||
-               strcasecmp(token, "Cmd") == 0) {
-        require_super = 1;
-    } else {
-        int code = map_key_name(token);
-        if (code <= 0)
-            return 0;
-        target_key = code;
+    int code = map_key_name(token);
+    if (code <= 0) return 0;
+
+    for (int i = 0; i < MODIFIER_COUNT; i++) {
+        if (code == modifiers[i].right) {
+            modifiers[i].required = RIGHT_SIDE;
+            return 1;
+        }
+        if (code == modifiers[i].left) {
+            if (modifiers[i].required == OPTIONAL) modifiers[i].required = EITHER_SIDE;
+            return 1;
+        }
     }
+    if (target_key) return 0;
+    target_key = code;
     return 1;
 }
 
@@ -284,53 +279,54 @@ static int parse_hotkey(const char *hotkey) {
         part = separator + 1;
     }
 
-    use_modifiers_only = target_key == 0;
     return 0;
 }
 
-static int has_key(const unsigned char *bits, int code) {
-    return (bits[code / 8] >> (code % 8)) & 1;
+/* A chord may span a keyboard, keypad, or Consumer Control device. */
+static int watches_device_keys(const unsigned char *bits) {
+    if (has_key(bits, KEY_A) || has_target_key(bits)) return 1;
+    for (int i = 0; i < MODIFIER_COUNT; i++) {
+        if (modifiers[i].required != OPTIONAL && has_modifier_key(bits, i)) return 1;
+    }
+    return 0;
 }
 
-/* A keyboard (one with an A key, which is all couldBeKeyboard in
- * linuxKeyManager.js checks), or a node that can send the watched key:
- * media keys usually come from a separate "Consumer Control" node with no
- * letters, while the modifiers come from the keyboard. */
-static int watches_device_keys(const unsigned char *key_bits) {
-    return has_key(key_bits, KEY_A) || (target_key > 0 && has_key(key_bits, target_key));
-}
-
-static int is_watched_device(int fd) {
+static int read_watched_keys(int fd, unsigned char *key_bits) {
     unsigned long ev_bits = 0;
     if (ioctl(fd, EVIOCGBIT(0, sizeof(ev_bits)), &ev_bits) < 0)
         return 0;
     if (!(ev_bits & (1UL << EV_KEY)))
         return 0;
 
-    unsigned char key_bits[KEY_BITS_SIZE];
-    memset(key_bits, 0, sizeof(key_bits));
-    if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key_bits)), key_bits) < 0)
+    if (ioctl(fd, EVIOCGBIT(EV_KEY, KEY_BITS_SIZE), key_bits) < 0)
         return 0;
 
     return watches_device_keys(key_bits);
 }
 
-static int add_device(const char *path) {
-    if (device_count >= MAX_DEVICES)
+static int add_device(const char *path, unsigned char *available_keys) {
+    if (!available_keys && device_count >= MAX_DEVICES)
         return -1;
 
     int fd = open(path, O_RDONLY | O_NONBLOCK);
     if (fd < 0) {
-        if (errno == EACCES) {
+        if (errno == EACCES || errno == EPERM) {
             permission_denied_count++;
-            fprintf(stderr, "Permission denied: %s\n", path);
+            if (!available_keys) fprintf(stderr, "Permission denied: %s\n", path);
         }
         return -1;
     }
 
-    if (!is_watched_device(fd)) {
+    unsigned char key_bits[KEY_BITS_SIZE] = {0};
+    if (!read_watched_keys(fd, key_bits)) {
         close(fd);
         return -1;
+    }
+
+    if (available_keys) {
+        for (int i = 0; i < KEY_BITS_SIZE; i++) available_keys[i] |= key_bits[i];
+        close(fd);
+        return 0;
     }
 
     struct epoll_event ev = { .events = EPOLLIN, .data.fd = fd };
@@ -359,9 +355,9 @@ static void remove_device(int fd) {
     }
 }
 
-static void scan_devices(void) {
+static int scan_devices(unsigned char *available_keys) {
     DIR *dir = opendir(INPUT_DIR);
-    if (!dir) return;
+    if (!dir) return errno == EACCES || errno == EPERM ? EXIT_INPUT_ACCESS_DENIED : 1;
 
     struct dirent *ent;
     while ((ent = readdir(dir))) {
@@ -385,9 +381,14 @@ static void scan_devices(void) {
             }
         }
         if (!already_open)
-            add_device(path);
+            add_device(path, available_keys);
     }
     closedir(dir);
+    /* With no denied nodes an absent device can still be hotplugged. */
+    if (available_keys && permission_denied_count &&
+        !hotkey_satisfied(available_keys))
+        return EXIT_INPUT_ACCESS_DENIED;
+    return 0;
 }
 
 static void reset_held_keys(void) {
@@ -410,30 +411,21 @@ static void handle_key_event(int code, int value) {
     int pressed = (value == 1);
     set_key(code, pressed);
 
-    if (hotkey_active && !pressed && is_required_modifier(code) && !modifiers_satisfied()) {
-        emit_key_up();
+    if (!pressed) {
+        if (hotkey_active && !hotkey_satisfied(held_keys)) emit_key_up();
         return;
     }
 
-    if (use_modifiers_only) {
-        if (pressed && is_modifier_code(code) && modifiers_satisfied())
-            emit_key_down();
-        else if (!pressed && hotkey_active && !modifiers_satisfied())
-            emit_key_up();
-        return;
-    }
-
-    if (code == target_key) {
-        if (pressed && !hotkey_active && modifiers_satisfied())
-            emit_key_down();
-        else if (!pressed && hotkey_active)
-            emit_key_up();
-    }
+    int activation_key = target_key
+        ? code == target_key || (target_key == KEY_ENTER && code == KEY_KPENTER)
+        : is_required_modifier(code);
+    if (activation_key && modifiers_satisfied(held_keys)) emit_key_down();
 }
 
 int main(int argc, char *argv[]) {
-    if (argc < 2) {
-        fprintf(stderr, "Usage: %s <key>\n", argv[0]);
+    int check_only = argc == 3 && strcmp(argv[1], "--check") == 0;
+    if (argc != 2 && !check_only) {
+        fprintf(stderr, "Usage: %s [--check] <key>\n", argv[0]);
         fprintf(stderr, "Examples:\n");
         fprintf(stderr, "  %s `                        (backtick)\n", argv[0]);
         fprintf(stderr, "  %s F8                       (function key)\n", argv[0]);
@@ -443,13 +435,18 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    if (parse_hotkey(argv[1]) != 0) {
-        fprintf(stderr, "Error: unrecognized key in '%s'\n", argv[1]);
+    const char *hotkey = argv[check_only ? 2 : 1];
+    if (parse_hotkey(hotkey) != 0) {
+        fprintf(stderr, "Error: unrecognized key in '%s'\n", hotkey);
         return EXIT_UNRECOGNIZED_KEY;
     }
 
-    fprintf(stderr, "Listening for: %s (code=%d, ctrl=%d, alt=%d, shift=%d, super=%d, mod_only=%d)\n",
-            argv[1], target_key, require_ctrl, require_alt, require_shift, require_super, use_modifiers_only);
+    if (check_only) {
+        unsigned char available_keys[KEY_BITS_SIZE] = {0};
+        return scan_devices(available_keys);
+    }
+
+    fprintf(stderr, "Listening for: %s\n", hotkey);
 
     struct sigaction sa = { .sa_handler = signal_handler, .sa_flags = 0 };
     sigemptyset(&sa.sa_mask);
@@ -472,7 +469,7 @@ int main(int argc, char *argv[]) {
         epoll_ctl(epoll_fd, EPOLL_CTL_ADD, inotify_fd, &ev);
     }
 
-    scan_devices();
+    scan_devices(NULL);
 
     if (device_count == 0 && permission_denied_count > 0) {
         printf("NO_PERMISSION\n");
@@ -500,7 +497,7 @@ int main(int argc, char *argv[]) {
                 char inbuf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
                 ssize_t len = read(inotify_fd, inbuf, sizeof(inbuf));
                 if (len > 0)
-                    scan_devices();
+                    scan_devices(NULL);
                 continue;
             }
 
@@ -513,7 +510,7 @@ int main(int argc, char *argv[]) {
                     if (errno == ENODEV) {
                         remove_device(fd);
                         reset_held_keys();
-                        if (!modifiers_satisfied())
+                        if (!hotkey_satisfied(held_keys))
                             emit_key_up();
                     }
                     break;
@@ -523,7 +520,7 @@ int main(int argc, char *argv[]) {
 
                 if (ev.type == EV_SYN && ev.code == SYN_DROPPED) {
                     reset_held_keys();
-                    if (hotkey_active && !modifiers_satisfied())
+                    if (hotkey_active && !hotkey_satisfied(held_keys))
                         emit_key_up();
                     continue;
                 }

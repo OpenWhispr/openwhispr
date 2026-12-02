@@ -138,6 +138,23 @@ test("linux Hold names a hotkey the listener refused and keeps the others", asyn
     assert.equal(result.success, false);
     assert.match(result.message, /doesn't recognize a key/);
     assert.equal(manager.currentHotkey, "F8");
+
+    const callback = () => undefined;
+    const alternate = await manager.updateHotkey("F8,Control+Plus", callback);
+    assert.equal(alternate.success, false);
+    assert.match(alternate.message, /"Control\+Plus"/);
+    assert.deepEqual(manager.getSlotHotkeys("dictation"), ["F8"]);
+
+    // Tap can register both with Electron. Returning to Hold must name the
+    // unavailable alternate and leave those Tap bindings in place.
+    await manager.setActivationMode("tap");
+    assert.equal(manager.setupShortcuts("F8,Control+Plus", callback).success, true);
+    const failures = [];
+    manager.notifyHotkeyFailure = (key) => failures.push(key);
+    assert.equal(await manager.setActivationMode("push"), false);
+    assert.equal(manager.activationMode, "tap");
+    assert.deepEqual(failures, ["Control+Plus"]);
+    assert.deepEqual(manager.getSlotHotkeys("dictation"), ["F8", "Control+Plus"]);
   });
 });
 

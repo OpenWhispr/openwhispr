@@ -4,6 +4,8 @@
 #define main listener_main
 #include "../../resources/linux-key-listener.c"
 #undef main
+#undef NDEBUG
+#include <assert.h>
 
 #define CODE(key) { key, #key }
 static const struct { int code; const char *name; } CODE_NAMES[] = {
@@ -30,11 +32,12 @@ static void show(const char *hotkey) {
         return;
     }
     printf("%s:", hotkey);
-    if (require_ctrl) printf(" ctrl");
-    if (require_alt) printf(" alt");
-    if (require_shift) printf(" shift");
-    if (require_super) printf(" super");
-    if (use_modifiers_only) printf(" modifiers-only\n");
+    static const char *labels[] = { "ctrl", "alt", "shift", "super" };
+    for (int i = 0; i < MODIFIER_COUNT; i++) {
+        if (modifiers[i].required != OPTIONAL)
+            printf(" %s%s", modifiers[i].required == RIGHT_SIDE ? "right-" : "", labels[i]);
+    }
+    if (!target_key) printf(" modifiers-only\n");
     else printf(" %s\n", code_name(target_key));
 }
 
@@ -91,6 +94,8 @@ int main(void) {
 
     /* Anything else is refused, never watched as its modifiers. */
     show("Control+Foo");
+    show("Up+Down");
+    show("RightControl+Up");
     show("Control+Shift+Plus");
     show("LeftControl+Shift");
     show("Control+");
@@ -100,8 +105,8 @@ int main(void) {
 
     /* A refused hotkey leaves nothing behind for the next one. */
     parse_hotkey("Control+Shift+Super+Foo");
-    printf("after refusal: ctrl=%d shift=%d super=%d key=%d\n", require_ctrl, require_shift,
-           require_super, target_key);
+    printf("after refusal: ctrl=%d shift=%d super=%d key=%d\n", modifiers[CTRL].required,
+           modifiers[SHIFT].required, modifiers[SUPER].required, target_key);
 
     /* Media keys come from a node with no letter keys. */
     parse_hotkey("MediaPlayPause");
@@ -111,6 +116,79 @@ int main(void) {
     show_device("media node, F8", KEY_PLAYPAUSE);
     parse_hotkey("Control+Super");
     show_device("media node, Control+Super", KEY_PLAYPAUSE);
+
+    parse_hotkey("Control+Enter");
+    show_device("keypad Enter, Control+Enter", KEY_KPENTER);
+
+    /* Drive the actual key state machine, including opposite-side and overlapping keys. */
+    assert(parse_hotkey("Control+Shift+Up") == 0);
+    handle_key_event(KEY_LEFTCTRL, 1);
+    handle_key_event(KEY_LEFTSHIFT, 1);
+    handle_key_event(KEY_T, 1);
+    handle_key_event(KEY_T, 0);
+    assert(!hotkey_active);
+    handle_key_event(KEY_UP, 1);
+    assert(hotkey_active);
+    handle_key_event(KEY_UP, 0);
+    assert(!hotkey_active);
+    handle_key_event(KEY_LEFTSHIFT, 0);
+    handle_key_event(KEY_LEFTCTRL, 0);
+
+    assert(parse_hotkey("RightControl+Up") == 0);
+    handle_key_event(KEY_UP, 1);
+    assert(!hotkey_active);
+    handle_key_event(KEY_UP, 0);
+    handle_key_event(KEY_LEFTCTRL, 1);
+    handle_key_event(KEY_UP, 1);
+    assert(!hotkey_active);
+    handle_key_event(KEY_UP, 0);
+    handle_key_event(KEY_RIGHTCTRL, 1);
+    handle_key_event(KEY_UP, 1);
+    assert(hotkey_active);
+    handle_key_event(KEY_RIGHTCTRL, 0);
+    assert(!hotkey_active);
+    handle_key_event(KEY_UP, 0);
+    handle_key_event(KEY_LEFTCTRL, 0);
+
+    assert(parse_hotkey("Control+Enter") == 0);
+    handle_key_event(KEY_LEFTCTRL, 1);
+    handle_key_event(KEY_KPENTER, 1);
+    assert(hotkey_active);
+    handle_key_event(KEY_ENTER, 1);
+    handle_key_event(KEY_KPENTER, 0);
+    assert(hotkey_active);
+    handle_key_event(KEY_ENTER, 0);
+    assert(!hotkey_active);
+    handle_key_event(KEY_LEFTCTRL, 0);
+
+    assert(parse_hotkey("RightAlt") == 0);
+    handle_key_event(KEY_LEFTALT, 1);
+    assert(!hotkey_active);
+    handle_key_event(KEY_RIGHTALT, 1);
+    assert(hotkey_active);
+    handle_key_event(KEY_RIGHTALT, 0);
+    assert(!hotkey_active);
+    handle_key_event(KEY_LEFTALT, 0);
+
+    assert(parse_hotkey("Control+Super") == 0);
+    handle_key_event(KEY_RIGHTMETA, 1);
+    assert(!hotkey_active);
+    handle_key_event(KEY_LEFTCTRL, 1);
+    assert(hotkey_active);
+    handle_key_event(KEY_RIGHTMETA, 0);
+    assert(!hotkey_active);
+    handle_key_event(KEY_LEFTCTRL, 0);
+
+    /* A readable media node alone can serve MediaPlayPause but needs a
+     * second readable device that supplies Control for the modified chord. */
+    unsigned char readable[KEY_BITS_SIZE] = {0};
+    readable[KEY_PLAYPAUSE / 8] |= 1 << (KEY_PLAYPAUSE % 8);
+    assert(parse_hotkey("MediaPlayPause") == 0 && hotkey_satisfied(readable));
+    assert(parse_hotkey("Control+MediaPlayPause") == 0 && !hotkey_satisfied(readable));
+    readable[KEY_LEFTCTRL / 8] |= 1 << (KEY_LEFTCTRL % 8);
+    assert(hotkey_satisfied(readable));
+    char *check_refused[] = { "linux-key-listener", "--check", "Up+Down", NULL };
+    assert(listener_main(3, check_refused) == EXIT_UNRECOGNIZED_KEY);
 
     /* The listener exits before opening any device, with the code the app reads
      * as a hotkey it can't watch. */

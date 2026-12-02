@@ -183,11 +183,12 @@ test("any other listener exit is still reported as an error", () => {
 // checkAvailability mirrors the C listener's NO_PERMISSION rule, so these pin
 // the states it has to tell apart. loadManager's `fs` stub only carries
 // statSync, so these load the manager against the real fs and patch it per test.
-function loadManagerWithRealFs() {
+function loadManagerWithRealFs(spawnSync = childProcess.spawnSync) {
   delete require.cache[managerModulePath];
   setPlatform("linux");
 
   Module._load = function loadWithMocks(request, parent, isMain) {
+    if (request === "child_process") return { ...childProcess, spawnSync };
     if (request === "./debugLogger") {
       return { info() {}, warn() {}, debug() {}, error() {} };
     }
@@ -365,4 +366,41 @@ test("checkAvailability trusts a readable node when sysfs cannot describe it", (
   });
 
   assert.deepEqual(new LinuxKeyManager().checkAvailability(), { available: true });
+});
+
+test("mixed device permissions use the native device filter for the requested shortcut", (t) => {
+  let exitCode = 0;
+  const LinuxKeyManager = loadManagerWithRealFs((_binary, args) => {
+    assert.deepEqual(args, ["--check", "MediaPlayPause"]);
+    return { status: exitCode };
+  });
+  stubBinaryFound(t, true);
+  stubInputDir(t, {
+    entries: ["event0", "event1"],
+    readable: ["/dev/input/event1"],
+    keyboards: [],
+  });
+
+  const manager = new LinuxKeyManager();
+  const probe = () => manager.checkAvailability("MediaPlayPause");
+  assert.deepEqual(probe(), { available: true });
+  exitCode = 3;
+  assert.deepEqual(probe(), { available: false, reason: "input_access_denied" });
+  exitCode = 2;
+  assert.deepEqual(probe(), { available: false, reason: "unrecognized_key" });
+  exitCode = null;
+  assert.deepEqual(probe(), { available: false, reason: "input_devices_unavailable" });
+});
+
+test("a readable typing keyboard cannot stand in for an inaccessible media key", (t) => {
+  const LinuxKeyManager = loadManagerWithRealFs((_binary, args) => {
+    assert.deepEqual(args, ["--check", "Control+MediaPlayPause"]);
+    return { status: 3 };
+  });
+  stubBinaryFound(t, true);
+  stubInputDir(t, { entries: ["event0", "event1"], readable: ["/dev/input/event0"] });
+  assert.deepEqual(new LinuxKeyManager().checkAvailability("Control+MediaPlayPause"), {
+    available: false,
+    reason: "input_access_denied",
+  });
 });

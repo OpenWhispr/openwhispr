@@ -959,6 +959,23 @@ ipcMain.handle("get-pending-windows-listener-blocked", () => {
   return notice;
 });
 
+// The listener can reject several saved shortcuts before the pill mounts.
+const pendingLinuxHotkeyRefusals = [];
+const reportedLinuxHotkeyRefusals = new Set();
+function reportLinuxHotkeyRefusal(hotkey, error) {
+  // The startup probe and the running listener can both discover the same key.
+  if (reportedLinuxHotkeyRefusals.has(hotkey)) return;
+  reportedLinuxHotkeyRefusals.add(hotkey);
+  pendingLinuxHotkeyRefusals.push({ hotkey, error });
+  for (const browserWindow of BrowserWindow.getAllWindows()) {
+    if (isLiveWindow(browserWindow)) {
+      browserWindow.webContents.send("linux-hotkey-unrecognized", hotkey);
+    }
+  }
+}
+
+ipcMain.handle("take-linux-hotkey-refusals", () => pendingLinuxHotkeyRefusals.splice(0));
+
 function isNoteDeepLink(url) {
   return url.slice(`${OAUTH_PROTOCOL}://`.length).startsWith("notes/");
 }
@@ -1279,9 +1296,13 @@ async function dropUnsupportedStartupHold() {
   const hotkey = manager.isUsingNativeShortcut()
     ? await manager.getSavedDictationHotkey()
     : manager.getCurrentHotkey();
-  if (!manager.supportsPushToTalk(hotkey)) {
+  const failure = manager.getHoldFailure(hotkey);
+  if (failure) {
+    if (failure.reason === "unrecognized_key") reportLinuxHotkeyRefusal(hotkey, failure.error);
     const changed = await windowManager.setActivationModeCache("tap");
     if (changed) {
+      windowManager.resetWindowsPushState();
+      windowManager.reconcileNativeKeyListeners();
       for (const browserWindow of BrowserWindow.getAllWindows()) {
         if (!browserWindow.isDestroyed()) {
           browserWindow.webContents.send("setting-updated", {
@@ -1398,12 +1419,17 @@ async function startApp() {
           const listenerStartupFailed =
             process.platform === "win32" &&
             windowsKeyManager?.checkAvailability().reason === "startup_failed";
+          // The renderer optimistically saved the requested mode. A session-only
+          // Linux fallback must keep the saved Hold when a retry is refused.
+          const linuxSessionFallback =
+            process.platform === "linux" &&
+            effectiveMode !== environmentManager.getActivationMode();
           for (const browserWindow of BrowserWindow.getAllWindows()) {
             if (!browserWindow.isDestroyed()) {
               browserWindow.webContents.send("setting-updated", {
                 key: "activationMode",
                 value: effectiveMode,
-                persist: !listenerStartupFailed,
+                persist: !listenerStartupFailed && !linuxSessionFallback,
               });
             }
           }
@@ -2134,7 +2160,6 @@ async function startApp() {
       nativeKeyManager.once("startup-failed", async () => {
         if (windowManager.isQuitting || !isLiveWindow(windowManager.mainWindow)) return;
         try {
-          windowManager.resetWindowsPushState();
           await dropUnsupportedStartupHold();
           const hotkey = hotkeyManager.useWindowsDictationTapFallback();
           const notice = {
@@ -2173,18 +2198,13 @@ async function startApp() {
         }
       });
 
-      // Only dictation holds, and only in Hold does it need the listener for a
-      // regular key, which is the only kind it can refuse. With no desktop
-      // backend nothing else reports the press, so Hold can't work: say so,
-      // and move to Tap if it was the main hotkey. GNOME, KDE and Hyprland
-      // still hold through their own shortcut, without the spare release.
+      // A desktop backend still owns the press and release. With evdev, keep
+      // working alternates and leave Hold only if the primary can no longer hold.
       nativeKeyManager.on("unrecognized-key", (key) => {
         if (!hotkeyManager.reliesOnLinuxKeyListener()) return;
         if (windowManager.getActivationMode() !== "push") return;
         if (!hotkeyManager.slotHasHotkey("dictation", key)) return;
-        hotkeyManager.notifyHotkeyFailure(key, {
-          error: hotkeyManager.getPushToTalkUnavailableReason(key),
-        });
+        reportLinuxHotkeyRefusal(key, hotkeyManager.getPushToTalkUnavailableReason(key));
         dropUnsupportedStartupHold().catch((err) => {
           debugLogger.warn("[Push-to-Talk] Leaving Hold for an unrecognized key failed", {
             error: err.message,
