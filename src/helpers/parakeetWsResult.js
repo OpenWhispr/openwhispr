@@ -7,11 +7,12 @@ function parseOfflineMessage(message, modelType) {
     // Some versions send plain text.
   }
   if (modelType === "qwen3-asr") {
-    if (text === "<message") return "";
-    return text.replace(
+    // Strip the control prefix first, so the bare-token check sees the transcript.
+    text = text.replace(
       /^(?:(?:language|\*\*language|\$lang(?:uage)?) [A-Za-z -]{1,40})?<asr_text>\s*/i,
       ""
     );
+    return text === "<message" ? "" : text;
   }
   return text;
 }
