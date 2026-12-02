@@ -4,28 +4,19 @@ const assert = require("node:assert/strict");
 const loadModule = () => import("../../src/utils/meetingWorkletSource.ts");
 
 // Evaluates the same source text the worklet embeds.
-const load = async () => {
-  const { CHANNEL_MIXER_SOURCE } = await loadModule();
-  return {
-    createChannelMixer: new Function(`${CHANNEL_MIXER_SOURCE}\nreturn createChannelMixer;`)(),
-  };
+const load = async (sampleRate = 24000) => {
+  const { CHANNEL_SELECTOR_SOURCE } = await loadModule();
+  const create = new Function(`${CHANNEL_SELECTOR_SOURCE}\nreturn createChannelSelector;`)();
+  return create(sampleRate);
 };
 
-const SAMPLE_RATE = 24000;
+const SR = 24000;
 const BLOCK = 128;
+const samples = (seconds, sr = SR) => Math.floor((seconds * sr) / BLOCK) * BLOCK;
+const at = (seconds, sr = SR) => Math.round(seconds * sr);
 
-// Whole render quanta, so every sample goes through the mixer.
-const samplesFor = (seconds) => Math.floor((seconds * SAMPLE_RATE) / BLOCK) * BLOCK;
-
-const sine = (seconds, { freq = 440, amp = 0.1 } = {}) => {
-  const out = new Float32Array(samplesFor(seconds));
-  for (let i = 0; i < out.length; i++)
-    out[i] = amp * Math.sin((2 * Math.PI * freq * i) / SAMPLE_RATE);
-  return out;
-};
-
-const noise = (seconds, amp, seed = 1) => {
-  const out = new Float32Array(samplesFor(seconds));
+const noise = (seconds, amp, seed, sr = SR) => {
+  const out = new Float32Array(samples(seconds, sr));
   let state = seed;
   for (let i = 0; i < out.length; i++) {
     state = (state * 1664525 + 1013904223) >>> 0;
@@ -34,396 +25,270 @@ const noise = (seconds, amp, seed = 1) => {
   return out;
 };
 
-const concat = (...parts) => {
-  const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
-  let offset = 0;
-  for (const part of parts) {
-    out.set(part, offset);
-    offset += part.length;
-  }
-  return out;
-};
-
-const negate = (samples) => samples.map((s) => -s);
-
-const add = (a, b) => a.map((s, i) => s + b[i]);
-
 // Speech-like: low-passed noise in 125 ms syllables with 125 ms gaps.
-const syllables = (seconds, amp, seed) => {
-  const source = noise(seconds, 1, seed);
+const speech = (seconds, amp, seed, sr = SR) => {
+  const source = noise(seconds, 1, seed, sr);
   const out = new Float32Array(source.length);
   let lp = 0;
   for (let i = 0; i < out.length; i++) {
     lp = 0.9 * lp + 0.1 * source[i];
-    out[i] = amp * 4 * lp * Math.max(0, Math.sin((2 * Math.PI * 4 * i) / SAMPLE_RATE));
+    out[i] = amp * 4 * lp * Math.max(0, Math.sin((2 * Math.PI * 4 * i) / sr));
   }
   return out;
 };
 
-// Output level against a reference signal, by projection, so noise mixed into
-// the output doesn't count as voice. Polarity doesn't matter for transcription:
-// an inverted pair may come out as either channel.
-const gainDb = (out, ref, from, to) => {
-  let num = 0;
-  let den = 0;
-  for (let i = from; i < to; i++) {
-    num += out[i] * ref[i];
-    den += ref[i] * ref[i];
-  }
-  return 20 * Math.log10(Math.abs(num) / den);
-};
+const add = (a, b) => a.map((s, i) => s + b[i]);
 
-// The same, on each window's AC part, for a channel with a DC offset.
-const acGainDb = (out, ref, from, to) => {
-  let outMean = 0;
-  let refMean = 0;
-  for (let i = from; i < to; i++) {
-    outMean += out[i];
-    refMean += ref[i];
-  }
-  outMean /= to - from;
-  refMean /= to - from;
-  let num = 0;
-  let den = 0;
-  for (let i = from; i < to; i++) {
-    num += (out[i] - outMean) * (ref[i] - refMean);
-    den += (ref[i] - refMean) * (ref[i] - refMean);
-  }
-  return 20 * Math.log10(Math.abs(num) / den);
-};
-
-const assertGain = (out, ref, from, to, label, toleranceDb = 0.5) => {
-  const gain = gainDb(out, ref, from, to);
-  assert.ok(Math.abs(gain) < toleranceDb, `${label}: ${gain.toFixed(2)} dB`);
-};
-
-const rms = (samples, from = 0, to = samples.length) => {
-  let sum = 0;
-  for (let i = from; i < to; i++) sum += samples[i] * samples[i];
-  return Math.sqrt(sum / (to - from));
-};
-
-// Runs whole channels through a mixer in render-quantum blocks, like Web Audio.
-const runMixer = (mix, channels) => {
-  const length = channels[0].length;
-  const out = new Float32Array(length);
-  for (let start = 0; start + BLOCK <= length; start += BLOCK) {
-    const mixed = mix(channels.map((c) => c.subarray(start, start + BLOCK)));
-    out.set(mixed, start);
+// Runs whole channels through a selector in render quanta, like Web Audio.
+const run = (select, channels) => {
+  const out = new Float32Array(channels[0].length);
+  for (let start = 0; start + BLOCK <= out.length; start += BLOCK) {
+    out.set(select(channels.map((c) => c.subarray(start, start + BLOCK))), start);
   }
   return out;
 };
 
-const settled = (seconds) => Math.round(seconds * SAMPLE_RATE);
+const firstDifference = (a, b, from = 0, to = a.length) => {
+  for (let i = from; i < to; i++) if (!Object.is(a[i], b[i])) return i;
+  return -1;
+};
 
-test("a mono stream passes through untouched", async () => {
-  const { createChannelMixer } = await load();
-  const mix = createChannelMixer(SAMPLE_RATE);
-  const block = sine(BLOCK / SAMPLE_RATE);
-  assert.equal(mix([block]), block);
-  assert.equal(mix([]), null);
-});
+const assertIdentical = (out, ref, label, from = 0, to = out.length) => {
+  const i = firstDifference(out, ref, from, to);
+  assert.equal(i, -1, `${label}: differs from the expected channel at ${(i / SR).toFixed(3)}s`);
+};
 
-for (const side of ["left", "right"]) {
-  test(`a voice on the ${side} channel keeps its full level`, async () => {
-    const { createChannelMixer } = await load();
-    const voice = sine(1);
-    const idle = noise(1, 0.0003);
-    const channels = side === "left" ? [voice, idle] : [idle, voice];
-    const out = runMixer(createChannelMixer(SAMPLE_RATE), channels);
-    // Web Audio's 0.5·(L+R) would be half this (−6 dB); before the mix, the
-    // right channel was silence.
-    const ratio = rms(out, settled(0.5)) / rms(voice, settled(0.5));
-    assert.ok(ratio > 0.99 && ratio < 1.01, `level ratio ${ratio}`);
-  });
-}
-
-test("a voice with pauses on one channel stays at full level through them", async () => {
-  const { createChannelMixer } = await load();
-  // After half a second of room noise, bursts of 250 ms with 350 ms gaps, on
-  // input 1 of an interface whose idle input 2 has nearly the same noise floor.
-  const voice = sine(4.5, { freq: 220, amp: 0.15 });
-  const room = noise(4.5, 0.0005, 5);
-  const lead = settled(0.5);
-  const period = settled(0.6);
-  const talk = settled(0.25);
-  const talking = (i) => i >= lead && (i - lead) % period < talk;
-  const mic = voice.map((s, i) => (talking(i) ? s : room[i]));
-  const idle = noise(4.5, 0.0003, 6);
-  const out = runMixer(createChannelMixer(SAMPLE_RATE), [mic, idle]);
-  // Burst 0 is the voice's first onset (the cold-start test covers it); every
-  // later one has to start at full level.
-  for (let burst = 1; burst < 6; burst++) {
-    const from = lead + burst * period + settled(0.02);
-    const to = lead + burst * period + talk;
-    const ratio = rms(out, from, to) / rms(mic, from, to);
-    assert.ok(ratio > 0.99 && ratio < 1.01, `burst ${burst} level ratio ${ratio}`);
+// The point of the selector: whatever is on the other inputs, a voice on
+// channel 0 comes out exactly as it did when the worklet read only channel 0.
+test("a voice on channel 0 comes out bit-identical, whatever the other input does", async () => {
+  const secs = 40;
+  const voice = add(speech(secs, 0.05, 1), noise(secs, 0.0003, 2));
+  const quiet = add(speech(secs, 0.004, 1), noise(secs, 0.0001, 2)); // -22 dB, conservative gain
+  const loud = (seed) => noise(secs, 0.9, seed);
+  const typing = noise(secs, 0.0001, 3);
+  for (let k = 0; k < secs * 10; k++) {
+    for (let i = at(k * 0.1); i < at(k * 0.1 + 0.03) && i < typing.length; i++) typing[i] += 0.4;
   }
-});
-
-test("an idle input's noise is left out of a one-channel voice", async () => {
-  const { createChannelMixer } = await load();
-  const voice = sine(1);
-  const idle = noise(1, 0.003);
-  const out = runMixer(createChannelMixer(SAMPLE_RATE), [idle, voice]);
-  for (let i = settled(0.5); i < out.length; i++) {
-    assert.ok(Math.abs(out[i] - voice[i]) < 1e-7, `sample ${i}`);
+  const bursts = noise(secs, 0.0001, 4);
+  const blast = loud(5);
+  for (const t of [3, 11, 19, 27]) {
+    for (let i = at(t); i < at(t + 0.8); i++) bursts[i] = blast[i];
   }
-});
-
-test("identical channels come out unchanged", async () => {
-  const { createChannelMixer } = await load();
-  const voice = sine(0.5);
-  const out = runMixer(createChannelMixer(SAMPLE_RATE), [voice, voice.slice()]);
-  for (let i = 0; i < out.length; i++) assert.ok(Math.abs(out[i] - voice[i]) < 1e-7);
-});
-
-test("two channels that both carry signal are averaged", async () => {
-  const { createChannelMixer } = await load();
-  const left = sine(1, { freq: 300 });
-  const right = sine(1, { freq: 500, amp: 0.05 });
-  const out = runMixer(createChannelMixer(SAMPLE_RATE), [left, right]);
-  for (let i = settled(0.5); i < out.length; i++) {
-    assert.ok(Math.abs(out[i] - 0.5 * (left[i] + right[i])) < 1e-7, `sample ${i}`);
-  }
-});
-
-test("a channel that is the other inverted doesn't cancel the voice", async () => {
-  const { createChannelMixer } = await load();
-  const voice = sine(1);
-  const out = runMixer(createChannelMixer(SAMPLE_RATE), [voice, negate(voice)]);
-  const ratio = rms(out, settled(0.5)) / rms(voice, settled(0.5));
-  assert.ok(ratio > 0.99 && ratio < 1.01, `level ratio ${ratio}`);
-});
-
-test("speech starting on one channel from a cold start reaches full level within 120 ms", async () => {
-  const { createChannelMixer } = await load();
-  const quiet = 0.5;
-  const left = concat(noise(quiet, 0.0003, 7), noise(0.5, 0.0003, 8));
-  const right = concat(noise(quiet, 0.0003, 9), sine(0.5));
-  const out = runMixer(createChannelMixer(SAMPLE_RATE), [left, right]);
-  const from = settled(quiet + 0.12);
-  const to = settled(quiet + 0.3);
-  const ratio = rms(out, from, to) / rms(right, from, to);
-  assert.ok(ratio > 0.99, `level ratio ${ratio}`);
-});
-
-test("a voice coming back after a pause starts at full level", async () => {
-  const { createChannelMixer } = await load();
-  // Both inputs share one noise floor, so the pause alone can't tell them apart.
-  const floor = (seed) => noise(3.5, 0.0003, seed);
-  const left = floor(11);
-  const right = floor(12);
-  const voice = sine(3.5);
-  const talk = (from, to) => {
-    for (let i = settled(from); i < settled(to); i++) right[i] += voice[i];
+  const buzz = new Float32Array(voice.length);
+  for (let i = 0; i < buzz.length; i++) buzz[i] = 0.02 * ((((i * 50) / SR) % 1) * 2 - 1);
+  const delayed = new Float32Array(voice.length);
+  delayed.set(voice.subarray(0, voice.length - 3), 3);
+  const others = {
+    "an idle input": noise(secs, 0.0001, 6),
+    "the same signal": voice.slice(),
+    "the signal inverted": voice.map((s) => -s),
+    "a delayed copy (laptop array)": add(delayed, noise(secs, 0.0003, 7)),
+    "a second talker as loud": add(speech(secs, 0.05, 8), noise(secs, 0.0003, 9)),
+    "typing at full scale": typing,
+    "0.8 s full-scale bursts": bursts,
+    "a sawtooth buzz": buzz,
+    "a DC offset": new Float32Array(voice.length).fill(0.3),
+    "digital silence": new Float32Array(voice.length),
   };
-  talk(0.5, 1.5);
-  talk(3, 3.5);
-  const out = runMixer(createChannelMixer(SAMPLE_RATE), [left, right]);
-  const from = settled(3);
-  const to = settled(3.02);
-  const ratio = rms(out, from, to) / rms(right, from, to);
-  assert.ok(ratio > 0.98, `first 20 ms after the pause: level ratio ${ratio}`);
+  for (const [ch0Label, ch0] of [
+    ["voice", voice],
+    ["quiet voice", quiet],
+  ]) {
+    for (const [label, other] of Object.entries(others)) {
+      const out = run(await load(), [ch0, other]);
+      assertIdentical(out, ch0, `${ch0Label} on channel 0, ${label} on channel 1`);
+    }
+  }
 });
 
-test("a voice that moves between channels and into an inverted pair keeps its level", async () => {
-  const { createChannelMixer } = await load();
-  const seconds = 3.6;
-  const left = new Float32Array(samplesFor(seconds));
-  const right = new Float32Array(samplesFor(seconds));
-  const voice = syllables(seconds, 0.2, 21);
-  const floorL = noise(seconds, 0.0003, 3);
-  const floorR = noise(seconds, 0.0003, 4);
-  const turn = settled(0.6);
-  const phaseOf = (i) => Math.floor(i / turn) % 3;
-  for (let i = 0; i < left.length; i++) {
-    const phase = phaseOf(i);
-    left[i] = (phase === 1 ? 0 : voice[i]) + floorL[i];
-    right[i] = (phase === 0 ? 0 : phase === 2 ? -voice[i] : voice[i]) + floorR[i];
+test("a voice on channel 0 keeps it through a minute-long listen against buzz", async () => {
+  // The user talks, then listens for 45 s while input 2 carries a buzz about
+  // 40 dB over input 1's room noise (still under the voice), then talks again.
+  const secs = 60;
+  const voice = add(speech(secs, 0.05, 11), noise(secs, 0.0003, 12));
+  const room = noise(secs, 0.0003, 13);
+  for (let i = at(5); i < at(50); i++) voice[i] = room[i];
+  const buzz = new Float32Array(voice.length);
+  for (let i = 0; i < buzz.length; i++) buzz[i] = 0.02 * ((((i * 60) / SR) % 1) * 2 - 1);
+  const out = run(await load(), [voice, buzz]);
+  assertIdentical(out, voice, "voice that pauses for 45 s");
+});
+
+test("before the user speaks, a burst or a noisy idle input doesn't take channel 0", async () => {
+  // The user is silent for the first 6 s (only room noise on input 1).
+  const secs = 14;
+  const voice = add(speech(secs, 0.05, 151), noise(secs, 0.0003, 152));
+  const room = noise(secs, 0.0003, 153);
+  for (let i = 0; i < at(6); i++) voice[i] = room[i];
+  const burst = noise(secs, 0.00003, 154);
+  const blast = noise(secs, 0.9, 155);
+  for (let i = at(1.5); i < at(2.3); i++) burst[i] = blast[i];
+  // An idle input hissing 15 dB over the mic's room noise.
+  const hiss = noise(secs, 0.0003 * 5.6, 156);
+  for (const [label, other] of [
+    ["an 0.8 s full-scale burst at 1.5 s", burst],
+    ["an idle input hissing 15 dB over the room", hiss],
+  ]) {
+    const out = run(await load(), [voice, other]);
+    assertIdentical(out, voice, label);
   }
-  const out = runMixer(createChannelMixer(SAMPLE_RATE), [left, right]);
+});
+
+test("a dead input 1 with hum and DC still lets a voice on input 2 through", async () => {
+  const hum = noise(12, 0.00003, 161);
+  for (let i = 0; i < hum.length; i++)
+    hum[i] += 0.01 + 0.01 * Math.sin((2 * Math.PI * 50 * i) / SR);
+  const voice = add(speech(12, 0.05, 162), noise(12, 0.0003, 163));
+  const out = run(await load(), [hum, voice]);
+  assertIdentical(out, voice, "voice on input 2 beside a humming input 1", at(3));
+});
+
+test("in a very quiet room, input 2 is kept through long pauses", async () => {
+  // Input 2's room noise is only 6 dB over input 1's preamp noise, so in a
+  // pause the two are within 10 dB; input 1 never shows any signal, though.
+  const secs = 30;
+  const voice = add(speech(secs, 0.05, 171), noise(secs, 0.0001, 172));
+  const room = noise(secs, 0.0001, 173);
+  for (let i = at(6); i < at(18); i++) voice[i] = room[i];
+  const dead = noise(secs, 0.00005, 174);
+  const out = run(await load(), [dead, voice]);
+  assertIdentical(out, voice, "input 2 through a 12 s pause", at(2.2));
+});
+
+test("a switch fades in: no step at the moment the choice changes", async () => {
+  // A loud 300 Hz tone on input 2, input 1 silent: a hard switch would jump
+  // straight from 0 to the tone's level.
+  const tone = new Float32Array(samples(4));
+  for (let i = 0; i < tone.length; i++) tone[i] = 0.5 * Math.sin((2 * Math.PI * 300 * i) / SR);
+  const out = run(await load(), [new Float32Array(tone.length), tone]);
+  let maxStep = 0;
+  for (let i = 1; i < out.length; i++) maxStep = Math.max(maxStep, Math.abs(out[i] - out[i - 1]));
+  assert.ok(out[out.length - 1] !== 0, "input 2 was picked up");
+  assert.ok(maxStep < 0.05, `largest sample-to-sample step ${maxStep.toFixed(3)}`);
+});
+
+test("a voice on input 2 with input 1 dead is picked up within a few seconds", async () => {
+  for (const [label, dead] of [
+    ["preamp noise", noise(20, 0.00003, 21)],
+    ["digital silence", new Float32Array(samples(20))],
+  ]) {
+    const voice = add(speech(20, 0.05, 22), noise(20, 0.0003, 23));
+    const out = run(await load(), [dead, voice]);
+    // A second to fill the window's minimum, a second of hold, the crossfade.
+    assertIdentical(out, voice, `${label} on input 1, from 2.2 s`, at(2.2));
+  }
+});
+
+test("a quiet voice on input 2 is picked up, and stays through pauses and clicks", async () => {
+  const secs = 40;
+  const voice = add(speech(secs, 0.004, 31), noise(secs, 0.0001, 32));
+  // A 14 s pause (6-20 s) of room noise alone.
+  const room = noise(secs, 0.0001, 33);
+  for (let i = at(6); i < at(20); i++) voice[i] = room[i];
+  const dead = noise(secs, 0.00003, 34);
+  for (const t of [8, 14, 30]) for (let i = at(t); i < at(t + 0.005); i++) dead[i] = 0.9;
+  const out = run(await load(), [dead, voice]);
+  assertIdentical(out, voice, "quiet voice on input 2", at(2.5));
+});
+
+test("channel 0 is taken back when it comes alive again", async () => {
+  // Input 1 dead for 10 s (voice on input 2), then the mic is moved back to
+  // input 1 and input 2 goes quiet.
+  const secs = 24;
+  const voice = add(speech(secs, 0.05, 41), noise(secs, 0.0003, 42));
+  const idle = noise(secs, 0.00003, 43);
+  const ch0 = new Float32Array(voice.length);
+  const ch1 = new Float32Array(voice.length);
+  const move = at(10);
+  for (let i = 0; i < voice.length; i++) {
+    ch0[i] = i < move ? idle[i] : voice[i];
+    ch1[i] = i < move ? voice[i] : idle[i];
+  }
+  const out = run(await load(), [ch0, ch1]);
+  assertIdentical(out, ch1, "input 2 before the move", at(2.2), move);
+  assertIdentical(out, ch0, "input 1 after the move", move + at(2.2));
+});
+
+test("a mic moved from input 1 to input 2 mid-call is followed once input 1's memory fades", async () => {
+  // The same interface, so no device change and no reset: input 1 must first
+  // read as dead, and its remembered loudness falls 0.5 dB a second (about
+  // 90 s from this voice down to 20 dB over input 1's floor).
+  const secs = 150;
+  const voice = add(speech(secs, 0.05, 51), noise(secs, 0.0003, 52));
+  const idle = noise(secs, 0.00003, 53);
+  const move = at(20);
+  const ch0 = voice.map((s, i) => (i < move ? s : idle[i]));
+  const ch1 = voice.map((s, i) => (i < move ? idle[i] : s));
+  const out = run(await load(), [ch0, ch1]);
+  assertIdentical(out, ch0, "before the move", 0, move);
+  assertIdentical(out, ch1, "two minutes after the move", move + at(120));
+});
+
+test("more than two channels: the one carrying the voice is found", async () => {
+  const voice = add(speech(12, 0.05, 61), noise(12, 0.0003, 62));
+  const dead = (seed) => noise(12, 0.00003, seed);
+  const out = run(await load(), [dead(1), dead(2), voice, dead(3)]);
+  assertIdentical(out, voice, "voice on channel 2", at(2.2));
+});
+
+test("the choice never jumps: a switch crossfades within the inputs", async () => {
+  const voice = add(speech(6, 0.2, 71), noise(6, 0.0003, 72));
+  const dead = noise(6, 0.00003, 73);
+  const out = run(await load(), [dead, voice]);
   for (let i = 0; i < out.length; i++) {
-    const bound = Math.max(Math.abs(left[i]), Math.abs(right[i]));
+    const bound = Math.max(Math.abs(dead[i]), Math.abs(voice[i]));
     assert.ok(Math.abs(out[i]) <= bound + 1e-7, `sample ${i}: ${out[i]} > ${bound}`);
   }
-  // Left only, right only, inverted pair. A move costs the first syllable on the
-  // new channel up to about 75 ms (the robust level's window plus the
-  // crossfade); from the second syllable on, each phase is at full level.
-  for (let start = 0; start + turn <= out.length; start += turn) {
-    const ref = phaseOf(start) === 1 ? right : left;
-    assertGain(out, ref, start + settled(0.3), start + turn, `phase at ${start / SAMPLE_RATE}s`);
-  }
 });
 
-test("more than two channels: only the one carrying the voice is kept", async () => {
-  const { createChannelMixer } = await load();
-  const voice = sine(1);
-  const idle = (seed) => noise(1, 0.0003, seed);
-  const out = runMixer(createChannelMixer(SAMPLE_RATE), [idle(1), voice, idle(2), idle(3)]);
-  const ratio = rms(out, settled(0.5)) / rms(voice, settled(0.5));
-  assert.ok(ratio > 0.99 && ratio < 1.01, `level ratio ${ratio}`);
+test("timing holds at 48 kHz", async () => {
+  const sr = 48000;
+  const voice = add(speech(8, 0.05, 81, sr), noise(8, 0.0003, 82, sr));
+  const dead = noise(8, 0.00003, 83, sr);
+  const out = run(await load(sr), [dead, voice]);
+  assert.equal(firstDifference(out, voice, at(2.2, sr)), -1, "input 2 from 2.2 s at 48 kHz");
+  assert.notEqual(firstDifference(out, voice, 0, at(1.9, sr)), -1, "not before the hold ends");
 });
 
-test("a click on an inverted pair doesn't cancel the voice afterwards", async () => {
-  const { createChannelMixer } = await load();
-  const voice = syllables(6, 0.05, 11);
-  const left = add(voice, noise(6, 0.0003, 4));
-  const right = add(negate(voice), noise(6, 0.0003, 5));
-  for (let i = settled(2); i < settled(2.005); i++) left[i] += 0.8;
-  const out = runMixer(createChannelMixer(SAMPLE_RATE), [left, right]);
-  assertGain(out, left, settled(2.1), out.length, "after the click");
-});
-
-test("an inverted pair with a DC offset on one side still doesn't cancel", async () => {
-  const { createChannelMixer } = await load();
-  // The offset doesn't cancel in the mix, so only a level estimate without DC
-  // sees that the voice does.
-  const voice = syllables(4, 0.05, 13);
-  const left = add(voice, noise(4, 0.0003, 4)).map((s) => s + 0.03);
-  const right = add(negate(voice), noise(4, 0.0003, 5));
-  const out = runMixer(createChannelMixer(SAMPLE_RATE), [left, right]);
-  assertGain(out, voice, settled(0.5), out.length, "inverted pair with DC");
-});
-
-test("a voice on an input with a DC offset still wins over occasional sounds on the other", async () => {
-  const { createChannelMixer } = await load();
-  // With the offset in its level, the voice's input would never stand out from
-  // its own floor, and short sounds on the other input would take the mix.
-  const voice = add(syllables(8, 0.05, 15), noise(8, 0.0003, 4));
-  const offsetVoice = voice.map((s) => s + 0.03);
-  const other = noise(8, 0.0001, 5);
-  const bursts = noise(8, 0.005, 6);
-  for (let at = 1; at < 8; at += 1.5) {
-    for (let i = settled(at); i < settled(at + 0.3); i++) other[i] += bursts[i];
-  }
-  const out = runMixer(createChannelMixer(SAMPLE_RATE), [offsetVoice, other]);
-  // Outside the sounds the voice is at full level. While a sound is on, the
-  // part of a syllable that is still quieter than it (a soft onset) loses the
-  // mix until it overtakes the sound; without the high-pass the voice never won
-  // it back (about -50 dB).
-  for (let at = 1; at < 8; at += 1.5) {
-    const before = acGainDb(out, voice, settled(at - 0.95), settled(at - 0.05));
-    assert.ok(Math.abs(before) < 0.5, `before the sound at ${at}s: ${before.toFixed(2)} dB`);
-    const during = acGainDb(out, voice, settled(at), settled(at + 0.3));
-    assert.ok(during > -4, `during the sound at ${at}s: ${during.toFixed(2)} dB`);
-  }
-});
-
-test("typing on an inverted pair doesn't cancel the voice between keystrokes", async () => {
-  const { createChannelMixer } = await load();
-  const voice = syllables(12, 0.05, 11);
-  const right = add(negate(voice), noise(12, 0.0003, 5));
-  for (const amp of [0.05, 0.5]) {
-    const left = add(voice, noise(12, 0.0003, 4));
-    for (let k = 0; k < 36; k++) {
-      const at = settled(1 + k * 0.3);
-      for (let i = at; i < at + settled(0.005); i++) {
-        left[i] += amp * Math.sin((2 * Math.PI * 2000 * i) / SAMPLE_RATE);
-      }
-    }
-    const out = runMixer(createChannelMixer(SAMPLE_RATE), [left, right]);
-    for (let k = 2; k < 35; k++) {
-      const from = settled(1 + k * 0.3 + 0.05);
-      const to = settled(1 + k * 0.3 + 0.29);
-      assertGain(out, voice, from, to, `taps of ${amp}, gap ${k}`);
-    }
-  }
-});
-
-test("a pop on an idle input leaves a one-channel voice alone", async () => {
-  const { createChannelMixer } = await load();
-  for (const voiceAmp of [0.045, 0.014]) {
-    const voice = add(syllables(8, voiceAmp, 31), noise(8, 0.0003, 1));
-    const idle = noise(8, 0.0001, 2);
-    for (let i = settled(2); i < settled(2.03); i++) idle[i] = i % 2 ? 0.99 : -0.99;
-    const out = runMixer(createChannelMixer(SAMPLE_RATE), [idle, voice]);
-    assertGain(out, voice, settled(1), settled(2), `voice ${voiceAmp} before the pop`);
-    assertGain(out, voice, settled(2.05), out.length, `voice ${voiceAmp} after the pop`);
-  }
-});
-
-test("hum or DC on an idle input stays out of the mix", async () => {
-  const { createChannelMixer } = await load();
-  const voice = add(syllables(4, 0.02, 41), noise(4, 0.0003, 1));
-  const hum = sine(4, { freq: 50, amp: 0.0045 });
-  const dc = new Float32Array(voice.length).fill(0.01);
-  for (const [label, idle] of [
-    ["50 Hz hum", hum],
-    ["DC", dc],
-  ]) {
-    const out = runMixer(createChannelMixer(SAMPLE_RATE), [idle, voice]);
-    assertGain(out, voice, settled(1), out.length, label);
-  }
-});
-
-test("noise that starts on the idle input mid-recording stays out of the mix", async () => {
-  const { createChannelMixer } = await load();
-  const voice = add(syllables(8, 0.05, 51), noise(8, 0.0003, 1));
-  const idle = noise(8, 0.0001, 2);
-  const hiss = noise(8, 0.004, 3); // about -15 dB under the voice
-  for (let i = settled(2); i < idle.length; i++) idle[i] += hiss[i];
-  const out = runMixer(createChannelMixer(SAMPLE_RATE), [idle, voice]);
-  assertGain(out, voice, settled(3.2), settled(5), "a second after the noise started");
-});
-
-test("two people on two mics each get their full level in their turn", async () => {
-  const { createChannelMixer } = await load();
-  const a = syllables(16, 0.05, 61);
-  const b = syllables(16, 0.03, 62);
-  const turn = settled(4);
-  const left = noise(16, 0.0003, 7);
-  const right = noise(16, 0.0003, 8);
-  for (let i = 0; i < left.length; i++) {
-    if (Math.floor(i / turn) % 2 === 0) left[i] += a[i];
-    else right[i] += b[i];
-  }
-  const out = runMixer(createChannelMixer(SAMPLE_RATE), [left, right]);
-  for (let start = 0; start + turn <= out.length; start += turn) {
-    const ref = Math.floor(start / turn) % 2 === 0 ? left : right;
-    assertGain(out, ref, start + settled(0.15), start + turn, `turn at ${start / SAMPLE_RATE}s`);
-  }
-});
-
-test("a non-finite or huge sample doesn't break the mix", async () => {
-  const { createChannelMixer } = await load();
-  for (const bad of [NaN, Infinity, -Infinity, 1e30]) {
-    for (const where of ["voice", "idle"]) {
-      const voice = add(syllables(4, 0.05, 71), noise(4, 0.0003, 1));
-      const idle = noise(4, 0.0001, 2);
-      (where === "voice" ? voice : idle)[settled(1)] = bad;
-      const out = runMixer(createChannelMixer(SAMPLE_RATE), [idle, voice]);
-      assert.ok(out.every(Number.isFinite), `${bad} on ${where}: output stays finite`);
-      const clean = voice.map((s) => (Number.isFinite(s) && Math.abs(s) <= 1 ? s : 0));
-      assertGain(out, clean, settled(1.2), out.length, `${bad} on ${where}`);
-    }
-  }
-});
-
-test("a new device behind the same node starts from a clean state", async () => {
-  const { createChannelMixer } = await load();
-  // The old device: voice on the right, a very quiet idle left input. The new
-  // one: voice on the left, and an idle right input 30 dB noisier, which the old
-  // device's floors would take for signal.
-  const before = add(syllables(3, 0.05, 81), noise(3, 0.0003, 1));
-  const quietIdle = noise(3, 0.00003, 3);
-  const after = add(syllables(3, 0.05, 82), noise(3, 0.0003, 2));
-  const noisyIdle = noise(3, 0.001, 4);
-  const block = sine(BLOCK / SAMPLE_RATE);
+test("a new device behind the same node starts from channel 0", async () => {
+  const voice = add(speech(6, 0.05, 91), noise(6, 0.0003, 92));
+  const dead = noise(6, 0.00003, 93);
+  const block = speech(BLOCK / SR, 0.05, 94);
 
   // Mic recovery to a mono device and back: 2 -> 1 -> 2 channels.
-  let mix = createChannelMixer(SAMPLE_RATE);
-  runMixer(mix, [quietIdle, before]);
-  assert.equal(mix([block]), block);
-  let out = runMixer(mix, [after, noisyIdle]);
-  assertGain(out, after, 0, settled(0.5), "after 2 -> 1 -> 2", 0.2);
+  let select = await load();
+  run(select, [dead, voice]);
+  assert.equal(select([block]), block);
+  let out = run(select, [voice, dead]);
+  assertIdentical(out, voice, "after 2 -> 1 -> 2");
 
   // Recovery to another stereo device: the store posts "reset".
-  mix = createChannelMixer(SAMPLE_RATE);
-  runMixer(mix, [quietIdle, before]);
-  mix.reset();
-  out = runMixer(mix, [after, noisyIdle]);
-  assertGain(out, after, 0, settled(0.5), "after reset()", 0.2);
+  select = await load();
+  run(select, [dead, voice]);
+  select.reset();
+  out = run(select, [voice, dead]);
+  assertIdentical(out, voice, "after reset()");
+});
+
+test("a mono stream passes through untouched", async () => {
+  const select = await load();
+  const block = speech(BLOCK / SR, 0.05, 101);
+  assert.equal(select([block]), block);
+  assert.equal(select([]), null);
+});
+
+test("non-finite and huge samples don't break the choice", async () => {
+  for (const bad of [NaN, Infinity, -Infinity, 1e30]) {
+    const voice = add(speech(8, 0.05, 111), noise(8, 0.0003, 112));
+    const dead = noise(8, 0.00003, 113);
+    dead[at(4)] = bad;
+    const out = run(await load(), [dead, voice]);
+    assertIdentical(out, voice, `${bad} on the dead input`, at(2.2));
+    const onVoice = voice.slice();
+    onVoice[at(4)] = bad;
+    const kept = run(await load(), [onVoice, dead]);
+    assertIdentical(kept, onVoice, `${bad} on the voice, channel 0`);
+  }
 });
 
 // The real worklet source, run against a minimal AudioWorkletGlobalScope.
@@ -448,7 +313,7 @@ const loadProcessor = async () => {
       registered.push(name);
       Processor = cls;
     },
-    SAMPLE_RATE
+    SR
   );
   assert.deepEqual(registered, ["meeting-pcm-processor"]);
   return { processor: new Processor(), posted };
@@ -460,50 +325,57 @@ const feed = (processor, channels) => {
   }
 };
 
-const postedSamples = (posted) => {
-  const out = new Float32Array(posted.reduce((n, p) => n + p.length, 0));
-  let offset = 0;
-  for (const chunk of posted) {
-    for (let i = 0; i < chunk.length; i++) out[offset++] = chunk[i] / 0x7fff;
+const toInt16 = (s) => {
+  const c = Math.max(-1, Math.min(1, s));
+  return Math.trunc(c < 0 ? c * 0x8000 : c * 0x7fff) | 0; // Int16Array stores no -0
+};
+const flat = (posted) => {
+  const out = new Int16Array(posted.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of posted) {
+    out.set(p, o);
+    o += p.length;
   }
   return out;
 };
 
-test("the worklet streams a right-channel voice at full level", async () => {
+test("the worklet streams channel 0 exactly as before for a stereo device", async () => {
   const { processor, posted } = await loadProcessor();
-  const voice = sine(1);
-  feed(processor, [noise(1, 0.0003), voice]);
-  assert.ok(posted.length > 0);
+  const voice = add(speech(4, 0.05, 121), noise(4, 0.0003, 122));
+  feed(processor, [voice, voice.map((s) => -s)]);
+  const out = flat(posted);
   assert.ok(posted.every((chunk) => chunk.length === 800));
-  const out = postedSamples(posted);
-  const ratio = rms(out, settled(0.5)) / rms(voice, settled(0.5), out.length);
-  assert.ok(ratio > 0.99 && ratio < 1.01, `level ratio ${ratio}`);
+  for (let i = 0; i < out.length; i++) assert.equal(out[i], toInt16(voice[i]), `sample ${i}`);
 });
 
-test("the worklet still converts a mono stream and flushes on stop", async () => {
+test("the worklet streams a voice on input 2 once input 1 shows it is dead", async () => {
   const { processor, posted } = await loadProcessor();
-  const voice = sine(BLOCK / SAMPLE_RATE, { amp: 0.5 });
-  feed(processor, [voice]);
-  assert.equal(processor.process([[]]), true);
-  assert.equal(posted.length, 0);
-  processor.port.onmessage({ data: "stop" });
-  assert.equal(posted.length, 1);
-  assert.equal(posted[0].length, BLOCK);
-  assert.equal(posted[0][10], Math.trunc(voice[10] * 0x7fff));
-  assert.equal(processor.process([[voice]]), false);
+  const voice = add(speech(6, 0.05, 131), noise(6, 0.0003, 132));
+  feed(processor, [noise(6, 0.00003, 133), voice]);
+  const out = flat(posted);
+  for (let i = at(2.2); i < out.length; i++) assert.equal(out[i], toInt16(voice[i]), `sample ${i}`);
 });
 
-test('the worklet resets its mix on "reset" and keeps streaming', async () => {
+test('the worklet starts over on "reset", converts mono and flushes on stop', async () => {
   const { processor, posted } = await loadProcessor();
-  feed(processor, [noise(0.5, 0.0003, 1), sine(0.5)]);
-  const before = posted.length;
+  const voice = add(speech(4, 0.05, 141), noise(4, 0.0003, 142));
+  const dead = noise(4, 0.00003, 143);
+  feed(processor, [dead, voice]);
+  const chunksBefore = posted.length;
   processor.port.onmessage({ data: "reset" });
-  assert.equal(posted.length, before, "a reset posts nothing");
-  const voice = sine(1);
-  feed(processor, [voice, noise(1, 0.0003, 2)]);
-  // The first chunk after the reset also holds samples buffered before it, so
-  // compare the last half second with the sine's own RMS.
-  const out = postedSamples(posted.slice(before));
-  const ratio = rms(out, out.length - settled(0.5)) / (0.1 / Math.SQRT2);
-  assert.ok(ratio > 0.99 && ratio < 1.01, `level ratio after reset ${ratio}`);
+  assert.equal(posted.length, chunksBefore, "a reset posts nothing");
+  // The new device carries the voice on channel 0: from the reset on, it is
+  // streamed exactly. Its samples follow the first feed's in the stream.
+  feed(processor, [voice, dead]);
+  const out = flat(posted);
+  const offset = samples(4);
+  for (let j = 0; offset + j < out.length; j++) {
+    assert.equal(out[offset + j], toInt16(voice[j]), `sample ${j} after the reset`);
+  }
+  const mono = speech(BLOCK / SR, 0.5, 144);
+  feed(processor, [mono]);
+  const count = posted.length;
+  processor.port.onmessage({ data: "stop" });
+  assert.equal(posted.length, count + 1, "stop flushes the partial chunk");
+  assert.equal(processor.process([[mono]]), false);
 });

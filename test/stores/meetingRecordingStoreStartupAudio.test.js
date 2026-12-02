@@ -419,9 +419,10 @@ test("buffered system audio tells main when it was captured, like buffered mic a
   await session.store.stopRecording();
 });
 
-// The worklet mixes channels itself, keeping a one-channel voice at full level
-// (meetingWorkletSource.ts), so its node must hand over every channel rather
-// than let Web Audio average them first. Meeting counterpart of #2893 / #3437.
+// The worklet picks a channel itself (channel 0, or another one when channel 0
+// is dead; meetingWorkletSource.ts), so its node must hand over every channel
+// rather than let Web Audio average them first. Meeting counterpart of #2893 /
+// #3437.
 test("meeting mic and system loopback worklets ask Web Audio for every channel", async (t) => {
   const session = await pendingStartup(t, { loopback: true });
   session.ready.resolve({
@@ -444,7 +445,7 @@ test("meeting mic and system loopback worklets ask Web Audio for every channel",
   await session.store.stopRecording();
 });
 
-test("mic recovery tells the meeting worklet to start its channel mix over", async (t) => {
+test("mic recovery tells the meeting worklet to start its channel choice over", async (t) => {
   const session = await pendingStartup(t);
   await session.finish();
   const micWorklet = session.worklets[0];
