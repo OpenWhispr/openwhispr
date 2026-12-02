@@ -68,4 +68,13 @@ describe('MarkdownRenderer tables', () => {
     const { getByText } = render(<MarkdownRenderer content={TABLE} selectable />);
     expect(cellText(getByText('$25')).props.selectable).toBe(true);
   });
+
+  it('unescapes escaped dollars outside inline code spans', () => {
+    const { getByText } = render(
+      <MarkdownRenderer content={'Run echo \\$HOME/\\$USER and **\\$a** and `\\$raw`'} />,
+    );
+    expect(getByText(/Run echo \$HOME\/\$USER and/)).toBeOnTheScreen();
+    expect(getByText('$a')).toBeOnTheScreen();
+    expect(getByText(/\\\$raw/)).toBeOnTheScreen();
+  });
 });

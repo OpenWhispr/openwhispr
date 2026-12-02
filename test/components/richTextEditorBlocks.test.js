@@ -308,26 +308,34 @@ test("a formula containing $ reopens unchanged", () => {
 // Saves one paragraph built from `content` and reopens it: the Markdown, plus
 // each text run and atom of the reopened paragraph with its marks.
 function roundTrip(content) {
+  let md;
   const editor = editorFor("");
-  editor.commands.setContent({ type: "doc", content: [{ type: "paragraph", content }] });
-  const md = editor.storage.markdown.getMarkdown();
-  editor.destroy();
+  try {
+    editor.commands.setContent({ type: "doc", content: [{ type: "paragraph", content }] });
+    md = editor.storage.markdown.getMarkdown();
+  } finally {
+    editor.destroy();
+  }
   const reopened = editorFor(md);
   try {
     const parts = [];
     reopened.state.doc.descendants((node) => {
       if (!node.isInline) return;
       const marks = node.marks.map((m) => m.type.name).sort();
-      const what = node.isText ? node.text : `${node.type.name}(${node.attrs.latex ?? ""})`;
+      const what = node.isText
+        ? node.text
+        : `${node.type.name}(${node.attrs.latex ?? node.attrs.title ?? node.attrs.label ?? ""})`;
       parts.push(marks.length ? `${what}[${marks}]` : what);
     });
-    return { md, parts };
+    return { md, parts, doc: reopened.state.doc };
   } finally {
     reopened.destroy();
   }
 }
 const text = (t, ...marks) => ({ type: "text", text: t, ...(marks.length ? { marks } : {}) });
 const formula = (latex) => ({ type: "inlineMath", attrs: { latex } });
+const noteLink = (title) => ({ type: "noteLink", attrs: { title } });
+const mention = (label, id = label) => ({ type: "mention", attrs: { id, label } });
 const color = { type: "textStyle", attrs: { color: "red" } };
 const ruby = { type: "rubyText", attrs: { rt: "kan" } };
 
@@ -348,14 +356,52 @@ test("a coloured or ruby word beside a formatted space saves as Markdown", () =>
 });
 
 test("a subscript or superscript inside bold text keeps both", () => {
-  const sub = roundTrip([text("H"), text("x", { type: "bold" }, { type: "subscript" }), text("2")]);
+  const bold = { type: "bold" };
+  const italic = { type: "italic" };
+  const highlight = { type: "highlight" };
+  const sub = roundTrip([text("H"), text("x", bold, { type: "subscript" }), text("2")]);
   assert.deepEqual(sub.parts, ["H", "x[bold,subscript]", "2"], sub.md);
-  const sup = roundTrip([
-    text("E=mc"),
-    text("2", { type: "bold" }, { type: "superscript" }),
-    text("!"),
-  ]);
+  const sup = roundTrip([text("E=mc"), text("2", bold, { type: "superscript" }), text("!")]);
   assert.deepEqual(sup.parts, ["E=mc", "2[bold,superscript]", "!"], sup.md);
+
+  // Already-open emphasis entering a brace mark and closing before a word character.
+  for (const [content, want] of [
+    [
+      [text("a "), text("H", bold), text("2", bold, { type: "subscript" }), text("O")],
+      ["a ", "H[bold]", "2[bold,subscript]", "O"],
+    ],
+    [
+      [text("H", bold), text("2", bold, { type: "subscript" }), text("O")],
+      ["H[bold]", "2[bold,subscript]", "O"],
+    ],
+    [
+      [text("a "), text("H", italic), text("2", italic, { type: "subscript" }), text("O")],
+      ["a ", "H[italic]", "2[italic,subscript]", "O"],
+    ],
+    [
+      [text("a "), text("H", highlight), text("2", highlight, { type: "subscript" }), text("O")],
+      ["a ", "H[highlight]", "2[highlight,subscript]", "O"],
+    ],
+    [
+      [text("a "), text("H", bold), text("red", bold, color), text("O")],
+      ["a ", "H[bold]", "red[bold,textStyle]", "O"],
+    ],
+    [
+      [text("a "), text("H", bold), text("漢", bold, ruby), text("O")],
+      ["a ", "H[bold]", "漢[bold,rubyText]", "O"],
+    ],
+    [
+      [text("a "), text("H", bold), text("2", bold, { type: "superscript" }), text("O")],
+      ["a ", "H[bold]", "2[bold,superscript]", "O"],
+    ],
+    [
+      [text("a ", bold), text("b", bold, { type: "subscript" }), text(" c", bold)],
+      ["a [bold]", "b[bold,subscript]", " c[bold]"],
+    ],
+  ]) {
+    const trip = roundTrip(content);
+    assert.deepEqual(trip.parts, want, trip.md);
+  }
 });
 
 test("a $ in text never reopens as a formula", () => {
@@ -374,6 +420,9 @@ test("a $ in text never reopens as a formula", () => {
   assert.deepEqual(parts, ["a$", "inlineMath(x)", "$5, $20,", "inlineMath(y)"], md);
   // "$$" beside a formula, with and without a delimiter between them.
   const bold = { type: "bold" };
+  const italic = { type: "italic" };
+  const strike = { type: "strike" };
+  const highlight = { type: "highlight" };
   for (const [content, want] of [
     [
       [text("a$$", bold), formula("x")],
@@ -391,10 +440,95 @@ test("a $ in text never reopens as a formula", () => {
       [formula("y"), text("$$x$")],
       ["inlineMath(y)", "$$x$"],
     ],
+    // Escaped "$" at the end of a bold/italic run before a letter must not split "\$".
+    [
+      [text("q"), text(" x$", bold), text("a"), formula("y")],
+      ["q ", "x[bold]", "$a", "inlineMath(y)"],
+    ],
+    [
+      [text("q"), text(" $", bold), text("a"), formula("y")],
+      ["q $a", "inlineMath(y)"],
+    ],
+    [[text("q"), text(" $", italic), text("a$")], ["q $a$"]],
+    [
+      [text("a"), text("$$", bold), formula("x")],
+      ["a$", "$[bold]", "inlineMath(x)"],
+    ],
+    // Expelled whitespace inside bold/italic/strike/highlight next to "$".
+    [
+      [text("a$ ", bold), text("b$")],
+      ["a$[bold]", " b$"],
+    ],
+    [
+      [text("$a"), text(" $b", bold)],
+      ["$a ", "$b[bold]"],
+    ],
+    [
+      [text("$ ", bold), text("a$")],
+      ["$[bold]", " a$"],
+    ],
+    [
+      [text("a$ ", strike), text("b$")],
+      ["a$[strike]", " b$"],
+    ],
+    [
+      [text("a$ ", highlight), text("b$")],
+      ["a$[highlight]", " b$"],
+    ],
+    // "$" inside links, note links, mentions and ruby annotations.
+    [
+      [text("$a "), text("click", { type: "link", attrs: { href: "https://example.com/$b" } })],
+      ["$a ", "click[link]"],
+    ],
+    [
+      [text("$a "), noteLink("b$")],
+      ["$a ", "noteLink(b$)"],
+    ],
+    [
+      [mention("$a"), text(" b$")],
+      ["mention($a)", " b$"],
+    ],
+    [
+      [text("$a "), mention("b$")],
+      ["$a ", "mention(b$)"],
+    ],
+    [
+      [text("Price $a "), text("漢", { type: "rubyText", attrs: { rt: "x$y" } })],
+      ["Price $a ", "漢[rubyText]"],
+    ],
+    // "$$" around inline atoms or a hard break stays a paragraph, never blockMath.
+    [
+      [text("$$"), noteLink("Plan"), text("$$")],
+      ["$$", "noteLink(Plan)", "$$"],
+    ],
+    [
+      [text("$$"), mention("Alice"), text("$$")],
+      ["$$", "mention(Alice)", "$$"],
+    ],
+    [
+      [text("$$"), { type: "hardBreak" }, text("$$")],
+      ["$$", "hardBreak()", "$$"],
+    ],
   ]) {
     const trip = roundTrip(content);
     assert.deepEqual(trip.parts, want, trip.md);
+    assert.equal(trip.doc.firstChild.type.name, "paragraph", trip.md);
   }
+  // Autolinks with special characters and "$" survive uncorrupted.
+  for (const url of [
+    "https://github.com/org/my_repo",
+    "https://example.com/~user/a*b",
+    "https://example.com/$a/$b",
+  ]) {
+    const trip = roundTrip([text(url, { type: "link", attrs: { href: url } })]);
+    assert.deepEqual(trip.parts, [`${url}[link]`], trip.md);
+    const linkMark = trip.doc.firstChild.firstChild.marks.find((m) => m.type.name === "link");
+    assert.equal(linkMark?.attrs.href, url, trip.md);
+  }
+  // Tables with "$", "$$", pipes and styled text round-trip cleanly.
+  const tableMd =
+    "| Text | Style |\n| --- | --- |\n| echo \\$HOME/\\$USER | H{sub}**x**{/sub}2 |\n| $$x$$ and \\$a \\| b\\$ | {color:red}red{/color} |";
+  assert.equal(save(tableMd), tableMd);
   // A $ that cannot pair is saved as typed (a code span or line break between
   // two "$" keeps them apart).
   for (const line of [
@@ -408,10 +542,20 @@ test("a $ in text never reopens as a formula", () => {
 });
 
 test("a paragraph of unclosed {sub} markers opens quickly and keeps its text", () => {
-  const line = "{sub}".repeat(40000);
-  const started = Date.now();
-  assert.equal(save(line), line);
-  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+  for (const [line, want] of [
+    ["{sub}".repeat(40000), "{sub}".repeat(40000)],
+    ["{sub}".repeat(40000) + "`{/sub}", "{sub}".repeat(40000) + "\\`{/sub}"],
+    ["$1".repeat(40000), "$1".repeat(40000)],
+    ["[[a".repeat(40000), "\\[\\[a".repeat(40000)],
+  ]) {
+    const started = Date.now();
+    assert.equal(save(line), want);
+    assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+  }
+  const nestedStarted = Date.now();
+  const opened = editorFor("{sub}".repeat(40000) + "x{/sub}");
+  opened.destroy();
+  assert.ok(Date.now() - nestedStarted < 2000, `nested took ${Date.now() - nestedStarted} ms`);
 });
 
 test("an emoji renders as text, never as an image from a CDN", () => {

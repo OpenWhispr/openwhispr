@@ -95,9 +95,10 @@ function stripMarkdownPreview(text: string): string {
       .replace(/#{1,6}\s+/g, "")
       .replace(/[*_~`]+/g, "")
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-      // Table delimiter rows, then the pipes between cells.
+      // Table delimiter rows, then the pipes between cells and escaped dollars.
       .replace(/^[ \t|:-]+$/gm, "")
       .replace(/\\?\|/g, " ")
+      .replace(/\\\$/g, "$")
       .replace(/\s+/g, " ")
       .trim()
   );

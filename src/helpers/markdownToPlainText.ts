@@ -121,26 +121,32 @@ function stripInline(text: string): string {
     )
     .replace(LITERAL_RESOURCE, (resource: string, offset: number, source: string): string => {
       if (!resource.includes("/") && !hasWindowsPathStructure(resource)) return resource;
+      const normalized =
+        resource.includes("/") && !/^(?:https?|ftp):\/\//i.test(resource)
+          ? resource.replace(/\\\$/g, "$")
+          : resource;
       // Earlier resources cannot open emphasis; only the surrounding prose can.
       resourceContext += source.slice(resourceEnd, offset);
       resourceEnd = offset + resource.length;
       // A marked-up word after whitespace belongs to prose, not an unquoted
       // directory. Quoted paths were already protected, including such names.
-      const proseStart = resource.search(/\s+(?=(?:__\S.*?__|_\S.*?_|~~\S.*?~~)(?:\s|$))/);
+      const proseStart = normalized.search(/\s+(?=(?:__\S.*?__|_\S.*?_|~~\S.*?~~)(?:\s|$))/);
       if (proseStart !== -1) {
-        const prose = resource.slice(proseStart);
+        const prose = normalized.slice(proseStart);
         resourceContext += prose;
-        return preserve(resource.slice(0, proseStart)) + prose;
+        return preserve(normalized.slice(0, proseStart)) + prose;
       }
-      const closing = resource.match(/(\*{1,3}|_{1,3}|~~)([.,!?;:)\]]*)$/);
+      const closing = normalized.match(/(\*{1,3}|_{1,3}|~~)([.,!?;:)\]]*)$/);
       if (closing && hasOpenEmphasis(resourceContext, closing[1])) {
         resourceContext += closing[0];
-        return preserve(resource.slice(0, -closing[0].length)) + closing[0];
+        return preserve(normalized.slice(0, -closing[0].length)) + closing[0];
       }
-      return preserve(resource);
+      return preserve(normalized);
     })
     // Escaped punctuation is literal, including at a would-be closing marker.
-    .replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, (_match, literal: string): string => preserve(literal))
+    .replace(/\\([\\`*_{}[\]()#+\-.!|>~$])/g, (_match, literal: string): string =>
+      preserve(literal)
+    )
     // `**` may sit intraword (intraword bold is legitimate); `__` requires a
     // non-word close that is also not `(`, so dunder identifiers such as
     // `__init__` (immediately followed by a call's `(`) are never mistaken

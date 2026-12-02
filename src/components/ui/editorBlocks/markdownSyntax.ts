@@ -40,6 +40,8 @@ const ALIGN_RE = /[ \t]\{align:(left|center|right|justify)\}[ \t]*$/;
 // Sticky: matched at a position, so no rule copies the rest of the paragraph.
 const SPAN_OPEN = /\{(sub|sup|color|font|ruby)(?::((?:\\.|[^{}\\\n]){1,120}))?\}/y;
 const SPAN_CLOSE = /\{\/(sub|sup|color|font|ruby)\}/y;
+const NOTE_LINK_RE = /\\?\[\\?\[((?:\\[^\]]|[^\]\\\n]){1,200}?)\\?\]\\?\]/y;
+const MATH_INLINE_RE = /\$((?:\\.|[^$\\\n])+?)\$(?![\d$])/y;
 // Deeper nesting stays text, which keeps a run of unclosed spans linear to parse.
 const MAX_OPEN_SPANS = 32;
 const SAFE_COLOR = /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,24}|(rgb|hsl)a?\([\d\s.,%deg/]+\))$/;
@@ -128,7 +130,8 @@ export function markdownSyntax(md: any) {
     const { src, pos } = state;
     const c = src.charCodeAt(pos);
     if (c !== 0x5b && c !== 0x5c) return false; // "[" or "\" (escaped form)
-    const m = /^\\?\[\\?\[((?:\\[^\]]|[^\]\\\n]){1,200}?)\\?\]\\?\]/.exec(src.slice(pos));
+    NOTE_LINK_RE.lastIndex = pos;
+    const m = NOTE_LINK_RE.exec(src);
     if (!m || src.startsWith("(http", pos + m[0].length)) return false;
     const title = unescapeMd(m[1]).trim();
     if (!title) return false;
@@ -162,7 +165,7 @@ export function markdownSyntax(md: any) {
       /\s|=/.test(next) ||
       close < 0 ||
       /\s/.test(src.charAt(close - 1)) ||
-      src.slice(pos, close).replace(/\\./g, "").includes("`")
+      tickBetween(state, pos, close)
     )
       return false;
     if (
@@ -186,8 +189,10 @@ export function markdownSyntax(md: any) {
     if (src.charCodeAt(pos) !== 0x24 || src.charCodeAt(pos + 1) === 0x24) return false;
     // Straight after a "$" (but not an escaped "\$", which is text).
     if (pos > 0 && src.charCodeAt(pos - 1) === 0x24 && !escapedAt(src, pos - 1)) return false;
-    const m = /^\$((?:\\.|[^$\\\n])+?)\$(?![\d$])/.exec(src.slice(pos));
-    if (!m || /^\s|\s$/.test(m[1]) || m[1].replace(/\\./g, "").includes("`")) return false;
+    MATH_INLINE_RE.lastIndex = pos;
+    const m = MATH_INLINE_RE.exec(src);
+    if (!m || /^\s|\s$/.test(m[1]) || tickBetween(state, pos + 1, pos + m[0].length - 1))
+      return false;
     if (!silent) {
       const latex = escapeHtml(unescapeMd(m[1]).replace(/\\\$/g, "$"));
       state.push("html_inline", "", 0).content =
@@ -334,7 +339,7 @@ function tickBetween(state: any, from: number, to: number): boolean {
 }
 
 // Whether the character at `at` follows an odd run of backslashes.
-function escapedAt(src: string, at: number) {
+export function escapedAt(src: string, at: number): boolean {
   let n = 0;
   while (at - n - 1 >= 0 && src.charCodeAt(at - n - 1) === 0x5c) n++;
   return n % 2 === 1;

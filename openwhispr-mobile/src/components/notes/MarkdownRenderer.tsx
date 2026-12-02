@@ -22,6 +22,8 @@ const tertiaryBg = PlatformColor('tertiarySystemBackground') as unknown as strin
 
 type InlineSegment = { text: string; bold?: boolean; italic?: boolean; code?: boolean };
 
+const unescapeDollar = (s: string) => s.replace(/\\\$/g, '$');
+
 function parseInline(text: string): InlineSegment[] {
   const segments: InlineSegment[] = [];
   const regex = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*]+\*)/g;
@@ -30,24 +32,24 @@ function parseInline(text: string): InlineSegment[] {
 
   while ((match = regex.exec(text)) !== null) {
     if (match.index > lastIndex) {
-      segments.push({ text: text.slice(lastIndex, match.index) });
+      segments.push({ text: unescapeDollar(text.slice(lastIndex, match.index)) });
     }
     const raw = match[0];
     if (raw.startsWith('`')) {
       segments.push({ text: raw.slice(1, -1), code: true });
     } else if (raw.startsWith('**')) {
-      segments.push({ text: raw.slice(2, -2), bold: true });
+      segments.push({ text: unescapeDollar(raw.slice(2, -2)), bold: true });
     } else if (raw.startsWith('*')) {
-      segments.push({ text: raw.slice(1, -1), italic: true });
+      segments.push({ text: unescapeDollar(raw.slice(1, -1)), italic: true });
     }
     lastIndex = match.index + raw.length;
   }
 
   if (lastIndex < text.length) {
-    segments.push({ text: text.slice(lastIndex) });
+    segments.push({ text: unescapeDollar(text.slice(lastIndex)) });
   }
 
-  return segments.length > 0 ? segments : [{ text }];
+  return segments.length > 0 ? segments : [{ text: unescapeDollar(text) }];
 }
 
 function InlineText({

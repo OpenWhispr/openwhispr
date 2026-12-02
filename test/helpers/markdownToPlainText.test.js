@@ -120,6 +120,10 @@ test("markdown escapes resolve to the escaped character", async () => {
   assert.equal(markdownToPlainText(String.raw`"under\_score"`), '"under_score"');
   assert.equal(markdownToPlainText(String.raw`\_literal\_name\_`), "_literal_name_");
   assert.equal(markdownToPlainText(String.raw`**Use foo\*bar\*baz.**`), "Use foo*bar*baz.");
+  assert.equal(
+    markdownToPlainText(String.raw`Run echo \$HOME/\$USER now and \$\$x\$\$`),
+    "Run echo $HOME/$USER now and $$x$$"
+  );
 });
 
 test("plain-text conventions a human would type are never altered", async () => {

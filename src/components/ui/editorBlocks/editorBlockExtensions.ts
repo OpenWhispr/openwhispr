@@ -3,7 +3,12 @@
  * Markdown form that survives a save in builds without these extensions (see markdownSyntax.ts).
  */
 import { Extension, Node, mergeAttributes, type Editor } from "@tiptap/core";
-import { Mark, type TagParseRule } from "@tiptap/pm/model";
+import {
+  Mark,
+  type Fragment,
+  type Node as ProseMirrorNode,
+  type TagParseRule,
+} from "@tiptap/pm/model";
 import Paragraph from "@tiptap/extension-paragraph";
 import Heading from "@tiptap/extension-heading";
 import { CodeBlockLowlight } from "@tiptap/extension-code-block-lowlight";
@@ -20,7 +25,7 @@ import Superscript from "@tiptap/extension-superscript";
 import { Color, FontFamily, TextStyle } from "@tiptap/extension-text-style";
 import TextAlign from "@tiptap/extension-text-align";
 import { RubyText } from "@tiptap/extension-ruby-text";
-import { markdownSyntax, escapeMd } from "./markdownSyntax";
+import { markdownSyntax, escapeMd, escapedAt } from "./markdownSyntax";
 import { toggleBlockExtensions } from "./ToggleBlock";
 import { editLatex } from "./mathEditor";
 import { OPEN_FIND_EVENT } from "./events";
@@ -43,17 +48,46 @@ const alignSuffix = (node: any) => {
   return ` {align:${a}}`;
 };
 
+interface PendingInline {
+  start: number;
+  end?: number;
+  delimiter: string;
+}
+
+interface SerializerState {
+  out: string;
+  inAutolink?: boolean;
+  atBlockStart: boolean;
+  blockMathText?: ProseMirrorNode | null;
+  inlines?: PendingInline[];
+  text(text: string, escape?: boolean): void;
+  write(content?: string): void;
+  repeat(str: string, n: number): string;
+  renderInline(parent: ProseMirrorNode, fromBlockStart?: boolean): void;
+  closeBlock(node: ProseMirrorNode): void;
+}
+
+type InlineContainer = ProseMirrorNode | Fragment;
+
 const AlignedParagraph = Paragraph.extend({
   addStorage() {
     return {
       markdown: {
-        serialize(state: any, node: any, parent: any, index: number) {
+        serialize(
+          state: SerializerState,
+          node: ProseMirrorNode,
+          parent: ProseMirrorNode | null,
+          index: number
+        ) {
           // A list item's first paragraph never becomes a block (see markdownSyntax).
-          const listFirst = index === 0 && /^(listItem|taskItem)$/.test(parent?.type?.name);
-          state.blockMathText =
-            !listFirst && /^\$\$[\s\S]+?\$\$$/.test(node.textContent.trim()) ? node : null;
-          state.renderInline(node);
-          state.blockMathText = null;
+          const listFirst = index === 0 && /^(listItem|taskItem)$/.test(parent?.type?.name ?? "");
+          const blockText = node.textBetween(0, node.content.size, undefined, "x").trim();
+          state.blockMathText = !listFirst && /^\$\$[\s\S]+?\$\$$/.test(blockText) ? node : null;
+          try {
+            state.renderInline(node);
+          } finally {
+            state.blockMathText = null;
+          }
           const suffix = alignSuffix(node);
           if (suffix) state.write(suffix);
           state.closeBlock(node);
@@ -146,30 +180,61 @@ const MarkdownTextStyle = TextStyle.extend({
 // as a formula, so text like "$HOME/$USER", or a "$" against a formula, would
 // reopen as math. Only a "$" that could pair is written "\$" (every Markdown reader
 // takes it as "$"): prices, "$$" and a single "$" save as typed.
-const isInlineMath = (node: any) => node?.type.name === "inlineMath";
+const escapeHtmlAngles = (s: string) => s.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const isInlineMath = (node: ProseMirrorNode | null | undefined) => node?.type.name === "inlineMath";
+const EXPEL_MARKS = new Set(["bold", "italic", "strike", "highlight"]);
+
+const isMarkAhead = (parent: InlineContainer, from: number, mark: Mark) => {
+  for (let j = from; j < parent.childCount; j++) {
+    const next = parent.child(j);
+    if (next.type.name !== "hardBreak") return Boolean(mark.isInSet(next.marks));
+  }
+  return false;
+};
+
+const hasOpeningExpelMark = (parent: InlineContainer, i: number) => {
+  const prevMarks = parent.maybeChild(i - 1)?.marks;
+  return parent
+    .child(i)
+    .marks.some((m) => EXPEL_MARKS.has(m.type.name) && !(prevMarks && m.isInSet(prevMarks)));
+};
+
+const hasClosingExpelMark = (parent: InlineContainer, i: number) =>
+  parent.child(i).marks.some((m) => EXPEL_MARKS.has(m.type.name) && !isMarkAhead(parent, i + 1, m));
 
 // The character beside node `i` of `parent` in direction `dir` (block edges
 // count as a space). Another node's character only counts when nothing is
 // written between the two (same marks); otherwise it is unknown ("x").
-const besideText = (parent: any, i: number, dir: 1 | -1) => {
+const besideText = (parent: InlineContainer, i: number, dir: 1 | -1) => {
   const j = i + dir;
   if (j < 0 || j >= parent.childCount) return " ";
   const other = parent.child(j);
   if (!other.isText || !Mark.sameSet(other.marks, parent.child(i).marks)) return "x";
-  return dir < 0 ? other.text.slice(-1) : other.text.charAt(0);
+  const otherText = other.text ?? "";
+  return dir < 0 ? otherText.slice(-1) : otherText.charAt(0);
 };
 
 // Whether a formula is written straight against node `i` (same marks, so no
 // delimiter between them).
-const touchesFormula = (parent: any, i: number, dir: 1 | -1) => {
+const touchesFormula = (parent: InlineContainer, i: number, dir: 1 | -1) => {
   const other = parent.maybeChild(i + dir);
-  return isInlineMath(other) && Mark.sameSet(other.marks, parent.child(i).marks);
+  return isInlineMath(other) && Mark.sameSet(other!.marks, parent.child(i).marks);
+};
+
+const nonTextHasDollar = (node: ProseMirrorNode) => {
+  if (node.type.name === "noteLink") return String(node.attrs.title ?? "").includes("$");
+  if (node.type.name === "mention") {
+    return (
+      String(node.attrs.label ?? "").includes("$") || String(node.attrs.id ?? "").includes("$")
+    );
+  }
+  return false;
 };
 
 // "index:offset" of every "$" in `parent`'s text to write as "\$". Nodes are
 // immutable, so a block's answer holds as long as the block does.
 const escapedDollars = new WeakMap<object, Map<boolean, Set<string>>>();
-const dollarsToEscape = (parent: any, blockMath: boolean): Set<string> => {
+const dollarsToEscape = (parent: InlineContainer, blockMath: boolean): Set<string> => {
   let byMode = escapedDollars.get(parent);
   if (!byMode) escapedDollars.set(parent, (byMode = new Map()));
   let found = byMode.get(blockMath);
@@ -185,23 +250,61 @@ const dollarsToEscape = (parent: any, blockMath: boolean): Set<string> => {
   type Dollar = { keys?: string[]; open: boolean; close: boolean; forced?: boolean; line: number };
   const dollars: Dollar[] = [];
   let line = 0;
-  parent.forEach((child: any, _offset: number, i: number) => {
+  parent.forEach((child: ProseMirrorNode, _offset: number, i: number) => {
     if (isInlineMath(child)) {
       const close = /\S/.test(besideText(parent, i, -1));
-      return void dollars.push({ open: false, close, line });
+      dollars.push({ open: false, close, line });
+      return;
     }
-    if (child.type.name === "hardBreak") return void line++;
-    if (!child.isText) return;
-    if (child.marks.some((m: any) => m.type.name === "code")) return void line++;
-    const text: string = child.text;
+    if (child.type.name === "hardBreak") {
+      line++;
+      return;
+    }
+    if (!child.isText) {
+      if (nonTextHasDollar(child)) dollars.push({ open: true, close: true, line });
+      return;
+    }
+    if (child.marks.some((m) => m.type.name === "code")) {
+      line++;
+      return;
+    }
+    const prevMarks = parent.maybeChild(i - 1)?.marks;
+    const rubyOpensWithDollar = child.marks.some(
+      (m) =>
+        m.type.name === "rubyText" &&
+        !(prevMarks && m.isInSet(prevMarks)) &&
+        String(m.attrs.rt ?? "").includes("$")
+    );
+    if (rubyOpensWithDollar) dollars.push({ open: true, close: true, line });
+
+    const text = child.text ?? "";
+    const openingExpel = hasOpeningExpelMark(parent, i);
+    const closingExpel = hasClosingExpelMark(parent, i);
     for (let at = text.indexOf("$"); at >= 0;) {
       let end = at;
       while (text[end + 1] === "$") end++;
       const single = end === at;
-      const before = at > 0 ? text[at - 1] : besideText(parent, i, -1);
-      const after = end + 1 < text.length ? text[end + 1] : besideText(parent, i, 1);
+      // Marks with expelEnclosingWhitespace move outer spaces outside the delimiter,
+      // placing the delimiter ("*", "~", "=") straight against "$".
+      const before =
+        at > 0 && openingExpel && !/\S/.test(text.slice(0, at))
+          ? "x"
+          : at > 0
+            ? text[at - 1]
+            : besideText(parent, i, -1);
+      const after =
+        end + 1 < text.length && closingExpel && !/\S/.test(text.slice(end + 1))
+          ? "x"
+          : end + 1 < text.length
+            ? text[end + 1]
+            : besideText(parent, i, 1);
       const keys: string[] = [];
       for (let k = at; k <= end; k++) keys.push(`${i}:${k}`);
+      const dollarRunByFormula =
+        !single &&
+        at === 0 &&
+        end === text.length - 1 &&
+        (isInlineMath(parent.maybeChild(i - 1)) || isInlineMath(parent.maybeChild(i + 1)));
       dollars.push({
         keys,
         line,
@@ -211,27 +314,154 @@ const dollarsToEscape = (parent: any, blockMath: boolean): Set<string> => {
         // closing. And "$$x$$" on its own would read back as block math.
         forced:
           blockMath ||
+          dollarRunByFormula ||
           (at === 0 && touchesFormula(parent, i, -1)) ||
           (end === text.length - 1 && touchesFormula(parent, i, 1)),
       });
       at = text.indexOf("$", end + 1);
     }
+
+    const linkClosesWithDollar = child.marks.some(
+      (m) =>
+        m.type.name === "link" &&
+        !isMarkAhead(parent, i + 1, m) &&
+        String(m.attrs.href ?? "").includes("$")
+    );
+    if (linkClosesWithDollar) dollars.push({ open: false, close: true, line });
   });
   const closeAfter: boolean[] = [];
-  for (let k = dollars.length - 1, any = false; k >= 0; k--) {
-    if (k + 1 < dollars.length && dollars[k + 1].line !== dollars[k].line) any = false;
-    closeAfter[k] = any;
-    any ||= dollars[k].close;
+  for (let k = dollars.length - 1, hasCloseAfter = false; k >= 0; k--) {
+    if (k + 1 < dollars.length && dollars[k + 1].line !== dollars[k].line) hasCloseAfter = false;
+    closeAfter[k] = hasCloseAfter;
+    hasCloseAfter ||= dollars[k].close;
   }
   let openBefore = false;
   dollars.forEach((d, k) => {
     if (k > 0 && dollars[k - 1].line !== d.line) openBefore = false;
     if (d.keys && (d.forced || (d.open && closeAfter[k]) || (d.close && openBefore)))
       d.keys.forEach((key) => found.add(key));
-    if (d.keys) openBefore ||= d.open;
+    openBefore ||= d.open;
   });
   return found;
 };
+
+// Guards tiptap-markdown's trimInline from shifting **, *, ~~ or == inside a
+// closing brace marker ({/sub} -> {/sub**}), between "\" and "$" (\$ -> \**$),
+// or inside a "$$" run ($$ -> $**$). Runs just before state.render pops top.
+const ASCII_PUNCT = /^[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]$/;
+const BRACE_CLOSE_END = /\{\/(sub|sup|color|font|ruby)\}$/;
+const BRACE_TAG_RE = /\{(\/?)(sub|sup|color|font|ruby)(?::(?:\\.|[^{}\\\n]){1,120})?\}/g;
+const isFlankingWord = (ch: string) => Boolean(ch) && !/\s/.test(ch) && !ASCII_PUNCT.test(ch);
+
+const wrapWithDelim = (segment: string, delim: string) => {
+  const lead = /^\s*/.exec(segment)![0];
+  const trail = /\s*$/.exec(segment)![0];
+  const core = segment.slice(lead.length, segment.length - trail.length);
+  return core ? `${lead}${delim}${core}${delim}${trail}` : segment;
+};
+
+const canOpenDelim = (prev: string, next: string) =>
+  Boolean(next) &&
+  !/\s/.test(next) &&
+  (!ASCII_PUNCT.test(next) || !prev || /\s/.test(prev) || ASCII_PUNCT.test(prev));
+
+const canCloseDelim = (prev: string, next: string) =>
+  Boolean(prev) &&
+  !/\s/.test(prev) &&
+  (!ASCII_PUNCT.test(prev) || !next || /\s/.test(next) || ASCII_PUNCT.test(next));
+
+function trimPendingInline(state: SerializerState) {
+  const inlines = state.inlines;
+  const top = inlines?.[inlines.length - 1];
+  if (!top || top.start == null || top.end == null) return;
+
+  const out = state.out;
+  const delim = top.delimiter;
+  let start = top.start;
+  const end = top.end;
+  while (start < end && /\s/.test(out.charAt(start))) start++;
+  const bodyStart = start + delim.length;
+  if (bodyStart >= end) return;
+
+  const beforeOpen = out.charAt(start - 1);
+  const afterClose = out.charAt(end + delim.length);
+  const body = out.slice(bodyStart, end);
+
+  // 1) Closing delimiter after {/sub}… before a word char: split the emphasis
+  // mark across the trailing brace span so both stay valid CommonMark.
+  if (isFlankingWord(afterClose) && BRACE_CLOSE_END.test(body)) {
+    let closePos = body.length;
+    const closeKeys: string[] = [];
+    for (let m = BRACE_CLOSE_END.exec(body); m; m = BRACE_CLOSE_END.exec(body.slice(0, closePos))) {
+      closeKeys.push(m[1]);
+      closePos -= m[0].length;
+    }
+    const stack: { key: string; start: number; end: number }[] = [];
+    const prefixBody = body.slice(0, closePos);
+    BRACE_TAG_RE.lastIndex = 0;
+    for (let m = BRACE_TAG_RE.exec(prefixBody); m; m = BRACE_TAG_RE.exec(prefixBody)) {
+      if (m[1]) {
+        const at = stack.map((f) => f.key).lastIndexOf(m[2]);
+        if (at >= 0) stack.splice(at, 1);
+      } else {
+        stack.push({ key: m[2], start: m.index, end: m.index + m[0].length });
+      }
+    }
+    const matched: { start: number; end: number }[] = [];
+    for (let k = closeKeys.length - 1; k >= 0; k--) {
+      const topFrame = stack[stack.length - 1];
+      if (!topFrame || topFrame.key !== closeKeys[k]) break;
+      matched.unshift(stack.pop()!);
+    }
+    if (matched.length === closeKeys.length) {
+      let rebuilt = "";
+      let cursor = 0;
+      for (const tag of matched) {
+        rebuilt += wrapWithDelim(prefixBody.slice(cursor, tag.start), delim);
+        rebuilt += prefixBody.slice(tag.start, tag.end);
+        cursor = tag.end;
+      }
+      rebuilt += wrapWithDelim(prefixBody.slice(cursor), delim) + body.slice(closePos);
+      state.out = out.slice(0, start) + rebuilt + out.slice(end + delim.length);
+      inlines!.pop();
+      return;
+    }
+  }
+
+  // 2) Atomic trimming when an escape (\$ etc.) or "$$" run sits at a non-flanking edge.
+  const closeNeedsAtomic =
+    isFlankingWord(afterClose) && (escapedAt(out, end - 1) || out.slice(end - 2, end) === "$$");
+  const openNeedsAtomic =
+    isFlankingWord(beforeOpen) &&
+    (out.charAt(bodyStart) === "\\" || out.slice(bodyStart, bodyStart + 2) === "$$");
+  if (!closeNeedsAtomic && !openNeedsAtomic) return;
+
+  let cStart = bodyStart;
+  let cEnd = end;
+  while (cStart < cEnd) {
+    const prev = cStart === bodyStart ? beforeOpen : out.charAt(cStart - 1);
+    if (canOpenDelim(prev, out.charAt(cStart))) break;
+    if (out.charAt(cStart) === "\\" && cStart + 1 < cEnd) cStart += 2;
+    else if (out.charAt(cStart) === "$") {
+      while (cStart < cEnd && out.charAt(cStart) === "$") cStart++;
+    } else cStart += 1;
+  }
+  while (cEnd > cStart) {
+    const next = cEnd === end ? afterClose : out.charAt(cEnd);
+    if (canCloseDelim(out.charAt(cEnd - 1), next)) break;
+    if (escapedAt(out, cEnd - 1) && cEnd - 2 >= cStart) cEnd -= 2;
+    else if (out.charAt(cEnd - 1) === "$" && cEnd - 2 >= cStart && out.charAt(cEnd - 2) === "$") {
+      while (cEnd > cStart && out.charAt(cEnd - 1) === "$") cEnd--;
+    } else cEnd -= 1;
+  }
+
+  const kept = out.slice(cStart, cEnd);
+  const replacement = kept
+    ? out.slice(bodyStart, cStart) + delim + kept + delim + out.slice(cEnd, end)
+    : body;
+  state.out = out.slice(0, start) + replacement + out.slice(end + delim.length);
+  inlines!.pop();
+}
 
 const MarkdownText = Node.create({
   name: "text",
@@ -239,26 +469,42 @@ const MarkdownText = Node.create({
   addStorage() {
     return {
       markdown: {
-        serialize(state: any, node: any, parent: any, index: number) {
-          const html = (s: string) => s.replace(/</g, "&lt;").replace(/>/g, "&gt;");
-          const text: string = node.text;
-          const escape = state.inAutolink
-            ? null
-            : dollarsToEscape(parent, state.blockMathText === parent);
-          if (!escape?.size) return state.text(html(text));
+        serialize(
+          state: SerializerState,
+          node: ProseMirrorNode,
+          parent: InlineContainer,
+          index: number
+        ) {
+          const text = node.text ?? "";
+          if (state.inAutolink) {
+            state.text(text, false);
+            return;
+          }
+          if (!text.includes("$")) {
+            state.text(escapeHtmlAngles(text));
+            trimPendingInline(state);
+            return;
+          }
+          const escape = dollarsToEscape(parent, state.blockMathText === parent);
+          if (!escape.size) {
+            state.text(escapeHtmlAngles(text));
+            trimPendingInline(state);
+            return;
+          }
           // Marked text arrives without its edge spaces; offsets are the node's own.
-          const shift = parent.child(index).text.indexOf(text);
+          const shift = (parent.child(index).text ?? "").indexOf(text);
           // state.text escapes "\" itself, so each "\$" is written unescaped. Only
           // the first piece is at the start of the line.
           let from = 0;
           for (let at = text.indexOf("$"); at >= 0; at = text.indexOf("$", at + 1)) {
             if (!escape.has(`${index}:${at + shift}`)) continue;
-            if (at > from) state.text(html(text.slice(from, at)));
+            if (at > from) state.text(escapeHtmlAngles(text.slice(from, at)));
             state.text("\\$", false);
             state.atBlockStart = false;
             from = at + 1;
           }
-          state.text(html(text.slice(from)));
+          if (from < text.length) state.text(escapeHtmlAngles(text.slice(from)));
+          trimPendingInline(state);
         },
         parse: {},
       },
@@ -276,10 +522,11 @@ const MarkdownInlineMath = InlineMath.extend({
   addStorage() {
     return {
       markdown: {
-        serialize(state: any, node: any) {
+        serialize(state: SerializerState, node: ProseMirrorNode) {
           // escapeMd's characters plus $, which would end the formula early.
           const latex = String(node.attrs.latex ?? "").replace(/[`*\\~[\]_$]/g, (c) => `\\${c}`);
           state.write(`$${latex}$`);
+          trimPendingInline(state);
         },
         parse: {},
       },
@@ -316,9 +563,10 @@ const MarkdownEmoji = Emoji.extend({
     return {
       ...this.parent?.(),
       markdown: {
-        serialize(state: any, node: any) {
+        serialize(state: SerializerState, node: ProseMirrorNode) {
           const item = shortcodeToEmoji(node.attrs.name, gitHubEmojis);
           state.write(item?.emoji ?? `:${node.attrs.name}:`);
+          trimPendingInline(state);
         },
         parse: {},
       },
@@ -471,8 +719,8 @@ const lowlight = createLowlight(common);
 
 /**
  * Every editor block and mark beyond StarterKit. StarterKit must be configured with
- * paragraph/heading/codeBlock off: AlignedParagraph, AlignedHeading and
- * CodeBlockLowlight replace them.
+ * text/paragraph/heading/codeBlock off: MarkdownText, AlignedParagraph, AlignedHeading
+ * and CodeBlockLowlight replace them.
  */
 export function createEditorBlockExtensions() {
   return [
