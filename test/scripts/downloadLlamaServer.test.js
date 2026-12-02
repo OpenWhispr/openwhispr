@@ -31,6 +31,7 @@ const LEGACY_LLAMA_FILES = [
   "ggml-rpc.dll",
   "ggml-cpu-haswell.dll",
   "libomp.dll",
+  "libomp140.x86_64.dll",
   "llama-server-darwin-arm64",
   "libggml-base.0.29.0.dylib",
   "libllama.0.dylib",

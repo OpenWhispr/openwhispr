@@ -79,26 +79,33 @@ test("signs unsigned native modules and preserves valid Microsoft signatures", a
   assert.equal(config.win.signExts, undefined);
 });
 
-test("afterPack signs native modules in the packaged Windows app", async (t) => {
+// The files afterPack checks for in a packaged Windows app
+function packagedWindowsApp(t, { add = [], omit = [] } = {}) {
   const appOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-afterpack-"));
   t.after(() => fs.rmSync(appOutDir, { recursive: true, force: true }));
-  const unpacked = path.join(appOutDir, "resources", "app.asar.unpacked");
-  for (const file of [
+  const unpacked = path.join("resources", "app.asar.unpacked");
+  const bin = path.join("resources", "bin");
+  const files = [
     path.join(unpacked, "node_modules", "ffmpeg-static", "ffmpeg.exe"),
     path.join(unpacked, "node_modules", "ps-list", "vendor", "fastlist-0.3.0-x64.exe"),
     path.join(unpacked, "src", "workers", "onnxWorker.js"),
-    path.join(appOutDir, "resources", "bin", "ow-onnxrt.dll"),
-    path.join(appOutDir, "resources", "bin", "windows-key-listener.exe"),
-    path.join(appOutDir, "resources", "bin", "windows-fast-paste.exe"),
-    ...WINDOWS_MSVC_RUNTIME_LIBRARIES.map((library) =>
-      path.join(appOutDir, "resources", "bin", "llama", library)
-    ),
-  ]) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, "");
+    path.join(bin, "ow-onnxrt.dll"),
+    path.join(bin, "windows-key-listener.exe"),
+    path.join(bin, "windows-fast-paste.exe"),
+    ...WINDOWS_MSVC_RUNTIME_LIBRARIES.map((library) => path.join(bin, "llama", library)),
+    ...add,
+  ].filter((file) => !omit.includes(file));
+  for (const file of files) {
+    fs.mkdirSync(path.dirname(path.join(appOutDir, file)), { recursive: true });
+    fs.writeFileSync(path.join(appOutDir, file), "");
   }
   t.mock.method(console, "log", () => {});
   t.mock.method(console, "warn", () => {});
+  return appOutDir;
+}
+
+test("afterPack signs native modules in the packaged Windows app", async (t) => {
+  const appOutDir = packagedWindowsApp(t);
   const { context, signed, commands } = buildContext(
     [{ file: "resources\\app.asar.unpacked\\better_sqlite3.node", error: "No signature found" }],
     { appOutDir }
@@ -108,6 +115,31 @@ test("afterPack signs native modules in the packaged Windows app", async (t) => 
 
   assert.deepEqual(signed, [path.join("resources", "app.asar.unpacked", "better_sqlite3.node")]);
   assert.match(commands[0], /\$extensions = '\.dll', '\.node';/);
+});
+
+// whisper-server loads every ggml library beside it, and llama.cpp's crashed it
+// at startup in 1.12.1 on Windows
+test("afterPack fails a package with a ggml library beside whisper-server", async (t) => {
+  const appOutDir = packagedWindowsApp(t, {
+    add: [path.join("resources", "bin", "ggml-base.dll")],
+  });
+  const { context, signed } = buildContext([], { appOutDir });
+
+  await assert.rejects(afterPack(context), /ggml-base\.dll must not ship/);
+  assert.deepEqual(signed, []);
+});
+
+test("afterPack fails a Windows package without the MSVC runtime beside llama-server", async (t) => {
+  const appOutDir = packagedWindowsApp(t, {
+    omit: [path.join("resources", "bin", "llama", WINDOWS_MSVC_RUNTIME_LIBRARIES[0])],
+  });
+  const { context, signed } = buildContext([], { appOutDir });
+
+  await assert.rejects(
+    afterPack(context),
+    new RegExp(`${WINDOWS_MSVC_RUNTIME_LIBRARIES[0].replace(/\./g, "\\.")}.*missing`)
+  );
+  assert.deepEqual(signed, []);
 });
 
 test("both signing hooks are registered with electron-builder", () => {

@@ -4,7 +4,11 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const { verifyNoGgmlBesideWhisperServer } = require("../../scripts/afterPack");
+const {
+  verifyNoGgmlBesideWhisperServer,
+  verifyWindowsLlamaRuntime,
+} = require("../../scripts/afterPack");
+const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("../../src/helpers/whisperCppRelease");
 
 function makeBinDir(t, files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "afterpack-bin-"));
@@ -46,9 +50,6 @@ for (const library of [
     );
   });
 }
-
-const { verifyWindowsLlamaRuntime } = require("../../scripts/afterPack");
-const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("../../src/helpers/whisperCppRelease");
 
 test("passes when bin/llama carries the MSVC runtime", (t) => {
   const dir = makeBinDir(

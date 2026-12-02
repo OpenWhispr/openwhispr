@@ -37,9 +37,9 @@ const BINARIES = {
     binaryPath: "build/bin/llama-server.exe",
     outputName: "llama-server-win32-x64-cpu.exe",
     libPattern: "*.dll",
-    // llama.cpp's DLLs link the MSVC runtime but the archive doesn't ship it;
-    // download-whisper-cpp.js puts it in bin, and the Windows loader only
-    // looks beside the exe (CUS-113)
+    // llama.cpp's DLLs link the MSVC runtime but the archive doesn't ship it.
+    // download-whisper-cpp.js puts a copy in bin, which isn't on llama-server's
+    // DLL search path, and a PC without the VC++ redistributable has none in System32
     runtimeLibraries: WINDOWS_MSVC_RUNTIME_LIBRARIES,
   },
   "linux-x64-cpu": {
@@ -56,7 +56,7 @@ const LLAMA_DIR = path.join(BIN_DIR, LLAMA_SERVER_BIN_SUBDIR);
 
 // Builds before LLAMA_SERVER_BIN_SUBDIR put llama.cpp's files in bin itself,
 // where whisper-server loads them; a checkout or cache from then still has them.
-const LEGACY_BIN_FILE = /^(lib)?(ggml|llama|mtmd)([-.]|$)|^libomp\.dll$/i;
+const LEGACY_BIN_FILE = /^(lib)?(ggml|llama|mtmd)([-.]|$)|^libomp(140\.x86_64)?\.dll$/i;
 
 function removeLegacyBinFiles(binDir = BIN_DIR) {
   for (const entry of fs.readdirSync(binDir, { withFileTypes: true })) {
@@ -99,7 +99,7 @@ async function downloadBinary(key, config, release, isForce = false) {
   const missingRuntime = copyRuntimeLibraries(config);
   if (missingRuntime.length > 0) {
     console.error(
-      `  ${key}: ${missingRuntime.join(", ")} missing from ${BIN_DIR}; run npm run download:whisper-cpp first`
+      `  ${key}: ${missingRuntime.join(", ")} missing from ${BIN_DIR}; run node scripts/download-whisper-cpp.js --current --platform ${config.platformArch.replace("-", " --arch ")} first`
     );
     return false;
   }

@@ -210,6 +210,12 @@ class LlamaServerManager {
     // startup), and caching it would require an app restart to recover.
     if (Object.keys(paths).length > 0) {
       this.cachedServerBinaryPaths = paths;
+    } else if (app && !app.isPackaged && !this.warnedMissingDevBinary) {
+      // A checkout from before bin/llama still has llama-server in bin itself
+      this.warnedMissingDevBinary = true;
+      debugLogger.warn(
+        `llama-server not found in resources/bin/${LLAMA_SERVER_BIN_SUBDIR}; run npm run download:llama-server`
+      );
     }
     return paths;
   }
