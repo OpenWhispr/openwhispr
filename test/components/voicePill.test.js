@@ -169,3 +169,22 @@ test("the bars follow sound only while listening or speaking, sink back graduall
     "every bar keeps the same resting size"
   );
 });
+
+test("the status cap exposes its full label as a title when visible and swaps session buttons cleanly", async (t) => {
+  const view = await mountPill(t, { status: "listening", sessionControl: "end" });
+  const cap = () => view.host.querySelector("[role=status]");
+  assert.equal(cap().getAttribute("title"), "Listening");
+
+  const endButton = view.host.querySelector('button[aria-label="End call"]');
+  assert.ok(endButton);
+
+  await view.render({ status: "speaking", sessionControl: "stopReply" });
+  assert.equal(cap().getAttribute("title"), null, "sr-only glowing speaking cap has no title");
+  const stopButton = view.host.querySelector('button[aria-label="Stop speaking"]');
+  assert.ok(stopButton);
+  assert.notEqual(
+    stopButton,
+    endButton,
+    "distinct button keys remount the control so its swap animation retriggers"
+  );
+});

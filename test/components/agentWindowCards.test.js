@@ -3193,3 +3193,48 @@ test("VoiceCallSettings requests keyboard focus from a compact call and closes o
   await view.settle();
   assert.equal(view.host.querySelector('[role="dialog"]'), null);
 });
+
+test("double-clicking Start Voice Agent from typing keeps typing as the return layout", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await view.settle();
+
+  const callButton = view.button("Start Voice Agent");
+  await React.act(async () => {
+    callButton.click();
+    callButton.click();
+  });
+  await view.settle();
+  assert.equal(globalThis.__call.starts, 1);
+
+  await React.act(async () => view.button("End call").click());
+  await view.settle();
+  assert.equal(view.layout(), "typing");
+});
+
+test("VoiceCallSetupCard surfaces disk-space download errors directly", async (t) => {
+  const view = await mountWindow(t);
+  let rejectDownload;
+  const failed = new Promise((_, reject) => {
+    rejectDownload = reject;
+  });
+  failed.catch(() => {});
+  view.happyWindow.electronAPI.voiceConversation = {
+    downloadModels: () => failed,
+    cancelModelDownload: async () => {},
+    onDownloadProgress: () => () => {},
+  };
+  globalThis.__call.failWith = { reason: "voice-models-missing", missingBytes: 100_000_000 };
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+  await React.act(async () => view.button("Download").click());
+  await view.settle();
+
+  await React.act(async () => {
+    rejectDownload(new Error("Not enough disk space for voice models."));
+  });
+  await view.settle();
+  assert.match(view.host.textContent, /Not enough disk space/);
+});

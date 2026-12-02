@@ -1322,3 +1322,39 @@ test("end releases voice state and session immediately even while main stop IPC 
   resolveStop?.();
   await endedPromise;
 });
+
+test("onTextWithdrawn(0) resets spoken chunk counting so a retried reply is still spoken", async (t) => {
+  const { calls, act, startListening, say, lastTurn } = await mountVoiceCall(t);
+  await startListening();
+  await say("summarize my notes", 100);
+  const turn = lastTurn();
+
+  // Stream past the 4-chunk cap so the reply becomes cut short, then withdraw all of it.
+  await act(() => turn.speech.onText("One. Two. Three. Four. Five. Six. "));
+  assert.deepEqual(spokenTexts(calls), ["One.", "Two.", "Three.", "Four."]);
+  await act(() => turn.speech.onTextWithdrawn(0));
+  await act(() => turn.speech.onText("Retry reply that should be heard. "));
+  await act(() => turn.speech.onEnd("complete"));
+
+  assert.deepEqual(spokenTexts(calls).slice(4), ["Retry reply that should be heard."]);
+});
+
+test("a stale same-call microphone reopen failure does not end the call after a newer unmute", async (t) => {
+  const { hook, calls, pending, act, openMic, startListening } = await mountVoiceCall(t);
+  await startListening();
+  await act(() => hook.current.setMicMuted(true));
+  await act(() => void hook.current.setMicMuted(false));
+  const firstReopen = pending.mic.at(-1);
+
+  await act(() => hook.current.setMicMuted(true));
+  await act(() => void hook.current.setMicMuted(false));
+  const secondReopen = pending.mic.at(-1);
+
+  await act(() => firstReopen.reject(new Error("Device temporarily busy")));
+  assert.deepEqual(calls.ended, []);
+  assert.equal(hook.current.session, "active");
+
+  await act(() => secondReopen.resolve(openMic()));
+  assert.equal(hook.current.session, "active");
+  assert.equal(hook.current.micMuted, false);
+});

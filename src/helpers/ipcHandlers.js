@@ -2105,6 +2105,8 @@ class IPCHandlers {
   }
 
   setupHandlers() {
+    let meetingTranscriptionStartInProgress = false;
+
     this.voiceConversation = registerVoiceConversationIpc({
       parakeetManager: this.parakeetManager,
       whisperManager: this.whisperManager,
@@ -10131,7 +10133,6 @@ class IPCHandlers {
       }
     });
 
-    let meetingTranscriptionStartInProgress = false;
     let meetingTranscriptionPrepareInProgress = false;
     let meetingTranscriptionPreparePromise = null;
 

@@ -918,6 +918,7 @@ export default function AgentWindow() {
       cancelTurn();
     },
     onEnded: (reason) => {
+      cancelCaretDelivery();
       dispatch({ type: "endCall" });
       dispatch({ type: "notice", notice: CALL_END_NOTICES[reason] });
     },
@@ -1009,9 +1010,15 @@ export default function AgentWindow() {
   const [callAfterTake, setCallAfterTake] = useState(false);
   const startCall = useCallback(async () => {
     if (refuseIfRestricted()) return;
-    if (callSession !== "off" || transcribing) return;
+    if (
+      (stateRef.current.call && !stateRef.current.call.stopped) ||
+      callSession !== "off" ||
+      transcribing
+    )
+      return;
     openedByTakeRef.current = false;
     if (listening) {
+      pressRef.current += 1;
       cancelCaretDelivery();
       cancelTake();
       setCallAfterTake(true);

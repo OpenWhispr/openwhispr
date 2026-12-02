@@ -58,7 +58,7 @@ const DATE_FOLLOWS = new RegExp(`^${JOINER}\\s*(?:\\d|${DATE_WORD})`);
 const DATE_PRECEDES = new RegExp(
   `(?:\\d(?:st|nd|rd|th)?(?:\\s+of)?|\\b${DATE_WORD}\\.?${JOINER})\\s*$`
 );
-const AFTER_ON = /\bon\s+$/;
+const AFTER_ON = /\bon\s+$/i;
 const ENDS_WITH_ABBREVIATION = new RegExp(`\\b(?:${ABBREVIATION_WORDS})$`);
 const ISO_DATE = /\b(\d{4})-(\d{2})-(\d{2})\b/g;
 const ON_THE_HOUR = /\b(\d{1,2}):00(?=\s?[AaPp]\.?\s?[Mm]\b)/g;

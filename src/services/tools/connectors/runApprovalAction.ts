@@ -114,8 +114,12 @@ export async function runApprovalAction(
       sentTo,
       card?.draft.fields ?? (card ? { title: card.draft.title, body: card.draft.body } : undefined)
     );
+    const chosenOnCard =
+      Boolean(outcome.destinationLabel) &&
+      outcome.destinationLabel !== prepared.preview.destinationLabel;
     context.recordCompletedAction(completedKey, {
       status: outcome.state,
+      ...(chosenOnCard ? { destination: outcome.destinationLabel, chosenOnCard: true } : {}),
       ...(outcome.state === "sent"
         ? {
             ...(outcome.url ? { url: outcome.url } : {}),

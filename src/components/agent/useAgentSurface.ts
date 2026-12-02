@@ -78,7 +78,7 @@ export function useAgentSurface({
         await nextFrame();
       }
       if (!current) return;
-      const resized = waitForResize();
+      const resized = resizes ? waitForResize() : null;
       await window.electronAPI?.agentWindowSetLayout?.({
         layout,
         focus,
@@ -87,7 +87,7 @@ export function useAgentSurface({
         ...(call ? { call: true } : {}),
       });
       appliedSizeRef.current = size;
-      if (resizes) {
+      if (resized) {
         await resized;
         await nextFrame();
       }

@@ -116,6 +116,7 @@ async function mountApprovalTurn(t, { replies = [SENT], preview = {} } = {}) {
     });
 
   const completed = [];
+  const completedOutcomes = [];
   let toolResult;
   await React.act(async () => {
     toolResult = runApprovalAction(
@@ -127,7 +128,10 @@ async function mountApprovalTurn(t, { replies = [SENT], preview = {} } = {}) {
         claimAction: () => true,
         releaseAction() {},
         sentEarlier: () => false,
-        recordCompletedAction: (key) => completed.push(key),
+        recordCompletedAction: (key, outcome) => {
+          completed.push(key);
+          completedOutcomes.push(outcome);
+        },
         releaseTurnSlot() {},
       },
       "slack",
@@ -140,7 +144,18 @@ async function mountApprovalTurn(t, { replies = [SENT], preview = {} } = {}) {
     findElement(container, (element) => element.tagName === "TEXTAREA"),
     "the card shows the text, editable"
   );
-  return { container, store, commits, connects, completed, toolResult, remount, settle, vite };
+  return {
+    container,
+    store,
+    commits,
+    connects,
+    completed,
+    completedOutcomes,
+    toolResult,
+    remount,
+    settle,
+    vite,
+  };
 }
 
 test("Change the text in place, Send: the reviewed text is what gets sent", async (t) => {
@@ -183,10 +198,11 @@ test("Send commits the edit and freezes the text", async (t) => {
 });
 
 test("a channel picked on the card is what Send commits, and where the tool says and records it went", async (t) => {
-  const { container, store, commits, completed, toolResult, vite } = await mountApprovalTurn(t, {
-    preview: { channel: "C0ENG0001" },
-    replies: [{ ...SENT, destinationLabel: "#leads" }],
-  });
+  const { container, store, commits, completed, completedOutcomes, toolResult, vite } =
+    await mountApprovalTurn(t, {
+      preview: { channel: "C0ENG0001" },
+      replies: [{ ...SENT, destinationLabel: "#leads" }],
+    });
   await React.act(async () =>
     store.updateApprovalDraft(store.approvalKey("m1", "call-1"), {
       channel: { id: "G0LEADS01", label: "#leads" },
@@ -210,6 +226,8 @@ test("a channel picked on the card is what Send commits, and where the tool says
       body: "Original text",
     });
   assert.deepEqual(completed, [sentTo("#leads")]);
+  assert.equal(completedOutcomes[0]?.destination, "#leads");
+  assert.equal(completedOutcomes[0]?.chosenOnCard, true);
   assert.notEqual(sentTo("#leads"), sentTo("#eng"), "a later #eng send isn't this one");
 });
 

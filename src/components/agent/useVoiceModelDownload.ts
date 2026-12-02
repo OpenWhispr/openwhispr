@@ -4,6 +4,8 @@ import { isCancellation } from "../../hooks/useModelDownload";
 export interface VoiceModelDownloadState {
   download: { percent: number } | null;
   failed: boolean;
+  /** Specific failure text when actionable (such as disk space), else null for generic copy. */
+  errorMessage: string | null;
   start: (missingBytes: number) => void;
   cancel: () => void;
 }
@@ -19,6 +21,7 @@ export function useVoiceModelDownload({
 }): VoiceModelDownloadState {
   const [download, setDownload] = useState<{ percent: number } | null>(null);
   const [failed, setFailed] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const downloadingRef = useRef(false);
   const missingBytesRef = useRef(0);
   const generationRef = useRef(0);
@@ -47,6 +50,7 @@ export function useVoiceModelDownload({
     downloadingRef.current = false;
     setDownload(null);
     setFailed(false);
+    setErrorMessage(null);
     if (wasDownloading) {
       void window.electronAPI?.voiceConversation?.cancelModelDownload().catch(() => {});
     }
@@ -57,6 +61,7 @@ export function useVoiceModelDownload({
     missingBytesRef.current = missingBytes;
     downloadingRef.current = true;
     setFailed(false);
+    setErrorMessage(null);
     setDownload({ percent: 0 });
     void window.electronAPI?.voiceConversation
       ?.downloadModels()
@@ -71,9 +76,16 @@ export function useVoiceModelDownload({
         if (generation !== generationRef.current) return;
         downloadingRef.current = false;
         setDownload(null);
-        setFailed(!isCancellation(error?.message));
+        const cancelled = isCancellation(error?.message);
+        setFailed(!cancelled);
+        setErrorMessage(
+          !cancelled && error?.message?.toLowerCase().includes("disk space") ? error.message : null
+        );
       });
   }, []);
 
-  return useMemo(() => ({ download, failed, start, cancel }), [cancel, download, failed, start]);
+  return useMemo(
+    () => ({ download, failed, errorMessage, start, cancel }),
+    [cancel, download, errorMessage, failed, start]
+  );
 }

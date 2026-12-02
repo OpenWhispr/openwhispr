@@ -152,9 +152,10 @@ export function AgentModal({
   // The pill's box in the panel, which a call's transcript grows out of and shrinks back
   // into; measured on every render of the animation, since the window may still resize.
   useLayoutEffect(() => {
+    if (!callPanel) return;
     const panel = panelRef.current;
     const pill = panel?.querySelector("[data-voice-pill]");
-    if (!callPanel || !panel || !pill) return;
+    if (!panel || !pill) return;
     const outer = panel.getBoundingClientRect();
     const box = pill.getBoundingClientRect();
     panel.style.setProperty(

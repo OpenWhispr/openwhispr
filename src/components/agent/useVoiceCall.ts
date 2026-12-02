@@ -165,6 +165,7 @@ export function useVoiceCall({
   const startCuePlayedRef = useRef(false);
   const attemptRef = useRef<string | null>(null);
   const micRef = useRef<MicStream | null>(null);
+  const micReopenAttemptRef = useRef(0);
   const micMutedRef = useRef(false);
   const inputHeldRef = useRef(false);
   const playerRef = useRef<PcmPlayer | null>(null);
@@ -448,6 +449,10 @@ export function useVoiceCall({
           // The claim check reads the answer as the engine now has it, without the withdrawn text.
           answerRef.current = answerRef.current.slice(0, keptLength);
           if (turnRef.current) turnRef.current.answer = answerRef.current;
+          if (keptLength === 0) {
+            replyChunksRef.current = 0;
+            cutShortRef.current = false;
+          }
           heldChunksRef.current = null;
           writesDraftRef.current = false;
           chunker.reset();
@@ -612,13 +617,15 @@ export function useVoiceCall({
       }
       if (harnessRef.current) return;
       const sessionId = sessionIdRef.current;
+      const attempt = ++micReopenAttemptRef.current;
       try {
         const mic = await openMic();
         // Muted again, the call ended (a later call is not this one), or a later
-        // unmute's device opened first.
+        // unmute attempt superseded this one.
         if (
           !activeRef.current ||
           sessionIdRef.current !== sessionId ||
+          micReopenAttemptRef.current !== attempt ||
           micMutedRef.current ||
           micRef.current
         ) {
@@ -632,11 +639,11 @@ export function useVoiceCall({
           { error: (error as Error).message },
           "voice-call"
         );
-        // Only the call that asked, still unmuted with no mic: not a later call, nor one
-        // a later unmute already gave a mic.
+        // Only the latest unmute attempt of the call that asked, still unmuted with no mic.
         if (
           activeRef.current &&
           sessionIdRef.current === sessionId &&
+          micReopenAttemptRef.current === attempt &&
           !micMutedRef.current &&
           !micRef.current
         ) {

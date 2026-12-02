@@ -168,6 +168,7 @@ export function VoicePill({
         <span
           role="status"
           aria-live="polite"
+          title={glow ? undefined : label}
           className={cn(
             "relative max-w-[150px] truncate text-[13px] text-foreground/90",
             starting && "agent-shimmer-text",
@@ -268,6 +269,7 @@ export function VoicePill({
             </button>
             {sessionControl === "stopReply" ? (
               <button
+                key="stopReply"
                 type="button"
                 onClick={onStopReply}
                 aria-label={t("agentWindow.call.actions.stopReply")}
@@ -278,6 +280,7 @@ export function VoicePill({
               </button>
             ) : (
               <button
+                key="end"
                 type="button"
                 onClick={onEnd}
                 aria-label={t("agentWindow.call.actions.end")}
