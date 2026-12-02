@@ -127,7 +127,7 @@ function LanguagePicker({ menuRef }: { menuRef: Ref<HTMLDivElement> }) {
         side="top"
         sideOffset={MENU_OFFSET}
         collisionPadding={8}
-        className="w-[220px] min-w-0 rounded-xl p-1.5"
+        className="max-h-[var(--radix-popover-content-available-height)] w-[220px] min-w-0 overflow-y-auto rounded-xl p-1.5"
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
         <label className="mb-1 flex h-8 items-center gap-2 rounded-lg bg-foreground/4 px-2.5 text-muted-foreground">
@@ -215,6 +215,20 @@ export function VoiceCallSettings({ onClose }: { onClose: () => void }) {
   // past it, as measured (a language that needs a model takes two lines). A
   // menu still fading out leaves the room of the one opened after it.
   const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (panelRef.current?.contains(target)) return;
+      if (target.closest("[data-radix-popper-content-wrapper], [data-voice-settings-trigger]"))
+        return;
+      onCloseRef.current();
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, []);
   const [menuRoom, setMenuRoom] = useState<{ menu: HTMLElement; height: number } | null>(null);
   const fitMenu = useCallback((menu: HTMLDivElement | null) => {
     const panel = panelRef.current;

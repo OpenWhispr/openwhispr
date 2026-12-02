@@ -93,11 +93,16 @@ function defaultDeps() {
     checkDiskSpace,
     verifyFileSha256,
     // Windows' tar can't read bz2; the bundled decoder runs in a worker, off the main thread.
-    extractTarBz2: (archivePath, destDir, signal) =>
-      runSystemTar(archivePath, destDir).catch((error) => {
+    extractTarBz2: (archivePath, destDir, signal) => {
+      const controller = new AbortController();
+      if (signal?.aborted) controller.abort();
+      else signal?.onAbort?.(() => controller.abort());
+      return runSystemTar(archivePath, destDir, { signal: controller.signal }).catch((error) => {
+        if (signal?.aborted) throw error;
         logger.debug("System tar failed, falling back to JS extraction", { error: error.message });
         return extractModelArchive(archivePath, destDir, signal);
-      }),
+      });
+    },
     logger,
   };
 }

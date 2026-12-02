@@ -36,6 +36,22 @@ test("looks up each decomposed character in the indexer", () => {
   assert.deepEqual(ids.slice(4, 6), ["e".codePointAt(0), 7]);
 });
 
+test("skips unmapped BMP characters (-1 in unicode_indexer) instead of passing negative ids", () => {
+  const indexer = new Int32Array(0x10000).fill(-1);
+  for (const char of "<en>/Hi.") indexer[char.codePointAt(0)] = char.codePointAt(0);
+  const ids = textToIds("Hi • ✓ €", "en", indexer);
+  assert.ok(ids.length > 0);
+  assert.equal(
+    ids.some((id) => id < 0),
+    false,
+    "no negative OOV sentinel reaches ONNX"
+  );
+  assert.deepEqual(
+    ids,
+    Array.from("<en>Hi.</en>").map((c) => c.codePointAt(0))
+  );
+});
+
 test("keeps short sentences together and starts a new chunk at the limit", () => {
   assert.deepEqual(chunkText("One. Two. Three.", 300), ["One.Two.Three."]);
   assert.deepEqual(chunkText("Alpha beta. Gamma delta.", 12), ["Alpha beta.", "Gamma delta."]);

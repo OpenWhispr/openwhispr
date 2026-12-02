@@ -610,7 +610,10 @@ test("a malformed commit result settles an email card as unknown, never sent", a
 // A card whose Send can fail, lose its login and be prepared again. `commits`
 // replies in order (the last repeats); `prepares` likewise for each re-prepare.
 let rebindCards = 0;
-async function rebindCard(t, { commits, prepares = [], status = "ready", connect } = {}) {
+async function rebindCard(
+  t,
+  { commits, prepares = [], status = "ready", connect, preview = PREVIEW } = {}
+) {
   // Settles anything left waiting, so its expiry timer doesn't hold the
   // process; registered first, so it runs while the window still exists.
   let settleLeftover = () => {};
@@ -662,7 +665,7 @@ async function rebindCard(t, { commits, prepares = [], status = "ready", connect
   };
   const outcome = store.requestApproval(
     ctx.value,
-    { actionId: "a-old", connectorId: "slack", preview: PREVIEW },
+    { actionId: "a-old", connectorId: "slack", preview },
     reprepare
   );
   const key = keyOf(store, toolCallId);
@@ -1160,4 +1163,36 @@ test("identical display labels after reconnect cannot authorize a newly prepared
   await card.store.approveAction(card.key);
   assert.equal((await card.outcome).state, "sent");
   assert.equal(card.calls.commit[0].actionId, "other-account-action");
+});
+
+test("rebind clears a previously picked Slack channel so reconnects never submit the old workspace channel", async (t) => {
+  const slackPreview = {
+    ...PREVIEW,
+    verbKey: "slackPost",
+    destinationLabel: "#eng",
+    channel: "C111",
+  };
+  const newPreview = {
+    ...slackPreview,
+    workspaceLabel: "Other Workspace",
+    destinationLabel: "#general",
+    channel: "C999",
+  };
+  const card = await rebindCard(t, {
+    preview: slackPreview,
+    status: "needsReconnect",
+    commits: [POSTED],
+    prepares: [READY("rebound-action", newPreview)],
+  });
+  card.store.updateApprovalDraft(card.key, { channel: { id: "C222", label: "#random" } });
+  assert.deepEqual(card.entry().draft.channel, { id: "C222", label: "#random" });
+
+  await card.store.approveAction(card.key);
+  await card.store.connectToSend(card.key);
+  assert.equal(card.entry().actionId, "rebound-action");
+  assert.equal(card.entry().draft.channel, undefined, "old workspace channel pick is cleared");
+
+  await card.store.approveAction(card.key);
+  assert.equal((await card.outcome).state, "sent");
+  assert.equal(card.calls.commit[0].edits.channel, undefined);
 });

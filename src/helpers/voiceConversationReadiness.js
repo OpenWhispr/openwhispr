@@ -21,7 +21,9 @@ function checkVoiceConversationReadiness({
   if (meetingRecording) return { ready: false, reason: "meeting-recording" };
   if (!CALL_LANGUAGES.includes(language)) return { ready: false, reason: "language-unsupported" };
   // Every model that fits refused by the organization: no download would help.
-  if (!recognizer && refusal)
+  // For Auto, if a fixed-language model is already downloaded and allowed, offer
+  // Change language instead of dead-ending on Parakeet's refusal.
+  if (!recognizer && refusal && !(language === "auto" && otherLanguageHeard))
     return { ready: false, reason: "speech-model-refused", code: refusal };
   if (!modelStatus.ready) {
     return {

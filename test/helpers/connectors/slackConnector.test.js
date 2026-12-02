@@ -1802,3 +1802,22 @@ test("a destination the model names wins over the open Slack window", async () =
   );
   assert.equal(prepared.preview.destinationLabel, "#leads");
 });
+
+test("destinations refreshes an expired token once before returning channels", async () => {
+  const { connector, slack } = await setupSlack({
+    "users.conversations": [slackError("invalid_auth"), ok(FIXTURES.channels)],
+    "oauth.v2.access": [ok(FIXTURES.refresh)],
+  });
+  const result = await connector.destinations(
+    "send_message",
+    { target: { kind: "channel", id: "C0ENG0001", label: "#eng" }, text: "Hi" },
+    BOUND
+  );
+  assert.equal(result.status, "ok");
+  assert.ok(result.destinations.some((channel) => channel.id === "C0ENG0001"));
+  assert.deepEqual(slack.methods(), [
+    "users.conversations",
+    "oauth.v2.access",
+    "users.conversations",
+  ]);
+});

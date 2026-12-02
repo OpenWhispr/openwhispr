@@ -85,6 +85,7 @@ async function mountVoiceCall(t, { settings = {}, voiceState = true } = {}) {
     },
     stop: async (sessionId) => {
       calls.stopIds.push(sessionId);
+      if (state.holdStop) await state.holdStop();
       return { stopped: true };
     },
     sendMic: () => {},
@@ -1304,4 +1305,20 @@ test("stopSpeech rotates the speech token so stale audio is dropped and rapid ca
   );
   const secondSpeechId = calls.spoken.at(-1).utteranceId;
   assert.notEqual(secondSpeechId, firstSpeechId);
+});
+
+test("end releases voice state and session immediately even while main stop IPC is still pending", async (t) => {
+  const { hook, calls, state, act, startListening } = await mountVoiceCall(t);
+  await startListening();
+  let resolveStop;
+  state.holdStop = () => new Promise((resolve) => (resolveStop = resolve));
+
+  let endedPromise;
+  await act(() => {
+    endedPromise = hook.current.end();
+  });
+  assert.equal(hook.current.session, "off");
+  assert.equal(calls.voiceStates.at(-1)[0], "idle");
+  resolveStop?.();
+  await endedPromise;
 });

@@ -3134,3 +3134,62 @@ test("a setup card download keeps progress across Minimize and cancels on Back t
   await view.settle();
   assert.equal(globalThis.__call.starts, startsAfterEscape);
 });
+
+test("pre-card barge-in speech is not submitted as the answer to a newly-arrived question card", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+
+  // User starts speaking before any question card exists.
+  await React.act(async () => globalThis.__call.options.onSpeechStart());
+  // While STT transcribes, ask_user opens a question card.
+  const results = await view.ask("q-1", {
+    kind: "questions",
+    questions: [{ id: "q1", kind: "text", prompt: "Which project?" }],
+  });
+  await view.chat({
+    busy: true,
+    messages: [
+      user,
+      {
+        id: "a1",
+        role: "assistant",
+        content: "",
+        isStreaming: true,
+        toolCalls: [{ id: "q-1", name: "ask_user", status: "running" }],
+      },
+    ],
+  });
+  await view.settle();
+
+  let answered = true;
+  await React.act(async () => {
+    answered = globalThis.__call.options.answersCard("actually check my calendar instead");
+  });
+  assert.equal(answered, false, "pre-card barge-in does not answer the new question card");
+  assert.deepEqual(results, []);
+});
+
+test("VoiceCallSettings requests keyboard focus from a compact call and closes on outside click", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.hotkey({ external: false }));
+  await view.settle();
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.settle();
+
+  // Opening Settings from a compact voice call requests keyboard focus for Esc / LanguagePicker.
+  await React.act(async () => view.button("Settings").click());
+  await view.settle();
+  assert.equal(view.main.layouts.at(-1).focus, true);
+  assert.ok(view.host.querySelector('[role="dialog"]'));
+
+  // Clicking outside the settings dialog dismisses it.
+  await React.act(async () =>
+    view.happyWindow.document.body.dispatchEvent(
+      new view.happyWindow.PointerEvent("pointerdown", { bubbles: true })
+    )
+  );
+  await view.settle();
+  assert.equal(view.host.querySelector('[role="dialog"]'), null);
+});

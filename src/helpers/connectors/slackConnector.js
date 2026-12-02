@@ -647,14 +647,21 @@ function createSlackConnector({ api, auth, directory, credentials }) {
       }
       const access = await auth.getAccessToken(binding);
       if (!access.ok) return { status: "failed", errorCode: access.errorCode };
-      const channels = await directory.channels(
-        access.token,
-        loginCacheKey(binding, access.credential)
+      const result = await lookupWithRefresh(
+        async (current) => {
+          const channels = await directory.channels(
+            current.token,
+            loginCacheKey(binding, current.credential)
+          );
+          return channels.ok ? { items: channels.items } : { error: channels.errorCode };
+        },
+        binding,
+        access
       );
-      if (!channels.ok) return { status: "failed", errorCode: channels.errorCode };
+      if (result.error) return { status: "failed", errorCode: result.error };
       return {
         status: "ok",
-        destinations: channels.items.map(({ id, label }) => ({ id, label })),
+        destinations: result.items.map(({ id, label }) => ({ id, label })),
       };
     },
 

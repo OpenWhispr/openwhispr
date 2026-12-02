@@ -35,6 +35,10 @@ export function SlackChannelPicker({
   const [channels, setChannels] = useState<ConnectorDestination[] | "failed" | null>(null);
 
   useEffect(() => {
+    setChannels(null);
+  }, [actionId]);
+
+  useEffect(() => {
     if (!open) return;
     let current = true;
     const settle = (next: ConnectorDestination[] | "failed") => {

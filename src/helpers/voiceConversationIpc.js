@@ -78,10 +78,9 @@ function registerVoiceConversationIpc({
       // Below macOS 15.5 sherpa-onnx refuses every decode, so a model on disk can't hear.
       isParakeetDownloaded: (name) =>
         getParakeetCapability().supported && usable(parakeetManager, name),
-      whisperModels: [
-        preferredWhisper,
-        ...WHISPER_PREFERENCE.filter((name) => Object.hasOwn(registryData.whisperModels, name)),
-      ].filter(Boolean),
+      whisperModels: [preferredWhisper, ...WHISPER_PREFERENCE].filter(
+        (name) => Boolean(name) && Object.hasOwn(registryData.whisperModels, name)
+      ),
       isWhisperDownloaded: (name) => usable(whisperManager, name),
     });
   };
@@ -205,15 +204,19 @@ function registerVoiceConversationIpc({
 
   // End-to-end harness: the renderer reports each finished turn; the runner
   // (voiceHarnessRunner.js) waits on these to score scripted conversations.
-  const harnessEnabled = process.env.OPENWHISPR_VOICE_HARNESS === "1";
-  ipcMain.handle("voice-conversation:harness-enabled", () => harnessEnabled);
+  const harnessEnabled = !app?.isPackaged && process.env.OPENWHISPR_VOICE_HARNESS === "1";
+  ipcMain.handle("voice-conversation:harness-enabled", (event) =>
+    isFromCallWindow(event) ? harnessEnabled : false
+  );
   if (harnessEnabled) {
-    ipcMain.on("voice-conversation:turn-report", (_event, report) =>
-      conversationEvents.emit("turn-report", report)
-    );
-    ipcMain.on("voice-conversation:turn-event", (_event, turnEvent) =>
-      conversationEvents.emit("turn-event", turnEvent)
-    );
+    ipcMain.on("voice-conversation:turn-report", (event, report) => {
+      if (!isFromCallWindow(event)) return;
+      conversationEvents.emit("turn-report", report);
+    });
+    ipcMain.on("voice-conversation:turn-event", (event, turnEvent) => {
+      if (!isFromCallWindow(event)) return;
+      conversationEvents.emit("turn-event", turnEvent);
+    });
     require("./voiceHarnessRunner")
       .runVoiceHarness({
         voiceWorker,
@@ -403,22 +406,31 @@ function registerVoiceConversationIpc({
     // Refused only when no model that fits is allowed: an allowed one can still be downloaded.
     let refusal = null;
     let allowed = false;
-    const recognizer = recognizerFor(request, (code) => {
+    const trackPolicy = (code) => {
       if (code) refusal ??= code;
       else allowed = true;
-    });
+    };
+    const recognizer = recognizerFor(request, trackPolicy);
+    const otherLanguageHeard =
+      !recognizer &&
+      request.language === "auto" &&
+      CALL_LANGUAGES.some(
+        (language) => language !== "auto" && recognizerFor({ ...request, language })
+      );
+    // On macOS < 15.5 with Auto, Parakeet is skipped before policy runs; check fixed-language
+    // models so an org-wide local transcription refusal still reports before any download.
+    if (!recognizer && !allowed && !refusal && request.language === "auto") {
+      for (const language of CALL_LANGUAGES) {
+        if (language !== "auto") recognizerFor({ ...request, language }, trackPolicy);
+      }
+    }
     return checkVoiceConversationReadiness({
       meetingRecording: Boolean(isMeetingRecording?.()),
       modelStatus: voiceModels.getVoiceModelStatus(),
       recognizer,
       refusal: allowed ? null : refusal,
       language: request.language,
-      otherLanguageHeard:
-        !recognizer &&
-        request.language === "auto" &&
-        CALL_LANGUAGES.some(
-          (language) => language !== "auto" && recognizerFor({ ...request, language })
-        ),
+      otherLanguageHeard,
       brain: {
         mode: brain.mode,
         model: brain.model,
@@ -430,8 +442,9 @@ function registerVoiceConversationIpc({
   });
 
   // Which call languages a downloaded speech model can hear now, for the language picker.
-  ipcMain.handle("voice-conversation:languages", (event, request = {}) => {
+  ipcMain.handle("voice-conversation:languages", async (event, request = {}) => {
     if (!isFromCallWindow(event)) return [];
+    await parakeetManager.localModelPolicy?.resolve().catch(() => {});
     return CALL_LANGUAGES.map((language) => ({
       language,
       engine: recognizerFor({ ...request, language })?.engine ?? null,
@@ -444,6 +457,7 @@ function registerVoiceConversationIpc({
     if (modelDownload) return modelDownload.promise;
     // downloadFile takes this { aborted, onAbort } signal, not an AbortSignal.
     const { signal, abort } = createDownloadSignal();
+    const entry = { abort, promise: null };
     const promise = voiceModels
       .downloadVoiceModels({
         signal,
@@ -453,16 +467,19 @@ function registerVoiceConversationIpc({
         },
       })
       .finally(() => {
-        modelDownload = null;
+        if (modelDownload === entry) modelDownload = null;
       });
-    modelDownload = { abort, promise };
+    entry.promise = promise;
+    modelDownload = entry;
     return promise;
   });
 
   ipcMain.handle("voice-conversation:cancel-download", (event) => {
     if (!isFromCallWindow(event)) return { cancelled: false };
-    modelDownload?.abort();
-    return { cancelled: Boolean(modelDownload) };
+    const current = modelDownload;
+    modelDownload = null;
+    current?.abort();
+    return { cancelled: Boolean(current) };
   });
 
   ipcMain.handle("voice-conversation:open-voice-license", async (event) => {

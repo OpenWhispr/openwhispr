@@ -532,11 +532,14 @@ export function useVoiceCall({
     dropAnswer("stopped");
     if (sessionTimerRef.current) clearInterval(sessionTimerRef.current);
     sessionTimerRef.current = null;
-    await releaseMic();
-    await playerRef.current?.close().catch(() => {});
+    const player = playerRef.current;
     playerRef.current = null;
-    await api?.stop(sessionIdRef.current).catch(() => {});
+    const endedSessionId = sessionIdRef.current;
     sessionIdRef.current = null;
+    const micStopped = releaseMic();
+    // Release mic ownership and UI session state immediately after initiating
+    // teardown so an immediate Call, Mic, or Hotkey press isn't blocked by
+    // AudioContext.close() or main IPC stop().
     releaseVoiceState();
     harnessRef.current = false;
     micMutedRef.current = false;
@@ -544,6 +547,11 @@ export function useVoiceCall({
     setMicMutedState(false);
     setSpeaking(false);
     setSession("off");
+    await Promise.all([
+      micStopped,
+      player?.close().catch(() => {}),
+      api?.stop(endedSessionId).catch(() => {}),
+    ]);
     logger.info("Voice call ended", {}, "voice-call");
   }, [api, dropAnswer, releaseMic, releaseVoiceState]);
   const endRef = useRef(end);

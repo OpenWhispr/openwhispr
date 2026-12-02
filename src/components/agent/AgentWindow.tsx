@@ -403,6 +403,7 @@ export default function AgentWindow() {
   const keyboardWanted =
     state.layout !== "pill" &&
     (state.input === "keyboard" ||
+      Boolean(state.call?.settings) ||
       ((state.layout === "modal" || standalone) && (cardClicked || awaitsTypedAnswer(messages))));
   const surfaceFocus = keyboardWanted && !movedAway;
 
@@ -789,7 +790,8 @@ export default function AgentWindow() {
   // next turn takes the last read started; one it never takes is let go.
   const callCaretRef = useRef<{ sessionId: Promise<string | null>; done: boolean } | null>(null);
   // The question card a call's words were spoken to, read when the speech began.
-  const callQuestionRef = useRef<{ key: string; step: number | undefined } | null>(null);
+  // "none" means speech began before any question card was shown; null means no speech-start seen.
+  const callQuestionRef = useRef<{ key: string; step: number | undefined } | "none" | null>(null);
   const releaseCallCaret = useCallback(() => {
     void callCaretRef.current?.sessionId.then(releaseCapture);
     callCaretRef.current = null;
@@ -890,7 +892,9 @@ export default function AgentWindow() {
       if (card?.interaction !== "questions") return false;
       // The card moved on while the user spoke (a pick on it, or another card in
       // its place): the words were for the one before, so the one on screen is asked again.
+      // Words that started before any question card appeared belong to barge-in, not the new card.
       const spokenTo = callQuestionRef.current;
+      if (spokenTo === "none") return false;
       if (spokenTo && (spokenTo.key !== card.key || spokenTo.step !== questionStep(card.key))) {
         dispatch({ type: "notice", notice: "agentWindow.notices.answerAgain" });
         return true;
@@ -903,7 +907,9 @@ export default function AgentWindow() {
     onSpeechStart: () => {
       const card = pendingCardRef.current;
       callQuestionRef.current =
-        card?.interaction === "questions" ? { key: card.key, step: questionStep(card.key) } : null;
+        card?.interaction === "questions"
+          ? { key: card.key, step: questionStep(card.key) }
+          : "none";
       readCallCaret();
     },
     onUserTurn: (turn) => void sendSpokenTurn(turn),
@@ -990,9 +996,12 @@ export default function AgentWindow() {
     if (!call || call.stopped || state.layout === "modal") return;
     const standaloneWanted = call.settings || callFailed || (callCard !== null && !callCardHidden);
     if (standaloneWanted !== (state.layout === "standalone")) {
-      dispatch({ type: "callCompact", standalone: standaloneWanted });
+      const action: AgentWindowAction = { type: "callCompact", standalone: standaloneWanted };
+      // A card arriving while the user works in another app must not steal OS focus.
+      if (standaloneWanted && !call.settings && !callFailed) moveOnItsOwn(action);
+      else dispatch(action);
     }
-  }, [callCard, callCardHidden, callFailed, dispatch, state.call, state.layout]);
+  }, [callCard, callCardHidden, callFailed, dispatch, moveOnItsOwn, state.call, state.layout]);
 
   // Call on a take still listening drops what it heard: the call starts once
   // the take lets go of the microphone, reading the caret itself at each turn.

@@ -229,6 +229,7 @@ export function VoicePill({
           <div className="ms-auto flex items-center gap-0.5">
             <button
               type="button"
+              data-voice-settings-trigger
               onClick={onSettings}
               disabled={starting}
               aria-label={t("agentWindow.call.actions.settings")}

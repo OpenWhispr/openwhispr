@@ -1643,6 +1643,9 @@ export function createChatTurnEngine(
               disableThinking: llmConfig.disableThinking,
               reasoningEffort: llmConfig.reasoningEffort,
               stepImages,
+              allowStepImages: () =>
+                isScreenContextAllowed(usePolicyStore.getState()) &&
+                (!lookAtScreen || getSettings().voiceAgentScreenContext),
               isUnbackedClaim: isUnbacked,
             },
             aiTools,

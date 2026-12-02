@@ -72,7 +72,9 @@ function textToIds(text, lang, indexer) {
     if (char.codePointAt(0) > 0xffff) continue;
     for (const part of char.normalize("NFKD")) {
       const code = part.codePointAt(0);
-      ids.push(code < indexer.length ? indexer[code] : 0);
+      const id = code < indexer.length ? indexer[code] : -1;
+      // Unmapped BMP characters carry -1 in unicode_indexer.bin; skip rather than pass negative IDs.
+      if (id >= 0) ids.push(id);
     }
   }
   return ids;

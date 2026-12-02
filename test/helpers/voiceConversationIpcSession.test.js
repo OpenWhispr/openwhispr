@@ -53,10 +53,15 @@ class FakeVoiceWorker extends EventEmitter {
 }
 const voiceWorker = new FakeVoiceWorker();
 
+let voiceModelsReady = true;
+let nextDownloadPromise = null;
+let downloadStarts = 0;
+
 const originalLoad = Module._load;
 Module._load = function loadVoiceIpcWithStubs(request, parent, isMain) {
   if (request === "electron") {
     return {
+      app: { isPackaged: false },
       ipcMain: {
         handle: (channel, handler) => handlers.set(channel, handler),
         on: (channel, listener) => listeners.set(channel, listener),
@@ -67,15 +72,37 @@ Module._load = function loadVoiceIpcWithStubs(request, parent, isMain) {
   if (request === "./voiceWorkerClient") return voiceWorker;
   if (request === "./voiceModels") {
     return {
-      getVoiceModelStatus: () => ({ ready: true }),
+      getVoiceModelStatus: () => ({
+        ready: voiceModelsReady,
+        missing: voiceModelsReady ? [] : ["supertonic-tts"],
+        missingBytes: voiceModelsReady ? 0 : 129_000_000,
+      }),
       getVoiceModelPaths: () => ({
         vad: "/models/silero_vad.onnx",
         smartTurn: "/models/smart-turn.onnx",
         supertonic: { voiceStyle: "/models/voice.bin" },
       }),
+      downloadVoiceModels: (opts) => {
+        downloadStarts += 1;
+        return nextDownloadPromise ? nextDownloadPromise(opts) : Promise.resolve({ ready: true });
+      },
     };
   }
-  if (request === "./downloadUtils") return { createDownloadSignal: () => ({}) };
+  if (request === "./downloadUtils") {
+    return {
+      createDownloadSignal: () => {
+        const listeners = [];
+        const signal = { aborted: false, onAbort: (fn) => listeners.push(fn) };
+        return {
+          signal,
+          abort: () => {
+            signal.aborted = true;
+            for (const fn of listeners) fn();
+          },
+        };
+      },
+    };
+  }
   if (request === "./parakeetCapability") {
     return { getParakeetCapability: () => ({ supported: parakeetSupported }) };
   }
@@ -390,8 +417,19 @@ test("a model the organization blocks never hears a call, in Auto or a fixed lan
     assert.deepEqual(startedServers, ["parakeet-unified-en-0.6b"]);
     await stop();
 
-    // Every downloaded model that fits refused: readiness says why, not "download one".
+    // Parakeet blocked while Whisper is downloaded and allowed: Auto offers Change language
+    // instead of trapping the user on an org refusal.
     blockedModels.add("parakeet-unified-en-0.6b");
+    assert.deepEqual(
+      await handlers.get("voice-conversation:get-readiness")(
+        { sender: callWindow },
+        { language: "auto" }
+      ),
+      { ready: false, reason: "auto-model-missing" }
+    );
+
+    // Once Whisper is also blocked, Auto reports the organization refusal.
+    blockedModels.add("base");
     assert.deepEqual(
       await handlers.get("voice-conversation:get-readiness")(
         { sender: callWindow },
@@ -671,4 +709,80 @@ test("restarting a call during configure reuses the load and resets turn state f
   } finally {
     voiceWorker.request = origRequest;
   }
+});
+
+test("an unknown preferredWhisper never masks an organization refusal, and macOS < 15.5 Auto checks fixed-language policy before download", async () => {
+  const savedParakeet = [...downloadedParakeet];
+  downloadedParakeet.clear();
+  downloadedWhisper.clear();
+  voiceModelsReady = false;
+  try {
+    callWindow = fakeRenderer();
+    for (const name of ["parakeet-tdt-0.6b-v3", "parakeet-unified-en-0.6b", "base", "turbo"]) {
+      blockedModels.add(name);
+    }
+    // Unknown/retired preferredWhisper must be ignored instead of marking an allowed model.
+    assert.deepEqual(
+      await handlers.get("voice-conversation:get-readiness")(
+        { sender: callWindow },
+        { language: "en", preferredWhisper: "retired-whisper-v0" }
+      ),
+      { ready: false, reason: "speech-model-refused", code: "POLICY_MODEL_BLOCKED" }
+    );
+
+    // On macOS < 15.5 (Parakeet unsupported), Auto still reports org refusal before offering a download.
+    parakeetSupported = false;
+    assert.deepEqual(
+      await handlers.get("voice-conversation:get-readiness")(
+        { sender: callWindow },
+        { language: "auto" }
+      ),
+      { ready: false, reason: "speech-model-refused", code: "POLICY_MODEL_BLOCKED" }
+    );
+  } finally {
+    parakeetSupported = true;
+    voiceModelsReady = true;
+    blockedModels.clear();
+    for (const name of savedParakeet) downloadedParakeet.add(name);
+    downloadedWhisper.add("base");
+  }
+});
+
+test("cancel-download clears the slot immediately so a rapid retry starts a new download", async () => {
+  callWindow = fakeRenderer();
+  downloadStarts = 0;
+  let resolveFirst;
+  nextDownloadPromise = ({ signal }) =>
+    downloadStarts === 1
+      ? new Promise((resolve, reject) => {
+          resolveFirst = () => reject(new Error(signal.aborted ? "Download cancelled" : "failed"));
+        })
+      : Promise.resolve({ ready: true });
+  try {
+    const first = handlers.get("voice-conversation:download-models")({ sender: callWindow });
+    await settle();
+    assert.equal(downloadStarts, 1);
+
+    const cancelled = handlers.get("voice-conversation:cancel-download")({ sender: callWindow });
+    assert.deepEqual(cancelled, { cancelled: true });
+
+    // Retrying while the cancelled download is still cleaning up starts a fresh download.
+    const second = await handlers.get("voice-conversation:download-models")({ sender: callWindow });
+    assert.equal(downloadStarts, 2);
+    assert.deepEqual(second, { ready: true });
+
+    resolveFirst();
+    await assert.rejects(first, /Download cancelled/);
+  } finally {
+    nextDownloadPromise = null;
+  }
+});
+
+test("harness-enabled refuses requests from non-call windows", async () => {
+  callWindow = fakeRenderer();
+  const outsider = fakeRenderer();
+  assert.equal(
+    await handlers.get("voice-conversation:harness-enabled")({ sender: outsider }),
+    false
+  );
 });
