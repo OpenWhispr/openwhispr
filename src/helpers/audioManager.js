@@ -1953,7 +1953,8 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
           this._previewProcessor = new AudioWorkletNode(
             this._previewAudioContext,
-            "pcm-streaming-processor"
+            "pcm-streaming-processor",
+            { channelCount: 1, channelCountMode: "explicit" }
           );
           this._previewProcessor.port.onmessage = (event) => {
             if (event.data === "flushed") {
@@ -5900,6 +5901,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
             label: audioTrack.label,
             deviceId: settings.deviceId?.slice(0, 20) + "...",
             sampleRate: settings.sampleRate,
+            channelCount: settings.channelCount,
             usedCachedId: !!this.cachedMicDeviceId,
             muted: audioTrack.muted,
             readyState: audioTrack.readyState,
@@ -5938,7 +5940,11 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         this._settleStreamingStart();
         return false;
       }
-      this.streamingProcessor = new AudioWorkletNode(audioContext, "pcm-streaming-processor");
+      // Downmix in Web Audio before the PCM worklet reads its single input channel.
+      this.streamingProcessor = new AudioWorkletNode(audioContext, "pcm-streaming-processor", {
+        channelCount: 1,
+        channelCountMode: "explicit",
+      });
       // Decided once per session, so a config refresh mid-recording cannot
       // change how this session's stream errors are handled. Only a
       // session whose fallback recorder started has a capture to fail over
