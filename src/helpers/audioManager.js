@@ -5901,6 +5901,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
             label: audioTrack.label,
             deviceId: settings.deviceId?.slice(0, 20) + "...",
             sampleRate: settings.sampleRate,
+            channelCount: settings.channelCount,
             usedCachedId: !!this.cachedMicDeviceId,
             muted: audioTrack.muted,
             readyState: audioTrack.readyState,

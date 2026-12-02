@@ -408,6 +408,8 @@ FFmpeg is bundled with the app and doesn't require system installation:
 
 For offline local engines (whisper.cpp, Parakeet/Orukeet, Cohere) the renderer also keeps a 16 kHz mono PCM copy of the same stream from the moment the mic opens (`pcmTap.js`, pre-roll included, capped at 4 minutes) and sends that WAV instead of the WebM, so no FFmpeg decode runs after stop; the WebM still goes to history and remains the fallback for cloud providers and long recordings.
 
+The capture is stereo (`TRANSCRIPTION_AUDIO_CONSTRAINTS` asks for `channelCount: 2`, #472) and the `pcm-streaming-processor` worklet reads only its first channel, so every node running it (this tap, the local preview and online-model streaming commit, and managed streaming dictation) is created with `{ channelCount: 1, channelCountMode: "explicit" }`: Web Audio mixes both channels down, as FFmpeg's `-ac 1` does on the batch path, and a mic that carries the voice on its right channel isn't streamed as silence.
+
 ### 3. Local Whisper Models (GGML format)
 
 Models stored in `~/.cache/openwhispr/whisper-models/`:

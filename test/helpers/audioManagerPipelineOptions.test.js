@@ -157,11 +157,11 @@ test("combined cleanup options honor every eligibility guard and use the actual 
   assert.ok(calls[0].pipelineOptions);
 });
 
-// An Orukeet streaming start with Tone & Style on and the built-in cleanup
-// prompt, its app classified only when the test calls classify().
-async function loadTonedOrukeetStart(t, cachePrefix) {
+// An Orukeet streaming start, its app classified only when the test calls
+// classify().
+async function loadOrukeetStart(t, cachePrefix, settings = good) {
   const { window, useSettingsStore, createManager } = await load(t, cachePrefix);
-  useSettingsStore.setState({ ...good, toneStyleEnabled: true, customPrompts: { cleanup: "" } });
+  useSettingsStore.setState(settings);
   const classifier = {};
   window.electronAPI.captureDictationAppCategory = () =>
     new Promise((resolve) => (classifier.classify = resolve));
@@ -219,10 +219,20 @@ async function loadTonedOrukeetStart(t, cachePrefix) {
   };
 }
 
+// With Tone & Style on and the built-in cleanup prompt.
+const loadTonedOrukeetStart = (t, cachePrefix) =>
+  loadOrukeetStart(t, cachePrefix, {
+    ...good,
+    toneStyleEnabled: true,
+    customPrompts: { cleanup: "" },
+  });
+
 const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test("managed streaming mixes both microphone channels into its single PCM input", async (t) => {
-  const { manager } = await loadTonedOrukeetStart(t, "orukeet-pipeline-stereo-");
+// The capture is stereo (#472) and the worklet reads one channel, so Web Audio
+// mixes both down first, as the batch path's FFmpeg -ac 1 does.
+test("a streaming start has Web Audio mix the microphone down to the one channel its PCM worklet reads", async (t) => {
+  const { manager } = await loadOrukeetStart(t, "orukeet-pipeline-stereo-");
   assert.equal(await manager.startStreamingRecording(), true);
   assert.equal(manager.streamingProcessor.options?.channelCount, 1);
   assert.equal(manager.streamingProcessor.options?.channelCountMode, "explicit");
