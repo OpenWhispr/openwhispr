@@ -42,7 +42,10 @@ jest.mock('@/android/models', () => ({
   },
   modelSupported: () => true,
 }));
-jest.mock('@/android/LocalTextModel', () => ({ selectedTextModel: () => 'qwen-small' }));
+jest.mock('@/android/LocalTextModel', () => ({
+  selectedTextModel: () => 'qwen-small',
+  resolveTextModel: async () => 'qwen-small',
+}));
 jest.mock('@/store/useConfigStore', () => ({ useConfigStore: { getState: jest.fn() } }));
 jest.mock('@/android/store/useConfigStore', () => jest.requireMock('@/store/useConfigStore'));
 jest.mock('@/store/useTranscriptStore', () => ({ useTranscriptStore: { getState: jest.fn() } }));

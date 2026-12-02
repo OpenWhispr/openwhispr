@@ -5,7 +5,7 @@ import { useConfigStore } from '@/android/store/useConfigStore';
 import { useHome } from '../home/kit';
 import { ANDROID_MODELS, removeAndroidModel, type AndroidModelId } from '../models';
 import { canTranscribeMeetings, type AndroidSpeechModelId } from '../speechSelection';
-import { modelSupported } from '../models';
+import { DEFAULT_TEXT_MODEL, modelSupported } from '../models';
 import { Group, SettingsPage, showToast, useReduceMotion } from './kit';
 import { ModelListRow, type ModelState } from './ModelListRow';
 import { startModelDownload } from './ModelRow';
@@ -78,7 +78,7 @@ export default function ModelScreen() {
     kind === 'speech'
       ? (config?.androidSpeechModel ?? 'parakeet-v3')
       : kind === 'text'
-        ? (config?.androidTextModel ?? 'qwen-balanced')
+        ? (config?.androidTextModel ?? DEFAULT_TEXT_MODEL)
         : kind === 'meeting'
           ? (rows.find((row) => ready[row.id])?.id ?? rows[0].id)
           : rows[0].id;

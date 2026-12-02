@@ -29,9 +29,16 @@ export const MODEL_ROWS: {
   },
   { id: 'moonshine-small', kind: 'speech', name: 'Moonshine Small', line: 'englishOnly' },
   { id: 'moonshine-tiny', kind: 'speech', name: 'Moonshine Tiny', line: 'englishOnlyFastest' },
-  { id: 'qwen-balanced', kind: 'text', name: 'Qwen3 1.7B', line: 'bestQuality', recommended: true },
-  { id: 'qwen-small', kind: 'text', name: 'Qwen 0.5B', line: 'fasterOlder' },
-  { id: 'qwen35-2b', kind: 'text', name: 'Qwen3.5 2B', line: 'newestModel' },
+  // Text lines say what a model is good at, then the phone it needs. The size sits on the right.
+  {
+    id: 'qwen35-2b',
+    kind: 'text',
+    name: 'Qwen3.5 2B',
+    line: 'greatQualityNeeds6gb',
+    recommended: true,
+  },
+  { id: 'qwen-balanced', kind: 'text', name: 'Qwen3 1.7B', line: 'goodQualityNeeds8gb' },
+  { id: 'qwen-small', kind: 'text', name: 'Qwen 0.5B', line: 'fastestAnyPhone' },
   {
     id: 'meeting-speakers',
     kind: 'diarization',

@@ -1,6 +1,7 @@
 import { initLlama, type LlamaContext } from 'llama.rn';
 import Constants from 'expo-constants';
-import { modelPath, modelReady } from './models';
+import { DEFAULT_TEXT_MODEL, modelPath, modelReady } from './models';
+import { keepDownloadedTextModel } from './settings/androidModels';
 import type {
   AndroidTextModelId,
   ReasoningRequest,
@@ -27,7 +28,7 @@ const TEXT_MODELS: readonly AndroidTextModelId[] = ['qwen-small', 'qwen-balanced
 export function selectedTextModel(): AndroidTextModelId {
   const saved = useConfigStore.getState().config?.androidTextModel;
   // A value this build doesn't know (a newer build's model) falls back to the default.
-  return saved && TEXT_MODELS.includes(saved) ? saved : 'qwen-balanced';
+  return saved && TEXT_MODELS.includes(saved) ? saved : DEFAULT_TEXT_MODEL;
 }
 /**
  * Models whose chat template thinks unless told not to. Each runs on that template with thinking
@@ -44,9 +45,17 @@ const NON_THINKING_SAMPLING: Partial<
   'qwen-balanced': { top_k: 20, top_p: 0.8, min_p: 0, penalty_present: 1.5 },
   'qwen35-2b': { top_k: 20, top_p: 0.8, min_p: 0, penalty_present: 0 },
 };
+/**
+ * The text model a job runs on. The bubble can run before the app's own launch steps, so an
+ * existing Qwen3 1.7B download is kept here too before the new default applies.
+ */
+export async function resolveTextModel(): Promise<AndroidTextModelId> {
+  await keepDownloadedTextModel().catch(() => undefined);
+  return selectedTextModel();
+}
 export async function androidTextReadiness(): Promise<LocalReasoningReadiness> {
   return {
-    status: (await modelReady(selectedTextModel())) ? 'ready' : 'modelNotReady',
+    status: (await modelReady(await resolveTextModel())) ? 'ready' : 'modelNotReady',
     contextSize: 4096,
     tokenCounting: false,
   };
@@ -54,8 +63,9 @@ export async function androidTextReadiness(): Promise<LocalReasoningReadiness> {
 export const LocalTextModel = {
   async processText(
     request: ReasoningRequest & { responseSchema?: object },
-    model: AndroidTextModelId = selectedTextModel(),
+    chosen?: AndroidTextModelId,
   ): Promise<ReasoningResponse> {
+    const model = chosen ?? (await resolveTextModel());
     return withAndroidInference(() =>
       exclusive(async () => {
         if (request.signal?.aborted) throw new Error(i18n.t('generationCancelled'));

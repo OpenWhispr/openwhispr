@@ -72,9 +72,11 @@ jest.mock('@/android/shared/store/useProcessingModeStore', () =>
   jest.requireMock('@/store/useProcessingModeStore'),
 );
 jest.mock('../models', () => ({
+  DEFAULT_TEXT_MODEL: 'qwen35-2b',
   ANDROID_MODELS: {
     'parakeet-v3': { title: 'Parakeet v3', bytes: 670478772 },
     'qwen-balanced': { title: 'Qwen3 1.7B', bytes: 1100000000 },
+    'qwen35-2b': { title: 'Qwen3.5 2B', bytes: 1100000000 },
   },
   modelReady: async () => true,
   useModelDownloads: () => ({}),

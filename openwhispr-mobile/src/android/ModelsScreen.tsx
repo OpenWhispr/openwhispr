@@ -15,6 +15,7 @@ import {
   removeAndroidModel,
   useModelDownloads,
   modelSupported,
+  DEFAULT_TEXT_MODEL,
   type AndroidModelId,
 } from './models';
 import { Button, Card, Row, useUiStyles } from './ui';
@@ -163,7 +164,7 @@ export function ModelsContent({ onNavigate }: { onNavigate?: () => void } = {}) 
                   ? false
                   : kind === 'speech'
                     ? (config?.androidSpeechModel ?? 'parakeet-v3') === id
-                    : (config?.androidTextModel ?? 'qwen-balanced') === id;
+                    : (config?.androidTextModel ?? DEFAULT_TEXT_MODEL) === id;
               return (
                 <Card key={id}>
                   <Row

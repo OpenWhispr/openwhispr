@@ -15,7 +15,7 @@ import { LocalTranscriptionService } from '@/android/transcription/LocalTranscri
 import { useConfigStore } from '@/android/store/useConfigStore';
 import { useTranscriptStore } from '@/android/store/useTranscriptStore';
 import { modelReady } from './models';
-import { selectedTextModel } from './LocalTextModel';
+import { resolveTextModel } from './LocalTextModel';
 import { selectedSpeechModel } from './speechSelection';
 import { speechModelSupportsLanguages } from './speechCapabilities';
 import type { Recording } from '../../modules/android-dictation/src';
@@ -169,7 +169,7 @@ export async function ensureAndroidModels(job: AndroidJob): Promise<void> {
   if (
     textRoute?.mode === 'local' &&
     (job.mode !== 'dictate' || cleanupRuns) &&
-    !(await modelReady(selectedTextModel()))
+    !(await modelReady(await resolveTextModel()))
   )
     throw new Error(i18n.t('textDownloadNeeded'));
 }

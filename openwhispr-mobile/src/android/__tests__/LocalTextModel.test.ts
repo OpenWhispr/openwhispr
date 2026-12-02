@@ -1,8 +1,13 @@
 // Forked unchanged in src/android/shared: one module for both paths in this test.
 jest.mock('@/lib/retry', () => jest.requireActual('@/android/shared/lib/retry'));
 jest.mock('llama.rn', () => ({ initLlama: jest.fn() }));
-jest.mock('../models', () => ({ modelPath: () => '/model.gguf', modelReady: async () => true }));
+jest.mock('../models', () => ({
+  DEFAULT_TEXT_MODEL: 'qwen35-2b',
+  modelPath: () => '/model.gguf',
+  modelReady: async () => true,
+}));
 const mockConfig: { androidTextModel?: string } = { androidTextModel: 'qwen-balanced' };
+jest.mock('../settings/androidModels', () => ({ keepDownloadedTextModel: async () => undefined }));
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: { getState: () => ({ config: mockConfig }) },
 }));
@@ -161,9 +166,10 @@ it.each(['qwen-balanced', 'qwen35-2b'] as const)(
 
 it.each([
   ['qwen35-2b', 'qwen35-2b'],
+  ['qwen-balanced', 'qwen-balanced'],
   ['qwen-small', 'qwen-small'],
-  [undefined, 'qwen-balanced'],
-  ['a-newer-build-model', 'qwen-balanced'],
+  [undefined, 'qwen35-2b'],
+  ['a-newer-build-model', 'qwen35-2b'],
 ])('uses the saved text model %s as %s', (saved, expected) => {
   mockConfig.androidTextModel = saved;
   try {

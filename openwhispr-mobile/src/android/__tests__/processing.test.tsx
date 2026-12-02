@@ -50,9 +50,11 @@ jest.mock('expo-haptics', () => ({
   AndroidHaptics: { Confirm: 'confirm', Reject: 'reject', Clock_Tick: 'clock-tick' },
 }));
 jest.mock('../models', () => ({
+  DEFAULT_TEXT_MODEL: 'qwen35-2b',
   ANDROID_MODELS: {
     'parakeet-v3': { title: 'Parakeet v3', bytes: 670478772 },
     'qwen-balanced': { title: 'Qwen3 1.7B', bytes: 1100000000 },
+    'qwen35-2b': { title: 'Qwen3.5 2B', bytes: 1100000000 },
     'meeting-speakers': { title: 'Meeting speakers', bytes: 41800000 },
   },
   modelReady: async () => true,

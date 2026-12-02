@@ -79,7 +79,10 @@ jest.mock('@/android/models', () => ({
   },
   modelSupported: () => true,
 }));
-jest.mock('@/android/LocalTextModel', () => ({ selectedTextModel: () => 'qwen-balanced' }));
+jest.mock('@/android/LocalTextModel', () => ({
+  selectedTextModel: () => 'qwen-balanced',
+  resolveTextModel: async () => 'qwen-balanced',
+}));
 jest.mock('@/store/useAuthStore', () => ({
   useAuthStore: { getState: () => ({ user: { id: 'test', isAnonymous: false } }) },
 }));

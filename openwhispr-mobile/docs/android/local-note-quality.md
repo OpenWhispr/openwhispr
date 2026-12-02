@@ -80,7 +80,7 @@ Two further instruction variants were screened against grammar, paragraphs, cond
 
 ## Qwen3.5 2B option — 2 December 2026
 
-Added as a third selectable text model (`qwen35-2b`). Defaults are unchanged: Qwen3 1.7B stays the default, onboarding still picks Qwen 0.5B, and saved choices are kept. A saved model id this build doesn't know falls back to Qwen3 1.7B.
+Added as a third text model (`qwen35-2b`) and made the default: it is used whenever no text model has been picked, and it leads the Settings list with the Recommended badge. Qwen3 1.7B stays available. People who already downloaded it without picking a model keep it: at launch, and before any on-device text job, the app saves `qwen-balanced` as their choice when that file is on the phone (`keepDownloadedTextModel`). Saved choices never move, and onboarding still picks Qwen 0.5B (the RAM-based onboarding pick is separate work). A saved model id this build doesn't know falls back to the default.
 
 - Base model: [Qwen3.5 2B](https://huggingface.co/Qwen/Qwen3.5-2B) at `15852e8c16360a2fea060d615a32b45270f8a8fc`, Apache-2.0.
 - Quantization: [Unsloth Qwen3.5 2B GGUF](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF), pinned revision `f6d5376be1edb4d416d56da11e5397a961aca8ae`, file `Qwen3.5-2B-Q4_K_M.gguf` (no official Qwen GGUF exists). Size 1,280,835,840 bytes. SHA-256 `aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223`, hashed locally and matching Hugging Face's LFS id.

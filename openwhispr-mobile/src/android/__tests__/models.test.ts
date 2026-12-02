@@ -10,17 +10,26 @@ jest.mock('expo-file-system/legacy', () => ({
 jest.mock('../../../modules/android-dictation/src', () => ({
   AndroidDictation: { sha256: jest.fn() },
 }));
+const mockConfigState: {
+  config: { androidTextModel?: string } | null;
+  updateConfig: jest.Mock;
+} = { config: {}, updateConfig: jest.fn(async () => undefined) };
+jest.mock('@/android/store/useConfigStore', () => ({
+  useConfigStore: { getState: () => mockConfigState },
+}));
 import * as FileSystem from 'expo-file-system/legacy';
 import { AndroidDictation } from '../../../modules/android-dictation/src';
 import {
   ANDROID_MODELS,
   cancelAndroidDownload,
+  DEFAULT_TEXT_MODEL,
   downloadAndroidModel,
   modelPath,
   modelReady,
   useModelDownloads,
 } from '../models';
 import i18n from '../strings';
+import { keepDownloadedTextModel } from '../settings/androidModels';
 
 const id = 'qwen-small';
 const model = ANDROID_MODELS[id];
@@ -381,4 +390,38 @@ it('preserves an unrelated filesystem error rather than claiming storage is exha
     downloadAsync: jest.fn().mockRejectedValue(error),
   } as never);
   await expect(downloadAndroidModel(id)).rejects.toBe(error);
+});
+
+describe('new text model default', () => {
+  beforeEach(() => {
+    mockConfigState.config = {};
+    mockConfigState.updateConfig.mockClear();
+  });
+  it('is Qwen3.5 2B', () => {
+    expect(DEFAULT_TEXT_MODEL).toBe('qwen35-2b');
+    expect(ANDROID_MODELS[DEFAULT_TEXT_MODEL].title).toBe('Qwen3.5 2B');
+  });
+  it('keeps Qwen3 1.7B for someone who downloaded it without picking it', async () => {
+    await keepDownloadedTextModel();
+    expect(FileSystem.getInfoAsync).toHaveBeenCalledWith(modelPath('qwen-balanced'));
+    expect(mockConfigState.updateConfig).toHaveBeenCalledWith(
+      { androidTextModel: 'qwen-balanced' },
+      'migration',
+    );
+  });
+  it('leaves a new user without Qwen3 1.7B on the new default', async () => {
+    jest.mocked(FileSystem.getInfoAsync).mockImplementation(async (uri) => ({
+      exists: false,
+      isDirectory: false,
+      uri,
+    }));
+    await keepDownloadedTextModel();
+    expect(mockConfigState.updateConfig).not.toHaveBeenCalled();
+  });
+  it('never overrides a model someone picked', async () => {
+    mockConfigState.config = { androidTextModel: 'qwen-small' };
+    await keepDownloadedTextModel();
+    expect(FileSystem.getInfoAsync).not.toHaveBeenCalled();
+    expect(mockConfigState.updateConfig).not.toHaveBeenCalled();
+  });
 });
