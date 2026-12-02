@@ -89,13 +89,30 @@ Added as a third selectable text model (`qwen35-2b`). Defaults are unchanged: Qw
 
 Host screening (llama.cpp b11701 on a Mac CPU, not a phone; greedy; the app's dictation cleanup prompt; the 13 fixtures above, one run each):
 
-| Setting | Fixtures intact (manual reading) | Failures |
-|---|---|---|
-| Qwen3 1.7B, presence 1.5 (current) | 10/13 | Question turned into a statement; quotation left uncleaned; paragraphs merged |
-| Qwen3.5 2B, presence 0 (shipped) | 12/13 | "OpenWhispr" → "OpenWhisp", "Local mode" → "Local" |
-| Qwen3.5 2B, presence 1.5 | 7/13 | Reversed a quoted fact, rewording, merged paragraphs, brand name |
-| Qwen3.5 2B, presence 2.0 (model card) | 5/13 | Dropped "not 7.5", "might launch" → "is scheduled", rewording |
+| Setting                               | Fixtures intact (manual reading) | Failures                                                                      |
+| ------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------- |
+| Qwen3 1.7B, presence 1.5 (current)    | 10/13                            | Question turned into a statement; quotation left uncleaned; paragraphs merged |
+| Qwen3.5 2B, presence 0 (shipped)      | 12/13                            | "OpenWhispr" → "OpenWhisp", "Local mode" → "Local"                            |
+| Qwen3.5 2B, presence 1.5              | 7/13                             | Reversed a quoted fact, rewording, merged paragraphs, brand name              |
+| Qwen3.5 2B, presence 2.0 (model card) | 5/13                             | Dropped "not 7.5", "might launch" → "is scheduled", rewording                 |
 
 The host runtime also counts prompt tokens toward the presence penalty; llama.rn counts only generated ones, so the penalty rows overstate the effect on a phone. Generation ran at ~82 tok/s against Qwen3's ~100 on the host.
+
+### Galaxy A73 (6 GB RAM), 2 December 2026
+
+One `.dev` release build of this branch (APK SHA-256 `969914aeedc68dae65a9d42920747e3f3e36b45af74b0754698dc31d948e7906`), Dictation on Cloud, Text cleanup, Note formatting and Assistant on device. Same spoken inputs (macOS `say`) and the same typed note for both models. Timings and token counts are the app's own `[android-reasoning]` logs; memory is `dumpsys meminfo` for the app.
+
+|                                                 | Qwen3 1.7B                                                                                                                                                       | Qwen3.5 2B                                                                         |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Download and on-phone SHA-256 check             | Pass                                                                                                                                                             | Pass                                                                               |
+| Load                                            | 5.8–7.5 s                                                                                                                                                        | 8.3 s                                                                              |
+| Dictation cleanup (189 prompt tokens)           | 5.7 s; dropped "not Tuesday"                                                                                                                                     | 7.2 s; kept it, "So" → "Also"                                                      |
+| Translate to Spanish                            | Translated the app's own instructions instead of the speech; on a second try the app was killed for memory                                                       | 3.6 s; translated, but merged two sentences and dropped "keep the release private" |
+| Assistant ("message to Sam, 10 minutes late")   | 7.7 s; added an unrequested line                                                                                                                                 | 5.0 s; clean                                                                       |
+| Generate notes (AI Summary, ~870 prompt tokens) | First try: app killed for memory. Second: 35 s; "will be delivered on Monday", invented "Send revised proposal by Friday — Alice" and two "by Tuesday" deadlines | 31 s; conditions and open question kept, no invented tasks or owners               |
+| App memory during Generate notes                | Peak 2.74 GB (2.43 GB resident); phone down to 0.76 GB free                                                                                                      | ~1.87 GB (~1.46 GB resident); phone kept ≥ 0.55 GB free                            |
+| Killed by Android's low-memory killer           | 2 of 7 runs (1.1–1.2 GB resident + 1.0–1.3 GB swap at the kill)                                                                                                  | 0 of 4 runs                                                                        |
+
+The kills hit the foreground app and the bubble's foreground service, so the user loses the request. Qwen3.5's smaller context memory is the likely reason it stayed alive, but this is one phone and a handful of runs. Prompts and speech inputs were synthetic.
 
 Notes are not fixed. On the six v196 summary cases at temperature 0.3, Qwen3.5 with no penalty still invented tasks and owners, including the prompt's example task for Alice, as Qwen3 1.7B (0/6) and the earlier Qwen3.5 UD-Q4_K_XL run (1/6) did. Raw outputs are retained with the other screening results. No phone run, speed or memory measurement has been made.
