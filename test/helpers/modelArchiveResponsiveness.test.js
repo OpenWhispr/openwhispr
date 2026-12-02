@@ -82,6 +82,17 @@ test("missing and corrupt archives reject instead of reporting successful verifi
   await assert.rejects(validateModelArchive(archivePath, "root"));
 });
 
+test("a bzip2 error after the archive's data is decompressed still fails verification", async (t) => {
+  const { archivePath } = fixture(t);
+  const bytes = fs.readFileSync(archivePath);
+  // The stream checksum follows the last block, so it fails after tar has the archive's data.
+  bytes[bytes.length - 3] ^= 0xff;
+  fs.writeFileSync(archivePath, bytes);
+  await assert.rejects(validateModelArchive(archivePath, "root"), /crc/i);
+  fs.writeFileSync(archivePath, bytes.subarray(0, bytes.length - 8));
+  await assert.rejects(validateModelArchive(archivePath, "root"));
+});
+
 test("a revoked policy lease ends JavaScript extraction", async (t) => {
   const { archivePath, dir } = fixture(t);
   const { extractModelArchive } = require("../../src/helpers/modelArchiveIntegrity");
