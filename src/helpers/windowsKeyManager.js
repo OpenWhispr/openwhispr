@@ -18,8 +18,10 @@ const debugLogger = require("./debugLogger");
 // at launch while it shows a prompt, or end it once its keyboard hook starts.
 const READY_TIMEOUT_MS = 10000;
 const STARTUP_GRACE_MS = 5000;
-// The helper exits with this when it can't parse the key: not a block.
-const INVALID_KEY_EXIT_CODE = 2;
+// windows-key-listener.c exits with this when the hotkey names a key it can't
+// watch. That is not Windows blocking the helper, and it would refuse the
+// hotkey again, so the key is not started again.
+const UNRECOGNIZED_KEY_EXIT_CODE = 2;
 
 class WindowsKeyManager extends EventEmitter {
   constructor() {
@@ -29,6 +31,7 @@ class WindowsKeyManager extends EventEmitter {
     this.hasReportedUnavailable = false;
     this.startupFailed = false;
     this.listeners = new Map(); // key string -> child process
+    this.unrecognizedKeys = new Set();
   }
 
   /**
@@ -57,7 +60,9 @@ class WindowsKeyManager extends EventEmitter {
 
     for (const key of desired) {
       if (this.startupFailed) break;
-      if (!this.listeners.has(key)) this._startKey(key, listenerPath);
+      if (!this.listeners.has(key) && !this.unrecognizedKeys.has(key)) {
+        this._startKey(key, listenerPath);
+      }
     }
   }
 
@@ -146,12 +151,19 @@ class WindowsKeyManager extends EventEmitter {
       if (this.listeners.get(key) !== child) return;
       this.listeners.delete(key);
       if (ready && !code && !signal) return;
+      if (code === UNRECOGNIZED_KEY_EXIT_CODE) {
+        this.unrecognizedKeys.add(key);
+        debugLogger.warn("[WindowsKeyManager] Listener doesn't recognize a key in the hotkey", {
+          key,
+        });
+        this.emit("unrecognized-key", key);
+        return;
+      }
 
       const error = new Error(
         `Windows key listener exited${ready ? "" : " before READY"} with code ${code ?? "null"} signal ${signal ?? "null"}`
       );
-      if (code === INVALID_KEY_EXIT_CODE) this.reportError(error);
-      else this._reportListenerFailure(error, started);
+      this._reportListenerFailure(error, started);
     });
   }
 
@@ -201,12 +213,19 @@ class WindowsKeyManager extends EventEmitter {
     return !this.startupFailed && this.resolveListenerBinary() !== null;
   }
 
-  // Same shape as LinuxKeyManager.checkAvailability, for HotkeyManager's probe.
-  checkAvailability() {
+  /**
+   * Same shape as LinuxKeyManager.checkAvailability, for HotkeyManager's probe.
+   * Given a hotkey, it also answers whether the helper refused that hotkey.
+   * @param {string} [hotkey]
+   * @returns {{available: true} | {available: false, reason: "startup_failed" | "binary_missing" | "unrecognized_key"}}
+   */
+  checkAvailability(hotkey) {
     if (this.startupFailed) return { available: false, reason: "startup_failed" };
-    return this.isAvailable()
-      ? { available: true }
-      : { available: false, reason: "binary_missing" };
+    if (!this.isAvailable()) return { available: false, reason: "binary_missing" };
+    if (hotkey && this.unrecognizedKeys.has(hotkey)) {
+      return { available: false, reason: "unrecognized_key" };
+    }
+    return { available: true };
   }
 
   _reportListenerFailure(error, started) {

@@ -741,7 +741,8 @@ function initializeCoreManagers() {
     windowManager.hotkeyManager.nativeListenerProbe = (hotkey) =>
       linuxKeyManager.checkAvailability(hotkey);
   } else if (process.platform === "win32") {
-    windowManager.hotkeyManager.nativeListenerProbe = () => windowsKeyManager.checkAvailability();
+    windowManager.hotkeyManager.nativeListenerProbe = (hotkey) =>
+      windowsKeyManager.checkAvailability(hotkey);
   }
 
   // IPC handlers must be registered before window content loads
@@ -2172,26 +2173,28 @@ async function startApp() {
           }
         }
       });
+    }
 
-      // Only dictation holds, and only in Hold does it need the listener for a
-      // regular key, which is the only kind it can refuse. With no desktop
-      // backend nothing else reports the press, so Hold can't work: say so,
-      // and move to Tap if it was the main hotkey. GNOME, KDE and Hyprland
-      // still hold through their own shortcut, without the spare release.
-      nativeKeyManager.on("unrecognized-key", (key) => {
-        if (!hotkeyManager.reliesOnLinuxKeyListener()) return;
-        if (windowManager.getActivationMode() !== "push") return;
-        if (!hotkeyManager.slotHasHotkey("dictation", key)) return;
-        hotkeyManager.notifyHotkeyFailure(key, {
-          error: hotkeyManager.getPushToTalkUnavailableReason(key),
-        });
-        dropUnsupportedStartupHold().catch((err) => {
-          debugLogger.warn("[Push-to-Talk] Leaving Hold for an unrecognized key failed", {
-            error: err.message,
-          });
+    // Only dictation holds, and only in Hold does it need the listener for a
+    // regular key, which is the only kind it can refuse. Where nothing else
+    // reports the press (Windows, and Linux without a desktop backend), Hold
+    // can't work: say so, and move to Tap if it was the main hotkey, which
+    // globalShortcut serves. GNOME, KDE and Hyprland still hold through their
+    // own shortcut, without the spare release. Not a blocked listener, so the
+    // Windows startup_failed fallback stays out of it.
+    nativeKeyManager.on("unrecognized-key", (key) => {
+      if (!isWindows && !hotkeyManager.reliesOnLinuxKeyListener()) return;
+      if (windowManager.getActivationMode() !== "push") return;
+      if (!hotkeyManager.slotHasHotkey("dictation", key)) return;
+      hotkeyManager.notifyHotkeyFailure(key, {
+        error: hotkeyManager.getPushToTalkUnavailableReason(key),
+      });
+      dropUnsupportedStartupHold().catch((err) => {
+        debugLogger.warn("[Push-to-Talk] Leaving Hold for an unrecognized key failed", {
+          error: err.message,
         });
       });
-    }
+    });
 
     windowManager.initializeNativeKeyListeners().catch((err) => {
       debugLogger.warn("[Push-to-Talk] Native key listener startup failed", {

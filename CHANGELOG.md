@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Linux Hold works with arrow keys, Enter, Backspace, Delete, Print Screen, numpad and media keys.** OpenWhispr's key listener didn't recognize them and watched only the hotkey's modifiers, so with Hold on Ctrl+Shift+Up, any Ctrl+Shift shortcut started dictation. Without a desktop shortcut backend, a hotkey with a key the listener still doesn't know now turns Hold off for that hotkey and says so.
+- **Windows Hold works with Enter, numpad and media keys.** OpenWhispr's key listener didn't recognize them and watched only the hotkey's modifiers, so with Hold on Ctrl+Numpad 0, holding Ctrl for any shortcut started dictation. A hotkey with a key the listener still doesn't know now turns Hold off for that hotkey and says so; Tap keeps working with it.
 
 ## [1.12.2] - 2026-11-25
 

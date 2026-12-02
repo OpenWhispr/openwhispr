@@ -119,27 +119,29 @@ test("linux Hold stays available when the listener can run, or when nothing prob
 
 // Once the listener has refused a hotkey, the probe answers for that hotkey:
 // Hold names it and still works with others, and Hold won't take it either.
-test("linux Hold names a hotkey the listener refused and keeps the others", async () => {
-  await withPlatform("linux", async () => {
-    const manager = new HotkeyManager();
-    manager.isInitialized = true;
-    manager.activationMode = "push";
-    manager.currentHotkey = "F8";
-    manager.nativeListenerProbe = (hotkey) =>
-      hotkey === "Control+Plus"
-        ? { available: false, reason: "unrecognized_key" }
-        : { available: true };
+for (const platform of ["linux", "win32"]) {
+  test(`${platform} Hold names a hotkey the listener refused and keeps the others`, async () => {
+    await withPlatform(platform, async () => {
+      const manager = new HotkeyManager();
+      manager.isInitialized = true;
+      manager.activationMode = "push";
+      manager.currentHotkey = "F8";
+      manager.nativeListenerProbe = (hotkey) =>
+        hotkey === "Control+Plus"
+          ? { available: false, reason: "unrecognized_key" }
+          : { available: true };
 
-    assert.equal(manager.supportsPushToTalk("Control+Plus"), false);
-    assert.match(manager.getPushToTalkUnavailableReason("Control+Plus"), /"Control\+Plus"/);
-    assert.equal(manager.supportsPushToTalk("F8"), true);
+      assert.equal(manager.supportsPushToTalk("Control+Plus"), false);
+      assert.match(manager.getPushToTalkUnavailableReason("Control+Plus"), /"Control\+Plus"/);
+      assert.equal(manager.supportsPushToTalk("F8"), true);
 
-    const result = await manager.updateHotkey("Control+Plus", () => undefined);
-    assert.equal(result.success, false);
-    assert.match(result.message, /doesn't recognize a key/);
-    assert.equal(manager.currentHotkey, "F8");
+      const result = await manager.updateHotkey("Control+Plus", () => undefined);
+      assert.equal(result.success, false);
+      assert.match(result.message, /doesn't recognize a key/);
+      assert.equal(manager.currentHotkey, "F8");
+    });
   });
-});
+}
 
 test("a desktop-native backend answers for Hold even when the probe fails", async () => {
   await withPlatform("linux", () => {

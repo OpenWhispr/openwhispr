@@ -48,7 +48,7 @@ OpenWhispr is an Electron-based desktop dictation application that uses whisper.
 
 ### Native Resources (resources/)
 
-- **windows-key-listener.c**: C source for Windows low-level keyboard hook (Push-to-Talk)
+- **windows-key-listener.c**: C source for Windows low-level keyboard hook (Push-to-Talk). It maps every key name the hotkey picker stores (`KEY_NAMES`; `test/helpers/keyListenerKeyNames.test.js` fails when the picker gains a name this or the Linux listener lacks) and takes no raw VK codes. A hotkey with a part it can't map (an empty one, or a second regular key, included) exits with code 2 rather than being watched as its modifiers alone; `WindowsKeyManager` then never starts it again and reports it as `unrecognized_key`, so main says so and moves a dictation Hold on it to Tap, where globalShortcut still serves it. That is never the blocked-listener `startup_failed` fallback
 - **linux-key-listener.c**: C source for the Linux evdev key listener (`linuxKeyManager.js`): it drives Hold, modifier-only and right-side-modifier hotkeys where no desktop shortcut backend does, and is the spare release source in GNOME Hold. It reads keyboards plus any node that sends the watched key (media keys come from a separate Consumer Control node). A hotkey with a part it can't map (an empty one included) exits with code 2 rather than being watched as its modifiers alone, which would fire on every shortcut holding them; `LinuxKeyManager` then never starts it again and reports it as `unrecognized_key`, so Hold is unavailable for that hotkey, and without a desktop backend main says so and moves a dictation Hold on it to Tap
 - **windows-mic-listener.c**: C source for WASAPI mic session monitor (event-driven mic detection)
 - **windows-system-audio-helper.c**: C source for WASAPI process-loopback system audio capture (meeting transcription). Excludes OpenWhispr's own process tree, so it hears every app on every output device. Requires Windows 10 2004+; falls back to Chromium display-media loopback when unavailable. Mid-session, the helper emits a `capture_silent` warning when its own stream is silent while a render endpoint is metering output, checked every second for the whole session because Windows keeps some apps' streams out of process loopback (Teams call audio, #1265). Main then starts renderer loopback beside the helper, and `meetingSystemAudioHandover.js` gives loopback the system channel only after it hears audio the helper misses, so a false alarm never drops a working capture. Outputs 24 kHz mono s16le PCM on stdout, line-delimited JSON events on stderr (same protocol as linux-system-audio-helper)
@@ -151,6 +151,7 @@ OpenWhispr is an Electron-based desktop dictation application that uses whisper.
   - Spawns native `windows-key-listener.exe` binary for low-level keyboard hooks
   - Supports compound hotkeys (e.g., `Ctrl+Shift+F11`, `CommandOrControl+Space`)
   - Emits `key-down` and `key-up` events for push-to-talk functionality
+  - A listener that exits 2 refused its hotkey: `unrecognized-key`, never restarted, and `checkAvailability(hotkey)` answers `unrecognized_key` for it
   - Graceful fallback if binary unavailable
 - **meetingDetectionEngine.js**: Orchestrates meeting detection from all sources
   - Gates notifications during recording (tap-to-talk and push-to-talk)
@@ -651,6 +652,8 @@ Native Windows support for true push-to-talk functionality using low-level keybo
 - Parses hotkey strings like `CommandOrControl+Shift+F11`
 - Maps modifiers: `CommandOrControl`/`Ctrl` → VK_CONTROL, `Alt`/`Option` → VK_MENU, `Shift` → VK_SHIFT
 - Verifies all required modifiers are held before emitting key events
+- Refuses (exit code 2) a hotkey with a part it can't map, an empty part or a second regular key included; only a hotkey made entirely of modifiers (`Control+Super`) is watched as modifiers alone. Numpad keys match only with Num Lock on, as in Electron's globalShortcut
+- Tests: `test/native/windowsKeyListenerHotkey.c` (built and run by `build-windows-key-listener.yml` with MSVC)
 
 **Binary Distribution**:
 

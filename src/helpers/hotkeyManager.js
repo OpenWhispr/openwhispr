@@ -135,7 +135,7 @@ class HotkeyManager extends EventEmitter {
     this.nativeRegistrationPending = false;
     // Injected by main.js: LinuxKeyManager or WindowsKeyManager checkAvailability.
     // Kept as a function so this module never requires the manager it asks about.
-    // Hold passes its hotkey, which the Linux listener may have refused.
+    // Hold passes its hotkey, which the listener may have refused.
     this.nativeListenerProbe = null;
   }
 
@@ -589,7 +589,7 @@ class HotkeyManager extends EventEmitter {
     if (!this._holdReliesOnNativeListener() || !this.nativeListenerProbe) return null;
     const { available, reason } = this.nativeListenerProbe(hotkey);
     if (available) return null;
-    // The Linux listener refused this hotkey: the one reason about the key.
+    // The listener refused this hotkey: the one reason about the key.
     if (reason === "unrecognized_key") {
       return i18nMain.t("hotkey.errors.holdKeyNotRecognized", { hotkey });
     }

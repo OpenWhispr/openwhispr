@@ -50,7 +50,14 @@ function fixture(platform, { spawnError, keys } = {}) {
   const manager = new context.module.exports();
   manager.resolveListenerBinary = () => "/fake/listener";
   const events = [];
-  for (const event of ["key-down", "key-up", "ready", "permission-denied", "error"]) {
+  for (const event of [
+    "key-down",
+    "key-up",
+    "ready",
+    "permission-denied",
+    "error",
+    "unrecognized-key",
+  ]) {
     manager.on(event, () => events.push(event));
   }
   const startupFailures = [];
@@ -202,13 +209,37 @@ test("win32 keeps other listeners when one hotkey exits before READY", () => {
   assert.deepEqual(events, ["error", "ready", "key-down", "key-up"]);
 });
 
-test("win32 reports a key the helper can't parse as an error, not a block", () => {
-  const { manager, children, events, startupFailures } = fixture("win32", { keys: ["num0"] });
+// windows-key-listener exits 2 for a hotkey naming a key it doesn't know,
+// rather than watching that hotkey's modifiers alone. It would refuse it again,
+// and Windows didn't block anything.
+test("win32 reports a hotkey the helper refuses once, not as a block, and never starts it again", () => {
+  const { manager, children, events, startupFailures } = fixture("win32", {
+    keys: ["Control+Foo"],
+  });
   children[0].emit("close", 2, null);
 
-  assert.deepEqual(events, ["error"]);
+  assert.deepEqual(events, ["unrecognized-key"]);
   assert.deepEqual(startupFailures, []);
+  assert.equal(manager.listeners.size, 0);
   assert.equal(manager.checkAvailability().available, true);
+  assert.equal(manager.checkAvailability("Control+Foo").reason, "unrecognized_key");
+  assert.equal(manager.checkAvailability("Control+Super").available, true);
+
+  manager.setKeys(["Control+Foo", "Control+Super"]);
+  assert.equal(children.length, 2, "only the other key starts");
+  assert.equal(manager.listeners.get("Control+Super"), children[1]);
+  assert.deepEqual(events, ["unrecognized-key"]);
+});
+
+test("win32 still falls back when the only other listener fails after a refused hotkey", () => {
+  const { manager, children, startupFailures } = fixture("win32", {
+    keys: ["Control+Foo", "Control+Super"],
+  });
+  children[0].emit("close", 2, null);
+  children[1].emit("close", 1, null);
+
+  assert.deepEqual(startupFailures, ["startup_failed"]);
+  assert.equal(manager.checkAvailability("Control+Foo").reason, "startup_failed");
 });
 
 test("win32 falls back when every listener exits before READY", () => {
