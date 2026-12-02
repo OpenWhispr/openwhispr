@@ -10,6 +10,7 @@ const config = require("../../electron-builder.json");
 const afterPack = require("../../scripts/afterPack").default;
 const afterSign = require("../../scripts/afterSign").default;
 const { buildPeImage } = require("../helpers/harness/peFixture");
+const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("../../src/helpers/whisperCppRelease");
 
 const appPublisher = config.win.azureSignOptions.publisherName;
 const microsoft =
@@ -89,6 +90,9 @@ test("afterPack signs native modules in the packaged Windows app", async (t) => 
     path.join(appOutDir, "resources", "bin", "ow-onnxrt.dll"),
     path.join(appOutDir, "resources", "bin", "windows-key-listener.exe"),
     path.join(appOutDir, "resources", "bin", "windows-fast-paste.exe"),
+    ...WINDOWS_MSVC_RUNTIME_LIBRARIES.map((library) =>
+      path.join(appOutDir, "resources", "bin", "llama", library)
+    ),
   ]) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, "");
