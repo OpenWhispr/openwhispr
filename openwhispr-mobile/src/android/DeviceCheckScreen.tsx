@@ -8,7 +8,7 @@ import { Text } from '@/components/ui/Text';
 import { ResultTimes } from './settings/ResultTimes';
 import { useConfigStore } from '@/android/store/useConfigStore';
 import { useAuthStore } from '@/android/store/useAuthStore';
-import { ANDROID_MODELS } from './models';
+import { ANDROID_MODELS, DEFAULT_TEXT_MODEL } from './models';
 import { Group, ListRow, PillAction, SettingsPage, useSettings } from './settings/kit';
 import { useSettingsLook } from './settings/look';
 import {
@@ -46,7 +46,7 @@ export default function DeviceCheckScreen() {
   const { bodyText, edgeCard: cardStyle } = useSettingsLook();
   const config = useConfigStore((state) => state.config);
   const speechModel = config?.androidSpeechModel ?? 'parakeet-v3';
-  const textModel = config?.androidTextModel ?? 'qwen-balanced';
+  const textModel = config?.androidTextModel ?? DEFAULT_TEXT_MODEL;
   const [profile, setProfile] = useState(readDeviceProfile);
   const [result, setResult] = useState<LocalBenchmark | null>(null);
   const [busy, setBusy] = useState(false);

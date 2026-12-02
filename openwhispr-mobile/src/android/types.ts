@@ -14,8 +14,10 @@ export type ToneAppCategory = 'personal' | 'work' | 'email' | 'other';
 export type AndroidStyleContext = 'personal' | 'work' | 'email' | 'notes';
 export type InferenceMode = 'openwhispr' | 'local' | 'providers';
 
+export type AndroidTextModelId = 'qwen-small' | 'qwen-balanced' | 'qwen35-2b';
+
 export interface UserConfig {
-  androidTextModel?: 'qwen-small' | 'qwen-balanced';
+  androidTextModel?: AndroidTextModelId;
   androidSpeechModel?: 'parakeet-v3' | 'moonshine-tiny' | 'moonshine-small' | 'gigaam-v4-ctc';
   androidHistoryDays?: number;
   insightsSyncEnabled?: boolean;

@@ -5,13 +5,13 @@ import { useConfigStore } from '@/android/store/useConfigStore';
 import { useHome } from '../home/kit';
 import { ANDROID_MODELS, removeAndroidModel, type AndroidModelId } from '../models';
 import { canTranscribeMeetings, type AndroidSpeechModelId } from '../speechSelection';
-import { modelSupported } from '../models';
+import { DEFAULT_TEXT_MODEL, modelSupported } from '../models';
 import { Group, SettingsPage, showToast, useReduceMotion } from './kit';
 import { ModelListRow, type ModelState } from './ModelListRow';
 import { startModelDownload } from './ModelRow';
 import { MODEL_ROWS, formatSize, modelName, useModelsReady, type ModelKind } from './modelCatalog';
 import { settingsT, useSettingsT, type SettingsKey } from './strings';
-import type { UserConfig } from '@/android/types';
+import type { AndroidTextModelId, UserConfig } from '@/android/types';
 
 /** `meeting`: the speech models that can transcribe meetings, apart from dictation's choice. */
 type ScreenKind = ModelKind | 'meeting';
@@ -78,7 +78,7 @@ export default function ModelScreen() {
     kind === 'speech'
       ? (config?.androidSpeechModel ?? 'parakeet-v3')
       : kind === 'text'
-        ? (config?.androidTextModel ?? 'qwen-balanced')
+        ? (config?.androidTextModel ?? DEFAULT_TEXT_MODEL)
         : kind === 'meeting'
           ? (rows.find((row) => ready[row.id])?.id ?? rows[0].id)
           : rows[0].id;
@@ -89,7 +89,7 @@ export default function ModelScreen() {
     const change: Partial<UserConfig> =
       kind === 'speech'
         ? { androidSpeechModel: id as AndroidSpeechModelId }
-        : { androidTextModel: id as 'qwen-small' | 'qwen-balanced' };
+        : { androidTextModel: id as AndroidTextModelId };
     void useConfigStore.getState().updateConfig(change);
   };
 

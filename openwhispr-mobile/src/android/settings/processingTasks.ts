@@ -8,7 +8,7 @@ import { getPreferredTranscriptionLanguages } from '@/android/shared/lib/transcr
 import type { ProcessingMode, UserConfig } from '@/android/types';
 import { speechModelSupportsLanguages } from '../speechCapabilities';
 import type { AndroidSpeechModelId } from '../speechSelection';
-import type { AndroidModelId } from '../models';
+import { DEFAULT_TEXT_MODEL, type AndroidModelId } from '../models';
 import { LIVE_MODEL, meetingKey } from '../providers/liveMeeting';
 import { MODEL_ROWS, modelName, useModelsReady } from './modelCatalog';
 import type { KeyTask } from './ownKey';
@@ -19,7 +19,7 @@ import type { SettingsT } from './strings';
 export function phoneModelFor(config: UserConfig | null, task: KeyTask): AndroidModelId {
   return task === 'dictation' || task === 'upload'
     ? (config?.androidSpeechModel ?? 'parakeet-v3')
-    : (config?.androidTextModel ?? 'qwen-balanced');
+    : (config?.androidTextModel ?? DEFAULT_TEXT_MODEL);
 }
 
 /**

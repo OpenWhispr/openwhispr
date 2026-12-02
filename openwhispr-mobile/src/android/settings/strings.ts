@@ -249,8 +249,9 @@ export const settingsEnglish = {
   languages25: '25 languages',
   englishOnly: 'English only',
   englishOnlyFastest: 'English only, fastest',
-  fasterOlder: 'Faster on older phones',
-  bestQuality: 'Best quality',
+  greatQualityNeeds6gb: 'Great quality · Needs 6 GB+ RAM',
+  goodQualityNeeds8gb: 'Good quality · Needs 8 GB+ RAM',
+  fastestAnyPhone: 'Fastest · Works on any phone',
   // Processing v2
   defaultForEveryTask: 'Default for every task',
   tasks: 'Tasks',

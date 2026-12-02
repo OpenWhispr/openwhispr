@@ -43,6 +43,13 @@ const entries = [
     url: 'https://huggingface.co/unsloth/Qwen3-1.7B-GGUF',
   },
   {
+    name: 'Qwen3.5 2B',
+    license: 'Apache-2.0',
+    owner: 'Qwen Team, Alibaba Cloud',
+    note: 'qwen3Credit',
+    url: 'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF',
+  },
+  {
     name: 'llama.cpp / llama.rn',
     license: 'MIT',
     owner: 'Georgi Gerganov, mybigday and contributors',

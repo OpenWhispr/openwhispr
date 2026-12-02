@@ -169,9 +169,9 @@ class BubbleFace(context: Context) : View(context) {
       started = System.currentTimeMillis(); target = 0f; level = 0f
       heard.clear(); lastStep = 0L; wave = 0f; BubblePolicy.bars(0f, 0f, 0f).copyInto(barHeights)
     }
-    val glassTo = if (next == Look.ICON) 0f else 1f
-    val foldTo = if (next == Look.WRITING) 1f else 0f
-    val checkTo = if (next == Look.DONE) 1f else 0f
+    val glassTo = glassFor(next)
+    val foldTo = foldFor(next)
+    val checkTo = checkFor(next)
     if (!animate) {
       glass = glassTo; fold = foldTo; check = checkTo; syncTicker(); invalidate(); return
     }
@@ -182,6 +182,10 @@ class BubbleFace(context: Context) : View(context) {
     tween(check, checkTo, if (checkTo > check) 200 else 300, BubbleMotion.easeOut) { check = it }
     syncTicker()
   }
+
+  private fun glassFor(look: Look) = if (look == Look.ICON) 0f else 1f
+  private fun foldFor(look: Look) = if (look == Look.WRITING) 1f else 0f
+  private fun checkFor(look: Look) = if (look == Look.DONE) 1f else 0f
 
   private fun tween(from: Float, to: Float, ms: Long, curve: android.animation.TimeInterpolator, apply: (Float) -> Unit) {
     if (from == to) { apply(to); return }
@@ -232,7 +236,18 @@ class BubbleFace(context: Context) : View(context) {
     if (running && isAttachedToWindow && !ticker.isStarted) ticker.start()
     if (!running && ticker.isStarted) ticker.cancel()
   }
-  override fun onAttachedToWindow() { super.onAttachedToWindow(); syncTicker() }
+  /**
+   * Detaching cancels the tweens where they stand, and a window moving above or below the shade is
+   * removed and added again: it jumps to the current look's end, or a morph would stay half-drawn
+   * until the next one. No hold ring: a window never moves under a finger.
+   */
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    animators.forEach { it.cancel() }; animators.clear()
+    glass = glassFor(look); fold = foldFor(look); check = checkFor(look)
+    ringAnimator?.cancel(); ringAnimator = null; ring = 0f; ringAlpha = 0f
+    syncTicker(); invalidate()
+  }
   override fun onDetachedFromWindow() {
     ticker.cancel(); animators.forEach { it.cancel() }; ringAnimator?.cancel(); super.onDetachedFromWindow()
   }

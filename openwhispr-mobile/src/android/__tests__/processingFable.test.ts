@@ -26,9 +26,11 @@ jest.mock('@/android/strings', () => ({
 jest.mock('../settings/kit', () => ({ showToast: jest.fn() }));
 const mockReady = new Set<string>();
 jest.mock('../models', () => ({
+  DEFAULT_TEXT_MODEL: 'qwen-small',
   ANDROID_MODELS: {
     'parakeet-v3': { title: 'Parakeet v3', bytes: 670_000_000 },
     'qwen-balanced': { title: 'Qwen3 1.7B', bytes: 1_100_000_000 },
+    'qwen-small': { title: 'Qwen 0.5B', bytes: 491_400_032 },
     'meeting-speakers': { title: 'Meeting speakers', bytes: 42_000_000 },
   },
   modelReady: async (id: string) => mockReady.has(id),
@@ -188,7 +190,7 @@ describe('Processing · Fable’s take', () => {
     // Qwen isn't on the phone: cleanup waits for it.
     expect(useConfigStore.getState().config?.inference?.cleanup).toBeUndefined();
     // Meetings record with Parakeet, already here; Meeting speakers downloads by itself.
-    await expect(places.missingForEverything()).resolves.toEqual(['qwen-balanced']);
+    await expect(places.missingForEverything()).resolves.toEqual(['qwen-small']);
   });
 
   it('Cancel stops the queued downloads; tasks that moved stay, waiting tasks stay put', async () => {
@@ -207,9 +209,9 @@ describe('Processing · Fable’s take', () => {
     mockReady.add('parakeet-v3');
     await places.moveTasksOnDevice(['dictation', 'cleanup', 'meeting']);
     // Meetings need only their Meeting recording model, Parakeet, which is here.
-    expect(places.usePhoneQueue.getState().jobs.map((job) => job.id)).toEqual(['qwen-balanced']);
+    expect(places.usePhoneQueue.getState().jobs.map((job) => job.id)).toEqual(['qwen-small']);
     places.cancelPhoneDownloads();
-    expect(models.cancelAndroidDownload).toHaveBeenCalledWith('qwen-balanced');
+    expect(models.cancelAndroidDownload).toHaveBeenCalledWith('qwen-small');
     expect(places.usePhoneQueue.getState().jobs).toEqual([]);
     await new Promise((resolve) => setTimeout(resolve, 0));
     const inference = useConfigStore.getState().config?.inference;

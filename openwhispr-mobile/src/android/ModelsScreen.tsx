@@ -16,11 +16,12 @@ import {
   removeAndroidModel,
   useModelDownloads,
   modelSupported,
+  DEFAULT_TEXT_MODEL,
   type AndroidModelId,
 } from './models';
 import { Button, Card, Row, useUiStyles } from './ui';
 import type { AndroidSpeechModelId } from './speechSelection';
-import type { UserConfig } from '@/android/types';
+import type { AndroidTextModelId, UserConfig } from '@/android/types';
 import { settingsT } from './settings/strings';
 import { speechLanguageError, speechModelSupportsLanguages } from './speechCapabilities';
 import { getPreferredTranscriptionLanguages } from '@/android/shared/lib/transcriptionLanguage';
@@ -175,7 +176,7 @@ export function ModelsContent({ onNavigate }: { onNavigate?: () => void } = {}) 
                   ? false
                   : kind === 'speech'
                     ? (config?.androidSpeechModel ?? 'parakeet-v3') === id
-                    : (config?.androidTextModel ?? 'qwen-balanced') === id;
+                    : (config?.androidTextModel ?? DEFAULT_TEXT_MODEL) === id;
               return (
                 <Card key={id}>
                   <Row
@@ -215,7 +216,7 @@ export function ModelsContent({ onNavigate }: { onNavigate?: () => void } = {}) 
                                 void save(
                                   kind === 'speech'
                                     ? { androidSpeechModel: id as AndroidSpeechModelId }
-                                    : { androidTextModel: id as 'qwen-small' | 'qwen-balanced' },
+                                    : { androidTextModel: id as AndroidTextModelId },
                                 );
                               }}
                             />
