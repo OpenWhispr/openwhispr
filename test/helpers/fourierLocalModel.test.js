@@ -197,6 +197,8 @@ test("only the Qwen decoder's leading control prefix is stripped before paste", 
   for (const prefix of ["**language English", "$LANG Ukrainian", "$LANGUAGE English"])
     assert.equal(parseOfflineMessage(prefix + "<asr_text>Hello.", "qwen3-asr"), "Hello.");
   assert.equal(parseOfflineMessage("<message", "qwen3-asr"), "");
+  for (const prefixed of ["<asr_text><message", "**language English<asr_text><message"])
+    assert.equal(parseOfflineMessage(prefixed, "qwen3-asr"), "");
   assert.equal(parseOfflineMessage("Say <message", "qwen3-asr"), "Say <message");
   assert.equal(parseOfflineMessage(raw, "transducer"), raw);
   for (const text of ["The language English is widely spoken.", "Print <asr_text> here."])

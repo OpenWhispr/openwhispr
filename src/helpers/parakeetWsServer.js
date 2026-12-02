@@ -29,6 +29,9 @@ const {
 const PORT_RANGE_START = 6006;
 const PORT_RANGE_END = 6029;
 const STARTUP_TIMEOUT_MS = 60000;
+// Qwen3-ASR loads three ONNX sessions, a 1.7B decoder among them, from about
+// 2.4 GB of files that antivirus may still be scanning right after download.
+const QWEN3_ASR_STARTUP_TIMEOUT_MS = 180000;
 const HEALTH_CHECK_INTERVAL_MS = 5000;
 const FLOAT32_BYTES_PER_SAMPLE = 4;
 const ONLINE_CHUNK_BYTES = 8000 * FLOAT32_BYTES_PER_SAMPLE;
@@ -434,12 +437,16 @@ class ParakeetWsServer {
 
   async _waitForReady(readySignal, getProcessInfo, stopSignal) {
     const startTime = Date.now();
+    const startupTimeoutMs =
+      getModelType(this.modelName) === "qwen3-asr"
+        ? QWEN3_ASR_STARTUP_TIMEOUT_MS
+        : STARTUP_TIMEOUT_MS;
     let timeout;
     let onStop;
     const startupDeadline = new Promise((_, reject) => {
       timeout = setTimeout(
-        () => reject(new Error(`parakeet-ws failed to start within ${STARTUP_TIMEOUT_MS}ms`)),
-        STARTUP_TIMEOUT_MS
+        () => reject(new Error(`parakeet-ws failed to start within ${startupTimeoutMs}ms`)),
+        startupTimeoutMs
       );
       onStop = () => reject(stopSignal.reason);
       stopSignal.addEventListener("abort", onStop, { once: true });

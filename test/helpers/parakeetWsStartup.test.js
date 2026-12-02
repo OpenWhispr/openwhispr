@@ -582,4 +582,29 @@ test("Fourier loads the Qwen3 decoder, external weights and tokenizer on the off
   assert.ok(args.includes("--feat-dim=128"));
   assert.ok(args.includes("--max-batch-size=1"));
   assert.ok(args.includes("--num-work-threads=1"));
+  assert.ok(args.includes("--qwen3-asr-max-new-tokens=256"));
+});
+
+test("the 2B Qwen3 decoder gets longer to load than the other sherpa models", async (t) => {
+  const ParakeetWsServer = require("../../src/helpers/parakeetWsServer");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const outcome = async (modelName) => {
+    const server = new ParakeetWsServer();
+    server.modelName = modelName;
+    let error = null;
+    const waiting = server
+      ._waitForReady(new Promise(() => {}), null, new AbortController().signal)
+      .catch((caught) => (error = caught));
+    t.mock.timers.tick(60_000);
+    await nextTurn();
+    const afterMinute = error?.message ?? null;
+    t.mock.timers.tick(120_000);
+    await waiting;
+    return { afterMinute, final: error.message };
+  };
+  const qwen = await outcome("oruk-fourier-2b");
+  assert.equal(qwen.afterMinute, null);
+  assert.match(qwen.final, /within 180000ms/);
+  const transducer = await outcome("parakeet-tdt-0.6b-v3");
+  assert.match(transducer.afterMinute, /within 60000ms/);
 });
