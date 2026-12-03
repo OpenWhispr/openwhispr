@@ -18,7 +18,16 @@ import { ReasoningService } from '@/android/reasoning/ReasoningService';
 import type { TranscriptionProvider } from '@/android/types';
 
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
-jest.mock('@/lib/inferenceRouting', () => ({ snapshotTextInference: () => ({}) }));
+// The Assistant tests snapshot their routes with Android's real routing (policy included).
+jest.mock('@/lib/inferenceRouting', () => ({
+  snapshotTextInference: () => ({}),
+  snapshotTranscriptionJob: (...args: unknown[]) =>
+    (
+      jest.requireActual('@/lib/inferenceRouting.android') as {
+        snapshotTranscriptionJob: (...values: unknown[]) => unknown;
+      }
+    ).snapshotTranscriptionJob(...args),
+}));
 jest.mock('@/lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguage: () => undefined,
   getPreferredTranscriptionLanguages: () => [],
@@ -442,13 +451,26 @@ describe('the Assistant task on Processing', () => {
 
   // The phone route itself comes from the snapshot (inferenceRouting.test.ts); here, that the take
   // uses it as is.
-  it('runs an unsaved Assistant on the phone route it was snapshotted with', async () => {
-    await processAndroidAudio(
-      audio,
-      job('write', routes.local),
-      new AbortController().signal,
-      jest.fn(),
-    );
+  // Routes from Android's real snapshot (createAndroidJob's scopes), so wiring the Assistant back
+  // to Text cleanup's route fails these.
+  const snapshot = () =>
+    (
+      jest.requireMock('@/lib/inferenceRouting') as {
+        snapshotTranscriptionJob: (
+          scope: 'dictation',
+          scopes: readonly ('cleanup' | 'agent')[],
+        ) => TranscriptionJobRoute;
+      }
+    ).snapshotTranscriptionJob('dictation', ['cleanup', 'agent']);
+
+  it("keeps an unsaved Assistant's words on the phone, though Text cleanup is on Cloud", async () => {
+    mockConfig.current = {
+      ...baseConfig,
+      inference: { dictation: { mode: 'local' }, cleanup: { mode: 'openwhispr' } },
+    };
+    const route = snapshot();
+    expect(route.cleanupRoute).toEqual({ mode: 'openwhispr', scope: 'cleanup' });
+    await processAndroidAudio(audio, job('write', route), new AbortController().signal, jest.fn());
     expect(ReasoningService.processText).toHaveBeenCalledWith(
       expect.objectContaining({
         inferenceRoute: { mode: 'local', scope: 'agent' },
@@ -457,16 +479,23 @@ describe('the Assistant task on Processing', () => {
     );
   });
 
-  it("runs an unsaved Assistant on its own route, never on Text cleanup's", async () => {
-    mockConfig.current = { ...baseConfig, inference: { cleanup: { mode: 'local' } } };
-    await processAndroidAudio(
-      audio,
-      job('write', { ...routes.local, agentRoute }),
-      new AbortController().signal,
-      jest.fn(),
-    );
+  it("runs a saved Assistant on its own choice, never on Text cleanup's", async () => {
+    mockConfig.current = {
+      ...baseConfig,
+      inference: {
+        dictation: { mode: 'local' },
+        cleanup: { mode: 'local' },
+        agent: { mode: 'openwhispr' },
+      },
+    };
+    const route = snapshot();
+    expect(route.cleanupRoute).toEqual({ mode: 'local', scope: 'cleanup' });
+    await processAndroidAudio(audio, job('write', route), new AbortController().signal, jest.fn());
     expect(ReasoningService.processText).toHaveBeenCalledWith(
-      expect.objectContaining({ inferenceRoute: agentRoute, inferenceScope: 'agent' }),
+      expect.objectContaining({
+        inferenceRoute: { mode: 'openwhispr', scope: 'agent' },
+        inferenceScope: 'agent',
+      }),
     );
   });
 

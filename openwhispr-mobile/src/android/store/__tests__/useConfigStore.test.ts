@@ -361,6 +361,7 @@ it('leaves an upgraded config alone', async () => {
     noteChatSplit: true,
     notesLocalModeSplit: true,
     assistantSplit: true,
+    inference: { agent: { mode: 'local' } },
   };
   mockGetConfig.mockResolvedValue(config);
 
@@ -470,6 +471,8 @@ describe('note formatting leaving Local Mode', () => {
       defaultMode: 'cloud',
       notesLocalModeSplit: true,
       assistantSplit: true,
+      // Every config saves a choice for the Assistant (withAssistantSaved).
+      inference: { agent: { mode: 'openwhispr' } },
     });
   });
 });
@@ -550,16 +553,53 @@ describe('the Assistant splitting from Text cleanup', () => {
     expect(useConfigStore.getState().config?.inference?.agent).toEqual({ mode: 'openwhispr' });
   });
 
-  it('leaves both unset when nothing is saved for cleanup, since they share the default', async () => {
+  it('saves what the row shows when nothing is saved for cleanup either', async () => {
     mockGetConfig.mockResolvedValue({ ...before, defaultMode: 'cloud' });
-
     await useConfigStore.getState().loadConfig();
-
     expect(useConfigStore.getState().config).toEqual({
       ...before,
       defaultMode: 'cloud',
       assistantSplit: true,
+      inference: { agent: { mode: 'openwhispr' } },
     });
+
+    mockGetConfig.mockResolvedValue({
+      ...before,
+      defaultMode: 'cloud',
+      inference: { dictation: { mode: 'local' } },
+    });
+    await useConfigStore.getState().loadConfig();
+    expect(useConfigStore.getState().config?.inference?.agent).toEqual({ mode: 'local' });
+  });
+
+  it('leaves the Assistant unset in Bring Your Own Key mode, where it waits for a key', async () => {
+    mockGetConfig.mockResolvedValue({ ...before, assistantSplit: true, defaultMode: 'providers' });
+    await useConfigStore.getState().loadConfig();
+    expect(useConfigStore.getState().config?.inference?.agent).toBeUndefined();
+  });
+
+  it('never moves a saved Assistant when dictation moves', async () => {
+    mockGetConfig.mockResolvedValue({ ...before, assistantSplit: true, defaultMode: 'cloud' });
+    await useConfigStore.getState().loadConfig();
+    const { config, updateConfig } = useConfigStore.getState();
+    await updateConfig({ inference: { ...config?.inference, dictation: { mode: 'local' } } });
+    expect(useConfigStore.getState().config?.inference).toEqual({
+      agent: { mode: 'openwhispr' },
+      dictation: { mode: 'local' },
+    });
+  });
+
+  it('gives an Assistant an update leaves with nothing what the new config shows', async () => {
+    mockGetConfig.mockResolvedValue({
+      ...before,
+      assistantSplit: true,
+      defaultMode: 'cloud',
+      inference: { dictation: { mode: 'local' }, agent: { mode: 'local' } },
+    });
+    await useConfigStore.getState().loadConfig();
+    // Like onboarding's way back to Cloud (applyCloudConfig), which drops every On device pick.
+    await useConfigStore.getState().updateConfig({ inference: {} });
+    expect(useConfigStore.getState().config?.inference).toEqual({ agent: { mode: 'openwhispr' } });
   });
 
   it('then moves only the task the user changes', async () => {

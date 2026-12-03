@@ -7,7 +7,7 @@ import {
   notesLocalModeSplitConfig,
 } from '@/lib/inferenceModes';
 import { withoutRetiredModels } from '@/android/shared/lib/retiredModels';
-import { assistantSplitConfig } from '@/android/lib/assistantSplit';
+import { assistantSplitConfig, withAssistantSaved } from '@/android/lib/assistantSplit';
 import { useProcessingModeStore } from '@/android/shared/store/useProcessingModeStore';
 import { dlog } from '@/android/lib/debugLog';
 
@@ -201,9 +201,11 @@ export function createConfigStore(
         const resolvedConfig = withoutRetiredModels(
           !notesConfig
             ? defaultConfig
-            : notesConfig.assistantSplit
-              ? notesConfig
-              : { ...notesConfig, ...assistantSplitConfig(notesConfig) },
+            : withAssistantSaved(
+                notesConfig.assistantSplit
+                  ? notesConfig
+                  : { ...notesConfig, ...assistantSplitConfig(notesConfig) },
+              ),
         );
         if (config && resolvedConfig !== config) {
           logConfigChanges(config, resolvedConfig, 'migration');
@@ -294,7 +296,10 @@ export function createConfigStore(
       },
       updateConfig: (updates, source) => {
         const operation = lifecycle?.update(updates);
-        const nextConfig = () => ({ ...(get().config || defaultConfig), ...updates });
+        // An Assistant with nothing saved gets what its row shows, so it never moves with
+        // another task (withAssistantSaved).
+        const nextConfig = () =>
+          withAssistantSaved({ ...(get().config || defaultConfig), ...updates });
         return operation
           ? operation.enqueue(() =>
               update(() => operation.configForSave(nextConfig()), operation, source),
