@@ -1,20 +1,31 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Calendar, ExternalLink, Loader2, Mic, Monitor, Video } from "./icons";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import PersonAvatar from "./ui/PersonAvatar";
 import EmptyStateCard from "./ui/EmptyStateCard";
+import ConnectCalendarCard from "./ConnectCalendarCard";
 import ThemedEmptyIllustration from "./ui/ThemedEmptyIllustration";
 import calendarEmptyLight from "../assets/empty-states/home-calendar-light.svg";
 import calendarEmptyDark from "../assets/empty-states/home-calendar-dark.svg";
 import { cn } from "./lib/utils";
 import { CARD_SURFACE_CLASS } from "./ui/surfaces";
 import type { CalendarAttendee, CalendarEvent } from "../types/calendar";
+import {
+  meetingAttendeeVerdict,
+  meetingAttendeeRefusalCode,
+  meetingAttendeeRefusalKey,
+} from "../helpers/meetingAttendeePolicy.js";
 import { parseAttendees } from "../utils/calendarAttendees";
 import { useSystemAudioPermission } from "../hooks/useSystemAudioPermission";
 import { canManageSystemAudioInApp } from "../utils/systemAudioAccess";
 import { getMeetingJoinUrl } from "../helpers/meetingJoinUrl";
+import { meetingStartRefusalKey } from "../helpers/trayActionPolicy";
+import { usePolicyStore } from "../stores/policyStore";
+import { isAudioFeatureAllowed, meetingRecordingRefusal } from "../stores/policyRules";
+import { MEETING_RECORDING_REFUSAL_KEYS } from "./notes/shared";
+import { useToast } from "./ui/useToast";
 import TouchGrass from "./TouchGrass";
 import { createGrassRustle, type GrassRustle } from "../utils/grassRustle";
 import { formatTimeRange, parseEventDate } from "../utils/dateFormatting";
@@ -167,25 +178,65 @@ function AttendeePopover({
 
 function EventRow({ event, isNow }: { event: CalendarEvent; isNow: boolean }) {
   const { t, i18n } = useTranslation();
+  const { toast } = useToast();
+  const recordingAllowed = usePolicyStore((state) => isAudioFeatureAllowed(state, "meeting"));
+  const recordingRefusal = usePolicyStore(meetingRecordingRefusal);
+  const meetingPolicy = usePolicyStore((state) => state.policy?.meetings);
+  const attendeeRefusal = meetingAttendeeRefusalCode(meetingAttendeeVerdict(event, meetingPolicy));
+  const canTranscribe = recordingAllowed && !attendeeRefusal;
+  const refusalId = useId();
   const joinUrl = getMeetingJoinUrl(event);
   const attendees = useMemo(() => parseAttendees(event), [event]);
   const timeRange = formatTimeRange(i18n.language, event.start_time, event.end_time);
 
-  const startNotes = () => {
+  const startNotes = async () => {
     if (joinUrl) openJoinUrl(joinUrl);
-    window.electronAPI?.joinCalendarMeeting?.(event.id);
+    const result = await window.electronAPI?.joinCalendarMeeting?.(
+      event.id,
+      Boolean(attendeeRefusal)
+    );
+    // Only an org-policy refusal carries a code; the meeting link still opened.
+    if (result?.success === false && result.code) {
+      toast({ title: t(meetingStartRefusalKey(result.code)), variant: "default" });
+    }
   };
 
-  const joinButton = (
+  // With recording off, a linked meeting can still be joined; a link-less one
+  // keeps its button, disabled, to say why.
+  const refusal =
+    recordingAllowed || joinUrl ? null : t(MEETING_RECORDING_REFUSAL_KEYS[recordingRefusal]);
+  const attendeeReason =
+    recordingAllowed && attendeeRefusal ? t(meetingAttendeeRefusalKey(attendeeRefusal)) : null;
+  const reason = refusal ?? attendeeReason;
+  const joinLabel = canTranscribe
+    ? t("upcoming.joinAndTranscribe")
+    : t("meetingNotification.joinOnly");
+  const button = (
     <Button
       size="sm"
       variant="ghost"
-      onClick={startNotes}
+      onClick={
+        canTranscribe || (!joinUrl && recordingAllowed)
+          ? startNotes
+          : () => joinUrl && openJoinUrl(joinUrl)
+      }
+      disabled={refusal !== null}
+      aria-describedby={reason ? refusalId : undefined}
       className={cn("pointer-events-auto", DAY_CARD_BUTTON_CLASS)}
     >
       {joinUrl ? <Video size={12} /> : <Mic size={12} />}
-      {joinUrl ? t("upcoming.joinAndTranscribe") : t("upcoming.takeNotes")}
+      {joinUrl ? joinLabel : t("upcoming.takeNotes")}
     </Button>
+  );
+  const joinButton = reason ? (
+    <span title={reason} className="pointer-events-auto">
+      {button}
+      <span id={refusalId} hidden>
+        {reason}
+      </span>
+    </span>
+  ) : (
+    button
   );
 
   return (
@@ -382,18 +433,7 @@ export default function UpcomingMeetings({
       )}
 
       {/* Calendar not connected */}
-      {!isLoading && !isConnected && (
-        <EmptyStateCard
-          className="px-4 py-8"
-          icon={Calendar}
-          title={t("upcoming.connectCalendar")}
-          description={t("upcoming.connectCalendarDescription")}
-        >
-          <Button size="sm" onClick={onConnectCalendar} className="h-[30px] px-3.5">
-            {t("upcoming.connectCalendarButton")}
-          </Button>
-        </EmptyStateCard>
-      )}
+      {!isLoading && !isConnected && <ConnectCalendarCard />}
 
       {/* Connected, nothing scheduled */}
       {!isLoading &&

@@ -1,7 +1,10 @@
+const { selfHostedSttRequest } = require("./selfHostedSttHeaders.js");
+const { isRefusedRedirect } = require("./providerHttpErrors.js");
 const ENDPOINTS = {
   openai: "https://api.openai.com/v1/models",
   groq: "https://api.groq.com/openai/v1/models",
   xai: "https://api.x.ai/v1/models",
+  sarvam: "https://api.sarvam.ai/speech-to-text",
   mistral: "https://api.mistral.ai/v1/models",
   // The largest page each API allows, so a valid but older model is still listed.
   anthropic: "https://api.anthropic.com/v1/models?limit=1000",
@@ -17,6 +20,10 @@ const ENDPOINTS = {
   deepgram: "https://api.deepgram.com/v1/auth/token",
   // AssemblyAI exposes no model list; listing transcripts is its 200-vs-401 probe.
   assemblyai: "https://api.assemblyai.com/v2/transcript?limit=1",
+  // ElevenLabs keys can be scoped so /v1/user or /v1/models refuse a key that transcribes.
+  // The transcription route checks the key before the body, so a request without audio is
+  // refused as unauthorised or as invalid, and transcribes nothing.
+  elevenlabs: "https://api.elevenlabs.io/v1/speech-to-text",
 };
 // Listing the key's projects proves the key too: used only if Deepgram retires the route above.
 const DEEPGRAM_PROJECTS_ENDPOINT = "https://api.deepgram.com/v1/projects";
@@ -168,14 +175,16 @@ function buildTranscriptionEndpoint(base) {
 
 function resolveProviderRequest(config) {
   const provider = String(config?.provider || "").toLowerCase();
+  const scope = String(config?.scope || "").toLowerCase();
   const apiKey = typeof config?.apiKey === "string" ? config.apiKey.trim() : "";
   let endpoints = ENDPOINTS[provider] ? [ENDPOINTS[provider]] : [];
   // A hosted provider's fixed endpoint never redirects. Following one would carry
-  // x-api-key or x-goog-api-key to whichever host it names (fetch drops only
-  // Authorization across origins), so a redirect fails the check instead. Custom
+  // x-api-key, x-goog-api-key or xi-api-key to whichever host it names (fetch drops
+  // only Authorization across origins), so a redirect fails the check instead. Custom
   // servers may redirect within themselves, such as adding a trailing slash.
   let redirect = "error";
   let transcriptionEndpoint;
+  let checksOpenRouterKey = false;
 
   if (provider === "openai") {
     const override = normalizeBaseUrl(
@@ -210,6 +219,21 @@ function resolveProviderRequest(config) {
     endpoints = buildModelEndpoints(parsed.toString());
     transcriptionEndpoint = buildTranscriptionEndpoint(parsed.toString());
     redirect = "follow";
+    // OpenRouter lists speech-to-text models only when asked for that output
+    // modality, so its default catalog reads every STT id as missing (#1764).
+    // The catalog answers any caller, so the key is checked on its own first.
+    const host = parsed.hostname;
+    if (
+      scope === "transcription" &&
+      (host === "openrouter.ai" || host.endsWith(".openrouter.ai"))
+    ) {
+      checksOpenRouterKey = true;
+      endpoints = endpoints.map((endpoint) => {
+        const url = new URL(endpoint);
+        url.searchParams.set("output_modalities", "transcription");
+        return url.toString();
+      });
+    }
   }
 
   if (endpoints.length === 0) {
@@ -229,16 +253,30 @@ function resolveProviderRequest(config) {
       headers["anthropic-version"] = "2023-06-01";
     } else if (provider === "gemini") {
       headers["x-goog-api-key"] = apiKey;
+    } else if (provider === "sarvam") {
+      headers["api-subscription-key"] = apiKey;
     } else if (provider === "deepgram") {
       headers.Authorization = `Token ${apiKey}`;
     } else if (provider === "assemblyai") {
       headers.Authorization = apiKey;
+    } else if (provider === "elevenlabs") {
+      headers["xi-api-key"] = apiKey;
     } else {
       headers.Authorization = `Bearer ${apiKey}`;
     }
   }
 
-  return { endpoint: endpoints[0], endpoints, headers, redirect, transcriptionEndpoint };
+  return {
+    endpoint: endpoints[0],
+    endpoints,
+    // A speech server's address is the user's to correct, so its refused redirect is named;
+    // a hosted provider's stays no verdict.
+    ...(provider === "custom" && scope === "transcription"
+      ? { ...selfHostedSttRequest(config.headers, headers), namesRedirect: true }
+      : { headers, redirect }),
+    transcriptionEndpoint,
+    checksOpenRouterKey,
+  };
 }
 
 // When several candidate endpoints fail, report the most actionable failure. An answer that
@@ -246,9 +284,10 @@ function resolveProviderRequest(config) {
 // key or a missing model. No answer outranks a candidate without a model list, which may only
 // be an address the server doesn't use.
 const FAILURE_PRIORITY = {
-  credentialsRejected: 6,
-  providerStatus: 5,
-  modelNotFound: 4,
+  credentialsRejected: 7,
+  providerStatus: 6,
+  modelNotFound: 5,
+  redirected: 4,
   endpointNotFound: 0,
 };
 const UNVERIFIED_PRIORITY = { providerStatus: 3, timeout: 2, network: 1 };
@@ -303,6 +342,11 @@ const NETWORK_FAILURE = {
   error: "The provider could not be reached.",
   unverified: true,
 };
+// A speech server that redirects a request carrying custom headers is set up wrong.
+const REDIRECT_FAILURE = {
+  errorCode: "redirected",
+  error: "The server redirected the request to another address.",
+};
 
 // An empty or non-JSON body reads as undefined. A body that never arrives (the 12 s cap
 // firing, a dropped connection) is not an answer, so its error goes on to probe's catch.
@@ -315,8 +359,8 @@ async function readJson(response) {
   }
 }
 
-// Gemini, xAI and Corti answer a made-up key with a 400, which on its own can also
-// mean a malformed request. Their error bodies say which it was.
+// Gemini, xAI and Corti answer a made-up key with a 400, which on its own
+// can also mean a malformed request. Their error bodies say which it was.
 const KEY_REJECTED_BY_BODY = {
   gemini: (_, body) =>
     Array.isArray(body?.error?.details) &&
@@ -391,7 +435,8 @@ async function probe(endpoint, request, fetchImpl, judge, init = { method: "GET"
     });
     return await judge(response);
   } catch (error) {
-    return error?.name === "AbortError" ? TIMEOUT_FAILURE : NETWORK_FAILURE;
+    if (error?.name === "AbortError") return TIMEOUT_FAILURE;
+    return request.namesRedirect && isRefusedRedirect(error) ? REDIRECT_FAILURE : NETWORK_FAILURE;
   } finally {
     clearTimeout(timeout);
   }
@@ -415,8 +460,53 @@ async function testProviderConnection(
     };
   }
 
+  if (request.checksOpenRouterKey) {
+    const keyCheck = await testProviderConnection(
+      { provider: "openrouter", scope: "transcription", apiKey: config.apiKey },
+      fetchImpl
+    );
+    if (!keyCheck.success) return keyCheck;
+  }
+
   const provider = String(config?.provider || "").toLowerCase();
+  if (provider === "sarvam") {
+    // Sarvam authenticates before it validates, so its refusal of a request with no
+    // file confirms the key without sending speech, whatever wording it uses.
+    const body = new FormData();
+    body.set("model", config.model || "saaras:v4");
+    const failure = await probe(
+      request.endpoint,
+      request,
+      fetchImpl,
+      async (response) => {
+        if (response.status === 400 || response.status === 422) return null;
+        // 402 means Sarvam accepted the key but the account has no credit left.
+        if (response.status === 402) {
+          return {
+            status: response.status,
+            errorCode: "sarvamNoCredits",
+            error: "Your Sarvam AI account has no credits left. Add credits to continue.",
+          };
+        }
+        if (
+          response.status === 429 &&
+          (await readJson(response))?.error?.code === "seat_budget_exhausted_error"
+        ) {
+          return {
+            status: response.status,
+            errorCode: "sarvamSeatBudgetExhausted",
+            error:
+              "Your Sarvam AI seat has reached its spending limit. Raise the limit to continue.",
+          };
+        }
+        return describeStatusFailure(response.status, provider);
+      },
+      { method: "POST", body }
+    );
+    return failure ? { success: false, ...failure } : { success: true };
+  }
   if (provider === "deepgram") return testDeepgramKey(request, fetchImpl);
+  if (provider === "elevenlabs") return testElevenLabsKey(request, fetchImpl);
 
   const model = String(config?.model || "").trim();
   let failure = null;
@@ -501,6 +591,56 @@ async function testDeepgramKey(request, fetchImpl) {
   return fallback ? { success: false, ...fallback } : { success: true };
 }
 
+function isElevenLabsMissingFile(detail) {
+  if (Array.isArray(detail)) {
+    const [error] = detail;
+    return (
+      detail.length === 1 &&
+      ["missing", "value_error.missing"].includes(error?.type) &&
+      Array.isArray(error.loc) &&
+      error.loc.length === 2 &&
+      error.loc[0] === "body" &&
+      error.loc[1] === "file"
+    );
+  }
+  return (
+    detail?.code === "invalid_parameters" &&
+    detail.param === "file" &&
+    detail.message === "Must provide either file or a URL parameter."
+  );
+}
+
+// ElevenLabs is checked by key alone: a transcription request with a model and no audio is
+// refused as invalid (400 or 422) once the key is accepted. A key out of quota is still
+// the user's key, so it passes; transcription then reports the quota.
+async function testElevenLabsKey(request, fetchImpl) {
+  const body = new FormData();
+  body.append("model_id", "scribe_v3");
+  const failure = await probe(
+    request.endpoint,
+    request,
+    fetchImpl,
+    async (response) => {
+      // 402 is how ElevenLabs now reports a key with no credit left; 401 quota_exceeded
+      // below is the older form of the same answer.
+      if (response.ok || response.status === 402) return null;
+      const status = response.status;
+      const failure = describeStatusFailure(status, "elevenlabs");
+      if (![400, 401, 422].includes(status)) return failure;
+      const detail = (await readJson(response))?.detail;
+      if (detail?.status === "quota_exceeded") return null;
+      if (status === 401) return failure;
+      if (detail?.code === "invalid_api_key" || detail?.status === "invalid_api_key") {
+        return { ...describeStatusFailure(401, "elevenlabs"), status };
+      }
+      // Only the expected missing-file response confirms the key was accepted.
+      return isElevenLabsMissingFile(detail) ? null : { ...failure, unverified: true };
+    },
+    { method: "POST", body }
+  );
+  return failure ? { success: false, ...failure } : { success: true };
+}
+
 // Runs once Tinfoil's public model list has vouched for the model. A valid key pays for one
 // embedded token, hence runPaidCheck. A 404 means this check's own model was retired, which
 // says nothing about the key.
@@ -531,7 +671,13 @@ function testTinfoilKey(request, apiKey, fetchImpl, runPaidCheck) {
 // reporting it as "credentials rejected" sends the user to re-type a key that was never the
 // issue.
 function describeCortiTokenFailure(error) {
-  if (error?.name === "AbortError") return { success: false, ...TIMEOUT_FAILURE };
+  if (
+    error?.name === "AbortError" ||
+    error?.name === "TimeoutError" ||
+    error?.networkCode === "ETIMEDOUT"
+  ) {
+    return { success: false, ...TIMEOUT_FAILURE };
+  }
   if (!/^(Corti authentication failed|Invalid Corti)/.test(error?.message || "")) {
     return { success: false, ...NETWORK_FAILURE };
   }

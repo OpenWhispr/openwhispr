@@ -13,7 +13,7 @@ All contributors need:
 
 For iOS development:
 
-- macOS with [Xcode 26.2 or newer](https://docs.expo.dev/versions/v55.0.0/)
+- macOS with [Xcode 27 or newer](https://docs.expo.dev/versions/v58.0.0/) (Expo SDK 58 builds against the iOS 27 SDK)
 - Ruby and Bundler for the locked CocoaPods dependencies
 - An iOS Simulator, or a physical device for device-only testing
 
@@ -104,6 +104,12 @@ In the generated Xcode workspace, select your Apple development team for the mai
 
 Maintainers shipping a separate fork must also replace the organization-specific Expo owner, Apple team, EAS project, update URL, and App Store submission values in `app.base.json` and `eas.json`. Those release settings are separate from the local identity overrides above.
 
+## Dependency Overrides
+
+`package.json` can't carry comments, so the reason for each entry under `overrides` is kept here. Remove an override once the package it patches no longer needs it.
+
+- `expo-router` → `@testing-library/react-native`: `expo-router` 58 declares `@testing-library/react-native >= 14.0.0` as a peer dependency while the test suite uses `13.3.3`. Drop this once the test suite upgrades to `@testing-library/react-native` 14.
+
 ## Pull Request Checklist
 
 Before submitting:
@@ -124,7 +130,7 @@ Use the GitHub issue templates. For security issues, follow [SECURITY.md](./SECU
 
 ## Provider development
 
-Mobile owns its provider code: the catalog is `src/config/providerCatalog.json`, routing is `src/lib/mobileProviders.ts`, and endpoint rules are `src/lib/providerEndpoints.ts`. The catalog is a trimmed copy of the desktop registry's OpenAI and Groq entries; update it by hand when those models change.
+Mobile owns its provider code: the catalog is `src/config/providerCatalog.json`, routing is `src/lib/mobileProviders.ts`, and endpoint rules are `src/lib/providerEndpoints.ts`. The catalog is a trimmed copy of the desktop registry's OpenAI and Groq entries; update it by hand when those models change. Copy desktop's `"legacy": true` flags too: the model picker lists a legacy model only while it is the selection. When a provider shuts a model down, remove it and add it to `src/lib/retiredModels.ts`, which moves saved selections to its replacement.
 
 From `openwhispr-mobile`, run:
 

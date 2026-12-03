@@ -1,6 +1,15 @@
+import "../models/registryBootstrap.js";
+import {
+  parseSelfHostedSttHeaders,
+  serializeSelfHostedSttHeaders,
+} from "../helpers/selfHostedSttHeaders.js";
+import { RETIRED_TINFOIL_MODEL_NAMES } from "../config/retiredCloudModelPolicy.js";
 import { create } from "zustand";
+import { resolveSarvamMode, type SarvamMode } from "../utils/sarvam.js";
+import { GENERATE_NOTES_KEY } from "../helpers/builtinActions";
 import { API_ENDPOINTS } from "../config/constants";
 import i18n, { normalizeUiLanguage } from "../i18n";
+import { readStoredAccountScopeUserId } from "../lib/authAccountScope";
 import { ensureAgentNameInDictionary } from "../utils/agentName";
 import { chooseDictionaryStartupAction } from "../helpers/dictionaryStartup";
 import logger from "../utils/logger";
@@ -10,6 +19,7 @@ import type {
   LocalTranscriptionProvider,
   InferenceMode,
   LocalServerPrefs,
+  MeetingDetectionApp,
   SelfHostedType,
 } from "../types/electron";
 import type { CalendarAccount, MicrosoftCalendarAccount } from "../types/calendar";
@@ -34,19 +44,46 @@ import {
   type InferenceScopeStoreKeys,
   usesCloudModelCatalog,
 } from "../config/inferenceScopes";
-import { normalizeChineseScriptPreference } from "../utils/chineseScript";
+import {
+  getChineseScriptPromptBias,
+  normalizeChineseScriptPreference,
+  resolveChineseScriptTarget,
+} from "../utils/chineseScript";
 import { adjustBedrockModelForRegion } from "../utils/bedrockRegions";
-import modelRegistryData from "../models/modelRegistryData.json";
+import {
+  getRetiredModel,
+  registryData as modelRegistryData,
+  subscribeRegistry,
+} from "../models/registryData.js";
+import {
+  isAwaitingCatalog,
+  offeredReplacement,
+  retiredLocalSpeechReplacement,
+  retiredReplacement,
+} from "../models/modelLifecycle.js";
+import { getCloudModelProviders } from "../models/cloudModelCatalog";
 import { pickDefaultModelId } from "../models/providerDefaultModel";
+import { OPENROUTER_DEFAULT_MODEL } from "../utils/openRouterModels";
 // Both are leaves: tinfoilModelCache imports only a type from ModelRegistry and
 // the switch store only zustand and a type, so neither reopens the ModelRegistry
 // cycle.
 import { readCachedTinfoilModels } from "../models/tinfoilModelCache";
-import { recordRetiredModelSwitch } from "./retiredModelSwitchStore";
-import { MEETING_STREAMING_PROVIDER_IDS } from "../helpers/meetingTranscriptionRouting";
+import { queueRetiredModelSwitch, recordRetiredModelSwitch } from "./retiredModelSwitchStore";
+import {
+  MEETING_STREAMING_PROVIDER_IDS,
+  resolveMeetingLocalModel,
+} from "../helpers/meetingTranscriptionRouting";
 import { STREAMING_ONLY_PROVIDERS } from "../helpers/transcriptionRoute";
 import {
+  isUploadOnlyTranscriptionModel,
+  transcriptionModelsForContext,
+} from "../models/appTranscriptionProviders.js";
+import {
+  acceptsUnlistedTranscriptionModel,
+  getLocalTranscriptionModel,
   getTranscriptionSelection,
+  isLocalModelAllowedByPolicy,
+  isPolicyActionAllowed,
   isScreenContextAllowed,
   resolveEffectivePolicySelection,
   type PolicyDecisionSnapshot,
@@ -64,9 +101,26 @@ import type {
   ThemeSettings,
   ChatAgentSettings,
 } from "../hooks/useSettings";
-import type { Snippet } from "../utils/snippets";
+import {
+  getDictionaryHintTiers,
+  getKeytermDictionaryWords,
+  MAX_SHARED_KEYTERMS,
+  type Snippet,
+} from "../utils/snippets";
+import {
+  EMPTY_SHARED_HINTS,
+  isTermLikeSharedWord,
+  type ScopedSharedHintWords,
+  type SharedHintWords,
+} from "../utils/sharedDictionaryHints";
+import {
+  PROMPT_HEAD_TERMS,
+  selectDictionaryPromptTiers,
+  WHISPER_DECODER_PROMPT_CHARS,
+} from "../utils/dictionaryPromptCap";
 import type { EnterpriseSetupMode } from "../types/enterpriseIdentity";
-import { getManagedScopeResolution } from "./enterpriseIdentityStore";
+import { bindInferenceRouteSetupMode, getManagedScopeResolution } from "./enterpriseIdentityStore";
+import { syncAfterLocalWrite } from "../services/syncAfterLocalWrite";
 
 let _ReasoningService: typeof import("../services/ReasoningService").default | null = null;
 
@@ -88,11 +142,12 @@ export const LLM_POLICY_PROVIDER_IDS = [
   "custom",
 ] as const;
 
-// Azure and Vertex remain intentionally unavailable in the desktop picker.
+// Azure, Vertex, and Managed Anthropic are not offered in the manual desktop
+// enterprise picker (Managed Anthropic routes exclusively via enterpriseIdentityStore).
 export const LLM_ENTERPRISE_POLICY_PROVIDER_IDS = ["bedrock"] as const;
 
 // Managed transcription is Azure-only in this phase.
-export const TRANSCRIPTION_ENTERPRISE_POLICY_PROVIDER_IDS = ["azure"] as const;
+export const TRANSCRIPTION_ENTERPRISE_POLICY_PROVIDER_IDS = ["azure", "openai-compatible"] as const;
 
 const TRANSCRIPTION_POLICY_CATALOG = {
   modes: ["openwhispr", "providers", "local", "self-hosted", "enterprise"] as const,
@@ -102,7 +157,8 @@ const TRANSCRIPTION_POLICY_CATALOG = {
 
 const MEETING_TRANSCRIPTION_POLICY_CATALOG = {
   // Self-hosted realtime is not implemented for Note Recording.
-  modes: ["openwhispr", "providers", "local"] as const,
+  modes: ["openwhispr", "providers", "local", "enterprise"] as const,
+  enterpriseProviders: TRANSCRIPTION_ENTERPRISE_POLICY_PROVIDER_IDS,
   byokProviders: modelRegistryData.transcriptionProviders
     .filter(
       (provider) =>
@@ -122,21 +178,41 @@ const localLlmProviderIds = new Set(
   modelRegistryData.localProviders.map((provider) => provider.id)
 );
 
+const localLlmModelIds = new Set<string>(
+  modelRegistryData.localProviders.flatMap((provider) => provider.models.map((model) => model.id))
+);
+
 function transcriptionProviderModels(
   providerId: string,
   context: TranscriptionPolicyContext
 ): Array<{ id: string; streaming?: boolean }> {
-  const models =
+  const models: Array<{ id: string; streaming?: boolean }> =
     modelRegistryData.transcriptionProviders.find((provider) => provider.id === providerId)
       ?.models ?? [];
-  return context === "meeting" ? models.filter((model) => model.streaming) : models;
+  return transcriptionModelsForContext(providerId, models, context);
+}
+
+// A provider can offer a separate Note Recording model that dictation never selects.
+function canInheritDictationProviderForMeeting(providerId: string): boolean {
+  return (
+    MEETING_TRANSCRIPTION_POLICY_CATALOG.byokProviders.includes(providerId) &&
+    transcriptionProviderModels(providerId, "dictation").some((model) => model.streaming)
+  );
 }
 
 function defaultTranscriptionModel(
   providerId: string,
   context: TranscriptionPolicyContext
 ): string {
-  return transcriptionProviderModels(providerId, context)[0]?.id ?? "whisper-1";
+  const named = modelRegistryData.transcriptionProviders.find(
+    (p) => p.id === providerId
+  )?.defaultModel;
+  return (
+    pickDefaultModelId({
+      models: transcriptionProviderModels(providerId, context),
+      defaultModel: named,
+    }) || "whisper-1"
+  );
 }
 
 function transcriptionModelBelongsToProvider(
@@ -145,6 +221,10 @@ function transcriptionModelBelongsToProvider(
   context: TranscriptionPolicyContext
 ): boolean {
   if (providerId === "custom") return Boolean(modelId);
+  if (context !== "upload" && isUploadOnlyTranscriptionModel(providerId, modelId)) return false;
+  // A stored vendor-prefixed OpenRouter id outlives its registry entry rather
+  // than being reset on the next tab switch.
+  if (acceptsUnlistedTranscriptionModel(providerId, modelId)) return true;
   return transcriptionProviderModels(providerId, context).some((model) => model.id === modelId);
 }
 
@@ -155,25 +235,35 @@ function canonicalTranscriptionBaseUrl(providerId: string): string | null {
   );
 }
 
+// See isAwaitingCatalog. A local or enterprise ID is known, so it never passes as cloud.
+function isAwaitingLlmCatalog(modelId: string): boolean {
+  return (
+    isAwaitingCatalog("cloudProviders", modelId, getCloudModelProviders()) &&
+    isAwaitingCatalog("enterpriseProviders", modelId) &&
+    isAwaitingCatalog("localProviders", modelId)
+  );
+}
+
 export function reasoningModelBelongsToProvider(providerId: string, modelId: string): boolean {
   if (!modelId) return false;
   // Custom and OpenRouter ids are free-form; any remembered id is valid.
-  // Tinfoil's registry entry is refreshed in place from its live catalog.
+  // Tinfoil's separate live overlay is shared with the picker and policy defaults.
   if (providerId === "custom" || providerId === "openrouter") return true;
   return (
-    modelRegistryData.cloudProviders
+    getCloudModelProviders()
       .find((provider) => provider.id === providerId)
       ?.models.some((model) => model.id === modelId) ?? false
   );
 }
 
 function defaultLlmModel(mode: InferenceMode, providerId: string, bedrockRegion: string): string {
+  if (providerId === "openrouter") return OPENROUTER_DEFAULT_MODEL;
   const providers =
     mode === "local"
       ? modelRegistryData.localProviders
       : mode === "enterprise"
         ? modelRegistryData.enterpriseProviders
-        : modelRegistryData.cloudProviders;
+        : getCloudModelProviders();
   const defaultModel = pickDefaultModelId(providers.find(({ id }) => id === providerId));
   return mode === "enterprise" && providerId === "bedrock"
     ? adjustBedrockModelForRegion(defaultModel, bedrockRegion)
@@ -183,6 +273,25 @@ function defaultLlmModel(mode: InferenceMode, providerId: string, bedrockRegion:
 function readString(key: string, fallback: string): string {
   if (!isBrowser) return fallback;
   return localStorage.getItem(key) ?? fallback;
+}
+
+export const SARVAM_MODE_KEYS = {
+  dictation: "sarvamMode",
+  meeting: "meetingSarvamMode",
+  upload: "uploadSarvamMode",
+} as const satisfies Record<TranscriptionPolicyContext, string>;
+
+// Only a choice from before the modes were split applies to all three contexts.
+// Mark fresh profiles too, leaving their unset modes free to follow the default.
+if (isBrowser && localStorage.getItem("sarvamModesMigrated") !== "true") {
+  const previousMode = localStorage.getItem(SARVAM_MODE_KEYS.dictation);
+  if (previousMode !== null) {
+    for (const key of [SARVAM_MODE_KEYS.meeting, SARVAM_MODE_KEYS.upload]) {
+      if (localStorage.getItem(key) === null)
+        localStorage.setItem(key, resolveSarvamMode(previousMode));
+    }
+  }
+  localStorage.setItem("sarvamModesMigrated", "true");
 }
 
 // Literal rather than an import from ModelRegistry: ModelRegistry imports this
@@ -225,6 +334,181 @@ function snapMicWarmHold(value: number): number {
   return (MIC_WARM_HOLD_CHOICES as readonly number[]).includes(value) ? value : 0;
 }
 
+/** The microphone input Note Recording streams: 0 is Input 1, 1 is Input 2. */
+export type MeetingMicChannel = 0 | 1;
+
+function snapMeetingMicChannel(value: number): MeetingMicChannel {
+  return value === 1 ? 1 : 0;
+}
+
+const SHARED_HINTS_KEY = "sharedDictionaryHints";
+// workspaceStore's ACTIVE_WORKSPACE_KEY. Not imported, so this store stays off
+// the workspace service's import graph.
+const ACTIVE_WORKSPACE_STORAGE_KEY = "activeWorkspaceId";
+
+function readStoredActiveWorkspaceId(): string | null {
+  return isBrowser ? localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY) : null;
+}
+
+// Hints are persisted with the workspace they were built for. The key is shared
+// between windows and survives restarts, so hints written under another
+// workspace (or account) never apply, and a stale or hand-edited value never
+// breaks the dictionary prompt. Words are checked again, since a build with
+// looser rules may have written them.
+function parseSharedHints(
+  raw: string | null,
+  activeWorkspaceId: string | null
+): ScopedSharedHintWords {
+  const currentAccountId = readStoredAccountScopeUserId();
+  const empty = currentAccountId
+    ? { ...EMPTY_SHARED_HINTS, accountId: currentAccountId }
+    : EMPTY_SHARED_HINTS;
+  if (raw === null) return empty;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return empty;
+    const { accountId, workspaceId, space, workspace, suppressedPersonal } = parsed as Record<
+      string,
+      unknown
+    >;
+    if (workspaceId !== activeWorkspaceId) return empty;
+    if (!Array.isArray(space) || !Array.isArray(workspace)) return empty;
+    const words = (value: unknown[]): string[] =>
+      value.filter((w): w is string => typeof w === "string");
+    const sharedWords = (value: unknown[]): string[] => words(value).filter(isTermLikeSharedWord);
+    // Moved personal words, not teammates': they only ever remove words.
+    const suppressed = Array.isArray(suppressedPersonal) ? words(suppressedPersonal) : [];
+    // Older caches predate the owner field and share the reconciled account's
+    // lifetime. Explicit null records that no owner was known when we wrote it.
+    const owner = accountId === undefined ? currentAccountId : accountId;
+    return {
+      space: sharedWords(space),
+      workspace: sharedWords(workspace),
+      ...(suppressed.length > 0 ? { suppressedPersonal: suppressed } : {}),
+      ...(typeof owner === "string" && owner ? { accountId: owner } : {}),
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function readPersistedSharedHints(): ScopedSharedHintWords {
+  if (!isBrowser) return EMPTY_SHARED_HINTS;
+  return parseSharedHints(localStorage.getItem(SHARED_HINTS_KEY), readStoredActiveWorkspaceId());
+}
+
+interface PromptDictionarySettings {
+  customDictionary: string[];
+  snippets: Snippet[];
+  sharedDictionaryHints: ScopedSharedHintWords;
+  preferredLanguage: string;
+  chineseScriptPreference: string;
+}
+
+// The shared words that reach the transcription prompt beside the personal
+// words and snippet triggers. Auto-learn treats these as already applying, so
+// they follow the tightest STT paths: the Whisper decoder's window that local
+// engines and OpenWhispr Cloud get, less the script bias (see audioManager's
+// getCustomDictionaryPromptTiers), and the keyterm list, which drops words
+// too long for a keyterm. A team word cut from either is learned into
+// Personal, where it is always sent.
+function sharedWordsReachingPrompt(settings: PromptDictionarySettings): SharedHintWords {
+  const scriptBias = getChineseScriptPromptBias(
+    resolveChineseScriptTarget(settings.preferredLanguage, settings.chineseScriptPreference)
+  );
+  const [, space = [], workspace = []] = selectDictionaryPromptTiers(
+    getDictionaryHintTiers(settings),
+    Infinity,
+    {
+      sharedChars: WHISPER_DECODER_PROMPT_CHARS - (scriptBias ? scriptBias.length + 1 : 0),
+      sharedWords: MAX_SHARED_KEYTERMS,
+      totalTerms: PROMPT_HEAD_TERMS,
+    }
+  );
+  const keyterms = new Set(getKeytermDictionaryWords(settings));
+  const reaches = (word: string): boolean => keyterms.has(word);
+  return { space: space.filter(reaches), workspace: workspace.filter(reaches) };
+}
+
+// The last list this window sent; every dictionary edit re-derives it, and
+// most change nothing in it.
+let lastSentSharedHints: string | null = null;
+// The signed-in account this window's dictionary and snippets were loaded
+// under, as main's database has it; undefined until first read. Main refuses a
+// personal-list edit from any other.
+let listsAccountId: string | null | undefined;
+// Whose lists this window shows (main's visible account, which a signed-out
+// sole account keeps), and a count of the times that changed once known. An
+// editor captures the count when it opens, so its save can't land in the list
+// of an account that took over meanwhile; a token rotation changes nothing.
+let listsVisibleAccountId: string | null | undefined;
+let listsOwnerRevision = 0;
+const listsOwnerListeners = new Set<() => void>();
+
+function noteListsVisibleAccount(next: string | null): void {
+  const previous = listsVisibleAccountId;
+  listsVisibleAccountId = next;
+  if (previous === undefined || previous === next) return;
+  listsOwnerRevision += 1;
+  for (const listener of listsOwnerListeners) listener();
+}
+
+export function getListsOwnerRevision(): number {
+  return listsOwnerRevision;
+}
+
+export function subscribeListsOwner(listener: () => void): () => void {
+  listsOwnerListeners.add(listener);
+  return () => {
+    listsOwnerListeners.delete(listener);
+  };
+}
+
+function listsOwnerChanged(listsOwner: number | undefined, list: string): boolean {
+  if (listsOwner === undefined || listsOwner === listsOwnerRevision) return false;
+  logger.info("Dropped a personal-list edit opened under another account", { list }, "settings");
+  return true;
+}
+
+// SQLite owns the list after a write or refusal. A read that outlives an
+// account change is dropped: that change's broadcast already brought the
+// lists, and adopting this one would put them under the wrong owner.
+async function adoptStoredDictionary(): Promise<void> {
+  const owner = listsAccountId;
+  const stored = await window.electronAPI?.getDictionary?.();
+  if (!stored || listsAccountId !== owner) return;
+  if (isBrowser) localStorage.setItem("customDictionary", JSON.stringify(stored));
+  useSettingsStore.setState({ customDictionary: stored });
+}
+
+async function adoptStoredSnippets(): Promise<void> {
+  const owner = listsAccountId;
+  const stored = await window.electronAPI?.getSnippets?.();
+  if (!stored || listsAccountId !== owner) return;
+  if (isBrowser) localStorage.setItem("snippets", JSON.stringify(stored));
+  useSettingsStore.setState({ snippets: stored });
+}
+
+// Auto-learn uses the prompt budget. Sherpa applies its own cap to the eligible
+// shared words and needs the hidden fallback keys to filter its SQLite words.
+function sendSharedHintsToMain(settings: PromptDictionarySettings): void {
+  const promptHints = sharedWordsReachingPrompt(settings);
+  const hotwordHints = settings.sharedDictionaryHints;
+  const serialized = JSON.stringify([promptHints, hotwordHints]);
+  if (serialized === lastSentSharedHints) return;
+  lastSentSharedHints = serialized;
+  window.electronAPI
+    ?.setSharedDictionaryHints?.(promptHints, hotwordHints)
+    ?.catch((err: unknown) => {
+      lastSentSharedHints = null;
+      logger.warn(
+        "Failed to send shared dictionary hints to main",
+        { error: (err as Error)?.message },
+        "settings"
+      );
+    });
+}
+
 function readStringArray(key: string, fallback: string[]): string[] {
   if (!isBrowser) return fallback;
   const stored = localStorage.getItem(key);
@@ -234,6 +518,21 @@ function readStringArray(key: string, fallback: string[]): string[] {
     return Array.isArray(parsed) ? parsed : fallback;
   } catch {
     return fallback;
+  }
+}
+
+// Keeps only well-formed entries, so a hand-edited or corrupt value can't break
+// the Settings rows or the card's ignore action.
+function parseIgnoredApps(stored: string | null): MeetingDetectionApp[] {
+  try {
+    const parsed: unknown = JSON.parse(stored ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (app): app is MeetingDetectionApp =>
+        typeof app?.id === "string" && typeof app?.name === "string"
+    );
+  } catch {
+    return [];
   }
 }
 
@@ -301,6 +600,7 @@ const BOOLEAN_SETTINGS = new Set([
   "noteRecordingSileroEnabled",
   "meetingSileroEnabled",
   "meetingAecEnabled",
+  "meetingMicChannelHintDismissed",
   "isSignedIn",
   "autoPasteEnabled",
   "keepTranscriptionInClipboard",
@@ -334,6 +634,7 @@ const ARRAY_SETTINGS = new Set([
 
 const NUMERIC_SETTINGS = new Set([
   "micWarmHoldSeconds",
+  "meetingMicChannel",
   "audioRetentionDays",
   "transcriptRetentionDays",
   "whisperVadThreshold",
@@ -721,7 +1022,7 @@ migrateLLMScopeKeys();
 
 // The Voice Assistant scope shipped unseeded — empty provider and model, mode
 // defaulting to cloud — while the assistant panel answered on the Chat scope.
-// The panel now answers on the Voice Assistant scope, so a profile that never
+// The assistant now answers on the Voice Assistant scope, so a profile that never
 // configured it (no onboarding fan-out or Settings edit wrote its mode,
 // provider or model) copies the Chat scope over once; otherwise a signed-in
 // profile whose Chat runs local or BYOK would have its spoken commands move to
@@ -840,10 +1141,12 @@ if (Object.keys(healedMeetingFollowModes).length > 0) {
   );
 }
 
-// Resolved offline, so a retired model's name survives only in Tinfoil's
-// catalog cache, and a replacement's only if the registry lists it. The raw-id
-// fallback is what the live-catalog reconcile shows too.
+// Resolve names offline, including retired models already removed from the cache.
+// Unseeded replacements fall back to their id, as the live reconcile does.
 function sweptModelName(providerId: RetiredModelProvider, modelId: string): string {
+  if (providerId === "tinfoil" && RETIRED_TINFOIL_MODEL_NAMES[modelId]) {
+    return RETIRED_TINFOIL_MODEL_NAMES[modelId];
+  }
   const cached = providerId === "tinfoil" ? readCachedTinfoilModels().models : [];
   const named =
     cached.find((model) => model.id === modelId) ??
@@ -895,6 +1198,10 @@ function migrateRetiredCloudModels() {
 
 migrateRetiredCloudModels();
 
+export type SelfHostedSttHeader = { name: string; value: string };
+// Dictation and uploads post to different self-hosted servers (#2049).
+export type SelfHostedSttSurface = "dictation" | "upload";
+
 export interface SettingsState
   extends
     TranscriptionSettings,
@@ -906,6 +1213,8 @@ export interface SettingsState
     PrivacySettings,
     ThemeSettings,
     ChatAgentSettings {
+  /** Derived only: preserve a denied blank instead of inheriting a different saved model. */
+  policyBlockedLocalScopes?: readonly (TranscriptionPolicyContext | InferenceScope)[];
   isSignedIn: boolean;
   audioCuesEnabled: boolean;
   pauseMediaOnDictation: boolean;
@@ -919,6 +1228,7 @@ export interface SettingsState
   notificationsEnabled: boolean;
   notifyMeetingDetection: boolean;
   notifyCalendarReminders: boolean;
+  meetingDetectionIgnoredApps: MeetingDetectionApp[];
   autoUpdatesEnabled: boolean;
   gcalPrimaryOnly: boolean;
   mcalPrimaryOnly: boolean;
@@ -929,6 +1239,8 @@ export interface SettingsState
   noteRecordingSileroEnabled: boolean;
   meetingSileroEnabled: boolean;
   meetingAecEnabled: boolean;
+  meetingMicChannel: MeetingMicChannel;
+  meetingMicChannelHintDismissed: boolean;
   whisperVadThreshold: number;
   whisperVadMinSpeechDurationMs: number;
   whisperVadMinSilenceDurationMs: number;
@@ -946,6 +1258,7 @@ export interface SettingsState
   remoteTranscriptionType: SelfHostedType;
   remoteTranscriptionUrl: string;
   remoteTranscriptionModel: string;
+  selfHostedSttHeaders: Record<SelfHostedSttSurface, SelfHostedSttHeader[]>;
   cleanupMode: InferenceMode;
   cleanupRemoteUrl: string;
   keepLocalModelLoaded: boolean;
@@ -956,6 +1269,7 @@ export interface SettingsState
   meetingLocalTranscriptionProvider: LocalTranscriptionProvider;
   meetingParakeetModel: string;
   meetingCohereModel: string;
+  meetingRemovedLocalModel: string;
   meetingCloudTranscriptionProvider: string;
   meetingCloudTranscriptionModel: string;
   meetingCloudTranscriptionBaseUrl: string;
@@ -1016,6 +1330,7 @@ export interface SettingsState
   // dedicated model used only when a screenshot is attached.
   voiceAgentScreenContext: boolean;
   emailDraftTarget: EmailDraftTargetSetting;
+  defaultSummaryTemplateId: string;
   toneStyleEnabled: boolean;
   toneStyles: ToneStyles;
   useDictationAgentVisionModel: boolean;
@@ -1052,6 +1367,7 @@ export interface SettingsState
   setToneStyleEnabled: (value: boolean) => void;
   setToneStyles: (styles: ToneStyles) => void;
   setEmailDraftTarget: (value: EmailDraftTargetSetting) => void;
+  setDefaultSummaryTemplateId: (clientId: string) => void;
   setUseDictationAgentVisionModel: (value: boolean) => void;
   setDictationAgentVisionProvider: (value: string) => void;
   setDictationAgentVisionModel: (value: string) => void;
@@ -1064,6 +1380,7 @@ export interface SettingsState
   setRemoteTranscriptionType: (type: SelfHostedType) => void;
   setRemoteTranscriptionUrl: (url: string) => void;
   setRemoteTranscriptionModel: (model: string) => void;
+  setSelfHostedSttHeaders: (surface: SelfHostedSttSurface, headers: SelfHostedSttHeader[]) => void;
   setCleanupMode: (mode: InferenceMode) => void;
   setCleanupRemoteUrl: (url: string) => void;
   setKeepLocalModelLoaded: (value: boolean) => void;
@@ -1146,9 +1463,15 @@ export interface SettingsState
   setCleanupCloudMode: (value: string) => void;
   setCleanupCloudBaseUrl: (value: string) => void;
   setCustomDictionary: (words: string[]) => void;
-  updateCustomDictionary: (changes: { add?: string[]; remove?: string[] }) => void;
+  setSharedDictionaryHints: (hints: SharedHintWords, workspaceId: string | null) => void;
+  // `listsOwner`: the getListsOwnerRevision() an editor opened under; the edit
+  // is dropped if the lists have belonged to another account since.
+  updateCustomDictionary: (
+    changes: { add?: string[]; remove?: string[] },
+    listsOwner?: number
+  ) => void;
   applyCustomDictionaryFromExternal: (words: string[]) => void;
-  setSnippets: (snippets: Snippet[]) => void;
+  setSnippets: (snippets: Snippet[], listsOwner?: number) => void;
   applySnippetsFromExternal: (snippets: Snippet[]) => void;
   setAssemblyAiStreaming: (value: boolean) => void;
   setAutoGenerateNoteTitle: (value: boolean) => void;
@@ -1164,6 +1487,7 @@ export interface SettingsState
   setGroqApiKey: (key: string) => void;
   setXaiApiKey: (key: string) => void;
   setMistralApiKey: (key: string) => void;
+  setSarvamApiKey: (key: string) => void;
   setOpenrouterApiKey: (key: string) => void;
   setCortiClientId: (key: string) => void;
   setCortiClientSecret: (key: string) => void;
@@ -1171,8 +1495,14 @@ export interface SettingsState
   setTinfoilApiKey: (key: string) => void;
   setDeepgramApiKey: (key: string) => void;
   setAssemblyaiApiKey: (key: string) => void;
+  setElevenlabsApiKey: (key: string) => void;
   setCustomTranscriptionApiKey: (key: string) => void;
   setCleanupCustomApiKey: (key: string) => void;
+
+  sarvamMode: SarvamMode;
+  meetingSarvamMode: SarvamMode;
+  uploadSarvamMode: SarvamMode;
+  setSarvamMode: (mode: string, context?: TranscriptionPolicyContext) => void;
 
   // Corti (BYOK)
   cortiEnvironment: string;
@@ -1247,6 +1577,7 @@ export interface SettingsState
   setNotificationsEnabled: (value: boolean) => void;
   setNotifyMeetingDetection: (value: boolean) => void;
   setNotifyCalendarReminders: (value: boolean) => void;
+  setMeetingDetectionIgnoredApps: (apps: MeetingDetectionApp[]) => void;
   setAutoUpdatesEnabled: (enabled: boolean) => void;
   setGcalPrimaryOnly: (value: boolean) => void;
   setMcalPrimaryOnly: (value: boolean) => void;
@@ -1257,6 +1588,8 @@ export interface SettingsState
   setNoteRecordingSileroEnabled: (value: boolean) => void;
   setMeetingSileroEnabled: (value: boolean) => void;
   setMeetingAecEnabled: (value: boolean) => void;
+  setMeetingMicChannel: (value: MeetingMicChannel) => void;
+  setMeetingMicChannelHintDismissed: (value: boolean) => void;
   setWhisperVadThreshold: (value: number) => void;
   setWhisperVadMinSpeechDurationMs: (value: number) => void;
   setWhisperVadMinSilenceDurationMs: (value: number) => void;
@@ -1294,6 +1627,16 @@ function createStringSetter(key: string) {
     if (isBrowser) localStorage.setItem(key, value);
     useSettingsStore.setState({ [key]: value });
   };
+}
+
+// A blank Note Recording field inherits dictation. A batch-only dictation choice
+// must not replace the provider or model the recorder was already using.
+function preserveInheritedMeetingSelection(previous: SettingsState): void {
+  const current = useSettingsStore.getState();
+  if (!current.meetingCloudTranscriptionProvider)
+    current.setMeetingCloudTranscriptionProvider(previous.cloudTranscriptionProvider);
+  if (!current.meetingCloudTranscriptionModel)
+    current.setMeetingCloudTranscriptionModel(previous.cloudTranscriptionModel);
 }
 
 function persistTranscriptionModelMemory(memory: Record<string, string>) {
@@ -1406,6 +1749,7 @@ const SECRET_IPC_SAVERS = {
   groq: "saveGroqKey",
   xai: "saveXaiKey",
   mistral: "saveMistralKey",
+  sarvam: "saveSarvamKey",
   openrouter: "saveOpenrouterKey",
   cortiClientId: "saveCortiClientId",
   cortiClientSecret: "saveCortiClientSecret",
@@ -1413,7 +1757,9 @@ const SECRET_IPC_SAVERS = {
   tinfoil: "saveTinfoilKey",
   deepgram: "saveDeepgramKey",
   assemblyai: "saveAssemblyAIKey",
+  elevenlabs: "saveElevenlabsKey",
   customTranscription: "saveCustomTranscriptionKey",
+  selfHostedSttHeaders: "saveSelfHostedSttHeaders",
   cleanupCustom: "saveCleanupCustomKey",
   noteFormattingCustom: "saveNoteFormattingCustomKey",
   translationCustom: "saveTranslationCustomKey",
@@ -1456,6 +1802,7 @@ const STALE_SECRET_LOCALSTORAGE_KEYS = [
   "groqApiKey",
   "xaiApiKey",
   "mistralApiKey",
+  "sarvamApiKey",
   "openrouterApiKey",
   "cortiClientId",
   "cortiClientSecret",
@@ -1463,7 +1810,9 @@ const STALE_SECRET_LOCALSTORAGE_KEYS = [
   "tinfoilApiKey",
   "deepgramApiKey",
   "assemblyaiApiKey",
+  "elevenlabsApiKey",
   "customTranscriptionApiKey",
+  "selfHostedSttHeaders",
   "customReasoningApiKey",
   "cleanupCustomApiKey",
   "noteFormattingCustomApiKey",
@@ -1519,13 +1868,6 @@ function createSecretSetter(
 
 export const MAX_TRANSLATION_TARGETS = 5;
 
-// Kick the matching cloud push once a local write has landed in SQLite.
-function syncAfterLocalWrite(method: "syncDictionaryNow" | "syncSnippetsNow"): void {
-  void import("../services/SyncService.js").then(({ syncService }) => {
-    if (syncService.canSync()) void syncService[method]();
-  });
-}
-
 export const useSettingsStore = create<SettingsState>()((set, get) => ({
   uiLanguage: normalizeUiLanguage(
     isBrowser ? localStorage.getItem("uiLanguage") || i18n.language : null
@@ -1558,9 +1900,13 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   cloudTranscriptionMode: readString("cloudTranscriptionMode", "openwhispr"),
   cleanupCloudMode: readString("cleanupCloudMode", "openwhispr"),
   cleanupCloudBaseUrl: readString("cleanupCloudBaseUrl", API_ENDPOINTS.OPENAI_BASE),
+  sarvamMode: resolveSarvamMode(readString("sarvamMode", "")),
+  meetingSarvamMode: resolveSarvamMode(readString("meetingSarvamMode", "")),
+  uploadSarvamMode: resolveSarvamMode(readString("uploadSarvamMode", "")),
   cortiEnvironment: readString("cortiEnvironment", "us"),
   cortiTenant: readString("cortiTenant", "base"),
   customDictionary: readStringArray("customDictionary", []),
+  sharedDictionaryHints: readPersistedSharedHints(),
   snippets: (() => {
     try {
       const parsed = JSON.parse(readString("snippets", "[]"));
@@ -1584,6 +1930,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   groqApiKey: "",
   xaiApiKey: "",
   mistralApiKey: "",
+  sarvamApiKey: "",
   openrouterApiKey: "",
   cortiClientId: "",
   cortiClientSecret: "",
@@ -1591,6 +1938,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   tinfoilApiKey: "",
   deepgramApiKey: "",
   assemblyaiApiKey: "",
+  elevenlabsApiKey: "",
   customTranscriptionApiKey: "",
   cleanupCustomApiKey: "",
 
@@ -1664,6 +2012,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   notificationsEnabled: readBoolean("notificationsEnabled", true),
   notifyMeetingDetection: readBoolean("notifyMeetingDetection", true),
   notifyCalendarReminders: readBoolean("notifyCalendarReminders", true),
+  meetingDetectionIgnoredApps: parseIgnoredApps(readString("meetingDetectionIgnoredApps", "[]")),
   autoUpdatesEnabled: readBoolean("autoUpdatesEnabled", true),
   ...(() => {
     let accounts: CalendarAccount[] = [];
@@ -1705,6 +2054,10 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   // Acoustic echo cancellation for meetings is opt-in: on headsets there's no
   // echo to cancel and it can suppress the mic entirely. See ipcHandlers AEC gate.
   meetingAecEnabled: readBoolean("meetingAecEnabled", false),
+  // Input 1 unless the user picked Input 2 (a stereo interface with the mic on
+  // its second input, #2893). The recording only ever suggests the switch.
+  meetingMicChannel: snapMeetingMicChannel(readNumber("meetingMicChannel", 0)),
+  meetingMicChannelHintDismissed: readBoolean("meetingMicChannelHintDismissed", false),
   whisperVadThreshold: clampVadValue("threshold", readString("whisperVadThreshold", "0.5")),
   whisperVadMinSpeechDurationMs: clampVadValue(
     "minSpeechDurationMs",
@@ -1746,6 +2099,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   })(),
   remoteTranscriptionUrl: readString("remoteTranscriptionUrl", ""),
   remoteTranscriptionModel: readString("remoteTranscriptionModel", ""),
+  selfHostedSttHeaders: { dictation: [], upload: [] },
   cleanupMode: (() => {
     const v = readString("cleanupMode", "openwhispr");
     if (
@@ -1771,6 +2125,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   meetingLocalTranscriptionProvider: readScopedLocalProvider("meetingLocalTranscriptionProvider"),
   meetingParakeetModel: readString("meetingParakeetModel", ""),
   meetingCohereModel: readString("meetingCohereModel", ""),
+  meetingRemovedLocalModel: readString("meetingRemovedLocalModel", ""),
   meetingCloudTranscriptionProvider: readString("meetingCloudTranscriptionProvider", ""),
   meetingCloudTranscriptionModel: readString("meetingCloudTranscriptionModel", ""),
   meetingCloudTranscriptionBaseUrl: readString("meetingCloudTranscriptionBaseUrl", ""),
@@ -1854,6 +2209,11 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   ) => void,
   setRemoteTranscriptionUrl: createStringSetter("remoteTranscriptionUrl"),
   setRemoteTranscriptionModel: createStringSetter("remoteTranscriptionModel"),
+  setSelfHostedSttHeaders: (surface, headers) => {
+    const next = { ...get().selfHostedSttHeaders, [surface]: headers };
+    set({ selfHostedSttHeaders: next });
+    debouncedSaveSecret("selfHostedSttHeaders", serializeSelfHostedSttHeaders(next));
+  },
   setCleanupMode: createStringSetter("cleanupMode") as (mode: InferenceMode) => void,
   setCleanupRemoteUrl: createStringSetter("cleanupRemoteUrl"),
   setKeepLocalModelLoaded: createBooleanSetter("keepLocalModelLoaded"),
@@ -1971,6 +2331,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
 
   voiceAgentScreenContext: readBoolean("voiceAgentScreenContext", false),
   emailDraftTarget: normalizeEmailDraftTarget(readString("emailDraftTarget", "auto")),
+  defaultSummaryTemplateId: readString("defaultSummaryTemplateId", GENERATE_NOTES_KEY),
   toneStyleEnabled: readBoolean("toneStyleEnabled", false),
   toneStyles: normalizeToneStyles(readString("toneStyles", "")),
   useDictationAgentVisionModel: readBoolean("useDictationAgentVisionModel", false),
@@ -2018,6 +2379,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
 
   setVoiceAgentScreenContext: createBooleanSetter("voiceAgentScreenContext"),
   setEmailDraftTarget: createStringSetter("emailDraftTarget"),
+  setDefaultSummaryTemplateId: createStringSetter("defaultSummaryTemplateId"),
   setToneStyleEnabled: createBooleanSetter("toneStyleEnabled"),
   setToneStyles: (styles) => {
     if (isBrowser) localStorage.setItem("toneStyles", JSON.stringify(styles));
@@ -2056,7 +2418,20 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setPreferredLanguage: createStringSetter("preferredLanguage"),
   setChineseScriptPreference: (value: ChineseScriptPreference) =>
     createStringSetter("chineseScriptPreference")(normalizeChineseScriptPreference(value)),
-  setCloudTranscriptionProvider: createStringSetter("cloudTranscriptionProvider"),
+  setCloudTranscriptionProvider: (providerId) => {
+    const s = get();
+    const meetingProviders = MEETING_TRANSCRIPTION_POLICY_CATALOG.byokProviders;
+    const meetingProvider = s.meetingCloudTranscriptionProvider || s.cloudTranscriptionProvider;
+    if (
+      providerId !== s.cloudTranscriptionProvider &&
+      providerId !== "openwhispr" &&
+      !canInheritDictationProviderForMeeting(providerId) &&
+      (s.meetingTranscriptionMode === "openwhispr" || meetingProviders.includes(meetingProvider))
+    ) {
+      preserveInheritedMeetingSelection(s);
+    }
+    setStringSetting("cloudTranscriptionProvider", providerId);
+  },
   setCloudTranscriptionModel: createStringSetter("cloudTranscriptionModel"),
   setCloudTranscriptionBaseUrl: createStringSetter("cloudTranscriptionBaseUrl"),
 
@@ -2082,10 +2457,15 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       persistTranscriptionModelMemory(memory);
     }
     const remembered = memory[`${context}:${providerId}`];
-    setStringSetting(keys.provider, providerId);
+    if (context === "dictation") s.setCloudTranscriptionProvider(providerId);
+    else setStringSetting(keys.provider, providerId);
+    // OpenWhispr Cloud is not a catalog provider: it has no model to restore or default to.
+    if (providerId === "openwhispr") return;
     setStringSetting(
       keys.model,
-      remembered && transcriptionModelBelongsToProvider(providerId, remembered, context)
+      remembered &&
+        (transcriptionModelBelongsToProvider(providerId, remembered, context) ||
+          isAwaitingCatalog("transcriptionProviders", remembered))
         ? remembered
         : defaultTranscriptionModel(providerId, context)
     );
@@ -2113,7 +2493,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     setResolvedLLMConfig(scope, {
       provider: providerId,
       model:
-        remembered && reasoningModelBelongsToProvider(providerId, remembered)
+        remembered &&
+        (reasoningModelBelongsToProvider(providerId, remembered) ||
+          isAwaitingLlmCatalog(remembered))
           ? remembered
           : fallbackModel,
     });
@@ -2128,14 +2510,55 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setCleanupProvider: createStringSetter("cleanupProvider"),
   setCleanupModel: createStringSetter("cleanupModel"),
 
+  // Derived from the active workspace's shared dictionary. The subscription
+  // sends main separate copies for auto-learn and local hotwords.
+  // Cleared hints are EMPTY with no workspace.
+  setSharedDictionaryHints: (hints: SharedHintWords, workspaceId: string | null) => {
+    if (!isBrowser) {
+      set({ sharedDictionaryHints: hints });
+      return;
+    }
+    // A window that hasn't heard of a workspace switch yet (storage events
+    // arrive a task later) must not overwrite the hints every window reads,
+    // and main's copy, with the old workspace's words or with none. It takes
+    // what the current workspace has instead.
+    if (workspaceId !== readStoredActiveWorkspaceId()) {
+      set({ sharedDictionaryHints: readPersistedSharedHints() });
+      return;
+    }
+    // Attach the source account once so a later prompt-only update cannot
+    // relabel these words after another account has reconciled.
+    const accountId = readStoredAccountScopeUserId();
+    const scopedHints = accountId ? { ...hints, accountId } : hints;
+    set({ sharedDictionaryHints: scopedHints });
+    try {
+      localStorage.setItem(SHARED_HINTS_KEY, JSON.stringify({ workspaceId, ...hints, accountId }));
+    } catch (err) {
+      // Quota: this window and main have the hints. Drop the stored copy so
+      // other windows and the next launch don't apply outdated words.
+      logger.warn(
+        "Failed to persist shared dictionary hints",
+        { error: (err as Error)?.message },
+        "settings"
+      );
+      try {
+        localStorage.removeItem(SHARED_HINTS_KEY);
+      } catch {
+        // Nothing more to do.
+      }
+    }
+  },
+
   // Replaces the whole dictionary: anything absent from `words` is deleted.
   // Editing specific words wants updateCustomDictionary instead (#1295).
   setCustomDictionary: (words: string[]) => {
     if (isBrowser) localStorage.setItem("customDictionary", JSON.stringify(words));
     set({ customDictionary: words });
     window.electronAPI
-      ?.setDictionary(words)
-      .then(() => syncAfterLocalWrite("syncDictionaryNow"))
+      ?.setDictionary(words, listsAccountId)
+      .then((result) =>
+        result?.stale ? adoptStoredDictionary() : syncAfterLocalWrite("syncDictionaryNow")
+      )
       .catch((err) => {
         logger.warn(
           "Failed to sync dictionary to SQLite",
@@ -2145,7 +2568,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       });
   },
 
-  updateCustomDictionary: ({ add = [], remove = [] }) => {
+  updateCustomDictionary: ({ add = [], remove = [] }, listsOwner) => {
+    if (listsOwnerChanged(listsOwner, "dictionary")) return;
+    const owner = listsAccountId;
     const removeLower = new Set(remove.map((w) => w.toLowerCase()));
     const addLower = new Set(add.map((w) => w.toLowerCase()));
     // Optimistic so the UI updates immediately; the stored list replaces it below.
@@ -2163,18 +2588,19 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (!api) return;
     // Older preloads have no delta channel; fall back rather than drop the edit.
     const written = api.applyDictionaryChanges
-      ? api.applyDictionaryChanges({ add, remove })
-      : api.setDictionary(optimistic);
+      ? api.applyDictionaryChanges({ add, remove }, owner)
+      : api.setDictionary(optimistic, owner);
 
     written
-      .then(async () => {
-        // SQLite owns ordering, casing and dedupe — adopt what it stored.
-        const stored = await api.getDictionary?.();
-        if (stored) {
-          if (isBrowser) localStorage.setItem("customDictionary", JSON.stringify(stored));
-          set({ customDictionary: stored });
+      .then(async (result) => {
+        if (result?.stale) {
+          await adoptStoredDictionary();
+          return;
         }
-        syncAfterLocalWrite("syncDictionaryNow");
+        if (listsAccountId !== owner) return;
+        // SQLite owns ordering, casing and dedupe — adopt what it stored.
+        await adoptStoredDictionary();
+        if (listsAccountId === owner) syncAfterLocalWrite("syncDictionaryNow");
       })
       .catch((err) => {
         logger.warn(
@@ -2191,12 +2617,15 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     set({ customDictionary: words });
   },
 
-  setSnippets: (snippets: Snippet[]) => {
+  setSnippets: (snippets: Snippet[], listsOwner?: number) => {
+    if (listsOwnerChanged(listsOwner, "snippets")) return;
     if (isBrowser) localStorage.setItem("snippets", JSON.stringify(snippets));
     set({ snippets });
     window.electronAPI
-      ?.setSnippets?.(snippets)
-      .then(() => syncAfterLocalWrite("syncSnippetsNow"))
+      ?.setSnippets?.(snippets, listsAccountId)
+      .then((result) =>
+        result?.stale ? adoptStoredSnippets() : syncAfterLocalWrite("syncSnippetsNow")
+      )
       .catch((err) => {
         logger.warn(
           "Failed to sync snippets to SQLite",
@@ -2233,6 +2662,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setGeminiApiKey: createSecretSetter("geminiApiKey", "gemini", "gemini"),
   setGroqApiKey: createSecretSetter("groqApiKey", "groq", "groq"),
   setXaiApiKey: createSecretSetter("xaiApiKey", "xai"),
+  setSarvamMode: (mode, context = "dictation") =>
+    setStringSetting(SARVAM_MODE_KEYS[context], resolveSarvamMode(mode)),
+  setSarvamApiKey: createSecretSetter("sarvamApiKey", "sarvam"),
   setMistralApiKey: createSecretSetter("mistralApiKey", "mistral", "mistral"),
   setOpenrouterApiKey: createSecretSetter("openrouterApiKey", "openrouter", "openrouter"),
   setCortiClientId: (key: string) => {
@@ -2252,6 +2684,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   // STT-only, so there is no ReasoningService key cache to invalidate.
   setDeepgramApiKey: createSecretSetter("deepgramApiKey", "deepgram"),
   setAssemblyaiApiKey: createSecretSetter("assemblyaiApiKey", "assemblyai"),
+  setElevenlabsApiKey: createSecretSetter("elevenlabsApiKey", "elevenlabs"),
   setCustomTranscriptionApiKey: (key: string) => {
     set({ customTranscriptionApiKey: key });
     debouncedSaveSecret("customTranscription", key);
@@ -2481,6 +2914,13 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setNotificationsEnabled: createBooleanSetter("notificationsEnabled"),
   setNotifyMeetingDetection: createBooleanSetter("notifyMeetingDetection"),
   setNotifyCalendarReminders: createBooleanSetter("notifyCalendarReminders"),
+  setMeetingDetectionIgnoredApps: (apps: MeetingDetectionApp[]) => {
+    if (isBrowser) localStorage.setItem("meetingDetectionIgnoredApps", JSON.stringify(apps));
+    set({ meetingDetectionIgnoredApps: apps });
+    if (isBrowser) {
+      void window.electronAPI?.syncNotificationPreferences?.({ meetingDetectionIgnoredApps: apps });
+    }
+  },
   setAutoUpdatesEnabled: (enabled: boolean) => {
     if (isBrowser) localStorage.setItem("autoUpdatesEnabled", String(enabled));
     set({ autoUpdatesEnabled: enabled });
@@ -2527,6 +2967,12 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     }
   },
   setMeetingAecEnabled: createBooleanSetter("meetingAecEnabled"),
+  setMeetingMicChannel: (value: MeetingMicChannel) => {
+    const next = snapMeetingMicChannel(value);
+    if (isBrowser) localStorage.setItem("meetingMicChannel", String(next));
+    useSettingsStore.setState({ meetingMicChannel: next });
+  },
+  setMeetingMicChannelHintDismissed: createBooleanSetter("meetingMicChannelHintDismissed"),
   setWhisperVadThreshold: (value: number) => {
     const next = clampVadValue("threshold", value);
     if (isBrowser) localStorage.setItem("whisperVadThreshold", String(next));
@@ -2647,7 +3093,10 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   // for everything (e.g. Corti for medical providers).
   setCloudTranscriptionForAllScopes: (settings: Partial<TranscriptionSettings>) => {
     const s = useSettingsStore.getState();
-    s.updateTranscriptionSettings(settings);
+    const { cloudTranscriptionProvider: selectedProvider, ...otherSettings } = settings;
+    if (selectedProvider !== undefined)
+      s.switchCloudTranscriptionProvider("dictation", selectedProvider);
+    s.updateTranscriptionSettings(otherSettings);
     const {
       useLocalWhisper,
       localTranscriptionProvider,
@@ -2664,13 +3113,22 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       cloudTranscriptionProvider
     );
     s.setTranscriptionMode(mode);
-    s.setMeetingTranscriptionMode(mode);
+    const applyToMeeting =
+      mode !== "providers" || canInheritDictationProviderForMeeting(cloudTranscriptionProvider);
+    if (applyToMeeting) {
+      s.setMeetingTranscriptionMode(mode);
+      s.setMeetingUseLocalWhisper(useLocalWhisper);
+      s.setMeetingLocalTranscriptionProvider(localTranscriptionProvider);
+      s.setMeetingCloudTranscriptionMode(cloudTranscriptionMode);
+      s.setMeetingCloudTranscriptionProvider(cloudTranscriptionProvider);
+      s.setMeetingCloudTranscriptionModel(cloudTranscriptionModel);
+    } else {
+      // Onboarding can change the mode and model even when the provider stays the same.
+      preserveInheritedMeetingSelection(s);
+      if (!s.meetingCloudTranscriptionMode)
+        s.setMeetingCloudTranscriptionMode(s.cloudTranscriptionMode);
+    }
     s.setUploadTranscriptionMode(mode);
-    s.setMeetingUseLocalWhisper(useLocalWhisper);
-    s.setMeetingLocalTranscriptionProvider(localTranscriptionProvider);
-    s.setMeetingCloudTranscriptionMode(cloudTranscriptionMode);
-    s.setMeetingCloudTranscriptionProvider(cloudTranscriptionProvider);
-    s.setMeetingCloudTranscriptionModel(cloudTranscriptionModel);
     s.setUploadUseLocalWhisper(useLocalWhisper);
     s.setUploadLocalTranscriptionProvider(localTranscriptionProvider);
     s.setUploadCloudTranscriptionMode(cloudTranscriptionMode);
@@ -2681,7 +3139,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (cloudTranscriptionProvider && cloudTranscriptionModel) {
       const memory = { ...useSettingsStore.getState().transcriptionModelByProvider };
       for (const { context } of TRANSCRIPTION_CONTEXT_KEYS) {
-        memory[`${context}:${cloudTranscriptionProvider}`] = cloudTranscriptionModel;
+        if (context !== "meeting" || applyToMeeting) {
+          memory[`${context}:${cloudTranscriptionProvider}`] = cloudTranscriptionModel;
+        }
       }
       persistTranscriptionModelMemory(memory);
     }
@@ -2744,6 +3204,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (keys.groqApiKey !== undefined) s.setGroqApiKey(keys.groqApiKey);
     if (keys.xaiApiKey !== undefined) s.setXaiApiKey(keys.xaiApiKey);
     if (keys.mistralApiKey !== undefined) s.setMistralApiKey(keys.mistralApiKey);
+    if (keys.sarvamApiKey !== undefined) s.setSarvamApiKey(keys.sarvamApiKey);
     if (keys.openrouterApiKey !== undefined) s.setOpenrouterApiKey(keys.openrouterApiKey);
     if (keys.cortiClientId !== undefined) s.setCortiClientId(keys.cortiClientId);
     if (keys.cortiClientSecret !== undefined) s.setCortiClientSecret(keys.cortiClientSecret);
@@ -2751,6 +3212,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (keys.tinfoilApiKey !== undefined) s.setTinfoilApiKey(keys.tinfoilApiKey);
     if (keys.deepgramApiKey !== undefined) s.setDeepgramApiKey(keys.deepgramApiKey);
     if (keys.assemblyaiApiKey !== undefined) s.setAssemblyaiApiKey(keys.assemblyaiApiKey);
+    if (keys.elevenlabsApiKey !== undefined) s.setElevenlabsApiKey(keys.elevenlabsApiKey);
     if (keys.customTranscriptionApiKey !== undefined)
       s.setCustomTranscriptionApiKey(keys.customTranscriptionApiKey);
     if (keys.cleanupCustomApiKey !== undefined) s.setCleanupCustomApiKey(keys.cleanupCustomApiKey);
@@ -2766,12 +3228,46 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   },
 }));
 
+// Choosing personal setup moves optional managed scopes to the member's own route.
+bindInferenceRouteSetupMode(
+  () => useSettingsStore.getState().enterpriseSetupMode,
+  (onChange) =>
+    useSettingsStore.subscribe((state, previous) => {
+      if (state.enterpriseSetupMode !== previous.enterpriseSetupMode) onChange();
+    })
+);
+
+// Which shared words reach the prompt also depends on the personal words and
+// snippet triggers ahead of them and on the script bias beside them, so main's
+// copy is re-derived on any of these.
+if (isBrowser) {
+  useSettingsStore.subscribe((state, previous) => {
+    if (
+      state.sharedDictionaryHints !== previous.sharedDictionaryHints ||
+      state.customDictionary !== previous.customDictionary ||
+      state.snippets !== previous.snippets ||
+      state.preferredLanguage !== previous.preferredLanguage ||
+      state.chineseScriptPreference !== previous.chineseScriptPreference
+    ) {
+      sendSharedHintsToMain(state);
+    }
+  });
+}
+
 // --- Selectors (derived state, not stored) ---
 
 // Route cleanup to Cloud on this, never on cleanupCloudMode alone: picking a local
 // model or the notes onboarding mode toggle sets cleanupMode and leaves that field stale.
 export const selectIsCloudCleanupMode = (state: SettingsState) =>
-  state.isSignedIn && state.cleanupMode === "openwhispr" && state.cleanupCloudMode === "openwhispr";
+  state.isSignedIn &&
+  state.cleanupMode === "openwhispr" &&
+  state.cleanupCloudMode === "openwhispr" &&
+  getManagedScopeResolution("dictationCleanup", state.enterpriseSetupMode).kind === "manual";
+
+// The calendar tools read the shared provider-deduped events table, so any
+// connected provider enables them.
+export const selectCalendarConnected = (state: SettingsState) =>
+  state.gcalConnected || state.mcalConnected || state.appleCalendarConnected;
 
 export const selectEffectiveCleanupProvider = (state: SettingsState) =>
   selectIsCloudCleanupMode(state) ? "openwhispr" : state.cleanupProvider;
@@ -2779,17 +3275,20 @@ export const selectEffectiveCleanupProvider = (state: SettingsState) =>
 export const selectIsCloudChatAgentMode = (state: SettingsState) =>
   state.isSignedIn &&
   state.chatAgentMode === "openwhispr" &&
-  state.chatAgentCloudMode === "openwhispr";
+  state.chatAgentCloudMode === "openwhispr" &&
+  getManagedScopeResolution("chatIntelligence", state.enterpriseSetupMode).kind === "manual";
 
 export const selectIsCloudDictationAgentMode = (state: SettingsState) =>
   state.isSignedIn &&
   state.dictationAgentMode === "openwhispr" &&
-  state.dictationAgentCloudMode === "openwhispr";
+  state.dictationAgentCloudMode === "openwhispr" &&
+  getManagedScopeResolution("dictationAgent", state.enterpriseSetupMode).kind === "manual";
 
 export const selectIsCloudTranslationMode = (state: SettingsState) =>
   state.isSignedIn &&
   state.translationMode === "openwhispr" &&
-  state.translationCloudMode === "openwhispr";
+  state.translationCloudMode === "openwhispr" &&
+  getManagedScopeResolution("dictationTranslation", state.enterpriseSetupMode).kind === "manual";
 
 export const selectIsCloudNoteFormattingMode = (state: SettingsState) => {
   const cfg = selectResolvedNoteFormatting(state);
@@ -2815,10 +3314,16 @@ export const selectResolvedMeetingTranscription = (
   state: SettingsState
 ): ResolvedMeetingTranscription => ({
   useLocalWhisper: state.meetingUseLocalWhisper,
-  whisperModel: state.meetingWhisperModel || state.whisperModel,
+  whisperModel: state.policyBlockedLocalScopes?.includes("meeting")
+    ? ""
+    : state.meetingWhisperModel || state.whisperModel,
   localTranscriptionProvider: state.meetingLocalTranscriptionProvider,
-  parakeetModel: state.meetingParakeetModel || state.parakeetModel,
-  cohereModel: state.meetingCohereModel || state.cohereModel,
+  parakeetModel: state.policyBlockedLocalScopes?.includes("meeting")
+    ? ""
+    : state.meetingParakeetModel || state.parakeetModel,
+  cohereModel: state.policyBlockedLocalScopes?.includes("meeting")
+    ? ""
+    : state.meetingCohereModel || state.cohereModel,
   cloudTranscriptionProvider:
     state.meetingCloudTranscriptionProvider || state.cloudTranscriptionProvider,
   cloudTranscriptionModel: state.meetingCloudTranscriptionModel || state.cloudTranscriptionModel,
@@ -2859,10 +3364,16 @@ export const selectResolvedUploadTranscription = (
   const inheritsDictationProvider = !STREAMING_ONLY_PROVIDERS.has(state.cloudTranscriptionProvider);
   return {
     useLocalWhisper: state.uploadUseLocalWhisper,
-    whisperModel: state.uploadWhisperModel || state.whisperModel,
+    whisperModel: state.policyBlockedLocalScopes?.includes("upload")
+      ? ""
+      : state.uploadWhisperModel || state.whisperModel,
     localTranscriptionProvider: state.uploadLocalTranscriptionProvider,
-    parakeetModel: state.uploadParakeetModel || state.parakeetModel,
-    cohereModel: state.uploadCohereModel || state.cohereModel,
+    parakeetModel: state.policyBlockedLocalScopes?.includes("upload")
+      ? ""
+      : state.uploadParakeetModel || state.parakeetModel,
+    cohereModel: state.policyBlockedLocalScopes?.includes("upload")
+      ? ""
+      : state.uploadCohereModel || state.cohereModel,
     cloudTranscriptionProvider:
       state.uploadCloudTranscriptionProvider ||
       (inheritsDictationProvider
@@ -2892,17 +3403,22 @@ export interface ResolvedNoteFormatting {
 
 export const selectResolvedNoteFormatting = (state: SettingsState): ResolvedNoteFormatting => {
   const cfg = selectResolvedLLMConfig(state, "noteFormatting");
-  const cleanup = selectResolvedLLMConfig(state, "dictationCleanup");
+  const cleanup =
+    cfg.mode === "providers" || cfg.mode === "self-hosted"
+      ? selectResolvedLLMConfig(state, "dictationCleanup")
+      : undefined;
   // The endpoint falls back to dictation cleanup, so the key that opens it must too,
   // or an inherited endpoint gets called with no credential.
-  const borrowsEndpoint = inheritsFallbackEndpoint(
-    {
-      mode: cfg.mode,
-      cloudBaseUrl: state.noteFormattingCloudBaseUrl,
-      remoteUrl: state.noteFormattingRemoteUrl,
-    },
-    cleanup.mode
-  );
+  const borrowsEndpoint =
+    cleanup &&
+    inheritsFallbackEndpoint(
+      {
+        mode: cfg.mode,
+        cloudBaseUrl: state.noteFormattingCloudBaseUrl,
+        remoteUrl: state.noteFormattingRemoteUrl,
+      },
+      cleanup.mode
+    );
   return {
     provider: cfg.provider,
     model: cfg.model,
@@ -2932,10 +3448,6 @@ export const selectResolvedLLMConfig = (
   scope: InferenceScope
 ): ResolvedLLMConfig => {
   const def: InferenceScopeDefinition = INFERENCE_SCOPES[scope];
-  const fallback = def.fallbackScope
-    ? selectResolvedLLMConfig(state, def.fallbackScope as InferenceScope)
-    : undefined;
-
   const read = (field: keyof InferenceScopeStoreKeys): string | undefined => {
     const key = def.storeKeys[field];
     if (!key) return undefined;
@@ -2944,12 +3456,36 @@ export const selectResolvedLLMConfig = (
 
   const disableThinkingKey = def.storeKeys.disableThinking;
   const disableThinking = disableThinkingKey ? (state[disableThinkingKey] as boolean) : true;
+  const reasoningEffort = read("reasoningEffort");
+  const managed = getManagedScopeResolution(scope, state.enterpriseSetupMode);
+  if (managed.kind !== "manual") {
+    return {
+      scope,
+      mode: "enterprise",
+      provider: managed.kind === "managed" ? managed.provider : "",
+      model: managed.kind === "managed" ? managed.model : "",
+      disableThinking,
+      reasoningEffort,
+    };
+  }
+  const mode = state[def.storeKeys.mode] as InferenceMode;
+  const parent = def.fallbackScope
+    ? selectResolvedLLMConfig(state, def.fallbackScope as InferenceScope)
+    : undefined;
+  // A local scope runs only local models. A parent moved to another mode can still
+  // hold one (a mode switch keeps the model), and a scope inheriting it keeps working.
+  const fallback =
+    mode === "local" && parent?.mode !== "local" && !localLlmModelIds.has(parent?.model ?? "")
+      ? undefined
+      : parent;
 
-  const localConfig: ResolvedLLMConfig = {
+  return {
     scope,
-    mode: state[def.storeKeys.mode] as InferenceMode,
+    mode,
     provider: read("provider") || fallback?.provider || "",
-    model: read("model") || fallback?.model || "",
+    model: state.policyBlockedLocalScopes?.includes(scope)
+      ? ""
+      : read("model") || fallback?.model || "",
     cloudMode: read("cloudMode") || fallback?.cloudMode,
     cloudBaseUrl: read("cloudBaseUrl") || fallback?.cloudBaseUrl,
     remoteUrl: read("remoteUrl") || fallback?.remoteUrl,
@@ -2958,18 +3494,7 @@ export const selectResolvedLLMConfig = (
     // belongs on the request path — see selectResolvedNoteFormatting.
     customApiKey: read("customApiKey"),
     disableThinking,
-    reasoningEffort: read("reasoningEffort"),
-  };
-  const managed = getManagedScopeResolution(scope, state.enterpriseSetupMode);
-  if (managed.kind === "error") {
-    return { ...localConfig, mode: "enterprise", provider: "", model: "" };
-  }
-  if (managed.kind !== "managed") return localConfig;
-  return {
-    ...localConfig,
-    mode: "enterprise",
-    provider: managed.provider,
-    model: managed.model,
+    reasoningEffort,
   };
 };
 
@@ -3088,6 +3613,38 @@ const TRANSCRIPTION_CONTEXT_KEYS: readonly TranscriptionContextKeys[] = [
   },
 ];
 
+const LOCAL_TRANSCRIPTION_MODEL_FIELDS = ["whisperModel", "parakeetModel", "cohereModel"] as const;
+
+function transcriptionModelKey(
+  context: TranscriptionPolicyContext,
+  field: (typeof LOCAL_TRANSCRIPTION_MODEL_FIELDS)[number]
+): keyof SettingsState {
+  return (
+    context === "dictation" ? field : `${context}${field[0].toUpperCase()}${field.slice(1)}`
+  ) as keyof SettingsState;
+}
+
+type PolicyBlockedLocalScope = TranscriptionPolicyContext | InferenceScope;
+
+const NO_BLOCKED_LOCAL_SCOPES: readonly PolicyBlockedLocalScope[] = Object.freeze([]);
+const internedBlockedLocalScopes = new Map<string, readonly PolicyBlockedLocalScope[]>();
+
+// Selectors compare the overlay field by field (useShallow), so equal contents
+// must be the same array or a mounted component re-renders without end. Scopes
+// are pushed in a fixed order, which bounds this map to the subsets of them.
+function internBlockedLocalScopes(
+  scopes: PolicyBlockedLocalScope[]
+): readonly PolicyBlockedLocalScope[] {
+  if (scopes.length === 0) return NO_BLOCKED_LOCAL_SCOPES;
+  const key = scopes.join("\0");
+  let interned = internedBlockedLocalScopes.get(key);
+  if (!interned) {
+    interned = Object.freeze([...scopes]);
+    internedBlockedLocalScopes.set(key, interned);
+  }
+  return interned;
+}
+
 /**
  * Overlay managed policy choices for rendering and future requests while
  * leaving Zustand/localStorage preferences untouched for policy removal.
@@ -3101,6 +3658,7 @@ export function selectPolicyEffectiveSettings(
 
   const effective = { ...state };
   const writable = effective as unknown as Record<string, unknown>;
+  const blockedLocalScopes: PolicyBlockedLocalScope[] = [];
 
   if (!isScreenContextAllowed(policyState)) writable.voiceAgentScreenContext = false;
 
@@ -3122,15 +3680,20 @@ export function selectPolicyEffectiveSettings(
     if (selection.mode === "providers") {
       const providerChanged = selection.provider !== rawSelection.provider;
       writable[keys.provider] = selection.provider;
+      const model = state[keys.model] as string;
       if (
         providerChanged ||
-        !transcriptionModelBelongsToProvider(
-          selection.provider,
-          state[keys.model] as string,
-          keys.context
-        )
+        (!transcriptionModelBelongsToProvider(selection.provider, model, keys.context) &&
+          !isAwaitingCatalog("transcriptionProviders", model))
       ) {
-        writable[keys.model] = defaultTranscriptionModel(selection.provider, keys.context);
+        const replacement =
+          !providerChanged &&
+          retiredReplacement("transcriptionProviders", selection.provider, model);
+        writable[keys.model] =
+          replacement &&
+          transcriptionModelBelongsToProvider(selection.provider, replacement, keys.context)
+            ? replacement
+            : defaultTranscriptionModel(selection.provider, keys.context);
       }
 
       const canonicalBaseUrl = canonicalTranscriptionBaseUrl(selection.provider);
@@ -3147,6 +3710,29 @@ export function selectPolicyEffectiveSettings(
       // the policy gate (isTranscriptionContextAllowed).
       writable[keys.provider] = selection.provider;
     }
+
+    // Judged after the clamp: only a member left on Local goes inert. One whose
+    // workspace turned Local off has already moved to an allowed mode.
+    if (
+      selection.mode === "local" &&
+      !isLocalModelAllowedByPolicy(
+        policyState,
+        "transcription",
+        getLocalTranscriptionModel(state, keys.context)
+      )
+    ) {
+      blockedLocalScopes.push(keys.context);
+      for (const field of LOCAL_TRANSCRIPTION_MODEL_FIELDS) {
+        writable[transcriptionModelKey(keys.context, field)] = "";
+      }
+    } else if (keys.context !== "dictation" && blockedLocalScopes.includes("dictation")) {
+      // Dictation's blanked models are the ones this context inherits, and its
+      // own raw selection already passed.
+      for (const field of LOCAL_TRANSCRIPTION_MODEL_FIELDS) {
+        const key = transcriptionModelKey(keys.context, field);
+        writable[key] = state[key] || state[field];
+      }
+    }
   }
 
   const resolvedConfigs = Object.fromEntries(
@@ -3158,6 +3744,14 @@ export function selectPolicyEffectiveSettings(
 
   for (const scope of Object.keys(INFERENCE_SCOPES) as InferenceScope[]) {
     const definition: InferenceScopeDefinition = INFERENCE_SCOPES[scope];
+    const managed = getManagedScopeResolution(scope, state.enterpriseSetupMode);
+    if (managed.kind !== "manual") {
+      writable[definition.storeKeys.mode] = "enterprise";
+      if (definition.storeKeys.cloudMode) writable[definition.storeKeys.cloudMode] = "byok";
+      writable[definition.storeKeys.provider] = managed.kind === "managed" ? managed.provider : "";
+      writable[definition.storeKeys.model] = managed.kind === "managed" ? managed.model : "";
+      continue;
+    }
     // An optional override with no model of its own is not a choice to clamp.
     const rawModel = state[definition.storeKeys.model] as string | undefined;
     if (definition.optional && !rawModel?.trim()) continue;
@@ -3180,6 +3774,16 @@ export function selectPolicyEffectiveSettings(
     if (definition.storeKeys.cloudMode) {
       writable[definition.storeKeys.cloudMode] =
         selection.mode === "openwhispr" ? "openwhispr" : "byok";
+    }
+
+    // A local scope with no model is switched off on this device (onboarding's
+    // local setup, a deleted model); a default would name a model nobody downloaded.
+    if (selection.mode === "local" && config.mode === "local" && !config.model) {
+      writable[definition.storeKeys.provider] = config.provider;
+      writable[definition.storeKeys.model] = "";
+      // Under an allow-list a blank is a choice still to make, which the refusal explains.
+      if (!isLocalModelAllowedByPolicy(policyState, "llm", "")) blockedLocalScopes.push(scope);
+      continue;
     }
 
     let provider = selection.provider;
@@ -3209,19 +3813,88 @@ export function selectPolicyEffectiveSettings(
         // A repointed override is no longer the user's choice: inert until they pick again.
         writable[definition.storeKeys.model] = "";
       } else {
+        // A blank model stays blank under a managed policy: the default may not
+        // be installed, and only the member chooses what runs.
         writable[definition.storeKeys.model] =
           !providerChanged && config.model
             ? config.model
-            : defaultLlmModel(selection.mode, provider, state.bedrockRegion);
+            : !providerChanged && selection.mode === "local"
+              ? ""
+              : defaultLlmModel(selection.mode, provider, state.bedrockRegion);
       }
+    }
+
+    const model = writable[definition.storeKeys.model] as string;
+    if (
+      selection.mode === "local" &&
+      (model || !definition.optional) &&
+      !isLocalModelAllowedByPolicy(policyState, "llm", model)
+    ) {
+      blockedLocalScopes.push(scope);
+      writable[definition.storeKeys.model] = "";
     }
   }
 
+  effective.policyBlockedLocalScopes = internBlockedLocalScopes(blockedLocalScopes);
   return effective;
 }
 
 export function getSettings(): SettingsState {
   return selectPolicyEffectiveSettings(useSettingsStore.getState(), usePolicyStore.getState());
+}
+
+const MEETING_MODEL_KEYS = {
+  whisper: "meetingWhisperModel",
+  nvidia: "meetingParakeetModel",
+  cohere: "meetingCohereModel",
+} as const;
+
+export function selectSavedMeetingLocalModel(state: SettingsState): string {
+  return state.meetingRemovedLocalModel
+    ? ""
+    : state[MEETING_MODEL_KEYS[state.meetingLocalTranscriptionProvider]];
+}
+
+export function meetingUsesLocalModel(modelType: "whisper" | "parakeet", modelId: string): boolean {
+  const state = getSettings();
+  if (
+    state.meetingTranscriptionMode !== "local" ||
+    state.meetingRemovedLocalModel ||
+    state.policyBlockedLocalScopes?.includes("meeting") ||
+    getManagedScopeResolution("transcription", state.enterpriseTranscriptionSetupMode, "realtime")
+      .kind !== "manual"
+  )
+    return false;
+  const resolved = selectResolvedMeetingTranscription(state);
+  const localProvider = resolved.localTranscriptionProvider;
+  const manager = localProvider === "whisper" ? "whisper" : "parakeet";
+  return (
+    modelType === manager && modelId === resolveMeetingLocalModel({ ...resolved, localProvider })
+  );
+}
+
+export function recordMeetingLocalModelDeletion(
+  modelType: "whisper" | "parakeet",
+  modelId: string
+): void {
+  if (!meetingUsesLocalModel(modelType, modelId)) return;
+  const state = useSettingsStore.getState();
+  const key = MEETING_MODEL_KEYS[state.meetingLocalTranscriptionProvider];
+  // The marker also protects an inherited choice: clearing a field alone would
+  // immediately route the next note to Dictation's model or an engine default.
+  setStringSetting("meetingRemovedLocalModel", modelId);
+  if (state[key] === modelId) setStringSetting(key, "");
+}
+
+export function selectMeetingLocalModel(
+  modelId: string,
+  provider: LocalTranscriptionProvider
+): void {
+  const state = useSettingsStore.getState();
+  setStringSetting(MEETING_MODEL_KEYS[provider], modelId);
+  // Even a matching provider may only be inherited from Dictation until saved.
+  state.setMeetingLocalTranscriptionProvider(provider);
+  if (state.meetingRemovedLocalModel) setStringSetting("meetingRemovedLocalModel", "");
 }
 
 /**
@@ -3241,39 +3914,313 @@ export function clearMissingLocalModelSelections(isInstalled: (modelId: string) 
   }
 }
 
+// Another window may have made this move first; the first one tells the user.
+function moveSelection(storeKey: string, to: string): { alreadyMoved: boolean } {
+  const alreadyMoved = isBrowser && localStorage.getItem(storeKey) === to;
+  setStringSetting(storeKey as keyof SettingsState, to);
+  return { alreadyMoved };
+}
+
+function retiredLocalLlm(modelId: string) {
+  for (const provider of modelRegistryData.localProviders) {
+    const retired = getRetiredModel("localProviders", provider.id, modelId);
+    if (retired) return { retired, providerId: provider.id };
+  }
+  return undefined;
+}
+
+/**
+ * Moves every local scope off a GGUF model the catalog retired: to its replacement when
+ * that is on disk, otherwise to no selection, so the picker asks again.
+ */
+export async function reconcileRetiredLocalLlmSelections(installed?: Set<string>): Promise<void> {
+  const state = useSettingsStore.getState() as unknown as Record<string, unknown>;
+  const stale = Object.values(INFERENCE_SCOPES).flatMap(({ storeKeys }) => {
+    const modelId = state[storeKeys.model] as string;
+    const found = state[storeKeys.mode] === "local" ? retiredLocalLlm(modelId) : null;
+    return found ? [{ storeKey: storeKeys.model, modelId, ...found }] : [];
+  });
+  if (stale.length === 0) return;
+  const onDisk =
+    installed ??
+    new Set(
+      ((await window.electronAPI?.modelGetAll?.()) ?? [])
+        .filter((model) => model.isDownloaded)
+        .map((model) => model.id)
+    );
+  for (const { storeKey, modelId, retired, providerId } of stale) {
+    // The user may have picked another model while the disk was read.
+    if ((useSettingsStore.getState() as unknown as Record<string, unknown>)[storeKey] !== modelId)
+      continue;
+    const to =
+      offeredReplacement("localProviders", providerId, modelId, (id) => onDisk.has(id)) ?? "";
+    const { alreadyMoved } = moveSelection(storeKey, to);
+    logger.info("Repointed retired local model", { scope: storeKey, to }, "settings");
+    if (alreadyMoved) continue;
+    const toName = modelRegistryData.localProviders
+      .flatMap((provider) => provider.models)
+      .find((model) => model.id === to)?.name;
+    queueRetiredModelSwitch({
+      provider: "",
+      from: retired.name,
+      to: toName ?? to,
+      messageKey: to ? "reasoning.localModelRetired" : "reasoning.localModelRetiredChooseAnother",
+    });
+  }
+}
+
 /** Reconciles every scope against the models actually on disk. */
 export async function reconcileLocalModelSelections(): Promise<void> {
   if (!isBrowser || !window.electronAPI?.modelGetAll) return;
 
   const models = await window.electronAPI.modelGetAll();
   const installed = new Set(models.filter((model) => model.isDownloaded).map((model) => model.id));
+  await reconcileRetiredLocalLlmSelections(installed);
   clearMissingLocalModelSelections((modelId) => installed.has(modelId));
 }
 
+const LOCAL_SPEECH_CONTEXTS = [
+  ["useLocalWhisper", "localTranscriptionProvider", "whisperModel", "parakeetModel", "cohereModel"],
+  [
+    "meetingUseLocalWhisper",
+    "meetingLocalTranscriptionProvider",
+    "meetingWhisperModel",
+    "meetingParakeetModel",
+    "meetingCohereModel",
+  ],
+  [
+    "uploadUseLocalWhisper",
+    "uploadLocalTranscriptionProvider",
+    "uploadWhisperModel",
+    "uploadParakeetModel",
+    "uploadCohereModel",
+  ],
+] as const;
+
+/** Every saved local speech model, so cleaning up retired files spares one still selected. */
+export function selectedLocalSpeechModelIds(): string[] {
+  const state = useSettingsStore.getState() as unknown as Record<string, unknown>;
+  const keys = [
+    ...LOCAL_SPEECH_CONTEXTS.flatMap(([, , ...models]) => models),
+    "fallbackWhisperModel",
+  ];
+  return [...new Set(keys.map((key) => state[key]).filter((id) => typeof id === "string"))];
+}
+
+// Retired local speech models already announced as kept, so a selection that stays on one
+// is told once rather than at every launch.
+const KEPT_RETIRED_SPEECH_KEY = "retiredSpeechModelsKeptNoticed";
+
+// Which local speech models are on disk, retired ones included. Null when the disk can't be
+// read, so a selection on a retired file that may still be there isn't moved off it for good.
+async function downloadedSpeechModels(
+  section: "whisperModels" | "parakeetModels",
+  retiredIds: string[]
+): Promise<Set<string> | null> {
+  const api = isBrowser ? window.electronAPI : undefined;
+  try {
+    const whisper = section === "whisperModels";
+    const [list, ...retired] = await Promise.all([
+      whisper ? api?.listWhisperModels?.() : api?.listParakeetModels?.(),
+      ...retiredIds.map((id) =>
+        whisper ? api?.checkModelStatus?.(id) : api?.checkParakeetModelStatus?.(id)
+      ),
+    ]);
+    return new Set(
+      [...(list?.models ?? []), ...retired].flatMap((model) =>
+        model?.downloaded ? [model.model] : []
+      )
+    );
+  } catch {
+    return null;
+  }
+}
+
+// A policy that hasn't resolved yet judges nothing, so it can't steer a permanent move.
+function isSpeechModelAllowed(modelId: string): boolean {
+  const policyState = usePolicyStore.getState();
+  return (
+    !isPolicyActionAllowed(policyState) ||
+    isLocalModelAllowedByPolicy(policyState, "transcription", modelId)
+  );
+}
+
 /**
- * Repoints any scope still selecting a cloud model the registry no longer ships
- * (e.g. a retired Groq id) at that provider's current default — otherwise every
- * request 404s with an error the user can't act on. Custom, OpenRouter and
- * Tinfoil ids are skipped: they're free-form or reconciled from the live
- * catalog in tinfoilModels.ts.
+ * Moves saved Whisper and sherpa-onnx selections off a retired model (see
+ * retiredLocalSpeechReplacement for the order); a retired file still on disk keeps running
+ * unless its named replacement is downloaded too. Only a context using that engine tells the
+ * user: a cloud user still stores the default Whisper model.
+ */
+export async function reconcileRetiredLocalSpeechSelections(): Promise<void> {
+  const state = useSettingsStore.getState() as unknown as Record<string, unknown>;
+  const contexts = LOCAL_SPEECH_CONTEXTS.flatMap(
+    ([useLocal, provider, whisper, parakeet, cohere]) => {
+      const inUse = (engine: string): boolean =>
+        state[useLocal] === true && state[provider] === engine;
+      return [
+        { section: "whisperModels", storeKey: whisper, inUse: inUse("whisper") },
+        { section: "parakeetModels", storeKey: parakeet, inUse: inUse("nvidia") },
+        { section: "parakeetModels", storeKey: cohere, inUse: inUse("cohere") },
+      ] as const;
+    }
+  );
+  const stale = [
+    ...contexts,
+    { section: "whisperModels", storeKey: "fallbackWhisperModel", inUse: false } as const,
+  ].flatMap((context) => {
+    const from = state[context.storeKey] as string;
+    const retired = from ? getRetiredModel(context.section, "", from) : undefined;
+    return retired ? [{ ...context, from, retired }] : [];
+  });
+  if (stale.length === 0) return;
+
+  const retiredIds = (section: string): string[] => [
+    ...new Set(stale.filter((entry) => entry.section === section).map((entry) => entry.from)),
+  ];
+  const [whisperOnDisk, parakeetOnDisk] = await Promise.all([
+    downloadedSpeechModels("whisperModels", retiredIds("whisperModels")),
+    downloadedSpeechModels("parakeetModels", retiredIds("parakeetModels")),
+  ]);
+  let kept: string[] = [];
+  try {
+    kept = isBrowser ? JSON.parse(localStorage.getItem(KEPT_RETIRED_SPEECH_KEY) ?? "[]") : [];
+  } catch {
+    // Unreadable: announce again.
+  }
+
+  for (const { section, storeKey, inUse, from, retired } of stale) {
+    // The user may have picked another model while the disk was read.
+    if ((useSettingsStore.getState() as unknown as Record<string, unknown>)[storeKey] !== from)
+      continue;
+    const onDisk = section === "whisperModels" ? whisperOnDisk : parakeetOnDisk;
+    if (!onDisk) continue;
+    const to = retiredLocalSpeechReplacement(
+      section,
+      from,
+      (id) => onDisk.has(id),
+      isSpeechModelAllowed
+    );
+    if (!to) {
+      const keptKey = `${section}:${from}`;
+      if (!inUse || !onDisk.has(from) || kept.includes(keptKey)) continue;
+      kept = [...kept, keptKey];
+      if (isBrowser) localStorage.setItem(KEPT_RETIRED_SPEECH_KEY, JSON.stringify(kept));
+      queueRetiredModelSwitch({
+        provider: "",
+        from: retired.name,
+        to: "",
+        messageKey: "reasoning.localModelRetiredKept",
+      });
+      continue;
+    }
+    const { alreadyMoved } = moveSelection(storeKey, to);
+    logger.info("Repointed retired local speech model", { scope: storeKey, from, to }, "settings");
+    if (!inUse || alreadyMoved) continue;
+    queueRetiredModelSwitch({
+      provider: "",
+      from: retired.name,
+      to: modelRegistryData[section][to]?.name ?? to,
+      messageKey: "reasoning.localModelRetired",
+    });
+  }
+}
+
+/**
+ * Repoints every scope still selecting a model the catalog has retired at its
+ * replacement (or the provider's default), and tells the user; otherwise every request
+ * fails with an error they can't act on. A cloud model that belongs to another provider
+ * is repointed to this provider's default, with its own notice. While a catalog is
+ * pending (isAwaitingCatalog), an ID no catalog knows is left alone instead: it may be
+ * one of that catalog's additions. An enterprise scope only follows a named replacement,
+ * since its other IDs are deployment names. Custom, OpenRouter and Tinfoil ids are
+ * skipped: they're free-form or reconciled from the live catalog in tinfoilModels.ts.
  */
 export function reconcileRetiredCloudModelSelections(): void {
   const state = useSettingsStore.getState() as unknown as Record<string, unknown>;
-  for (const scope of Object.values(INFERENCE_SCOPES)) {
-    if (!usesCloudModelCatalog(state[scope.storeKeys.mode])) continue;
-    const provider = state[scope.storeKeys.provider] as string;
-    const model = state[scope.storeKeys.model] as string;
-    if (!provider || !model || provider === "tinfoil") continue;
-    const providerDef = modelRegistryData.cloudProviders.find((p) => p.id === provider);
-    if (!providerDef || reasoningModelBelongsToProvider(provider, model)) continue;
-    const replacement = pickDefaultModelId(providerDef);
-    if (!replacement) continue;
-    setStringSetting(scope.storeKeys.model as keyof SettingsState, replacement);
+  const repoint = (
+    section: "cloudProviders" | "enterpriseProviders" | "transcriptionProviders",
+    storeKey: string,
+    provider: string,
+    from: string,
+    to: string,
+    announce: boolean,
+    storedTo = to
+  ) => {
+    const { alreadyMoved } = moveSelection(storeKey, storedTo);
     logger.info(
-      "Repointed retired cloud model selection",
-      { scope: scope.storeKeys.model, from: model, to: replacement },
+      "Repointed retired model selection",
+      { scope: storeKey, from, to: storedTo },
       "settings"
     );
+    if (!announce || alreadyMoved) return;
+    const retired = getRetiredModel(section, provider, from);
+    const providerDef = modelRegistryData[section].find((p) => p.id === provider);
+    queueRetiredModelSwitch({
+      provider,
+      providerName: providerDef?.name ?? provider,
+      from: retired?.name ?? from,
+      to: providerDef?.models.find((model) => model.id === to)?.name ?? to,
+      ...(retired ? {} : { messageKey: "reasoning.modelUnavailableSwitched" }),
+    });
+  };
+  const cloudProviders = getCloudModelProviders();
+  for (const scope of Object.values(INFERENCE_SCOPES)) {
+    const mode = state[scope.storeKeys.mode];
+    const provider = state[scope.storeKeys.provider] as string;
+    const model = state[scope.storeKeys.model] as string;
+    if (!provider || !model) continue;
+    if (mode === "enterprise") {
+      const offered = modelRegistryData.enterpriseProviders.find((p) => p.id === provider)?.models;
+      // Bedrock stores profile IDs for the user's region; the catalog lists us. ones.
+      const bedrock = provider === "bedrock";
+      const catalogId = bedrock ? adjustBedrockModelForRegion(model, "us-east-1") : model;
+      const named = offeredReplacement("enterpriseProviders", provider, catalogId, (id) =>
+        Boolean(offered?.some((m) => m.id === id))
+      );
+      if (named)
+        repoint(
+          "enterpriseProviders",
+          scope.storeKeys.model,
+          provider,
+          catalogId,
+          named,
+          true,
+          bedrock ? adjustBedrockModelForRegion(named, state.bedrockRegion as string) : named
+        );
+      continue;
+    }
+    if (!usesCloudModelCatalog(mode) || provider === "tinfoil") continue;
+    const providerDef = cloudProviders.find((p) => p.id === provider);
+    if (!providerDef || reasoningModelBelongsToProvider(provider, model)) continue;
+    const replacement =
+      retiredReplacement("cloudProviders", provider, model, cloudProviders) ??
+      (isAwaitingLlmCatalog(model) ? null : pickDefaultModelId(providerDef));
+    // An OpenWhispr Cloud scope only stores this pair and never sends it, so moving it
+    // is not news to its user.
+    if (replacement)
+      repoint(
+        "cloudProviders",
+        scope.storeKeys.model,
+        provider,
+        model,
+        replacement,
+        mode === "providers"
+      );
+  }
+  for (const keys of TRANSCRIPTION_CONTEXT_KEYS) {
+    if (state[keys.mode] !== "providers") continue;
+    const provider = state[keys.provider] as string;
+    const model = state[keys.model] as string;
+    if (!provider || !model || !getRetiredModel("transcriptionProviders", provider, model))
+      continue;
+    // Each context offers its own models (meetings stream), so the move stays within them,
+    // as the policy repair does.
+    const replacement =
+      offeredReplacement("transcriptionProviders", provider, model, (id) =>
+        transcriptionModelBelongsToProvider(provider, id, keys.context)
+      ) ?? defaultTranscriptionModel(provider, keys.context);
+    if (replacement)
+      repoint("transcriptionProviders", keys.model, provider, model, replacement, true);
   }
 }
 
@@ -3353,7 +4300,10 @@ export async function initializeSettings(): Promise<void> {
     try {
       const key = await getter();
       if (key !== null && typeof key !== "string") return;
-      useSettingsStore.setState({ [storeKey]: key || "" });
+      useSettingsStore.setState({
+        [storeKey]:
+          storeKey === "selfHostedSttHeaders" ? parseSelfHostedSttHeaders(key) : key || "",
+      });
       invalidateApiKeyCaches();
     } catch {
       logger.warn("Failed to refresh API key", { storeKey }, "settings");
@@ -3369,6 +4319,7 @@ export async function initializeSettings(): Promise<void> {
         notifyMeetingDetection: state.notifyMeetingDetection,
         notifyCalendarReminders: state.notifyCalendarReminders,
         meetingProcessDetection: state.meetingProcessDetection,
+        meetingDetectionIgnoredApps: state.meetingDetectionIgnoredApps,
       });
     } catch (err) {
       logger.warn(
@@ -3378,6 +4329,9 @@ export async function initializeSettings(): Promise<void> {
       );
     }
 
+    // Main starts every launch with no hints; prime it with the persisted ones.
+    sendSharedHintsToMain(useSettingsStore.getState());
+
     try {
       const [
         openai,
@@ -3386,11 +4340,13 @@ export async function initializeSettings(): Promise<void> {
         groq,
         xai,
         mistral,
+        sarvam,
         openrouter,
         cortiClientId,
         cortiClientSecret,
         cortiApiKey,
         tinfoil,
+        selfHostedSttHeaders,
         customTx,
         customRx,
         noteFormattingCustom,
@@ -3405,6 +4361,7 @@ export async function initializeSettings(): Promise<void> {
         vertexApiKey,
         deepgram,
         assemblyai,
+        elevenlabs,
       ] = await Promise.all([
         window.electronAPI.getOpenAIKey?.(),
         window.electronAPI.getAnthropicKey?.(),
@@ -3412,11 +4369,13 @@ export async function initializeSettings(): Promise<void> {
         window.electronAPI.getGroqKey?.(),
         window.electronAPI.getXaiKey?.(),
         window.electronAPI.getMistralKey?.(),
+        window.electronAPI.getSarvamKey?.(),
         window.electronAPI.getOpenrouterKey?.(),
         window.electronAPI.getCortiClientId?.(),
         window.electronAPI.getCortiClientSecret?.(),
         window.electronAPI.getCortiKey?.(),
         window.electronAPI.getTinfoilKey?.(),
+        window.electronAPI.getSelfHostedSttHeaders?.(),
         window.electronAPI.getCustomTranscriptionKey?.(),
         window.electronAPI.getCleanupCustomKey?.(),
         window.electronAPI.getNoteFormattingCustomKey?.(),
@@ -3431,6 +4390,7 @@ export async function initializeSettings(): Promise<void> {
         window.electronAPI.getVertexApiKey?.(),
         window.electronAPI.getDeepgramKey?.(),
         window.electronAPI.getAssemblyAIKey?.(),
+        window.electronAPI.getElevenlabsKey?.(),
       ]);
 
       useSettingsStore.setState({
@@ -3440,11 +4400,13 @@ export async function initializeSettings(): Promise<void> {
         groqApiKey: groq || "",
         xaiApiKey: xai || "",
         mistralApiKey: mistral || "",
+        sarvamApiKey: sarvam || "",
         openrouterApiKey: openrouter || "",
         cortiClientId: cortiClientId || "",
         cortiClientSecret: cortiClientSecret || "",
         cortiApiKey: cortiApiKey || "",
         tinfoilApiKey: tinfoil || "",
+        selfHostedSttHeaders: parseSelfHostedSttHeaders(selfHostedSttHeaders),
         customTranscriptionApiKey: customTx || "",
         cleanupCustomApiKey: customRx || "",
         bedrockAccessKeyId: bedrockAccessKeyId || "",
@@ -3465,6 +4427,7 @@ export async function initializeSettings(): Promise<void> {
         vertexApiKey: vertexApiKey || "",
         deepgramApiKey: deepgram || "",
         assemblyaiApiKey: assemblyai || "",
+        elevenlabsApiKey: elevenlabs || "",
       });
 
       if (localStorage.getItem("_dictationAgentSeeded") === "key-pending") {
@@ -3543,22 +4506,6 @@ export async function initializeSettings(): Promise<void> {
       );
     }
 
-    // Track what is actually registered, separately from the editable
-    // dictationKey preference so partial registrations never get persisted.
-    // May return constructor default during early startup; corrected by dictation-key-active event later.
-    try {
-      const activeKey = await window.electronAPI?.getActiveDictationKey?.();
-      if (activeKey) {
-        useSettingsStore.setState({ activeDictationKey: activeKey });
-      }
-    } catch (err) {
-      logger.warn(
-        "Failed to sync active dictation key on startup",
-        { error: (err as Error).message },
-        "settings"
-      );
-    }
-
     // Sync voice agent hotkey from main process
     try {
       const envKey = await window.electronAPI.getVoiceAgentKey?.();
@@ -3582,20 +4529,6 @@ export async function initializeSettings(): Promise<void> {
     } catch (err) {
       logger.warn(
         "Failed to sync translation hotkey on startup",
-        { error: (err as Error).message },
-        "settings"
-      );
-    }
-
-    try {
-      let envMode = await window.electronAPI.getActivationMode?.();
-      if (envMode && envMode !== state.activationMode) {
-        if (isBrowser) localStorage.setItem("activationMode", envMode);
-        useSettingsStore.setState({ activationMode: envMode });
-      }
-    } catch (err) {
-      logger.warn(
-        "Failed to sync activation mode on startup",
         { error: (err as Error).message },
         "settings"
       );
@@ -3634,11 +4567,20 @@ export async function initializeSettings(): Promise<void> {
         const currentDictionary = useSettingsStore.getState().customDictionary;
         const dbWords = await window.electronAPI.getDictionary();
         const decision = chooseDictionaryStartupAction(dbWords, currentDictionary);
+        // A cache SQLite can't match may be another account's list, so main
+        // writes it only into a database that has never held a dictionary.
+        // SQLite is read again after the seed, as for snippets: whether this
+        // window's seed or another's landed, the cache takes what was stored.
         if (decision.action === "push-local-to-db") {
-          await window.electronAPI.setDictionary(decision.words);
-        } else if (decision.action === "pull-db-to-local") {
-          if (isBrowser) localStorage.setItem("customDictionary", JSON.stringify(decision.words));
-          useSettingsStore.setState({ customDictionary: decision.words });
+          await window.electronAPI.seedDictionary?.(decision.words);
+        }
+        if (decision.action !== "noop") {
+          const storedWords =
+            decision.action === "push-local-to-db"
+              ? await window.electronAPI.getDictionary()
+              : dbWords;
+          if (isBrowser) localStorage.setItem("customDictionary", JSON.stringify(storedWords));
+          useSettingsStore.setState({ customDictionary: storedWords });
         }
         dictionarySyncSucceeded = true;
       }
@@ -3656,7 +4598,8 @@ export async function initializeSettings(): Promise<void> {
         const currentSnippets = useSettingsStore.getState().snippets;
         const dbSnippets = await window.electronAPI.getSnippets();
         if (dbSnippets.length === 0 && currentSnippets.length > 0) {
-          await window.electronAPI.setSnippets?.(currentSnippets);
+          // As with the dictionary: only into a database that has never held any.
+          await window.electronAPI.seedSnippets?.(currentSnippets);
           const normalizedSnippets = await window.electronAPI.getSnippets();
           if (isBrowser) localStorage.setItem("snippets", JSON.stringify(normalizedSnippets));
           useSettingsStore.setState({ snippets: normalizedSnippets });
@@ -3770,7 +4713,21 @@ export async function initializeSettings(): Promise<void> {
       );
     }
 
+    const moveRetiredSpeech = (): void => {
+      reconcileRetiredLocalSpeechSelections().catch((err: Error) =>
+        logger.warn("Failed to move retired speech models", { error: err.message }, "settings")
+      );
+    };
     reconcileRetiredCloudModelSelections();
+    moveRetiredSpeech();
+    // A publication that retires a model mid-session moves its selections at once.
+    subscribeRegistry(() => {
+      reconcileRetiredCloudModelSelections();
+      moveRetiredSpeech();
+      reconcileRetiredLocalLlmSelections().catch((err: Error) =>
+        logger.warn("Failed to move retired local models", { error: err.message }, "settings")
+      );
+    });
 
     try {
       await reconcileLocalModelSelections();
@@ -3791,6 +4748,17 @@ export async function initializeSettings(): Promise<void> {
 
   // Sync Zustand store when another window writes to localStorage
   window.addEventListener("storage", (event) => {
+    // Another window switched or cleared the workspace: the persisted hints
+    // belong to the old one now. A removed hints key (another window's quota
+    // fallback) empties them too, before removals are skipped below.
+    if (
+      event.storageArea === localStorage &&
+      (event.key === ACTIVE_WORKSPACE_STORAGE_KEY ||
+        (event.key === SHARED_HINTS_KEY && event.newValue === null))
+    ) {
+      useSettingsStore.setState({ sharedDictionaryHints: readPersistedSharedHints() });
+      return;
+    }
     if (!event.key || event.storageArea !== localStorage || event.newValue === null) return;
 
     const { key, newValue } = event;
@@ -3811,6 +4779,8 @@ export async function initializeSettings(): Promise<void> {
     let value: unknown;
     if (BOOLEAN_SETTINGS.has(key)) {
       value = newValue === "true";
+    } else if (key === "meetingDetectionIgnoredApps") {
+      value = parseIgnoredApps(newValue);
     } else if (ARRAY_SETTINGS.has(key)) {
       try {
         const parsed = JSON.parse(newValue);
@@ -3818,6 +4788,8 @@ export async function initializeSettings(): Promise<void> {
       } catch {
         value = [];
       }
+    } else if (key === SHARED_HINTS_KEY) {
+      value = parseSharedHints(newValue, localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY));
     } else if (NUMERIC_SETTINGS.has(key)) {
       const parsed = Number(newValue);
       if (Number.isNaN(parsed)) {
@@ -3829,9 +4801,13 @@ export async function initializeSettings(): Promise<void> {
         // Same whitelist as the setter — a hand-edited localStorage value
         // synced from another window must not exceed the offered durations.
         value = snapMicWarmHold(parsed);
+      } else if (key === "meetingMicChannel") {
+        value = snapMeetingMicChannel(parsed);
       } else {
         value = parsed;
       }
+    } else if (key === "sarvamMode" || key === "meetingSarvamMode" || key === "uploadSarvamMode") {
+      value = resolveSarvamMode(newValue);
     } else if (key === "emailDraftTarget") {
       value = normalizeEmailDraftTarget(newValue);
     } else if (key === "toneStyles") {
@@ -3859,23 +4835,67 @@ export async function initializeSettings(): Promise<void> {
     }
   });
 
+  void window.electronAPI
+    ?.getDatabaseAccountScope?.()
+    .then((scope) => {
+      if (listsAccountId === undefined) listsAccountId = scope.accountId;
+      if (listsVisibleAccountId === undefined) listsVisibleAccountId = scope.visibleAccountId;
+    })
+    .catch((error) => {
+      logger.warn(
+        "Failed to read the lists' account scope",
+        { error: (error as Error).message },
+        "settings"
+      );
+    });
+  window.electronAPI?.onDatabaseAccountScopeChanged?.((scope) => {
+    listsAccountId = scope.accountId;
+    noteListsVisibleAccount(scope.visibleAccountId);
+  });
+
   // Active hotkey updates from backend — display state, never persisted.
   window.electronAPI?.onDictationKeyActive?.((key: string) => {
     useSettingsStore.setState({ activeDictationKey: key });
   });
 
   // Sync settings pushed from main process (e.g., hotkey changed in control panel)
-  window.electronAPI?.onSettingUpdated?.((data: { key: string; value: unknown }) => {
+  window.electronAPI?.onSettingUpdated?.((data) => {
     const state = useSettingsStore.getState();
     if (
       data.key in state &&
       typeof (state as unknown as Record<string, unknown>)[data.key] !== "function"
     ) {
-      localStorage.setItem(
-        data.key,
-        typeof data.value === "string" ? data.value : JSON.stringify(data.value)
-      );
+      if (data.persist !== false) {
+        localStorage.setItem(
+          data.key,
+          typeof data.value === "string" ? data.value : JSON.stringify(data.value)
+        );
+      }
       useSettingsStore.setState({ [data.key]: data.value });
     }
   });
+
+  // Read the active shortcut and mode after subscribing so a fallback during
+  // hydration reaches this window without persisting the temporary values.
+  try {
+    const activeKey = await window.electronAPI?.getActiveDictationKey?.();
+    if (activeKey) useSettingsStore.setState({ activeDictationKey: activeKey });
+  } catch (err) {
+    logger.warn(
+      "Failed to sync active dictation key on startup",
+      { error: (err as Error).message },
+      "settings"
+    );
+  }
+
+  try {
+    const mode = await window.electronAPI?.getActivationMode?.();
+    if (mode) useSettingsStore.setState({ activationMode: mode });
+  } catch (err) {
+    logger.warn(
+      "Failed to sync activation mode on startup",
+      { error: (err as Error).message },
+      "settings"
+    );
+  }
 }

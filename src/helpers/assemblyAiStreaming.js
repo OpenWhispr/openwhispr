@@ -1,5 +1,10 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const {
+  closedBeforeReady,
+  connectTimeoutError,
+  tagWebSocketError,
+} = require("./streamingCloseError");
 
 const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 30000;
@@ -413,20 +418,25 @@ class AssemblyAiStreaming {
 
       this.connectionTimeout = setTimeout(() => {
         this.cleanup();
-        reject(new Error("AssemblyAI WebSocket connection timeout"));
+        reject(connectTimeoutError("AssemblyAI WebSocket connection timeout"));
       }, WEBSOCKET_TIMEOUT_MS);
 
-      this.ws = new WebSocket(url);
+      const socket = new WebSocket(url);
+      this.ws = socket;
 
-      this.ws.on("open", () => {
+      socket.on("open", () => {
+        if (this.ws !== socket) return;
         debugLogger.debug("AssemblyAI WebSocket connected");
       });
 
-      this.ws.on("message", (data) => {
+      socket.on("message", (data) => {
+        if (this.ws !== socket) return;
         this.handleMessage(data);
       });
 
-      this.ws.on("error", (error) => {
+      socket.on("error", (error) => {
+        if (this.ws !== socket) return;
+        tagWebSocketError(error);
         const wasActive = this.isConnected;
         debugLogger.error("AssemblyAI WebSocket error", { error: error.message });
         this.cleanup();
@@ -442,7 +452,8 @@ class AssemblyAiStreaming {
         }
       });
 
-      this.ws.on("close", (code, reason) => {
+      socket.on("close", (code, reason) => {
+        if (this.ws !== socket) return;
         const wasActive = this.isConnected;
         debugLogger.debug("AssemblyAI WebSocket closed", {
           code,
@@ -450,7 +461,9 @@ class AssemblyAiStreaming {
           wasActive,
         });
         if (this.pendingReject) {
-          this.pendingReject(new Error(`AssemblyAI WebSocket closed before ready (code: ${code})`));
+          this.pendingReject(
+            closedBeforeReady(`AssemblyAI WebSocket closed before ready (code: ${code})`, code)
+          );
           this.pendingReject = null;
           this.pendingResolve = null;
         }
@@ -665,12 +678,21 @@ class AssemblyAiStreaming {
     return true;
   }
 
-  async disconnect(terminate = true) {
+  async disconnect({ commit = true } = {}) {
+    if (this.pendingReject) {
+      this.pendingReject(new Error("Realtime connection cancelled"));
+      this.pendingReject = null;
+      this.pendingResolve = null;
+      this.isDisconnecting = true;
+      this.cleanup();
+      this.isDisconnecting = false;
+      return { text: this.accumulatedText };
+    }
     if (!this.ws) return { text: this.accumulatedText };
 
     this.isDisconnecting = true;
 
-    if (terminate && this.ws.readyState === WebSocket.OPEN) {
+    if (commit && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(JSON.stringify({ type: "Terminate" }));
 

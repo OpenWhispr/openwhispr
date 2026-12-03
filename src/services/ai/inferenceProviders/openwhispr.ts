@@ -3,11 +3,12 @@ import { INFERENCE_SCOPES } from "../../../config/inferenceScopes";
 import { withSessionRefresh } from "../../../lib/auth";
 import { getSettings } from "../../../stores/settingsStore";
 import logger from "../../../utils/logger";
+import { toCloudDictionaryFields } from "../../../utils/snippets";
 
 export const openwhisprProvider: InferenceProvider = {
   id: "openwhispr",
   supportsImages: true,
-  async call({ text, model, agentName, config, ctx }) {
+  async call({ text, model, agentName, config, ctx, onManagedCleanupApplied }) {
     logger.logReasoning("OPENWHISPR_START", {
       model,
       agentName,
@@ -32,7 +33,7 @@ export const openwhisprProvider: InferenceProvider = {
     const result = await withSessionRefresh(async () => {
       const res = await window.electronAPI?.cloudReason?.(text, {
         agentName,
-        customDictionary: ctx.getCustomDictionary(),
+        ...toCloudDictionaryFields(ctx.getCustomDictionary(), getSettings()),
         customPrompt,
         systemPrompt: config.systemPrompt,
         requestPurpose: config.requiresAgent ? "agent" : undefined,
@@ -43,6 +44,7 @@ export const openwhisprProvider: InferenceProvider = {
         screenContext: config.screenContext,
         ...config.toneStyle,
         language: config.language || ctx.getPreferredLanguage(),
+        cleanupScript: config.cleanupScript,
         locale: ctx.getUiLanguage(),
       });
 
@@ -66,6 +68,7 @@ export const openwhisprProvider: InferenceProvider = {
       screenContextApplied: result.screenContextApplied,
     });
 
+    if (result.cleanupApplied === true) onManagedCleanupApplied?.();
     return result.text;
   },
 };

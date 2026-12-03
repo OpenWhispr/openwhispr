@@ -114,7 +114,17 @@ test("cleanup validates completed provider output using the request's prompt set
     });
     window.electronAPI.processLocalReasoning = async () => ({ success: true, text: DUPLICATE });
     const row = { id: 123, text: RAW, raw_text: RAW };
-    window.electronAPI.retryTranscription = async () => ({ success: true, transcription: row });
+    useSettingsStore.setState({
+      translationSourceLanguage: "es",
+      preferredLanguage: "en",
+      customDictionary: ["Amaya", "a".repeat(60)],
+      sharedDictionaryHints: { space: ["Puebla"], workspace: ["Amaya"] },
+    });
+    let retrySettings;
+    window.electronAPI.retryTranscription = async (_id, settings) => {
+      retrySettings = settings;
+      return { success: true, transcription: row };
+    };
     window.electronAPI.updateTranscriptionText = async () =>
       assert.fail("rejected cleanup must not overwrite the row");
     const source = fs.readFileSync(
@@ -142,35 +152,70 @@ test("cleanup validates completed provider output using the request's prompt set
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     }).outputText;
     const settingsModule = await vite.ssrLoadModule("/stores/settingsStore.ts");
-    // The retry callback closes over this module-scope import (not a dynamic
-    // `import()`), so it must be supplied as a global rather than via `require`.
+    const { getEffectiveDictionaryWords, getKeytermDictionaryWords, limitBatchKeyterms } =
+      await vite.ssrLoadModule("/utils/snippets.ts");
+    // Supply the real imports the callback closes over in the renderer.
+    const { providerCleanupStandsIn } = await vite.ssrLoadModule("/helpers/dictationRouting.js");
+    const { allowsPersonalDictationCleanup, canUseAssemblyAiRewrite } = await vite.ssrLoadModule(
+      "/services/managedTranscription.ts"
+    );
     const { providerErrorToastProps } = await vite.ssrLoadModule("/utils/describeProviderError.ts");
+    const audioManagerModule = await vite.ssrLoadModule("/helpers/audioManager.js");
+    const enterpriseIdentityModule = await vite.ssrLoadModule("/stores/enterpriseIdentityStore.ts");
+    const { executeTranslationChain, shouldRunTranslateStep } = await vite.ssrLoadModule(
+      "/helpers/translationChain.js"
+    );
     const toasts = [];
     let displayedRow;
     const retry = vm.runInNewContext(`${code}\nretry`, {
       require: (id) => {
         if (id === "../services/ReasoningService") return { __esModule: true, default: service };
         if (id === "../stores/settingsStore") return settingsModule;
+        if (id === "../helpers/audioManager") return audioManagerModule;
         throw new Error(`Unexpected history retry import: ${id}`);
       },
       window,
+      captureInferenceOwner: enterpriseIdentityModule.captureInferenceOwner,
+      DICTATION_INFERENCE_SCOPES: enterpriseIdentityModule.DICTATION_INFERENCE_SCOPES,
+      getManagedScopeResolution: enterpriseIdentityModule.getManagedScopeResolution,
+      getEffectiveDictionaryWords,
+      getKeytermDictionaryWords,
+      user: { id: "account-a" },
+      ...(await vite.ssrLoadModule("/helpers/fourierPilotSelection.js")),
+      limitBatchKeyterms,
+      sarvamTranscriptLanguage: (await vite.ssrLoadModule("/utils/sarvam.js"))
+        .sarvamTranscriptLanguage,
       getSettings: settingsModule.getSettings,
       getManagedTranscriptionResolution: () => null,
       isTranscriptionContextAllowed: () => true,
       usePolicyStore,
       useCleanupModel: true,
       getAgentName: () => "OpenWhispr",
+      executeTranslationChain,
+      shouldRunTranslateStep,
+      logger: { warn() {} },
       hasTextContent: (text) => typeof text === "string" && text.trim().length > 0,
-      applyChineseScript: async (text) => text,
-      resolveChineseScriptTarget: () => null,
+      ...(await vite.ssrLoadModule("/utils/chineseScript.js")),
       updateInStore: (value) => {
         displayedRow = value;
       },
       toast: (value) => toasts.push(value),
       t: (key) => key,
       providerErrorToastProps,
+      providerCleanupStandsIn,
+      allowsPersonalDictationCleanup,
+      canUseAssemblyAiRewrite,
+      assertValidCleanupOutput: (await vite.ssrLoadModule("/utils/cleanupOutput.ts"))
+        .assertValidCleanupOutput,
     });
+    useSettingsStore.setState({ cloudTranscriptionProvider: "sarvam" });
     await retry(row.id);
+    assert.deepEqual(Array.from(retrySettings.keyterms), ["Amaya", "a".repeat(60), "Puebla"]);
+    useSettingsStore.setState({ cloudTranscriptionProvider: "assemblyai" });
+    await retry(row.id);
+    assert.equal(retrySettings.translationSourceLanguage, "es");
+    assert.equal(retrySettings.preferredLanguage, "en");
+    assert.deepEqual(Array.from(retrySettings.keyterms), ["Amaya", "a".repeat(50), "Puebla"]);
     assert.strictEqual(displayedRow, row);
     assert.ok(
       toasts.some(
@@ -181,11 +226,62 @@ test("cleanup validates completed provider output using the request's prompt set
 
     // A clean retry confirms without a description.
     toasts.length = 0;
+    window.localStorage.setItem("openwhispr:fourier-english:account-a", "1");
+    useSettingsStore.setState({
+      cloudTranscriptionMode: "openwhispr",
+      useLocalWhisper: false,
+      customDictionary: [],
+      sharedDictionaryHints: { space: [], workspace: [] },
+    });
     window.electronAPI.processLocalReasoning = async () => ({ success: true, text: RAW });
     await retry(row.id);
+    assert.equal(retrySettings.fourierAccount, "account-a");
     // Toasts are built in the vm's realm; copy them so deepEqual compares values.
     const shown = () => toasts.map((toast) => ({ ...toast }));
     assert.deepEqual(shown(), [{ title: "controlPanel.history.retrySuccess" }]);
+
+    // A provider rewrite is saved with its verbatim source when workspace policy allows it.
+    useSettingsStore.setState({ useCleanupModel: true, toneStyleEnabled: false });
+    window.electronAPI.retryTranscription = async () => ({
+      success: true,
+      transcription: row,
+      cleanedText: CLEAN,
+    });
+    window.electronAPI.updateTranscriptionText = async (id, text, rawText) => {
+      assert.deepEqual([id, text, rawText], [row.id, CLEAN, RAW]);
+      return { success: true, transcription: { ...row, text } };
+    };
+    await retry(row.id);
+    assert.equal(displayedRow.text, CLEAN);
+
+    // A bad provider rewrite must leave the retry's raw row intact.
+    const validRetry = window.electronAPI.retryTranscription;
+    window.electronAPI.retryTranscription = async () => ({
+      success: true,
+      transcription: row,
+      cleanedText: DUPLICATE,
+    });
+    toasts.length = 0;
+    await retry(row.id);
+    assert.strictEqual(displayedRow, row);
+    assert.ok(
+      toasts.some(
+        (toast) => toast.description === "hooks.audioRecording.errorDescriptions.cleanupDuplicated"
+      )
+    );
+    window.electronAPI.retryTranscription = validRetry;
+
+    // If policy changes after transcription, discard the returned rewrite.
+    const { managedPolicy } = require("../helpers/harness/policyFixtures");
+    usePolicyStore.setState({
+      status: "managed",
+      policy: managedPolicy({
+        llm: { allowedModes: ["local", "providers"], allowedByokProviders: ["openai"] },
+      }),
+    });
+    await retry(row.id);
+    assert.strictEqual(displayedRow, row);
+    usePolicyStore.setState({ status: "unmanaged", policy: null });
 
     // A partial result must say so, as dictation does, while still confirming the
     // retry or recovery the user asked for.
@@ -206,5 +302,114 @@ test("cleanup validates completed provider output using the request's prompt set
         JSON.stringify(options)
       );
     }
+
+    const chineseRaw = "這是繁體中文軟體";
+    const chineseClean = "这是为什么？";
+    useSettingsStore.setState({ preferredLanguage: "auto", chineseScriptPreference: "simplified" });
+    window.electronAPI.retryTranscription = async () => ({
+      success: true,
+      transcription: { ...row, text: chineseRaw, raw_text: chineseRaw },
+    });
+    window.electronAPI.processLocalReasoning = async () => ({ success: true, text: chineseClean });
+    const writes = [];
+    window.electronAPI.updateTranscriptionText = async (_id, text, rawText) => {
+      writes.push([text, rawText]);
+      return { success: true, transcription: { ...row, text, raw_text: rawText } };
+    };
+    await retry(row.id);
+    assert.deepEqual(writes, [[chineseClean, chineseRaw]]);
+    assert.equal(displayedRow.text, chineseClean);
+
+    // A failed write leaves the raw row eligible for its normal script conversion.
+    writes.length = 0;
+    window.electronAPI.updateTranscriptionText = async (_id, text, rawText) => {
+      writes.push([text, rawText]);
+      return text === chineseClean
+        ? { success: false }
+        : { success: true, transcription: { ...row, text, raw_text: rawText } };
+    };
+    await retry(row.id);
+    assert.deepEqual(writes, [
+      [chineseClean, chineseRaw],
+      ["这是繁体中文软件", chineseRaw],
+    ]);
+    assert.equal(displayedRow.text, "这是繁体中文软件");
+
+    // A translation retry whose translation left the cleanup reply keeps its script.
+    useSettingsStore.setState({
+      useDictationTranslation: true,
+      translationSourceLanguage: "auto",
+      translationTargetLanguage: "en",
+      translationMode: "local",
+      translationModel: "test-model",
+    });
+    window.electronAPI.retryTranscription = async () => ({
+      success: true,
+      transcription: { ...row, text: chineseRaw, raw_text: chineseRaw, route_kind: "translation" },
+    });
+    writes.length = 0;
+    window.electronAPI.updateTranscriptionText = async (_id, text, rawText) => {
+      writes.push([text, rawText]);
+      return { success: true, transcription: { ...row, text, raw_text: rawText } };
+    };
+    await retry(row.id);
+    assert.deepEqual(writes, [[chineseClean, chineseRaw]]);
+    assert.equal(displayedRow.text, chineseClean);
+
+    // Switching workspaces mid-cleanup in a translation retry aborts before translate runs.
+    const { useEnterpriseIdentityStore, inferenceRoutingKey } = enterpriseIdentityModule;
+    useEnterpriseIdentityStore.setState({
+      accountId: "member",
+      workspaceId: "workspace-a",
+      authGeneration: 1,
+      status: "ready",
+      managedScopes: ["dictationCleanup", "dictationTranslation"],
+      enforcedScopes: ["dictationCleanup", "dictationTranslation"],
+      config: {
+        workspaceId: "workspace-a",
+        generation: 1,
+        providers: [
+          {
+            provider: "anthropic",
+            mode: "managed_required",
+            allowManualSetup: false,
+            config: {
+              allowedModels: ["claude-sonnet-4-6"],
+              scopeDefaults: {
+                dictationCleanup: "claude-sonnet-4-6",
+                dictationTranslation: "claude-sonnet-4-6",
+              },
+            },
+          },
+        ],
+      },
+    });
+    assert.equal(inferenceRoutingKey("dictationCleanup"), "managed:member:workspace-a");
+    assert.equal(inferenceRoutingKey("dictationTranslation"), "managed:member:workspace-a");
+    const processCalls = [];
+    const origProcessText = service.processText.bind(service);
+    service.processText = async (_text, _model, _agent, config) => {
+      processCalls.push(config?.requestPurpose || "cleanup");
+      useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
+      throw new Error("cleanup failed on workspace switch");
+    };
+    toasts.length = 0;
+    writes.length = 0;
+    await retry(row.id);
+    service.processText = origProcessText;
+    useEnterpriseIdentityStore.setState({
+      accountId: null,
+      workspaceId: null,
+      managedScopes: [],
+      enforcedScopes: [],
+      config: null,
+    });
+    assert.deepEqual(
+      processCalls,
+      ["cleanup"],
+      "translation must not run in workspace B after workspace switch during cleanup"
+    );
+    assert.deepEqual(writes, []);
+    assert.deepEqual(toasts, []);
   });
 });

@@ -4,7 +4,7 @@
     "slug": "openwhispr-mobile",
     "scheme": "openwhispr",
     "owner": "gizmo-labs",
-    "version": "1.2.5",
+    "version": "1.3.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -75,6 +75,7 @@
       "./plugins/provider-networking/withProviderNetworking",
       "./plugins/ios-cxx-standard/withIosCxxStandard",
       "./plugins/pod-deployment-target/withPodDeploymentTarget",
+      "./modules/background-uploader/app.plugin",
       "./plugins/storekit/withStoreKitConfiguration",
       "./plugins/keyboard-extension/withKeyboardExtension",
       "./plugins/activity-extension/withActivityExtension",
@@ -102,7 +103,8 @@
           "userTrackingPermission": "Allow tracking to help us measure which ads lead to OpenWhispr installs and subscriptions. Your voice and text are never used for advertising."
         }
       ],
-      "react-native-appsflyer"
+      "react-native-appsflyer",
+      "./plugins/app-delegate-links/withAppDelegateLinks"
     ],
     "experiments": {
       "reactCompiler": true

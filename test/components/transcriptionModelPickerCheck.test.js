@@ -1,6 +1,15 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { act } = require("react");
 const { mountSettingsPanel } = require("../lib/settingsPanelHarness");
+const {
+  managedPolicy,
+  assemblyAiPolicy,
+  loadAssemblyAiDictationCatalog,
+  setManagedBedrockCleanup,
+} = require("../helpers/harness/policyFixtures");
+const { BYOK_API_KEYS } = require("../../src/config/secretKeys");
+const { bundledRegistryData } = require("../../src/models/registryData.js");
 
 const PICKER = "/components/TranscriptionModelPicker.tsx";
 const KEY = "common.apiKey";
@@ -59,6 +68,36 @@ test("a key is checked with the panel's model, or alone under a browsed tab", as
     apiKey: "sk-saved",
     model: "",
   });
+});
+
+// The tabs are a hand-kept list, and it does not fail loudly for a provider it does
+// not know: Settings shows no tab, or a tab with OpenAI's key field that checks with
+// OpenAI's key. The bundled catalog is read so the providers the app ships itself count.
+test("Settings gives every provider a tab, checked with credentials of its own", async (t) => {
+  // Each saved credential names its slot, so a check shows whose it carries.
+  const slots = [...BYOK_API_KEYS.map((key) => key.storeKey), "cortiClientId", "cortiClientSecret"];
+  const panel = await mount(t, {
+    secrets: Object.fromEntries(slots.map((slot) => [slot, `saved in ${slot}`])),
+  });
+
+  const checkedWith = new Map();
+  for (const { id } of bundledRegistryData.transcriptionProviders) {
+    const tabs = panel.find((node) => node.props?.providers?.some?.((tab) => tab.id === id));
+    assert.equal(tabs.length, 1, `${id} has no tab`);
+    await panel.selectTab(id);
+    await panel.wait(0);
+    const request = panel.requests().at(-1);
+    assert.equal(request.provider, id, `${id} is not checked`);
+    const credentials = Object.values(request).filter((value) =>
+      String(value).startsWith("saved in ")
+    );
+    assert.notEqual(credentials.length, 0, `${id} is checked without credentials`);
+    for (const credential of credentials) {
+      const owner = checkedWith.get(credential) ?? id;
+      assert.equal(owner, id, `${id} is checked with the credential ${owner} is, ${credential}`);
+      checkedWith.set(credential, id);
+    }
+  }
 });
 
 test("a hidden picker sends nothing until it is shown, then asks again", async (t) => {
@@ -495,4 +534,739 @@ test("Corti: leaving a field that was already saved lets no answer save one stil
   await panel.wait(500);
   await panel.answer({ success: false, errorCode: "network", unverified: true });
   assert.equal(panel.state().cortiTenant, "", "a half-typed tenant waits until it is left");
+});
+
+function localPicker(
+  t,
+  { policy, whisper = [], parakeet = [], capability = { supported: true }, overrides }
+) {
+  const list = (ids) => async () => ({
+    success: true,
+    models: ids.map((model) => ({ model, downloaded: true })),
+  });
+  return mount(t, {
+    policy,
+    overrides: { mode: "local", useLocalWhisper: true, ...overrides },
+    electronAPI: {
+      ...DOWNLOADS,
+      modelGetActiveDownloads: async () => [],
+      checkParakeetInstallation: async () => capability,
+      listWhisperModels: list(whisper),
+      listParakeetModels: list(parakeet),
+    },
+  });
+}
+const managedTranscription = (transcription) => ({
+  status: "managed",
+  appVersion: "1.11.1",
+  policy: managedPolicy({ transcription }),
+});
+const managedSpeech = (allowedLocalModels) =>
+  managedTranscription({ allowedModes: ["local", "providers"], allowedLocalModels });
+const localTabs = (panel) => panel.find((node) => node.props?.selectedId !== undefined)[0];
+const tabIds = (panel) => localTabs(panel).props.providers.map((tab) => tab.id);
+
+test("an unreadable Whisper row preserves the saved selection and leaves healthy rows usable", async (t) => {
+  const selections = [];
+  const panel = await mount(t, {
+    overrides: {
+      mode: "local",
+      selectedLocalProvider: "whisper",
+      selectedLocalModel: "base",
+      onLocalModelSelect: (model) => selections.push(model),
+    },
+    electronAPI: {
+      ...DOWNLOADS,
+      listWhisperModels: async () => ({
+        success: true,
+        models: [
+          { model: "base", downloaded: false, success: false, code: "EACCES" },
+          { model: "tiny", downloaded: true, success: true },
+        ],
+      }),
+    },
+  });
+  assert.deepEqual(selections, []);
+  assert.equal(panel.find((node) => node.props?.modelId === "base")[0].props.unavailable, true);
+  await act(async () => panel.find((node) => node.props?.modelId === "tiny")[0].props.onSelect());
+  assert.deepEqual(selections, ["tiny"]);
+});
+
+for (const [provider, model, unknown] of [
+  ["whisper", "base", "tiny"],
+  ["nvidia", "parakeet-tdt-0.6b-v3", "nemotron-speech-streaming-en-0.6b"],
+]) {
+  test(`Settings can delete unreadable ${provider} files without selecting or overwriting them`, async (t) => {
+    const deleted = [];
+    const selected = [];
+    const list = async () => ({
+      success: true,
+      models: [
+        deleted.length
+          ? { model, downloaded: false, success: true }
+          : { model, downloaded: false, success: false, filesPresent: true },
+        { model: unknown, downloaded: false, success: false },
+      ],
+    });
+    const remove = async (id) => {
+      deleted.push(id);
+      return { success: true };
+    };
+    const panel = await mount(t, {
+      overrides: {
+        mode: "local",
+        selectedLocalProvider: provider,
+        onLocalModelSelect: (id) => selected.push(id),
+      },
+      electronAPI: {
+        ...DOWNLOADS,
+        checkParakeetInstallation: async () => ({ supported: true }),
+        [provider === "whisper" ? "listWhisperModels" : "listParakeetModels"]: list,
+        [provider === "whisper" ? "deleteWhisperModel" : "deleteParakeetModel"]: remove,
+      },
+    });
+    const card = (id) => panel.find((node) => node.props?.modelId === id)[0];
+    const markup = (id) => require("react-dom/server").renderToStaticMarkup(card(id));
+    assert.match(markup(model), /aria-label="common.delete"/);
+    assert.doesNotMatch(markup(model), /common.download|common.active/);
+    assert.doesNotMatch(markup(unknown), /common.delete|common.download|common.active/);
+    await act(async () => card(model).props.onDelete());
+    const dialog = panel.find(
+      (node) => node.props?.open && typeof node.props.onConfirm === "function"
+    )[0];
+    await act(async () => dialog.props.onConfirm());
+    assert.deepEqual(deleted, [model]);
+    assert.deepEqual(selected, []);
+    await panel.setProps({ mode: "cloud" });
+    await panel.setProps({ mode: "local" });
+    assert.match(markup(model), /common.download/);
+  });
+}
+
+test("a failed inventory does not offer to download over unknown files", async (t) => {
+  const panel = await mount(t, {
+    overrides: { mode: "local", selectedLocalProvider: "whisper" },
+    electronAPI: {
+      ...DOWNLOADS,
+      listWhisperModels: async () => ({ success: false, models: [] }),
+      listParakeetModels: async () => {
+        throw new Error("inventory offline");
+      },
+    },
+  });
+  for (const [provider, model] of [
+    ["whisper", "base"],
+    ["nvidia", "parakeet-tdt-0.6b-v3"],
+  ]) {
+    await panel.selectTab(provider);
+    const card = panel.find((node) => node.props?.modelId === model)[0];
+    assert.doesNotMatch(
+      require("react-dom/server").renderToStaticMarkup(card),
+      /common.download|common.delete/
+    );
+  }
+});
+
+test("an unsupported, unapproved family remains browsable to delete its known files", async (t) => {
+  const model = "parakeet-tdt-0.6b-v3";
+  const panel = await mount(t, {
+    policy: managedSpeech(["base"]),
+    overrides: { mode: "local", selectedLocalProvider: "whisper" },
+    electronAPI: {
+      ...DOWNLOADS,
+      checkParakeetInstallation: async () => ({ supported: false }),
+      listWhisperModels: async () => ({ success: true, models: [] }),
+      listParakeetModels: async () => ({
+        success: true,
+        models: [{ model, downloaded: false, success: false, filesPresent: true }],
+      }),
+    },
+  });
+  assert.deepEqual(tabIds(panel), ["whisper", "nvidia"]);
+  await panel.selectTab("nvidia");
+  const card = panel.find((node) => node.props?.modelId === model)[0];
+  assert.match(
+    require("react-dom/server").renderToStaticMarkup(card),
+    /aria-label="common.delete"/
+  );
+});
+
+test("opening Note Recording leaves a missing Whisper selection for the user to replace", async (t) => {
+  const selections = [];
+  const panel = await mount(t, {
+    overrides: {
+      transcriptionContext: "meeting",
+      mode: "local",
+      selectedLocalProvider: "whisper",
+      selectedLocalModel: "base",
+      onLocalModelSelect: (model) => selections.push(model),
+    },
+    electronAPI: {
+      ...DOWNLOADS,
+      listWhisperModels: async () => ({
+        success: true,
+        models: [
+          { model: "base", downloaded: false },
+          { model: "tiny", downloaded: true },
+        ],
+      }),
+    },
+  });
+  assert.deepEqual(selections, []);
+  const replacement = panel.find((node) => node.props?.modelId === "tiny")[0];
+  await act(async () => replacement.props.onSelect());
+  assert.deepEqual(selections, ["tiny"]);
+});
+
+test("a restricted member sees only families with an approved or installed model", async (t) => {
+  const panel = await localPicker(t, {
+    policy: managedSpeech(["base"]),
+    parakeet: ["parakeet-tdt-0.6b-v3"],
+    overrides: { selectedLocalProvider: "whisper", selectedLocalModel: "base" },
+  });
+  assert.deepEqual(tabIds(panel), ["whisper", "nvidia"]);
+  await panel.selectTab("nvidia");
+  assert.equal(localTabs(panel).props.selectedId, "nvidia", "the blocked model can be deleted");
+  const card = panel.find((node) => node.props?.modelId === "parakeet-tdt-0.6b-v3")[0];
+  assert.equal(card.props.policyBlocked, true);
+});
+
+test("a saved family with nothing approved opens on an approved tab without saving", async (t) => {
+  const selected = [];
+  const panel = await localPicker(t, {
+    policy: managedSpeech(["base"]),
+    overrides: {
+      selectedLocalProvider: "nvidia",
+      selectedLocalModel: "orukeet-v0.1.0",
+      onLocalProviderSelect: (id) => selected.push(id),
+      onLocalModelSelect: (id) => selected.push(id),
+    },
+  });
+  assert.deepEqual(tabIds(panel), ["whisper"]);
+  assert.equal(localTabs(panel).props.selectedId, "whisper");
+  assert.deepEqual(selected, []);
+});
+
+for (const transcriptionContext of ["meeting", "upload"]) {
+  test(`the ${transcriptionContext} picker filters its tabs the same way`, async (t) => {
+    const panel = await localPicker(t, {
+      policy: managedSpeech(["orukeet-v0.1.0"]),
+      overrides: { transcriptionContext, selectedLocalProvider: "whisper", selectedLocalModel: "" },
+    });
+    assert.deepEqual(tabIds(panel), ["oruk"]);
+    assert.equal(localTabs(panel).props.selectedId, "oruk");
+  });
+}
+
+test("a guest keeps every tab", async (t) => {
+  const panel = await localPicker(t, {
+    overrides: { selectedLocalProvider: "whisper", selectedLocalModel: "" },
+  });
+  assert.deepEqual(tabIds(panel), ["oruk", "whisper", "nvidia", "cohere"]);
+});
+
+test("an unsupported Mac reroutes a blank sherpa selection to Whisper", async (t) => {
+  const selected = [];
+  await localPicker(t, {
+    capability: { supported: false, minimumMacOSVersion: "15.5" },
+    overrides: {
+      selectedLocalProvider: "nvidia",
+      selectedLocalModel: "",
+      onLocalProviderSelect: (id) => selected.push(id),
+    },
+  });
+  assert.equal(selected[0], "whisper");
+});
+
+test("an unsupported Mac leaves a policy-blocked sherpa selection saved", async (t) => {
+  const selected = [];
+  await localPicker(t, {
+    policy: managedSpeech(["base"]),
+    capability: { supported: false, minimumMacOSVersion: "15.5" },
+    overrides: {
+      selectedLocalProvider: "nvidia",
+      selectedLocalModel: "parakeet-tdt-0.6b-v3",
+      onLocalProviderSelect: (id) => selected.push(id),
+    },
+  });
+  assert.deepEqual(selected, []);
+});
+
+// Settings mounts the Dictation, Note Recording and Upload pickers at once, so a picker
+// that saved its own correction rewrote a tab nobody opened (#3100). Note Recording and
+// Upload save nothing until a model is picked: a blank provider runs on dictation's, and
+// one the tab can't use is named rather than replaced.
+const dictating = (provider, model, extra = {}) => ({
+  // Latched, or loading the store copies dictation's provider into Note Recording.
+  meetingFollowsTranscription: "false",
+  meetingFollowsReasoning: "false",
+  isSignedIn: "false",
+  transcriptionMode: "providers",
+  cloudTranscriptionMode: "byok",
+  cloudTranscriptionProvider: provider,
+  cloudTranscriptionModel: model,
+  ...extra,
+});
+async function scopePicker(t, context, { provider = "", model = "", ...options } = {}) {
+  const saves = [];
+  const panel = await mount(t, {
+    ...options,
+    overrides: {
+      transcriptionContext: context,
+      streamingOnly: context === "meeting",
+      selectedCloudProvider: provider,
+      selectedCloudModel: model,
+      onCloudProviderSelect: (value) => saves.push(["provider", value]),
+      onCloudModelSelect: (value) => saves.push(["model", value]),
+    },
+  });
+  await panel.wait(0);
+  return { panel, saves };
+}
+const savedPair = (panel, context) => [
+  panel.state()[`${context}CloudTranscriptionProvider`],
+  panel.state()[`${context}CloudTranscriptionModel`],
+];
+const shownTab = (panel) =>
+  panel.find((node) => Array.isArray(node.props?.providers) && node.props.selectedId)[0].props
+    .selectedId;
+const shownModel = (panel) =>
+  panel.find((node) => typeof node.props?.onModelSelect === "function")[0].props.selectedModel;
+// The harness's `t` returns the key followed by its interpolation values.
+const unavailableNotice = (panel) =>
+  panel.find(
+    (node) =>
+      typeof node.props?.children === "string" &&
+      node.props.children.startsWith("transcription.providerUnavailable")
+  )[0]?.props.children;
+
+test("a blank Note Recording provider shows dictation's and saves nothing, even hidden", async (t) => {
+  for (const visible of [false, true]) {
+    await t.test(visible ? "shown" : "hidden", async (t) => {
+      const { panel, saves } = await scopePicker(t, "meeting", {
+        settings: dictating("deepgram", "nova-3"),
+        visible,
+      });
+      assert.deepEqual(saves, []);
+      assert.deepEqual(savedPair(panel, "meeting"), ["", ""]);
+      assert.equal(shownTab(panel), "deepgram");
+      assert.equal(shownModel(panel), "nova-3", "what runs is what is selected");
+      assert.equal(unavailableNotice(panel), undefined);
+    });
+  }
+});
+
+test("a blank Upload provider shows what uploads run on and saves nothing", async (t) => {
+  await t.test("dictation's provider", async (t) => {
+    const { panel, saves } = await scopePicker(t, "upload", {
+      settings: dictating("groq", "whisper-large-v3-turbo"),
+    });
+    assert.deepEqual(saves, []);
+    assert.deepEqual(savedPair(panel, "upload"), ["", ""]);
+    assert.equal(shownTab(panel), "groq");
+    assert.equal(shownModel(panel), "whisper-large-v3-turbo");
+  });
+  await t.test("dictation's own server stays the upload server", async (t) => {
+    const { panel, saves } = await scopePicker(t, "upload", {
+      settings: dictating("custom", "my-whisper", {
+        cloudTranscriptionBaseUrl: "https://stt.example.test/v1",
+      }),
+    });
+    assert.deepEqual(saves, []);
+    assert.deepEqual(savedPair(panel, "upload"), ["", ""]);
+    assert.equal(shownTab(panel), "custom");
+    assert.equal(panel.field(MODEL).props.value, "my-whisper");
+  });
+  await t.test("a live-only dictation provider leaves uploads on OpenAI", async (t) => {
+    const { panel, saves } = await scopePicker(t, "upload", {
+      settings: dictating("deepgram", "nova-3"),
+    });
+    assert.deepEqual(saves, []);
+    assert.equal(shownTab(panel), "openai");
+    assert.equal(shownModel(panel), "gpt-transcribe");
+    assert.equal(unavailableNotice(panel), undefined);
+  });
+});
+
+test("a provider the tab can't use is named, not replaced", async (t) => {
+  await t.test("Note Recording set to Groq by onboarding", async (t) => {
+    const { panel, saves } = await scopePicker(t, "meeting", {
+      provider: "groq",
+      model: "whisper-large-v3-turbo",
+      settings: dictating("groq", "whisper-large-v3-turbo", {
+        meetingCloudTranscriptionProvider: "groq",
+        meetingCloudTranscriptionModel: "whisper-large-v3-turbo",
+      }),
+    });
+    assert.deepEqual(saves, []);
+    assert.deepEqual(savedPair(panel, "meeting"), ["groq", "whisper-large-v3-turbo"]);
+    assert.equal(shownTab(panel), "openai");
+    assert.equal(shownModel(panel), "", "nothing is selected while Groq is saved");
+    assert.equal(unavailableNotice(panel), 'transcription.providerUnavailable {"provider":"Groq"}');
+
+    await panel.selectTab("deepgram");
+    assert.equal(unavailableNotice(panel), undefined, "a browsed tab is the user's own choice");
+  });
+  await t.test("blank Note Recording under a dictation provider it can't use", async (t) => {
+    const { panel, saves } = await scopePicker(t, "meeting", {
+      settings: dictating("groq", "whisper-large-v3-turbo"),
+    });
+    assert.deepEqual(saves, []);
+    assert.equal(unavailableNotice(panel), 'transcription.providerUnavailable {"provider":"Groq"}');
+  });
+  await t.test("Upload set to a live-only provider", async (t) => {
+    const { panel, saves } = await scopePicker(t, "upload", {
+      provider: "deepgram",
+      model: "nova-3",
+      settings: dictating("deepgram", "nova-3", {
+        uploadCloudTranscriptionProvider: "deepgram",
+        uploadCloudTranscriptionModel: "nova-3",
+      }),
+    });
+    assert.deepEqual(saves, []);
+    assert.equal(shownModel(panel), "");
+    assert.equal(
+      unavailableNotice(panel),
+      'transcription.providerUnavailable {"provider":"Deepgram"}'
+    );
+  });
+  for (const context of ["meeting", "upload"]) {
+    await t.test(`${context} left on OpenWhispr Cloud by onboarding`, async (t) => {
+      const { panel, saves } = await scopePicker(t, context, {
+        provider: "openwhispr",
+        settings: dictating("groq", "whisper-large-v3-turbo", {
+          [`${context}CloudTranscriptionProvider`]: "openwhispr",
+        }),
+      });
+      assert.deepEqual(saves, []);
+      assert.deepEqual(savedPair(panel, context), ["openwhispr", ""]);
+      assert.equal(
+        unavailableNotice(panel),
+        'transcription.providerUnavailable {"provider":"settingsPage.transcription.modes.openwhispr"}'
+      );
+    });
+  }
+});
+
+test("picking a model on an inherited tab saves the provider with it", async (t) => {
+  const { panel, saves } = await scopePicker(t, "meeting", {
+    settings: dictating("deepgram", "nova-3"),
+  });
+  await panel.selectModel("nova-3");
+  assert.equal(panel.state().meetingCloudTranscriptionProvider, "deepgram");
+  assert.deepEqual(saves, [["model", "nova-3"]]);
+});
+
+test("a managed policy shows the provider it runs for a blank Note Recording one", async (t) => {
+  const { panel, saves } = await scopePicker(t, "meeting", {
+    settings: dictating("groq", "whisper-large-v3-turbo", { isSignedIn: "true" }),
+    policy: managedTranscription({
+      allowedModes: ["providers"],
+      allowedByokProviders: ["deepgram"],
+    }),
+  });
+  assert.deepEqual(saves, []);
+  assert.equal(shownTab(panel), "deepgram");
+  assert.equal(shownModel(panel), "nova-3");
+  assert.equal(unavailableNotice(panel), undefined);
+});
+
+// The harness's `t` returns the key followed by its interpolation values.
+const HINT_KEYS = [
+  "transcription.browsedProviderHint",
+  "transcription.browsedCustomHint",
+  "transcription.customInUseHint",
+];
+const hint = (panel) =>
+  panel.find(
+    (node) =>
+      typeof node.props?.children === "string" &&
+      HINT_KEYS.some((key) => node.props.children.startsWith(key))
+  )[0]?.props.children;
+const managedProviders = (allowedByokProviders) =>
+  managedTranscription({ allowedModes: ["providers"], allowedByokProviders });
+
+test("a browsed tab says the saved provider stays in use until a model is picked", async (t) => {
+  const panel = await mount(t, {
+    settings: {
+      meetingCloudTranscriptionProvider: "openai",
+      meetingCloudTranscriptionModel: "gpt-4o-mini-transcribe",
+    },
+    overrides: {
+      transcriptionContext: "meeting",
+      streamingOnly: true,
+      selectedCloudProvider: "openai",
+      selectedCloudModel: "gpt-4o-mini-transcribe",
+    },
+  });
+  assert.equal(hint(panel), undefined, "the saved provider's own tab needs no hint");
+
+  await panel.selectTab("deepgram");
+  assert.equal(
+    hint(panel),
+    'transcription.browsedProviderHint {"current":"OpenAI","provider":"Deepgram"}'
+  );
+  assert.equal(panel.state().meetingCloudTranscriptionProvider, "openai", "browsing saves nothing");
+
+  await panel.selectTab("openai");
+  assert.equal(hint(panel), undefined, "browsing back to the saved tab clears it");
+
+  await panel.selectTab("deepgram");
+  await panel.selectModel("nova-3");
+  assert.equal(panel.state().meetingCloudTranscriptionProvider, "deepgram");
+  await panel.setProps({ selectedCloudProvider: "deepgram", selectedCloudModel: "nova-3" });
+  assert.equal(hint(panel), undefined, "a picked model saves the tab");
+});
+
+test("under a managed policy, the line names the provider the policy runs", async (t) => {
+  // OpenAI stays saved, but the policy refuses it and runs Groq, the first one it allows.
+  const panel = await mount(t, {
+    policy: managedProviders(["groq", "deepgram"]),
+    settings: { transcriptionMode: "providers" },
+    overrides: { selectedCloudProvider: "openai", selectedCloudModel: "gpt-4o-mini-transcribe" },
+  });
+  await panel.selectTab("deepgram");
+  assert.equal(
+    hint(panel),
+    'transcription.browsedProviderHint {"current":"Groq","provider":"Deepgram"}'
+  );
+  await panel.selectTab("groq");
+  assert.equal(hint(panel), undefined, "Groq is already in use");
+});
+
+test("a blank Note Recording provider names the dictation provider it runs on", async (t) => {
+  // Note Recording was never set, so it runs on dictation's Deepgram while the picker
+  // shows its first tab; a managed policy leaves that unsaved. The latched flag keeps
+  // the store's load from copying dictation's provider in.
+  const panel = await mount(t, {
+    policy: managedProviders(["openai", "deepgram"]),
+    settings: {
+      meetingFollowsTranscription: "false",
+      meetingTranscriptionMode: "providers",
+      cloudTranscriptionProvider: "deepgram",
+      cloudTranscriptionModel: "nova-3",
+    },
+    overrides: {
+      transcriptionContext: "meeting",
+      streamingOnly: true,
+      selectedCloudProvider: "",
+      selectedCloudModel: "",
+    },
+  });
+  assert.equal(panel.state().meetingCloudTranscriptionProvider, "");
+  await panel.selectTab("openai");
+  assert.equal(
+    hint(panel),
+    'transcription.browsedProviderHint {"current":"Deepgram","provider":"OpenAI"}'
+  );
+  await panel.selectTab("deepgram");
+  assert.equal(hint(panel), undefined, "Deepgram is already in use");
+});
+
+test("Dictation Settings keeps a working inherited Note Recording route when selecting Scribe", async (t) => {
+  // Legacy BYOK users could keep the default OpenAI provider without writing a provider key.
+  const panel = await mount(t, {
+    settings: { _providerSettingsMigrated: "", cloudTranscriptionMode: "byok" },
+    overrides: { selectedCloudProvider: "openai", selectedCloudModel: "gpt-4o-mini-transcribe" },
+  });
+  await panel.setProps({ onCloudModelSelect: panel.state().setCloudTranscriptionModel });
+  const { selectResolvedMeetingTranscription } = await panel.vite.ssrLoadModule(
+    "/stores/settingsStore.ts"
+  );
+  const { getMeetingStreamingTranscriptionProviders } = await panel.vite.ssrLoadModule(
+    "/models/ModelRegistry.ts"
+  );
+  const { resolveMeetingTranscriptionOptions } =
+    await import("../../src/helpers/meetingTranscriptionRouting.js");
+  const recording = () => {
+    const meeting = selectResolvedMeetingTranscription(panel.state());
+    return resolveMeetingTranscriptionOptions({
+      transcriptionMode: meeting.transcriptionMode,
+      selectedProvider: meeting.cloudTranscriptionProvider,
+      selectedModel: meeting.cloudTranscriptionModel,
+      byokProviders: getMeetingStreamingTranscriptionProviders(),
+    });
+  };
+
+  assert.equal(recording().provider, "openai-realtime");
+  await panel.selectTab("deepgram");
+  await panel.selectModel("nova-3");
+  assert.equal(panel.state().meetingCloudTranscriptionProvider, "");
+  assert.equal(panel.state().meetingCloudTranscriptionModel, "");
+  const deepgramRecording = recording();
+  assert.equal(deepgramRecording.provider, "deepgram-realtime");
+  assert.equal(deepgramRecording.model, "nova-3");
+
+  await panel.setProps({ selectedCloudProvider: "deepgram", selectedCloudModel: "nova-3" });
+  await panel.selectTab("elevenlabs");
+  await panel.selectModel("scribe_v2");
+  assert.equal(panel.state().cloudTranscriptionProvider, "elevenlabs");
+  assert.equal(panel.state().cloudTranscriptionModel, "scribe_v2");
+  assert.deepEqual(recording(), deepgramRecording);
+  assert.equal(localStorage.getItem("meetingCloudTranscriptionProvider"), "deepgram");
+  assert.equal(localStorage.getItem("meetingCloudTranscriptionModel"), "nova-3");
+});
+
+test("a browsed Custom tab asks for a model name while the saved provider runs", async (t) => {
+  const panel = await mount(t, {
+    overrides: { selectedCloudProvider: "openai", selectedCloudModel: "gpt-4o-mini-transcribe" },
+  });
+  await panel.selectTab("custom");
+  assert.equal(hint(panel), 'transcription.browsedCustomHint {"current":"OpenAI"}');
+});
+
+test("a custom endpoint in use is named as one", async (t) => {
+  const endpoint = "https://stt.example.com/v1";
+  const panel = await mount(t, {
+    settings: {
+      cloudTranscriptionProvider: "custom",
+      cloudTranscriptionModel: "whisper-1",
+      cloudTranscriptionBaseUrl: endpoint,
+    },
+    overrides: {
+      selectedCloudProvider: "custom",
+      selectedCloudModel: "whisper-1",
+      cloudTranscriptionBaseUrl: endpoint,
+    },
+  });
+  await panel.selectTab("openai");
+  assert.equal(hint(panel), 'transcription.customInUseHint {"provider":"OpenAI"}');
+});
+
+test("ElevenLabs shows the dictionary surcharge on dictation and Note Recording", async (t) => {
+  const panel = await mount(t, {
+    overrides: { selectedCloudProvider: "elevenlabs", selectedCloudModel: "scribe_v3" },
+  });
+  const notices = () =>
+    panel.find((node) => node.props?.children === "transcription.elevenlabs.keytermsNote");
+  assert.equal(notices().length, 1);
+  await panel.setProps({
+    transcriptionContext: "meeting",
+    streamingOnly: true,
+    selectedCloudModel: "scribe_v3_live",
+  });
+  assert.equal(notices().length, 1);
+  await panel.setProps({
+    transcriptionContext: "upload",
+    streamingOnly: false,
+    selectedCloudModel: "scribe_v3",
+  });
+  assert.equal(notices().length, 0);
+});
+
+test("AssemblyAI Dictation needs LLM approval to appear or save, while realtime stays selectable", async (t) => {
+  const selected = [];
+  const panel = await mount(t, {
+    policy: assemblyAiPolicy(true, true),
+    overrides: {
+      selectedCloudProvider: "assemblyai",
+      selectedCloudModel: "dictation",
+      onCloudModelSelect: (id) => selected.push(id),
+    },
+  });
+  await require("react").act(() => loadAssemblyAiDictationCatalog(panel.vite));
+  const list = () => panel.find((node) => typeof node.props?.onModelSelect === "function")[0].props;
+  const ids = () => list().models.map((model) => model.value);
+  assert.ok(ids().includes("dictation"));
+  const staleSelect = list().onModelSelect;
+  await panel.selectModel("dictation");
+  await panel.setPolicy(assemblyAiPolicy(true, false));
+  assert.ok(!ids().includes("dictation"));
+  staleSelect("dictation");
+  assert.ok(ids().includes("universal-3-6-pro"));
+  await panel.selectModel("universal-3-6-pro");
+  await panel.setPolicy(assemblyAiPolicy(false, true));
+  staleSelect("dictation");
+  await panel.setPolicy(assemblyAiPolicy(true, true));
+  await require("react").act(() => setManagedBedrockCleanup(panel.vite));
+  assert.ok(!ids().includes("dictation"));
+  staleSelect("dictation");
+  await panel.selectModel("universal-3-6-pro");
+  assert.deepEqual(selected, ["dictation", "universal-3-6-pro", "universal-3-6-pro"]);
+});
+
+test("the dictation picker explains the current cleanup setting only for selected AssemblyAI batch dictation", async (t) => {
+  const panel = await mount(t, {
+    overrides: { selectedCloudProvider: "assemblyai", selectedCloudModel: "dictation" },
+    secrets: {
+      transcriptionMode: "providers",
+      useLocalWhisper: false,
+      cloudTranscriptionMode: "byok",
+      cloudTranscriptionProvider: "assemblyai",
+      cloudTranscriptionModel: "dictation",
+      useCleanupModel: true,
+    },
+  });
+  await require("react").act(() => loadAssemblyAiDictationCatalog(panel.vite));
+  const hint = () =>
+    panel.find(
+      (n) =>
+        typeof n.props?.children === "string" &&
+        n.props.children.startsWith("settingsPage.aiModels.assemblyAiCleanup.picker")
+    )[0]?.props.children;
+  assert.equal(hint(), "settingsPage.aiModels.assemblyAiCleanup.pickerOn");
+  await panel.setStore({ useCleanupModel: false });
+  assert.equal(hint(), "settingsPage.aiModels.assemblyAiCleanup.pickerOff");
+  await panel.selectTab("openai");
+  assert.equal(hint(), undefined);
+  await panel.selectTab("assemblyai");
+  await panel.setProps({ transcriptionContext: "upload" });
+  assert.equal(hint(), undefined);
+});
+
+test("Sarvam defaults to code-mixed output and saves the selected mode", async (t) => {
+  const panel = await mount(t, {
+    overrides: { selectedCloudProvider: "sarvam", selectedCloudModel: "saaras:v4" },
+  });
+  assert.equal(panel.state().sarvamMode, "codemix");
+  for (const mode of ["transcribe", "translate", "verbatim", "translit", "codemix"]) {
+    await panel.choose(mode);
+    assert.equal(panel.state().sarvamMode, mode);
+  }
+});
+
+test("a user who never chose a Sarvam mode stores none, so a new default reaches them", async (t) => {
+  const panel = await mount(t, {
+    overrides: { selectedCloudProvider: "sarvam", selectedCloudModel: "saaras:v4" },
+  });
+  await panel.setProps({ transcriptionContext: "upload" });
+  assert.equal(panel.state().uploadSarvamMode, "codemix");
+  assert.equal(localStorage.getItem("meetingSarvamMode"), null);
+  assert.equal(localStorage.getItem("uploadSarvamMode"), null);
+});
+
+test("each Sarvam picker preserves its own output mode after upgrading a shared preference", async (t) => {
+  const panel = await mount(t, {
+    overrides: { selectedCloudProvider: "sarvam", selectedCloudModel: "saaras:v4" },
+    settings: { sarvamMode: "translate", meetingSarvamMode: "translit" },
+  });
+  const selectedMode = () =>
+    panel.find((node) => typeof node.props?.onValueChange === "function")[0].props.value;
+  await panel.setProps({ transcriptionContext: "upload" });
+  assert.equal(selectedMode(), "translate");
+  await panel.choose("verbatim");
+  await panel.setProps({ transcriptionContext: "meeting" });
+  assert.equal(selectedMode(), "translit");
+  await panel.choose("codemix");
+  await panel.setProps({ transcriptionContext: "dictation" });
+  assert.equal(selectedMode(), "translate");
+  assert.equal(localStorage.getItem("meetingSarvamMode"), "codemix");
+  assert.equal(localStorage.getItem("uploadSarvamMode"), "verbatim");
+});
+
+test("a new dictation mode stays in dictation when Settings reopens", async (t) => {
+  const panel = await mount(t, {
+    overrides: { selectedCloudProvider: "sarvam", selectedCloudModel: "saaras:v4" },
+  });
+  await panel.choose("translate");
+  await panel.unmount();
+
+  panel.vite.moduleGraph.invalidateAll();
+  const { useSettingsStore } = await panel.vite.ssrLoadModule("/stores/settingsStore.ts");
+  const settings = useSettingsStore.getState();
+  assert.equal(settings.sarvamMode, "translate");
+  assert.equal(settings.meetingSarvamMode, "codemix");
+  assert.equal(settings.uploadSarvamMode, "codemix");
+  assert.equal(localStorage.getItem("meetingSarvamMode"), null);
+  assert.equal(localStorage.getItem("uploadSarvamMode"), null);
 });

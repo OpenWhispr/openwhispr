@@ -28,6 +28,7 @@ import {
   selectedRect,
 } from "@tiptap/pm/tables";
 import { escapeTableCellPipes, parseTableHeaderRow } from "../../utils/markdownTable";
+import { prepareSerializerState } from "./editorBlocks/editorBlockExtensions";
 
 // Notes are stored as Markdown, and a GFM pipe table holds only a header row
 // followed by body rows of one-line cells. These extensions keep every table in
@@ -256,8 +257,8 @@ function buildTable(schema: Schema, labels: string[], bodyRows: number): ProseMi
   return table.create(null, [header, ...body]);
 }
 
-/** An empty top-level line: the formatting toolbar shows there, and Insert table replaces it. */
-export const isOnEmptyLine = ({ empty, $from }: Selection) =>
+/** An empty top-level line, which Insert table replaces. */
+const isOnEmptyLine = ({ empty, $from }: Selection) =>
   empty &&
   $from.depth === 1 &&
   $from.parent.type.name === "paragraph" &&
@@ -293,6 +294,7 @@ const MarkdownTable = Table.extend({
           const CellState = state.constructor as MarkdownSerializerStateClass;
           const renderCell = (cell: ProseMirrorNode) => {
             const cellState = new CellState(state.nodes, state.marks, state.options);
+            prepareSerializerState(cellState as any);
             // Mid-line, so a leading "-", "+" or "1." is not escaped.
             cellState.renderInline(cell.firstChild, false);
             return escapeTableCellPipes(cellState.out);

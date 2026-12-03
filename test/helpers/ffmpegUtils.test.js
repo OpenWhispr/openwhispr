@@ -6,7 +6,12 @@ const {
   parseWavFormat,
   isPcm16Mono16kWav,
   wavToFloat32Samples,
+  splitAudioFile,
+  convertToPcm16,
+  convertToWav,
+  getFFmpegPath,
 } = require("../../src/helpers/ffmpegUtils");
+const { UPLOAD_AUDIO_EXTENSIONS } = require("../../src/constants/uploadAudioFormats.json");
 const { wavHeader, pcm16Mono16kWav, insertWavChunk } = require("./harness/wavFixtures");
 
 test("parseFfmpegDuration reads the input duration from ffmpeg output", () => {
@@ -62,3 +67,140 @@ for (const [name, input] of [
     );
   });
 }
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+
+const ffmpegPath = getFFmpegPath();
+
+test(
+  "Sarvam and speaker detection use the same default audio track",
+  { skip: !ffmpegPath },
+  async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-default-track-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const source = path.join(dir, "meeting.mkv");
+    execFileSync(ffmpegPath, [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "anullsrc=r=16000:cl=mono",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=900:sample_rate=16000",
+      "-t",
+      "1",
+      "-map",
+      "0:a",
+      "-map",
+      "1:a",
+      "-c:a",
+      "pcm_s16le",
+      "-disposition:a:0",
+      "0",
+      "-disposition:a:1",
+      "default",
+      source,
+    ]);
+    const pcm = path.join(dir, "transcription.pcm");
+    const wav = path.join(dir, "diarization.wav");
+    await convertToPcm16(source, pcm);
+    await convertToWav(source, wav);
+    const samples = fs.readFileSync(pcm);
+    const diarizationSamples = fs.readFileSync(wav).subarray(-32000);
+    assert.ok(diarizationSamples.some((sample) => sample !== 0));
+    assert.ok(samples.equals(diarizationSamples), "transcription must decode the default track");
+  }
+);
+
+// ffmpeg -i with no output exits non-zero; the stream listing is on stderr.
+function streamsOf(file) {
+  try {
+    execFileSync(ffmpegPath, ["-hide_banner", "-i", file], { stdio: ["ignore", "ignore", "pipe"] });
+  } catch (error) {
+    return error.stderr.toString();
+  }
+  return "";
+}
+
+// Without -vn ffmpeg maps the video track, encodes every frame to PNG and
+// embeds one in the first piece (13.4 s vs 0.36 s for 2 min of 720p WebM). It
+// also copies the file's tags into every piece: a user's titles, comments or a
+// phone video's location would ride along to the provider, and a large tag
+// makes an end-of-file sliver look like real audio.
+test(
+  "audio-only splitting keeps video frames and file tags out of every piece",
+  { skip: !ffmpegPath && "no ffmpeg binary available" },
+  async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-split-audio-only-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const source = path.join(dir, "screen.mp4");
+    execFileSync(ffmpegPath, [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc=duration=2.5:size=64x64:rate=10",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:duration=2.5",
+      "-c:v",
+      "mpeg4",
+      "-c:a",
+      "aac",
+      "-shortest",
+      "-metadata",
+      "title=Board meeting",
+      "-metadata",
+      `comment=${"x".repeat(10_000)}`,
+      "-f",
+      "mp4",
+      "-y",
+      source,
+    ]);
+    const out = path.join(dir, "pieces");
+    fs.mkdirSync(out);
+
+    const { chunkPaths } = await splitAudioFile(source, out, {
+      segmentDuration: 1,
+      audioOnly: true,
+    });
+
+    assert.ok(chunkPaths.length >= 2, `expected several pieces, got ${chunkPaths.length}`);
+    for (const piece of chunkPaths) {
+      const name = path.basename(piece);
+      const info = streamsOf(piece);
+      assert.doesNotMatch(info, /Video:/, `${name} carries a video frame`);
+      assert.doesNotMatch(info, /Board meeting/, `${name} carries the file's tags`);
+    }
+  }
+);
+
+test(
+  "every upload format this ffmpeg can write passes the self-contained-media allow-list",
+  { skip: !ffmpegPath && "no ffmpeg binary available" },
+  async (t) => {
+    const { spawnSync } = require("node:child_process");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-ffmpeg-formats-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const written = [];
+    for (const extension of UPLOAD_AUDIO_EXTENSIONS) {
+      const source = path.join(dir, `tone.${extension}`);
+      const tone = ["-f", "lavfi", "-i", "sine=frequency=440:duration=1"];
+      if (spawnSync(ffmpegPath, ["-y", ...tone, source]).status !== 0) continue;
+      written.push(extension);
+      await assert.doesNotReject(
+        convertToPcm16(source, path.join(dir, `${extension}.pcm`)),
+        `.${extension} is rejected`
+      );
+    }
+    for (const extension of ["ac3", "au", "wv"]) assert.ok(written.includes(extension));
+  }
+);

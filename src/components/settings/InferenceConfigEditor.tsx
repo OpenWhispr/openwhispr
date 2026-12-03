@@ -1,4 +1,5 @@
-import { useCallback } from "react";
+import { useRegistryVersion } from "../../hooks/useRegistryVersion";
+import { useCallback, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useTranslation } from "react-i18next";
 import { Cloud, Key, Cpu, Network, Building2, ShieldCheck, AlertTriangle } from "../icons";
@@ -29,7 +30,11 @@ import { enterpriseProviderName } from "../../models/ModelRegistry";
 import { AUTO_REASONING_EFFORT, isReasoningEffortSupported } from "../../models/reasoningEffort";
 import { selectableReasoningEffort } from "../../services/ai/chatRequestBody";
 import { offersThinkingToggle } from "../../services/ai/thinkingSuppression";
-import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
+import {
+  setManagedAnthropicModel,
+  useManagedScopeResolution,
+} from "../../stores/enterpriseIdentityStore";
+import { requiresManagedAnthropic } from "../../stores/policyRules";
 import { modeSwitchPatch } from "../../utils/llmModeSwitch";
 import { requestSignIn } from "../../utils/requestSignIn";
 import TestConnectionButton from "../TestConnectionButton";
@@ -41,6 +46,8 @@ const AUTO_REASONING_EFFORT_VALUE = "__auto__";
 
 interface InferenceConfigEditorProps {
   scope: InferenceScope;
+  selectedLabel?: string;
+  localPickerRef?: RefObject<HTMLDivElement | null>;
   onModeChange?: (mode: InferenceMode) => void;
   /** Restrict the selectable modes (e.g. vision override offers cloud/BYOK only). */
   allowedModes?: InferenceMode[];
@@ -50,14 +57,17 @@ export default function InferenceConfigEditor({
   scope,
   onModeChange,
   allowedModes,
+  selectedLabel,
+  localPickerRef,
 }: InferenceConfigEditorProps) {
+  useRegistryVersion();
   const { t } = useTranslation();
   const policyState = usePolicySnapshot();
+  const definition: InferenceScopeDefinition = INFERENCE_SCOPES[scope];
   const config = useSettingsStore(
     useShallow((settings): ResolvedLLMConfig => {
       const effective = selectPolicyEffectiveSettings(settings, policyState);
       const resolved = selectResolvedLLMConfig(effective, scope);
-      const definition: InferenceScopeDefinition = INFERENCE_SCOPES[scope];
       // Inherited runtime defaults are not an explicit selection in an optional picker.
       return definition.optional
         ? { ...resolved, model: effective[definition.storeKeys.model] as string }
@@ -71,6 +81,9 @@ export default function InferenceConfigEditor({
   const setEnterpriseSetupMode = useSettingsStore((s) => s.setEnterpriseSetupMode);
   const managed = useManagedScopeResolution(scope, enterpriseSetupMode);
   const managedAvailable = useManagedScopeResolution(scope, "managed");
+  // Under an Anthropic-only policy personal setup has nothing to run on.
+  const personalSetupBlocked =
+    policyState.status === "managed" && requiresManagedAnthropic(policyState.policy?.llm);
 
   const { modes, effectiveMode, isModeAllowed } = usePolicyModeOptions<InferenceModeOption>(
     (
@@ -159,10 +172,17 @@ export default function InferenceConfigEditor({
       setCustomReasoningApiKey={setField("customApiKey")}
       setReasoningMode={setMode}
       mode={mode}
+      modelNeeds={definition.modelNeeds}
     />
   );
 
-  const showThinkingToggle = offersThinkingToggle(effectiveMode, config.provider, config.model);
+  // Chat streams Anthropic through the AI SDK, which sends no `thinking`.
+  const chatSendsNoThinking =
+    scope === "chatIntelligence" &&
+    effectiveMode === "providers" &&
+    config.provider === "anthropic";
+  const showThinkingToggle =
+    !chatSendsNoThinking && offersThinkingToggle(effectiveMode, config.provider, config.model);
 
   const effortCapability =
     effectiveMode === "providers"
@@ -208,23 +228,49 @@ export default function InferenceConfigEditor({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-3">
-          <TestConnectionButton
-            provider={managed.provider}
-            getConfig={() => ({
-              ...getEnterpriseCallSettings(managed.provider, scope),
-              model: managed.model,
-            })}
-          />
-          {managed.mode !== "managed_required" && managed.allowManualSetup && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setEnterpriseSetupMode("manual")}
+          {managed.provider === "anthropic" ? (
+            <Select
+              value={managed.model}
+              onValueChange={(model) => {
+                try {
+                  setManagedAnthropicModel(scope, model);
+                } catch {
+                  // A background refresh removed this model while the picker was open.
+                }
+              }}
             >
-              {t("settingsPage.aiModels.managedEnterprise.usePersonalSetup")}
-            </Button>
+              <SelectTrigger aria-label={t("common.model")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {managed.record.config.allowedModels?.map((model) => (
+                  <SelectItem key={model} value={model}>
+                    {model}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <TestConnectionButton
+              provider={managed.provider}
+              getConfig={() => ({
+                ...getEnterpriseCallSettings(managed.provider, scope),
+                model: managed.model,
+              })}
+            />
           )}
+          {managed.mode !== "managed_required" &&
+            managed.allowManualSetup &&
+            !personalSetupBlocked && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setEnterpriseSetupMode("manual")}
+              >
+                {t("settingsPage.aiModels.managedEnterprise.usePersonalSetup")}
+              </Button>
+            )}
         </div>
       </div>
     );
@@ -258,13 +304,26 @@ export default function InferenceConfigEditor({
       {modes.length > 1 && (
         <InferenceModeSelector
           modes={modes}
+          selectedLabel={selectedLabel}
           activeMode={effectiveMode}
           onSelect={handleModeSelect}
         />
       )}
 
       {effectiveMode === "providers" && renderModelSelector("cloud")}
-      {effectiveMode === "local" && renderModelSelector("local")}
+      {effectiveMode === "local" &&
+        (localPickerRef ? (
+          <div
+            ref={localPickerRef}
+            tabIndex={-1}
+            role="group"
+            aria-label={t("models.policy.chooseModel")}
+          >
+            {renderModelSelector("local")}
+          </div>
+        ) : (
+          renderModelSelector("local")
+        ))}
 
       {effectiveMode === "self-hosted" && (
         <OpenAICompatiblePanel

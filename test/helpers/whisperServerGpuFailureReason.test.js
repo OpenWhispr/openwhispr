@@ -85,7 +85,17 @@ Module._load = function loadWithFakeProcess(request, parent, isMain) {
           spawns.push({ binary, args, env: options.env });
           // A behaviour can depend on the arguments (e.g. a --device pin)
           const behaviour = behaviours.get(binary);
-          return fakeWhisperServer(typeof behaviour === "function" ? behaviour(args) : behaviour);
+          const resolved = typeof behaviour === "function" ? behaviour(args) : behaviour;
+          // What Node does for a launch error it has no "error" event for:
+          // spawn() itself throws. On Windows a binary Smart App Control
+          // blocks fails this way, as "spawn UNKNOWN" (#3511).
+          if (resolved?.throws) {
+            throw Object.assign(new Error(`spawn ${resolved.throws}`), {
+              code: resolved.throws,
+              syscall: "spawn",
+            });
+          }
+          return fakeWhisperServer(resolved);
         },
       };
     }
@@ -147,7 +157,11 @@ test("#1340: a Vulkan server that dies at startup reports the createDevice error
 
   assert.equal(manager.useVulkan, false, "the CPU server took over");
   assert.deepEqual(events, [
-    { reason: "vk::PhysicalDevice::createDevice: ErrorDeviceLost", fallbackBackend: "cpu" },
+    {
+      reason: "vk::PhysicalDevice::createDevice: ErrorDeviceLost",
+      fallbackBackend: "cpu",
+      proven: false,
+    },
   ]);
   const warning = fallbackWarning();
   assert.equal(warning.meta.reason, "vk::PhysicalDevice::createDevice: ErrorDeviceLost");
@@ -167,6 +181,7 @@ test("a CUDA server that runs out of memory at startup reports the failed alloca
       reason:
         "ggml_backend_cuda_buffer_type_alloc_buffer: allocating 1533.14 MiB on device 0: cudaMalloc failed: out of memory",
       fallbackBackend: "cpu",
+      proven: false,
     },
   ]);
 });
@@ -193,7 +208,7 @@ test("a CUDA server that comes up without its GPU reports why, not a startup tim
     await manager.start(modelPath, { useCuda: true });
 
     assert.equal(manager.useCuda, false);
-    assert.deepEqual(events, [{ reason, fallbackBackend: "cpu" }]);
+    assert.deepEqual(events, [{ reason, fallbackBackend: "cpu", proven: false }]);
     await manager.stop();
   }
 });
@@ -236,7 +251,9 @@ test("a CUDA server that fails at startup moves to an installed Vulkan pack", as
   assert.equal(manager.useVulkan, true);
   assert.equal(manager.getStatus().gpuBackend, "vulkan");
   assert.equal(manager.gpuFallbackActive, false);
-  assert.deepEqual(events, [["cuda", { reason: LOADER_ERROR.trim(), fallbackBackend: "vulkan" }]]);
+  assert.deepEqual(events, [
+    ["cuda", { reason: LOADER_ERROR.trim(), fallbackBackend: "vulkan", proven: false }],
+  ]);
 });
 
 test("a CUDA pack that fails lands on a bundled CUDA build: the GPU stays on (#2168)", async (t) => {
@@ -253,7 +270,9 @@ test("a CUDA pack that fails lands on a bundled CUDA build: the GPU stays on (#2
   await manager.start(modelPath, { useCuda: true });
 
   assert.equal(manager.useCuda, false);
-  assert.deepEqual(events, [{ reason: LOADER_ERROR.trim(), fallbackBackend: "cuda" }]);
+  assert.deepEqual(events, [
+    { reason: LOADER_ERROR.trim(), fallbackBackend: "cuda", proven: false },
+  ]);
 });
 
 test("a Vulkan pin to a device that is gone is cleared, not saved as a GPU failure (#1606)", async (t) => {
@@ -318,7 +337,9 @@ test("a GPU server that never answers is reported as a startup timeout", async (
 
   await manager.start(modelPath, { useVulkan: true });
 
-  assert.deepEqual(events, [{ reason: "startup timed out after 120 s", fallbackBackend: "cpu" }]);
+  assert.deepEqual(events, [
+    { reason: "startup timed out after 120 s", fallbackBackend: "cpu", proven: false },
+  ]);
 });
 
 test("a GPU binary that cannot be launched reports its error, not exit code -2", async (t) => {
@@ -331,7 +352,81 @@ test("a GPU binary that cannot be launched reports its error, not exit code -2",
   await manager.start(modelPath, { useCuda: true });
 
   assert.equal(manager.useCuda, false, "the CPU server took over");
-  assert.deepEqual(events, [{ reason: "could not launch (ENOENT)", fallbackBackend: "cpu" }]);
+  assert.deepEqual(events, [
+    { reason: "could not launch (ENOENT)", fallbackBackend: "cpu", proven: false },
+  ]);
+});
+
+test("#3511: a GPU pack Windows refuses to launch falls back to CPU instead of failing the start", async (t) => {
+  const manager = createManager(t);
+  behaviours.set(BINARY.cuda, { throws: "UNKNOWN" });
+  const events = [];
+  manager.on("cuda-fallback", (payload) => events.push(payload));
+
+  await manager.start(modelPath, { useCuda: true });
+
+  assert.equal(manager.useCuda, false, "the CPU server took over");
+  assert.equal(manager.ready, true);
+  assert.equal(manager.gpuFallbackActive, true);
+  assert.deepEqual(
+    spawns.map(({ binary }) => binary),
+    [BINARY.cuda, BINARY.cpu]
+  );
+  // Unproven, so main saves it and later dictations skip CUDA
+  assert.deepEqual(events, [
+    { reason: "could not launch (UNKNOWN)", fallbackBackend: "cpu", proven: false },
+  ]);
+});
+
+test("#3511: a blocked CUDA pack tries Vulkan, then CPU when Vulkan is blocked too", async (t) => {
+  const manager = createManager(t);
+  behaviours.set(BINARY.cuda, { throws: "UNKNOWN" });
+  behaviours.set(BINARY.vulkan, { throws: "EPERM" });
+  const events = [];
+  manager.on("cuda-fallback", (payload) => events.push(["cuda", payload]));
+  manager.on("gpu-fallback", (payload) => events.push(["vulkan", payload]));
+
+  await manager.start(modelPath, { useCuda: true, fallbackToVulkan: true });
+
+  assert.equal(manager.useCuda, false);
+  assert.equal(manager.useVulkan, false);
+  assert.equal(manager.ready, true);
+  assert.deepEqual(
+    spawns.map(({ binary }) => binary),
+    [BINARY.cuda, BINARY.vulkan, BINARY.cpu]
+  );
+  assert.deepEqual(events, [
+    ["cuda", { reason: "could not launch (UNKNOWN)", fallbackBackend: "vulkan", proven: false }],
+    ["vulkan", { reason: "could not launch (EPERM)", fallbackBackend: "cpu", proven: false }],
+  ]);
+});
+
+test("#3511: a CPU binary that can't be launched fails with its error, without a thread retry", async (t) => {
+  const manager = createManager(t);
+  behaviours.set(BINARY.cpu, { throws: "UNKNOWN" });
+
+  // An auto-tuned thread count would otherwise be retried at the default
+  await assert.rejects(
+    manager._doStart(modelPath, {
+      threadResolution: { threads: 8, source: "auto", availableParallelism: 16 },
+    }),
+    { message: "spawn UNKNOWN", code: "UNKNOWN" }
+  );
+  assert.equal(spawns.length, 1);
+  assert.equal(manager.process, null);
+  assert.equal(manager.ready, false);
+});
+
+test("a CPU binary with an async spawn error (ENOENT) also skips the thread retry", async (t) => {
+  const manager = createManager(t);
+  behaviours.set(BINARY.cpu, { launchError: "ENOENT" });
+
+  await assert.rejects(
+    manager._doStart(modelPath, {
+      threadResolution: { threads: 8, source: "auto", availableParallelism: 16 },
+    })
+  );
+  assert.equal(spawns.length, 1);
 });
 
 test("a Vulkan server that crashes on Windows reports the status code in hex", async (t) => {
@@ -346,5 +441,7 @@ test("a Vulkan server that crashes on Windows reports the status code in hex", a
 
   await manager.start(modelPath, { useVulkan: true });
 
-  assert.deepEqual(events, [{ reason: "exit code 0xC0000005", fallbackBackend: "cpu" }]);
+  assert.deepEqual(events, [
+    { reason: "exit code 0xC0000005", fallbackBackend: "cpu", proven: false },
+  ]);
 });

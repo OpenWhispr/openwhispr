@@ -1,17 +1,32 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, Cloud, CloudUpload, Flame, Gauge, Mic2, Trophy } from "./icons";
+import { BarChart3, Clock3, Cloud, CloudUpload, Flame, Gauge, Mic2, Trophy } from "./icons";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../hooks/useAuth";
 import { useHotkey } from "../hooks/useHotkey";
 import { useInsightsSyncOptIn } from "../hooks/useInsightsSyncOptIn";
 import { useSettings } from "../hooks/useSettings";
-import { hasValidatedAuthContext } from "../lib/authRequestContext";
+import { getValidatedAuthGeneration, hasValidatedAuthContext } from "../lib/authRequestContext";
+import {
+  cacheInsightsSummary,
+  forgetCachedInsightsSummary,
+  getInsightsCacheVersion,
+  isInsightFresh,
+  isInsightsCacheCurrent,
+  readCachedInsightsSummary,
+  subscribeToInsightsCacheInvalidation,
+} from "../lib/insightsCache";
 import {
   getAccountAnalyticsSummary,
+  hasPendingAnalyticsErasures,
   subscribeToAnalyticsRefresh,
+  type AccountSummaryCache,
 } from "../services/AnalyticsService";
 import { syncService } from "../services/SyncService";
-import { buildAnalyticsActivityDays } from "../helpers/analytics";
+import {
+  buildAnalyticsActivityDays,
+  estimateMinutesSaved,
+  TYPING_WORDS_PER_MINUTE,
+} from "../helpers/analytics";
 import { canOfferAnalyticsClaim } from "../services/syncPassPolicy";
 import { effectiveLocalHistoryEnabled } from "../stores/policyRules";
 import { useLeaderboardParticipationStore } from "../stores/leaderboardParticipationStore";
@@ -197,12 +212,31 @@ function Heatmap({ daily }: { daily: AnalyticsDailyBucket[] | null }) {
   );
 }
 
+// Under an hour in minutes, under ten as hours and minutes, then whole hours.
+function formatDuration(minutes: number, language: string): string {
+  const unit = (name: "hour" | "minute", value: number) =>
+    new Intl.NumberFormat(language, {
+      style: "unit",
+      unit: name,
+      unitDisplay: "narrow",
+      maximumFractionDigits: 0,
+    }).format(value);
+  const total = Math.round(minutes);
+  if (total < 60) return unit("minute", total);
+  if (total >= 600 || total % 60 === 0) return unit("hour", Math.round(total / 60));
+  return new Intl.ListFormat(language, { type: "unit", style: "narrow" }).format([
+    unit("hour", Math.floor(total / 60)),
+    unit("minute", total % 60),
+  ]);
+}
+
 function MetricCard({
   icon: Icon,
   label,
   value,
   detail,
   largeValue = false,
+  className,
 }: {
   icon: typeof BarChart3;
   label: string;
@@ -210,9 +244,15 @@ function MetricCard({
   value: string | null;
   detail: string | null;
   largeValue?: boolean;
+  className?: string;
 }) {
   return (
-    <div className="rounded-xl border border-border/70 dark:border-white/10 bg-card/70 p-4">
+    <div
+      className={cn(
+        "rounded-xl border border-border/70 dark:border-white/10 bg-card/70 p-4",
+        className
+      )}
+    >
       <div className="flex items-center gap-2 text-muted-foreground">
         <Icon size={14} />
         <span className="text-xs">{label}</span>
@@ -246,6 +286,8 @@ function UsageDashboard({ summary }: { summary: AnalyticsSummary | null }) {
     [i18n.language]
   );
 
+  const minutesSaved = summary && estimateMinutesSaved(summary.totalWords, summary.averageWpm);
+
   return (
     <>
       {!summary && (
@@ -253,33 +295,45 @@ function UsageDashboard({ summary }: { summary: AnalyticsSummary | null }) {
           {t("controlPanel.loading")}
         </p>
       )}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
         <MetricCard
           icon={Mic2}
           label={t("insights.wordsSpoken")}
           value={summary && number.format(summary.totalWords)}
           detail={t("insights.allTime")}
           largeValue
+          className="lg:col-span-3"
+        />
+        <MetricCard
+          icon={Clock3}
+          label={t("insights.timeSaved")}
+          value={
+            summary && (minutesSaved == null ? "—" : formatDuration(minutesSaved, i18n.language))
+          }
+          detail={t("insights.timeSavedDetail", { wpm: TYPING_WORDS_PER_MINUTE })}
+          largeValue
+          className="lg:col-span-3"
         />
         <MetricCard
           icon={Gauge}
           label={t("insights.wordsPerMinute")}
           value={summary && (summary.averageWpm == null ? "—" : number.format(summary.averageWpm))}
           detail={summary && t("insights.wpmCoverage", { count: summary.wpmCoveragePercent })}
-          largeValue
+          className="lg:col-span-2"
         />
         <MetricCard
           icon={BarChart3}
           label={t("insights.dictations")}
           value={summary && number.format(summary.totalDictations)}
           detail={t("insights.allTime")}
-          largeValue
+          className="lg:col-span-2"
         />
         <MetricCard
           icon={Flame}
           label={t("insights.currentStreak")}
           value={summary && t("insights.days", { count: summary.currentStreakDays })}
           detail={summary && t("insights.longestStreak", { count: summary.longestStreakDays })}
+          className="col-span-2"
         />
       </div>
 
@@ -371,7 +425,12 @@ function YourUsage({
   syncActive: boolean;
 }) {
   const { t } = useTranslation();
-  const [summary, setSummary] = useState<AnalyticsSummary | null>(null);
+  // Reopening Insights shows this session's last account summary while the next one loads.
+  const [summary, setSummary] = useState<AnalyticsSummary | null>(() =>
+    isLoaded && syncActive && accountId
+      ? (readCachedInsightsSummary(accountId)?.value ?? null)
+      : null
+  );
   const [loading, setLoading] = useState(true);
   const [syncError, setSyncError] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -380,51 +439,104 @@ function YourUsage({
   // A superseded load also bails before syncing, so two passes cannot share a
   // batch and leave the winner reading a summary the other has not finished.
   const requestIdRef = useRef(0);
+  const accountReadFailedRef = useRef(false);
+  const [cacheInvalidationRevision, setCacheInvalidationRevision] = useState(0);
 
-  const load = useCallback(async () => {
-    const requestId = ++requestIdRef.current;
-    setLoading(true);
-    setSyncError(false);
+  useEffect(
+    () =>
+      subscribeToInsightsCacheInvalidation((scope) => {
+        if (scope !== "all") return;
+        requestIdRef.current += 1;
+        setSummary(null);
+        setCacheInvalidationRevision((revision) => revision + 1);
+      }),
+    []
+  );
 
-    // The device read stands on its own. Folding it into the same catch as the
-    // cloud fetch meant a failed local read fell through to a summary of
-    // zeros — under a confident "On this device", with no error anywhere — and
-    // told the user their history was empty.
-    let local: AnalyticsSummary;
-    try {
-      local = await window.electronAPI.getAnalyticsSummary();
-    } catch (error) {
-      if (requestId !== requestIdRef.current) return;
-      console.error("Reading local Insights failed:", error);
-      setLoadFailed(true);
-      setLoading(false);
-      return;
-    }
-    if (requestId !== requestIdRef.current) return;
-    setLoadFailed(false);
+  const load = useCallback(
+    async (cache: AccountSummaryCache = "refresh") => {
+      const requestId = ++requestIdRef.current;
+      const cacheVersion = accountId ? getInsightsCacheVersion(accountId) : null;
+      setLoading(true);
+      setSyncError(false);
 
-    try {
-      if (isLoaded && syncActive) {
-        if (!(await syncService.syncAnalyticsNow())) {
-          throw new Error("Insights uploads are not enabled for this account");
-        }
-        const account = await getAccountAnalyticsSummary(accountId);
+      // The device read stands on its own. Folding it into the same catch as the
+      // cloud fetch meant a failed local read fell through to a summary of
+      // zeros — under a confident "On this device", with no error anywhere — and
+      // told the user their history was empty.
+      let local: AnalyticsSummary;
+      try {
+        local = await window.electronAPI.getAnalyticsSummary();
+      } catch (error) {
         if (requestId !== requestIdRef.current) return;
-        setSummary(account);
-      } else {
-        setSummary(local);
+        console.error("Reading local Insights failed:", error);
+        setLoadFailed(true);
+        setLoading(false);
+        return;
       }
-    } catch {
       if (requestId !== requestIdRef.current) return;
-      // Real device data, and the pill says the cloud is the part that failed.
-      setSummary(local);
-      setSyncError(true);
-    } finally {
-      if (requestId === requestIdRef.current) setLoading(false);
-    }
-  }, [accountId, isLoaded, syncActive]);
+      setLoadFailed(false);
 
-  useEffect(() => subscribeToAnalyticsRefresh(load, syncActive), [load, syncActive]);
+      try {
+        if (isLoaded && syncActive) {
+          if (!(await syncService.syncAnalyticsNow())) {
+            throw new Error("Insights uploads are not enabled for this account");
+          }
+          // Asked before the read: when nothing is owed now, the totals read next
+          // reflect every erasure. Not knowing counts as owed, since keeping the
+          // totals is only a shortcut.
+          const authGeneration = getValidatedAuthGeneration();
+          const erasuresPending =
+            accountId && authGeneration != null
+              ? await hasPendingAnalyticsErasures({ accountId, authGeneration }).catch(() => true)
+              : true;
+          if (requestId !== requestIdRef.current) return;
+          const account = await getAccountAnalyticsSummary(accountId, cache);
+          if (requestId !== requestIdRef.current) return;
+          if (accountId && cacheVersion != null) {
+            if (!isInsightsCacheCurrent(accountId, cacheVersion)) return;
+            // Totals the cloud may not have erased yet are shown but never kept, so
+            // a remount doesn't repaint them and the next focus check, which retries
+            // the erasure, isn't skipped.
+            if (erasuresPending) forgetCachedInsightsSummary(accountId);
+            else cacheInsightsSummary(accountId, account);
+          }
+          accountReadFailedRef.current = false;
+          setSummary(account);
+        } else {
+          setSummary(local);
+        }
+      } catch {
+        if (requestId !== requestIdRef.current) return;
+        // Real device data, and the pill says the cloud is the part that failed.
+        accountReadFailedRef.current = true;
+        setSummary(local);
+        setSyncError(true);
+      } finally {
+        if (requestId === requestIdRef.current) setLoading(false);
+      }
+    },
+    [accountId, isLoaded, syncActive]
+  );
+
+  useEffect(() => {
+    const unsubscribe = subscribeToAnalyticsRefresh((dataChanged) => {
+      // A check for other devices' changes can wait out a summary this fresh,
+      // unless the last account read failed.
+      if (
+        !dataChanged &&
+        !accountReadFailedRef.current &&
+        accountId &&
+        isInsightFresh(readCachedInsightsSummary(accountId))
+      )
+        return;
+      return load(dataChanged ? "refresh" : "allow");
+    }, syncActive);
+    return () => {
+      requestIdRef.current += 1;
+      unsubscribe();
+    };
+  }, [accountId, cacheInvalidationRevision, load, syncActive]);
 
   useEffect(() => {
     onSyncErrorChange(syncError);

@@ -2,8 +2,8 @@
 // Tone & Style can apply the tone the user picked for it: "personal" messages,
 // "work" messages, "email", or "other" for every app not listed here.
 //
-// App identities match by whole token or phrase, never bare substring, as in
-// markdownTargets.js. The identity per platform:
+// App identities match by whole token or phrase, never bare substring. The
+// identity per platform:
 //   macOS:   the app's name + bundle id ("Mail com.apple.mail"); the name is
 //            localized (WeChat is 微信 on a Chinese system), so apps that
 //            translate it are listed by their bundle id's token too
@@ -203,6 +203,7 @@ const APP_PATTERNS = Object.fromEntries(
 // and on Windows the frame host every UWP app (WhatsApp, Phone Link) runs in,
 // whose title is the app's name.
 const TITLE_JUDGED_PATTERNS = [...BROWSER_SIGNATURES, "applicationframehost"].map(tokenPattern);
+const BROWSER_PATTERNS = BROWSER_SIGNATURES.map(tokenPattern);
 
 // Every Chromium and Electron window on Windows has this class, so "chrome"
 // inside it says nothing about the app.
@@ -293,4 +294,9 @@ function classifyToneAppCategory(context) {
   );
 }
 
-module.exports = { classifyToneAppCategory };
+function isBrowserSignature(appSignature) {
+  const signature = normalizeSignature(appSignature);
+  return BROWSER_PATTERNS.some((pattern) => pattern.test(signature));
+}
+
+module.exports = { classifyToneAppCategory, isBrowserSignature };

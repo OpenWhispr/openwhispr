@@ -117,6 +117,7 @@ test("denials the user must act on do not fall back", async () => {
     { success: false, code: "AUTH_CONTEXT_CHANGED", status: 0 },
     { success: false, code: "POLICY_MODE_BLOCKED", status: 403 },
     { success: false, code: "POLICY_UNRESOLVABLE", status: 403 },
+    { success: false, code: "DEVICE_POLICY_BLOCKED" },
     { success: false, code: "ACCOUNT_REQUIRED", status: 403 },
     { success: false, code: "UPGRADE_REQUIRED", status: 426, minAppVersion: "2.0.0" },
     { success: false, code: "LIMIT_REACHED", status: 429 },
@@ -126,7 +127,7 @@ test("denials the user must act on do not fall back", async () => {
   }
 });
 
-test("only the managed Orukeet route falls back on session failures", async () => {
+test("self-hosted Orukeet and managed Deepgram keep their session failures", async () => {
   const { resolveStreamingStartFallback } =
     await import("../../src/helpers/transcriptionFallback.js");
   const result = { success: false, status: 503 };
@@ -146,4 +147,31 @@ test("only the managed Orukeet route falls back on session failures", async () =
     }),
     null
   );
+});
+
+test("a device policy's refusal is a policy refusal, so local fallback doesn't run", async () => {
+  const { isTranscriptionPolicyRefusal } =
+    await import("../../src/helpers/transcriptionFallback.js");
+  assert.equal(isTranscriptionPolicyRefusal({ code: "DEVICE_POLICY_BLOCKED" }), true);
+  assert.equal(isTranscriptionPolicyRefusal({ code: "POLICY_MODE_BLOCKED" }), true);
+  assert.equal(isTranscriptionPolicyRefusal({ code: "NETWORK_POLICY_ERROR" }), false);
+});
+
+test("a refused Sarvam key or spent budget is shown at start instead of failing over", async () => {
+  const { resolveStreamingStartFallback } = await load();
+  const start = (code) =>
+    resolveStreamingStartFallback({
+      providerName: "sarvam",
+      cloudTranscriptionMode: "byok",
+      result: { success: false, code },
+    });
+  for (const code of [
+    "API_KEY_MISSING",
+    "PROVIDER_AUTH_FAILED",
+    "PROVIDER_ACCESS_DENIED",
+    "PROVIDER_QUOTA_EXHAUSTED",
+  ])
+    assert.equal(start(code), null, code);
+  for (const code of [undefined, "PROVIDER_UNREACHABLE", "PROVIDER_TIMEOUT"])
+    assert.equal(start(code), "session_unavailable", code);
 });

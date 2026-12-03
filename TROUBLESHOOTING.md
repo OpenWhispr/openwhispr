@@ -145,7 +145,7 @@ On GNOME and KDE, the first automatic paste can show a remote-interaction permis
 
 The interface then composites on the CPU, so hover effects and scrolling can feel slower. Delete the line to undo it.
 
-When you report the flicker, add `--log-level=debug` on its own line in the same file, restart, and attach the newest `~/.config/OpenWhispr/logs/debug-*.log`. Its "Linux GPU compositing" line shows which mode OpenWhispr started in.
+When you report the flicker, add `--log-level=debug` on its own line in the same file, restart, and attach the newest `~/.config/open-whispr/logs/debug-*.log` (under `$XDG_CONFIG_HOME` if you set it). Its "Linux GPU compositing" line shows which mode OpenWhispr started in.
 
 ### Linux System Audio PipeWire Issues
 
@@ -161,6 +161,18 @@ When you report the flicker, add `--log-level=debug` on its own line in the same
 3. Sign out and back in after installing or updating PipeWire packages
 4. Restart OpenWhispr and start meeting transcription again
 5. No screen-share chooser is expected for Linux system audio; OpenWhispr captures the default sink monitor directly through PipeWire
+
+### GNOME Hold Keeps Recording (Linux)
+
+GNOME doesn't report the release when you let go of a modifier before the shortcut's main key. With Ctrl+Shift+D, letting go of Ctrl first leaves recording on.
+
+OpenWhispr stops recording in any release order once it can read your keyboard. Add your user to the `input` group, then log out and back in:
+
+```bash
+sudo usermod -aG input $USER
+```
+
+Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and Shift are still down. A single-key shortcut such as F8 also works with Hold.
 
 ### Meeting Transcription Issues
 
@@ -226,13 +238,17 @@ Windows may ask whether to allow `sherpa-onnx-ws-win32-x64` on public and privat
 **Complete reset (after uninstalling):**
 
 ```batch
-rd /s /q "%APPDATA%\OpenWhispr"
-rd /s /q "%LOCALAPPDATA%\OpenWhispr"
+rd /s /q "%APPDATA%\open-whispr"
+rd /s /q "%LOCALAPPDATA%\open-whispr-updater"
+rd /s /q "%USERPROFILE%\.cache\openwhispr"
+del "%USERPROFILE%\.openwhispr\cli-bridge.json"
 ```
+
+The third line removes downloaded models and the local search index. If your user folder path has spaces or non-ASCII characters, models are in `C:\ProgramData\OpenWhispr\cache` (or `C:\OpenWhispr\cache`) instead.
 
 Then reinstall.
 
-**Logs location:** `%APPDATA%\OpenWhispr\logs\`
+**Logs location:** `%APPDATA%\open-whispr\logs\` (development and staging builds use `%APPDATA%\OpenWhispr-development` and `%APPDATA%\OpenWhispr-staging`)
 
 ## Enable Debug Mode
 

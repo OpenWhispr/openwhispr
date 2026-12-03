@@ -17,7 +17,7 @@ const MockText = require('react-native').Text;
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
 jest.mock('expo-router', () => ({ router: { push: (...args: unknown[]) => mockPush(...args) } }));
-jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
+jest.mock('expo-router/react-navigation', () => ({ useHeaderHeight: () => 0 }));
 jest.mock('@/components/ui/Toast', () => ({
   Toast: ({ message, visible, type }: { message: string; visible: boolean; type: string }) =>
     visible ? <MockText testID={`toast-${type}`}>{message}</MockText> : null,
@@ -296,9 +296,9 @@ it('puts the Apple Intelligence status on its own line', async () => {
   );
 });
 
-it('lists Note Chat and Voice Assistant as separate workflows', async () => {
+it('lists Chat and Voice Assistant as separate workflows', async () => {
   render(<AIModelsScreen />);
-  expect(screen.getByText('Note Chat')).toBeTruthy();
+  expect(screen.getByText('Chat')).toBeTruthy();
   expect(screen.getByText('Voice Assistant')).toBeTruthy();
   expect(screen.queryByText('Chat & Voice Assistant')).toBeNull();
   await screen.findByText(/Status: Ready/);

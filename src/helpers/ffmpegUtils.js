@@ -175,7 +175,11 @@ function runFFmpegConversion(args, outputPath, { signal } = {}) {
 
       const stats = fs.statSync(outputPath);
       if (stats.size === 0) {
-        reject(new Error("FFmpeg conversion produced empty output file"));
+        reject(
+          Object.assign(new Error("FFmpeg conversion produced empty output file"), {
+            code: "FFMPEG_EMPTY_OUTPUT",
+          })
+        );
         return;
       }
 
@@ -183,6 +187,31 @@ function runFFmpegConversion(args, outputPath, { signal } = {}) {
       resolve();
     });
   });
+}
+
+// Exact sample counts for duration-limited STT requests, including headerless WebM.
+function convertToPcm16(inputPath, outputPath, options = {}) {
+  return runFFmpegConversion(
+    // Only self-contained media: a playlist disguised as audio must never load another file.
+    [
+      "-protocol_whitelist",
+      "file",
+      "-format_whitelist",
+      "wav,w64,mp3,aac,ac3,aiff,au,ogg,flac,wv,ape,mov,matroska,webm,amr,asf,caf,avi,mpeg,mpegts",
+      "-i",
+      inputPath,
+      // Use the default audio track, as convertToWav does for speaker detection.
+      "-vn",
+      "-ar",
+      "16000",
+      "-ac",
+      "1",
+      "-f",
+      "s16le",
+    ],
+    outputPath,
+    options
+  );
 }
 
 function convertToWav(inputPath, outputPath, options = {}) {
@@ -205,7 +234,7 @@ function convertToWav(inputPath, outputPath, options = {}) {
 // Mono 16 kHz MP3 with any video stream dropped: the same shape as the cloud
 // chunks, accepted by every provider, and small enough for their upload caps.
 function convertToMp3(inputPath, outputPath, options = {}) {
-  const { audioBitrate = "64k", signal } = options;
+  const { audioBitrate = "64k", minimumDurationSeconds, signal } = options;
 
   debugLogger.debug("Re-encoding audio to MP3 with FFmpeg", {
     input: inputPath,
@@ -218,6 +247,7 @@ function convertToMp3(inputPath, outputPath, options = {}) {
       "-i",
       inputPath,
       "-vn",
+      ...(minimumDurationSeconds ? ["-af", `apad=whole_dur=${minimumDurationSeconds}`] : []),
       "-c:a",
       "libmp3lame",
       "-b:a",
@@ -361,7 +391,12 @@ function parseFfmpegDuration(stderr) {
 }
 
 function splitAudioFile(inputPath, outputDir, options = {}) {
-  const { segmentDuration = 600, audioBitrate = "128k", signal } = options;
+  // audioOnly drops any video track and the file's tags. Without it ffmpeg
+  // keeps the video stream, turns every frame into a PNG and embeds one in the
+  // first piece, which costs minutes on a long screen recording, and copies the
+  // tags (titles, comments, a phone video's location) into every piece. Off by
+  // default so the Cloud upload path keeps its current behaviour.
+  const { segmentDuration = 600, audioBitrate = "128k", signal, audioOnly = false } = options;
 
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -380,6 +415,7 @@ function splitAudioFile(inputPath, outputDir, options = {}) {
     const args = [
       "-i",
       inputPath,
+      ...(audioOnly ? ["-vn", "-map_metadata", "-1"] : []),
       "-f",
       "segment",
       "-segment_time",
@@ -547,6 +583,7 @@ module.exports = {
   parseWavFormat,
   isPcm16Mono16kWav,
   convertToWav,
+  convertToPcm16,
   convertBufferToWav,
   convertToMp3,
   splitAudioFile,

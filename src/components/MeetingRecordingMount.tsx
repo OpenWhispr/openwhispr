@@ -1,37 +1,83 @@
-import { createElement, useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, type ReactElement } from "react";
+import { useMeetingModelRecovery } from "../stores/meetingModelRecovery";
 import { useTranslation } from "react-i18next";
 import { useToast } from "./ui/useToast";
 import {
+  acceptMicInput2Suggestion,
+  dismissMicInput2Suggestion,
   getActiveRecordingSessionId,
   getMicAnalyser,
   persistLiveTranscript,
   primeMeetingWorklet,
   stopRecording,
+  stopRecordingForPolicy,
   useMeetingRecordingStore,
 } from "../stores/meetingRecordingStore";
 import { requestMeetingRecordingAutoEnd } from "../helpers/meetingRecordingSession";
 import logger from "../utils/logger";
+import { usePolicySnapshot } from "../hooks/usePolicy";
+import {
+  isAudioFeatureDenied,
+  isLocalChoiceRefusal,
+  LOCAL_MODEL_REFUSAL_MESSAGE_KEYS,
+} from "../stores/policyRules";
+import { providerErrorActions } from "../utils/describeProviderError";
 import { requestSignIn } from "../utils/requestSignIn";
+
+const MeetingModelRecoveryDialog = lazy(() =>
+  import("./notes/MeetingModelRecoveryDialog").then((module) => ({
+    default: module.MeetingModelRecoveryDialog,
+  }))
+);
 
 const EMA_PREV = 0.5;
 const EMA_NEXT = 0.5;
 
 // Sentinel errors set by meetingRecordingStore, translated at display time.
 // A sentinel may carry one argument after a colon, e.g. `unsupportedProvider:groq`.
+// `managedConfig:<key>` carries a managed-setup translation key as its argument.
 // Anything that is not a sentinel reaches the toast unchanged.
 const MEETING_ERROR_KEYS: Record<string, string> = {
   policyRestricted: "notes.meeting.restrictedByOrg",
+  partialTranscript: "notes.upload.partialWarning",
+  sarvamCredentialChanged: "notes.meeting.stoppedSarvamKeyChanged",
+  // Record was pressed on a note that was deleted or can't be read any more.
+  noteUnavailable: "notes.meeting.noteUnavailable",
+  // Org-policy refusal codes, from the main process or the server.
+  POLICY_MEETING_RECORDING_DISABLED: "notes.meeting.recordingDisabledByOrg",
+  POLICY_EXTERNAL_ATTENDEES: "notes.meeting.externalAttendeesBlocked",
+  POLICY_ATTENDEES_UNVERIFIABLE: "notes.meeting.externalAttendeesUnverifiable",
+  POLICY_EXTERNAL_ATTENDEES_STOPPED: "notes.meeting.externalAttendeesStopped",
+  AUDIO_PURPOSE_REQUIRED: "notes.meeting.restrictedByOrg",
+  POLICY_UNRESOLVABLE: "common.policyUnresolved",
+  POLICY_MODEL_BLOCKED: LOCAL_MODEL_REFUSAL_MESSAGE_KEYS.POLICY_MODEL_BLOCKED,
+  POLICY_LOCAL_MODE_BLOCKED: LOCAL_MODEL_REFUSAL_MESSAGE_KEYS.POLICY_LOCAL_MODE_BLOCKED,
+  POLICY_APP_VERSION_BLOCKED: LOCAL_MODEL_REFUSAL_MESSAGE_KEYS.POLICY_APP_VERSION_BLOCKED,
+  // Main ended a running recording because the policy couldn't be checked.
+  policyUnresolvedStop: "notes.meeting.stoppedPolicyUnresolved",
+  // The main process ended the recording because it belonged to the previous account.
+  accountChanged: "notes.meeting.stoppedAccountChanged",
+  // An enterprise recording ended because the active workspace changed.
+  workspaceChanged: "notes.meeting.stoppedWorkspaceChanged",
   unsupportedSelfHosted: "notes.meeting.unsupportedSelfHosted",
   unsupportedProvider: "notes.meeting.unsupportedProvider",
   noProviderSelected: "notes.meeting.noProviderSelected",
+  // The connection retries ran out while the note wasn't open to say so in place.
+  connectionStartFailed: "notes.editor.connectionStartFailed",
   signInRequired: "notes.meeting.signInRequired",
   // Mid-recording, so no Sign in action: signing in reloads this window and the recording with it.
   signInExpired: "notes.meeting.signInExpired",
 };
 
-export default function MeetingRecordingMount(): null {
+// Whether the Input 2 prompt is on screen (see the effect that shows it).
+let micInput2PromptOpen = false;
+
+export default function MeetingRecordingMount(): ReactElement | null {
+  const request = useMeetingModelRecovery((state) => state.request);
   const { t } = useTranslation();
   const { toast, dismiss } = useToast();
+  const policy = usePolicySnapshot();
+  const meetingDenied = isAudioFeatureDenied(policy, "meeting");
   const isRecording = useMeetingRecordingStore((s) => s.isRecording);
   const isTranscribing = useMeetingRecordingStore((s) => s.isTranscribing);
   const error = useMeetingRecordingStore((s) => s.error);
@@ -42,6 +88,10 @@ export default function MeetingRecordingMount(): null {
     (s) => s.systemAudioInterruptedNonce
   );
   const micCaptureStatus = useMeetingRecordingStore((s) => s.micCaptureStatus);
+  const micInput2Suggested = useMeetingRecordingStore((s) => s.micInput2Suggested);
+  useEffect(() => {
+    if (isRecording && meetingDenied) void stopRecordingForPolicy();
+  }, [isRecording, meetingDenied]);
   const wasMicUnavailable = useRef(false);
   const wasSystemAudioSilent = useRef(false);
 
@@ -51,13 +101,17 @@ export default function MeetingRecordingMount(): null {
 
   useEffect(() => {
     const unsubscribeStop = window.electronAPI?.onMeetingAutoEndRequested?.((request) => {
-      requestMeetingRecordingAutoEnd(request, stopRecording, (error, sessionId) => {
-        logger.error(
-          "Meeting auto-end stop failed; recording is still running",
-          { error: error instanceof Error ? error.message : String(error), sessionId },
-          "meeting"
-        );
-      });
+      requestMeetingRecordingAutoEnd(
+        request,
+        (sessionId) => stopRecording(sessionId, "auto-end"),
+        (error, sessionId) => {
+          logger.error(
+            "Meeting auto-end stop failed; recording is still running",
+            { error: error instanceof Error ? error.message : String(error), sessionId },
+            "meeting"
+          );
+        }
+      );
     });
 
     return () => {
@@ -78,15 +132,18 @@ export default function MeetingRecordingMount(): null {
   useEffect(() => {
     if (!error) return;
     const [sentinel, argument] = error.split(":");
-    const errorKey = MEETING_ERROR_KEYS[sentinel];
+    const errorKey = sentinel === "managedConfig" ? argument : MEETING_ERROR_KEYS[sentinel];
     const needsSignIn = sentinel === "signInRequired";
     toast({
       title: t("notes.meeting.title"),
       description: errorKey ? t(errorKey, { provider: argument }) : error,
       variant: "destructive",
       duration: needsSignIn || sentinel === "signInExpired" ? 8000 : undefined,
-      actions: needsSignIn ? [{ label: t("common.signIn"), onClick: requestSignIn }] : undefined,
-      actionsAlign: needsSignIn ? "end" : undefined,
+      actions: needsSignIn
+        ? [{ label: t("common.signIn"), onClick: requestSignIn }]
+        : isLocalChoiceRefusal(sentinel)
+          ? providerErrorActions({ settingsTarget: "noteRecording" }, t)
+          : undefined,
     });
     // errorNonce re-fires this toast when the same error repeats back-to-back.
   }, [error, errorNonce, toast, t]);
@@ -106,6 +163,33 @@ export default function MeetingRecordingMount(): null {
       duration: 8000,
     });
   }, [systemAudioSilentWarning, toast, t]);
+
+  // The store latches this once per recording, and only while Note Recording
+  // streams Input 1 and the user hasn't turned the suggestion down. It stays
+  // until the user answers, closes it, switches channel, or the recording
+  // stops: nothing switches on its own. Only the store closes it, never this
+  // effect's cleanup, and the open flag lives outside the component so route
+  // remounts keep the prompt up without duplicating it.
+  useEffect(() => {
+    if (!isRecording || !micInput2Suggested || micInput2PromptOpen) return;
+    micInput2PromptOpen = true;
+    const toastId = toast({
+      title: t("notes.meeting.micInput2.title"),
+      description: t("notes.meeting.micInput2.description"),
+      duration: 0,
+      actions: [
+        { label: t("notes.meeting.micInput2.switch"), onClick: acceptMicInput2Suggestion },
+        { label: t("notes.meeting.micInput2.keep"), onClick: dismissMicInput2Suggestion },
+      ],
+      onClose: () => useMeetingRecordingStore.setState({ micInput2Suggested: false }),
+    });
+    const unsubscribe = useMeetingRecordingStore.subscribe((next) => {
+      if (next.isRecording && next.micInput2Suggested) return;
+      unsubscribe();
+      micInput2PromptOpen = false;
+      dismiss(toastId);
+    });
+  }, [isRecording, micInput2Suggested, toast, dismiss, t]);
 
   useEffect(() => {
     const deliverInterruption = (): void => {
@@ -132,19 +216,18 @@ export default function MeetingRecordingMount(): null {
         title: t(`${key}.title`),
         description: t(`${key}.description`),
         duration: interruption.recovering ? 8000 : 0,
-        action:
+        actions:
           key === "notes.meeting.systemAudioStopped" && sessionId
-            ? createElement(
-                "button",
+            ? [
                 {
-                  type: "button",
-                  className: "text-xs text-primary underline hover:text-primary/80",
+                  label: t("notes.editor.stop"),
+                  // The warning closes once the recording stops, below.
+                  dismissOnClick: false,
                   onClick: async (): Promise<void> => {
                     await stopRecording(sessionId);
                   },
                 },
-                t("notes.editor.stop")
-              )
+              ]
             : undefined,
       });
       // The provider survives route changes. Keep its warning until the
@@ -229,5 +312,9 @@ export default function MeetingRecordingMount(): null {
     };
   }, [isRecording]);
 
-  return null;
+  return request ? (
+    <Suspense fallback={null}>
+      <MeetingModelRecoveryDialog key={request.sessionId} request={request} />
+    </Suspense>
+  ) : null;
 }

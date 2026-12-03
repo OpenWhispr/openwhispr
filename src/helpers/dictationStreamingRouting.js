@@ -4,13 +4,20 @@
 // call sites is what broke default dictation in 1.8.2 (#1624: the
 // openai-realtime entry never sent `provider`, and the hardened main-process
 // allowlist rejected undefined). Pure module, mirrors meetingTranscriptionRouting.
-import { isOrukeetStreaming } from "./selfHostedTranscription.js";
-import { STREAMING_ONLY_PROVIDERS } from "./transcriptionRoute.ts";
-import modelRegistryData from "../models/modelRegistryData.json" with { type: "json" };
+import { getEffectiveDictionaryWords } from "../utils/snippets.ts";
+import { resolveSarvamMode, sarvamKeyterms } from "../utils/sarvam.js";
+import { getProviderLanguageHint } from "../utils/languageSupport.ts";
+import { isOrukeetStreaming, isSelfHostedTranscription } from "./selfHostedTranscription.js";
+import { isStreamingOnlySelection, resolveByokModel } from "./transcriptionRoute.ts";
+import { registryData as modelRegistryData, subscribeRegistry } from "../models/registryData.js";
+import bundledRegistryData from "../models/modelRegistryData.json" with { type: "json" };
 
 export const ORUKEET_MODEL = "orukeet-v0.1.0";
+// The languages OpenWhispr Cloud's Orukeet serves, which this build pins. Read from the
+// bundle, not the live catalog: a publication retiring the local download must not change
+// the cloud route.
 const ORUKEET_LANGUAGES = new Set(
-  modelRegistryData.parakeetModels[ORUKEET_MODEL].supportedLanguages
+  bundledRegistryData.parakeetModels[ORUKEET_MODEL]?.supportedLanguages ?? []
 );
 
 // Existing default retained during the opt-in group-score rollout. Scores are
@@ -44,7 +51,7 @@ export function shouldRetranscribeOrukeetLanguage({ language, final }) {
 // Opt-in, server-controlled rollout. Missing/unknown modes retain the existing
 // rule; shadow records the comparison without changing the user's result.
 const ORUKEET_LANGUAGE_ROUTING_MODES = new Set(["shadow", "supported-0.30", "supported-0.10"]);
-export const ORUKEET_EXPERIMENT_CONFIG_TTL_MS = 30000;
+export const STT_EXPERIMENT_CONFIG_TTL_MS = 30000;
 export function hasOrukeetExperiment(config) {
   return (
     ORUKEET_LANGUAGE_ROUTING_MODES.has(config?.orukeetLanguageRouting) ||
@@ -121,12 +128,47 @@ export function orukeetDetectedLanguageFields(final) {
   };
 }
 
-export const REALTIME_MODELS = new Set(["gpt-4o-mini-transcribe", "gpt-4o-transcribe"]);
+export function isRegistryStreamingModel(providerId, modelId) {
+  return (
+    modelRegistryData.transcriptionProviders
+      .find((provider) => provider.id === providerId)
+      ?.models.some((model) => model.id === modelId && model.streaming) ?? false
+  );
+}
+const MANAGED_REALTIME_MODELS = new Set(["gpt-4o-mini-transcribe", "gpt-4o-transcribe"]);
+export const REALTIME_MODELS = new Set();
+export function isOpenAiRealtimeSelection(settings) {
+  // Cloud onboarding keeps the previous model, but the server chooses its streaming provider.
+  if (settings.cloudTranscriptionProvider === "openwhispr") return false;
+  return settings.cloudTranscriptionMode === "byok"
+    ? (settings.cloudTranscriptionProvider || "openai") === "openai" &&
+        REALTIME_MODELS.has(settings.cloudTranscriptionModel)
+    : MANAGED_REALTIME_MODELS.has(settings.cloudTranscriptionModel);
+}
+function refreshRealtimeModels() {
+  REALTIME_MODELS.clear();
+  for (const model of modelRegistryData.transcriptionProviders.find(
+    (provider) => provider.id === "openai"
+  )?.models || []) {
+    if (model.streaming) REALTIME_MODELS.add(model.id);
+  }
+}
+refreshRealtimeModels();
+subscribeRegistry(refreshRealtimeModels);
 
 // REALTIME_MODELS is the OpenAI-only shortcut (it forces "openai-realtime"), so
 // Gemini's live model routes on its own. Keying on the model id and not the
 // provider is required: the batch model on the same provider is HTTP-only.
 export const GEMINI_LIVE_MODEL = "gemini-3.5-transcribe-live";
+
+export function isGeminiLiveSelection(settings) {
+  return (
+    settings.cloudTranscriptionProvider === "gemini" &&
+    (settings.cloudTranscriptionMode === "byok"
+      ? isRegistryStreamingModel("gemini", settings.cloudTranscriptionModel)
+      : settings.cloudTranscriptionModel === GEMINI_LIVE_MODEL)
+  );
+}
 
 export function defaultStreamingProviderName(context) {
   return context === "notes" ? "deepgram" : "openai-realtime";
@@ -168,22 +210,26 @@ export function resolveStreamingProviderName({ settings, context, sttConfig, lan
     return "corti";
   }
   if (
-    settings.cloudTranscriptionProvider === "gemini" &&
-    settings.cloudTranscriptionModel === GEMINI_LIVE_MODEL
-  ) {
+    context === "dictation" &&
+    settings.cloudTranscriptionMode === "byok" &&
+    settings.cloudTranscriptionProvider === "sarvam"
+  )
+    return "sarvam";
+  if (isGeminiLiveSelection(settings)) {
     return "gemini";
   }
-  // Realtime-only providers have no batch endpoint, so BYOK selection alone
-  // routes them, and their renderer channel name is the bare provider id. Ahead
+  // Realtime-only providers have no batch endpoint (AssemblyAI's Dictation model
+  // aside), so BYOK selection of a realtime model alone routes them, and their
+  // renderer channel name is the bare provider id. Ahead
   // of the REALTIME_MODELS check so a stale OpenAI model id in settings can't
   // hijack the provider, matching the tinfoil/corti precedent above.
   if (
     settings.cloudTranscriptionMode === "byok" &&
-    STREAMING_ONLY_PROVIDERS.has(settings.cloudTranscriptionProvider)
+    isStreamingOnlySelection(settings.cloudTranscriptionProvider, settings.cloudTranscriptionModel)
   ) {
     return settings.cloudTranscriptionProvider;
   }
-  if (REALTIME_MODELS.has(settings.cloudTranscriptionModel)) {
+  if (isOpenAiRealtimeSelection(settings)) {
     return "openai-realtime";
   }
   return sttConfig?.streamingProvider || defaultStreamingProviderName(context);
@@ -209,15 +255,25 @@ export function buildStreamingSessionOptions({
   const options = {
     provider: providerName,
     sampleRate: 16000,
-    language: language && language !== "auto" ? language : undefined,
+    language:
+      language && language !== "auto" ? getProviderLanguageHint(providerName, language) : undefined,
     keyterms,
     model: settings.cloudTranscriptionModel,
     mode: settings.cloudTranscriptionMode === "byok" ? "byok" : "openwhispr",
     environment: settings.cortiEnvironment,
     tenant: settings.cortiTenant,
   };
+  if (providerName === "sarvam") {
+    // A model left over from another provider resolves as the batch fallback's does.
+    options.model = resolveByokModel("sarvam", options.model);
+    options.sarvamMode = resolveSarvamMode(settings.sarvamMode);
+    options.keyterms =
+      options.model === "saaras:v4"
+        ? sarvamKeyterms(getEffectiveDictionaryWords(settings))
+        : undefined;
+  }
   // Tinfoil realtime shows the live preview for normal dictation (#1120), but
-  // assistant voice skips it because the Assistant panel owns that surface.
+  // assistant voice skips it because the agent window owns that surface.
   if (providerName === "tinfoil-realtime" && !voiceAgentRequested) {
     options.preview = true;
   }
@@ -226,6 +282,7 @@ export function buildStreamingSessionOptions({
     if (options.mode !== "byok" && pipelineOptions) options.pipelineOptions = pipelineOptions;
     if (options.mode === "byok") {
       options.baseUrl = settings.remoteTranscriptionUrl || settings.cloudTranscriptionBaseUrl;
+      options.transcriptionMode = isSelfHostedTranscription(settings) ? "self-hosted" : undefined;
     }
   }
   return options;
