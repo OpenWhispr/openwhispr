@@ -29,10 +29,14 @@ import {
 } from './NativeProviderTransport';
 import { dlog, startTimer } from '@/android/lib/debugLog';
 import { failureFields } from '@/android/dictation/dictationLog';
+import {
+  PROVIDER_AUDIO_LIMIT_BYTES,
+  providerAudioLimitBytes,
+} from '@/android/providers/audioLimits';
 
 type ProviderRoute = Extract<InferenceRoute, { mode: 'providers' }>;
 
-export const PROVIDER_AUDIO_LIMIT_BYTES = 25 * 1024 * 1024;
+export { PROVIDER_AUDIO_LIMIT_BYTES } from '@/android/providers/audioLimits';
 
 export interface ProviderTextInput {
   route: ProviderRoute;
@@ -172,10 +176,12 @@ function assertEndpoint(route: ProviderRoute): string {
   return endpoint;
 }
 
-function audioTooLargeError(): ProviderExecutionError {
+function audioTooLargeError(limit = PROVIDER_AUDIO_LIMIT_BYTES): ProviderExecutionError {
+  const size =
+    limit >= 1000 ** 3 ? `${limit / 1000 ** 3} GB` : `${Math.round(limit / 1024 ** 2)} MB`;
   return new ProviderExecutionError(
     'AUDIO_TOO_LARGE',
-    'This audio is larger than the 25 MB provider limit. Record a shorter clip or choose a smaller file.',
+    `This audio is larger than the ${size} provider limit. Record a shorter clip or choose a smaller file.`,
   );
 }
 
@@ -449,7 +455,8 @@ async function transcribe(
   const { route } = input;
   const { endpoint, apiKey } = await prepareRoute(route, dependencies.getCredential);
   const size = await dependencies.fileSize(input.audioUri);
-  if (size !== undefined && size > PROVIDER_AUDIO_LIMIT_BYTES) throw audioTooLargeError();
+  const limit = providerAudioLimitBytes(route.providerId);
+  if (size !== undefined && size > limit) throw audioTooLargeError(limit);
   // A provider with its own client (registered by the platform) takes the file itself.
   const platform = platformTranscriptionProvider(route.providerId);
   if (platform) {

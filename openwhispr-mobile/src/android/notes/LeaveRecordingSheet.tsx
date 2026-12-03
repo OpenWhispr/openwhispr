@@ -6,9 +6,7 @@ import { useNotesT } from './strings';
 /**
  * Figma R3·1 / R5·1: Back while a meeting records. Stop and save finishes it now (Cloud or a key:
  * the note's R2b card; On device: R2c), Keep recording closes the sheet, Keep only the audio stops
- * and opens the note as Saved for later (R3·2); a meeting on the user's own key leaves it out, since
- * the key can't transcribe the saved recording later. Replaces the system "Leave this recording?"
- * dialog.
+ * and opens the note as Saved for later (R3·2). Replaces the system "Leave this recording?" dialog.
  */
 export function LeaveRecordingSheet({
   visible,
@@ -22,8 +20,7 @@ export function LeaveRecordingSheet({
   onPhone: boolean;
   onStopAndSave: () => void;
   onKeepRecording: () => void;
-  /** Left out for a meeting on the user's own key. */
-  onKeepOnlyAudio?: () => void;
+  onKeepOnlyAudio: () => void;
 }) {
   const t = useNotesT();
   return (
@@ -31,7 +28,7 @@ export function LeaveRecordingSheet({
       visible={visible}
       onClose={onKeepRecording}
       title={t('leaveTitle')}
-      body={t(onPhone ? 'leaveBodyOnPhone' : onKeepOnlyAudio ? 'leaveBodyCloud' : 'leaveBodyKey')}
+      body={t(onPhone ? 'leaveBodyOnPhone' : 'leaveBodyCloud')}
     >
       <GlassButton testID="leave-stop-save" label={t('stopAndSave')} onPress={onStopAndSave} />
       <OutlineButton
@@ -39,7 +36,7 @@ export function LeaveRecordingSheet({
         label={t('keepRecording')}
         onPress={onKeepRecording}
       />
-      {onKeepOnlyAudio ? <TextAction label={t('keepOnlyAudio')} onPress={onKeepOnlyAudio} /> : null}
+      <TextAction label={t('keepOnlyAudio')} onPress={onKeepOnlyAudio} />
     </BottomSheet>
   );
 }

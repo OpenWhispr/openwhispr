@@ -856,23 +856,19 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
             finishCloud().catch(Sentry.captureException);
           }}
           onKeepRecording={() => setLeaveVisible(false)}
-          onKeepOnlyAudio={
-            meetingRoute() === 'own_key'
-              ? undefined
-              : () => {
-                  setLeaveVisible(false);
-                  dlog.info('meet', 'stop', {
-                    run: cloudRun.current ?? undefined,
-                    reason: 'keep_audio',
-                    cloud: true,
-                  });
-                  cloudMeeting.cancel();
-                  saveRawNotesNow();
-                  if (noteId != null) markNoteSavedForLater(noteId);
-                  setPhase('prompt');
-                  setExitToNote(noteId);
-                }
-          }
+          onKeepOnlyAudio={() => {
+            setLeaveVisible(false);
+            dlog.info('meet', 'stop', {
+              run: cloudRun.current ?? undefined,
+              reason: 'keep_audio',
+              cloud: true,
+            });
+            cloudMeeting.cancel();
+            saveRawNotesNow();
+            if (noteId != null) markNoteSavedForLater(noteId);
+            setPhase('prompt');
+            setExitToNote(noteId);
+          }}
         />
       </>
     ) : (

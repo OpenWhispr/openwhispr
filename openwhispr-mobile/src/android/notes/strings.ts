@@ -229,7 +229,6 @@ export const notesEnglish = {
   leaveTitle: 'Leave this recording?',
   leaveBodyCloud:
     'It’s still recording. Stop and save writes the transcript and summary now, or keep only the audio and transcribe it later.',
-  leaveBodyKey: 'It’s still recording. Stop and save writes the transcript and summary now.',
   leaveBodyOnPhone:
     'It’s still recording. Stop and save transcribes it on this phone now, or keep only the audio and transcribe it later.',
   keepRecording: 'Keep recording',

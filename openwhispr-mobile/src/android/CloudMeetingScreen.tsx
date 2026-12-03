@@ -582,16 +582,10 @@ export function CloudMeetingScreen(): React.JSX.Element {
             finish().catch(Sentry.captureException);
           }}
           onKeepRecording={() => setLeaveVisible(false)}
-          onKeepOnlyAudio={
-            // A key meeting is transcribed live on the key; a saved recording can't be sent to it
-            // later (providers take 25 MB, about 13 minutes, and AssemblyAI has no batch model).
-            meetingRoute() === 'own_key'
-              ? undefined
-              : () => {
-                  setLeaveVisible(false);
-                  cancel(capture.current, true, 'keep_audio').catch(Sentry.captureException);
-                }
-          }
+          onKeepOnlyAudio={() => {
+            setLeaveVisible(false);
+            cancel(capture.current, true, 'keep_audio').catch(Sentry.captureException);
+          }}
         />
       </>
     );

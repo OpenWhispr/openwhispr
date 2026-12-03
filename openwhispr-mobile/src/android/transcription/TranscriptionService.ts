@@ -29,6 +29,7 @@ import {
 } from '@/android/shared/lib/transcriptionPromptCap';
 import { BackgroundUploader } from '../../../modules/background-uploader/src';
 import { CloudAudioTools as AudioTools } from '@/android/transcription/cloudAudio';
+import { providerAudioLimitBytes } from '@/android/providers/audioLimits';
 import { AppGroupStorage, APP_GROUP_KEYS } from '@/android/shared/modules/app-group-storage/index';
 import { CLEANUP_TIMEOUT_MS } from '@/android/dictation/cleanupTranscript';
 import { withRetry } from '@/android/shared/lib/retry';
@@ -350,6 +351,8 @@ const parseChunkTranscriptionText = (response: { status: number; body: string })
 };
 
 const stitchChunkTexts = (texts: string[]): string => texts.join(' ').replace(/\s+/g, ' ').trim();
+// Parts sent to a key's provider at once: fewer than Cloud's, to stay inside its rate limits.
+const PROVIDER_PART_CONCURRENCY = 3;
 
 const readNumber = (...values: unknown[]): number | undefined => {
   for (const value of values) {
@@ -927,6 +930,58 @@ export class TranscriptionService {
     }
   }
 
+  /**
+   * A key's transcription of a recording longer than its provider takes in one upload: 2-minute
+   * WAV parts, a few at a time, joined in order. A silent part adds nothing; all silent is no speech.
+   */
+  private static async transcribeProviderParts(
+    audioUri: string,
+    transcribePart: (uri: string, index: number) => Promise<{ text: string }>,
+    request: TranscriptionRequest,
+  ): Promise<{ text: string; duration: number }> {
+    const { chunks, durationMs } = await AudioTools.splitToChunks(
+      audioUri,
+      CLOUD_CHUNK_SECONDS,
+      ...transcriptionLifecycle.signalArguments(request),
+    );
+    try {
+      const texts: string[] = new Array(chunks.length).fill('');
+      const signal = transcriptionLifecycle.signalOptions(request).signal;
+      let nextIndex = 0;
+      let firstError: unknown = null;
+      let silence: unknown = null;
+      const worker = async (): Promise<void> => {
+        while (firstError === null) {
+          const cancellation = transcriptionLifecycle.cancellationError(signal);
+          if (cancellation) {
+            firstError = cancellation;
+            return;
+          }
+          const index = nextIndex++;
+          if (index >= chunks.length) return;
+          try {
+            texts[index] = (await transcribePart(chunks[index], index)).text;
+          } catch (error) {
+            if ((error as { code?: unknown })?.code === 'NO_SPEECH') {
+              silence ??= error;
+              continue;
+            }
+            firstError ??= error;
+            return;
+          }
+        }
+      };
+      const workers = Math.min(PROVIDER_PART_CONCURRENCY, chunks.length);
+      await Promise.all(Array.from({ length: workers }, () => worker()));
+      if (firstError !== null) throw firstError;
+      const text = stitchChunkTexts(texts);
+      if (!text && silence !== null) throw silence;
+      return { text, duration: transcriptionLifecycle.chunkDuration(durationMs) };
+    } finally {
+      await AudioTools.cleanup(chunks);
+    }
+  }
+
   private static uploadAudioFile(
     audioUri: string,
     mimeType: string,
@@ -1168,6 +1223,35 @@ export class TranscriptionService {
           lang: language ?? 'auto',
           ...dictionaryCounts(byokTiers, prompt, runFor(recoveryJobId)),
         });
+        // A recording over the provider's own upload limit goes in 2-minute parts, as Cloud does.
+        const fileSize = await getFileSizeBytes(audioUri);
+        transcriptionLifecycle.assertCurrent(request);
+        if (
+          fileSize !== undefined &&
+          fileSize > providerAudioLimitBytes(route.providerId) &&
+          AudioTools.isAvailable()
+        ) {
+          const parts = await this.transcribeProviderParts(
+            audioUri,
+            (part, index) =>
+              transcribeWithProvider({
+                route,
+                audioUri: part,
+                fileName: `part-${index}.wav`,
+                mimeType: 'audio/wav',
+                language,
+                prompt: prompt || undefined,
+                ...transcriptionLifecycle.signalOptions(request),
+              }),
+            request,
+          );
+          dlog.info('dict', 'provider.parts', {
+            run: runFor(recoveryJobId),
+            provider: route.providerId,
+            bytes: fileSize,
+          });
+          return { ...parts, provider: 'byok', inferenceRoute: route, endpoint: route.providerId };
+        }
         const result = await transcribeWithProvider({
           route,
           audioUri,

@@ -290,3 +290,87 @@ test('BYOK silence clears the recovery entry, since callers discard the audio', 
   ).rejects.toThrow('No speech detected');
   expect(mockClearRecovery).toHaveBeenCalledWith('recording-7');
 });
+
+describe('a recording over the provider’s upload limit', () => {
+  const { CloudAudioTools } = jest.requireMock('@/android/transcription/cloudAudio') as {
+    CloudAudioTools: { splitToChunks: jest.Mock; cleanup: jest.Mock };
+  };
+  const meeting = (providerId: string) => ({
+    ...mockProviderRoute,
+    scope: 'upload' as const,
+    providerId,
+  });
+
+  beforeEach(() => {
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({
+      exists: true,
+      isDirectory: false,
+      size: 40 * 1024 * 1024,
+      uri: 'file:///meeting.wav',
+    } as never);
+    CloudAudioTools.splitToChunks.mockResolvedValue({
+      chunks: ['file:///part-0.wav', 'file:///part-1.wav', 'file:///part-2.wav'],
+      durationMs: 360_000,
+    });
+  });
+
+  test('goes in 2-minute parts to a 25 MB provider, joined in order, and cleans up', async () => {
+    mockResolvedProviderRoute = meeting('openai');
+    mockTranscribeWithProvider
+      .mockResolvedValueOnce({ text: 'First part.', duration: 120 })
+      .mockRejectedValueOnce(Object.assign(new Error('No speech'), { code: 'NO_SPEECH' }))
+      .mockResolvedValueOnce({ text: 'Last part.', duration: 120 });
+    const response = await TranscriptionService.transcribe({
+      audioUri: 'file:///meeting.wav',
+      provider: 'byok',
+      requestContext: 'file',
+      purpose: 'meeting',
+    });
+    expect(CloudAudioTools.splitToChunks).toHaveBeenCalledWith(
+      'file:///meeting.wav',
+      120,
+      undefined,
+    );
+    expect(mockTranscribeWithProvider.mock.calls.map(([input]) => input.audioUri)).toEqual([
+      'file:///part-0.wav',
+      'file:///part-1.wav',
+      'file:///part-2.wav',
+    ]);
+    // A silent part adds nothing.
+    expect(response).toMatchObject({ text: 'First part. Last part.', provider: 'byok' });
+    expect(CloudAudioTools.cleanup).toHaveBeenCalledWith([
+      'file:///part-0.wav',
+      'file:///part-1.wav',
+      'file:///part-2.wav',
+    ]);
+  });
+
+  test.each(['deepgram', 'assemblyai'])(
+    'goes whole to %s, which takes far larger files',
+    async (providerId) => {
+      mockResolvedProviderRoute = meeting(providerId);
+      await TranscriptionService.transcribe({
+        audioUri: 'file:///meeting.wav',
+        provider: 'byok',
+        requestContext: 'file',
+      });
+      expect(CloudAudioTools.splitToChunks).not.toHaveBeenCalled();
+      expect(mockTranscribeWithProvider).toHaveBeenCalledTimes(1);
+      expect(mockTranscribeWithProvider.mock.calls[0][0].audioUri).toBe('file:///meeting.wav');
+    },
+  );
+
+  test('fails as a whole when a part fails, and still cleans up', async () => {
+    mockResolvedProviderRoute = meeting('groq');
+    mockTranscribeWithProvider.mockRejectedValue(new Error('Groq is rate limited.'));
+    await expect(
+      TranscriptionService.transcribe({
+        audioUri: 'file:///meeting.wav',
+        provider: 'byok',
+        requestContext: 'file',
+      }),
+    ).rejects.toThrow('Groq is rate limited.');
+    expect(CloudAudioTools.cleanup).toHaveBeenCalled();
+    mockTranscribeWithProvider.mockReset();
+  });
+});

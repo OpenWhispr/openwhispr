@@ -801,11 +801,13 @@ it('closes the leave sheet with Keep recording and finishes with Stop and save (
   expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
 });
 
-it('leaves Keep only the audio out of the sheet for a meeting on a key', async () => {
-  mockMeetingKey = { providerId: 'deepgram' };
-  await openCancelAlert();
+it('offers Keep only the audio for a meeting on a key too (Figma R3·1)', async () => {
+  mockMeetingKey = { providerId: 'openai' };
+  const { cancel } = await openCancelAlert();
   expect(mockLeaveProps?.visible).toBe(true);
-  expect(mockLeaveProps?.onKeepOnlyAudio).toBeUndefined();
+  // Transcribe now sends it through the key later, in parts when it's over the provider's limit.
+  await act(async () => cancel());
+  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'idle');
 });
 
 it('stops native capture even when saving the latest draft fails during blur', async () => {
