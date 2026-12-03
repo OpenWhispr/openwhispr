@@ -338,3 +338,28 @@ test("sendJoined aborts and releases its claim if sessionVersion changes during 
   assert.deepEqual(updates, []);
   assert.equal(view.calls.regenerated.length, 0);
 });
+
+test("sendJoined does not fall back to send when sessionVersion changes while releasing a stale claim", async (t) => {
+  const view = await mountChat(t);
+  let resolveRelease;
+  view.calls.claim = async () => ({
+    messages: [{ id: "other", role: "user", content: "Another message", isStreaming: false }],
+    release: () => new Promise((resolve) => (resolveRelease = resolve)),
+  });
+  view.calls.sessionVersion = 1;
+
+  let sending;
+  await React.act(async () => {
+    sending = view
+      .chat()
+      .sendJoined("Prep my meeting with Dana", { voice: { replyLanguage: null } });
+    await settle();
+  });
+  view.calls.sessionVersion = 2;
+  resolveRelease();
+  const sent = await React.act(async () => sending);
+
+  assert.equal(sent, false);
+  assert.deepEqual(view.calls.sends, []);
+  assert.equal(view.calls.regenerated.length, 0);
+});

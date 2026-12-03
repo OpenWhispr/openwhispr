@@ -73,9 +73,6 @@ Module._load = function loadVoiceIpcWithStubs(request, parent, isMain) {
       },
     };
   }
-  if (request === "./voiceHarnessRunner") {
-    return { runVoiceHarness: async () => {} };
-  }
   if (request === "./debugLogger") return { info() {}, warn() {}, error() {}, debug() {} };
   if (request === "./voiceWorkerClient") return voiceWorker;
   if (request === "./voiceModels") {
@@ -839,10 +836,37 @@ test("start and set-language await localModelPolicy.resolve() before resolving a
   }
 });
 
+test("start rejects without creating a session if the call window is destroyed during policy resolution", async () => {
+  const doomed = fakeRenderer();
+  let destroyed = false;
+  doomed.isDestroyed = () => destroyed;
+  callWindow = doomed;
+  const originalResolve = localModelPolicy.resolve;
+  let resolvePolicy;
+  localModelPolicy.resolve = () => new Promise((resolve) => (resolvePolicy = resolve));
+  try {
+    const starting = handlers.get("voice-conversation:start")(
+      { sender: doomed },
+      { language: "en" }
+    );
+    await settle();
+    destroyed = true;
+    resolvePolicy();
+    await assert.rejects(starting, /not-call-window/);
+    assert.equal(hearsMic(doomed), false);
+    assert.equal(voiceWorker.configure, null, "destroyed window never configures worker");
+  } finally {
+    localModelPolicy.resolve = originalResolve;
+  }
+});
+
 test("harness-enabled allows only the call window in unpackaged builds and refuses packaged builds", async () => {
   const prevEnv = process.env.OPENWHISPR_VOICE_HARNESS;
   const savedHandlers = new Map(handlers);
   const savedListeners = new Map(listeners);
+  const savedWorkerListeners = new Map(
+    voiceWorker.eventNames().map((name) => [name, [...voiceWorker.rawListeners(name)]])
+  );
   const harnessCallWindow = fakeRenderer();
   const outsider = fakeRenderer();
   const register = () => {
@@ -884,13 +908,16 @@ test("harness-enabled allows only the call window in unpackaged builds and refus
       await handlers.get("voice-conversation:harness-enabled")({ sender: outsider }),
       false
     );
+    assert.ok(listeners.has("voice-conversation:turn-report"));
 
+    listeners.delete("voice-conversation:turn-report");
     appIsPackaged = true;
     register();
     assert.equal(
       await handlers.get("voice-conversation:harness-enabled")({ sender: harnessCallWindow }),
       false
     );
+    assert.equal(listeners.has("voice-conversation:turn-report"), false);
   } finally {
     appIsPackaged = false;
     if (prevEnv === undefined) delete process.env.OPENWHISPR_VOICE_HARNESS;
@@ -899,5 +926,9 @@ test("harness-enabled allows only the call window in unpackaged builds and refus
     for (const [k, v] of savedHandlers) handlers.set(k, v);
     listeners.clear();
     for (const [k, v] of savedListeners) listeners.set(k, v);
+    voiceWorker.removeAllListeners();
+    for (const [name, fns] of savedWorkerListeners) {
+      for (const fn of fns) voiceWorker.on(name, fn);
+    }
   }
 });

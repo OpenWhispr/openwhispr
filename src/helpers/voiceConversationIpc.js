@@ -235,11 +235,12 @@ function registerVoiceConversationIpc({
     await parakeetManager.localModelPolicy?.resolve().catch(() => {});
     const recognizer = recognizerFor(options);
     if (!recognizer) throw new Error("speech-model-missing");
-    sender = event.sender;
     // A worker still shutting down would take the new session down with it when it exits.
     if (workerStopping) await workerStopping;
-    // Checked again here: a meeting that started after the call's readiness check holds the mic.
+    // Checked again here: the call window may have crashed/closed or a meeting may have started.
+    if (!isFromCallWindow(event) || event.sender.isDestroyed()) throw new Error("not-call-window");
     if (isMeetingRecording?.()) throw new Error("meeting-recording");
+    sender = event.sender;
     const config = buildVoiceWorkerConfig({ modelPaths: voiceModels.getVoiceModelPaths() });
     const configKey = JSON.stringify([config.vad.sileroVad.model, config.smartTurn]);
     // The session begins before the worker loads; a stop during the load ends it and wins.

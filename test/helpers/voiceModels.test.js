@@ -317,7 +317,10 @@ test("defaultDeps extractTarBz2 bridges createDownloadSignal.onAbort to systemTa
   touch(dir, "smart-turn-v3.2-cpu.onnx");
 
   let tarSignal = null;
-  let resolveTar;
+  let markTarStarted;
+  const tarStarted = new Promise((resolve) => {
+    markTarStarted = resolve;
+  });
   const originalLoad = Module._load;
   Module._load = function loadWithStubs(request, parent, isMain) {
     if (request === "./downloadUtils") {
@@ -334,9 +337,13 @@ test("defaultDeps extractTarBz2 bridges createDownloadSignal.onAbort to systemTa
       return {
         runSystemTar: (_archive, _dest, { signal }) => {
           tarSignal = signal;
+          markTarStarted();
           return new Promise((_resolve, reject) => {
-            resolveTar = () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
-            signal.addEventListener("abort", resolveTar, { once: true });
+            signal.addEventListener(
+              "abort",
+              () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+              { once: true }
+            );
           });
         },
       };
@@ -353,7 +360,8 @@ test("defaultDeps extractTarBz2 bridges createDownloadSignal.onAbort to systemTa
   signal.onAbort = prevAbort;
 
   const downloading = downloadVoiceModels({ modelsDir: dir, signal });
-  while (!tarSignal) await new Promise((resolve) => setImmediate(resolve));
+  await Promise.race([tarStarted, downloading]);
+  assert.ok(tarSignal, "systemTar started before abort");
   assert.equal(tarSignal.aborted, false);
   abort();
   assert.equal(tarSignal.aborted, true, "real createDownloadSignal.abort() aborts systemTar");

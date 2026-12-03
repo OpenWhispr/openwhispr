@@ -225,6 +225,9 @@ export function VoiceCallSettings({ onClose }: { onClose: () => void }) {
       setMenuRoom({ menu, height });
     });
     observer.observe(menu);
+    // Also observe direct children (such as the listbox inside a max-h scroll container)
+    // so content growth triggers re-measurement even while the outer popover is clamped.
+    for (const child of menu.children) observer.observe(child);
     return () => {
       observer.disconnect();
       setMenuRoom((room) => (room?.menu === menu ? null : room));

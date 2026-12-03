@@ -91,24 +91,33 @@ export function useAgentChat({
       .catch(noop);
     return sending;
   }, []);
+  const {
+    loadConversation,
+    handleNewChat,
+    forkConversation,
+    conversationId,
+    noteId,
+    getSessionVersion,
+    setMessages,
+    claimConversation,
+    resolveMessageDbId,
+  } = persistence;
+
   const canSendInNoteScope = useCallback(
     async (options?: SendToAIOptions): Promise<boolean> => {
-      if (persistence.noteId === undefined) return false;
-      if (persistence.noteId != null) {
-        const version = persistence.getSessionVersion();
-        const note = await window.electronAPI?.getNote?.(persistence.noteId);
+      if (noteId === undefined) return false;
+      if (noteId != null) {
+        const version = getSessionVersion();
+        const note = await window.electronAPI?.getNote?.(noteId);
         const scopeSpaceIds = await resolveAssistantScopeSpaceIds();
-        if (
-          version !== persistence.getSessionVersion() ||
-          options?.voice?.isCurrent?.() === false
-        ) {
+        if (version !== getSessionVersion() || options?.voice?.isCurrent?.() === false) {
           return false;
         }
         if (note && !scopeSpaceIds.includes(note.space_id)) return false;
       }
       return true;
     },
-    [persistence]
+    [getSessionVersion, noteId]
   );
 
   // An answer to a card left from an earlier turn goes on as a message of the app's.
@@ -131,17 +140,6 @@ export function useAgentChat({
   const busyRef = useRef(busy);
   busyRef.current = busy;
   const regenerationRef = useRef<{ sessionVersion: number } | null>(null);
-
-  const {
-    loadConversation,
-    handleNewChat,
-    forkConversation,
-    conversationId,
-    getSessionVersion,
-    setMessages,
-    claimConversation,
-    resolveMessageDbId,
-  } = persistence;
 
   // A message the user wrote. A fork starts with its parent's title; the first
   // one written in it names it, as a new chat's does, unless it was renamed.
@@ -201,6 +199,7 @@ export function useAgentChat({
               // Sent as a new request: its own claim brings the conversation as saved.
               await claim.release();
               claim = false;
+              if (isStale()) return false;
               fallbackToSend = true;
               return false;
             }
