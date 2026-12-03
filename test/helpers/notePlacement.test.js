@@ -357,6 +357,24 @@ test("two accounts' same-named parents share a directory, and their subfolders a
   assert.equal(dirOf(52), dirOf(62), "the very same name still shares");
 });
 
+test("same-named subfolders under different parents get a directory each, beside a top-level namesake", () => {
+  const result = placements({
+    folders: [
+      folder(10, "Client A", 1),
+      folder(20, "Client B", 1),
+      subfolder(11, "2024", 1, 10),
+      subfolder(21, "2024", 1, 20),
+      folder(30, "2024", 1),
+    ],
+  });
+  const dirOf = (folderId) => result.folderLocation(folderId).segments.join("/");
+
+  assert.equal(dirOf(11), "Private notes/Client A/2024");
+  assert.equal(dirOf(21), "Private notes/Client B/2024");
+  assert.equal(dirOf(30), "Private notes/2024");
+  assert.equal(result.forNote({ folder_id: 21, space_id: 1 }).folder, "Client B/2024");
+});
+
 test("a subfolder whose parent is gone or in another space goes at its space's top level", () => {
   const result = placements({
     spaces: [unboundPrivate, team(2, "Engineering")],

@@ -288,12 +288,14 @@ function createElectronApi(db, options = {}) {
     getFolderByClientId: async (clientFolderId) => db.getFolderByClientId(clientFolderId),
     getFolderByCloudId: async (cloudId) => db.getFolderByCloudId(cloudId),
     // Mirrors isStaleNoteWrite: a guard naming another account or sign-in is refused.
-    setFolderParent: async (id, parentFolderId, writeGuard) =>
+    setFolderParent: async (id, parentFolderId, writeGuard, options) =>
       writeGuard !== undefined &&
       (writeGuard?.accountId !== db.activeAccountId ||
         writeGuard?.authGeneration !== authState.generation)
         ? { success: false, error: "Account changed" }
-        : db.setFolderParent(id, parentFolderId),
+        : db.setFolderParent(id, parentFolderId, {
+            renameOnClash: options?.renameOnClash === true,
+          }),
     upsertFolderFromCloud: async (cloudFolder, localSpaceId, expectedAuthGeneration, options) =>
       expectedAuthGeneration !== undefined && authState.isStale(expectedAuthGeneration)
         ? STALE_SYNC_ACK

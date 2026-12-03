@@ -17,12 +17,37 @@ function folderLabels(folders: FolderItem[]): Array<{ folder: FolderItem; label:
   });
 }
 
-// A folder may literally be named "A / B", so its name wins over a label.
-function findFolder(folders: FolderItem[], name: string): FolderItem | undefined {
-  return (
-    folders.find((f) => sameFolderName(f.name, name)) ??
-    folderLabels(folders).find(({ label }) => sameFolderName(label, name))?.folder
-  );
+// Picks one of several matches by exact case, when exactly one has it.
+function byExactCase<T>(matches: T[], textOf: (match: T) => string, name: string): T[] {
+  if (matches.length < 2) return matches;
+  const exact = matches.filter((match) => textOf(match) === name);
+  return exact.length === 1 ? exact : matches;
+}
+
+// The folders a name picks out. Names are unique only among siblings, so a
+// plain name can match folders under different parents (Client A / 2024 and
+// Client B / 2024); the caller asks for a label then rather than pick one. A
+// top-level folder's label is its name, so the name alone picks it over
+// subfolders of that name. A folder may literally be named "A / B", so its
+// name wins over a label.
+function matchFolders(folders: FolderItem[], name: string): FolderItem[] {
+  const labelled = folderLabels(folders);
+  const byName = labelled.filter(({ folder }) => sameFolderName(folder.name, name));
+  if (byName.length === 0) {
+    const byLabel = labelled.filter(({ label }) => sameFolderName(label, name));
+    return byExactCase(byLabel, ({ label }) => label, name).map(({ folder }) => folder);
+  }
+  const topLevel = byName.filter(({ label }) => sameFolderName(label, name));
+  const candidates = topLevel.length === 1 ? topLevel : byName;
+  return byExactCase(candidates, ({ folder }) => folder.name, name).map(({ folder }) => folder);
+}
+
+function ambiguousFolder(name: string, matches: FolderItem[], folders: FolderItem[]): string {
+  const ids = new Set(matches.map((f) => f.id));
+  const labels = folderLabels(folders)
+    .filter(({ folder }) => ids.has(folder.id))
+    .map(({ label }) => label);
+  return `Folder "${name}" matches more than one folder: ${labels.join(", ")}. Use the full folder label to pick one.`;
 }
 
 const availableFolders = (folders: FolderItem[]): string =>
@@ -43,8 +68,9 @@ export async function resolveFolderId(
   if (options.signal?.aborted) return { error: "Note operation cancelled" };
   const folders = await window.electronAPI.getFolders(spaceId);
   if (options.signal?.aborted) return { error: "Note operation cancelled" };
-  const match = findFolder(folders, normalized);
-  if (match) return { folderId: match.id, created: false };
+  const matches = matchFolders(folders, normalized);
+  if (matches.length === 1) return { folderId: matches[0].id, created: false };
+  if (matches.length > 1) return { error: ambiguousFolder(normalized, matches, folders) };
 
   const notFound = `Folder "${normalized}" not found. ${availableFolders(folders)}`;
   if (!options.createIfMissing) return { error: notFound };
@@ -52,9 +78,16 @@ export async function resolveFolderId(
   // A label names a subfolder, so it never becomes a top-level folder with a
   // slash in its name. Only a top-level folder can hold subfolders.
   const path = splitFolderPath(normalized);
-  const parent =
-    path &&
-    folders.find((f) => f.parent_folder_id == null && sameFolderName(f.name, path.parentName));
+  const parents = path
+    ? matchFolders(
+        folders.filter((f) => f.parent_folder_id == null),
+        path.parentName
+      )
+    : [];
+  if (parents.length > 1) {
+    return { error: ambiguousFolder(path?.parentName ?? normalized, parents, folders) };
+  }
+  const parent = parents[0];
   if (path && !parent) return { error: notFound };
 
   const result =
@@ -74,8 +107,9 @@ export async function resolveFolderId(
   }
 
   const retry = await window.electronAPI.getFolders(spaceId);
-  const reMatch = findFolder(retry, normalized);
-  if (reMatch) return { folderId: reMatch.id, created: false };
+  const reMatches = matchFolders(retry, normalized);
+  if (reMatches.length === 1) return { folderId: reMatches[0].id, created: false };
+  if (reMatches.length > 1) return { error: ambiguousFolder(normalized, reMatches, retry) };
 
   const reason = result.error || `Failed to create folder "${normalized}"`;
   return { error: `${reason}. ${availableFolders(retry)}` };

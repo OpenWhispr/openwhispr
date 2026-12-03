@@ -463,12 +463,16 @@ function folderPlacedNoteScope(
 }
 
 // A pulled folder's server parent, applied once the page is stored
-// (applyCloudFolderParents), guarded by the row as it was stored.
+// (applyCloudFolderParents), guarded by the row as it was stored. The cloud
+// name goes with it when the row holds that very version: a folder stored as
+// "Name (2)", because a namesake held the level it passed through, takes the
+// cloud name back once it can.
 interface FolderParentLink {
   cloudId: string;
   parentCloudId: string | null;
   snapshot: FolderPushSnapshot;
   adoptIfPending: boolean;
+  name?: string;
 }
 
 interface LocalToCloudFolderMap {
@@ -2058,12 +2062,15 @@ export class SyncService {
   }
 
   // invalid_parent_folder: un-nest the folder here, which queues it again, so
-  // the next push sends it top-level. The write is fenced to the sign-in that
-  // pushed it, like the pass's other writes.
+  // the next push sends it top-level, as "Name (2)" when a top-level folder has
+  // its name. The write is fenced to the sign-in that pushed it, like the
+  // pass's other writes.
   private async unnestRefusedFolder(folder: FolderItem, authGeneration: number): Promise<void> {
     const guard = await window.electronAPI.getNoteWriteGuard?.();
     if (!guard || guard.authGeneration !== authGeneration) return;
-    const result = await window.electronAPI.setFolderParent(folder.id, null, guard);
+    const result = await window.electronAPI.setFolderParent(folder.id, null, guard, {
+      renameOnClash: true,
+    });
     if (!result?.success) {
       console.warn(`Could not un-nest refused folder ${folder.id}:`, result?.error);
     }
@@ -2936,6 +2943,9 @@ export class SyncService {
           parentCloudId: folder.parent_folder_id,
           snapshot: stored,
           adoptIfPending: false,
+          ...(normalizeTimestamp(stored.updated_at) === normalizeTimestamp(folder.updated_at)
+            ? { name: folder.name }
+            : {}),
         });
       }
       return;
@@ -3881,17 +3891,22 @@ export class SyncService {
       const parentLinks: FolderParentLink[] = [];
       const addParentLink = (
         folder: FolderItem | null | undefined,
-        parentCloudId: string | null | undefined
+        cloudFolder: { name: string; parent_folder_id?: string | null; updated_at: string }
       ): void => {
         // Guard both edits during the request and edits while the rest of this
         // page is being stored, including edits sharing a SQLite timestamp. An
-        // API without the field leaves the local parent alone.
-        if (folder?.cloud_id && parentCloudId !== undefined) {
+        // API without the field leaves the local parent alone. The cloud name
+        // goes only with the version the row holds: a backfill link can carry
+        // an older one than a rename this device made since.
+        if (folder?.cloud_id && cloudFolder.parent_folder_id !== undefined) {
+          const sameVersion =
+            normalizeTimestamp(folder.updated_at) === normalizeTimestamp(cloudFolder.updated_at);
           parentLinks.push({
             cloudId: folder.cloud_id,
-            parentCloudId,
+            parentCloudId: cloudFolder.parent_folder_id,
             snapshot: folder,
             adoptIfPending: backfillParents,
+            ...(sameVersion ? { name: cloudFolder.name } : {}),
           });
         }
       };
@@ -3979,7 +3994,7 @@ export class SyncService {
               if (!stored) parkedRows++;
               // The space change cleared the parent; a carried subfolder
               // nests again under its parent once both are private.
-              addParentLink(stored, cloudFolder.parent_folder_id);
+              addParentLink(stored, cloudFolder);
             }
             continue;
           }
@@ -4068,7 +4083,7 @@ export class SyncService {
                       left_team: 0,
                       updated_at: cloudFolder.updated_at,
                     },
-                    cloudFolder.parent_folder_id
+                    cloudFolder
                   );
                 }
                 return result?.outcome === "synced" || result?.outcome === "pending";
@@ -4105,7 +4120,7 @@ export class SyncService {
               parkedRows++;
               console.warn(`Parking folder ${cloudFolder.id}: it wasn't stored`);
             }
-            addParentLink(stored, cloudFolder.parent_folder_id);
+            addParentLink(stored, cloudFolder);
           } else if (
             backfillParents
               ? local.sync_status !== "pending" || local.parent_folder_id === null
@@ -4114,7 +4129,7 @@ export class SyncService {
           ) {
             // An equal-version replay may finish a link whose parent failed
             // to load on the previous pass. Only the pre-request row may match.
-            addParentLink(foldersBeforePull.get(cloudFolder.id), cloudFolder.parent_folder_id);
+            addParentLink(foldersBeforePull.get(cloudFolder.id), cloudFolder);
           }
         } catch (err) {
           // The sign-in changed: the rest of the list is the departed account's.
