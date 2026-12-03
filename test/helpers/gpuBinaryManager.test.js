@@ -219,8 +219,8 @@ test("whisper Vulkan: pinned asset, no companion libs, rejects a digest mismatch
 
   assert.equal(manager.isDownloaded(), false);
   assert.equal(state.extractDirs.length, 0, "mismatched archive is never extracted");
-  const archivePath = path.join(tempDir, "whisper-server-linux-x64-vulkan.zip");
-  assert.ok(!fs.existsSync(archivePath), "archive cleaned up after failure");
+  assert.ok(!fs.existsSync(state.downloads[0].dest), "archive cleaned up after failure");
+  assert.deepEqual(fs.readdirSync(tempDir), [], "work dir removed");
 });
 
 test("digest: pinned match installs; API-reported digest is the fallback and also fails closed", async () => {
@@ -354,6 +354,43 @@ test("cleanup on failure: archive and extract dir removed, next download can sta
   };
   await manager.download();
   assert.equal(manager.isDownloaded(), true);
+});
+
+test("work dir: a directory planted in the temp dir cannot add libraries to the pack", async () => {
+  state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
+  state.extractedFiles = { "llama-server": "binary" };
+
+  // Someone else who can write to the temp dir pre-creates the millisecond-named
+  // extract dirs the download used to unpack into, each with their own library.
+  const startedAt = Date.now();
+  state.downloadImpl = async (_url, dest) => {
+    fs.writeFileSync(dest, state.archiveContent);
+    for (let ms = startedAt - 1000; ms <= Date.now() + 1000; ms++) {
+      const planted = path.join(tempDir, `temp-extract-${ms}`);
+      fs.mkdirSync(planted);
+      fs.writeFileSync(path.join(planted, "libvulkan.so.1"), "planted");
+    }
+  };
+  let workDirMode = null;
+  const extract = state.extractImpl;
+  state.extractImpl = async (archivePath, destDir) => {
+    workDirMode = fs.statSync(path.dirname(destDir)).mode & 0o777;
+    assert.deepEqual(fs.readdirSync(destDir), [], "extracts into a new, empty directory");
+    await extract(archivePath, destDir);
+  };
+
+  await new LlamaVulkanManager().download();
+
+  assert.deepEqual(fs.readdirSync(path.join(userDataDir, "bin", "llama-vulkan")), [
+    "llama-server-vulkan",
+  ]);
+  const workDir = path.dirname(state.extractDirs[0]);
+  assert.equal(path.dirname(workDir), tempDir);
+  assert.match(path.basename(workDir), /^temp-extract-/);
+  assert.doesNotMatch(path.basename(workDir), /^temp-extract-\d+$/, "not a guessable name");
+  assert.equal(path.dirname(state.downloads[0].dest), workDir, "archive downloaded beside it");
+  if (process.env.OS !== "Windows_NT") assert.equal(workDirMode, 0o700);
+  assert.ok(!fs.existsSync(workDir), "work dir removed");
 });
 
 test("disk space: failure surfaces the friendly error with the 2.5x requirement", async () => {

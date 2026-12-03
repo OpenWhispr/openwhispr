@@ -182,9 +182,7 @@ class GpuBinaryManager {
     const { signal, abort } = createDownloadSignal();
     this._downloadSignal = { abort };
 
-    const tempDir = getSafeTempDir();
-    let archivePath = null;
-    let extractDir = null;
+    let workDir = null;
     let stagingDir = null;
 
     try {
@@ -208,8 +206,11 @@ class GpuBinaryManager {
         size: asset.size,
       });
 
-      archivePath = path.join(tempDir, asset.name);
-      extractDir = path.join(tempDir, `temp-extract-${Date.now()}`);
+      // Every matching file found in the unpacked tree is installed, so the archive
+      // and the tree get a new directory under a name no one can claim first.
+      workDir = await fsPromises.mkdtemp(path.join(getSafeTempDir(), "temp-extract-"));
+      const archivePath = path.join(workDir, asset.name);
+      const extractDir = path.join(workDir, "extracted");
 
       await downloadFile(asset.browser_download_url, archivePath, {
         signal,
@@ -219,7 +220,7 @@ class GpuBinaryManager {
 
       await this._verifyDigest(asset, archivePath);
 
-      await fsPromises.mkdir(extractDir, { recursive: true });
+      await fsPromises.mkdir(extractDir);
       await extractArchive(archivePath, extractDir);
 
       const binaryPath = await findFile(extractDir, assetConfig.binaryName);
@@ -267,9 +268,8 @@ class GpuBinaryManager {
     } finally {
       this._downloading = false;
       this._downloadSignal = null;
-      if (archivePath) await fsPromises.unlink(archivePath).catch(() => {});
-      if (extractDir) {
-        await fsPromises.rm(extractDir, { recursive: true, force: true }).catch(() => {});
+      if (workDir) {
+        await fsPromises.rm(workDir, { recursive: true, force: true }).catch(() => {});
       }
       if (stagingDir) {
         await fsPromises.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
