@@ -185,6 +185,28 @@ test("an answer from a port another process listens on is never taken for qdrant
   assert.equal(manager.isReady(), false);
 });
 
+test("a late owner check cannot revive an exited qdrant or prevent a retry", async (t) => {
+  const { manager, state } = loadManager();
+  t.after(() => manager.stop());
+  let finishCheck;
+  state.portOwner = new Promise((resolve) => {
+    finishCheck = resolve;
+  });
+  const started = manager.start();
+  await flushPromises();
+  assert.equal(state.ownerChecks.length, 1);
+  state.spawnCalls[0].emit("close", 1);
+  finishCheck("child");
+  await assert.rejects(started, /qdrant process died during startup.*exit code: 1/);
+  assert.equal(manager.isReady(), false);
+  assert.equal(manager.healthCheckInterval, null);
+
+  state.portOwner = "child";
+  await manager.start();
+  assert.equal(state.spawnCalls.length, 2);
+  assert.equal(manager.isReady(), true);
+});
+
 test("a qdrant port whose listener the OS can't name is not used", async (t) => {
   const { manager, state } = loadManager();
   t.after(() => manager.stop());

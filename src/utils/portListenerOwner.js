@@ -7,15 +7,18 @@ const path = require("node:path");
 // (whisper-server after loading its model). Until then another account can listen
 // there and answer in the sidecar's place. An answer on the port therefore counts
 // as the sidecar's only once the OS says the listener there is the spawned child.
-// Once it is, the kernel keeps other accounts off that address and port (Linux,
-// macOS and Windows all refuse another user's bind over a live listener).
+// This is a startup check against the listeners visible to the current account.
 //
 // Resolves to one of:
-//   "child"   - the port has a listener, and every listener on it is `pid`'s
+//   "child"   - the port has a listener, and every visible listener on it is `pid`'s
 //   "other"   - something other than `pid` listens on the port
 //   "none"    - nothing listens on the port (or `pid` is gone)
 //   "unknown" - the OS could not be asked; callers must not use the port
 const TOOL_TIMEOUT_MS = 5000;
+
+function isLiveChild(child) {
+  return Boolean(child && !child.killed && child.exitCode == null && child.signalCode == null);
+}
 
 function hexPort(port) {
   return port.toString(16).toUpperCase().padStart(4, "0");
@@ -32,17 +35,6 @@ function parseProcNetTcpListeners(text, port) {
     inodes.push(fields[9]);
   }
   return inodes;
-}
-
-// `lsof -F n` prints a "p<pid>", "f<fd>" and "n<address>" line per socket.
-function parseLsofListenerPorts(text) {
-  const ports = [];
-  for (const line of String(text || "").split("\n")) {
-    if (!line.startsWith("n")) continue;
-    const match = /:(\d+)$/.exec(line.trim());
-    if (match) ports.push(Number(match[1]));
-  }
-  return ports;
 }
 
 // `netstat -ano` rows: "TCP  127.0.0.1:8178  0.0.0.0:0  LISTENING  1234". The
@@ -91,15 +83,19 @@ function linuxOwnership(port, pid, deps) {
     return "unknown";
   }
   const childSockets = new Set();
+  let unreadableFd = false;
   for (const fd of fds) {
     try {
       const match = /^socket:\[(\d+)\]$/.exec(deps.readlinkSync(path.posix.join(fdDir, fd)));
       if (match) childSockets.add(match[1]);
-    } catch {
-      // An fd closed while the directory was read
+    } catch (error) {
+      // A descriptor may close between readdir and readlink. Other failures
+      // leave us unable to attribute a listener missing from childSockets.
+      if (error?.code !== "ENOENT") unreadableFd = true;
     }
   }
-  return ownershipOf(inodes, (inode) => childSockets.has(inode));
+  const owner = ownershipOf(inodes, (inode) => childSockets.has(inode));
+  return owner === "other" && unreadableFd ? "unknown" : owner;
 }
 
 function runTool(deps, file, args) {
@@ -108,27 +104,27 @@ function runTool(deps, file, args) {
       file,
       args,
       { windowsHide: true, timeout: TOOL_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 },
-      (error, stdout) => resolve({ error, stdout: String(stdout || "") })
+      (error, stdout, stderr) =>
+        resolve({ error, stdout: String(stdout || ""), stderr: String(stderr || "") })
     );
   });
 }
 
-// lsof shows only sockets of processes this account may inspect, so it is asked
-// about the child alone: macOS refuses another user's bind that would take the
-// child's connections, so a listener of the child's is enough.
+// Ask for every visible listener, including on other addresses and families.
+// lsof cannot rule out sockets hidden by the account's inspection permissions.
 async function macOwnership(port, pid, deps) {
-  const { error, stdout } = await runTool(deps, "/usr/sbin/lsof", [
+  const { error, stdout, stderr } = await runTool(deps, "/usr/sbin/lsof", [
     "-nP",
-    "-a",
-    "-p",
-    String(pid),
     `-iTCP:${port}`,
     "-sTCP:LISTEN",
-    "-Fn",
+    "-t",
   ]);
-  // lsof exits 1 when nothing matched
-  if (error && !(error.code === 1 && !stdout.trim())) return "unknown";
-  return parseLsofListenerPorts(stdout).includes(port) ? "child" : "none";
+  // lsof exits 1 without output when nothing matched. Terse output is one PID per line.
+  if (error) return error.code === 1 && !stdout.trim() && !stderr.trim() ? "none" : "unknown";
+  if (!stdout.trim()) return "none";
+  const owners = stdout.trim().split(/\r?\n/);
+  if (!owners.every((owner) => /^\d+$/.test(owner))) return "unknown";
+  return ownershipOf(owners, (owner) => Number(owner) === pid);
 }
 
 async function windowsOwnership(port, pid, deps) {
@@ -173,9 +169,9 @@ function portOwnerUnverifiedError(name) {
 }
 
 module.exports = {
+  isLiveChild,
   getPortListenerOwnership,
   portOwnerUnverifiedError,
   parseProcNetTcpListeners,
-  parseLsofListenerPorts,
   parseNetstatListeners,
 };

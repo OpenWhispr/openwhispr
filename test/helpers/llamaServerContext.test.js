@@ -906,6 +906,40 @@ test(
   }
 );
 
+test("a late owner check cannot revive an exited llama-server", async () => {
+  const manager = new LlamaServerManager();
+  manager.port = 8221;
+  manager.checkHealth = async () => true;
+  manager.checkPortOwner = (child) =>
+    new Promise((resolve) => child.once("close", () => resolve("child")));
+
+  await assert.rejects(
+    manager._startWithBinary(process.execPath, ["-e", "process.exit(1)"], process.env, 10000),
+    /llama-server process died during startup.*exit code: 1/
+  );
+  assert.equal(manager.ready, false);
+  assert.equal(manager.process, null);
+});
+
+test("stopping during the owner check cancels startup without a backend retry", async (t) => {
+  const manager = new LlamaServerManager();
+  t.after(() => manager.stop());
+  manager.port = 8221;
+  manager.checkHealth = async () => true;
+  manager.checkPortOwner = async () => {
+    await manager.stop();
+    return "child";
+  };
+  manager.findAvailablePort = () => assert.fail("unexpected backend retry");
+  const binaries = { vulkan: process.execPath, cpu: process.execPath };
+  await assert.rejects(
+    manager._startWithGpuFallback(binaries, ["-e", "setTimeout(() => {}, 5000)", "--"], {}),
+    { code: "LOCAL_MODEL_CANCELLED" }
+  );
+  assert.equal(manager.ready, false);
+  assert.equal(manager.process, null);
+});
+
 test("a llama-server port whose listener the OS can't name is not used", async (t) => {
   const manager = new LlamaServerManager();
   manager._buildEnv = () => ({});
@@ -1084,13 +1118,27 @@ function makeLadder(shouldFail, { contextSize = 32768 } = {}) {
   manager._startWithBinary = async (binary, args) => {
     const attempt = { binary, ctx: Number(args[args.indexOf("--ctx-size") + 1]) };
     attempts.push(attempt);
-    if (shouldFail(attempt)) throw new Error(`stub fail: ${binary} ctx=${attempt.ctx}`);
+    if (shouldFail(attempt, args)) throw new Error(`stub fail: ${binary} ctx=${attempt.ctx}`);
   };
   const baseArgs = manager._buildBaseArgs("/models/main.gguf", 8221, { contextSize });
   return { manager, attempts, baseArgs, options: { contextSize } };
 }
 
 const BINARIES = { vulkan: "/bin/vulkan", cpu: "/bin/cpu" };
+
+test("each retry binds the newly selected health-check port", async () => {
+  const ports = [];
+  const { manager, baseArgs, options } = makeLadder((attempt, args) => {
+    ports.push(Number(args[args.indexOf("--port") + 1]));
+    return attempt.binary === BINARIES.vulkan;
+  });
+  manager.port = 8221;
+  manager.findAvailablePort = async () => manager.port + 1;
+  await manager._startWithGpuFallback(BINARIES, baseArgs, options);
+  assert.deepEqual(ports, [8221, 8222, 8223]);
+  assert.equal(manager.port, ports.at(-1));
+  assert.equal(baseArgs[baseArgs.indexOf("--port") + 1], "8221");
+});
 
 test("a Vulkan start that fails at a grown context retries smaller before dropping to CPU", async () => {
   // Vulkan only succeeds at the baseline context.

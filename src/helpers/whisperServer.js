@@ -19,6 +19,7 @@ const {
 } = require("../utils/serverUtils");
 const {
   getPortListenerOwnership,
+  isLiveChild,
   portOwnerUnverifiedError,
 } = require("../utils/portListenerOwner");
 const { getSafeTempDir } = require("./safeTempDir");
@@ -774,9 +775,8 @@ class WhisperServerManager extends EventEmitter {
     } catch (err) {
       // An intentional stop() during startup is not a GPU/thread failure
       if (err.isStopped) throw err;
-      // Nor is a port whose listener the OS couldn't name: no other backend or
-      // thread count changes that, so the server is not used at all
-      if (err.portOwnerUnverified) {
+      // Changing backends or thread counts cannot resolve a port failure.
+      if (err.portOwnerUnverified || err.portConflict) {
         await this.stop();
         throw err;
       }
@@ -912,30 +912,50 @@ class WhisperServerManager extends EventEmitter {
     // This saves 0-400ms average vs 500ms polling
     const STARTUP_POLL_INTERVAL_MS = 100;
     let foreignListenerLogged = false;
+    let lastOwner = null;
+    const child = this.process;
+    const port = this.port;
 
-    while (Date.now() - startTime < timeoutMs) {
-      if (this._stopRequested) {
+    const assertStarting = () => {
+      if (this._stopRequested || this.port !== port || (this.process && this.process !== child)) {
         throw Object.assign(new Error("whisper-server startup interrupted by stop"), {
           isStopped: true,
         });
       }
-      if (!this.process || this.process.killed) {
+      if (!isLiveChild(this.process)) {
         const info = getProcessInfo ? getProcessInfo() : {};
-        const stderr = info.stderr ? info.stderr.trim().slice(0, 200) : "";
-        const details = stderr || (info.exitCode !== null ? `exit code: ${info.exitCode}` : "");
-        throw new Error(
+        // The bind error can follow a long (successful) GPU initialization log.
+        const bindError = info.stderr?.match(/couldn't bind to server socket[^\r\n]*/i)?.[0];
+        const conflict =
+          lastOwner === "other" && !extractWhisperGpuFailureReason({ stderr: info.stderr });
+        const exitCode = info.exitCode ?? child?.exitCode;
+        const details =
+          bindError ||
+          (conflict && `another process is listening on port ${port}`) ||
+          info.stderr?.trim().slice(0, 200) ||
+          (exitCode != null ? `exit code: ${exitCode}` : "");
+        const error = new Error(
           `whisper-server process died during startup${details ? `: ${details}` : ""}`
         );
+        if (bindError || conflict) error.portConflict = true;
+        throw error;
       }
+    };
 
+    while (Date.now() - startTime < timeoutMs) {
+      assertStarting();
       pollCount++;
-      if (await this.checkHealth()) {
+      const portAnswered = await this.checkHealth();
+      assertStarting();
+      lastOwner = null;
+      if (portAnswered) {
         // The port was only probed free, and the model loads before the server
         // binds it: until then any process can listen there and answer. The
         // answer is the server's only once its listener is our child.
-        const owner = await this.checkPortOwner();
-        if (owner === "unknown") throw portOwnerUnverifiedError("whisper-server");
-        if (owner === "child") {
+        lastOwner = await this.checkPortOwner();
+        assertStarting();
+        if (lastOwner === "unknown") throw portOwnerUnverifiedError("whisper-server");
+        if (lastOwner === "child") {
           this.ready = true;
           debugLogger.debug("whisper-server ready", {
             startupTimeMs: Date.now() - startTime,
@@ -954,6 +974,8 @@ class WhisperServerManager extends EventEmitter {
       await new Promise((resolve) => setTimeout(resolve, STARTUP_POLL_INTERVAL_MS));
     }
 
+    assertStarting();
+    if (lastOwner) throw portOwnerUnverifiedError("whisper-server");
     throw new Error(`whisper-server failed to start within ${timeoutMs}ms`);
   }
 

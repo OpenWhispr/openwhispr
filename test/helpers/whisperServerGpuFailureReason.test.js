@@ -149,6 +149,88 @@ function fallbackWarning() {
   );
 }
 
+test("a child closing during ownership verification can restart on the next dictation", async (t) => {
+  const manager = createManager(t);
+  behaviours.set(BINARY.cpu, { healthy: true, exit: { code: 1 } });
+  manager.checkPortOwner = async () => {
+    await new Promise((resolve) => manager.process.once("close", resolve));
+    return "child";
+  };
+
+  await assert.rejects(manager.start(modelPath, { threads: 4 }), /process died during startup/);
+  assert.equal(manager.ready, false);
+
+  behaviours.set(BINARY.cpu, { healthy: true });
+  manager.checkPortOwner = async () => "child";
+  await manager.start(modelPath, { threads: 4 });
+  assert.equal(spawns.length, 2);
+  assert.equal(manager.getStatus().running, true);
+});
+
+test("stop during ownership verification cancels startup without a GPU fallback", async (t) => {
+  const manager = createManager(t);
+  behaviours.set(BINARY.cuda, { healthy: true });
+  manager.checkPortOwner = async () => {
+    await manager.stop();
+    return "child";
+  };
+
+  await assert.rejects(manager.start(modelPath, { useCuda: true }), { isStopped: true });
+  assert.equal(manager.ready, false);
+  assert.equal(spawns.length, 1);
+});
+
+// Only the CUDA startup encounters a busy port. An unexpected CPU retry can
+// then finish immediately so the tests report it without waiting for a timeout.
+function cudaPortConflict(t, behaviour = {}) {
+  const manager = createManager(t);
+  behaviours.set(BINARY.cuda, { healthy: true, ...behaviour });
+  manager.checkPortOwner = async () => (manager.useCuda ? "other" : "child");
+  return manager;
+}
+
+test("a CUDA bind failure after another listener answered does not disable the GPU", async (t) => {
+  const manager = cudaPortConflict(t, {
+    stderr:
+      "whisper_backend_init_gpu: using CUDA0 backend\n" +
+      "couldn't bind to server socket: hostname=127.0.0.1 port=8199\n",
+    exit: { code: 1 },
+  });
+  const events = [];
+  manager.on("cuda-fallback", (payload) => events.push(payload));
+
+  await assert.rejects(manager.start(modelPath, { useCuda: true }), /couldn't bind/);
+  assert.equal(manager.ready, false);
+  assert.equal(spawns.length, 1);
+  assert.deepEqual(events, []);
+});
+
+test("a silent CUDA exit after a confirmed port conflict does not disable the GPU", async (t) => {
+  const manager = cudaPortConflict(t, { exit: { code: 1 } });
+
+  await assert.rejects(manager.start(modelPath, { useCuda: true }), { portConflict: true });
+  assert.equal(manager.process, null);
+  assert.equal(spawns.length, 1);
+});
+
+test("a competing listener does not hide an explicit GPU failure", async (t) => {
+  const manager = cudaPortConflict(t, { stderr: CUDA_OUT_OF_MEMORY_STDERR, exit: { code: 1 } });
+
+  await manager.start(modelPath, { useCuda: true });
+  assert.equal(manager.useCuda, false);
+  assert.match(fallbackWarning().meta.reason, /out of memory/i);
+});
+
+test("a port still answered by another process at timeout is not a GPU failure", async (t) => {
+  const manager = cudaPortConflict(t);
+  const waitForReady = manager.waitForReady.bind(manager);
+  manager.waitForReady = (getProcessInfo) => waitForReady(getProcessInfo, 50);
+
+  await assert.rejects(manager.start(modelPath, { useCuda: true }), { portOwnerUnverified: true });
+  assert.equal(manager.process, null);
+  assert.equal(spawns.length, 1);
+});
+
 test("#1340: a Vulkan server that dies at startup reports the createDevice error", async (t) => {
   const manager = createManager(t);
   behaviours.set(BINARY.vulkan, { stderr: VULKAN_DEVICE_LOST_STDERR, exit: { code: 3 } });

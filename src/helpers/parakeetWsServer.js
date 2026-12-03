@@ -17,6 +17,7 @@ const {
 } = require("../utils/serverUtils");
 const {
   getPortListenerOwnership,
+  isLiveChild,
   portOwnerUnverifiedError,
 } = require("../utils/portListenerOwner");
 const { getSafeTempDir } = require("./safeTempDir");
@@ -448,6 +449,8 @@ class ParakeetWsServer {
       getModelType(this.modelName) === "qwen3-asr"
         ? QWEN3_ASR_STARTUP_TIMEOUT_MS
         : STARTUP_TIMEOUT_MS;
+    const child = this.process;
+    const port = this.port;
     let timeout;
     let onStop;
     const startupDeadline = new Promise((_, reject) => {
@@ -464,7 +467,10 @@ class ParakeetWsServer {
     });
     stopSignal.throwIfAborted();
 
-    if (!ready) {
+    const owner = ready ? await this._checkPortOwner() : "none";
+    stopSignal.throwIfAborted();
+    // A successful OS lookup can arrive after the child's close event.
+    if (!ready || this.process !== child || this.port !== port || !isLiveChild(child)) {
       const info = getProcessInfo ? getProcessInfo() : {};
       const stderr = info.stderr ? info.stderr.trim().slice(0, 200) : "";
       const details = stderr || (info.exitCode !== null ? `exit code: ${info.exitCode}` : "");
@@ -476,8 +482,6 @@ class ParakeetWsServer {
     // the same port beside it (Windows lets a more specific address share a
     // wildcard listener), that process would get our loopback connections, so
     // the port must have no listener but this child.
-    const owner = await this._checkPortOwner();
-    stopSignal.throwIfAborted();
     if (owner === "unknown") throw portOwnerUnverifiedError("parakeet-ws");
     if (owner !== "child") {
       debugLogger.warn("parakeet-ws port is shared with another process", { port: this.port });

@@ -2,22 +2,24 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const net = require("node:net");
 const { spawn } = require("node:child_process");
+const { once } = require("node:events");
 
 const {
   getPortListenerOwnership,
+  isLiveChild,
   parseNetstatListeners,
 } = require("../../src/utils/portListenerOwner");
 
 // A sidecar's port is chosen by probing and bound by the child only once it is up;
 // whoever listens there meanwhile can answer in its place. Readiness waits until
 // the OS names the spawned child as the port's listener.
-const linuxOnly = { skip: process.platform !== "linux" && "reads the Linux socket tables" };
+const supported = { skip: !["linux", "darwin", "win32"].includes(process.platform) };
 
-function listen(host = "127.0.0.1") {
+function listen(host = "127.0.0.1", port = 0) {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
     server.once("error", reject);
-    server.listen(0, host, () => resolve(server));
+    server.listen(port, host, () => resolve(server));
   });
 }
 
@@ -31,7 +33,16 @@ function eacces() {
   return Object.assign(new Error("EACCES"), { code: "EACCES" });
 }
 
-test("a port the process listens on is that process's", linuxOnly, async () => {
+test("readiness requires a child that has neither exited nor been stopped", () => {
+  const child = { killed: false, exitCode: null, signalCode: null };
+  assert.equal(isLiveChild(child), true);
+  assert.equal(isLiveChild(null), false);
+  assert.equal(isLiveChild({ ...child, exitCode: 0 }), false);
+  assert.equal(isLiveChild({ ...child, signalCode: "SIGTERM" }), false);
+  assert.equal(isLiveChild({ ...child, killed: true }), false);
+});
+
+test("a port the process listens on is that process's", supported, async () => {
   const server = await listen();
   try {
     assert.equal(await getPortListenerOwnership(server.address().port, process.pid), "child");
@@ -40,7 +51,7 @@ test("a port the process listens on is that process's", linuxOnly, async () => {
   }
 });
 
-test("a port another process listens on is not the child's", linuxOnly, async (t) => {
+test("a port another process listens on is not the child's", supported, async (t) => {
   const server = await listen();
   const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], {
     stdio: "ignore",
@@ -53,7 +64,37 @@ test("a port another process listens on is not the child's", linuxOnly, async (t
   }
 });
 
-test("a port nobody listens on has no owner", linuxOnly, async () => {
+test("IPv4 and IPv6 listeners in separate processes share the port", supported, async (t) => {
+  const child = spawn(
+    process.execPath,
+    [
+      "-e",
+      `
+      const server = require("node:net").createServer();
+      server.listen(0, "127.0.0.1", () => process.send(server.address().port));
+      process.once("disconnect", () => server.close());
+    `,
+    ],
+    { stdio: ["ignore", "ignore", "inherit", "ipc"] }
+  );
+  t.after(() => child.kill());
+  const [port] = await once(child, "message", { signal: AbortSignal.timeout(10000) });
+  assert.equal(await getPortListenerOwnership(port, child.pid), "child");
+  let server;
+  try {
+    server = await listen("::1", port);
+  } catch (error) {
+    if (["EAFNOSUPPORT", "EADDRNOTAVAIL", "EADDRINUSE"].includes(error.code)) {
+      return t.skip("IPv6 loopback cannot listen on this port");
+    }
+    throw error;
+  }
+  t.after(() => close(server));
+  assert.equal(await getPortListenerOwnership(port, child.pid), "other");
+  assert.equal(await getPortListenerOwnership(port, process.pid), "other");
+});
+
+test("a port nobody listens on has no owner", supported, async () => {
   const server = await listen();
   const { port } = server.address();
   await close(server);
@@ -76,7 +117,7 @@ function linuxDeps({ tcp = TCP_TABLE, tcp6 = enoent(), fds = { 3: "socket:[5551]
     platform: "linux",
     readFileSync: (file) => read(file === "/proc/net/tcp" ? tcp : tcp6),
     readdirSync: () => (fds instanceof Error ? read(fds) : Object.keys(fds)),
-    readlinkSync: (link) => fds[link.split("/").pop()],
+    readlinkSync: (link) => read(fds[link.split("/").pop()]),
   };
 }
 
@@ -105,6 +146,13 @@ test("Linux: tables that can't be read fail closed", async () => {
   assert.equal(await getPortListenerOwnership(8178, 42, linuxDeps({ fds: enoent() })), "none");
 });
 
+test("Linux: unreadable descriptors are unknown unless every listener is accounted for", async () => {
+  const check = (fds) => getPortListenerOwnership(8178, 42, linuxDeps({ fds }));
+  assert.equal(await check({ 3: eacces() }), "unknown");
+  assert.equal(await check({ 3: enoent() }), "other");
+  assert.equal(await check({ 3: eacces(), 4: "socket:[5551]" }), "child");
+});
+
 function toolDeps(platform, result) {
   const calls = [];
   return {
@@ -114,25 +162,34 @@ function toolDeps(platform, result) {
       env: { SystemRoot: "C:\\Windows" },
       execFile: (file, args, options, callback) => {
         calls.push({ file, args });
-        setImmediate(() => callback(result.error || null, result.stdout || "", ""));
+        setImmediate(() =>
+          callback(result.error || null, result.stdout || "", result.stderr || "")
+        );
       },
     },
   };
 }
 
-test("macOS: lsof is asked about the child's own listener on the port", async () => {
-  const { calls, deps } = toolDeps("darwin", { stdout: "p42\nf5\nn127.0.0.1:8178\n" });
+test("macOS: every visible listener on the port must belong to the child", async () => {
+  const { calls, deps } = toolDeps("darwin", { stdout: "42\n" });
   assert.equal(await getPortListenerOwnership(8178, 42, deps), "child");
   assert.equal(calls[0].file, "/usr/sbin/lsof");
-  assert.deepEqual(calls[0].args, ["-nP", "-a", "-p", "42", "-iTCP:8178", "-sTCP:LISTEN", "-Fn"]);
+  assert.deepEqual(calls[0].args, ["-nP", "-iTCP:8178", "-sTCP:LISTEN", "-t"]);
+  assert.equal(await getPortListenerOwnership(8178, 43, deps), "other");
+  const shared = toolDeps("darwin", { stdout: "42\n43\n" });
+  assert.equal(await getPortListenerOwnership(8178, 42, shared.deps), "other");
 });
 
-test("macOS: no listener of the child's, or no lsof, is not the child's", async () => {
+test("macOS: distinguish no listener from a failed or unreadable query", async () => {
   // lsof exits 1 when nothing matched
   const none = toolDeps("darwin", { error: Object.assign(new Error("exit 1"), { code: 1 }) });
   assert.equal(await getPortListenerOwnership(8178, 42, none.deps), "none");
   const missing = toolDeps("darwin", { error: enoent() });
   assert.equal(await getPortListenerOwnership(8178, 42, missing.deps), "unknown");
+  const failed = toolDeps("darwin", { error: { code: 1 }, stderr: "access denied" });
+  assert.equal(await getPortListenerOwnership(8178, 42, failed.deps), "unknown");
+  const unreadable = toolDeps("darwin", { stdout: "42\nunrecognized\n" });
+  assert.equal(await getPortListenerOwnership(8178, 42, unreadable.deps), "unknown");
 });
 
 const NETSTAT = [

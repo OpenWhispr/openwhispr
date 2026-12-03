@@ -10,15 +10,16 @@ const http = require("http");
 const debugLogger = require("./debugLogger");
 const { killProcess } = require("../utils/process");
 const { isPortAvailable } = require("../utils/serverUtils");
-const {
-  getPortListenerOwnership,
-  portOwnerUnverifiedError,
-} = require("../utils/portListenerOwner");
 const { app } = require("electron");
 const sidecarPidFile = require("./sidecarPidFile");
 const { BIN_SUBDIR: LLAMA_VULKAN_BIN_SUBDIR } = require("./llamaVulkanManager");
 const { LLAMA_SERVER_BIN_SUBDIR } = require("./llamaCppRelease");
 const { BASELINE_CONTEXT_SIZE } = require("./llamaContextPolicy");
+const {
+  getPortListenerOwnership,
+  isLiveChild,
+  portOwnerUnverifiedError,
+} = require("../utils/portListenerOwner");
 
 // Range kept clear of cliBridge (8200-8219) to avoid port-bind collisions.
 const PORT_RANGE_START = 8221;
@@ -57,18 +58,12 @@ const PROMPT_LOOKUP_ARGS = [
   "1",
 ];
 
-/**
- * llama-server reports a prompt that overflows the context as a 400 whose body
- * is a JSON blob. Surfacing that verbatim is how customers ended up reading
- * llama.cpp internals in a toast (#2142), so it becomes a typed error carrying
- * the two numbers callers actually need.
- */
-/** Same argv with --ctx-size rewritten; used by the context step-down rung. */
-function withContextSize(args, contextSize) {
-  const index = args.indexOf("--ctx-size");
+/** Replace an option without mutating the arguments shared by fallback attempts. */
+function withOption(args, option, value) {
+  const index = args.indexOf(option);
   if (index === -1) return args;
   const copy = [...args];
-  copy[index + 1] = String(contextSize);
+  copy[index + 1] = String(value);
   return copy;
 }
 
@@ -98,6 +93,12 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * llama-server reports a prompt that overflows the context as a 400 whose body
+ * is a JSON blob. Surfacing that verbatim is how customers ended up reading
+ * llama.cpp internals in a toast (#2142), so it becomes a typed error carrying
+ * the two numbers callers actually need.
+ */
 function buildResponseError(statusCode, body) {
   if (statusCode === 400) {
     try {
@@ -613,7 +614,7 @@ class LlamaServerManager {
               backend: "vulkan",
               name: "Vulkan (reduced context)",
               binary: binaryPaths.vulkan,
-              args: withContextSize(gpuArgs, BASELINE_CONTEXT_SIZE),
+              args: withOption(gpuArgs, "--ctx-size", BASELINE_CONTEXT_SIZE),
               mtp: false,
               contextSize: BASELINE_CONTEXT_SIZE,
               timeout: VULKAN_STARTUP_TIMEOUT_MS,
@@ -652,7 +653,8 @@ class LlamaServerManager {
         debugLogger.debug(rung.attemptMsg);
         await this._startWithBinary(
           rung.binary,
-          rung.args,
+          // A retry can select a different port after the ladder was built.
+          i === 0 ? rung.args : withOption(rung.args, "--port", this.port),
           this._buildEnv(rung.binary),
           rung.timeout,
           options.startupSignal
@@ -667,6 +669,7 @@ class LlamaServerManager {
         return;
       } catch (err) {
         options.startupSignal?.throwIfAborted();
+        if (err?.code === "LOCAL_MODEL_CANCELLED") throw err;
         // No other backend changes a port whose listener the OS couldn't name
         if (err?.portOwnerUnverified) {
           await this._killCurrentProcess();
@@ -789,7 +792,8 @@ class LlamaServerManager {
         sidecarPidFile.clear("llama");
       });
 
-      const getProcessInfo = () => ({ stderr: stderrBuffer, exitCode, exitSignal });
+      const port = this.port;
+      const isLive = () => this.process === child && isLiveChild(child);
 
       const startTime = Date.now();
       let pollCount = 0;
@@ -797,18 +801,30 @@ class LlamaServerManager {
       const poll = async () => {
         if (settled) return;
 
-        if (!this.process || this.process.killed) {
-          const info = getProcessInfo();
-          const signal = info.exitSignal;
+        pollCount++;
+        // Only a healthy listener owned by this child can make it ready.
+        let owner = "none";
+        if (isLive() && (await this.checkHealth())) {
+          if (settled) return;
+          owner = await this.checkPortOwner(child);
+        }
+        if (settled) return;
+        // A late OS result must not undo a close or stop during either probe.
+        if (this.stopPromise || this.port !== port || (this.process && this.process !== child)) {
+          settle(() => reject(cancelledError()));
+          return;
+        }
+        if (!isLive()) {
+          const code = exitCode ?? child.exitCode;
+          const signal = exitSignal ?? child.signalCode;
           const diagParts = [];
           if (signal) diagParts.push(`signal: ${signal}`);
-          else if (info.exitCode !== null && info.exitCode !== undefined)
-            diagParts.push(`exit code: ${info.exitCode}`);
+          else if (code != null) diagParts.push(`exit code: ${code}`);
           const oomHint =
             signal === "SIGKILL"
               ? " — the process was killed by the OS, likely due to insufficient memory. Try a smaller/more quantized model, or reduce the context size."
               : "";
-          const stderr = info.stderr ? info.stderr.trim().slice(-800) : "";
+          const stderr = stderrBuffer.trim().slice(-800);
           const diagStr = diagParts.length ? ` (${diagParts.join(", ")})` : "";
           settle(() =>
             reject(
@@ -820,22 +836,11 @@ class LlamaServerManager {
           return;
         }
 
-        pollCount++;
-        let healthy = await this.checkHealth();
-        if (settled) return;
-        // The port was only probed free: until the server binds it, any process
-        // can listen there and answer. The answer is the server's only once its
-        // listener is this child.
-        if (healthy) {
-          const owner = await this.checkPortOwner(child);
-          if (settled) return;
-          if (owner === "unknown") {
-            settle(() => reject(portOwnerUnverifiedError("llama-server")));
-            return;
-          }
-          healthy = owner === "child";
+        if (owner === "unknown") {
+          settle(() => reject(portOwnerUnverifiedError("llama-server")));
+          return;
         }
-        if (healthy) {
+        if (owner === "child") {
           this.ready = true;
           debugLogger.debug("llama-server ready", {
             startupTimeMs: Date.now() - startTime,
@@ -853,7 +858,8 @@ class LlamaServerManager {
         setTimeout(poll, STARTUP_POLL_INTERVAL_MS);
       };
 
-      poll();
+      // Let an asynchronous spawn error classify the launch failure before the first probe.
+      setImmediate(poll);
     });
   }
 

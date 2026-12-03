@@ -13,7 +13,10 @@ const { pcm16Mono16kWav } = require("./harness/wavFixtures");
 // only probed free, so another process can listen there while the model loads and
 // answer in the server's place. Its answer must never make the server ready, and
 // it must never be sent the recording.
-const linuxOnly = { skip: process.platform !== "linux" && "spawns a shell-script stand-in" };
+const unixOnly = {
+  skip: !["linux", "darwin"].includes(process.platform) && "spawns a shell-script stand-in",
+};
+const linuxOnly = { skip: process.platform !== "linux" && "Linux port conflict fixture" };
 
 const STAND_IN = `
 const http = require("node:http");
@@ -87,7 +90,7 @@ function listenInTheWay(port, { closeAfterFirstAnswer = false } = {}) {
   });
 }
 
-test("a server that binds its own port is ready and transcribes", linuxOnly, async (t) => {
+test("a server that binds its own port is ready and transcribes", unixOnly, async (t) => {
   const { manager, modelPath } = setUp(t);
 
   await manager.start(modelPath);
@@ -140,7 +143,7 @@ test(
   }
 );
 
-test("a port whose listener the OS can't name is not used", linuxOnly, async (t) => {
+test("a port whose listener the OS can't name is not used", unixOnly, async (t) => {
   const { manager, modelPath } = setUp(t);
   // Something answers, but the OS can't say who listens there
   manager.checkHealth = async () => true;

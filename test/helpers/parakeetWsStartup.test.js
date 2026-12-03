@@ -313,6 +313,30 @@ function sayReady(spawn) {
   spawn.child.stderr.emit("data", Buffer.from("Listening on:"));
 }
 
+test("a child closing during ownership verification can restart on the next dictation", async (t) => {
+  const { server, start, spawns } = hotwordsServer({
+    testContext: t,
+    onSpawn: (spawn) => setImmediate(sayReady, spawn),
+  });
+  // Exercise the real readiness gate with the fixture's fake child.
+  delete server._waitForReady;
+  server._checkPortOwner = async () => {
+    await nextTurn();
+    server.process.emit("close", 1);
+    return "child";
+  };
+
+  await assert.rejects(start(), /process died during startup/);
+  assert.equal(server.ready, false);
+
+  server._checkPortOwner = async () => "child";
+  await start();
+  assert.equal(spawns.length, 2);
+  assert.equal(server.ready, true);
+  assert.equal(server.process, spawns[1].child);
+  await server.stop();
+});
+
 function managerFor({ server, modelDir }) {
   const manager = new ParakeetServerManager();
   manager.wsServer = server;

@@ -15,6 +15,9 @@ const ParakeetWsServer = require("../../src/helpers/parakeetWsServer");
 const linuxOnly = {
   skip: process.platform !== "linux" && "shares the port with SO_REUSEPORT (Linux)",
 };
+const unixOnly = {
+  skip: !["linux", "darwin"].includes(process.platform) && "spawns a shell-script stand-in",
+};
 
 const STAND_IN = `
 const fs = require("node:fs");
@@ -23,11 +26,12 @@ const { spawn } = require("node:child_process");
 const portArg = process.argv.find((arg) => arg.startsWith("--port="));
 const port = Number(portArg.slice("--port=".length));
 fs.appendFileSync(process.env.STAND_IN_SPAWNS, process.argv.slice(2).join(" ") + "\\n");
+const reusePort = process.env.STAND_IN_SHARE_PORT === "1";
 const listen = () =>
-  net.createServer(() => {}).listen({ port, host: "0.0.0.0", reusePort: true }, () => {
+  net.createServer(() => {}).listen({ port, host: "0.0.0.0", reusePort }, () => {
     process.stderr.write("Listening on: " + port + "\\n");
   });
-if (process.env.STAND_IN_SHARE_PORT === "1") {
+if (reusePort) {
   // Another process, listening on the loopback address at the same port
   const other = spawn(
     process.execPath,
@@ -76,7 +80,7 @@ function setUp(t, { sharePort = false } = {}) {
   return { server, modelDir, spawns };
 }
 
-test("a server alone on its port is ready", linuxOnly, async (t) => {
+test("a server alone on its port is ready", unixOnly, async (t) => {
   const { server, modelDir } = setUp(t);
 
   await server.start("orukeet-v0.1.0", modelDir, "offline");
@@ -97,7 +101,7 @@ test("a server sharing its port with another process is not used", linuxOnly, as
   assert.equal(spawns().length, 1);
 });
 
-test("a port whose listener the OS can't name is not used", linuxOnly, async (t) => {
+test("a port whose listener the OS can't name is not used", unixOnly, async (t) => {
   const { server, modelDir, spawns } = setUp(t);
   server._checkPortOwner = async () => "unknown";
 
