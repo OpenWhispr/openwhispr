@@ -1,3 +1,7 @@
+// Record the shell's VITE_AUTH_URL before any .env file is loaded into process.env,
+// so main resolves the auth server in Vite's order (shell first, then the files).
+require("./src/helpers/authSessionUrl").captureShellEnv(process.env);
+
 // Chromium picks the display backend before JS runs, so appendSwitch is too
 // late — the flag has to come from a relaunch.
 const { XWAYLAND_FLAG, shouldForceXWayland } = require("./src/helpers/xwayland");
@@ -1071,18 +1075,7 @@ function handleInvitationDeepLink(deepLinkUrl) {
 }
 
 function resolveAuthUrl() {
-  const fs = require("fs");
-  const envPath = path.join(__dirname, "src", "dist", "runtime-env.json");
-  let runtimeEnv = {};
-  try {
-    if (fs.existsSync(envPath)) runtimeEnv = JSON.parse(fs.readFileSync(envPath, "utf8"));
-  } catch {}
-  return (
-    process.env.AUTH_URL ||
-    process.env.VITE_AUTH_URL ||
-    runtimeEnv.VITE_AUTH_URL ||
-    "https://auth.openwhispr.com"
-  );
+  return require("./src/helpers/authSessionUrl").getRendererAuthUrl({ appRoot: __dirname });
 }
 
 function getOauthCookieName() {

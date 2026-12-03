@@ -327,7 +327,21 @@ test("a newer guest verdict supersedes a pending lookup for the same credential"
   assert.equal(databaseManager.activeAccountId, null);
 });
 
+// Sets process.env values for one test; NODE_ENV=development reads VITE_AUTH_URL from
+// the environment as the dev server does.
+function withEnv(t, values) {
+  const previous = Object.fromEntries(Object.keys(values).map((k) => [k, process.env[k]]));
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, values);
+}
+
 test("self-hosted sign-in uses the renderer's session route", async (t) => {
+  withEnv(t, { NODE_ENV: "development" });
   const previous = process.env.VITE_AUTH_URL;
   t.after(() => {
     if (previous === undefined) delete process.env.VITE_AUTH_URL;
@@ -347,6 +361,7 @@ test("self-hosted sign-in uses the renderer's session route", async (t) => {
 });
 
 test("the owner check ignores an AUTH_URL the renderer never reads", async (t) => {
+  withEnv(t, { NODE_ENV: "development" });
   const previous = { AUTH_URL: process.env.AUTH_URL, VITE_AUTH_URL: process.env.VITE_AUTH_URL };
   t.after(() => {
     for (const [key, value] of Object.entries(previous)) {
@@ -367,6 +382,31 @@ test("the owner check ignores an AUTH_URL the renderer never reads", async (t) =
   tokenState = { token: "shell-auth-url", generation: tokenState.generation + 1 };
   assert.deepEqual(await setScope("shell-auth-url", tokenState.generation), { success: true });
   assert.deepEqual(asked, ["https://auth.example.test"]);
+});
+
+test("a managed device's control plane is the auth server the renderer signed in with", (t) => {
+  withEnv(t, {
+    NODE_ENV: "development",
+    AUTH_URL: "https://other-app.example.test",
+    VITE_AUTH_URL: "https://auth.example.test",
+  });
+  // Sign-in required but no workspace verdict: only the control plane is reachable.
+  const policyManager = fakeThis.effectivePolicyManager;
+  const current = policyManager.getCurrent.bind(policyManager);
+  t.mock.method(policyManager, "getCurrent", () => ({
+    ...current(),
+    deviceReady: true,
+    deviceManaged: true,
+    status: "error",
+  }));
+  assert.equal(
+    fakeThis.isProductNetworkAllowed("https://auth.example.test/api/auth/get-session"),
+    true
+  );
+  assert.equal(
+    fakeThis.isProductNetworkAllowed("https://other-app.example.test/api/auth/get-session"),
+    false
+  );
 });
 
 function trackLocalAccountCleanup(t) {

@@ -41,7 +41,7 @@ const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
 const tokenStore = require("./tokenStore");
 const oauthDeepLinkGuard = require("./oauthDeepLinkGuard");
 const accountScopeBinding = require("./accountScopeBinding");
-const { getSessionUrl, resolveRendererAuthUrl } = require("./authSessionUrl");
+const { getRendererAuthUrl: getRendererAuthUrlFor, getSessionUrl } = require("./authSessionUrl");
 const affiliateLinks = require("./affiliateLinks");
 const { createNoteFilesSync } = require("./noteFilesSync");
 const { registerProductHelpIpc, remoteHelpPolicyState } = require("./productHelp");
@@ -9195,34 +9195,13 @@ class IPCHandlers {
       runtimeEnv.VITE_OPENWHISPR_API_URL ||
       "";
 
-    const getAuthUrl = () =>
-      process.env.AUTH_URL ||
-      process.env.VITE_AUTH_URL ||
-      runtimeEnv.VITE_AUTH_URL ||
-      "https://auth.openwhispr.com";
-
-    // The owner check must ask the server the renderer signed in with.
-    const readDevEnvFile = (name) => {
-      try {
-        return require("dotenv").parse(fs.readFileSync(path.join(__dirname, "..", "..", name)));
-      } catch {
-        return {};
-      }
-    };
+    // Every main-process auth request (owner check, cookies, the control plane a
+    // managed device still reaches) goes to the server the renderer signed in with.
     const getRendererAuthUrl = () =>
-      resolveRendererAuthUrl({
-        isPackaged: app.isPackaged,
-        env: process.env,
-        runtimeEnv,
-        devEnvFiles: app.isPackaged
-          ? []
-          : [".env.development.local", ".env.development", ".env.local", ".env"].map(
-              readDevEnvFile
-            ),
-      });
+      getRendererAuthUrlFor({ appRoot: path.join(__dirname, "..", "..") });
 
     const getSessionCookiesFromWindow = async (win) => {
-      const scopedUrls = [getAuthUrl(), getApiUrl()].filter(Boolean);
+      const scopedUrls = [getRendererAuthUrl(), getApiUrl()].filter(Boolean);
       const cookiesByName = new Map();
 
       for (const url of scopedUrls) {
@@ -9290,7 +9269,7 @@ class IPCHandlers {
     // Honors system proxy via Electron's net stack. useSessionCookies:false so
     // Electron doesn't auto-attach jar cookies on top of our explicit headers.
     const controlOrigins = () =>
-      [getApiUrl(), getAuthUrl()].filter(Boolean).map((url) => new URL(url).origin);
+      [getApiUrl(), getRendererAuthUrl()].filter(Boolean).map((url) => new URL(url).origin);
     const networkAllowed = (url) =>
       devicePolicyNetworkAllowed(this.effectivePolicyManager.getCurrent(), url, controlOrigins());
     this.isProductNetworkAllowed = networkAllowed;
