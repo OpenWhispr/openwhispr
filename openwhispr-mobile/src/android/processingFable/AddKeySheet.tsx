@@ -101,9 +101,14 @@ function ProviderList({
   );
   return (
     // Room above for the status bar, the sheet's handle and title, and a strip of the screen.
+    // It reaches the sheet's edges, and pads back in, so the cards' shadows aren't clipped.
     <ScrollView
-      style={{ maxHeight: Math.max(240, height - top - 160) }}
-      contentContainerStyle={{ gap: 12 }}
+      style={{
+        maxHeight: Math.max(240, height - top - 160),
+        marginHorizontal: -16,
+        marginVertical: -8,
+      }}
+      contentContainerStyle={{ gap: 12, paddingHorizontal: 16, paddingVertical: 8 }}
       showsVerticalScrollIndicator={false}
     >
       <SheetCard>{SOURCE_LIST.providers.map(row)}</SheetCard>
