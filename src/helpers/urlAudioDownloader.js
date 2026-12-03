@@ -9,7 +9,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const debugLogger = require("./debugLogger");
-const { getSafeTempDir, getPrivateTempDirs } = require("./safeTempDir");
+const { getSafeTempDir, getPrivateTempDirs, verifyPrivateDir } = require("./safeTempDir");
 const { getFFmpegPath } = require("./ffmpegUtils");
 
 const YOUTUBE_HOSTS = new Set([
@@ -750,16 +750,6 @@ const LEGACY_AUDIO_FILES = [
 const LEGACY_CHUNK_DIR = /^ow-chunks-\d+-[0-9a-f]{8}$/;
 const MKDTEMP_CHUNK_DIR = /^ow-chunks-[a-zA-Z0-9]{6}$/;
 
-// The system temp directory itself is this user's alone (macOS), as privateDirIn checks.
-function isOwnPrivateDir(dir) {
-  try {
-    const stat = fs.lstatSync(dir);
-    return stat.isDirectory() && stat.uid === process.getuid() && (stat.mode & 0o777) === 0o700;
-  } catch {
-    return false;
-  }
-}
-
 // Startup sweep for orphans left by crashes or windows closed mid-download;
 // live downloads are protected by the age cutoff.
 function sweepStaleTempArtifacts(maxAgeMs = 24 * 60 * 60 * 1000) {
@@ -774,7 +764,8 @@ function sweepStaleTempArtifacts(maxAgeMs = 24 * 60 * 60 * 1000) {
   for (const dir of dirs) {
     // On Windows, voice drafts stay in user TEMP even when native tools stage elsewhere.
     const sweepDrafts = posix || dir === systemTemp;
-    const privateDir = posix && (dir !== systemTemp || isOwnPrivateDir(dir));
+    // The system temp directory itself may be this user's alone (macOS).
+    const privateDir = posix && (dir !== systemTemp || verifyPrivateDir(dir));
     try {
       for (const f of fs.readdirSync(dir)) {
         const chunkDir =

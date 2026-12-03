@@ -31,18 +31,22 @@ async function pathExists(target) {
   }
 }
 
+// Same retries as GpuBinaryManager.delete(): on Windows, antivirus can hold a file
+// it is scanning for a moment.
+const RM_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
+
 // Removes an extraction directory and everything in it, or throws. Unpacking over
 // what an earlier attempt left behind lets system tar follow a link from that
 // attempt out of the directory.
 async function removeExtractDir(dir) {
   try {
-    await fsPromises.rm(dir, { recursive: true, force: true });
+    await fsPromises.rm(dir, RM_OPTIONS);
   } catch {
     // Retried below once the tree is writable.
   }
   if (!(await pathExists(dir))) return;
   await makeTreeRemovable(dir);
-  await fsPromises.rm(dir, { recursive: true, force: true });
+  await fsPromises.rm(dir, RM_OPTIONS);
   if (await pathExists(dir)) throw new Error(`Could not remove ${dir}`);
 }
 
@@ -53,45 +57,25 @@ async function resetExtractDir(dir) {
   await fsPromises.mkdir(dir);
 }
 
-// Keep the owner's PID in the name from creation, even if the app quits before
-// the first byte is written. Other installs may still be using this root.
 function createExtractDir(root) {
-  return fsPromises.mkdtemp(path.join(root, `openwhispr-extract-${process.pid}-`));
+  return fsPromises.mkdtemp(path.join(root, "openwhispr-extract-"));
 }
 
-function processExited(pid) {
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    return error.code === "ESRCH";
-  }
-}
-
-async function cleanupAbandonedExtractDirs(root, { appOwned = false } = {}) {
+// Extraction folders left by a quit or crash, once untouched for a day, including
+// older builds' `temp-extract-XXXXXX` ones.
+async function cleanupAbandonedExtractDirs(root) {
   const entries = await fsPromises.readdir(root).catch(() => []);
   const cutoff = Date.now() - 24 * 60 * 60 * 1000;
   for (const entry of entries) {
-    const owner = /^openwhispr-extract-([1-9]\d*)-[a-zA-Z0-9]{6}$/.exec(entry);
-    // Older builds used generic names. Only reclaim those inside our own
-    // folders, after a day of inactivity (including any partial download).
-    if (owner) {
-      if (!processExited(Number(owner[1]))) continue;
-    } else if (!appOwned || !/^temp-extract-[a-zA-Z0-9]{6}$/.test(entry)) {
-      continue;
-    }
+    if (!/^(?:openwhispr|temp)-extract-[a-zA-Z0-9]{6}$/.test(entry)) continue;
     const dir = path.join(root, entry);
     try {
       const stat = await fsPromises.lstat(dir);
       if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid())) continue;
-      if (!owner) {
-        if (stat.mtimeMs >= cutoff) continue;
-        const files = await fsPromises.readdir(dir);
-        const stats = await Promise.all(
-          files.map((name) => fsPromises.lstat(path.join(dir, name)))
-        );
-        if (stats.some((file) => file.mtimeMs >= cutoff)) continue;
-      }
+      if (stat.mtimeMs >= cutoff) continue;
+      const files = await fsPromises.readdir(dir);
+      const stats = await Promise.all(files.map((name) => fsPromises.lstat(path.join(dir, name))));
+      if (stats.some((file) => file.mtimeMs >= cutoff)) continue;
       await removeExtractDir(dir);
     } catch {
       // Another download may have cleaned it up, or a file may still be locked.
@@ -104,5 +88,4 @@ module.exports = {
   resetExtractDir,
   createExtractDir,
   cleanupAbandonedExtractDirs,
-  processExited,
 };

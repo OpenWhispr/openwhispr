@@ -322,7 +322,6 @@ const WhisperCudaManager = require("./src/helpers/whisperCudaManager");
 const WhisperVulkanManager = require("./src/helpers/whisperVulkanManager");
 const {
   migrateLegacyBinDir,
-  reclaimInterruptedDownloads,
   detectOrphanedGpuPacks,
   detectOutdatedGpuPacks,
 } = require("./src/helpers/gpuBinaryManager");
@@ -596,11 +595,6 @@ function initializeCoreManagers() {
       whisperVulkanManager,
       llamaVulkanManager,
     ]);
-    // Downloads interrupted a week or more ago, by quitting or a crash, for any pack.
-    // Without this they stay in userData until that same pack is downloaded again.
-    reclaimInterruptedDownloads(whisperCudaManager.binRoot).catch((error) => {
-      debugLogger.debug("GPU download cleanup failed", { error: error.message });
-    });
     if (clearedPacks.length > 0) {
       // No window exists yet — persist the notice; the window that shows it
       // as a toast takes it (#1606, #2554).

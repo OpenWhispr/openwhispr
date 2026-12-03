@@ -131,8 +131,8 @@ function writeClipboardInRenderer(webContents, text) {
 
 // wl-copy exits only once the compositor has taken the selection, a round trip a
 // loaded or cold system can stretch past 50 ms. Where wl-copy is required (#2621), a
-// write killed early holds the paste back, so it gets the other clipboard tools' 200 ms.
-const WL_COPY_TIMEOUT_MS = 200;
+// write killed early holds the paste back. Writing stdin to a temp file first adds a step.
+const WL_COPY_TIMEOUT_MS = 500;
 
 // The text goes on stdin, never in the arguments: every account on the machine can
 // read /proc/<pid>/cmdline, and wl-copy's forked child keeps its arguments for as long

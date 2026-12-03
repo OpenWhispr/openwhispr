@@ -133,7 +133,7 @@ class DiarizationManager {
   async downloadModels(progressCallback = null) {
     const modelsDir = this.getModelsDir();
     await fsPromises.mkdir(modelsDir, { recursive: true });
-    await cleanupAbandonedExtractDirs(modelsDir, { appOwned: true });
+    await cleanupAbandonedExtractDirs(modelsDir);
 
     const segArchivePath = path.join(modelsDir, `${SEGMENTATION_DIR}.tar.bz2`);
     const segModelPath = path.join(modelsDir, SEGMENTATION_ONNX);

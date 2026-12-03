@@ -119,4 +119,4 @@ function getSafeTempDir() {
   }
 }
 
-module.exports = { getSafeTempDir, getUserTempDir, getPrivateTempDirs };
+module.exports = { getSafeTempDir, getUserTempDir, getPrivateTempDirs, verifyPrivateDir };

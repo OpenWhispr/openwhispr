@@ -2152,7 +2152,7 @@ test("the xdotool type fallback for a terminal takes the text on stdin", async (
 
 // A write killed early holds the paste back where wl-copy is required, and 50 ms is
 // shorter than a loaded system's round trip to the compositor.
-test("both wl-copy writes get 200 ms", async (t) => {
+test("both wl-copy writes get 500 ms", async (t) => {
   const timeouts = [];
   const spawnSync = linuxClipboardToolsSpawnSync(new Set(["wl-copy"]));
   const manager = loadLinuxPasteManager(t, [], (command, args = [], options = {}) => {
@@ -2162,7 +2162,7 @@ test("both wl-copy writes get 200 ms", async (t) => {
 
   await withWaylandEnvironment("niri", () => manager._pasteText("transcript"));
 
-  assert.deepEqual(timeouts, [200, 200]);
+  assert.deepEqual(timeouts, [500, 500]);
 });
 
 // The command cache keeps an answer for 30 s; a wl-copy installed after a held-back

@@ -15,9 +15,6 @@ let tempDir = null;
 require.cache[require.resolve("electron")] = {
   exports: { app: { getPath: () => userDataDir } },
 };
-require.cache[require.resolve("../../src/helpers/safeTempDir.js")] = {
-  exports: { getSafeTempDir: () => tempDir, getPrivateTempDirs: () => state.privateDirs },
-};
 
 // Pin to linux-x64 so asset-config resolution behaves identically on any host
 Object.defineProperty(process, "platform", { value: "linux" });
@@ -136,7 +133,6 @@ test.beforeEach(() => {
   state.release = null;
   state.fetchedUrls = [];
   state.downloads = [];
-  state.privateDirs = [];
   state.extractDirs = [];
   state.diskSpace = { ok: true, availableBytes: Infinity };
   state.archiveContent = "archive-bytes";
@@ -357,88 +353,84 @@ test("cleanup on failure: archive and extract dir removed, next download can sta
   assert.equal(manager.isDownloaded(), true);
 });
 
-test("a concurrent install leaves the active download and its private folder intact", async () => {
-  state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
-  state.extractedFiles = { "llama-server": "binary" };
-  const install = () => new LlamaVulkanManager().download();
+test("CUDA and Vulkan downloads use separate folders, so one never disturbs the other", async () => {
+  state.release = makeRelease("whisper-server-linux-x64-cuda.zip");
+  state.extractedFiles = {
+    "whisper-server-linux-x64-cuda": "binary",
+    "libcudart.so.12": "cudart",
+    "libcublas.so.12": "cublas",
+    "libcublasLt.so.12": "cublasLt",
+  };
   state.downloadImpl = async (_url, dest) => {
     if (state.downloads.length === 1) {
       fs.writeFileSync(`${dest}.tmp`, "partial");
       if (process.getuid) assert.equal(fs.statSync(path.dirname(dest)).mode & 0o777, 0o700);
-      await install();
+      state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
+      state.extractedFiles = { "llama-server": "binary" };
+      await new LlamaVulkanManager().download();
       assert.equal(fs.readFileSync(`${dest}.tmp`, "utf8"), "partial");
       assert.notEqual(path.dirname(state.downloads[1].dest), path.dirname(dest));
+      state.extractedFiles = {
+        "whisper-server-linux-x64-cuda": "binary",
+        "libcudart.so.12": "cudart",
+        "libcublas.so.12": "cublas",
+        "libcublasLt.so.12": "cublasLt",
+      };
     }
     fs.writeFileSync(dest, state.archiveContent);
   };
-  await install();
-  assert.deepEqual(fs.readdirSync(path.join(userDataDir, "bin")), ["llama-vulkan"]);
+  await cudaManagerWithoutDigestPin().download();
+  assert.deepEqual(fs.readdirSync(path.join(userDataDir, "bin")).sort(), [
+    "llama-vulkan",
+    "whisper-cuda",
+  ]);
 });
 
-test("work dir: a directory planted in the temp dir cannot add libraries to the pack", async () => {
+test("a leftover download of another release is discarded, never unpacked into", async () => {
+  const leftover = path.join(userDataDir, "bin", "download-llama-vulkan");
+  fs.mkdirSync(path.join(leftover, "extracted"), { recursive: true });
+  fs.writeFileSync(path.join(leftover, "extracted", "libvulkan.so.1"), "planted");
+  fs.writeFileSync(path.join(leftover, "download.json"), "another release");
   state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
   state.extractedFiles = { "llama-server": "binary" };
-
-  // Someone else who can write to the temp dir pre-creates the millisecond-named
-  // extract dirs the download used to unpack into, each with their own library.
-  const startedAt = Date.now();
-  state.downloadImpl = async (_url, dest) => {
-    fs.writeFileSync(dest, state.archiveContent);
-    for (let ms = startedAt - 1000; ms <= Date.now() + 1000; ms++) {
-      const planted = path.join(tempDir, `temp-extract-${ms}`);
-      fs.mkdirSync(planted);
-      fs.writeFileSync(path.join(planted, "libvulkan.so.1"), "planted");
-    }
-  };
-  let workDirMode = null;
   const extract = state.extractImpl;
   state.extractImpl = async (archivePath, destDir) => {
-    workDirMode = fs.statSync(path.dirname(destDir)).mode & 0o777;
     assert.deepEqual(fs.readdirSync(destDir), [], "extracts into a new, empty directory");
     await extract(archivePath, destDir);
   };
 
   await new LlamaVulkanManager().download();
 
+  assert.equal(state.extractDirs[0], path.join(leftover, "extracted"));
   assert.deepEqual(fs.readdirSync(path.join(userDataDir, "bin", "llama-vulkan")), [
     "llama-server-vulkan",
   ]);
-  const workDir = path.dirname(state.extractDirs[0]);
-  assert.equal(path.dirname(workDir), tempDir);
-  assert.match(path.basename(workDir), /^openwhispr-extract-\d+-[a-zA-Z0-9]{6}$/);
-  const downloadDir = path.dirname(state.downloads[0].dest);
-  assert.equal(path.dirname(downloadDir), path.join(userDataDir, "bin"));
-  assert.ok(!fs.existsSync(downloadDir), "resumable download cleaned up after installation");
-  if (process.env.OS !== "Windows_NT") assert.equal(workDirMode, 0o700);
-  assert.ok(!fs.existsSync(workDir), "work dir removed");
+  assert.ok(!fs.existsSync(leftover), "download folder removed after installation");
+  assert.deepEqual(fs.readdirSync(tempDir), [], "nothing is staged in the temp dir");
 });
 
-test("retry reclaims abandoned downloads without disturbing live installs or unrelated folders", async () => {
-  const { createExtractDir } = require("../../src/helpers/extractDirReset");
-  const previousRoot = fs.mkdtempSync(path.join(userDataDir, "previous-temp-"));
-  state.privateDirs = [previousRoot];
-  const abandoned = require("node:child_process").execFileSync(
-    process.execPath,
-    [
-      "-e",
-      "require(process.argv[1]).createExtractDir(process.argv[2]).then(dir => process.stdout.write(dir))",
-      require.resolve("../../src/helpers/extractDirReset"),
-      previousRoot,
-    ],
-    { encoding: "utf8" }
-  );
-  fs.writeFileSync(path.join(abandoned, "archive.tmp"), "partial");
-  const active = await createExtractDir(tempDir);
-  const unrelated = fs.mkdtempSync(path.join(tempDir, "temp-extract-"));
-  const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
-  for (const dir of [active, unrelated]) fs.utimesSync(dir, old, old);
-
+test("an interrupted download without a digest starts over", async () => {
   state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
   state.extractedFiles = { "llama-server": "binary" };
-  await new LlamaVulkanManager().download();
-  assert.ok(!fs.existsSync(abandoned));
-  assert.ok(fs.existsSync(active));
-  assert.ok(fs.existsSync(unrelated));
+  const manager = new LlamaVulkanManager();
+  const tmp = path.join(manager.downloadDir, "llama-b9763-bin-ubuntu-vulkan-x64.tar.gz.tmp");
+  const key = JSON.stringify([
+    "test-tag",
+    undefined,
+    state.release.assets[1].browser_download_url,
+    1000,
+    "",
+  ]);
+  fs.mkdirSync(manager.downloadDir, { recursive: true });
+  fs.writeFileSync(path.join(manager.downloadDir, "download.json"), key);
+  fs.writeFileSync(tmp, "partial");
+  state.downloadImpl = async (_url, dest) => {
+    assert.ok(!fs.existsSync(`${dest}.tmp`), "the unverifiable partial is gone");
+    fs.writeFileSync(dest, state.archiveContent);
+  };
+
+  await manager.download();
+  assert.equal(manager.isDownloaded(), true);
 });
 
 test("disk space: failure surfaces the friendly error with the 2.5x requirement", async () => {
@@ -953,110 +945,18 @@ test("getBinaryPath: logs warning with missing required libraries when binary ex
   }
 });
 
-// A PID that no running process has: a child that has already exited.
-function exitedPid() {
-  const { spawnSync } = require("node:child_process");
-  return spawnSync(process.execPath, ["-e", ""]).pid;
-}
-
-const KEY = "0123456789abcdef01234567";
-
-function seedDownload(dirName, { pid = exitedPid(), ageMs = 0, suffix = "Ab12Cd" } = {}) {
-  const dir = path.join(userDataDir, "bin", `download-${dirName}-${KEY}-${pid}-${suffix}`);
-  fs.mkdirSync(path.join(dir, "stage"), { recursive: true, mode: 0o700 });
-  fs.chmodSync(dir, 0o700);
-  const archive = path.join(dir, "pack.zip.tmp");
-  fs.writeFileSync(archive, "partial");
-  if (ageMs) {
-    const when = new Date(Date.now() - ageMs);
-    for (const target of [archive, path.join(dir, "stage"), dir]) fs.utimesSync(target, when, when);
-  }
-  return dir;
-}
-
-test("reclaim: interrupted downloads of any pack go once a week old, if their process exited", async () => {
-  const week = GpuBinaryManager.INTERRUPTED_DOWNLOAD_MAX_AGE_MS;
-  const oldCuda = seedDownload("whisper-cuda", { ageMs: week + 60_000 });
-  const oldLlama = seedDownload("llama-vulkan", { ageMs: week + 60_000, suffix: "Zz99Yy" });
-  const recent = seedDownload("whisper-vulkan", { ageMs: week - 60_000 });
-  const live = seedDownload("whisper-cuda", {
-    pid: process.pid,
-    ageMs: week * 2,
-    suffix: "Li1Ve2",
-  });
-  // An old folder with one recent file is still in use for resuming.
-  const touched = seedDownload("llama-vulkan", { ageMs: week + 60_000, suffix: "To0Uc1" });
-  fs.writeFileSync(path.join(touched, "stage", "fresh"), "x");
-  const binRoot = path.join(userDataDir, "bin");
-  const unrelated = path.join(binRoot, "download-notes");
-  fs.mkdirSync(unrelated);
-  const linkTarget = fs.mkdtempSync(path.join(tempDir, "kept-"));
-  const link = path.join(binRoot, `download-whisper-cuda-${KEY}-${exitedPid()}-Li0Nk1`);
-  fs.symlinkSync(linkTarget, link);
-
-  const reclaimed = await GpuBinaryManager.reclaimInterruptedDownloads(binRoot);
-
-  assert.equal(reclaimed, 2);
-  assert.ok(!fs.existsSync(oldCuda));
-  assert.ok(!fs.existsSync(oldLlama));
-  assert.ok(fs.existsSync(recent), "still resumable");
-  assert.ok(fs.existsSync(live), "its process is still running");
-  assert.ok(fs.existsSync(touched));
-  assert.ok(fs.existsSync(unrelated));
-  assert.ok(fs.lstatSync(link).isSymbolicLink(), "a link is not ours to remove");
-  assert.ok(fs.existsSync(linkTarget));
-});
-
-test("reclaim: a missing bin folder is not an error", async () => {
-  assert.equal(
-    await GpuBinaryManager.reclaimInterruptedDownloads(path.join(userDataDir, "missing")),
-    0
-  );
-});
-
-test("download: reclaims other packs' old downloads but keeps its own resumable one", async () => {
-  const week = GpuBinaryManager.INTERRUPTED_DOWNLOAD_MAX_AGE_MS;
-  const otherPack = seedDownload("whisper-cuda", { ageMs: week + 60_000 });
-  const ownPack = seedDownload("llama-vulkan", { ageMs: week + 60_000 });
-  let ownPackDuringDownload = null;
-  state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
-  state.extractedFiles = { "llama-server": "binary" };
-  state.downloadImpl = async (_url, dest) => {
-    ownPackDuringDownload = fs.existsSync(ownPack);
-    fs.writeFileSync(dest, state.archiveContent);
-  };
-
-  await new LlamaVulkanManager().download();
-
-  assert.ok(!fs.existsSync(otherPack));
-  // Its own old folder has another release key, so the resume step reclaims it instead.
-  assert.equal(ownPackDuringDownload, false);
-  assert.deepEqual(fs.readdirSync(path.join(userDataDir, "bin")), ["llama-vulkan"]);
-});
-
-test("delete: discards the pack's own interrupted downloads, whatever their age", async () => {
+test("delete: discards the pack's own interrupted download only", async () => {
   seedPack("whisper-cuda", ["whisper-server-linux-x64-cuda"]);
-  const own = seedDownload("whisper-cuda");
-  const other = seedDownload("whisper-vulkan");
-  const live = seedDownload("whisper-cuda", { pid: process.pid, suffix: "Li1Ve2" });
+  const own = path.join(userDataDir, "bin", "download-whisper-cuda");
+  const other = path.join(userDataDir, "bin", "download-whisper-vulkan");
+  for (const dir of [own, other]) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "pack.zip.tmp"), "partial");
+  }
 
   const result = await new WhisperCudaManager().delete();
 
   assert.equal(result.success, true);
   assert.ok(!fs.existsSync(own));
   assert.ok(fs.existsSync(other), "another pack's download stays resumable");
-  assert.ok(fs.existsSync(live), "a running download is never touched");
-});
-
-test("reclaim: a pack's download step leaves that pack's own folders to the resume step", async () => {
-  const week = GpuBinaryManager.INTERRUPTED_DOWNLOAD_MAX_AGE_MS;
-  const own = seedDownload("llama-vulkan", { ageMs: week + 60_000 });
-  const other = seedDownload("whisper-cuda", { ageMs: week + 60_000 });
-
-  await GpuBinaryManager.reclaimInterruptedDownloads(path.join(userDataDir, "bin"), {
-    skipPrefix: "download-llama-vulkan-",
-  });
-
-  assert.ok(fs.existsSync(own));
-  assert.ok(!fs.existsSync(other));
 });

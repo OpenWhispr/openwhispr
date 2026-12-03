@@ -1,7 +1,6 @@
 const fs = require("fs");
 const { promises: fsPromises } = require("fs");
 const { createHash } = require("crypto");
-const os = require("os");
 const path = require("path");
 const { app } = require("electron");
 const debugLogger = require("./debugLogger");
@@ -16,13 +15,7 @@ const {
   findFile,
   findFiles,
 } = require("./downloadUtils");
-const { getSafeTempDir, getPrivateTempDirs } = require("./safeTempDir");
-const {
-  createExtractDir,
-  cleanupAbandonedExtractDirs,
-  removeExtractDir,
-  processExited,
-} = require("./extractDirReset");
+const { removeExtractDir } = require("./extractDirReset");
 
 const DISK_SPACE_MULTIPLIER = 2.5;
 const FALLBACK_ASSET_SIZE = 100_000_000;
@@ -53,90 +46,6 @@ function getMissingRequiredLibraries(directory, assetConfig) {
   );
 }
 
-// A pack download's private folder: download-<dirName>-<key>-<pid>-<mkdtemp suffix>.
-const DOWNLOAD_DIR_SUFFIX = /^([a-f0-9]{24})-([1-9]\d*)-[a-zA-Z0-9]{6}$/;
-const DOWNLOAD_DIR = /^download-.+-([a-f0-9]{24})-([1-9]\d*)-[a-zA-Z0-9]{6}$/;
-// How long an interrupted download stays resumable before it is reclaimed.
-const INTERRUPTED_DOWNLOAD_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-
-// The latest change anywhere in a folder, without following links.
-async function newestMtime(target) {
-  const stat = await fsPromises.lstat(target);
-  if (!stat.isDirectory()) return stat.mtimeMs;
-  let newest = stat.mtimeMs;
-  for (const entry of await fsPromises.readdir(target)) {
-    newest = Math.max(newest, await newestMtime(path.join(target, entry)));
-  }
-  return newest;
-}
-
-// Reclaims interrupted downloads of every pack whose process has exited. A download
-// that changed within maxAgeMs is kept so retrying its pack can resume it; `prefix`
-// limits the sweep to one pack's folders and `skipPrefix` leaves one pack's alone.
-async function reclaimInterruptedDownloads(
-  binRoot,
-  { maxAgeMs = INTERRUPTED_DOWNLOAD_MAX_AGE_MS, prefix = "", skipPrefix = null } = {}
-) {
-  const entries = await fsPromises.readdir(binRoot).catch(() => []);
-  const cutoff = Date.now() - maxAgeMs;
-  let reclaimed = 0;
-  for (const name of entries) {
-    const match = DOWNLOAD_DIR.exec(name);
-    if (!match || !name.startsWith(prefix) || (skipPrefix && name.startsWith(skipPrefix))) {
-      continue;
-    }
-    if (!processExited(Number(match[2]))) continue;
-    const dir = path.join(binRoot, name);
-    try {
-      const stat = await fsPromises.lstat(dir);
-      if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid())) continue;
-      if (maxAgeMs > 0 && (await newestMtime(dir)) >= cutoff) continue;
-      await removeExtractDir(dir);
-      reclaimed++;
-    } catch (error) {
-      debugLogger.debug("Could not reclaim interrupted GPU download", {
-        dir,
-        error: error.message,
-      });
-    }
-  }
-  return reclaimed;
-}
-
-// Only reuse archive bytes from this pack's interrupted downloads. Each running
-// process owns its own directory, and extraction always starts from scratch.
-async function findInterruptedDownload(root, packPrefix, asset, key) {
-  let partial = null;
-  for (const name of await fsPromises.readdir(root)) {
-    if (!name.startsWith(packPrefix)) continue;
-    const match = DOWNLOAD_DIR_SUFFIX.exec(name.slice(packPrefix.length));
-    if (!match || !processExited(Number(match[2]))) continue;
-    const dir = path.join(root, name);
-    const stat = await fsPromises.lstat(dir).catch(() => null);
-    if (!stat?.isDirectory()) continue;
-    if (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o700)) {
-      continue;
-    }
-    if (match[1] === key) {
-      // downloadFile renames .tmp once the transfer finishes. A quit while
-      // hashing or unpacking can leave the complete archive under its final name.
-      const archive = path.join(dir, asset.name);
-      const file = fs.existsSync(archive) ? archive : `${archive}.tmp`;
-      const info = await fsPromises.lstat(file).catch(() => null);
-      if (info?.isFile() && info.size > (partial?.size ?? 0) && info.size <= asset.size) {
-        await removeExtractDir(path.join(dir, "stage"));
-        if (partial) await removeExtractDir(partial.dir);
-        partial = { dir, file, size: info.size };
-        continue;
-      }
-    }
-    // A different release or a crash during installation can leave obsolete
-    // staging files. Reclaim them before checking space for the new download.
-    await removeExtractDir(dir);
-  }
-  return partial;
-}
-
 // Shared download/install pipeline for GPU server binaries fetched from GitHub
 // releases (whisper CUDA, whisper Vulkan, llama Vulkan). Subclasses configure
 // the release URL, a dirName, and per-`${platform}-${arch}` assets (exact
@@ -164,6 +73,12 @@ class GpuBinaryManager {
 
   get binDir() {
     return path.join(this.binRoot, this.config.dirName);
+  }
+
+  // Holds the archive, its unpacked files and the staged pack. A quit or crash
+  // leaves it behind, and the next download of the same asset resumes from it.
+  get downloadDir() {
+    return path.join(this.binRoot, `download-${this.config.dirName}`);
   }
 
   _getAssetConfig() {
@@ -271,42 +186,49 @@ class GpuBinaryManager {
     const { signal, abort } = createDownloadSignal();
     this._downloadSignal = { abort };
 
-    let workDir = null;
-    let downloadDir = null;
+    const downloadDir = this.downloadDir;
+    let started = false;
 
     try {
       await fsPromises.mkdir(this.binRoot, { recursive: true });
       await cleanupStaleDownloads(this.binRoot);
-      // Other packs' abandoned downloads. This pack's own are resumed or reclaimed below.
-      await reclaimInterruptedDownloads(this.binRoot, {
-        skipPrefix: `download-${this.config.dirName}-`,
-      });
-      // Reclaim space before creating a new scratch directory on a possibly full disk.
-      const privateDirs = getPrivateTempDirs(os.tmpdir());
-      for (const root of privateDirs) {
-        await cleanupAbandonedExtractDirs(root, { appOwned: true });
-      }
-      const tempDir = getSafeTempDir();
-      if (!privateDirs.includes(tempDir)) await cleanupAbandonedExtractDirs(tempDir);
 
       const { asset, version } = await this._resolveAsset(assetConfig);
       const digest =
         this.config.expectedDigests?.[asset.name] || (asset.digest || "").replace(/^sha256:/, "");
-      const packPrefix = `download-${this.config.dirName}-`;
-      const key = createHash("sha256")
-        .update(JSON.stringify([version, asset.id, asset.browser_download_url, asset.size, digest]))
-        .digest("hex")
-        .slice(0, 24);
-      // An unverifiable previous download cannot be reused. It can still be cleaned up.
-      const partial = await findInterruptedDownload(
-        this.binRoot,
-        packPrefix,
-        asset,
-        digest ? key : null
-      );
+      const key = JSON.stringify([
+        version,
+        asset.id,
+        asset.browser_download_url,
+        asset.size,
+        digest,
+      ]);
+      const keyPath = path.join(downloadDir, "download.json");
+      const archivePath = path.join(downloadDir, asset.name);
+      const extractDir = path.join(downloadDir, "extracted");
+      const stagingDir = path.join(downloadDir, "stage");
+
+      // Only a verifiable download of the very same asset is resumed.
+      const savedKey = await fsPromises.readFile(keyPath, "utf8").catch(() => null);
+      let savedBytes = 0;
+      if (digest && savedKey === key) {
+        // downloadFile renames .tmp once the transfer finishes, so a quit while
+        // hashing or unpacking leaves the complete archive under its final name.
+        const info =
+          (await fsPromises.lstat(archivePath).catch(() => null)) ||
+          (await fsPromises.lstat(`${archivePath}.tmp`).catch(() => null));
+        if (info?.isFile() && info.size <= asset.size) savedBytes = info.size;
+      }
+      if (savedBytes > 0) {
+        await removeExtractDir(extractDir);
+        await removeExtractDir(stagingDir);
+      } else {
+        await removeExtractDir(downloadDir);
+      }
+
       const installBytes = (asset.size || FALLBACK_ASSET_SIZE) * DISK_SPACE_MULTIPLIER;
       // Saved archive bytes already occupy this volume. Keep the full extraction allowance.
-      const requiredBytes = installBytes - (partial?.size ?? 0);
+      const requiredBytes = installBytes - savedBytes;
       const spaceCheck = await checkDiskSpace(this.binRoot, requiredBytes);
       if (!spaceCheck.ok) {
         throw new Error(
@@ -321,28 +243,11 @@ class GpuBinaryManager {
         size: asset.size,
       });
 
-      workDir = await createExtractDir(tempDir);
-      downloadDir = await fsPromises.mkdtemp(
-        path.join(this.binRoot, `${packPrefix}${key}-${process.pid}-`)
-      );
-      const archivePath = path.join(downloadDir, asset.name);
-      const extractDir = path.join(workDir, "extracted");
+      started = true;
+      await fsPromises.mkdir(downloadDir, { recursive: true, mode: 0o700 });
+      await fsPromises.writeFile(keyPath, key);
 
-      let complete = false;
-      if (partial) {
-        // Move just the partial file on the same volume. Another process may
-        // have claimed it since enumeration, in which case we start fresh.
-        try {
-          const full = partial.size === asset.size;
-          await fsPromises.rename(partial.file, full ? archivePath : `${archivePath}.tmp`);
-          complete = full;
-          await removeExtractDir(partial.dir);
-        } catch (error) {
-          if (error.code !== "ENOENT") throw error;
-        }
-      }
-
-      if (complete) {
+      if (savedBytes === asset.size && fs.existsSync(archivePath)) {
         // Don't request a Range beyond EOF. Still verify before unpacking.
         onProgress?.(asset.size, asset.size);
       } else {
@@ -362,8 +267,6 @@ class GpuBinaryManager {
       const binaryPath = await findFile(extractDir, assetConfig.binaryName);
       if (!binaryPath) throw new Error(`${assetConfig.binaryName} not found in archive`);
 
-      // Stage on the install volume, isolated from concurrent pack downloads.
-      const stagingDir = path.join(downloadDir, "stage");
       await fsPromises.mkdir(stagingDir);
 
       const outputPath = path.join(stagingDir, assetConfig.outputName);
@@ -401,13 +304,18 @@ class GpuBinaryManager {
     } finally {
       this._downloading = false;
       this._downloadSignal = null;
-      if (workDir) {
-        await removeExtractDir(workDir).catch(() => {});
-      }
-      if (downloadDir) {
-        await removeExtractDir(downloadDir).catch(() => {});
-      }
+      // Cancelling or failing discards the attempt; only a quit or crash leaves it to resume.
+      if (started) await this._removeDownloadDir();
     }
+  }
+
+  async _removeDownloadDir() {
+    await removeExtractDir(this.downloadDir).catch((error) => {
+      debugLogger.warn(`${this.config.name} download folder could not be removed`, {
+        path: this.downloadDir,
+        error: error.message,
+      });
+    });
   }
 
   cancelDownload() {
@@ -427,10 +335,7 @@ class GpuBinaryManager {
     if (!assetConfig) return { deletedCount: 0, freedBytes: 0, error: null };
 
     // Removing the pack also discards what an interrupted download of it left behind.
-    await reclaimInterruptedDownloads(this.binRoot, {
-      prefix: `download-${this.config.dirName}-`,
-      maxAgeMs: 0,
-    });
+    if (!this._downloading && fs.existsSync(this.downloadDir)) await this._removeDownloadDir();
 
     const measureDir = async () => {
       let count = 0;
@@ -601,5 +506,3 @@ module.exports.migrateLegacyBinDir = migrateLegacyBinDir;
 module.exports.detectOrphanedGpuPacks = detectOrphanedGpuPacks;
 module.exports.detectOutdatedGpuPacks = detectOutdatedGpuPacks;
 module.exports.DISK_SPACE_MULTIPLIER = DISK_SPACE_MULTIPLIER;
-module.exports.reclaimInterruptedDownloads = reclaimInterruptedDownloads;
-module.exports.INTERRUPTED_DOWNLOAD_MAX_AGE_MS = INTERRUPTED_DOWNLOAD_MAX_AGE_MS;
