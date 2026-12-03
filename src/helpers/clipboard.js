@@ -2770,7 +2770,7 @@ Would you like to open System Settings now?`;
       }
     }
 
-    let method = null;
+    let method;
     if (!isWayland) {
       method = nativeBinaryUsable ? "xtest" : tools[0] || null;
     } else if (hasWtype && isWlroots) {

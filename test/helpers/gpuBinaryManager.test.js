@@ -16,7 +16,7 @@ require.cache[require.resolve("electron")] = {
   exports: { app: { getPath: () => userDataDir } },
 };
 require.cache[require.resolve("../../src/helpers/safeTempDir.js")] = {
-  exports: { getSafeTempDir: () => tempDir },
+  exports: { getSafeTempDir: () => tempDir, getPrivateTempDirs: () => state.privateDirs },
 };
 
 // Pin to linux-x64 so asset-config resolution behaves identically on any host
@@ -136,6 +136,7 @@ test.beforeEach(() => {
   state.release = null;
   state.fetchedUrls = [];
   state.downloads = [];
+  state.privateDirs = [];
   state.extractDirs = [];
   state.diskSpace = { ok: true, availableBytes: Infinity };
   state.archiveContent = "archive-bytes";
@@ -386,11 +387,38 @@ test("work dir: a directory planted in the temp dir cannot add libraries to the 
   ]);
   const workDir = path.dirname(state.extractDirs[0]);
   assert.equal(path.dirname(workDir), tempDir);
-  assert.match(path.basename(workDir), /^temp-extract-/);
-  assert.doesNotMatch(path.basename(workDir), /^temp-extract-\d+$/, "not a guessable name");
+  assert.match(path.basename(workDir), /^openwhispr-extract-\d+-[a-zA-Z0-9]{6}$/);
   assert.equal(path.dirname(state.downloads[0].dest), workDir, "archive downloaded beside it");
   if (process.env.OS !== "Windows_NT") assert.equal(workDirMode, 0o700);
   assert.ok(!fs.existsSync(workDir), "work dir removed");
+});
+
+test("retry reclaims abandoned downloads without disturbing live installs or unrelated folders", async () => {
+  const { createExtractDir } = require("../../src/helpers/extractDirReset");
+  const previousRoot = fs.mkdtempSync(path.join(userDataDir, "previous-temp-"));
+  state.privateDirs = [previousRoot];
+  const abandoned = require("node:child_process").execFileSync(
+    process.execPath,
+    [
+      "-e",
+      "require(process.argv[1]).createExtractDir(process.argv[2]).then(dir => process.stdout.write(dir))",
+      require.resolve("../../src/helpers/extractDirReset"),
+      previousRoot,
+    ],
+    { encoding: "utf8" }
+  );
+  fs.writeFileSync(path.join(abandoned, "archive.tmp"), "partial");
+  const active = await createExtractDir(tempDir);
+  const unrelated = fs.mkdtempSync(path.join(tempDir, "temp-extract-"));
+  const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+  for (const dir of [active, unrelated]) fs.utimesSync(dir, old, old);
+
+  state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
+  state.extractedFiles = { "llama-server": "binary" };
+  await new LlamaVulkanManager().download();
+  assert.ok(!fs.existsSync(abandoned));
+  assert.ok(fs.existsSync(active));
+  assert.ok(fs.existsSync(unrelated));
 });
 
 test("disk space: failure surfaces the friendly error with the 2.5x requirement", async () => {

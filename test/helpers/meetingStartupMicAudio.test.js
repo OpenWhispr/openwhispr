@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { Writable } = require("node:stream");
 
 // Mic audio the renderer held while main connected arrives in one burst. These
 // run the real ipcHandlers.js code paths (sliced, as meetingSystemAudioDegrade
@@ -33,11 +34,12 @@ function harness() {
     Buffer,
     Date,
     path,
+    debugLogger: { warn() {} },
     getUserTempDir: () => "/private-temp",
     fs: {
       createWriteStream: (spoolPath, options) => {
         spools.push({ spoolPath, options });
-        return { write() {} };
+        return new Writable({ write: (_buffer, _encoding, done) => done() });
       },
     },
     MEETING_STARTUP_AUDIO_MAX_AGE_MS: maxAgeMs,
@@ -45,7 +47,6 @@ function harness() {
     meetingSystemAudioStrategy: "native",
     meetingSystemAudioHeard: false,
     meetingMicDiarizationStream: null,
-    meetingMicDiarizationPath: null,
     meetingMicDiarizationStartedAt: null,
     meetingPendingMicChunks: [],
     meetingAecEnabled: false,
@@ -123,4 +124,24 @@ test("the raw mic spool is written to the private temp dir, readable by the user
   assert.equal(path.dirname(spools[0].spoolPath), "/private-temp");
   assert.match(path.basename(spools[0].spoolPath), /^ow-diarize-raw-mic-\d+\.pcm$/);
   assert.equal(spools[0].options?.mode, 0o600);
+});
+
+test("without private storage the mic keeps dispatching and does not retry a partial spool", () => {
+  const { context, events, send } = harness();
+  let attempts = 0;
+  context.getUserTempDir = () => {
+    attempts++;
+    throw new Error("No private temp directory");
+  };
+  const capturedAt = Date.now() - 5000;
+  send(capturedAt);
+  send(capturedAt + 10);
+  assert.equal(attempts, 1);
+  assert.deepEqual(
+    events.filter(([event]) => event === "dispatch"),
+    [
+      ["dispatch", "mic", capturedAt],
+      ["dispatch", "mic", capturedAt + 10],
+    ]
+  );
 });

@@ -1,6 +1,7 @@
 const fs = require("fs");
 const { promises: fsPromises } = require("fs");
 const { createHash } = require("crypto");
+const os = require("os");
 const path = require("path");
 const { app } = require("electron");
 const debugLogger = require("./debugLogger");
@@ -15,7 +16,12 @@ const {
   findFile,
   findFiles,
 } = require("./downloadUtils");
-const { getSafeTempDir } = require("./safeTempDir");
+const { getSafeTempDir, getPrivateTempDirs } = require("./safeTempDir");
+const {
+  createExtractDir,
+  cleanupAbandonedExtractDirs,
+  removeExtractDir,
+} = require("./extractDirReset");
 
 const DISK_SPACE_MULTIPLIER = 2.5;
 const FALLBACK_ASSET_SIZE = 100_000_000;
@@ -188,6 +194,13 @@ class GpuBinaryManager {
     try {
       await fsPromises.mkdir(this.binRoot, { recursive: true });
       await cleanupStaleDownloads(this.binRoot);
+      // Reclaim space before creating a new scratch directory on a possibly full disk.
+      const privateDirs = getPrivateTempDirs(os.tmpdir());
+      for (const root of privateDirs) {
+        await cleanupAbandonedExtractDirs(root, { appOwned: true });
+      }
+      const tempDir = getSafeTempDir();
+      if (!privateDirs.includes(tempDir)) await cleanupAbandonedExtractDirs(tempDir);
 
       const { asset, version } = await this._resolveAsset(assetConfig);
 
@@ -208,7 +221,7 @@ class GpuBinaryManager {
 
       // Every matching file found in the unpacked tree is installed, so the archive
       // and the tree get a new directory under a name no one can claim first.
-      workDir = await fsPromises.mkdtemp(path.join(getSafeTempDir(), "temp-extract-"));
+      workDir = await createExtractDir(tempDir);
       const archivePath = path.join(workDir, asset.name);
       const extractDir = path.join(workDir, "extracted");
 
@@ -269,7 +282,7 @@ class GpuBinaryManager {
       this._downloading = false;
       this._downloadSignal = null;
       if (workDir) {
-        await fsPromises.rm(workDir, { recursive: true, force: true }).catch(() => {});
+        await removeExtractDir(workDir).catch(() => {});
       }
       if (stagingDir) {
         await fsPromises.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
@@ -296,7 +309,7 @@ class GpuBinaryManager {
     const measureDir = async () => {
       let count = 0;
       let bytes = 0;
-      let entries = [];
+      let entries;
       try {
         entries = await fsPromises.readdir(this.binDir);
       } catch {

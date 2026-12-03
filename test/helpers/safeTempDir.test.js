@@ -103,3 +103,67 @@ test("the directory comes back after a temp cleaner removed it", posixOnly, (t) 
   assert.equal(getSafeTempDir(), dir);
   assert.equal(modeOf(dir), 0o700);
 });
+
+test("owner permissions are restored before and after caching", posixOnly, (t) => {
+  const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o755);
+  const dir = path.join(systemTemp, `openwhispr-${process.getuid()}`);
+  fs.mkdirSync(dir, { mode: 0o500 });
+  assert.equal(getSafeTempDir(), dir);
+  assert.equal(modeOf(dir), 0o700);
+
+  fs.chmodSync(dir, 0o600);
+  assert.equal(getSafeTempDir(), dir);
+  assert.equal(modeOf(dir), 0o700);
+  assert.equal(modeOf(systemTemp), 0o755);
+});
+
+test(
+  "a random fallback is checked and stays in use after named creation recovers",
+  posixOnly,
+  (t) => {
+    const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
+    const mkdir = t.mock.method(fs, "mkdirSync", () => {
+      throw new Error("Unavailable");
+    });
+    const mkdtemp = fs.mkdtempSync;
+    t.mock.method(fs, "mkdtempSync", (prefix) => {
+      const dir = mkdtemp(prefix);
+      fs.chmodSync(dir, 0o500);
+      return dir;
+    });
+
+    const fallback = getSafeTempDir();
+    assert.equal(modeOf(fallback), 0o700);
+    mkdir.mock.restore();
+    fs.chmodSync(fallback, 0o500);
+    assert.equal(getSafeTempDir(), fallback);
+    assert.equal(modeOf(fallback), 0o700);
+    const { getPrivateTempDirs } = require(modulePath);
+    assert.deepEqual(getPrivateTempDirs(systemTemp), [fallback]);
+  }
+);
+
+test(
+  "audio staging stops on directory setup failure and retries next time",
+  posixOnly,
+  async (t) => {
+    const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
+    const { getUserTempDir } = require(modulePath);
+    const { convertBufferToWav } = require("../../src/helpers/ffmpegUtils");
+    const unavailable = () => {
+      throw Object.assign(new Error("No space"), { code: "ENOSPC" });
+    };
+    const mkdir = t.mock.method(fs, "mkdirSync", unavailable);
+    const mkdtemp = t.mock.method(fs, "mkdtempSync", unavailable);
+    assert.throws(getSafeTempDir, { code: "ENOSPC" });
+    assert.throws(getUserTempDir, { code: "ENOSPC" });
+    await assert.rejects(convertBufferToWav(Buffer.from("recording")), { code: "ENOSPC" });
+    assert.deepEqual(fs.readdirSync(systemTemp), []);
+
+    mkdir.mock.restore();
+    mkdtemp.mock.restore();
+    const recovered = getUserTempDir();
+    assert.equal(recovered, path.join(systemTemp, `openwhispr-${process.getuid()}`));
+    assert.equal(modeOf(recovered), 0o700);
+  }
+);

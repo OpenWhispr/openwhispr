@@ -4,7 +4,12 @@ const path = require("path");
 const { spawn } = require("child_process");
 const debugLogger = require("./debugLogger");
 const { runSystemTar } = require("./systemTar");
-const { removeExtractDir, resetExtractDir } = require("./extractDirReset");
+const {
+  removeExtractDir,
+  resetExtractDir,
+  createExtractDir,
+  cleanupAbandonedExtractDirs,
+} = require("./extractDirReset");
 const { downloadFile, createDownloadSignal, checkDiskSpace } = require("./downloadUtils");
 const { resolveBinaryPath, gracefulStopProcess } = require("../utils/serverUtils");
 const { getModelsDirForService } = require("./modelDirUtils");
@@ -127,6 +132,7 @@ class DiarizationManager {
   async downloadModels(progressCallback = null) {
     const modelsDir = this.getModelsDir();
     await fsPromises.mkdir(modelsDir, { recursive: true });
+    await cleanupAbandonedExtractDirs(modelsDir, { appOwned: true });
 
     const modelsReady = this.isModelDownloaded();
     const vadReady = this.isVadModelDownloaded();
@@ -223,7 +229,7 @@ class DiarizationManager {
           });
         } catch (error) {
           if (error.isAbort) {
-            throw new Error("Download interrupted by user");
+            throw new Error("Download interrupted by user", { cause: error });
           }
           debugLogger.warn("Silero VAD model download failed", {
             error: error.message,
@@ -240,7 +246,7 @@ class DiarizationManager {
       return { success: true, path: modelsDir };
     } catch (error) {
       if (error.isAbort) {
-        throw new Error("Download interrupted by user");
+        throw new Error("Download interrupted by user", { cause: error });
       }
       if (progressCallback) {
         progressCallback({ type: "error", error: error.message });
@@ -255,7 +261,7 @@ class DiarizationManager {
   // files and directories into destDir. System tar follows links it finds on disk, so
   // it never runs over destDir itself or over what an earlier attempt left behind.
   async _extractTarBz2(archivePath, destDir) {
-    const extractDir = await fsPromises.mkdtemp(path.join(destDir, "temp-extract-"));
+    const extractDir = await createExtractDir(destDir);
     try {
       try {
         await this._runSystemTar(archivePath, extractDir);

@@ -56,6 +56,7 @@ test("llama-server starts in its binary's directory, not the temp directory", as
   for (const binary of binaries) {
     const manager = new LlamaServerManager();
     manager.checkHealth = async () => true;
+    manager.checkPortOwner = async () => "child";
     await manager._startWithBinary(binary, [], {}, 1000);
     manager.stopHealthCheck?.();
   }

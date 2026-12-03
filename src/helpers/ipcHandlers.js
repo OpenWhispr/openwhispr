@@ -477,8 +477,9 @@ const { listLocalTranscriptionModels } = require("./localTranscriptionModels");
 // Deliberately narrow: user-picked paths anywhere else are approved individually via
 // approvedAudioPaths, so a compromised renderer can't read arbitrary files.
 function getCanonicalAllowedAudioDirs() {
-  const os = require("os");
-  const dirs = [os.tmpdir(), getSafeTempDir(), app.getPath("userData")];
+  const dirs = [os.tmpdir(), app.getPath("userData")];
+  // POSIX scratch folders are already under tmpdir. Only Windows may stage elsewhere.
+  if (process.platform === "win32") dirs.push(getSafeTempDir());
   return dirs.map((d) => {
     try {
       return fs.realpathSync(d);
@@ -631,6 +632,7 @@ async function chunkedCloudTranscribe({
   segmentDuration = CLOUD_CHUNK_SEGMENT_SECONDS,
 }) {
   const { splitAudioFile } = require("./ffmpegUtils");
+  const chunkDir = fs.mkdtempSync(path.join(getUserTempDir(), "ow-chunks-"));
 
   // Aborted by the caller cancelling or by the first fatal chunk error, so a
   // doomed job stops uploading its remaining chunks immediately.
@@ -640,21 +642,12 @@ async function chunkedCloudTranscribe({
   signal?.addEventListener("abort", abortJob, { once: true });
   if (signal?.aborted) abortJob();
 
-  const jobId = `${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
-  const tempDir = getUserTempDir();
-  const chunkDir = path.join(tempDir, `ow-chunks-${jobId}`);
-  let tmpInputPath = null;
-
-  let inputPath = filePath;
-  if (!inputPath && buffer) {
-    tmpInputPath = path.join(tempDir, `ow-audio-${jobId}.webm`);
-    fs.writeFileSync(tmpInputPath, buffer, { flag: "wx", mode: 0o600 });
-    inputPath = tmpInputPath;
-  }
-
-  fs.mkdirSync(chunkDir, { mode: 0o700 });
-
   try {
+    let inputPath = filePath;
+    if (!inputPath && buffer) {
+      inputPath = path.join(chunkDir, "input.webm");
+      fs.writeFileSync(inputPath, buffer, { flag: "wx", mode: 0o600 });
+    }
     onProgress?.({ stage: "splitting", chunksTotal: 0, chunksCompleted: 0 });
 
     const { chunkPaths, durationSeconds } = await splitAudioFile(inputPath, chunkDir, {
@@ -806,13 +799,6 @@ async function chunkedCloudTranscribe({
     };
   } finally {
     signal?.removeEventListener("abort", abortJob);
-    if (tmpInputPath) {
-      try {
-        fs.unlinkSync(tmpInputPath);
-      } catch {
-        // ignore
-      }
-    }
     try {
       fs.rmSync(chunkDir, { recursive: true, force: true });
     } catch (cleanupErr) {
@@ -5636,18 +5622,16 @@ class IPCHandlers {
         `ow-voice-draft-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.webm`
       );
       fs.writeFileSync(tempPath, Buffer.from(buffer), { flag: "wx", mode: 0o600 });
-      voiceDraftAudioPaths.add(tempPath);
+      voiceDraftAudioPaths.add(path.resolve(tempPath));
       return { success: true, path: tempPath };
     });
 
     ipcMain.handle("delete-temp-audio", async (_event, tempPath) => {
       // Only files this handler family created are deletable.
       const resolved = path.resolve(tempPath);
-      const validPrefix = path.join(getUserTempDir(), "ow-voice-draft-");
-      if (!resolved.startsWith(validPrefix)) {
+      if (!voiceDraftAudioPaths.delete(resolved)) {
         return { success: false, error: "Invalid temp path" };
       }
-      voiceDraftAudioPaths.delete(resolved);
       try {
         fs.unlinkSync(resolved);
       } catch {
@@ -11180,10 +11164,24 @@ class IPCHandlers {
     };
 
     const meetingClockByPcm = new WeakMap();
+    const finishMeetingPcm = async (stream) => {
+      if (!stream.closed) {
+        await new Promise((resolve) => {
+          stream.once("close", resolve);
+          stream.end();
+        });
+      }
+      if (stream.errored) {
+        fs.unlink(stream.path, () => {});
+        return null;
+      }
+      return stream.path;
+    };
+
     const captureMeetingDiarizationState = async () => {
-      const systemPcmPath = meetingDiarizationPath;
+      let systemPcmPath = null;
       const systemStartedAt = meetingDiarizationStartedAt;
-      const micPcmPath = meetingMicDiarizationPath;
+      let micPcmPath = null;
       const micStartedAt = meetingMicDiarizationStartedAt;
       const captureClocks = {
         mic: meetingClockByPcm.get(meetingMicDiarizationStream),
@@ -11193,16 +11191,14 @@ class IPCHandlers {
       const diarizationSegments = meetingDiarizationSegments;
       const retractedSegments = meetingRetractedMicSegments;
       if (meetingDiarizationStream) {
-        await new Promise((resolve) => meetingDiarizationStream.end(resolve));
+        systemPcmPath = await finishMeetingPcm(meetingDiarizationStream);
         meetingDiarizationStream = null;
       }
       if (meetingMicDiarizationStream) {
-        await new Promise((resolve) => meetingMicDiarizationStream.end(resolve));
+        micPcmPath = await finishMeetingPcm(meetingMicDiarizationStream);
         meetingMicDiarizationStream = null;
       }
-      meetingDiarizationPath = null;
       meetingDiarizationStartedAt = null;
-      meetingMicDiarizationPath = null;
       meetingMicDiarizationStartedAt = null;
       meetingSystemAudioHeard = false;
       meetingSystemAudioHandover.reset();
@@ -12190,12 +12186,10 @@ class IPCHandlers {
 
     const fs = require("fs");
     let meetingDiarizationStream = null;
-    let meetingDiarizationPath = null;
     let meetingDiarizationStartedAt = null;
     // Parallel raw mic capture so an in-person session (no audible system
     // audio) can be diarized; dropped as soon as the session proves to be a call.
     let meetingMicDiarizationStream = null;
-    let meetingMicDiarizationPath = null;
     let meetingMicDiarizationStartedAt = null;
     let meetingSystemAudioHeard = false;
     const meetingSystemAudioHandover = createMeetingSystemAudioHandover();
@@ -12884,12 +12878,8 @@ class IPCHandlers {
 
     const dropMeetingMicDiarizationCapture = () => {
       if (meetingMicDiarizationStream) {
-        meetingMicDiarizationStream.end();
+        void discardMeetingPcm(meetingMicDiarizationStream);
         meetingMicDiarizationStream = null;
-      }
-      if (meetingMicDiarizationPath) {
-        fs.unlink(meetingMicDiarizationPath, () => {});
-        meetingMicDiarizationPath = null;
       }
       meetingMicDiarizationStartedAt = null;
     };
@@ -12918,12 +12908,8 @@ class IPCHandlers {
       meetingLocalMode = false;
       meetingLocalBuffers = { mic: [], system: [] };
       if (meetingDiarizationStream) {
-        meetingDiarizationStream.end();
+        void discardMeetingPcm(meetingDiarizationStream);
         meetingDiarizationStream = null;
-      }
-      if (meetingDiarizationPath) {
-        fs.unlink(meetingDiarizationPath, () => {});
-        meetingDiarizationPath = null;
       }
       meetingDiarizationStartedAt = null;
       dropMeetingMicDiarizationCapture();
@@ -13896,13 +13882,11 @@ class IPCHandlers {
           void liveSpeakerIdentifier.feedAudio(outboundBuffer);
         }
 
-        if (!meetingDiarizationStream) {
-          meetingDiarizationPath = path.join(getUserTempDir(), `ow-diarize-raw-${Date.now()}.pcm`);
-          meetingDiarizationStream = fs.createWriteStream(meetingDiarizationPath, { mode: 0o600 });
+        if (!meetingDiarizationStream && meetingDiarizationStartedAt == null) {
           meetingDiarizationStartedAt = chunkCapturedAt;
+          meetingDiarizationStream = openMeetingPcm("system");
         }
-        if (sarvam) trackMeetingPcm(meetingDiarizationStream, outboundBuffer, capturedAt);
-        meetingDiarizationStream.write(outboundBuffer);
+        writeMeetingPcm(meetingDiarizationStream, outboundBuffer, capturedAt, sarvam);
 
         if (!synthetic) {
           // Every real chunk feeds the watchdog, including actual silence.
@@ -13926,21 +13910,13 @@ class IPCHandlers {
         // pre-AEC/pre-gate so the timeline stays continuous, like the system
         // capture above.
         if (!meetingSystemAudioHeard) {
-          if (!meetingMicDiarizationStream) {
-            const receivedAt = Date.now();
-            meetingMicDiarizationPath = path.join(
-              getUserTempDir(),
-              `ow-diarize-raw-mic-${receivedAt}.pcm`
-            );
-            meetingMicDiarizationStream = fs.createWriteStream(meetingMicDiarizationPath, {
-              mode: 0o600,
-            });
+          if (!meetingMicDiarizationStream && meetingMicDiarizationStartedAt == null) {
             // Startup audio the renderer held through the connect arrives in a
             // burst; its capture time, not its arrival, starts the timeline.
-            meetingMicDiarizationStartedAt = capturedAt ?? receivedAt;
+            meetingMicDiarizationStartedAt = capturedAt ?? Date.now();
+            meetingMicDiarizationStream = openMeetingPcm("mic");
           }
-          if (sarvam) trackMeetingPcm(meetingMicDiarizationStream, outboundBuffer, capturedAt);
-          meetingMicDiarizationStream.write(outboundBuffer);
+          writeMeetingPcm(meetingMicDiarizationStream, outboundBuffer, capturedAt, sarvam);
         }
 
         if (processMeetingMicWithAec(outboundBuffer, capturedAt)) {
@@ -13957,10 +13933,38 @@ class IPCHandlers {
       }
     };
 
-    const trackMeetingPcm = (stream, buffer, capturedAt) => {
-      if (!meetingClockByPcm.has(stream))
-        meetingClockByPcm.set(stream, createMeetingCaptureClock());
-      meetingClockByPcm.get(stream).append(buffer, capturedAt);
+    // Only the first chunk tries to open this optional spool. A later retry
+    // would leave a gap and shift the post-meeting speaker labels.
+    const openMeetingPcm = (source) => {
+      const warn = (error) =>
+        debugLogger.warn("Meeting audio unavailable for diarization", {
+          source,
+          error: error.message,
+        });
+      try {
+        const name = `ow-diarize-raw-${source === "mic" ? "mic-" : ""}${Date.now()}.pcm`;
+        const stream = fs.createWriteStream(path.join(getUserTempDir(), name), { mode: 0o600 });
+        stream.on("error", warn);
+        return stream;
+      } catch (error) {
+        warn(error);
+        return null;
+      }
+    };
+
+    const writeMeetingPcm = (stream, buffer, capturedAt, sarvam) => {
+      if (!stream) return;
+      if (sarvam) {
+        if (!meetingClockByPcm.has(stream))
+          meetingClockByPcm.set(stream, createMeetingCaptureClock());
+        meetingClockByPcm.get(stream).append(buffer, capturedAt);
+      }
+      if (!stream.destroyed) stream.write(buffer);
+    };
+
+    const discardMeetingPcm = async (stream) => {
+      const pcmPath = await finishMeetingPcm(stream);
+      if (pcmPath) fs.unlink(pcmPath, () => {});
     };
 
     // The Windows helper reports capture_silent when its own stream is silent

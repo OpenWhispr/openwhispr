@@ -9,7 +9,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const debugLogger = require("./debugLogger");
-const { getSafeTempDir } = require("./safeTempDir");
+const { getSafeTempDir, getPrivateTempDirs } = require("./safeTempDir");
 const { getFFmpegPath } = require("./ffmpegUtils");
 
 const YOUTUBE_HOSTS = new Set([
@@ -737,21 +737,19 @@ async function runYtDlpWithSelfHeal(binary, args, abortSignal, timeoutMs, onBefo
 // live downloads are protected by the age cutoff.
 function sweepStaleTempArtifacts(maxAgeMs = 24 * 60 * 60 * 1000) {
   const cutoff = Date.now() - maxAgeMs;
-  const tempDir = getSafeTempDir();
-  // On macOS and Linux, builds before the private temp dir left their files in the
-  // system temp dir; there only this user's own files are touched.
+  // Discover existing roots, including fallback folders from earlier runs, without
+  // creating a directory at startup. Older builds staged directly in systemTemp.
   const systemTemp = os.tmpdir();
-  const dirs =
-    process.platform === "win32" || tempDir === systemTemp ? [tempDir] : [tempDir, systemTemp];
+  const posix = process.platform !== "win32";
+  const dirs = posix ? [systemTemp, ...getPrivateTempDirs(systemTemp)] : [getSafeTempDir()];
   for (const dir of dirs) {
-    const ownOnly = dir !== tempDir;
     try {
       for (const f of fs.readdirSync(dir)) {
         if (!f.startsWith("ow-url-") && !f.startsWith("ow-diarize-")) continue;
         const p = path.join(dir, f);
         try {
           const stat = fs.lstatSync(p);
-          if (ownOnly && (!stat.isFile() || stat.uid !== process.getuid())) continue;
+          if (!stat.isFile() || (posix && stat.uid !== process.getuid())) continue;
           if (stat.mtimeMs < cutoff) fs.unlinkSync(p);
         } catch {}
       }
@@ -762,7 +760,7 @@ function sweepStaleTempArtifacts(maxAgeMs = 24 * 60 * 60 * 1000) {
 // Remove any temp artifacts produced for a given base path. Best-effort.
 function cleanupTempArtifacts(tempBase) {
   try {
-    const tempDir = getSafeTempDir();
+    const tempDir = path.dirname(tempBase);
     const prefix = path.basename(tempBase);
     for (const f of fs.readdirSync(tempDir).filter((f) => f.startsWith(prefix))) {
       try {
@@ -984,7 +982,7 @@ async function downloadYouTube(url, onProgress, abortSignal) {
       throw err;
     }
 
-    const tempPath = selectYtDlpOutput(getSafeTempDir(), path.basename(tempBase));
+    const tempPath = selectYtDlpOutput(path.dirname(tempBase), path.basename(tempBase));
     const sizeBytes = fs.statSync(tempPath).size;
 
     // --max-filesize doesn't enforce for unknown-size streams; re-check after the fact.
@@ -1189,6 +1187,7 @@ async function downloadViaProxy(url, onProgress, abortSignal, redirectCount = 0)
   const net = getElectronNet();
 
   await assertPublicHost(new URL(url).hostname);
+  const tempDir = getSafeTempDir();
 
   const settledResponse = await new Promise((resolve, reject) => {
     if (abortSignal?.aborted) {
@@ -1352,7 +1351,7 @@ async function downloadViaProxy(url, onProgress, abortSignal, redirectCount = 0)
   const { response, contentLength, request } = settledResponse;
 
   const { title, ext } = deriveTitleAndExt(new URL(url).pathname);
-  const tempPath = path.join(getSafeTempDir(), `ow-url-${Date.now()}.${ext}`);
+  const tempPath = path.join(tempDir, `ow-url-${Date.now()}.${ext}`);
 
   onProgress?.({ stage: "downloading", percent: 0, title });
 
@@ -1402,7 +1401,7 @@ async function downloadDirect(url, onProgress, abortSignal, redirectCount = 0) {
   // failures fall through to the GET, which is fully re-validated anyway.
   let headParsed = parsed;
   let headRedirects = 0;
-  let headResponse = null;
+  let headResponse;
   try {
     while (true) {
       headResponse = await httpRequest(headParsed, {

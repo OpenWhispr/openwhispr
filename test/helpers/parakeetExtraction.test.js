@@ -66,7 +66,7 @@ function setup(t) {
 
 function walkDirs(dir) {
   const out = [];
-  let entries = [];
+  let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch {

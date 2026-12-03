@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { createRequire } = require("node:module");
+const { Writable } = require("node:stream");
 const createWatchdog = require("../../src/helpers/meetingSystemAudioWatchdog");
 const createMeetingSystemAudioHandover = require("../../src/helpers/meetingSystemAudioHandover");
 const micGate = require("../../src/helpers/meetingMicGate");
@@ -83,12 +84,18 @@ function harness({ native = true, local = false } = {}) {
     liveSpeakerIdentifier: { feedAudio: (buffer) => live.push(buffer) },
     meetingDiarizationStream: null,
     meetingDiarizationStartedAt: null,
-    meetingDiarizationPath: null,
     getUserTempDir: () => "/private-temp",
     fs: {
       createWriteStream: (spoolPath, options) => {
         spools.push({ spoolPath, options });
-        return { write: (buffer) => pcm.push(buffer) };
+        const stream = new Writable({
+          write(buffer, _encoding, done) {
+            pcm.push(buffer);
+            done();
+          },
+        });
+        stream.path = spoolPath;
+        return stream;
       },
     },
     meetingSystemAudioHeard: false,
@@ -165,6 +172,43 @@ test("the raw system audio spool is written to the private temp dir, readable by
   assert.equal(path.dirname(run.spools[0].spoolPath), "/private-temp");
   assert.match(path.basename(run.spools[0].spoolPath), /^ow-diarize-raw-\d+\.pcm$/);
   assert.equal(run.spools[0].options?.mode, 0o600);
+});
+
+test("a spool error preserves live audio, discards the partial file and resets at stop", async () => {
+  const run = harness();
+  const removed = [];
+  const ctx = run.context;
+  ctx.fs.unlink = (name) => removed.push(name);
+  Object.assign(ctx, {
+    ...require("../../src/helpers/meetingDiarizationInput"),
+    meetingMicDiarizationStartedAt: null,
+    meetingMicDiarizationStream: null,
+    meetingDiarizationSegments: [],
+    meetingRetractedMicSegments: [],
+  });
+  const stop = vm.runInContext(
+    `${section("const finishMeetingPcm =", "const attachMeetingStreamingHandlers =")}
+     captureMeetingDiarizationState`,
+    ctx
+  );
+  await run.start();
+  run.at(1000);
+  run.chunk(100);
+  ctx.meetingDiarizationStream.destroy(new Error("Out of disk space"));
+  await new Promise(setImmediate);
+  run.at(1100);
+  run.chunk(100);
+  assert.equal(run.spools.length, 1);
+  assert.equal(run.pcm.length, 1);
+  assert.equal(run.streamed.length, 2);
+  assert.equal(run.watchdogChunks.length, 2);
+  assert.equal((await stop()).diarizationPcmPath, null);
+  assert.deepEqual(removed, [run.spools[0].spoolPath]);
+
+  run.at(1200);
+  run.chunk(100);
+  assert.equal(run.spools.length, 2);
+  assert.equal((await stop()).diarizationPcmPath, run.spools[1].spoolPath);
 });
 
 test("a backlog of separate PCM reads preserves the sample timeline and an actual preceding gap", () => {
