@@ -403,3 +403,41 @@ describe('Android Local Mode keeps the existing privacy boundary', () => {
     });
   });
 });
+
+// PR #3541: the Assistant runs its own route, never Text cleanup's.
+describe("Android: the Assistant's route is its own", () => {
+  const originalOS = Platform.OS;
+  beforeEach(() => {
+    Platform.OS = 'android';
+    mockProcessing.activeMode = 'cloud';
+    mockUser = { id: 'signed-in', isAnonymous: false };
+  });
+  afterEach(() => {
+    Platform.OS = originalOS;
+  });
+
+  it('keeps an unsaved Assistant on the phone for words transcribed there, whatever cleanup is set to', () => {
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: { dictation: { mode: 'local' }, cleanup: { mode: 'openwhispr' } },
+    };
+    const job = snapshotTranscriptionJob('dictation', ['cleanup', 'agent']);
+    expect(job.provider).toBe('local');
+    expect(job.cleanupRoute).toEqual({ mode: 'openwhispr', scope: 'cleanup' });
+    expect(job.agentRoute).toEqual({ mode: 'local', scope: 'agent' });
+  });
+
+  it('runs a saved Assistant where it is set, apart from cleanup', () => {
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: {
+        dictation: { mode: 'local' },
+        cleanup: { mode: 'local' },
+        agent: { mode: 'openwhispr' },
+      },
+    };
+    const job = snapshotTranscriptionJob('dictation', ['cleanup', 'agent']);
+    expect(job.cleanupRoute).toEqual({ mode: 'local', scope: 'cleanup' });
+    expect(job.agentRoute).toEqual({ mode: 'openwhispr', scope: 'agent' });
+  });
+});

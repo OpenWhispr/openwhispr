@@ -7,6 +7,7 @@ import {
   notesLocalModeSplitConfig,
 } from '@/lib/inferenceModes';
 import { withoutRetiredModels } from '@/android/shared/lib/retiredModels';
+import { assistantSplitConfig, withAssistantSaved } from '@/android/lib/assistantSplit';
 import { useProcessingModeStore } from '@/android/shared/store/useProcessingModeStore';
 import { dlog } from '@/android/lib/debugLog';
 
@@ -125,6 +126,7 @@ const defaultConfig: UserConfig = {
   localModeUpgraded: true,
   noteChatSplit: true,
   notesLocalModeSplit: true,
+  assistantSplit: true,
 };
 
 let pendingConfigOperation: Promise<void> = Promise.resolve();
@@ -181,8 +183,9 @@ export function createConfigStore(
         // A config from before Local Mode's Cloud defaults is upgraded before anything reads it, so
         // its uploads and cleanup never reach Cloud; one from before note chat had a selection of its
         // own keeps the one it shared; and one from before note formatting left Local Mode keeps its
-        // notes on this iPhone. A selection of a model its provider shut down moves to the
-        // replacement. A failed save upgrades it again next launch.
+        // notes on this iPhone. One from before the Assistant had a selection of its own keeps the
+        // Text cleanup selection it followed. A selection of a model its provider shut down moves
+        // to the replacement. A failed save upgrades it again next launch.
         const localModeConfig =
           !config || config.localModeUpgraded
             ? config
@@ -191,12 +194,18 @@ export function createConfigStore(
           !localModeConfig || localModeConfig.noteChatSplit
             ? localModeConfig
             : { ...localModeConfig, ...noteChatSplitConfig(localModeConfig) };
+        const notesConfig =
+          !noteChatConfig || noteChatConfig.notesLocalModeSplit
+            ? noteChatConfig
+            : { ...noteChatConfig, ...notesLocalModeSplitConfig(noteChatConfig) };
         const resolvedConfig = withoutRetiredModels(
-          !noteChatConfig
+          !notesConfig
             ? defaultConfig
-            : noteChatConfig.notesLocalModeSplit
-              ? noteChatConfig
-              : { ...noteChatConfig, ...notesLocalModeSplitConfig(noteChatConfig) },
+            : withAssistantSaved(
+                notesConfig.assistantSplit
+                  ? notesConfig
+                  : { ...notesConfig, ...assistantSplitConfig(notesConfig) },
+              ),
         );
         if (config && resolvedConfig !== config) {
           logConfigChanges(config, resolvedConfig, 'migration');
@@ -287,7 +296,10 @@ export function createConfigStore(
       },
       updateConfig: (updates, source) => {
         const operation = lifecycle?.update(updates);
-        const nextConfig = () => ({ ...(get().config || defaultConfig), ...updates });
+        // An Assistant with nothing saved gets what its row shows, so it never moves with
+        // another task (withAssistantSaved).
+        const nextConfig = () =>
+          withAssistantSaved({ ...(get().config || defaultConfig), ...updates });
         return operation
           ? operation.enqueue(() =>
               update(() => operation.configForSave(nextConfig()), operation, source),

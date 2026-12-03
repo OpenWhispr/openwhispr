@@ -23,9 +23,10 @@ export function phoneModelFor(config: UserConfig | null, task: KeyTask): Android
 }
 
 /**
- * What a task runs on: its own choice, or with none saved, what the mode gives it. The Assistant
- * (the bubble's hold menu) ran on Text cleanup's engine before it had a task of its own, so with
- * nothing saved for it, it still follows Text cleanup.
+ * What a task runs on: its own choice, or with none saved, what the mode gives it. Each task is
+ * its own; the Assistant no longer follows Text cleanup (see assistantSplitConfig). An Assistant
+ * with nothing saved runs on the phone when dictation does (androidRoutingPolicy.keepTextLocal),
+ * so it shows On device then.
  */
 export function effectiveSelection(
   config: UserConfig | null,
@@ -33,8 +34,12 @@ export function effectiveSelection(
   activeMode: ProcessingMode,
   cloudAccess: CloudAccess,
 ) {
-  if (task === 'agent' && !config?.inference?.agent)
-    return workflowSelection(config, 'cleanup', activeMode, cloudAccess);
+  if (
+    task === 'agent' &&
+    !config?.inference?.agent &&
+    workflowSelection(config, 'dictation', activeMode, cloudAccess).mode === 'local'
+  )
+    return { mode: 'local' as const };
   return workflowSelection(config, task, activeMode, cloudAccess);
 }
 
