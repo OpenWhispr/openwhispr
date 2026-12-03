@@ -3,7 +3,6 @@ import {
   DICTATION_INFERENCE_SCOPES,
   getManagedScopeResolution,
   inferenceRoutingKey,
-  PERSONAL_INFERENCE_ROUTE,
   refreshEnterpriseIdentityForUse,
   subscribeInferenceRouteChange,
   useEnterpriseIdentityStore,
@@ -981,17 +980,15 @@ export const useAudioRecording = (toast, options = {}) => {
               onOnboardingAssistantCommandRef.current?.(command);
             } else {
               // A conversational wake-word command is answered in the agent window.
-              // Main checks the account again when it delivers the command, and
-              // a managed command's workspace too.
+              // Main and the agent window both verify the originating workspace before dispatch.
               const inferenceRoute = inferenceRoutingKey("dictationAgent");
+              const workspaceId = useEnterpriseIdentityStore.getState().workspaceId;
               void Promise.resolve(
                 window.electronAPI?.submitAgentCommand?.({
                   ...command,
                   spokenAt: result.analyticsOccurredAt,
                   inferenceRoute,
-                  ...(inferenceRoute === PERSONAL_INFERENCE_ROUTE
-                    ? {}
-                    : { workspaceId: useEnterpriseIdentityStore.getState().workspaceId }),
+                  workspaceId,
                   selectedContext: selectedContext
                     ? { text: selectedContext.text, source: "external" }
                     : null,

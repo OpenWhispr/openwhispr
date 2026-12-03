@@ -1028,7 +1028,7 @@ export default function AgentWindow() {
       // Spoken on a managed route this window has since left: it says so rather than answer.
       if (
         command.inferenceRoute !== undefined &&
-        !isInferenceRouteCurrent(command.inferenceRoute, "dictationAgent")
+        !isInferenceRouteCurrent(command.inferenceRoute, "dictationAgent", command.workspaceId)
       ) {
         if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });
         dispatch({

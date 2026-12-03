@@ -133,6 +133,7 @@ class AgentWindowManager {
         ...(typeof command.inferenceRoute === "string"
           ? { inferenceRoute: command.inferenceRoute }
           : {}),
+        ...(command.workspaceId !== undefined ? { workspaceId: command.workspaceId } : {}),
         attachment,
         selectedContext: selectedText.trim() ? { text: selectedText, source: "external" } : null,
       },

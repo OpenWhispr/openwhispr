@@ -1790,7 +1790,7 @@ export interface AgentWindowCommand {
   text: string;
   /** Where the command's text inference was routed when it was spoken (`inferenceRoutingKey`). */
   inferenceRoute?: string;
-  /** The managed route's workspace, which main checks again; a personal command has none. */
+  /** The originating workspace when the command was spoken, checked again before dispatch. */
   workspaceId?: string | null;
   /** Base64 screenshot without a data-URL prefix. */
   attachment: { image: string; mediaType: string } | null;

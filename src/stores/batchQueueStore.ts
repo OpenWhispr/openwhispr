@@ -50,6 +50,7 @@ export interface TranscribeOptions {
   // mode-aware size limit, null when acceptable.
   validateSize?: (sizeBytes: number) => string | null;
   generateTitle?: (text: string) => Promise<string | null>;
+  sameTitleOwner?: () => boolean;
 }
 
 interface BatchQueueStoreState {
@@ -153,8 +154,8 @@ export function processBatchQueue(
     return;
   const run = ++runId;
   // Fence AI title generation for the whole batch to the workspace/route active
-  // at submission time, so queued files never adopt a workspace switched to mid-run.
-  const sameTitleOwner = captureInferenceOwner("noteFormatting");
+  // when the user started the batch, so queued files never adopt another workspace.
+  const sameTitleOwner = transcribeOpts.sameTitleOwner ?? captureInferenceOwner("noteFormatting");
   useBatchQueueStore.setState((s) => ({
     isProcessing: true,
     queue: s.queue.map((item) =>

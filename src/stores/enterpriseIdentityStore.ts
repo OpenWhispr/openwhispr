@@ -874,9 +874,10 @@ const inferenceRouteListeners = new Set<{
 }>();
 
 function reevaluateInferenceRoutes(): void {
+  const state = useEnterpriseIdentityStore.getState();
   const next = currentRoutes();
   const nextAccountId = effectiveRouteAccountId();
-  const nextWorkspaceId = useEnterpriseIdentityStore.getState().workspaceId;
+  const nextWorkspaceId = state.workspaceId;
   const switchedSignedInAccount =
     lastRouteAccountId !== null && nextAccountId !== null && nextAccountId !== lastRouteAccountId;
   const switchedWorkspace =
@@ -898,9 +899,11 @@ function reevaluateInferenceRoutes(): void {
       left.push(scope);
   }
   inferenceRoutes = next;
+  // Preserve the originating workspace while another workspace's config is still
+  // loading so its eventual transition to a managed route still fences prior work.
   if (nextAccountId === null || nextAccountId !== lastRouteAccountId) {
     lastRouteWorkspaceId = nextWorkspaceId;
-  } else if (nextWorkspaceId !== null) {
+  } else if (nextWorkspaceId !== null && state.status !== "loading") {
     lastRouteWorkspaceId = nextWorkspaceId;
   }
   lastRouteAccountId = nextAccountId;
@@ -926,8 +929,8 @@ export function bindInferenceRouteSetupMode(
 /**
  * Captures the routes of the scopes some work will use. The check turns false
  * once any of them leaves the managed route it was on (or crosses accounts or
- * workspaces into a managed route), and stays false even if that route is
- * selected again.
+ * workspaces into a loading/managed route), and stays false even if that route
+ * is selected again.
  */
 export function captureInferenceOwner(
   scopes: InferenceScope | readonly InferenceScope[]
@@ -938,17 +941,20 @@ export function captureInferenceOwner(
     (scope) => [scope, inferenceOwnerGenerations[scope]] as const
   );
   return () => {
+    const state = useEnterpriseIdentityStore.getState();
     const currentAccountId = effectiveRouteAccountId();
-    const currentWorkspaceId = useEnterpriseIdentityStore.getState().workspaceId;
+    const currentWorkspaceId = state.workspaceId;
+    const switchedAccount = currentAccountId !== startAccountId;
     const switchedWorkspace = startWorkspaceId !== null && currentWorkspaceId !== startWorkspaceId;
     return captured.every(([scope, generation]) => {
       if (inferenceOwnerGenerations[scope] !== generation) return false;
       // Never let personal/signed-out work dispatch into another account's or
-      // another workspace's managed provider, while allowing initial config
-      // loading and token refresh within the same workspace.
+      // another workspace's managed provider — including while the new workspace's
+      // config is still loading — while allowing initial config loading and token
+      // refresh within the same workspace.
       if (
-        (currentAccountId !== startAccountId || switchedWorkspace) &&
-        inferenceRoutingKey(scope) !== PERSONAL_INFERENCE_ROUTE
+        (switchedAccount || switchedWorkspace) &&
+        (state.status === "loading" || inferenceRoutingKey(scope) !== PERSONAL_INFERENCE_ROUTE)
       )
         return false;
       return true;
@@ -956,9 +962,31 @@ export function captureInferenceOwner(
   };
 }
 
-/** Whether work started on `route` may still run: it was personal, or `scope`'s managed route holds. */
-export function isInferenceRouteCurrent(route: string, scope: InferenceScope): boolean {
-  return route === PERSONAL_INFERENCE_ROUTE || route === inferenceRoutingKey(scope);
+/**
+ * Whether work started on `route` (and optionally `sourceWorkspaceId`) may still
+ * run: managed routes require an exact match, and personal routes cannot dispatch
+ * into another workspace's managed (or still-loading) route.
+ */
+export function isInferenceRouteCurrent(
+  route: string,
+  scope: InferenceScope,
+  sourceWorkspaceId?: string | null
+): boolean {
+  const currentRoute = inferenceRoutingKey(scope);
+  if (route !== PERSONAL_INFERENCE_ROUTE) return route === currentRoute;
+  const state = useEnterpriseIdentityStore.getState();
+  const switchedWorkspace =
+    sourceWorkspaceId !== undefined &&
+    sourceWorkspaceId !== null &&
+    state.workspaceId !== sourceWorkspaceId;
+  if (currentRoute === PERSONAL_INFERENCE_ROUTE) {
+    return !(switchedWorkspace && state.status === "loading");
+  }
+  return (
+    sourceWorkspaceId !== undefined &&
+    sourceWorkspaceId !== null &&
+    state.workspaceId === sourceWorkspaceId
+  );
 }
 
 /**

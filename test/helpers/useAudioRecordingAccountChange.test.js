@@ -204,7 +204,7 @@ test("a managed command carries the time, route and workspace it was spoken unde
   assert.equal(commands[0].workspaceId, "workspace-a");
 });
 
-test("a personal command carries its route and no workspace for main to check", async (t) => {
+test("a personal command carries its route and originating workspace", async (t) => {
   const { manager, commands, useEnterpriseIdentityStore, captureInferenceOwner } = await renderHook(
     t,
     false
@@ -219,7 +219,7 @@ test("a personal command carries its route and no workspace for main to check", 
   });
 
   assert.equal(commands[0].inferenceRoute, "personal");
-  assert.equal("workspaceId" in commands[0], false);
+  assert.equal(commands[0].workspaceId, "workspace-a");
 });
 
 for (const [route, identity, kept] of [

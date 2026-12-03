@@ -698,7 +698,7 @@ test("the inference route changes only when work leaves a managed route", async 
   });
   const { inferenceRoutingKey, captureInferenceOwner, isInferenceRouteCurrent } = store;
   let left = 0;
-  t.after(store.subscribeInferenceRouteChange(() => left++));
+  t.after(store.subscribeInferenceRouteChange(() => left++, "chatIntelligence"));
 
   useEnterpriseIdentityStore.setState({
     accountId: "account-a",
@@ -731,7 +731,13 @@ test("the inference route changes only when work leaves a managed route", async 
   assert.equal(managed(), true);
   assert.equal(left, 1);
 
-  useEnterpriseIdentityStore.setState({ workspaceId: "workspace-d", status: "idle", config: null });
+  useEnterpriseIdentityStore.setState({
+    workspaceId: "workspace-d",
+    status: "idle",
+    config: null,
+    managedScopes: [],
+    enforcedScopes: [],
+  });
   assert.equal(managed(), false);
   assert.equal(left, 2);
   assert.equal(isInferenceRouteCurrent(route, "chatIntelligence"), false);
@@ -819,6 +825,66 @@ test("same-account personal -> optional managed workspace switch fences personal
   });
   assert.equal(personalInA(), false);
   assert.equal(notifications, 1);
+
+  // Switching to workspace C while its config is still loading fences A's work immediately,
+  // and keeps the originating workspace so finishing C's load still notifies listeners.
+  useEnterpriseIdentityStore.setState({
+    workspaceId: "workspace-a",
+    status: "ready",
+    config: null,
+    managedScopes: [],
+    enforcedScopes: [],
+  });
+  notifications = 0;
+  const personalBeforeLoad = captureInferenceOwner("noteFormatting");
+  useEnterpriseIdentityStore.setState({
+    workspaceId: "workspace-c",
+    status: "loading",
+    config: null,
+    managedScopes: [],
+    enforcedScopes: [],
+  });
+  assert.equal(
+    personalBeforeLoad(),
+    false,
+    "personal work in workspace A must not dispatch while workspace C is loading"
+  );
+  assert.equal(
+    store.isInferenceRouteCurrent(store.PERSONAL_INFERENCE_ROUTE, "dictationAgent", "workspace-a"),
+    false,
+    "personal command from workspace A cannot dispatch while workspace C is loading"
+  );
+  useEnterpriseIdentityStore.setState({
+    status: "ready",
+    config: {
+      ...anthropicConfig("workspace-c"),
+      providers: [
+        {
+          ...anthropicConfig("workspace-c").providers[0],
+          mode: "managed_default",
+          allowManualSetup: true,
+        },
+      ],
+    },
+    managedScopes: SCOPES,
+  });
+  assert.equal(personalBeforeLoad(), false);
+  assert.equal(notifications, 1);
+  assert.equal(
+    store.isInferenceRouteCurrent(store.PERSONAL_INFERENCE_ROUTE, "dictationAgent", "workspace-a"),
+    false,
+    "personal command from workspace A cannot dispatch into managed workspace C"
+  );
+  assert.equal(
+    store.isInferenceRouteCurrent(store.PERSONAL_INFERENCE_ROUTE, "dictationAgent"),
+    false,
+    "personal command without workspace cannot dispatch into managed workspace C"
+  );
+  assert.equal(
+    store.isInferenceRouteCurrent(store.PERSONAL_INFERENCE_ROUTE, "dictationAgent", "workspace-c"),
+    true,
+    "same-workspace personal command remains valid after initial config load"
+  );
 });
 
 function optionalCleanupConfig(workspaceId) {

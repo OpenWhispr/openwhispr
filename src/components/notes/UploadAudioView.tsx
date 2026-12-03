@@ -1068,11 +1068,13 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     }
     setSkippedNotice(null);
 
+    const sameTitleOwner = captureInferenceOwner("noteFormatting");
     const transcribeOpts: TranscribeOptions = {
       transcription: buildTranscriptionConfig(),
       folderId: batchFolderId ? Number(batchFolderId) : null,
       validateSize: getBatchSizeErrorKey,
       generateTitle: async (text) => (await generateTitle(text)) || null,
+      sameTitleOwner,
     };
 
     batch.processQueue(transcribeOpts, await buildDiarizationSettings());

@@ -11254,7 +11254,34 @@ class IPCHandlers {
 
         try {
           const tokenEvent = { sender: win.webContents };
-          const currentOptions = await resolveEnterpriseMeetingOptions(tokenEvent, options);
+          const resolveCurrentMeetingOptions = async () => {
+            const startedGeneration = options.managedContext?.generation;
+            try {
+              const resolved = await resolveEnterpriseMeetingOptions(tokenEvent, options);
+              if (
+                options.provider === "enterprise-realtime" &&
+                resolved.provider === "enterprise-realtime" &&
+                getMeetingConnectionKey(resolved) !== getMeetingConnectionKey(options) &&
+                resolved.managedContext?.generation !== options.managedContext?.generation &&
+                isCurrent()
+              ) {
+                return await resolveEnterpriseMeetingOptions(tokenEvent, options);
+              }
+              return resolved;
+            } catch (error) {
+              if (
+                options.provider === "enterprise-realtime" &&
+                (error?.code === "AUTH_CONTEXT_CHANGED" ||
+                  error?.code === "MANAGED_CONFIG_CHANGED") &&
+                options.managedContext?.generation !== startedGeneration &&
+                isCurrent()
+              ) {
+                return await resolveEnterpriseMeetingOptions(tokenEvent, options);
+              }
+              throw error;
+            }
+          };
+          const currentOptions = await resolveCurrentMeetingOptions();
           if (!isCurrent()) return true;
           if (getMeetingConnectionKey(currentOptions) !== getMeetingConnectionKey(options)) {
             this._stopMeetingForPolicy();
@@ -11273,6 +11300,24 @@ class IPCHandlers {
             maxAttempts: MAX_MEETING_RECONNECTS,
           });
 
+          const resolveEnterpriseConnectOpts = async () => {
+            const startedGeneration = options.managedContext?.generation;
+            try {
+              return await enterpriseMeetingConnectOptions(tokenEvent, options);
+            } catch (error) {
+              if (
+                options.provider === "enterprise-realtime" &&
+                (error?.code === "AUTH_CONTEXT_CHANGED" ||
+                  error?.code === "MANAGED_CONFIG_CHANGED") &&
+                options.managedContext?.generation !== startedGeneration &&
+                isCurrent()
+              ) {
+                return await enterpriseMeetingConnectOptions(tokenEvent, options);
+              }
+              throw error;
+            }
+          };
+
           const connectOpts = {
             model: options.model,
             language: options.language,
@@ -11283,7 +11328,7 @@ class IPCHandlers {
             keyterms: options.keyterms,
             sarvamMode: options.sarvamMode,
             sampleRate: MEETING_STREAM_SAMPLE_RATE,
-            ...(await enterpriseMeetingConnectOptions(tokenEvent, options)),
+            ...(await resolveEnterpriseConnectOpts()),
           };
 
           if (!isCurrent()) return true;
