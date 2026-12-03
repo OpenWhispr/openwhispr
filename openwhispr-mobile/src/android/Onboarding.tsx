@@ -19,6 +19,7 @@ import {
   savedStep,
   type OnboardingMode,
   type OnboardingStep,
+  type SkipStep,
 } from './onboarding/flow';
 import { HowItWorksScreen, PitchScreen, SplashScreen } from './onboarding/IntroScreens';
 import { PracticeScreen } from './onboarding/PracticeScreen';
@@ -28,6 +29,7 @@ import { AppsScreen } from './onboarding/AppsScreen';
 import {
   AccessibilityScreen,
   BatteryScreen,
+  MicrophoneScreen,
   NotificationsScreen,
   OverlayScreen,
   readStatus,
@@ -38,17 +40,20 @@ import { applyCloudConfig } from './onboarding/setup';
 import { useOnboardingT } from './onboarding/strings';
 import { useOnboardingColors } from './onboarding/kit';
 import { useNavigationBarCanvas } from './navigationBar';
-import { finishedOnboardingOnAndroid } from './onboarding/accountOnboarding';
+import { hasSeenTour } from './onboarding/onboardingMemory';
 
 export { PlanContent as ProContent } from './PlanContent';
 
 const BEFORE_SESSION: OnboardingStep[] = ['splash', 'signin'];
 
+// Microphone is only asked for when it isn't allowed yet, going forward or back.
+const alreadyAllowed: SkipStep = (step) => step === 'microphone' && readStatus().microphone;
+
 export function Onboarding({ onFinish }: { onFinish: () => void }) {
   const t = useOnboardingT();
   const [step, setStep] = useState<OnboardingStep>(savedStep);
   const [mode, setMode] = useState<OnboardingMode>(savedMode);
-  // An account that finished onboarding on Android before skips the tour (F2).
+  // A phone that finished onboarding before (or its restored backup) skips the tour (F2).
   const [returning, setReturning] = useState(savedReturning);
   const [finishing, setFinishing] = useState(false);
   const user = useAuthStore((state) => state.user);
@@ -66,24 +71,17 @@ export function Onboarding({ onFinish }: { onFinish: () => void }) {
     [mode, returning],
   );
   const advance = useCallback(() => {
-    const next = nextStep(stepRef.current, mode, returning);
+    const next = nextStep(stepRef.current, mode, returning, alreadyAllowed);
     if (next) go(next);
   }, [go, mode, returning]);
-  // Signed in with a real account: the tour, or Languages for an account that already finished
-  // onboarding on Android. The server is asked once, for at most 3 s; no answer is the tour.
-  const asking = useRef(false);
-  const startAfterSignIn = useCallback(async () => {
-    if (asking.current) return;
-    asking.current = true;
-    try {
-      const finished = await finishedOnboardingOnAndroid();
-      go(finished ? 'languages' : 'pitch', mode, finished);
-    } finally {
-      asking.current = false;
-    }
+  // Signed in with a real account: the tour, or Languages when this phone (or the backup it was
+  // restored from) has finished onboarding before.
+  const startAfterSignIn = useCallback(() => {
+    const seen = hasSeenTour();
+    go(seen ? 'languages' : 'pitch', mode, seen);
   }, [go, mode]);
   const back = useCallback(() => {
-    const previous = previousStep(stepRef.current, mode, returning);
+    const previous = previousStep(stepRef.current, mode, returning, alreadyAllowed);
     // Someone already signed in has nothing to do on the sign-in screen.
     if (previous === 'signin' && user && !user.isAnonymous && !needsEmailVerification(user))
       go('splash');
@@ -105,7 +103,7 @@ export function Onboarding({ onFinish }: { onFinish: () => void }) {
   useEffect(() => {
     // An email account verifies first, on the sign-in screen (6.1, decision 12).
     if (step === 'signin' && user && !user.isAnonymous && !needsEmailVerification(user))
-      void startAfterSignIn();
+      startAfterSignIn();
   }, [startAfterSignIn, step, user]);
 
   // Practice runs on Cloud for free before anyone signs up, as on iOS: someone who skipped
@@ -182,8 +180,7 @@ export function Onboarding({ onFinish }: { onFinish: () => void }) {
         return (
           <SplashScreen
             onStart={() => {
-              if (user && !user.isAnonymous && !needsEmailVerification(user))
-                void startAfterSignIn();
+              if (user && !user.isAnonymous && !needsEmailVerification(user)) startAfterSignIn();
               else go('signin');
             }}
           />
@@ -222,6 +219,8 @@ export function Onboarding({ onFinish }: { onFinish: () => void }) {
         );
       case 'apps':
         return <AppsScreen onBack={back} onNext={advance} />;
+      case 'microphone':
+        return <MicrophoneScreen onBack={back} onNext={advance} />;
       case 'overlay':
         return <OverlayScreen onBack={back} onNext={advance} />;
       case 'accessibility':

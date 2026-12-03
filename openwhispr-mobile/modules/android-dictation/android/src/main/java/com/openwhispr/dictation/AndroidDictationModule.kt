@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class AndroidDictationModule : Module() {
   companion object {
     private val instances = java.util.concurrent.atomic.AtomicInteger(0)
+    private const val ONBOARDING_PREFERENCES = "openwhispr_onboarding"
+    private const val TOUR_SEEN_KEY = "tourSeen"
   }
   /** This instance's number since the process started (`m1`, `m2`, …), for the debug log. */
   private val instanceNumber = instances.incrementAndGet()
@@ -236,6 +238,16 @@ class AndroidDictationModule : Module() {
       } catch (_: android.content.ActivityNotFoundException) {
         false
       }
+    }
+    // Onboarding's "has seen the tour" hint. SharedPreferences are in Auto Backup (only SecureStore
+    // is excluded), so a reinstall or a new phone restored from backup skips the tour.
+    Function("hasSeenOnboardingTour") {
+      context.getSharedPreferences(ONBOARDING_PREFERENCES, android.content.Context.MODE_PRIVATE)
+        .getBoolean(TOUR_SEEN_KEY, false)
+    }
+    Function("setOnboardingTourSeen") {
+      context.getSharedPreferences(ONBOARDING_PREFERENCES, android.content.Context.MODE_PRIVATE)
+        .edit().putBoolean(TOUR_SEEN_KEY, true).apply()
     }
     Function("setEnabled") { enabled: Boolean, size: Int ->
       if (enabled) {

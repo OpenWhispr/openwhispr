@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { ResetPasswordScreen } from '@/android/auth/ResetPasswordScreen';
-import { onboardingDone } from '@/android/onboarding/accountOnboarding';
+import { onboardingDone } from '@/android/onboarding/onboardingMemory';
 
 /**
  * The reset email's link: https://openwhispr.com/android-reset-password?token=… (or
