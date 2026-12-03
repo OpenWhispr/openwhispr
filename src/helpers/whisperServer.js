@@ -28,7 +28,10 @@ const {
   computeTranscriptionTimeoutMs,
   PCM16_MONO_16K_BYTES_PER_SECOND,
 } = require("./transcriptionTimeout");
-const { extractWhisperGpuFailureReason } = require("./whisperGpuFailureReason");
+const {
+  describeLaunchError,
+  extractWhisperGpuFailureReason,
+} = require("./whisperGpuFailureReason");
 
 const PORT_RANGE_START = 8178;
 const PORT_RANGE_END = 8199;
@@ -685,14 +688,28 @@ class WhisperServerManager extends EventEmitter {
     });
 
     assertLocalModelOperation(this);
-    this.process = spawn(serverBinary, args, {
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-      env: spawnEnv,
-      cwd: serverBinaryDir,
-      detached: process.platform !== "win32",
-    });
-    sidecarPidFile.write("whisper", this.process.pid);
+    // A binary the OS refuses to start can throw here (see describeLaunchError),
+    // e.g. a GPU pack Smart App Control blocks (#3511). It takes the same GPU
+    // fallback below as a server that dies at startup.
+    let launchError = null;
+    try {
+      this.process = spawn(serverBinary, args, {
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        env: spawnEnv,
+        cwd: serverBinaryDir,
+        detached: process.platform !== "win32",
+      });
+    } catch (error) {
+      launchError = error;
+      this.process = null;
+      debugLogger.error("whisper-server could not be launched", {
+        error: error.message,
+        code: error.code,
+        cuda: usingCuda,
+        vulkan: usingVulkan,
+      });
+    }
 
     let stderrBuffer = "";
     let exitCode = null;
@@ -700,34 +717,39 @@ class WhisperServerManager extends EventEmitter {
     const getProcessInfo = () => ({ stderr: stderrBuffer, exitCode, signal: exitSignal });
     this._lastProcessInfo = getProcessInfo;
 
-    this.process.stdout.on("data", (data) => {
-      debugLogger.debug("whisper-server stdout", { data: data.toString().trim() });
-    });
+    if (this.process) {
+      sidecarPidFile.write("whisper", this.process.pid);
 
-    this.process.stderr.on("data", (data) => {
-      stderrBuffer += data.toString();
-      debugLogger.debug("whisper-server stderr", { data: data.toString().trim() });
-    });
+      this.process.stdout.on("data", (data) => {
+        debugLogger.debug("whisper-server stdout", { data: data.toString().trim() });
+      });
 
-    this.process.on("error", (error) => {
-      debugLogger.error("whisper-server process error", { error: error.message });
-      this.ready = false;
-    });
+      this.process.stderr.on("data", (data) => {
+        stderrBuffer += data.toString();
+        debugLogger.debug("whisper-server stderr", { data: data.toString().trim() });
+      });
 
-    this.process.on("close", (code, signal) => {
-      exitCode = code;
-      exitSignal = signal;
-      debugLogger.debug("whisper-server process exited", { code, signal });
-      this.ready = false;
-      this.process = null;
-      this.activeGpuBackend = null;
-      this.stopHealthCheck();
-      sidecarPidFile.clear("whisper");
-    });
+      this.process.on("error", (error) => {
+        debugLogger.error("whisper-server process error", { error: error.message });
+        this.ready = false;
+      });
+
+      this.process.on("close", (code, signal) => {
+        exitCode = code;
+        exitSignal = signal;
+        debugLogger.debug("whisper-server process exited", { code, signal });
+        this.ready = false;
+        this.process = null;
+        this.activeGpuBackend = null;
+        this.stopHealthCheck();
+        sidecarPidFile.clear("whisper");
+      });
+    }
 
     const startupTimeoutMs = usingVulkan ? VULKAN_STARTUP_TIMEOUT_MS : STARTUP_TIMEOUT_MS;
     let pinAction = { action: "none" };
     try {
+      if (launchError) throw launchError;
       await this.waitForReady(getProcessInfo, startupTimeoutMs);
       if (usingVulkan && !options.vulkanPinChecked) {
         pinAction = resolveVulkanPinAction({
@@ -756,9 +778,17 @@ class WhisperServerManager extends EventEmitter {
         // CPU neither exited nor timed out: its log or the check itself says why.
         // A CPU fallback is announced after the CPU start settles, failed or not:
         // the bundled build can run on the GPU itself (#2168).
-        const reason = err.gpuBackendMissing
-          ? extractWhisperGpuFailureReason(getProcessInfo()) || err.message
-          : extractWhisperGpuFailureReason({ ...getProcessInfo(), timeoutMs: startupTimeoutMs });
+        let reason;
+        if (err === launchError) {
+          reason = describeLaunchError(err);
+        } else if (err.gpuBackendMissing) {
+          reason = extractWhisperGpuFailureReason(getProcessInfo()) || err.message;
+        } else {
+          reason = extractWhisperGpuFailureReason({
+            ...getProcessInfo(),
+            timeoutMs: startupTimeoutMs,
+          });
+        }
         const backend = usingCuda ? "cuda" : "vulkan";
         const fallbackToVulkan = usingCuda && options.fallbackToVulkan === true;
         debugLogger.warn(
@@ -791,7 +821,10 @@ class WhisperServerManager extends EventEmitter {
           }
         }
       }
-      if (shouldFallbackToDefaultThreads(threadResolution)) {
+      // A binary that can't be launched (sync spawn throw or negative libuv
+      // errno) fails the same way at any thread count
+      const isLaunchFailure = err === launchError || (typeof exitCode === "number" && exitCode < 0);
+      if (!isLaunchFailure && shouldFallbackToDefaultThreads(threadResolution)) {
         const defaultThreadResolution = createThreadResolution(
           null,
           "auto-fallback",
