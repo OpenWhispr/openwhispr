@@ -1132,7 +1132,7 @@ async function migrateCookieToBearerToken() {
     const rawToken = await exchangeSignedTokenForRawBearer(cookies[0].value);
     if (!rawToken) return;
 
-    tokenStore.set(rawToken);
+    if (!tokenStore.set(rawToken).success) return;
     await session.defaultSession.cookies.remove(authUrl, cookieName);
     if (debugLogger) debugLogger.debug("Migrated cookie to bearer token");
   } catch (err) {

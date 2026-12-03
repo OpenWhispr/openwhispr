@@ -1609,48 +1609,6 @@ test("before-quit stops in-flight meeting starts before closing the meeting audi
   assert.equal(exited, true);
 });
 
-for (const timing of ["before", "after"]) {
-  test(`guest refresh ${timing} deletion confirmation removes the note from SQLite and the mirror`, async (t) => {
-    const db = useRealDatabase(t);
-    if (!db) return;
-    const previous = process.env.OPENWHISPR_API_URL;
-    t.after(() => {
-      if (previous === undefined) delete process.env.OPENWHISPR_API_URL;
-      else process.env.OPENWHISPR_API_URL = previous;
-    });
-    process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
-    const generation = tokenState.generation;
-    assert.equal((await invoke("set-active-account-scope", "departing", generation)).success, true);
-    const note = db.saveNote("My note", "local body", "personal").note;
-    await enableMirror();
-    const file = fileOf(note.id);
-    const refreshAsGuest = async () => {
-      assert.equal((await invoke("set-active-account-scope", null, generation)).success, true);
-    };
-    t.mock.method(electronStub.net, "fetch", async (url, init) => {
-      if (url.endsWith("/api/auth/delete-account") && timing === "before") {
-        await refreshAsGuest();
-        await target.refreshEffectivePolicy();
-        init.signal.throwIfAborted();
-      }
-      return Response.json({ success: true });
-    });
-    const remote = await invoke("cloud-api-request", {
-      path: "/api/auth/delete-account",
-      method: "DELETE",
-      expectedAuthGeneration: generation,
-    });
-    assert.equal(remote.success, true, remote.error);
-    if (timing === "after") await refreshAsGuest();
-    const result = await invoke("delete-account-data", "departing", generation);
-    assert.equal(result.success, true, result.error);
-    await settle();
-    assert.equal(db.activeAccountId, null);
-    assert.deepEqual(db.getExistingNoteIds([note.id]), []);
-    assert.equal(fs.existsSync(file), false);
-  });
-}
-
 test("real local folder deletion cleans unmigrated tombstones omitted from live result IDs", async (t) => {
   const db = useRealDatabase(t);
   if (!db) return;
@@ -1996,5 +1954,47 @@ for (const [firstName, secondName] of [
       "second image"
     );
     assert.equal(fs.existsSync(secondDir), false);
+  });
+}
+
+for (const timing of ["before", "after"]) {
+  test(`guest refresh ${timing} deletion confirmation removes the note from SQLite and the mirror`, async (t) => {
+    const db = useRealDatabase(t);
+    if (!db) return;
+    const previous = process.env.OPENWHISPR_API_URL;
+    t.after(() => {
+      if (previous === undefined) delete process.env.OPENWHISPR_API_URL;
+      else process.env.OPENWHISPR_API_URL = previous;
+    });
+    process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
+    const generation = tokenState.generation;
+    assert.equal((await invoke("set-active-account-scope", "departing", generation)).success, true);
+    const note = db.saveNote("My note", "local body", "personal").note;
+    await enableMirror();
+    const file = fileOf(note.id);
+    const refreshAsGuest = async () => {
+      assert.equal((await invoke("set-active-account-scope", null, generation)).success, true);
+    };
+    t.mock.method(electronStub.net, "fetch", async (url, init) => {
+      if (url.endsWith("/api/auth/delete-account") && timing === "before") {
+        await refreshAsGuest();
+        await target.refreshEffectivePolicy();
+        init.signal.throwIfAborted();
+      }
+      return Response.json({ success: true });
+    });
+    const remote = await invoke("cloud-api-request", {
+      path: "/api/auth/delete-account",
+      method: "DELETE",
+      expectedAuthGeneration: generation,
+    });
+    assert.equal(remote.success, true, remote.error);
+    if (timing === "after") await refreshAsGuest();
+    const result = await invoke("delete-account-data", "departing", generation);
+    assert.equal(result.success, true, result.error);
+    await settle();
+    assert.equal(db.activeAccountId, null);
+    assert.deepEqual(db.getExistingNoteIds([note.id]), []);
+    assert.equal(fs.existsSync(file), false);
   });
 }

@@ -11,8 +11,9 @@ const path = require("path");
 const debugLogger = require("./debugLogger");
 
 const BINDING_VERSION = 1;
-// A failed disk write must not undo verification for this running session.
-let pendingWrite = null;
+// Preserve the current verdict when storage fails. Null means guest,
+// undefined means the file is up to date.
+let pendingWrite;
 
 const bindingFile = () => path.join(app.getPath("userData"), "account-scope-binding.json");
 
@@ -66,7 +67,7 @@ function matchesActiveAccountScope(expected, current) {
 }
 
 function read() {
-  if (pendingWrite) return pendingWrite;
+  if (pendingWrite !== undefined) return pendingWrite;
   try {
     const parsed = JSON.parse(fs.readFileSync(bindingFile(), "utf8"));
     return parsed && typeof parsed === "object" ? parsed : null;
@@ -84,10 +85,20 @@ function persist(accountId, token) {
 }
 
 function retryPendingWrite() {
-  if (!pendingWrite) return;
+  if (pendingWrite === undefined) return;
+  if (pendingWrite === null) {
+    try {
+      fs.rmSync(bindingFile(), { force: true });
+      pendingWrite = undefined;
+      return;
+    } catch (err) {
+      // If the file can still be overwritten, null prevents a stale boot restore.
+      debugLogger.error("accountScopeBinding.clear failed", { error: err?.message });
+    }
+  }
   try {
     fs.writeFileSync(bindingFile(), JSON.stringify(pendingWrite), { mode: 0o600 });
-    pendingWrite = null;
+    pendingWrite = undefined;
   } catch (err) {
     debugLogger.error("accountScopeBinding.persist failed", { error: err?.message });
   }
@@ -95,11 +106,7 @@ function retryPendingWrite() {
 
 function clear() {
   pendingWrite = null;
-  try {
-    fs.rmSync(bindingFile(), { force: true });
-  } catch (err) {
-    debugLogger.error("accountScopeBinding.clear failed", { error: err?.message });
-  }
+  retryPendingWrite();
 }
 
 module.exports = {

@@ -4227,7 +4227,7 @@ class IPCHandlers {
         ...state,
         binding: accountScopeBinding.read(),
       });
-      if (previousScope?.accountId === accountId) accountScopeBinding.retryPendingWrite();
+      if ((previousScope?.accountId ?? null) === accountId) accountScopeBinding.retryPendingWrite();
       affiliateLinks.setAccountScope(accountId, state.generation);
       const accountChanged = this.databaseManager.activeAccountId !== accountId;
       // Every window asks again whenever its auth state moves, so most calls repeat the scope

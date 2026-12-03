@@ -381,6 +381,30 @@ test("a failed binding write keeps the verified account eligible for cleanup", a
   assert.equal(JSON.parse(saved).accountId, "disk-unavailable");
 });
 
+test("a failed binding removal cannot undo a guest verdict and retries when storage recovers", async (t) => {
+  tokenState = { token: "binding-locked", generation: 115 };
+  const file = path.join(userDataDirectory, "account-scope-binding.json");
+  assert.deepEqual(await setScope("binding-locked", 115), { success: true });
+  const blocked = ["rmSync", "writeFileSync"].map((name) => {
+    const original = fs[name];
+    return t.mock.method(fs, name, (target, ...args) => {
+      if (target === file) throw new Error("storage unavailable");
+      return original(target, ...args);
+    });
+  });
+  assert.deepEqual(await setScope(null, 115), { success: true });
+  assert.equal(databaseManager.activeAccountId, null);
+  assert.equal(await getScope(), null);
+
+  // The file can now be overwritten, even though removal is still blocked.
+  blocked[1].mock.restore();
+  assert.deepEqual(await setScope(null, 115), { success: true });
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")), null);
+  blocked[0].mock.restore();
+  assert.deepEqual(await setScope("binding-locked", 115), { success: true });
+  assert.deepEqual(await getScope(), { accountId: "binding-locked", authGeneration: 115 });
+});
+
 test("remote deletion still permits matching cleanup after a guest verdict", async (t) => {
   const deleted = trackLocalAccountCleanup(t);
   useTestApi(t);
