@@ -22,6 +22,7 @@ import { useLiveMeetingNoteId } from '@/components/notes/liveMeetingNote';
 import { SyncStatusLabel } from '@/components/notes/SyncStatusLabel';
 import { useManualSyncRefresh } from '@/hooks/useManualSyncRefresh';
 import { useMoveNote } from '@/hooks/useMoveNote';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 export default function NotesListScreen() {
   const params = useLocalSearchParams<{ folderId?: string; spaceId?: string }>();
@@ -264,10 +265,10 @@ export default function NotesListScreen() {
         onSearchChange={setSearchQuery}
       />
       <ScrollView
-        contentContainerStyle={{
-          padding: SCROLL_PADDING,
-          paddingBottom: FAB_BOTTOM_PADDING,
-        }}
+        contentContainerStyle={[
+          readableColumn,
+          { padding: SCROLL_PADDING, paddingBottom: FAB_BOTTOM_PADDING },
+        ]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}

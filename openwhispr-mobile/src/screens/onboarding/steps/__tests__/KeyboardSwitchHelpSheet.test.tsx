@@ -3,6 +3,9 @@ import { Linking } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { KeyboardSwitchHelpSheet } from '../KeyboardSwitchHelpSheet';
 
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
 jest.mock('@/lib/sentry', () => ({ Sentry: { captureException: jest.fn() } }));
 // The drag rule is covered by useSheetDragToDismiss's own test; the sheet only needs to render.
 jest.mock('react-native-gesture-handler', () => {

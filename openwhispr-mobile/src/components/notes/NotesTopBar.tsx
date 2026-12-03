@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { SearchField } from '@/components/ui/SearchField';
 import { GlassBackButton } from '@/components/ui/GlassBackButton';
+import { readableColumn } from '@/components/ui/readableColumn';
 import { safeHaptics } from '@/lib/utils';
 
 type NotesTopBarProps = {
@@ -42,7 +43,7 @@ export function NotesTopBar({
   ) : null;
 
   return (
-    <View className="px-4" style={{ paddingTop: insets.top + 8 }}>
+    <View className="px-4" style={[readableColumn, { paddingTop: insets.top + 8 }]}>
       {hasTopRow && (
         <View className="mb-3 min-h-[44px] flex-row items-center justify-between">
           {showBack ? <GlassBackButton fallbackRoute="/(tabs)/(notes)" /> : <View />}

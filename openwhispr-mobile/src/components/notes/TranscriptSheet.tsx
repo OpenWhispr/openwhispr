@@ -1,7 +1,7 @@
 import type React from 'react';
 import { Alert, Modal, Pressable, ScrollView, Share, View } from 'react-native';
 import { MenuView } from '@react-native-menu/menu';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { GlassCapsule, GlassIconButton } from '@/components/ui/GlassIconButton';
@@ -51,7 +51,7 @@ export function TranscriptSheet({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <View className="flex-1 bg-systemBackground">
+      <SafeAreaView edges={['left', 'right']} className="flex-1 bg-systemBackground">
         <View className="flex-row items-start justify-between gap-4 px-6 pb-4 pt-8">
           <View className="flex-1">
             <Text
@@ -109,7 +109,7 @@ export function TranscriptSheet({
           />
         </ScrollView>
         {children}
-      </View>
+      </SafeAreaView>
     </Modal>
   );
 }

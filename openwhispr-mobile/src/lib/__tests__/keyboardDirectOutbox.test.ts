@@ -16,7 +16,10 @@ jest.mock('expo-file-system/legacy', () => ({
   readAsStringAsync: (...args: string[]) => mockRead(...args),
   deleteAsync: async () => undefined,
 }));
-jest.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove: () => {} }) } }));
+jest.mock('react-native', () => ({
+  Platform: require('./reactNativePlatformMock').mockIosPlatform,
+  AppState: { addEventListener: () => ({ remove: () => {} }) },
+}));
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('@/store/useAuthStore', () => ({
   useAuthStore: {

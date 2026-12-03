@@ -920,8 +920,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case compact, regular, large
 
     static func detect(width: CGFloat) -> KeyboardSize {
-      let fallbackWidth = UIScreen.main.bounds.width
-      let width = width.isFinite && width > 0 ? width : fallbackWidth
       guard width.isFinite, width > 0 else { return .regular }
       if width >= 410 { return .large }
       if width < 375 { return .compact }
@@ -1114,9 +1112,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
-  private var metrics: KeyboardMetrics = .current(
-    for: LayoutInputs(width: UIScreen.main.bounds.width, landscape: false, homeButton: false, tablet: false)
-  )
+  // Replaced in viewDidLoad, once the view knows its width.
+  private var metrics: KeyboardMetrics = .regular
 
   private let rootStack = UIStackView()
   // The toolbar: options, the centred dictation pill, agent. The strip guide is the
@@ -1391,16 +1388,31 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var rejectedAgentJobIds: Set<String> = []
   private var rejectedAgentActionAtMs: Set<Int64> = []
 
+  /// The keyboard's own window before the view is laid out. UIScreen.main only when there is
+  /// none yet: on iPhone Duo and in other resizable scenes it may not be the screen in use.
+  private var containerBounds: CGRect {
+    if let window = view.window, window.bounds.width > 0 { return window.bounds }
+    return UIScreen.main.bounds
+  }
+
   private var layoutWidth: CGFloat {
-    view.bounds.width > 0 ? view.bounds.width : UIScreen.main.bounds.width
+    view.bounds.width > 0 ? view.bounds.width : containerBounds.width
   }
 
   private var isLandscapeLayout: Bool {
     switch traitCollection.verticalSizeClass {
     case .compact: return true
     case .regular: return false
-    default: return UIScreen.main.bounds.width > UIScreen.main.bounds.height
+    default: return containerBounds.width > containerBounds.height
     }
+  }
+
+  /// iPad docked, or iPhone Duo's inner display (a phone idiom with iPad's regular × regular
+  /// size classes). Landscape on a Pro Max is regular wide but compact high, so it stays a phone.
+  private var isTabletLayout: Bool {
+    if UIDevice.current.userInterfaceIdiom == .pad { return true }
+    return traitCollection.horizontalSizeClass == .regular
+      && traitCollection.verticalSizeClass == .regular
   }
 
   private func layoutInputs(width: CGFloat) -> LayoutInputs {
@@ -1409,7 +1421,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       landscape: isLandscapeLayout,
       homeButton: needsInputModeSwitchKey,
       // A floating iPad keyboard is phone-sized and takes the phone layout.
-      tablet: UIDevice.current.userInterfaceIdiom == .pad && width >= 600
+      tablet: isTabletLayout && width >= 600
     )
   }
 
@@ -1417,6 +1429,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     super.viewDidLoad()
     KeyboardLog.ui.info("Keyboard loaded. hasFullAccess=\(self.hasFullAccess, privacy: .public)")
     KeyboardLog.echo("Keyboard loaded. hasFullAccess=\(self.hasFullAccess)")
+    // A fold, unfold, or rotation can deliver the size-class flip after the bounds change without
+    // triggering another layout pass; request layout so refreshMetricsIfNeeded() re-evaluates.
+    registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) {
+      (self: Self, _) in
+      self.view.setNeedsLayout()
+    }
     metrics = KeyboardMetrics.current(for: layoutInputs(width: layoutWidth))
     typingSettings = loadTypingSettings()
     setupLayout()
@@ -4049,6 +4067,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func rebuildKeyboard() {
     keyPopup.hide()
+    accentPopup.hide()
+    accentKey = nil
+    stopDeleteRepeating()
+    trackpadHoldTimer?.invalidate()
+    trackpadHoldTimer = nil
+    applyTrackpad(trackpadGesture.cancelled())
+    swipeTrail.show([], color: Palette.accent)
     heldLetters.removeAll()
     for stack in [keyboardRowsStack, lettersRowsStack, numbersRowsStack, symbolsRowsStack, numberPadStack] {
       stack.arrangedSubviews.forEach { view in
@@ -4110,7 +4135,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   /// A letter key's width at the current keyboard width, before layout has run.
   private var estimatedKeyWidth: CGFloat {
-    let width = lastMetricsWidth > 0 ? lastMetricsWidth : UIScreen.main.bounds.width
+    let width = lastMetricsWidth > 0 ? lastMetricsWidth : layoutWidth
     return max(0, (width - 2 * metrics.sideMargin - 9 * metrics.keyGap) / 10)
   }
 
