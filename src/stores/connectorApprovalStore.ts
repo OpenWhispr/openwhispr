@@ -10,6 +10,7 @@ import type {
 } from "../types/connectors";
 import type { ConnectionTarget } from "../types/agentInteractions";
 import { isConnectorReady, useConnectorStatusStore } from "./connectorStatusStore";
+import { withoutHiddenCharacters } from "../helpers/connectors/outgoingText";
 
 export const APPROVAL_TTL_MS = 10 * 60 * 1000;
 
@@ -272,12 +273,29 @@ export function requestApproval(
   });
 }
 
+// The card shows its text as text, so an edit (typed, pasted, or a selection
+// edit) keeps nothing that shows as nothing: Send commits what the card shows.
+// Main drops the same characters again at Send.
+function visibleFields(fields: Partial<DraftFields>): Partial<DraftFields> {
+  return Object.fromEntries(
+    Object.entries(fields).map(([name, value]) => [
+      name,
+      typeof value === "string" ? withoutHiddenCharacters(value) : value,
+    ])
+  );
+}
+
 export function updateApprovalDraft(
   key: string,
-  patch: { title?: string; body?: string; fields?: Partial<DraftFields> }
+  edit: { title?: string; body?: string; fields?: Partial<DraftFields> }
 ): void {
   const entry = entryFor(key);
   if (!entry || (entry.state !== "pending" && !entry.awaitingRetry)) return;
+  const patch = {
+    ...(edit.title !== undefined ? { title: withoutHiddenCharacters(edit.title) } : {}),
+    ...(edit.body !== undefined ? { body: withoutHiddenCharacters(edit.body) } : {}),
+    ...(edit.fields !== undefined ? { fields: visibleFields(edit.fields) } : {}),
+  };
   const { fields } = entry.draft;
   patchEntry(key, {
     draft: {

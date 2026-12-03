@@ -449,6 +449,32 @@ test("an email card starts from the preview's fields and Send commits exactly wh
   assert.deepEqual(EMAIL_FIELDS.to, ["josh@acme.test"], "the preview is untouched");
 });
 
+test("an edit keeps nothing the card would show as nothing, so Send commits what it shows", async (t) => {
+  const { store, electron, request, draftOf, key } = await emailCards(t);
+  const hidden = "\u{E0061}\u{E0074}\u200B\u2060";
+  const email = request("call-2c");
+  const message = request("call-2d", PREVIEW);
+
+  store.updateApprovalDraft(key("call-2c"), {
+    fields: { subject: `Q3${hidden} numbers`, body: `Numbers${hidden}\u{1F44D}\uFE0F` },
+  });
+  store.updateApprovalDraft(key("call-2d"), { body: `Hello${hidden} team, ZWJ\u200Dkept` });
+  assert.equal(draftOf("call-2c").fields.subject, "Q3 numbers");
+  assert.equal(draftOf("call-2c").fields.body, "Numbers\u{1F44D}\uFE0F");
+  assert.equal(draftOf("call-2d").body, "Hello team, ZWJ\u200Dkept");
+
+  await store.approveAction(key("call-2c"));
+  await store.approveAction(key("call-2d"));
+  assert.deepEqual(
+    electron.calls.commit.map((call) => [call.edits.subject, call.edits.body]),
+    [
+      ["Q3 numbers", "Numbers\u{1F44D}\uFE0F"],
+      [undefined, "Hello team, ZWJ\u200Dkept"],
+    ]
+  );
+  await Promise.all([email, message]);
+});
+
 test("an unedited email, or one edited back to the original, reports no final fields", async (t) => {
   const { store, electron, request, key } = await emailCards(t);
 
