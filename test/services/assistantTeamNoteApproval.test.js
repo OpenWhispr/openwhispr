@@ -605,7 +605,7 @@ test("Stop withdraws queued edits without blocking another chat's card", async (
 
 test("a failed private create reports the new folder without claiming a saved note", async (t) => {
   const { tools, context, database, privateId, pushes } = await setup(t);
-  t.mock.method(window.electronAPI, "saveNote", async () => ({ success: false }));
+  t.mock.method(globalThis.window.electronAPI, "saveNote", async () => ({ success: false }));
   const result = await tools()
     .get("create_note")
     .execute({ title: "Weekly", content: "Draft", folder: "Checkins" }, context());
