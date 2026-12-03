@@ -156,6 +156,7 @@ export function RadioRow({
   disabled,
   onPress,
   leading,
+  balanced,
 }: {
   icon?: LucideIconName;
   title: string;
@@ -166,6 +167,8 @@ export function RadioRow({
   onPress?: () => void;
   /** A place's icon in a tile (blue once picked), or a provider's logo. */
   leading?: React.ReactNode;
+  /** Evens out a wrapped subtitle's lines, so none is left with one short word. */
+  balanced?: boolean;
 }) {
   const settings = useSettings();
   const look = useProcessingLook();
@@ -194,7 +197,11 @@ export function RadioRow({
           <Text style={[settings.title, { flexShrink: 1 }]}>{title}</Text>
           {tag && <Tag label={tag.label} neutral={tag.neutral} />}
         </View>
-        {subtitle ? <Text style={settings.subtitle}>{noOrphan(subtitle)}</Text> : null}
+        {subtitle ? (
+          <Text textBreakStrategy={balanced ? 'balanced' : undefined} style={settings.subtitle}>
+            {noOrphan(subtitle)}
+          </Text>
+        ) : null}
       </View>
       <Radio on={selected} reduceMotion={reduceMotion} />
     </Pressable>

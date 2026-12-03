@@ -64,6 +64,7 @@ const BUILT_IN_REFERENCES: readonly string[] = [
     'deepgram',
     'assemblyai',
     'gemini',
+    'elevenlabs',
   ]),
 ].map((providerId) => `provider.${providerId}`);
 const changeListeners = new Set<CredentialChangeListener>();

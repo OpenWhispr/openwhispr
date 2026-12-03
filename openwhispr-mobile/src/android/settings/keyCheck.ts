@@ -15,7 +15,14 @@ export const KEY_CHECK_DELAY_MS = 500;
 /** Desktop's probe timeout; no answer by then is "couldn't check", never a refusal. */
 export const KEY_CHECK_TIMEOUT_MS = 12000;
 
-export type KeyProviderId = 'openai' | 'groq' | 'gemini' | 'deepgram' | 'assemblyai' | 'openrouter';
+export type KeyProviderId =
+  | 'openai'
+  | 'groq'
+  | 'gemini'
+  | 'deepgram'
+  | 'assemblyai'
+  | 'elevenlabs'
+  | 'openrouter';
 
 /** One read-only request per provider, the same ones desktop's key check makes. */
 const PROBES: Record<KeyProviderId, string> = {
@@ -24,12 +31,19 @@ const PROBES: Record<KeyProviderId, string> = {
   gemini: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
   deepgram: 'https://api.deepgram.com/v1/auth/token',
   assemblyai: 'https://api.assemblyai.com/v2/transcript?limit=1',
+  // A key scoped to speech to text can fail /v1/models, so it's checked as desktop does: a
+  // transcription request with a model and no audio (checkElevenLabsKey).
+  elevenlabs: 'https://api.elevenlabs.io/v1/speech-to-text',
   openrouter: 'https://openrouter.ai/api/v1/key',
 };
 
-/** Gemini takes x-goog-api-key, Deepgram "Token <key>", AssemblyAI the bare key; the rest bearer. */
+/**
+ * Gemini takes x-goog-api-key, ElevenLabs xi-api-key, Deepgram "Token <key>", AssemblyAI the bare
+ * key; the rest bearer.
+ */
 function authHeader(provider: KeyProviderId, apiKey: string): Record<string, string> {
   if (provider === 'gemini') return { 'x-goog-api-key': apiKey };
+  if (provider === 'elevenlabs') return { 'xi-api-key': apiKey };
   if (provider === 'deepgram') return { Authorization: `Token ${apiKey}` };
   if (provider === 'assemblyai') return { Authorization: apiKey };
   return { Authorization: `Bearer ${apiKey}` };
@@ -42,6 +56,61 @@ export function classifyStatus(status: number): KeyCheckResult {
   if (status === 408 || status === 429 || status >= 500)
     return { state: 'unverified', reason: 'status', status };
   return { state: 'failed', reason: 'status', status };
+}
+
+type ElevenLabsDetail = {
+  code?: string;
+  status?: string;
+  param?: string;
+  message?: string;
+  type?: string;
+  loc?: unknown[];
+};
+
+/** The answer a key ElevenLabs accepted gets for a request with no audio (desktop's check). */
+function isElevenLabsMissingFile(detail: ElevenLabsDetail | ElevenLabsDetail[] | undefined) {
+  if (Array.isArray(detail)) {
+    const [error] = detail;
+    return (
+      detail.length === 1 &&
+      ['missing', 'value_error.missing'].includes(error?.type ?? '') &&
+      Array.isArray(error.loc) &&
+      error.loc.length === 2 &&
+      error.loc[0] === 'body' &&
+      error.loc[1] === 'file'
+    );
+  }
+  return (
+    detail?.code === 'invalid_parameters' &&
+    detail.param === 'file' &&
+    detail.message === 'Must provide either file or a URL parameter.'
+  );
+}
+
+/**
+ * ElevenLabs' answer to a model and no audio: the missing-file refusal means the key was
+ * accepted. A key out of credit (402, or the older 401 quota_exceeded) is still the user's key.
+ */
+async function classifyElevenLabs(response: Response): Promise<KeyCheckResult> {
+  const status = response.status;
+  if (response.ok || status === 402) return { state: 'connected' };
+  const result = classifyStatus(status);
+  if (![400, 401, 422].includes(status)) return result;
+  const body = (await response.json().catch(() => null)) as {
+    detail?: ElevenLabsDetail | ElevenLabsDetail[];
+  } | null;
+  const detail = body?.detail;
+  if (!Array.isArray(detail) && detail?.status === 'quota_exceeded') return { state: 'connected' };
+  if (status === 401) return result;
+  if (
+    !Array.isArray(detail) &&
+    (detail?.code === 'invalid_api_key' || detail?.status === 'invalid_api_key')
+  )
+    return { state: 'failed', reason: 'rejected', status };
+  // Only the expected missing-file answer confirms the key.
+  return isElevenLabsMissingFile(detail)
+    ? { state: 'connected' }
+    : { state: 'unverified', reason: 'status', status };
 }
 
 export async function checkProviderKey(
@@ -69,6 +138,17 @@ export async function checkProviderKey(
         headers: { Accept: 'application/json', ...authHeader(provider, apiKey) },
         signal: controller.signal,
       });
+    if (provider === 'elevenlabs') {
+      const form = new FormData();
+      form.append('model_id', 'scribe_v3');
+      const response = await fetcher(PROBES.elevenlabs, {
+        method: 'POST',
+        headers: { Accept: 'application/json', ...authHeader(provider, apiKey) },
+        body: form,
+        signal: controller.signal,
+      });
+      return logResult(await classifyElevenLabs(response));
+    }
     let response = await request(PROBES[provider]);
     // A Deepgram project without the token endpoint is checked against its projects instead.
     if (provider === 'deepgram' && response.status === 404)
