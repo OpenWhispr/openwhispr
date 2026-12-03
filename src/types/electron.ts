@@ -1973,6 +1973,7 @@ declare global {
       onToggleVoiceAgent?: (callback: () => void) => () => void;
       onToggleTranslation?: (callback: () => void) => () => void;
       onMeetingStartRefused?: (callback: (code: string) => void) => () => void;
+      onMeetingRecordingSwitched?: (callback: (stoppedTitle: string) => void) => () => void;
       onStartDictation?: (callback: () => void) => () => void;
       onStopDictation?: (callback: () => void) => () => void;
       onPrepareDictation?: (callback: () => void) => () => void;
@@ -4442,6 +4443,7 @@ declare global {
       onMeetingAutoEndRequested?: (
         callback: (request: MeetingAutoEndRequest) => void
       ) => () => void;
+      onMeetingStopRequested?: (callback: (request: { sessionId: string }) => void) => () => void;
       getMeetingNotificationDestination: () => Promise<MeetingResult<MeetingDestinationContext>>;
       selectMeetingNotificationFolder: (
         folder: MeetingFolderRef
@@ -4497,7 +4499,8 @@ declare global {
       meetingNoteClosed?: (noteSessionId: string) => Promise<void>;
       getPendingNoteNavigation?: () => Promise<{
         noteId: number;
-        folderId: number | null;
+        folderId?: number | null;
+        recordingSessionId?: string;
       } | null>;
       onNoteNavigationPending?: (callback: () => void) => () => void;
       onPreviewText?: (callback: (text: string) => void) => () => void;
