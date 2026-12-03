@@ -377,6 +377,14 @@ const CALENDARS_TABLE_BY_PROVIDER = {
 const CALENDAR_TOKEN_TABLES = ["google_calendar_tokens", "microsoft_calendar_tokens"];
 
 const AVAILABILITY_PROVIDERS = new Set(["google", "microsoft", "apple"]);
+// A meeting on a calendar kept only for the notes linking it (see
+// _resetUnverifiedMicrosoftLogin) gives no reminder or meeting context.
+const NOT_KEPT_FOR_NOTES = `NOT (provider = 'microsoft' AND EXISTS (
+  SELECT 1 FROM microsoft_calendars WHERE microsoft_calendars.id = calendar_events.calendar_id
+    AND microsoft_calendars.account_email = calendar_events.account_email
+    AND microsoft_calendars.kept_for_notes = 1
+))`;
+
 const SELECTED_CALENDAR_EVENT_FILTER = `(
   (provider = 'google' AND EXISTS (
     SELECT 1 FROM google_calendars WHERE google_calendars.id = calendar_events.calendar_id
@@ -386,7 +394,7 @@ const SELECTED_CALENDAR_EVENT_FILTER = `(
   (provider = 'microsoft' AND EXISTS (
     SELECT 1 FROM microsoft_calendars WHERE microsoft_calendars.id = calendar_events.calendar_id
       AND microsoft_calendars.account_email = calendar_events.account_email
-      AND microsoft_calendars.is_selected = 1
+      AND microsoft_calendars.is_selected = 1 AND microsoft_calendars.kept_for_notes = 0
   )) OR
   (provider = 'apple' AND EXISTS (
     SELECT 1 FROM apple_calendars WHERE apple_calendars.id = calendar_events.calendar_id
@@ -838,18 +846,24 @@ class DatabaseManager {
   }
 
   // A legacy Microsoft login reconnected without its identity claims. The
-  // next full sync refetches its window, but a meeting a note links to may be
-  // past it, so that copy and its calendar's row stay. The cursors, the other
-  // events and calendars, and the contacts go.
+  // next full sync refetches its window, but a meeting a note of the
+  // reconnecting account links to may be past it, so that copy and its
+  // calendar's row stay. The calendar may belong to the address's previous
+  // identity, so it is kept for those notes only: not primary, never synced,
+  // listed or read for contacts until the provider lists it again. Another
+  // account's links keep nothing, or this account would read its meetings.
+  // The cursors, the other events and calendars, and the contacts go.
   _resetUnverifiedMicrosoftLogin(email) {
+    const notes = this._accountScopeCondition("notes");
     this.db
       .prepare(
         `DELETE FROM calendar_events
           WHERE provider = 'microsoft' AND account_email = ?
             AND id NOT IN (SELECT calendar_event_id FROM notes
-                            WHERE calendar_event_id IS NOT NULL AND deleted_at IS NULL)`
+                            WHERE calendar_event_id IS NOT NULL AND deleted_at IS NULL
+                              AND ${notes.sql})`
       )
-      .run(email);
+      .run(email, ...notes.params);
     this.db
       .prepare(
         `DELETE FROM microsoft_calendars
@@ -860,7 +874,8 @@ class DatabaseManager {
       .run(email, email);
     this.db
       .prepare(
-        `UPDATE microsoft_calendars SET sync_token = NULL, sync_token_expires_at = NULL
+        `UPDATE microsoft_calendars SET sync_token = NULL, sync_token_expires_at = NULL,
+           is_primary = 0, kept_for_notes = 1
           WHERE account_email = ?`
       )
       .run(email);
@@ -2015,6 +2030,15 @@ class DatabaseManager {
       })();
 
       this.db.exec(CALENDAR_SCHEMA.microsoft_calendars);
+      // A calendar kept only for meetings notes link to (see
+      // _resetUnverifiedMicrosoftLogin) until the provider lists it again.
+      try {
+        this.db.exec(
+          "ALTER TABLE microsoft_calendars ADD COLUMN kept_for_notes INTEGER NOT NULL DEFAULT 0"
+        );
+      } catch (err) {
+        if (!err.message.includes("duplicate column")) throw err;
+      }
 
       // One-time reset (user_version 2): pre-fix builds stored recurring
       // occurrences untitled when the series-master fetch failed, and delta
@@ -2153,7 +2177,6 @@ class DatabaseManager {
       } catch (err) {
         if (!err.message.includes("duplicate column")) throw err;
       }
-      migrateCalendarCache(this.db);
       try {
         this.db.exec("ALTER TABLE notes ADD COLUMN participants TEXT");
       } catch (err) {
@@ -2931,6 +2954,9 @@ class DatabaseManager {
           "database"
         );
       }
+      // The single-copy cache upgrade reads notes, spaces and the logins'
+      // owners, so it runs once all three are in place.
+      migrateCalendarCache(this.db);
 
       // Cloud-backed rows that just LEFT a team must keep pushing their scope
       // retraction (D6) even in the backup-off team-only pass, where the
@@ -9395,6 +9421,28 @@ class DatabaseManager {
     }
   }
 
+  // Logins whose grant was just revoked, whichever account they belong to.
+  // Only the row revoked goes: a reconnect since has a fresh row ID.
+  forgetRevokedGoogleLogins(logins) {
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      const forgotten = this.db.transaction(() =>
+        logins.filter((login) => {
+          const row = this.db
+            .prepare("SELECT 1 FROM google_calendar_tokens WHERE id = ? AND google_email = ?")
+            .get(login.id, login.google_email);
+          if (row) this._deleteCalendarLogin("google", login.google_email);
+          return Boolean(row);
+        })
+      )();
+      if (forgotten.length > 0) this.onCalendarEventsUpdated?.();
+      return forgotten.map((login) => login.google_email);
+    } catch (error) {
+      debugLogger.error("Error forgetting revoked Google logins", { error: error.message }, "gcal");
+      throw error;
+    }
+  }
+
   getGoogleAccounts() {
     try {
       if (!this.db) throw new Error("Database not initialized");
@@ -9622,7 +9670,7 @@ class DatabaseManager {
       return this.db
         .prepare(
           dedupedEventsQuery(
-            `datetime(start_time) <= datetime('now') AND datetime(end_time) > datetime('now') AND is_all_day = 0 AND status IN ('confirmed', 'tentative') AND ${scope.sql}`
+            `datetime(start_time) <= datetime('now') AND datetime(end_time) > datetime('now') AND is_all_day = 0 AND status IN ('confirmed', 'tentative') AND ${NOT_KEPT_FOR_NOTES} AND ${scope.sql}`
           )
         )
         .all(...scope.params)
@@ -9688,7 +9736,7 @@ class DatabaseManager {
       return this.db
         .prepare(
           dedupedEventsQuery(
-            `(${includeAllDay ? `(${timed}) OR (${allDay})` : timed}) AND status IN ('confirmed', 'tentative') AND ${scope.sql}`
+            `(${includeAllDay ? `(${timed}) OR (${allDay})` : timed}) AND status IN ('confirmed', 'tentative') AND ${NOT_KEPT_FOR_NOTES} AND ${scope.sql}`
           )
         )
         .all(...(includeAllDay ? [windowMinutes, windowMinutes] : [windowMinutes]), ...scope.params)
@@ -10306,11 +10354,14 @@ class DatabaseManager {
       if (!this.db) throw new Error("Database not initialized");
       const calendarsTable = CALENDARS_TABLE_BY_PROVIDER[provider];
       const scope = this._calendarScope(provider);
+      // A calendar kept for notes holds only meetings they link to.
+      const kept = provider === "microsoft" ? "AND kept_for_notes = 0" : "";
       this.db.transaction(() => {
         this.db
           .prepare(
             `DELETE FROM calendar_events WHERE provider = ? AND (calendar_id, account_email) IN (
-             SELECT id, account_email FROM ${calendarsTable} WHERE is_selected = 0 AND ${scope.sql}
+             SELECT id, account_email FROM ${calendarsTable}
+              WHERE is_selected = 0 ${kept} AND ${scope.sql}
            )`
           )
           .run(provider, ...scope.params);
@@ -10353,7 +10404,8 @@ class DatabaseManager {
           return { success: false, error: "microsoft_identity_conflict" };
         }
         // Legacy logins may lack either claim. Reconnect from a fresh
-        // snapshot without carrying over unverified events, cursors or contacts.
+        // snapshot without carrying over unverified events, cursors or
+        // contacts, keeping only meetings this account's notes link to.
         if (previous && (!previous.tenant_id || !previous.object_id)) {
           this._resetUnverifiedMicrosoftLogin(email);
         }
@@ -10506,7 +10558,8 @@ class DatabaseManager {
          ON CONFLICT(id, account_email) DO UPDATE SET
            summary = excluded.summary,
            background_color = excluded.background_color,
-           is_primary = excluded.is_primary`
+           is_primary = excluded.is_primary,
+           kept_for_notes = 0`
       );
       for (const cal of calendars) {
         stmt.run(
@@ -10532,7 +10585,7 @@ class DatabaseManager {
       this.db
         .prepare(
           `UPDATE microsoft_calendars SET is_selected = CASE WHEN ? = 1 THEN is_primary ELSE 1 END
-            WHERE ${scope.sql}`
+            WHERE kept_for_notes = 0 AND ${scope.sql}`
         )
         .run(primaryOnly ? 1 : 0, ...scope.params);
       return { success: true };
@@ -10547,7 +10600,10 @@ class DatabaseManager {
       if (!this.db) throw new Error("Database not initialized");
       const scope = this._calendarScope("microsoft");
       return this.db
-        .prepare(`SELECT * FROM microsoft_calendars WHERE is_selected = 1 AND ${scope.sql}`)
+        .prepare(
+          `SELECT * FROM microsoft_calendars
+            WHERE is_selected = 1 AND kept_for_notes = 0 AND ${scope.sql}`
+        )
         .all(...scope.params);
     } catch (error) {
       debugLogger.error(
