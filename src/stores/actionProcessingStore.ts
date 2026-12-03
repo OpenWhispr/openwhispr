@@ -13,6 +13,8 @@ import {
   captureInferenceOwner,
   getManagedScopeResolution,
   subscribeInferenceRouteChange,
+  useEnterpriseIdentityStore,
+  waitForPendingEnterpriseIdentity,
 } from "./enterpriseIdentityStore";
 import { localModelRefusal } from "./policyRules";
 import { usePolicyStore } from "./policyStore";
@@ -603,18 +605,29 @@ export function runBackgroundAction(
     });
   };
   const unsubscribeAuth = subscribeAccountBoundary(() => cancelWithNotice("account"));
-  const unsubscribeOwner = subscribeInferenceRouteChange(
-    () => cancelWithNotice("route"),
-    "noteFormatting"
-  );
+  const unsubscribeOwner = subscribeInferenceRouteChange(() => {
+    if (!sameOwner()) cancelWithNotice("route");
+  }, "noteFormatting");
   const isCancelled = () => activeRuns.get(noteId) !== runId || !sameOwner();
+  const ensureOwnerCurrent = async (): Promise<boolean> => {
+    if (activeRuns.get(noteId) !== runId) return false;
+    if (!sameOwner() && useEnterpriseIdentityStore.getState().status === "loading") {
+      await waitForPendingEnterpriseIdentity();
+    }
+    if (activeRuns.get(noteId) !== runId) return false;
+    if (!sameOwner()) {
+      cancelWithNotice("route");
+      return false;
+    }
+    return true;
+  };
   processingFlags.set(noteId, true);
   setNoteState(noteId, { status: "processing", actionName: action.name, progress: null });
 
   (async () => {
     try {
       const writeGuard = await window.electronAPI.getNoteWriteGuard?.();
-      if (isCancelled()) return;
+      if (!(await ensureOwnerCurrent())) return;
       // Only summary actions reach the runner; chat actions run in the note chat.
       const editsSummary = action.kind === "action";
       // A summary action with no summary yet writes a first one, like a template.
@@ -679,7 +692,7 @@ export function runBackgroundAction(
         throw nothingToSummarizeError();
       }
 
-      if (isCancelled()) return;
+      if (!(await ensureOwnerCurrent())) return;
 
       let title: string | undefined;
       if (!editsSummary && options.allowTitleGeneration && getSettings().autoGenerateNoteTitle) {
@@ -690,9 +703,9 @@ export function runBackgroundAction(
         if (generated) title = generated;
       }
 
-      if (isCancelled()) return;
+      if (!(await ensureOwnerCurrent())) return;
       const before = await window.electronAPI.getNote(noteId);
-      if (isCancelled()) return;
+      if (!(await ensureOwnerCurrent())) return;
       // The note was deleted while the action ran, so there is nothing to write to.
       if (!before) {
         processingFlags.set(noteId, false);
@@ -760,7 +773,10 @@ export function runBackgroundAction(
         successTimers.set(noteId, timer);
       }
     } catch (err) {
-      if (isCancelled()) return;
+      if (isCancelled()) {
+        if (activeRuns.get(noteId) === runId && !sameOwner()) cancelWithNotice("route");
+        return;
+      }
       processingFlags.set(noteId, false);
       clearNoteState(noteId);
       const message = err instanceof Error ? err.message : labels.actionFailed;

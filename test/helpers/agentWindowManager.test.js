@@ -807,7 +807,7 @@ test("a wake-word command carries its selection as context from another app", as
   ]);
 });
 
-test("a wake-word command carries the route it was spoken on, not its workspace", async () => {
+test("a wake-word command carries the route and workspace it was spoken on", async () => {
   const { manager, win } = await openedManager();
   win.sent.length = 0;
 
@@ -822,6 +822,7 @@ test("a wake-word command carries the route it was spoken on, not its workspace"
       payload: {
         text: "what's next",
         inferenceRoute: "managed:member:workspace-a",
+        workspaceId: "workspace-a",
         attachment: null,
         selectedContext: null,
       },

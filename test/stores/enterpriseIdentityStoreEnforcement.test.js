@@ -844,6 +844,7 @@ test("same-account personal -> optional managed workspace switch fences personal
     managedScopes: [],
     enforcedScopes: [],
   });
+  const startedInCDuringLoad = captureInferenceOwner("noteFormatting");
   assert.equal(
     personalBeforeLoad(),
     false,
@@ -869,6 +870,11 @@ test("same-account personal -> optional managed workspace switch fences personal
     managedScopes: SCOPES,
   });
   assert.equal(personalBeforeLoad(), false);
+  assert.equal(
+    startedInCDuringLoad(),
+    true,
+    "work started in workspace C while loading is not falsely fenced when C resolves"
+  );
   assert.equal(notifications, 1);
   assert.equal(
     store.isInferenceRouteCurrent(store.PERSONAL_INFERENCE_ROUTE, "dictationAgent", "workspace-a"),

@@ -528,7 +528,7 @@ export function createChatTurnEngine(
     // Leaving the managed route stops the turn like an unmount, so its partial
     // reply is kept: the conversation belongs to the account, which is unchanged.
     const offRouteChange = subscribeInferenceRouteChange(() => {
-      if (current === control) cancel({ explicit: false });
+      if (current === control && !sameRoute()) cancel({ explicit: false });
     }, routeScope);
     const isCurrent = (): boolean => current === control && ownerCurrent();
     const cancelled = (): boolean => control.controller.signal.aborted || !ownerCurrent();

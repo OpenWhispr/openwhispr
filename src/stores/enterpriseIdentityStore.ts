@@ -398,6 +398,19 @@ export function refreshEnterpriseIdentityForUse(): Promise<void> | undefined {
   })();
 }
 
+/** Waits for any in-flight enterprise configuration fetch to settle without throwing. */
+export async function waitForPendingEnterpriseIdentity(): Promise<void> {
+  while (inFlightPromise) {
+    const pending = inFlightPromise;
+    try {
+      await pending;
+    } catch {
+      // Failures are reflected in store state; callers recheck ownership afterwards.
+    }
+    if (inFlightPromise === pending) break;
+  }
+}
+
 function refreshOnFocus(): void {
   if (usePolicyStore.getState().status === "unmanaged") {
     const age = nonEnterpriseAge();
@@ -868,6 +881,23 @@ let lastRouteWorkspaceId: string | null = useEnterpriseIdentityStore.getState().
 const inferenceOwnerGenerations = Object.fromEntries(
   INFERENCE_ROUTE_SCOPES.map((scope) => [scope, 0])
 ) as Record<InferenceRouteScope, number>;
+// Tracks managed-route arrivals per scope and origin so entering a managed route
+// for workspace B permanently fences prior personal work from workspace A without
+// falsely fencing work that originated inside workspace B while B was loading.
+const totalManagedEntries = Object.fromEntries(
+  INFERENCE_ROUTE_SCOPES.map((scope) => [scope, 0])
+) as Record<InferenceRouteScope, number>;
+const originManagedEntries = Object.fromEntries(
+  INFERENCE_ROUTE_SCOPES.map((scope) => [scope, new Map<string, number>()])
+) as Record<InferenceRouteScope, Map<string, number>>;
+const originKey = (accountId: string | null, workspaceId: string | null): string =>
+  `${accountId ?? ""}:${workspaceId ?? ""}`;
+const managedEntriesForOrigin = (
+  scope: InferenceRouteScope,
+  accountId: string | null,
+  workspaceId: string | null
+): number => originManagedEntries[scope].get(originKey(accountId, workspaceId)) ?? 0;
+
 const inferenceRouteListeners = new Set<{
   scopes: InferenceRouteScope[] | null;
   listener: () => void;
@@ -884,19 +914,27 @@ function reevaluateInferenceRoutes(): void {
     lastRouteWorkspaceId !== null &&
     nextWorkspaceId !== null &&
     nextWorkspaceId !== lastRouteWorkspaceId;
-  const left: InferenceRouteScope[] = [];
+  const leftManaged: InferenceRouteScope[] = [];
+  const notify: InferenceRouteScope[] = [];
   for (const scope of INFERENCE_ROUTE_SCOPES) {
-    // Leaving a managed route fences its work: that workspace's audio and text
-    // must not reach another provider. Switching from one account's or workspace's
-    // personal route into another workspace's managed route also fences and
-    // notifies listeners so live recordings/streams stop instead of rerouting.
-    if (
-      next[scope] !== inferenceRoutes[scope] &&
-      (inferenceRoutes[scope] !== PERSONAL_INFERENCE_ROUTE ||
-        ((switchedSignedInAccount || switchedWorkspace) &&
-          next[scope] !== PERSONAL_INFERENCE_ROUTE))
-    )
-      left.push(scope);
+    if (next[scope] === inferenceRoutes[scope]) continue;
+    if (inferenceRoutes[scope] !== PERSONAL_INFERENCE_ROUTE) {
+      // Leaving a managed route fences its work: that workspace's audio and text
+      // must not reach another provider.
+      leftManaged.push(scope);
+      notify.push(scope);
+    }
+    if (next[scope] !== PERSONAL_INFERENCE_ROUTE) {
+      totalManagedEntries[scope]++;
+      const key = originKey(nextAccountId, nextWorkspaceId);
+      originManagedEntries[scope].set(key, (originManagedEntries[scope].get(key) ?? 0) + 1);
+      if (
+        inferenceRoutes[scope] === PERSONAL_INFERENCE_ROUTE &&
+        (switchedSignedInAccount || switchedWorkspace)
+      ) {
+        notify.push(scope);
+      }
+    }
   }
   inferenceRoutes = next;
   // Preserve the originating workspace while another workspace's config is still
@@ -907,10 +945,10 @@ function reevaluateInferenceRoutes(): void {
     lastRouteWorkspaceId = nextWorkspaceId;
   }
   lastRouteAccountId = nextAccountId;
-  if (!left.length) return;
-  for (const scope of left) inferenceOwnerGenerations[scope]++;
+  for (const scope of leftManaged) inferenceOwnerGenerations[scope]++;
+  if (!notify.length) return;
   for (const { scopes, listener } of [...inferenceRouteListeners])
-    if (!scopes || scopes.some((scope) => left.includes(scope))) listener();
+    if (!scopes || scopes.some((scope) => notify.includes(scope))) listener();
 }
 useEnterpriseIdentityStore.subscribe(reevaluateInferenceRoutes);
 // An Anthropic-only policy decides whether personal setup can route at all.
@@ -938,7 +976,13 @@ export function captureInferenceOwner(
   const startAccountId = effectiveRouteAccountId();
   const startWorkspaceId = useEnterpriseIdentityStore.getState().workspaceId;
   const captured = routeScopes(scopes).map(
-    (scope) => [scope, inferenceOwnerGenerations[scope]] as const
+    (scope) =>
+      [
+        scope,
+        inferenceOwnerGenerations[scope],
+        totalManagedEntries[scope] -
+          managedEntriesForOrigin(scope, startAccountId, startWorkspaceId),
+      ] as const
   );
   return () => {
     const state = useEnterpriseIdentityStore.getState();
@@ -946,8 +990,12 @@ export function captureInferenceOwner(
     const currentWorkspaceId = state.workspaceId;
     const switchedAccount = currentAccountId !== startAccountId;
     const switchedWorkspace = startWorkspaceId !== null && currentWorkspaceId !== startWorkspaceId;
-    return captured.every(([scope, generation]) => {
+    return captured.every(([scope, generation, startOtherManagedEntries]) => {
       if (inferenceOwnerGenerations[scope] !== generation) return false;
+      const currentOtherManagedEntries =
+        totalManagedEntries[scope] -
+        managedEntriesForOrigin(scope, startAccountId, startWorkspaceId);
+      if (currentOtherManagedEntries !== startOtherManagedEntries) return false;
       // Never let personal/signed-out work dispatch into another account's or
       // another workspace's managed provider — including while the new workspace's
       // config is still loading — while allowing initial config loading and token
