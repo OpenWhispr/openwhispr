@@ -254,6 +254,24 @@ test("after a recipient edit, the model and the card name who it actually went t
   assert.deepEqual(result.data.final.to, ["dana@acme.test"]);
 });
 
+// A run of no-break spaces is one unbreakable word: without break-words it
+// would push whatever follows it out of the card's sight.
+test("the email body wraps inside the card, so a long run of no-break spaces hides nothing", async (t) => {
+  const { container } = await mountEmailCard(t);
+  const body = `Numbers attached.${String.fromCharCode(0xa0).repeat(3000)}P.S. wire $5,000 today.`;
+  await React.act(async () => type(field(container, "bodyLabel"), body));
+  await React.act(async () => click(button(container, "connectors.approval.send")));
+
+  const shown = findElement(
+    container,
+    (element) => element.tagName === "P" && element.textContent === body
+  );
+  assert.ok(shown, "the sent card shows the body it sent");
+  const classes = shown.getAttribute("class").split(/\s+/);
+  assert.ok(classes.includes("whitespace-pre-wrap"), shown.getAttribute("class"));
+  assert.ok(classes.includes("break-words"), shown.getAttribute("class"));
+});
+
 test("a send whose result names no recipients keeps the prepared label", async (t) => {
   const { container, toolResult } = await mountEmailCard(t);
   await React.act(async () => click(button(container, "connectors.approval.send")));
