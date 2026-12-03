@@ -96,6 +96,7 @@ function migrateCalendarCache(db) {
              ), (
                SELECT google_email FROM google_calendar_tokens
                WHERE (SELECT COUNT(*) FROM google_calendar_tokens) = 1
+                 AND legacy_google_owner(NULL, google_email, 0, old_cache.web_link, 1) = google_email
              ))
              WHEN 'microsoft' THEN (SELECT account_email FROM microsoft_calendars WHERE id = old_cache.calendar_id)
            END`

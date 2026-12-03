@@ -1816,17 +1816,12 @@ test("device erasure revokes the deleted account's Google logins, by refresh tok
   const originalManager = fakeThis.googleCalendarManager;
   const calls = [];
   const GoogleCalendarManager = require("../../src/helpers/googleCalendarManager");
-  const forgotten = [];
   const google = new GoogleCalendarManager({
     getAllGoogleTokens: () => [
       { account_id: "deleted-account", access_token: "expired", refresh_token: "deleted" },
       { account_id: "deleted-account", access_token: "no-refresh" },
       { account_id: "another-account", access_token: "other", refresh_token: "other" },
     ],
-    forgetRevokedGoogleLogins: (logins) => {
-      forgotten.push(logins.map((login) => login.access_token));
-      return [];
-    },
   });
   google.oauth.revokeToken = async (token) => calls.push(`revoke ${token}`);
   google.accountChanged = () => {};
@@ -1859,14 +1854,11 @@ test("device erasure revokes the deleted account's Google logins, by refresh tok
   ]);
 
   calls.length = 0;
-  forgotten.length = 0;
   google.oauth.revokeToken = async () => {
     tokenState = { token: "replacement", generation: 93 };
   };
   assert.equal((await remove(true)).code, "AUTH_CONTEXT_CHANGED");
   assert.deepEqual(calls, [], "a changed sign-in stops connector and local cleanup");
-  // The grants it revoked are dead, so those logins aren't kept stored.
-  assert.deepEqual(forgotten, [["expired", "no-refresh"]]);
 });
 
 test("folder ownership evidence is fenced at the queued IPC boundary", async () => {

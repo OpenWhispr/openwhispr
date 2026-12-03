@@ -574,30 +574,6 @@ test("a legacy Outlook reconnect keeps only meetings the reconnecting account's 
   );
 });
 
-test("revoking a login's grant forgets that login, but never a reconnect made since", (t) => {
-  const db = openDb(t);
-  if (!db) return;
-  t.after(() => db.db.close());
-  db.setActiveAccountId("deleted");
-  connectGoogle(db, ALICE);
-  syncGoogleMeeting(db, ALICE, "termination", "Termination meeting: Bob", "lawyer@law.example");
-  const bob = "bob@example.org";
-  connectGoogle(db, bob);
-  const revoked = db.getAllGoogleTokens();
-  // Bob reconnects while the revoke runs: a fresh row with a fresh grant.
-  connectGoogle(db, bob);
-  db.setActiveAccountId("next");
-  assert.deepEqual(db.forgetRevokedGoogleLogins(revoked), [ALICE]);
-  assert.deepEqual(
-    db.getAllGoogleTokens().map((login) => login.google_email),
-    [bob]
-  );
-  assert.equal(
-    db.db.prepare("SELECT COUNT(*) AS n FROM calendar_events WHERE account_email = ?").get(ALICE).n,
-    0
-  );
-});
-
 test("deleting an account removes its calendar logins and what they synced", (t) => {
   const db = openDb(t);
   if (!db) return;
@@ -1029,6 +1005,32 @@ test("upgrading keeps an old secondary-calendar meeting without a link only on a
     db.db.prepare("SELECT COUNT(*) AS n FROM calendar_events WHERE calendar_id = ?").get(team).n,
     0
   );
+});
+
+test("upgrading with one Google login drops copies whose link names a login that is gone", (t) => {
+  const team = "team@group.calendar.google.com";
+  const bob = "bob+work@example.org";
+  const copy = (id, email) => ({
+    ...meeting("google", team, id, id, []),
+    start_time: inMinutes(-20000),
+    end_time: inMinutes(-19970),
+    web_link: email
+      ? `https://calendar.google.com/calendar/event?authuser=${encodeURIComponent(email)}`
+      : null,
+  });
+  let db = openDb(t);
+  if (!db) return;
+  db.setActiveAccountId("b");
+  connectGoogle(db, bob);
+  db.saveGoogleCalendars([{ id: team, summary: "Team" }], bob);
+  // Alice's disconnected login synced "gone"; the calendar row names Bob.
+  db.upsertCalendarEvents([copy("gone", ALICE), copy("bob's", bob), copy("unlinked", null)], bob);
+  db = reopenSingleCopyCache(t, db);
+  t.after(() => db.db.close());
+  db.setActiveAccountId("b");
+  assert.equal(db.getCalendarEventById("gone"), null);
+  assert.equal(db.getCalendarEventById("bob's").summary, "bob's");
+  assert.equal(db.getCalendarEventById("unlinked").summary, "unlinked");
 });
 
 test("upgrading gives an unlinked old shared-calendar meeting to no other account's login", (t) => {

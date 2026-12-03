@@ -180,10 +180,6 @@ class GoogleCalendarManager {
       await Promise.allSettled(
         tokens.map((login) => this.oauth.revokeToken(login.refresh_token || login.access_token))
       );
-      // A revoked grant can never sync again, so its login goes now: the
-      // caller may stop before removing the account's rows (a sign-in that
-      // changed meanwhile), which would otherwise keep it stored.
-      this.databaseManager.forgetRevokedGoogleLogins?.(tokens);
     } catch (err) {
       debugLogger.error("Error revoking Google tokens", { error: err.message }, "gcal");
     }

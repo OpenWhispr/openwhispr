@@ -9411,28 +9411,6 @@ class DatabaseManager {
     }
   }
 
-  // Logins whose grant was just revoked, whichever account they belong to.
-  // Only the row revoked goes: a reconnect since has a fresh row ID.
-  forgetRevokedGoogleLogins(logins) {
-    try {
-      if (!this.db) throw new Error("Database not initialized");
-      const forgotten = this.db.transaction(() =>
-        logins.filter((login) => {
-          const row = this.db
-            .prepare("SELECT 1 FROM google_calendar_tokens WHERE id = ? AND google_email = ?")
-            .get(login.id, login.google_email);
-          if (row) this._deleteCalendarLogin("google", login.google_email);
-          return Boolean(row);
-        })
-      )();
-      if (forgotten.length > 0) this.onCalendarEventsUpdated?.();
-      return forgotten.map((login) => login.google_email);
-    } catch (error) {
-      debugLogger.error("Error forgetting revoked Google logins", { error: error.message }, "gcal");
-      throw error;
-    }
-  }
-
   getGoogleAccounts() {
     try {
       if (!this.db) throw new Error("Database not initialized");
