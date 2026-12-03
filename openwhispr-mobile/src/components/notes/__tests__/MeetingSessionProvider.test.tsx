@@ -27,6 +27,7 @@ interface MockNote {
 const mockState = {
   notes: [] as MockNote[],
   createMeetingNote: jest.fn(),
+  beginMeetingInNote: jest.fn(),
   updateNote: jest.fn(),
   transitionStatus: jest.fn(),
   deleteNote: jest.fn(),
@@ -107,7 +108,10 @@ jest.mock('@/lib/permissions', () => ({ showMicPermissionAlert: jest.fn() }));
 
 const mockUpdateNoteMeta = jest.fn();
 jest.mock('@/data', () => ({
-  notesRepository: { updateNoteMeta: (...args: unknown[]) => mockUpdateNoteMeta(...args) },
+  notesRepository: {
+    updateNoteMeta: (...args: unknown[]) => mockUpdateNoteMeta(...args),
+    getTranscriptionStatus: () => 'recording',
+  },
 }));
 
 const mockCopyAsync = jest.fn();
@@ -713,6 +717,62 @@ describe('MeetingSessionProvider', () => {
     });
     expect(mockCloud.stop).toHaveBeenCalledTimes(1);
     expect(mockState.finalizeCloudMeeting).toHaveBeenCalledTimes(1);
+  });
+
+  describe('recording into a note made from Coming up', () => {
+    const existing = { ...input, folderId: undefined, noteId: 11 };
+    beforeEach(() => {
+      mockState.beginMeetingInNote.mockImplementation(() => {
+        const note = meetingNote(11);
+        mockState.notes = [note];
+        return note;
+      });
+    });
+
+    it('records into that note instead of creating one', async () => {
+      renderProvider();
+      let started = false;
+      await act(async () => {
+        started = await session.startLocal(existing);
+      });
+      expect(started).toBe(true);
+      expect(mockState.createMeetingNote).not.toHaveBeenCalled();
+      expect(mockState.beginMeetingInNote).toHaveBeenCalledWith(11, { expectedSpeakerCount: 3 });
+      expect(session.noteId).toBe(11);
+      expect(session.phase).toBe('recording');
+    });
+
+    it('stops the recorder when the note was recorded meanwhile', async () => {
+      mockState.beginMeetingInNote.mockReturnValue(null);
+      renderProvider();
+      let started = true;
+      await act(async () => {
+        started = await session.startLocal(existing);
+      });
+      expect(started).toBe(false);
+      expect(mockRecording.cancelRecording).toHaveBeenCalled();
+      expect(session.phase).toBe('idle');
+    });
+
+    it('keeps the note, waiting for its recording, when a cloud start is refused', () => {
+      const view = renderProvider();
+      act(() => {
+        session.startCloud(existing);
+      });
+      expect(mockState.beginMeetingInNote).toHaveBeenCalledWith(11, {
+        expectedSpeakerCount: 3,
+        diarizationEnabled: false,
+      });
+
+      act(() => {
+        refuseCloudStart();
+        view.rerender(providerTree());
+      });
+
+      expect(session.phase).toBe('idle');
+      expect(mockState.deleteNote).not.toHaveBeenCalled();
+      expect(mockState.transitionStatus).toHaveBeenCalledWith(11, 'idle');
+    });
   });
 
   describe('a cloud start that fails', () => {

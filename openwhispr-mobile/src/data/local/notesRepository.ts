@@ -50,6 +50,7 @@ import type {
   ActionUpdate,
   MeetingNoteUpdate,
   MeetingCalendarContextUpdate,
+  CalendarLinkedNote,
   ApplyRemoteOptions,
   ApplyRemoteNoteOptions,
   RemoteFolder,
@@ -2151,5 +2152,13 @@ export class LocalNotesRepository implements NotesRepository {
       })
       .where(eq(notes.id, noteId))
       .run();
+  }
+
+  getCalendarLinkedNotes(): CalendarLinkedNote[] {
+    return this.database
+      .select({ id: notes.id, calendarEventId: notes.calendarEventId })
+      .from(notes)
+      .where(and(isNotNull(notes.calendarEventId), isNull(notes.deletedAt)))
+      .all();
   }
 }

@@ -81,6 +81,12 @@ jest.mock('@/components/notes/SyncStatusLabel', () => ({ SyncStatusLabel: () => 
 jest.mock('@/hooks/useCalendarConnectCard', () => ({
   useCalendarConnectCard: () => ({ visible: false, dismiss: jest.fn() }),
 }));
+jest.mock('@/hooks/useTodaysMeetings', () => ({
+  useTodaysMeetings: () => ({ connected: false, meetings: [], now: new Date() }),
+}));
+jest.mock('@/hooks/useOpenMeetingNote', () => ({
+  useOpenMeetingNote: () => jest.fn(),
+}));
 jest.mock('@/components/notes/GoogleCalendarConnectSheet', () => ({
   GoogleCalendarConnectSheet: () => null,
 }));

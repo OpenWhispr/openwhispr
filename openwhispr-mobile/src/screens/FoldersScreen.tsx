@@ -20,6 +20,9 @@ import { readableColumn } from '@/components/ui/readableColumn';
 import { CalendarConnectCard } from '@/components/notes/CalendarConnectCard';
 import { GoogleCalendarConnectSheet } from '@/components/notes/GoogleCalendarConnectSheet';
 import { useCalendarConnectCard } from '@/hooks/useCalendarConnectCard';
+import { ComingUpSection } from '@/components/notes/ComingUpSection';
+import { useTodaysMeetings } from '@/hooks/useTodaysMeetings';
+import { useOpenMeetingNote } from '@/hooks/useOpenMeetingNote';
 
 const FAB_ACTIONS: FabAction[] = [
   { id: 'note', label: 'New Note', icon: 'square.and.pencil', mdIcon: 'SquarePen' },
@@ -49,6 +52,8 @@ export default function FoldersScreen(): ReactElement {
   const [newFolderVisible, setNewFolderVisible] = useState(false);
   const [connectSheetVisible, setConnectSheetVisible] = useState(false);
   const calendarCard = useCalendarConnectCard();
+  const today = useTodaysMeetings();
+  const openMeeting = useOpenMeetingNote();
 
   // With a Private per workspace the screen shows one workspace at a time, as desktop does:
   // its Private above and its team spaces below. The unassigned Personal list belongs to no
@@ -175,6 +180,15 @@ export default function FoldersScreen(): ReactElement {
               onDismiss={calendarCard.dismiss}
             />
           </View>
+        ) : null}
+
+        {today.connected ? (
+          <ComingUpSection
+            meetings={today.meetings}
+            now={today.now}
+            onOpenMeeting={openMeeting}
+            onShowMore={() => router.push('/(tabs)/(notes)/upcoming')}
+          />
         ) : null}
 
         <>

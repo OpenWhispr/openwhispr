@@ -12,6 +12,7 @@ import type {
   ActionUpdate,
   MeetingNoteUpdate,
   MeetingCalendarContextUpdate,
+  CalendarLinkedNote,
   ApplyRemoteOptions,
   ApplyRemoteNoteOptions,
   RemoteFolder,
@@ -392,5 +393,9 @@ export class SyncedNotesRepository implements NotesRepository {
     const note = this.local.getNoteById(noteId);
     this.local.updateNoteCalendarContext(noteId, updates);
     if (note && note.isPrivate !== 1) requestSync('after-write');
+  }
+
+  getCalendarLinkedNotes(): CalendarLinkedNote[] {
+    return this.local.getCalendarLinkedNotes();
   }
 }

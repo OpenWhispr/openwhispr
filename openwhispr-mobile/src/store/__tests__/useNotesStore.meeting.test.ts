@@ -416,6 +416,69 @@ describe('createMeetingNote', () => {
   });
 });
 
+describe('meeting notes from Coming up', () => {
+  it('creates a calendar meeting note without starting a recording', () => {
+    const note = useNotesStore.getState().createCalendarMeetingNote({
+      calendarEventId: 'calendar-event-context',
+      title: 'Design review',
+      participants: [],
+    });
+
+    expect(note.id).toBe(7);
+    expect(notesRepository.createNote).toHaveBeenCalledWith('Design review', '', 2);
+    expect(notesRepository.updateNoteMeta).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ noteType: 'meeting' }),
+    );
+    expect(notesRepository.updateNoteCalendarContext).toHaveBeenCalledWith(7, {
+      calendarEventId: 'calendar-event-context',
+      participants: '[]',
+    });
+    expect(notesRepository.setTranscriptionStatus).not.toHaveBeenCalled();
+  });
+
+  it('starts recording into an unrecorded meeting note', () => {
+    const stored = { id: 11, noteType: 'meeting', deletedAt: null };
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue(stored);
+    (notesRepository.getTranscriptionStatus as jest.Mock).mockReturnValue('idle');
+
+    const note = useNotesStore
+      .getState()
+      .beginMeetingInNote(11, { expectedSpeakerCount: 4, diarizationEnabled: false });
+
+    expect(note).toBe(stored);
+    expect(notesRepository.createNote).not.toHaveBeenCalled();
+    expect(notesRepository.updateNoteMeta).toHaveBeenCalledWith(11, {
+      diarizationEnabled: 0,
+      expectedSpeakerCount: 4,
+    });
+    expect(notesRepository.setTranscriptionStatus).toHaveBeenCalledWith(11, 'recording');
+  });
+
+  it('refuses a note that is gone, not a meeting, or already recorded', () => {
+    const begin = (): unknown => useNotesStore.getState().beginMeetingInNote(11, {});
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue(null);
+    expect(begin()).toBeNull();
+
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 11,
+      noteType: 'personal',
+      deletedAt: null,
+    });
+    expect(begin()).toBeNull();
+
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 11,
+      noteType: 'meeting',
+      deletedAt: null,
+    });
+    (notesRepository.getTranscriptionStatus as jest.Mock).mockReturnValue('done');
+    expect(begin()).toBeNull();
+
+    expect(notesRepository.setTranscriptionStatus).not.toHaveBeenCalled();
+  });
+});
+
 describe('transitionStatus (guarded boundary)', () => {
   it('throws on an illegal jump and never writes', () => {
     (notesRepository.getTranscriptionStatus as jest.Mock).mockReturnValue('idle');

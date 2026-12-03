@@ -105,8 +105,13 @@ import { isDefaultGenerateNotesAction } from '@/lib/notes/generateNotesPrompt';
 import { isRegenerableNoteTitle } from '@/lib/notes/regenerableNoteTitle';
 import {
   getCalendarSpeakerLabelSuggestions,
+  getHumanParticipants,
   parseCalendarParticipants,
 } from '@/lib/calendar/meetingContext';
+import { findTodaysLinkedEvent, formatMeetingTimeRange } from '@/lib/calendar/upcomingMeetings';
+import { calendarRepository } from '@/data/calendarRepository';
+import { MeetingNoteHeader } from '@/components/notes/MeetingNoteHeader';
+import { RecordMeetingCapsule } from '@/components/notes/RecordMeetingCapsule';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import type { Note } from '@/data/types';
@@ -490,6 +495,30 @@ export default function NoteEditorScreen({
     [calendarParticipants, note?.ownerUserId, user?.email, user?.id],
   );
   const attendeeLabel = formatAttendeeChipLabel(attendees);
+  // A meeting note made from Coming up, not recorded yet: it shows when the meeting is, who's
+  // invited, and a capsule to record it.
+  const isUnrecordedMeeting =
+    note?.noteType === 'meeting' &&
+    !!note.calendarEventId &&
+    !note.sourceFile &&
+    transcriptStatus === 'idle' &&
+    transcriptSegments.length === 0;
+  const linkedEvent = useMemo(() => {
+    if (!isUnrecordedMeeting) return null;
+    try {
+      return findTodaysLinkedEvent(
+        note?.calendarEventId ?? null,
+        calendarRepository.getAccounts(),
+        calendarRepository,
+      );
+    } catch {
+      return null;
+    }
+  }, [isUnrecordedMeeting, note?.calendarEventId]);
+  const meetingAttendeeChips = useMemo(() => getHumanParticipants(attendees), [attendees]);
+  const recordMeeting = useCallback((): void => {
+    router.push(`/(tabs)/(notes)/meeting-record?noteId=${noteId}` as Href);
+  }, [noteId, router]);
   const meetingNotesContext = useMemo(
     () =>
       note?.calendarEventId
@@ -1455,16 +1484,31 @@ export default function NoteEditorScreen({
             style={{ fontFamily: AppFont.bold }}
           />
 
-          <NoteMetaRow
-            dateLabel={formatNoteMetaDate(
-              noteTakenAt(note?.createdAt, note?.cloudUpdatedAt ?? note?.updatedAt),
-              new Date(),
-            )}
-            attendeeLabel={attendeeLabel}
-            folderLabel={folderName}
-            onPressAttendees={() => setAttendeesVisible(true)}
-            onPressFolder={note && !isSpaceUnknown ? () => move.open(note.id) : undefined}
-          />
+          {isUnrecordedMeeting ? (
+            <MeetingNoteHeader
+              whenLabel={
+                linkedEvent
+                  ? `Today · ${formatMeetingTimeRange(linkedEvent)}`
+                  : formatNoteMetaDate(
+                      noteTakenAt(note?.createdAt, note?.cloudUpdatedAt ?? note?.updatedAt),
+                      new Date(),
+                    )
+              }
+              attendees={meetingAttendeeChips}
+              onPressAttendees={() => setAttendeesVisible(true)}
+            />
+          ) : (
+            <NoteMetaRow
+              dateLabel={formatNoteMetaDate(
+                noteTakenAt(note?.createdAt, note?.cloudUpdatedAt ?? note?.updatedAt),
+                new Date(),
+              )}
+              attendeeLabel={attendeeLabel}
+              folderLabel={folderName}
+              onPressAttendees={() => setAttendeesVisible(true)}
+              onPressFolder={note && !isSpaceUnknown ? () => move.open(note.id) : undefined}
+            />
+          )}
 
           {conflict ? (
             <ConflictBanner
@@ -1557,7 +1601,13 @@ export default function NoteEditorScreen({
                   onChangeText={handleContentChange}
                   selection={selection}
                   onSelectionChange={(e) => setSelection(e.nativeEvent.selection)}
-                  placeholder={hasTypedMeetingNotes ? 'Add your own notes…' : 'Type or dictate…'}
+                  placeholder={
+                    isUnrecordedMeeting
+                      ? 'Write notes here, or record the meeting and OpenWhispr writes them for you.'
+                      : hasTypedMeetingNotes
+                        ? 'Add your own notes…'
+                        : 'Type or dictate…'
+                  }
                   placeholderTextColor="rgba(0,0,0,0.2)"
                   multiline
                   // The recording screen still writes these notes until the recording stops.
@@ -1643,7 +1693,22 @@ export default function NoteEditorScreen({
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
-      {shouldRenderPlainEditor ? (
+      {isUnrecordedMeeting ? (
+        keyboardHeight > 0 ? null : (
+          <View
+            pointerEvents="box-none"
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: insets.bottom + ASK_PILL_GAP,
+              alignItems: 'center',
+            }}
+          >
+            <RecordMeetingCapsule onPress={recordMeeting} />
+          </View>
+        )
+      ) : shouldRenderPlainEditor ? (
         <Pressable
           onPress={handleDictate}
           disabled={isProcessing || isEnhancing || isRecoveringUsageLimit}

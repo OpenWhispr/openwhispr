@@ -743,6 +743,18 @@ interface NotesStore {
    * (e.g. via getNoteById) to refresh any locally-held draft — this only updates the repository. */
   resolveConflictUseServer: (noteId: number) => void;
   createMeetingNote: (context?: number | CreateMeetingNoteContext) => Note;
+  /** A meeting note for a calendar event, ready to record into later; nothing is recording. */
+  createCalendarMeetingNote: (context: CreateMeetingNoteContext) => Note;
+  /** Shared by the two creators above. */
+  insertMeetingNote: (context: CreateMeetingNoteContext, startRecording: boolean) => Note;
+  /**
+   * Starts recording into a meeting note that hasn't been recorded yet (one opened from Coming
+   * up). Null when the note is gone or already has a recording.
+   */
+  beginMeetingInNote: (
+    noteId: number,
+    options: Pick<CreateMeetingNoteContext, 'expectedSpeakerCount' | 'diarizationEnabled'>,
+  ) => Note | null;
   transitionStatus: (noteId: number, to: TranscriptionStatus) => void;
   runMeetingPipeline: (
     noteId: number,
@@ -1194,6 +1206,25 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   createMeetingNote: (input) => {
     const context: CreateMeetingNoteContext =
       typeof input === 'number' ? { expectedSpeakerCount: input } : (input ?? {});
+    return get().insertMeetingNote(context, true);
+  },
+
+  createCalendarMeetingNote: (context) => get().insertMeetingNote(context, false),
+
+  beginMeetingInNote: (noteId, options) => {
+    const note = notesRepository.getNoteById(noteId);
+    if (!note || note.deletedAt != null || note.noteType !== 'meeting') return null;
+    if (notesRepository.getTranscriptionStatus(noteId) !== 'idle') return null;
+    notesRepository.updateNoteMeta(noteId, {
+      diarizationEnabled: options.diarizationEnabled === false ? 0 : 1,
+      expectedSpeakerCount: options.expectedSpeakerCount ?? null,
+    });
+    get().transitionStatus(noteId, 'recording');
+    get().loadNotes();
+    return notesRepository.getNoteById(noteId);
+  },
+
+  insertMeetingNote: (context, startRecording) => {
     const title = context.title?.trim() || DEFAULT_MEETING_TITLE;
     const participants =
       context.participants === undefined || context.participants === null
@@ -1211,7 +1242,8 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         participants,
       });
     }
-    get().transitionStatus(note.id, 'recording'); // idle -> recording via the guarded boundary
+    // idle -> recording via the guarded boundary
+    if (startRecording) get().transitionStatus(note.id, 'recording');
     if (useProcessingModeStore.getState().activeMode === 'private') {
       notesRepository.setNotePrivacy(note.id, true);
     }

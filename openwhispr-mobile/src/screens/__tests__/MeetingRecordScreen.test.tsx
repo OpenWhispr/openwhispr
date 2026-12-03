@@ -48,6 +48,7 @@ const mockNotesState = {
   isDiarizerModelReady: jest.fn(async () => true),
   isLocalAsrModelReady: jest.fn(async () => true),
   downloadDiarizerModel: jest.fn(async () => undefined),
+  getNoteById: jest.fn((_id: number): Record<string, unknown> | null => null),
 };
 jest.mock('@/store/useNotesStore', () => ({
   useNotesStore: (selector: (state: typeof mockNotesState) => unknown) => selector(mockNotesState),
@@ -117,7 +118,11 @@ jest.mock('@/components/notes/CloudMeetingRecording', () => ({
 }));
 jest.mock('@/config/colors', () => ({ BRAND: '#000', iosColor: () => '#000' }));
 jest.mock('@/data/calendarRepository', () => ({ calendarRepository: {} }));
-jest.mock('@/lib/calendar/meetingContext', () => ({ buildCalendarMeetingContext: jest.fn() }));
+jest.mock('@/lib/calendar/meetingContext', () => ({
+  buildCalendarMeetingContext: jest.fn(),
+  getSpeakerCountSuggestion: () => undefined,
+  parseCalendarParticipants: () => [],
+}));
 jest.mock('@/lib/calendar/meetingSuggestions', () => ({
   getMeetingCalendarEventSuggestions: () => [],
 }));
@@ -174,6 +179,7 @@ beforeEach(() => {
   mockCloudMeeting = false;
   mockSession = createSession();
   mockNotesState.isDiarizerModelReady.mockResolvedValue(true);
+  mockNotesState.getNoteById.mockReturnValue(null);
 });
 
 describe('MeetingRecordScreen', () => {
@@ -466,5 +472,47 @@ describe('MeetingRecordScreen', () => {
       context: null,
     });
     expect(mockSession.startLocal).not.toHaveBeenCalled();
+  });
+
+  it('records into the meeting note it was opened from', async () => {
+    mockCloudMeeting = true;
+    mockParams = { noteId: '11' };
+    mockNotesState.getNoteById.mockReturnValue({
+      id: 11,
+      title: 'Design review',
+      noteType: 'meeting',
+      deletedAt: null,
+      transcriptionStatus: 'idle',
+      participants: null,
+    });
+    render(<MeetingRecordScreen />);
+
+    fireEvent.press(screen.getByTestId('speaker-count-submit'));
+    await flush();
+
+    expect(mockSession.startCloud).toHaveBeenCalledWith({
+      expectedSpeakerCount: 2,
+      context: null,
+      noteId: 11,
+    });
+  });
+
+  it('creates a new note when the one it was opened from has been recorded since', async () => {
+    mockCloudMeeting = true;
+    mockParams = { noteId: '11' };
+    mockNotesState.getNoteById.mockReturnValue({
+      id: 11,
+      noteType: 'meeting',
+      deletedAt: null,
+      transcriptionStatus: 'done',
+    });
+    render(<MeetingRecordScreen />);
+
+    fireEvent.press(screen.getByTestId('speaker-count-submit'));
+    await flush();
+
+    expect(mockSession.startCloud).toHaveBeenCalledWith(
+      expect.not.objectContaining({ noteId: expect.anything() }),
+    );
   });
 });
