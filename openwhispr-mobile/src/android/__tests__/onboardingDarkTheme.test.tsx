@@ -95,6 +95,10 @@ jest.mock('../onboarding/practiceRecorder', () => ({
   practiceFailure: () => '',
   requestMicrophone: async () => 'granted',
 }));
+const mockRequestMicrophone = jest.fn(async () => 'granted');
+jest.mock('../onboarding/microphoneAccess', () => ({
+  requestMicrophone: () => mockRequestMicrophone(),
+}));
 jest.mock('../onboarding/onboardingMemory', () => ({
   hasSeenTour: () => false,
 }));
@@ -151,7 +155,7 @@ import { GLASS_GRADIENT, Screen, GlassButton } from '../onboarding/kit';
 import { PracticeBubble } from '../onboarding/PracticeBubble';
 import { PracticeMenu } from '../onboarding/practiceParts';
 import { PitchScreen } from '../onboarding/IntroScreens';
-import { AccessibilityScreen } from '../onboarding/PermissionScreens';
+import { AccessibilityScreen, MicrophoneScreen } from '../onboarding/PermissionScreens';
 
 type ReactTestInstance = ReturnType<typeof screen.getByText>;
 const mockScheme = useColorScheme as jest.MockedFunction<typeof useColorScheme>;
@@ -249,6 +253,35 @@ describe.each([
     fireEvent.press(screen.getByRole('button', { name: 'continue' }));
     fireEvent.press(screen.getByRole('button', { name: 'agreeAndOpen' }));
     expect(AndroidDictation.openSettings).toHaveBeenCalledWith('accessibility');
+  });
+
+  it('Microphone: Allow asks Android, and moves on once it is allowed', async () => {
+    const onNext = jest.fn();
+    mockRequestMicrophone.mockResolvedValueOnce('granted');
+    inTheme(scheme, () => <MicrophoneScreen onBack={jest.fn()} onNext={onNext} />);
+    expect(textColour('microphoneBody')).toBe(tokens.secondary);
+    expect(screen.queryByText('microphoneDenied')).toBeNull();
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'allowMicrophone' })));
+    expect(onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it('Microphone: a refusal shows the note, and a second one switches to Settings', async () => {
+    const { AndroidDictation } = jest.requireMock('../../../modules/android-dictation/src');
+    AndroidDictation.openSettings.mockClear();
+    const onNext = jest.fn();
+    inTheme(scheme, () => <MicrophoneScreen onBack={jest.fn()} onNext={onNext} />);
+    mockRequestMicrophone.mockResolvedValueOnce('denied');
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'allowMicrophone' })));
+    expect(textColour('microphoneDenied')).toBe(tokens.amberInk);
+    mockRequestMicrophone.mockResolvedValueOnce('blocked');
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'allowMicrophone' })));
+    expect(screen.getByText('microphoneBlockedBody')).toBeTruthy();
+    expect(textColour('microphoneBlockedStep2')).toBe(tokens.ink);
+    const callsBefore = mockRequestMicrophone.mock.calls.length;
+    fireEvent.press(screen.getByRole('button', { name: 'openSettings' }));
+    expect(AndroidDictation.openSettings).toHaveBeenCalledWith('app');
+    expect(mockRequestMicrophone.mock.calls.length).toBe(callsBefore);
+    expect(onNext).not.toHaveBeenCalled();
   });
 
   it('the practice menu draws its card, tiles and rows like the real hold menu', () => {

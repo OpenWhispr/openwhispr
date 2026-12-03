@@ -19,6 +19,7 @@ import {
   savedStep,
   type OnboardingMode,
   type OnboardingStep,
+  type SkipStep,
 } from './onboarding/flow';
 import { HowItWorksScreen, PitchScreen, SplashScreen } from './onboarding/IntroScreens';
 import { PracticeScreen } from './onboarding/PracticeScreen';
@@ -28,6 +29,7 @@ import { AppsScreen } from './onboarding/AppsScreen';
 import {
   AccessibilityScreen,
   BatteryScreen,
+  MicrophoneScreen,
   NotificationsScreen,
   OverlayScreen,
   readStatus,
@@ -43,6 +45,9 @@ import { hasSeenTour } from './onboarding/onboardingMemory';
 export { PlanContent as ProContent } from './PlanContent';
 
 const BEFORE_SESSION: OnboardingStep[] = ['splash', 'signin'];
+
+// Microphone is only asked for when it isn't allowed yet, going forward or back.
+const alreadyAllowed: SkipStep = (step) => step === 'microphone' && readStatus().microphone;
 
 export function Onboarding({ onFinish }: { onFinish: () => void }) {
   const t = useOnboardingT();
@@ -66,7 +71,7 @@ export function Onboarding({ onFinish }: { onFinish: () => void }) {
     [mode, returning],
   );
   const advance = useCallback(() => {
-    const next = nextStep(stepRef.current, mode, returning);
+    const next = nextStep(stepRef.current, mode, returning, alreadyAllowed);
     if (next) go(next);
   }, [go, mode, returning]);
   // Signed in with a real account: the tour, or Languages when this phone (or the backup it was
@@ -76,7 +81,7 @@ export function Onboarding({ onFinish }: { onFinish: () => void }) {
     go(seen ? 'languages' : 'pitch', mode, seen);
   }, [go, mode]);
   const back = useCallback(() => {
-    const previous = previousStep(stepRef.current, mode, returning);
+    const previous = previousStep(stepRef.current, mode, returning, alreadyAllowed);
     // Someone already signed in has nothing to do on the sign-in screen.
     if (previous === 'signin' && user && !user.isAnonymous && !needsEmailVerification(user))
       go('splash');
@@ -214,6 +219,8 @@ export function Onboarding({ onFinish }: { onFinish: () => void }) {
         );
       case 'apps':
         return <AppsScreen onBack={back} onNext={advance} />;
+      case 'microphone':
+        return <MicrophoneScreen onBack={back} onNext={advance} />;
       case 'overlay':
         return <OverlayScreen onBack={back} onNext={advance} />;
       case 'accessibility':

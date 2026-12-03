@@ -86,6 +86,31 @@ describe('An account that finished onboarding on Android (F2)', () => {
     expect(nextStep('languages', 'cloud', true)).toBe('apps');
   });
 
+  it('asks for the microphone after Apps, since it skipped the practices that ask for it', () => {
+    expect(nextStep('apps', 'cloud', true)).toBe('microphone');
+    expect(nextStep('microphone', 'cloud', true)).toBe('overlay');
+    expect(previousStep('overlay', 'private', true)).toBe('microphone');
+    expect(stepsFor('private', true)).toContain('microphone');
+  });
+
+  it('passes over Microphone, both ways, when it is already allowed', () => {
+    const allowed = (step: string) => step === 'microphone';
+    expect(nextStep('apps', 'cloud', true, allowed)).toBe('overlay');
+    expect(previousStep('overlay', 'cloud', true, allowed)).toBe('apps');
+  });
+
+  it('leaves the full tour without a Microphone screen (Josh, 3 Dec)', () => {
+    expect(stepsFor('cloud')).not.toContain('microphone');
+    expect(stepsFor('private')).not.toContain('microphone');
+    expect(nextStep('apps', 'cloud')).toBe('overlay');
+  });
+
+  it('resumes on the Microphone screen after a restart', () => {
+    saveProgress('microphone', 'cloud', true);
+    expect(savedStep()).toBe('microphone');
+    expect(savedReturning()).toBe(true);
+  });
+
   it('remembers the route across a restart and forgets it when onboarding ends', () => {
     saveProgress('apps', 'cloud', true);
     expect(savedReturning()).toBe(true);

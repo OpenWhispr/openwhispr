@@ -10,6 +10,7 @@ export type OnboardingStep =
   | 'practiceEdit'
   | 'languages'
   | 'apps'
+  | 'microphone'
   | 'overlay'
   | 'accessibility'
   | 'battery'
@@ -46,32 +47,53 @@ const TOUR: OnboardingStep[] = [
   'practiceEdit',
 ];
 
+// The practices first ask for the microphone. A returning phone skips them, and Android never
+// restores permissions on a reinstall, so it gets a Microphone screen before Overlay instead. The
+// full tour is unchanged (Josh, 3 Dec).
+function returningSteps(): OnboardingStep[] {
+  const steps = SHARED.filter((step) => !TOUR.includes(step));
+  steps.splice(steps.indexOf('overlay'), 0, 'microphone');
+  return steps;
+}
+
 // Private downloads its models first; Cloud's Done opens the Pro offer, which is not a step.
 export function stepsFor(mode: OnboardingMode, returning = false): OnboardingStep[] {
-  const shared = returning ? SHARED.filter((step) => !TOUR.includes(step)) : SHARED;
+  const shared = returning ? returningSteps() : SHARED;
   return mode === 'private'
     ? [...shared, 'privateSetup', 'privateReady', 'ready']
     : [...shared, 'ready'];
 }
 
+/** A step with nothing left to ask, such as Microphone when it is already allowed, is passed over. */
+export type SkipStep = (step: OnboardingStep) => boolean;
+
 export function nextStep(
   step: OnboardingStep,
   mode: OnboardingMode,
   returning = false,
+  skip: SkipStep = () => false,
 ): OnboardingStep | null {
   const steps = stepsFor(mode, returning);
   const index = steps.indexOf(step);
-  return index < 0 || index === steps.length - 1 ? null : steps[index + 1];
+  if (index < 0) return null;
+  return steps.slice(index + 1).find((next) => !skip(next)) ?? null;
 }
 
 export function previousStep(
   step: OnboardingStep,
   mode: OnboardingMode,
   returning = false,
+  skip: SkipStep = () => false,
 ): OnboardingStep | null {
   const steps = stepsFor(mode, returning);
   const index = steps.indexOf(step);
-  return index <= 0 ? null : steps[index - 1];
+  if (index <= 0) return null;
+  return (
+    steps
+      .slice(0, index)
+      .reverse()
+      .find((previous) => !skip(previous)) ?? null
+  );
 }
 
 const STEP_KEY = 'android-onboarding-v3-step';
@@ -96,7 +118,8 @@ const RENAMED: Record<string, OnboardingStep> = {
 export function savedStep(): OnboardingStep {
   const stored = read(STEP_KEY);
   const saved = (stored && (RENAMED[stored] ?? stored)) as OnboardingStep | null;
-  return saved && [...stepsFor('cloud'), ...stepsFor('private')].includes(saved) ? saved : 'splash';
+  const known = [...stepsFor('cloud'), ...stepsFor('private'), ...stepsFor('cloud', true)];
+  return saved && known.includes(saved) ? saved : 'splash';
 }
 
 export function savedMode(): OnboardingMode {
