@@ -3,7 +3,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { BackgroundUploader } from '../../../../modules/background-uploader/src';
 import { resolveMobileProviderRoute } from '@/lib/inferenceRouting';
 import { transcribeWithProvider } from '@/services/providers/ProviderExecution';
-import { TranscriptionService } from '@/android/transcription/TranscriptionService';
+import { isPromptEcho, TranscriptionService } from '@/android/transcription/TranscriptionService';
 import type { TranscriptionRequest } from '@/android/types';
 
 jest.mock('expo-constants', () => ({
@@ -345,6 +345,34 @@ describe('a recording over the provider’s upload limit', () => {
     ]);
   });
 
+  test('sends a part that came back as the dictionary once more without it', async () => {
+    mockResolvedProviderRoute = meeting('openai');
+    mockHints.mockReturnValue(['Orukeet', 'SOC2']);
+    CloudAudioTools.splitToChunks.mockResolvedValueOnce({
+      chunks: ['file:///part-0.wav', 'file:///part-1.wav'],
+      durationMs: 240_000,
+    });
+    mockTranscribeWithProvider
+      .mockResolvedValueOnce({ text: 'Orukeet, SOC2', duration: 120 })
+      .mockResolvedValueOnce({ text: 'Second part.', duration: 120 })
+      .mockResolvedValueOnce({ text: 'First part.', duration: 120 });
+    const response = await TranscriptionService.transcribe({
+      audioUri: 'file:///meeting.wav',
+      provider: 'byok',
+      requestContext: 'file',
+    });
+    expect(response.text).toBe('First part. Second part.');
+    const calls = mockTranscribeWithProvider.mock.calls.map(([input]) => [
+      input.audioUri,
+      input.prompt,
+    ]);
+    expect(calls).toContainEqual(['file:///part-0.wav', 'Orukeet, SOC2']);
+    expect(calls).toContainEqual(['file:///part-0.wav', undefined]);
+    expect(calls.filter(([uri]) => uri === 'file:///part-1.wav')).toEqual([
+      ['file:///part-1.wav', 'Orukeet, SOC2'],
+    ]);
+  });
+
   test.each(['deepgram', 'assemblyai'])(
     'goes whole to %s, which takes far larger files',
     async (providerId) => {
@@ -373,4 +401,17 @@ describe('a recording over the provider’s upload limit', () => {
     expect(CloudAudioTools.cleanup).toHaveBeenCalled();
     mockTranscribeWithProvider.mockReset();
   });
+});
+
+test.each([
+  ['Orukeet, Saket, GCP, SOTA, SOC2', true],
+  ['Orukeet, Saket context: ### Orukeet, SOC2 ###', true],
+  ['We agreed on the SOC2 audit with Saket.', false],
+  ['', false],
+])('isPromptEcho(%j) is %s', (text, echo) => {
+  expect(isPromptEcho(text, 'Orukeet, Saket, GCP, SOTA, SOC2')).toBe(echo);
+});
+
+test('never calls an answer an echo when no prompt was sent', () => {
+  expect(isPromptEcho('Hello there', '')).toBe(false);
 });

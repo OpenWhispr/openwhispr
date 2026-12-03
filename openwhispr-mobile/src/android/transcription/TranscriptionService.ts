@@ -351,6 +351,16 @@ const parseChunkTranscriptionText = (response: { status: number; body: string })
 };
 
 const stitchChunkTexts = (texts: string[]): string => texts.join(' ').replace(/\s+/g, ' ').trim();
+const promptWords = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** The answer holds only the prompt's own words (the dictionary sent back), no speech. */
+export function isPromptEcho(text: string, prompt: string): boolean {
+  const heard = promptWords(text);
+  if (!prompt || heard.length === 0) return false;
+  const given = new Set([...promptWords(prompt), 'context']);
+  return heard.every((word) => given.has(word));
+}
+
 // Parts sent to a key's provider at once: fewer than Cloud's, to stay inside its rate limits.
 const PROVIDER_PART_CONCURRENCY = 3;
 
@@ -933,11 +943,14 @@ export class TranscriptionService {
   /**
    * A key's transcription of a recording longer than its provider takes in one upload: 2-minute
    * WAV parts, a few at a time, joined in order. A silent part adds nothing; all silent is no speech.
+   * OpenAI's gpt-4o models sometimes answer a 2-minute part with the dictionary prompt instead of
+   * the speech (seen on the A73, 3 Dec): such a part is sent once more without the prompt.
    */
   private static async transcribeProviderParts(
     audioUri: string,
-    transcribePart: (uri: string, index: number) => Promise<{ text: string }>,
+    transcribePart: (uri: string, index: number, withPrompt: boolean) => Promise<{ text: string }>,
     request: TranscriptionRequest,
+    prompt: string,
   ): Promise<{ text: string; duration: number }> {
     const { chunks, durationMs } = await AudioTools.splitToChunks(
       audioUri,
@@ -960,7 +973,12 @@ export class TranscriptionService {
           const index = nextIndex++;
           if (index >= chunks.length) return;
           try {
-            texts[index] = (await transcribePart(chunks[index], index)).text;
+            let { text } = await transcribePart(chunks[index], index, true);
+            if (isPromptEcho(text, prompt)) {
+              dlog.warn('dict', 'provider.part_echo', { index });
+              ({ text } = await transcribePart(chunks[index], index, false));
+            }
+            texts[index] = text;
           } catch (error) {
             if ((error as { code?: unknown })?.code === 'NO_SPEECH') {
               silence ??= error;
@@ -1233,17 +1251,18 @@ export class TranscriptionService {
         ) {
           const parts = await this.transcribeProviderParts(
             audioUri,
-            (part, index) =>
+            (part, index, withPrompt) =>
               transcribeWithProvider({
                 route,
                 audioUri: part,
                 fileName: `part-${index}.wav`,
                 mimeType: 'audio/wav',
                 language,
-                prompt: prompt || undefined,
+                prompt: (withPrompt && prompt) || undefined,
                 ...transcriptionLifecycle.signalOptions(request),
               }),
             request,
+            prompt,
           );
           dlog.info('dict', 'provider.parts', {
             run: runFor(recoveryJobId),
