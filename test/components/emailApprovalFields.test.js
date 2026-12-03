@@ -209,6 +209,38 @@ test("a line break in Subject becomes a space in the outgoing preview", async (t
   );
   assert.deepEqual(patches.at(-1), { subject: "Q3 Bcc: evil@attacker.test" });
   assert.ok(container.textContent.includes("Q3 Bcc: evil@attacker.test"));
+  assert.ok(container.textContent.includes("connectors.approval.sendsAs"));
+  // The field is described by the preview, and its label is a live region.
+  const subject = field(container, "subjectLabel");
+  const previewId = subject.getAttribute("aria-describedby");
+  assert.ok(previewId);
+  const preview = findElement(container, (element) => element.getAttribute?.("id") === previewId);
+  assert.ok(preview.textContent.includes("Q3 Bcc: evil@attacker.test"));
+  const status = findElement(container, (element) => element.getAttribute?.("role") === "status");
+  assert.equal(status.textContent, "connectors.approval.sendsAs");
+});
+
+test("characters that draw nothing are dropped without a preview, since the field looks the same", async (t) => {
+  const { container, patches } = await mountEditor(t);
+  const subject = field(container, "subjectLabel");
+  const status = findElement(container, (element) => element.getAttribute?.("role") === "status");
+  assert.ok(status, "the live region is mounted before anything is announced");
+
+  await React.act(async () => type(subject, "Hello\u200b team\u00ad\u2060"));
+  assert.deepEqual(patches.at(-1), { subject: "Hello team" });
+  assert.equal(subject.value, "Hello\u200b team\u00ad\u2060");
+  assert.equal(container.textContent.includes("connectors.approval.sendsAs"), false);
+  assert.equal(subject.getAttribute("aria-describedby"), null);
+  assert.equal(status.textContent, "");
+});
+
+test("a direction mark dropped from right-to-left text shows the preview, since order can change", async (t) => {
+  const { container, patches } = await mountEditor(t);
+  const subject = field(container, "subjectLabel");
+  await React.act(async () => type(subject, "\u05E9\u05DC\u05D5\u05DD \u200eC++"));
+  assert.deepEqual(patches.at(-1), { subject: "\u05E9\u05DC\u05D5\u05DD C++" });
+  assert.ok(container.textContent.includes("connectors.approval.sendsAs"));
+  assert.ok(subject.getAttribute("aria-describedby"));
 });
 
 test("Cc stays out of the way unless the email has one", async (t) => {

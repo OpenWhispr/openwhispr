@@ -6062,7 +6062,8 @@
           "unknown": "Couldn't confirm the changes. Check {{destination}} in Salesforce before trying again."
         },
         "savedLabel": "Saved"
-      }
+      },
+      "sendsAs": "Will be sent as"
     },
     "policyOff": "Connectors are turned off by your organization.",
     "email": {

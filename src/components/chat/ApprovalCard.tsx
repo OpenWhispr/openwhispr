@@ -27,7 +27,7 @@ import {
   salesforceOutcomeKey,
 } from "../../utils/salesforceApprovalFields";
 import { SalesforceApprovalFields } from "./SalesforceApprovalFields";
-import { useApprovalText } from "./useApprovalText";
+import { describedBy, useApprovalText } from "./useApprovalText";
 import { singleLine, withoutHiddenCharacters } from "../../helpers/connectors/outgoingText";
 import { EmailApprovalFields } from "./EmailApprovalFields";
 import { IssueApprovalFields } from "./IssueApprovalFields";
@@ -71,7 +71,8 @@ function BodyField({
       <textarea
         data-approval-field="body"
         aria-label={label}
-        {...(invalidBecause ? { "aria-invalid": true, "aria-describedby": invalidBecause } : {})}
+        {...(invalidBecause ? { "aria-invalid": true } : {})}
+        {...describedBy(invalidBecause, body.describedBy)}
         dir="auto"
         value={body.value}
         onChange={body.onChange}
@@ -290,6 +291,7 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
           <input
             aria-label={t("connectors.approval.titleLabel")}
             className={INLINE_TITLE_FIELD}
+            {...describedBy(title.describedBy)}
             dir="auto"
             value={title.value}
             onChange={title.onChange}

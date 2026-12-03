@@ -1,6 +1,6 @@
 import { useId, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { useApprovalText } from "./useApprovalText";
+import { describedBy, useApprovalText } from "./useApprovalText";
 import {
   singleLineOutgoingText,
   withoutHiddenCharacters,
@@ -54,14 +54,12 @@ function IssueFieldsLayout({
   // Both fields are described by the live notes (who Send notifies), and an
   // invalid one by what blocks Send too.
   const description = (
-    isInvalid: boolean
-  ): { "aria-invalid"?: true; "aria-describedby"?: string } => {
-    const describedBy = [isInvalid ? problemsId : null, notesId].filter(Boolean).join(" ");
-    return {
-      ...(isInvalid ? { "aria-invalid": true } : {}),
-      ...(describedBy ? { "aria-describedby": describedBy } : {}),
-    };
-  };
+    isInvalid: boolean,
+    previewId: string | undefined
+  ): { "aria-invalid"?: true; "aria-describedby"?: string } => ({
+    ...(isInvalid ? { "aria-invalid": true } : {}),
+    ...describedBy(isInvalid && problemsId, notesId, previewId),
+  });
 
   if (!editing) {
     return (
@@ -83,7 +81,7 @@ function IssueFieldsLayout({
       {hasTitle && (
         <input
           aria-label={t("connectors.approval.issue.titleLabel")}
-          {...description(titleInvalid)}
+          {...description(titleInvalid, title.describedBy)}
           type="text"
           className={INLINE_TITLE_FIELD}
           dir="auto"
@@ -96,7 +94,7 @@ function IssueFieldsLayout({
         aria-label={t(
           hasTitle ? "connectors.approval.issue.bodyLabel" : "connectors.approval.comment.bodyLabel"
         )}
-        {...description(bodyInvalid)}
+        {...description(bodyInvalid, body.describedBy)}
         className={INLINE_TEXT_FIELD}
         dir="auto"
         value={body.value}

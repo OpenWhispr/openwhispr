@@ -6062,7 +6062,8 @@
           "unknown": "Die Änderungen konnten nicht bestätigt werden. Prüfe {{destination}} in Salesforce, bevor du es erneut versuchst."
         },
         "savedLabel": "Gespeichert"
-      }
+      },
+      "sendsAs": "Wird so gesendet"
     },
     "policyOff": "Konnektoren wurden von deiner Organisation deaktiviert.",
     "email": {

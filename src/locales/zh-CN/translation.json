@@ -5702,7 +5702,8 @@
           "unknown": "无法确认更改。重试前请在Salesforce中检查{{destination}}。"
         },
         "savedLabel": "已保存"
-      }
+      },
+      "sendsAs": "将按此发送"
     },
     "policyOff": "您的组织已关闭连接器。",
     "email": {

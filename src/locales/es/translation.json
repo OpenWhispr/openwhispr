@@ -5776,7 +5776,8 @@
           "unknown": "No se pudieron confirmar los cambios. Revisa {{destination}} en Salesforce antes de volver a intentarlo."
         },
         "savedLabel": "Guardado"
-      }
+      },
+      "sendsAs": "Se enviará así"
     },
     "policyOff": "Tu organización ha desactivado los conectores.",
     "email": {

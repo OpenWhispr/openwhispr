@@ -5702,7 +5702,8 @@
           "unknown": "変更を確認できませんでした。再試行する前にSalesforceで{{destination}}を確認してください。"
         },
         "savedLabel": "保存済み"
-      }
+      },
+      "sendsAs": "送信される内容"
     },
     "policyOff": "組織によってコネクタが無効にされています。",
     "email": {
