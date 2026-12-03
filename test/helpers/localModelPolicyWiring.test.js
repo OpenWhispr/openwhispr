@@ -132,8 +132,6 @@ const managed = (allowedLocalModels, updatedAt = "2026-11-02T00:00:00.000Z") =>
     },
   });
 
-const LLM_MODEL = "qwen3.5-0.8b-q4_k_m";
-
 function nativeServer() {
   return {
     stops: 0,

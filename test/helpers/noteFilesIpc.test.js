@@ -16,10 +16,11 @@ const handlers = new Map();
 const sessionOwners = createSessionOwners();
 const openedPaths = [];
 const tokenState = { token: "test-token", generation: 1 };
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-note-files-scope-"));
 
 const electronStub = {
   app: {
-    getPath: () => os.tmpdir(),
+    getPath: () => userData,
     getName: () => "test",
     getVersion: () => "0.0.0",
     isPackaged: false,
@@ -73,14 +74,6 @@ Module._load = function loadWithElectronStub(request, parent, isMain) {
       get: () => tokenState.token,
       getState: () => ({ ...tokenState }),
       subscribe: () => () => {},
-    };
-  }
-  if (parent?.filename === handlersModulePath && request === "./accountScopeBinding") {
-    return {
-      ...originalLoad.call(this, request, parent, isMain),
-      read: () => null,
-      persist: () => {},
-      clear: () => {},
     };
   }
   if (request === "./debugLogger" || request === "../helpers/debugLogger") {
@@ -173,7 +166,7 @@ function makeDatabase() {
     getNotesForMirror: (ids) =>
       state.notes.filter((note) => ids.includes(note.id) && inScope(note)),
     getLegacyMirrorFolderNames: () => state.folders.map((row) => row.name),
-    getNotesForMirrorDeletion: (filter) =>
+    getNotesForMirrorDeletion: ({ remoteDeletionConfirmed: _confirmed, ...filter }) =>
       state.notes.filter(
         (note) =>
           inScope(note) && Object.entries(filter).every(([field, value]) => note[field] === value)
@@ -258,6 +251,7 @@ test.before(() => {
 
 test.after(() => {
   Module._load = originalLoad;
+  fs.rmSync(userData, { recursive: true, force: true });
 });
 
 function registerHandlers() {
@@ -273,6 +267,7 @@ function registerHandlers() {
 }
 
 test.beforeEach(() => {
+  require("../../src/helpers/accountScopeBinding").clear();
   basePath = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-note-files-ipc-"));
   target.databaseManager = makeDatabase();
   target._noteFilesSync = undefined;
@@ -1324,6 +1319,7 @@ for (const channel of [
     }));
     db.activeAccountId = "account-a";
     if (channel === "delete-account-data") {
+      require("../../src/helpers/accountScopeBinding").persist("account-a", tokenState.token);
       for (const note of db.state.notes) note.account_id = "account-a";
     }
     const lastNote = db.state.notes.at(-1);
@@ -1366,6 +1362,7 @@ for (const channel of [
     db.deleteAccountData = () => ({
       deletedNoteIds: removeFolder().noteIds,
       deletedTranscriptionIds: [],
+      relocatedNotes: [],
     });
     db.deleteFolder = removeFolder;
     db.hardDeleteFolder = removeFolder;
@@ -1376,9 +1373,10 @@ for (const channel of [
       return { ...result, deletedNoteIds: result.noteIds };
     };
     await invoke("note-files-set-enabled", true, basePath, { skipRebuild: true });
-    if (channel === "delete-account-data")
-      await invoke(channel, "account-a", tokenState.generation);
-    else
+    if (channel === "delete-account-data") {
+      const result = await invoke(channel, "account-a", tokenState.generation);
+      assert.equal(result.success, true, result.error);
+    } else
       await invoke(channel, channel.includes("note") ? 51 : channel === "db-purge-space" ? 2 : 10);
     await settle();
     assert.equal(fs.existsSync(oldFile), false);
@@ -1609,6 +1607,36 @@ test("before-quit stops in-flight meeting starts before closing the meeting audi
   await settle();
   assert.deepEqual(order, ["stopStarts:begin", "stopStarts:end", "audit:close"]);
   assert.equal(exited, true);
+});
+
+test("after a remote deletion and guest transition, SQLite and the mirror remove the same note", async (t) => {
+  const db = useRealDatabase(t);
+  if (!db) return;
+  const previous = process.env.OPENWHISPR_API_URL;
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENWHISPR_API_URL;
+    else process.env.OPENWHISPR_API_URL = previous;
+  });
+  process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
+  const generation = tokenState.generation;
+  assert.equal((await invoke("set-active-account-scope", "departing", generation)).success, true);
+  const note = db.saveNote("My note", "local body", "personal").note;
+  await enableMirror();
+  const file = fileOf(note.id);
+  t.mock.method(electronStub.net, "fetch", async () => Response.json({ success: true }));
+  const remote = await invoke("cloud-api-request", {
+    path: "/api/auth/delete-account",
+    method: "DELETE",
+    expectedAuthGeneration: generation,
+  });
+  assert.equal(remote.success, true, remote.error);
+  assert.equal((await invoke("set-active-account-scope", null, generation)).success, true);
+  const result = await invoke("delete-account-data", "departing", generation);
+  assert.equal(result.success, true, result.error);
+  await settle();
+  assert.equal(db.activeAccountId, null);
+  assert.deepEqual(db.getExistingNoteIds([note.id]), []);
+  assert.equal(fs.existsSync(file), false);
 });
 
 test("real local folder deletion cleans unmigrated tombstones omitted from live result IDs", async (t) => {

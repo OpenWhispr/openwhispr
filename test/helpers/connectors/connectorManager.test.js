@@ -1840,6 +1840,34 @@ test("disconnectAll disconnects every connector that can revoke, as removing all
   assert.deepEqual(options.at(-1), { erasingDevice: false, removingAll: true });
 });
 
+test("account deletion clears only the departing account's connectors after the session ends", async () => {
+  const credentials = memoryCredentials({ accessToken: "mine" }, { connectorId: "fake" });
+  credentials.replace("acct-2", "fake", { accessToken: "theirs" }, 0);
+  credentials.switchAccount(null);
+  const revoked = [];
+  const { manager } = await setup(
+    connectable({
+      async revoke(credential, options) {
+        revoked.push([credential.accessToken, options]);
+      },
+    }),
+    undefined,
+    { credentials, getAccountId: () => null }
+  );
+
+  assert.deepEqual(await manager.disconnect("fake"), {
+    status: "unavailable",
+    reason: "signed_out",
+  });
+  await manager.disconnectAll();
+  assert.deepEqual(revoked, []);
+  await manager.disconnectAll({ erasingDevice: false }, "acct-1");
+
+  assert.deepEqual(revoked, [["mine", { erasingDevice: false, removingAll: true }]]);
+  assert.equal(credentials.read("acct-1", "fake"), null);
+  assert.equal(credentials.read("acct-2", "fake").credential.accessToken, "theirs");
+});
+
 test("revokeAllStored (Reset app data) revokes every account's login with no one signed in", async () => {
   const credentials = memoryCredentials({ accessToken: "mine" }, { connectorId: "fake" });
   credentials.replace("acct-2", "fake", { accessToken: "theirs" }, 0);

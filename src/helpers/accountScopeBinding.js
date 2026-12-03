@@ -11,6 +11,8 @@ const path = require("path");
 const debugLogger = require("./debugLogger");
 
 const BINDING_VERSION = 1;
+// A failed disk write must not undo verification for this running session.
+let pendingWrite = null;
 
 const bindingFile = () => path.join(app.getPath("userData"), "account-scope-binding.json");
 
@@ -64,6 +66,7 @@ function matchesActiveAccountScope(expected, current) {
 }
 
 function read() {
+  if (pendingWrite) return pendingWrite;
   try {
     const parsed = JSON.parse(fs.readFileSync(bindingFile(), "utf8"));
     return parsed && typeof parsed === "object" ? parsed : null;
@@ -76,18 +79,22 @@ function read() {
 }
 
 function persist(accountId, token) {
+  pendingWrite = { version: BINDING_VERSION, accountId, tokenHash: hashToken(token) };
+  retryPendingWrite();
+}
+
+function retryPendingWrite() {
+  if (!pendingWrite) return;
   try {
-    fs.writeFileSync(
-      bindingFile(),
-      JSON.stringify({ version: BINDING_VERSION, accountId, tokenHash: hashToken(token) }),
-      { mode: 0o600 }
-    );
+    fs.writeFileSync(bindingFile(), JSON.stringify(pendingWrite), { mode: 0o600 });
+    pendingWrite = null;
   } catch (err) {
     debugLogger.error("accountScopeBinding.persist failed", { error: err?.message });
   }
 }
 
 function clear() {
+  pendingWrite = null;
   try {
     fs.rmSync(bindingFile(), { force: true });
   } catch (err) {
@@ -102,6 +109,7 @@ module.exports = {
   matchesActiveAccountScope,
   persist,
   read,
+  retryPendingWrite,
   resolveActiveAccountScope,
   resolveBootAccountScope,
 };

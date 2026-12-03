@@ -311,6 +311,103 @@ test("a credential replaced while its owner is looked up is not scoped", async (
   assert.deepEqual(databaseScopes, []);
 });
 
+test("a newer guest verdict supersedes a pending lookup for the same credential", async (t) => {
+  t.after(() => {
+    sessionOwners.server = null;
+  });
+  tokenState = { token: "session-expiring", generation: 101 };
+  const answer = deferred();
+  sessionOwners.server = () => answer.promise;
+  const pending = setScope("expiring", 101);
+  assert.deepEqual(await setScope(null, 101), { success: true });
+  answer.resolve();
+  assert.equal((await pending).code, "AUTH_CONTEXT_CHANGED");
+  assert.equal(await getScope(), null);
+  assert.equal(databaseManager.activeAccountId, null);
+});
+
+test("self-hosted sign-in uses the renderer's session route", async (t) => {
+  const previous = process.env.AUTH_URL;
+  t.after(() => {
+    if (previous === undefined) delete process.env.AUTH_URL;
+    else process.env.AUTH_URL = previous;
+  });
+  const answer = sessionOwners.answer.bind(sessionOwners);
+  t.mock.method(sessionOwners, "answer", (url, init) => {
+    if (String(url).endsWith("/get-session") && new URL(url).pathname !== "/api/auth/get-session")
+      return new Response(null, { status: 404 });
+    return answer(url, init);
+  });
+  for (const suffix of ["", "/", "/api/auth"]) {
+    process.env.AUTH_URL = `https://auth.example.test${suffix}`;
+    tokenState = { token: `self-hosted-${suffix}`, generation: tokenState.generation + 1 };
+    assert.deepEqual(await setScope("self-hosted", tokenState.generation), { success: true });
+  }
+});
+
+function trackLocalAccountCleanup(t) {
+  const deleted = [];
+  t.after(() => {
+    delete databaseManager.deleteAccountData;
+    delete connectorManager.disconnectAll;
+  });
+  connectorManager.disconnectAll = async () => {};
+  databaseManager.deleteAccountData = (id) => {
+    deleted.push(id);
+    return { deletedNoteIds: [], relocatedNotes: [], deletedTranscriptionIds: [] };
+  };
+  return deleted;
+}
+
+test("a failed binding write keeps the verified account eligible for cleanup", async (t) => {
+  const deleted = trackLocalAccountCleanup(t);
+  tokenState = { token: "disk-unavailable", generation: 105 };
+  const write = fs.writeFileSync;
+  const failedWrite = t.mock.method(fs, "writeFileSync", (file, ...args) => {
+    if (path.basename(file) === "account-scope-binding.json") throw new Error("disk unavailable");
+    return write(file, ...args);
+  });
+  assert.deepEqual(await setScope("disk-unavailable", 105), { success: true });
+  assert.deepEqual(await getScope(), { accountId: "disk-unavailable", authGeneration: 105 });
+  assert.equal(
+    (await handlers.get("delete-account-data")({}, "disk-unavailable", 105)).success,
+    true
+  );
+  assert.deepEqual(deleted, ["disk-unavailable"]);
+  failedWrite.mock.restore();
+  assert.deepEqual(await setScope("disk-unavailable", 105), { success: true });
+  const saved = fs.readFileSync(path.join(userDataDirectory, "account-scope-binding.json"), "utf8");
+  assert.equal(JSON.parse(saved).accountId, "disk-unavailable");
+});
+
+test("remote deletion still permits matching cleanup after a guest verdict", async (t) => {
+  const deleted = trackLocalAccountCleanup(t);
+  const previous = process.env.OPENWHISPR_API_URL;
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENWHISPR_API_URL;
+    else process.env.OPENWHISPR_API_URL = previous;
+  });
+  process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
+  tokenState = { token: "remote-deletion", generation: 106 };
+  assert.deepEqual(await setScope("departing", 106), { success: true });
+  t.mock.method(electronStub.net, "fetch", async () => Response.json({ success: true }));
+  const request = {
+    method: "DELETE",
+    path: "/api/auth/delete-account",
+    expectedAuthGeneration: 106,
+  };
+  const remote = await handlers.get("cloud-api-request")({}, request);
+  assert.equal(remote.success, true);
+  assert.deepEqual(await setScope(null, 106), { success: true });
+  const cleanup = handlers.get("delete-account-data");
+  assert.equal((await cleanup({}, "other", 106)).code, "ACCOUNT_MISMATCH");
+  assert.equal((await cleanup({}, "departing", 106)).success, true);
+  assert.equal((await cleanup({}, "departing", 106)).code, "ACCOUNT_MISMATCH");
+  assert.deepEqual(deleted, ["departing"]);
+  const unverified = await handlers.get("cloud-api-request")({}, request);
+  assert.equal(unverified.requestSent, false);
+});
+
 test("account deletion is refused for an account the bearer wasn't verified for", async (t) => {
   t.after(() => {
     delete connectorManager.disconnectAll;
