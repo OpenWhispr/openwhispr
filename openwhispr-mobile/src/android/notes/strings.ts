@@ -207,7 +207,8 @@ export const notesEnglish = {
   transcribeFailedCloud: 'Couldn’t transcribe this recording',
   transcribeFailedCloudBody: 'Your recording is safe in this note. Try again to transcribe it.',
   savedForLater: 'Saved for later',
-  savedForLaterBody: 'The {{count}}-minute recording is kept in this note. It isn’t transcribed yet.',
+  savedForLaterBody:
+    'The {{count}}-minute recording is kept in this note. It isn’t transcribed yet.',
   savedForLaterBodyShort: 'The recording is kept in this note. It isn’t transcribed yet.',
   transcribeNow: 'Transcribe now',
   rowTranscribingOnPhone: 'Transcribing on this phone',
