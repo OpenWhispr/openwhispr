@@ -966,8 +966,8 @@ class IPCHandlers {
     }
   }
 
-  createFolderWithEffects(name, spaceId, parentFolderId) {
-    const result = this.databaseManager.createFolder(name, spaceId, parentFolderId);
+  createFolderWithEffects(name, spaceId, parentFolderId, destination) {
+    const result = this.databaseManager.createFolder(name, spaceId, parentFolderId, destination);
     if (result?.success && result?.folder) {
       setImmediate(() => {
         broadcastToWindows("folder-created", result.folder);
@@ -3819,7 +3819,7 @@ class IPCHandlers {
     ipcMain.handle("db-create-folder", (_event, name, spaceId, writeGuard, parentFolderId) =>
       isStaleNoteWrite(writeGuard)
         ? { success: false, error: "Account changed" }
-        : this.createFolderWithEffects(name, spaceId, parentFolderId)
+        : this.createFolderWithEffects(name, spaceId, parentFolderId, writeGuard?.destination)
     );
 
     ipcMain.handle("db-delete-folder", async (event, id) => {

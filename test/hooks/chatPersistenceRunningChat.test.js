@@ -569,7 +569,7 @@ for (const failure of ["owned elsewhere", "claim rejected"]) {
   });
 }
 
-test("Stop during an approved note save holds regeneration until its receipt is recorded", async (t) => {
+async function startApprovedSave(t) {
   const h = await mountPersistence(t, { streaming: true, agent: true });
   const note = { id: 1, space_id: 1, title: "Plan", content: "Before", is_shared: 1 };
   let finish;
@@ -616,12 +616,31 @@ test("Stop during an approved note save holds regeneration until its receipt is 
     sending = h.current().send("Update my plan");
     for (let i = 0; i < 20 && !finish; i++) await new Promise(setImmediate);
     assert.ok(finish);
+  });
+  return { h, note, sending, finish, runs: () => runs };
+}
+
+test("unmount during Save holds the conversation until its receipt is recorded", async (t) => {
+  const { h, sending, finish } = await startApprovedSave(t);
+  const id = h.current().conversationId;
+  await h.unmount();
+  await sending;
+  assert.equal((await h.db.api.claimAgentConversation(id, "peer")).owned, false);
+  finish();
+  await new Promise(setImmediate);
+  assert.equal(JSON.parse(h.db.rows.at(-1).metadata).toolCalls[0].metadata.status, "saved");
+  assert.equal((await h.db.api.claimAgentConversation(id, "peer")).owned, true);
+});
+
+test("Stop during an approved note save holds regeneration until its receipt is recorded", async (t) => {
+  const { h, note, sending, finish, runs } = await startApprovedSave(t);
+  await h.act(async () => {
     h.current().cancel();
     await sending;
   });
   const regenerate = () => h.act(() => h.current().regenerate(h.current().messages.at(-1)));
   await regenerate();
-  assert.equal(runs, 1);
+  assert.equal(runs(), 1);
   const id = h.current().conversationId;
   assert.equal((await h.db.api.claimAgentConversation(id, "peer")).owned, false);
   // The note IPC can settle while its history update is still in flight.

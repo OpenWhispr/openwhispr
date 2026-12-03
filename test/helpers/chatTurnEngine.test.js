@@ -56,6 +56,69 @@ async function setup(t, { electronAPI, initialStorage, options } = {}) {
   };
 }
 
+for (const stage of ["folder", "note"]) {
+  test(`Stop during a private ${stage} write records only what committed`, async (t) => {
+    const entered = Promise.withResolvers();
+    const released = Promise.withResolvers();
+    const writes = [];
+    async function commit(kind) {
+      if (stage === kind) {
+        entered.resolve();
+        await released.promise;
+      }
+      writes.push(kind);
+    }
+    const { engine, service, vite } = await setup(t, {
+      electronAPI: {
+        getPrivateSpaceId: async () => 1,
+        getSpaces: async () => [{ id: 1, kind: "private" }],
+        getFolders: async () => [],
+        createFolder: async () => {
+          await commit("folder");
+          return { success: true, folder: { id: 7 } };
+        },
+        saveNote: async () => {
+          await commit("note");
+          return { success: true, note: { title: "Plan", space_id: 1, id: 5 } };
+        },
+      },
+      options: { allowInteractions: true },
+    });
+    const { syncService } = await vite.ssrLoadModule("/services/SyncService.ts");
+    const { wroteNoteOrFolder } = await vite.ssrLoadModule("/components/chat/noteCardRecord.ts");
+    t.mock.method(syncService, "debouncedPush", () => {});
+    t.mock.method(service, "processTextStreamingAI", async function* (_m, _n, _p, _c, tools) {
+      const args = { title: "Plan", folder: "Project", content: "Draft" };
+      yield {
+        type: "tool_calls",
+        calls: [{ id: "c", name: "create_note", arguments: JSON.stringify(args) }],
+      };
+      await tools.create_note.execute(args, { toolCallId: "c", messages: [] });
+    });
+    let recorded;
+    const sending = engine.send("Create a note", [], {
+      persistAssistantMessage: (_id, _content, calls) => {
+        recorded = calls;
+      },
+    });
+    await entered.promise;
+    engine.cancel({ explicit: true });
+    await sending;
+    released.resolve();
+    await flush();
+    assert.deepEqual(writes, stage === "folder" ? ["folder"] : ["folder", "note"]);
+    const [call] = recorded;
+    assert.equal(wroteNoteOrFolder(call), true);
+    if (stage === "folder") {
+      assert.equal(call.failed, true);
+      assert.deepEqual(call.metadata, { createdFolder: "Project" });
+    } else {
+      assert.equal(call.metadata.id, 5);
+      assert.equal(call.status, "completed");
+    }
+  });
+}
+
 for (const explicit of [true, false]) {
   test(`${explicit ? "explicit" : "implicit"} cancellation preserves its partial persistence contract`, async (t) => {
     const fixture = await setup(t);

@@ -1856,6 +1856,64 @@ test("renaming a destination between approval and IPC refuses the old label", as
   assert.equal(db.getNote(note.id).folder_id, null);
 });
 
+test("a late rename refuses the approved folder itself before creating or moving a note", async (t) => {
+  const db = setup(t);
+  if (!db) return;
+  const { TEAM_SPACE, joinTeamSpace } = require("./harness/teamSpace");
+  const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
+  const team = joinTeamSpace(db, null);
+  const parent = db.createFolder("Projects", team.id).folder;
+  const note = db.saveNote("Plan", "Draft", "personal", null, null, null, team.id).note;
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        getNoteWriteGuard: async () => invoke("get-note-write-guard"),
+        getSpaces: async () => db.getSpaces(),
+        getNote: async (id) => db.getNote(id),
+        getFolders: async (spaceId) => db.getFolders(spaceId),
+        createFolder: async (name, spaceId, guard, parentId) => {
+          if (parentId != null) db.renameFolder(parentId, "Archive");
+          else db.upsertSpaceFromCloud({ ...TEAM_SPACE, name: "Design" });
+          return invoke("db-create-folder", name, spaceId, guard, parentId);
+        },
+        saveNote: async (...args) => invoke("db-save-note", ...args),
+        updateNote: async (...args) => invoke("db-update-note", ...args),
+      },
+    },
+  });
+  const vite = await createRendererServer(t, {
+    mockModules: { "/SyncService.js": "export const syncService = { debouncedPush() {} };" },
+  });
+  const { createCreateNoteTool } = await vite.ssrLoadModule("/services/tools/createNoteTool.ts");
+  const { createUpdateNoteTool } = await vite.ssrLoadModule("/services/tools/updateNoteTool.ts");
+  const approvals = await vite.ssrLoadModule("/stores/noteApprovalStore.ts");
+  const scope = { spaceIds: [team.id], askApproval: true };
+  for (const [tool, args] of [
+    [
+      createCreateNoteTool(scope),
+      { title: "Proposal", content: "New", space: team.name, folder: "Projects / Planning" },
+    ],
+    [createUpdateNoteTool(scope), { id: note.id, folder: "Planning" }],
+  ]) {
+    const context = noteTurnContext(new AbortController().signal);
+    context.onApprovalRequested = () => {
+      const card = Object.values(approvals.useNoteApprovalStore.getState().entries).find(
+        (entry) => entry.toolCallId === context.toolCallId
+      );
+      void approvals.saveNoteApproval(card.key);
+    };
+    const { data } = await tool.execute(args, context);
+    assert.equal(data.status, "outdated");
+    assert.equal(data.createdFolder, undefined);
+    assert.deepEqual(
+      db.getFolders(team.id).map((folder) => folder.id),
+      [parent.id]
+    );
+  }
+  assert.equal(db.getNote(note.id).folder_id, null);
+  assert.equal(db.db.prepare("SELECT COUNT(*) AS n FROM notes").get().n, 1);
+});
+
 test("a share confirmed after the assistant read a private note prevents an automatic edit", async (t) => {
   const db = setup(t);
   if (!db) return;

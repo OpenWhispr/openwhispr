@@ -195,6 +195,42 @@ test("a revoked remote share never opts an unshared note into sync", async (t) =
   assert.deepEqual(pushes, []);
 });
 
+for (const outcome of ["revoked", "unavailable"]) {
+  test(`a remote share ${outcome} during an approved move never enables sync`, async (t) => {
+    const { database, privateId, tools, context, nextCard, approvals, pushes } = await setup(t);
+    const note = database.saveNote("Plan", "Before", "personal", null, null, null, privateId).note;
+    database.updateNoteCloudId(note.id, "cloud-plan");
+    const api = globalThis.window.electronAPI;
+    let visibility = "link";
+    api.cloudApiRequest = async () => {
+      if (visibility === "private" && outcome === "unavailable") throw new Error("Offline");
+      return {
+        success: true,
+        data: { share: { visibility }, access: { my_permission: "owner", grants: [] } },
+      };
+    };
+    api.createFolder = async (name, spaceId) => {
+      visibility = "private";
+      return database.createFolder(name, spaceId);
+    };
+    const shown = nextCard();
+    const running = tools()
+      .get("update_note")
+      .execute({ id: note.id, content: "After", folder: "Plans" }, context());
+    await approvals.saveNoteApproval((await shown).key);
+    const { data } = await running;
+    assert.equal(data.status, outcome === "revoked" ? "outdated" : "failed");
+    assert.equal(data.createdFolder, "Plans");
+    const current = database.getNote(note.id);
+    assert.equal(current.content, "Before");
+    assert.equal(current.folder_id, note.folder_id);
+    assert.equal(current.is_shared, 0);
+    assert.deepEqual(database.getPendingNotes("syncable"), []);
+    assert.deepEqual(database.getNoteUndos(), []);
+    assert.deepEqual(pushes, []);
+  });
+}
+
 for (const sharing of ["local", "remote"]) {
   test(`a ${sharing} share during private folder creation refuses the edit and reports the folder`, async (t) => {
     const { database, privateId, tools, context, pushes } = await setup(t);

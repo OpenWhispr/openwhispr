@@ -5597,9 +5597,13 @@ class DatabaseManager {
     if (!expected) return true;
     if (!folder || folder.name !== expected.name || folder.parent_folder_id !== expected.parentId)
       return false;
+    if (expected.parentId == null) return true;
+    const parent = this._getFolderInAccountScope(expected.parentId);
     return (
-      expected.parentId == null ||
-      this._getFolderInAccountScope(expected.parentId)?.name === expected.parentName
+      parent?.space_id === spaceId &&
+      parent.name === expected.parentName &&
+      parent.parent_folder_id == null &&
+      !this._folderDeletePending(parent)
     );
   }
 
@@ -6230,12 +6234,21 @@ class DatabaseManager {
     }
   }
 
-  createFolder(name, spaceId = null, parentFolderId = null) {
-    try {
-      if (!this.db) throw new Error("Database not initialized");
+  createFolder(name, spaceId = null, parentFolderId = null, destination) {
+    const insert = () => {
       const trimmed = (name || "").trim();
       if (!trimmed) return { success: false, error: "Folder name is required" };
       if (spaceId == null) spaceId = this.getPrivateSpaceId();
+      if (
+        destination &&
+        !this.matchesNoteDestination(
+          spaceId,
+          { name: trimmed, parent_folder_id: parentFolderId },
+          destination
+        )
+      ) {
+        return { success: false, error: "Note destination changed" };
+      }
       if (!this.getSpace(spaceId)) {
         return { success: false, error: "Space not found" };
       }
@@ -6270,6 +6283,10 @@ class DatabaseManager {
         .prepare("SELECT * FROM folders WHERE id = ?")
         .get(result.lastInsertRowid);
       return { success: true, folder };
+    };
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      return destination ? this.db.transaction(insert).immediate() : insert();
     } catch (error) {
       debugLogger.error("Error creating folder", { error: error.message }, "notes");
       throw error;

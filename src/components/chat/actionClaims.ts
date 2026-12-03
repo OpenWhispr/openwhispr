@@ -58,7 +58,7 @@ const KINDS: Record<
     // A note card the user declined (or that saved nothing) created no note.
     did: (call) =>
       call.name === "create_note"
-        ? call.status === "completed" && (resultStatus(call) ?? "saved") === "saved"
+        ? !call.failed && call.status === "completed" && (resultStatus(call) ?? "saved") === "saved"
         : wentOut(call),
   },
   connect: {

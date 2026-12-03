@@ -39,7 +39,6 @@ import {
   wroteNoteOrFolder,
 } from "./noteCardRecord";
 import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
-import { approvalKey } from "../../stores/connectorApprovalStore";
 import { getUsageState } from "../../lib/usageStore";
 import { readIsSubscribed } from "../../lib/subscriptionFlag";
 import { hasConnectorPlan } from "../../utils/connectorEligibility";
@@ -1130,12 +1129,7 @@ export function createChatTurnEngine(
       const toolContext = (id: string, signal?: AbortSignal) => {
         const toolCallId = currentToolCallId(id);
         const context = toolScope.createContext({ messageId: assistantId, toolCallId, signal });
-        context.onAborted = (completion) => {
-          const key = approvalKey(assistantId, toolCallId);
-          if (useNoteApprovalStore.getState().entries[key]?.state === "saving") {
-            holdForNoteReceipt?.(completion);
-          }
-        };
+        context.holdForNoteReceipt = holdForNoteReceipt;
         return context;
       };
       let reasoning = "";
@@ -1273,9 +1267,9 @@ export function createChatTurnEngine(
           scheduleContentFlush();
         }
         // Stop withdraws a pending card, but a save in progress can still succeed or fail.
-        const name = toolCalls.find((call) => call.id === id)?.name;
+        const current = toolCalls.find((call) => call.id === id);
+        const name = current?.name;
         const noteCard = name && result.success ? noteCardRecordFrom(name, result.data) : null;
-        if (cancelled() && name && !SKILL_CARD_TOOLS.has(name) && !noteCard) return;
         const metadata =
           (result.success || (name && createdNoteFolder(name, result.data))) &&
           result.data &&
@@ -1288,10 +1282,13 @@ export function createChatTurnEngine(
           ...(metadata && !isQueryResultData(metadata) ? { metadata } : {}),
           ...(result.success ? {} : { failed: true }),
         };
+        const noteReceipt = noteCard || (current && wroteNoteOrFolder({ ...current, ...patch }));
+        if (noteReceipt && !result.success) patch.status = "error";
+        if (cancelled() && name && !SKILL_CARD_TOOLS.has(name) && !noteReceipt) return;
         turnHooks.annotate?.(id, patch);
         const call = toolCalls.find((call) => call.id === id);
         // Keep the settled receipt even if Stop discards the partial answer or already saved it.
-        if (call && (noteCard || readSkillCardRecord(call)?.status === "saved")) {
+        if (call && (noteReceipt || readSkillCardRecord(call)?.status === "saved")) {
           save(
             options?.persistAssistantMessage ?? onTurnCheckpoint ?? onStreamComplete,
             allowInteractions ||

@@ -159,7 +159,12 @@ export function createCreateNoteTool(scope: NoteScope): ToolDefinition {
         if (folderName) {
           const resolved = await resolveFolderId(
             folderName,
-            { createIfMissing: true, writeGuard, signal: context?.signal },
+            {
+              createIfMissing: true,
+              writeGuard,
+              signal: context?.signal,
+              onNoteWrite: context?.onNoteWrite,
+            },
             spaceId
           );
           if (resolved.error) {
@@ -169,14 +174,18 @@ export function createCreateNoteTool(scope: NoteScope): ToolDefinition {
           folderCreated = resolved.created;
         }
 
-        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
+        if (context?.signal.aborted) throw new Error("Note operation cancelled.");
+        context?.onNoteWrite?.();
         const result = await saveNoteIn(title, content, folderId, spaceId, writeGuard);
 
         if (!result.success || !result.note) {
           throw new Error("The note was not saved.");
         }
 
-        await scope.protectNotes?.([result.note]);
+        // Stop prevents model delivery, but cannot undo an already committed write.
+        await scope.protectNotes?.([result.note]).catch((error) => {
+          if (!context?.signal.aborted) throw error;
+        });
         syncService.debouncedPush("note", result.note.id);
 
         const suffix = folderCreated ? ` in new folder "${folderName}"` : "";
@@ -251,12 +260,13 @@ async function createInTeamspace(
     if (!scope.spaceIds.includes(space.id) || !(await teamspaceMatches(space.id, space.name))) {
       return { ok: false, error: "changed" };
     }
+    const approvedGuard = guardApprovedDestination(writeGuard, space.name, folder);
     let folderId: number | null = null;
     if (folderName && folder) {
       const resolved = await resolveApprovedFolder(folderName, space.id, folder, {
         scope,
         messageId: context.messageId,
-        writeGuard,
+        writeGuard: approvedGuard,
       });
       if (resolved.error !== undefined) {
         return { ok: false, error: resolved.changed ? "changed" : "failed" };
@@ -264,13 +274,7 @@ async function createInTeamspace(
       folderId = resolved.folderId;
       folderCreated = resolved.created;
     }
-    const result = await saveNoteIn(
-      title,
-      content,
-      folderId,
-      space.id,
-      guardApprovedDestination(writeGuard, space.name, folder)
-    );
+    const result = await saveNoteIn(title, content, folderId, space.id, approvedGuard);
     if (!result.success || !result.note) {
       return {
         ok: false,

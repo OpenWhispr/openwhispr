@@ -160,6 +160,7 @@ export async function resolveFolderId(
     createIfMissing?: boolean;
     writeGuard?: NoteWriteGuard;
     signal?: AbortSignal;
+    onNoteWrite?: () => void;
     approved?: FolderDestination;
   } = {},
   spaceId: number | null = null
@@ -189,6 +190,7 @@ export async function resolveFolderId(
     return { error: `Folder "${normalized}" not found. ${availableFolders(folders)}` };
   }
 
+  options.onNoteWrite?.();
   const result =
     destination.parentId != null
       ? await window.electronAPI.createFolder(
@@ -200,11 +202,12 @@ export async function resolveFolderId(
       : options.writeGuard
         ? await window.electronAPI.createFolder(normalized, spaceId, options.writeGuard)
         : await window.electronAPI.createFolder(normalized, spaceId);
-  if (options.signal?.aborted) return { error: "Note operation cancelled" };
   if (result.success && result.folder) {
     return { folderId: result.folder.id, created: true };
   }
+  if (options.signal?.aborted) return { error: "Note operation cancelled" };
 
+  if (approved && result.error === changed.error) return changed;
   const retry = await window.electronAPI.getFolders(spaceId);
   const reMatch = findFolder(retry, normalized);
   if (reMatch) return approved ? changed : { folderId: reMatch.id, created: false };

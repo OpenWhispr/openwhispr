@@ -147,10 +147,11 @@ export function useChatPersistence(options: UseChatPersistenceOptions = {}): Cha
       return {
         release: () => releaseConversation(id, ownerId),
         holdForNoteReceipt: (completion: Promise<unknown>) => {
-          noteReceipts.current.set(
-            id,
-            Promise.allSettled([noteReceipts.current.get(id), completion])
-          );
+          const pending = Promise.allSettled([noteReceipts.current.get(id), completion]);
+          noteReceipts.current.set(id, pending);
+          void pending.then(() => {
+            if (noteReceipts.current.get(id) === pending) noteReceipts.current.delete(id);
+          });
         },
         ...(messages ? { messages } : {}),
       };

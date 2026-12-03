@@ -216,7 +216,12 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
           // never drags the note into another space.
           const resolved = await resolveFolderId(
             folderName,
-            { createIfMissing: true, writeGuard, signal: context?.signal },
+            {
+              createIfMissing: true,
+              writeGuard,
+              signal: context?.signal,
+              onNoteWrite: context?.onNoteWrite,
+            },
             note.space_id
           );
           if (resolved.error) {
@@ -226,7 +231,7 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
           folderCreated = resolved.created;
           // A folder lookup or create can outlast the sharing check. A remote
           // change won't necessarily appear in main's local note snapshot.
-          if (note.cloud_id) {
+          if (note.cloud_id && !context?.signal.aborted) {
             const now = await resolveCloudNoteAudience(
               note.cloud_id,
               NoteSharingService.getShareSettings,
@@ -238,7 +243,8 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
           }
         }
 
-        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
+        if (context?.signal.aborted) throw new Error("Note operation cancelled.");
+        context?.onNoteWrite?.();
         const result = await window.electronAPI.updateNote(
           id,
           {
@@ -316,6 +322,13 @@ const sameNote = (a: NoteItem, b: NoteItem): boolean =>
   CARD_FIELDS.every((field) => fieldText(a, field) === fieldText(b, field));
 
 type NoteUpdates = Parameters<typeof window.electronAPI.updateNote>[1];
+
+async function confirmRemoteShare(cloudId: string): Promise<NoteCommitResult> {
+  const now = await resolveCloudNoteAudience(cloudId, NoteSharingService.getShareSettings);
+  if (now.kind === "unknown") return { ok: false, error: "failed" };
+  if (now.kind !== "shared" || !now.remoteShared) return { ok: false, error: "changed" };
+  return { ok: true };
+}
 
 async function folderLabel(note: NoteItem): Promise<string> {
   if (note.folder_id == null) return "";
@@ -403,14 +416,9 @@ async function updateWithApproval(
       }
       if (sharedCloudId) {
         if (current.cloud_id !== sharedCloudId) return { ok: false, error: "changed" };
-        // Sharing may have been revoked while the card waited. Never opt a
-        // private copy into shared sync on the strength of an old lookup.
-        const now = await resolveCloudNoteAudience(
-          sharedCloudId,
-          NoteSharingService.getShareSettings
-        );
-        if (now.kind === "unknown") return { ok: false, error: "failed" };
-        if (now.kind !== "shared" || !now.remoteShared) return { ok: false, error: "changed" };
+        // Refuse a stale card before creating its folder.
+        const confirmed = await confirmRemoteShare(sharedCloudId);
+        if (!confirmed.ok) return confirmed;
       }
       if (
         audience.kind === "team" &&
@@ -418,17 +426,28 @@ async function updateWithApproval(
       ) {
         return { ok: false, error: "changed" };
       }
+      const approvedGuard = guardApprovedDestination(
+        writeGuard,
+        audience.kind === "team" ? audience.spaceName : undefined,
+        folder
+      );
       if (folderName && folder) {
         const resolved = await resolveApprovedFolder(folderName, note.space_id, folder, {
           scope,
           messageId: context.messageId,
-          writeGuard,
+          writeGuard: approvedGuard,
         });
         if (resolved.error !== undefined) {
           return { ok: false, error: resolved.changed ? "changed" : "failed" };
         }
         updates.folder_id = resolved.folderId;
         folderCreated = resolved.created;
+        // A remote revocation during folder resolution won't appear in the
+        // local snapshot. Recheck before enabling shared sync on this copy.
+        if (sharedCloudId) {
+          const confirmed = await confirmRemoteShare(sharedCloudId);
+          if (!confirmed.ok) return confirmed;
+        }
       }
       const result = await window.electronAPI.updateNote(
         note.id,
@@ -445,13 +464,7 @@ async function updateWithApproval(
           expected: note,
           turn: context.messageId,
           ...(sharedCloudId && { sharedCloudId }),
-          ...(writeGuard && {
-            writeGuard: guardApprovedDestination(
-              writeGuard,
-              audience.kind === "team" ? audience.spaceName : undefined,
-              folder
-            ),
-          }),
+          ...(approvedGuard && { writeGuard: approvedGuard }),
         }
       );
       if (!result.success) {

@@ -133,6 +133,7 @@ export function requestNoteApproval(
   if (resolutions.has(key)) {
     return Promise.resolve({ state: "not_saved", reason: "duplicate_tool_call" });
   }
+  context.onNoteWrite?.();
   return new Promise((resolve) => {
     const onAbort = (): void => withdraw(key, "conversation_ended");
     signal.addEventListener("abort", onAbort, { once: true });

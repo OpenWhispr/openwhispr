@@ -27,8 +27,10 @@ export interface ToolExecutionContext {
   toolCallId: string;
   /** Aborts when the turn is cancelled or its conversation ends. */
   signal: AbortSignal;
-  /** A cancelled call releases the model immediately. Its actual result can still be recorded. */
-  onAborted?: (completion: Promise<ToolResult>) => void;
+  /** The chat keeps ownership until a started note write and its receipt settle. */
+  holdForNoteReceipt?: (completion: Promise<unknown>) => void;
+  /** Called before the first card or local mutation, never during sharing lookups. */
+  onNoteWrite?: () => void;
   onApprovalRequested: () => void;
   /**
    * Counts one use of `key` in this turn and reports whether it stays within
@@ -91,13 +93,15 @@ export function executeTool(
   if (!signal) return def.execute(args, context).then(recordResult);
   if (signal.aborted) return Promise.resolve(ABORTED_RESULT);
   return new Promise((resolve, reject) => {
-    let completion: Promise<ToolResult> | undefined;
-    const settleAborted = () => {
-      resolve(ABORTED_RESULT);
-      if (completion) context?.onAborted?.(completion);
-    };
+    const settleAborted = () => resolve(ABORTED_RESULT);
     signal.addEventListener("abort", settleAborted, { once: true });
-    completion = def.execute(args, context).then(recordResult);
+    if (context?.holdForNoteReceipt) {
+      context.onNoteWrite = () => {
+        context.onNoteWrite = undefined;
+        context.holdForNoteReceipt?.(Promise.resolve().then(() => completion));
+      };
+    }
+    const completion = def.execute(args, context).then(recordResult);
     completion
       .then(resolve, reject)
       .finally(() => signal.removeEventListener("abort", settleAborted));
