@@ -315,6 +315,10 @@ test("contact lookup sources cover meetings, synced contacts and the user's acco
   });
   const soon = new Date(Date.now() + 60 * 60 * 1000).toISOString();
   const later = new Date(Date.now() + 20 * 24 * 60 * 60 * 1000).toISOString();
+  db.saveGoogleCalendars(
+    [{ id: "primary", summary: "Chad", is_primary: true }],
+    "chad@example.com"
+  );
   db.upsertCalendarEvents([
     event("evt-later", later, "later@example.com"),
     event("evt-soon", soon, "soon@example.com"),
@@ -323,10 +327,6 @@ test("contact lookup sources cover meetings, synced contacts and the user's acco
     { ...event("evt-declined", soon, "declined@example.com"), self_response_status: "declined" },
   ]);
   db.upsertContacts([{ email: "Priya@Example.com", displayName: "Priya Shah" }], "manual");
-  db.saveGoogleCalendars(
-    [{ id: "primary", summary: "Chad", is_primary: true }],
-    "chad@example.com"
-  );
   db.saveMicrosoftCalendars([{ id: "work", summary: "Calendar" }], "chad@corp.test");
 
   const sources = db.getContactLookupSources();
@@ -356,7 +356,7 @@ test("contacts come most recently synced first, and a sync purges the addresses 
     []
   );
   db.db
-    .prepare("UPDATE contacts SET updated_at = '2020-01-01 00:00:00' WHERE email = ?")
+    .prepare("UPDATE contact_sources SET updated_at = '2020-01-01 00:00:00' WHERE email = ?")
     .run("old@example.com");
 
   assert.deepEqual(
@@ -574,7 +574,84 @@ test("a sync never purges a hand-added address", (t) => {
   db.db.close();
 });
 
-test("a room any stored event flags is excluded, even where it isn't flagged", (t) => {
+test("typing an address known only to another account creates a manual contact here", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const email = "friend@example.com";
+  db.saveGoogleCalendars([], "me@gmail.test");
+  db.syncCalendarContacts("google", "me@gmail.test", [{ email, displayName: "Friend A" }], []);
+
+  db.setActiveAccountId("account-b");
+  assert.deepEqual(db.searchContacts(email), []);
+  db.addManualContact({ email: "Friend@Example.com" });
+  assert.equal(db.searchContacts(email)[0].display_name, null);
+  assert.deepEqual(db.searchContacts("Friend A"), []);
+  assert.deepEqual(db.getContactLookupSources().contacts, [{ email, display_name: null }]);
+
+  db.setActiveAccountId("account-a");
+  assert.equal(db.searchContacts(email)[0].display_name, "Friend A");
+  db.removeGoogleAccount("me@gmail.test");
+  assert.equal(db.searchContacts(email)[0].display_name, null);
+  db.db.close();
+});
+
+test("a second login cannot rename or purge another login's attendee", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const email = "friend@example.com";
+  db.saveGoogleCalendars([], "me@gmail.test");
+  db.syncCalendarContacts("google", "me@gmail.test", [{ email, displayName: "Friend A" }], []);
+  db.setActiveAccountId("account-b");
+  db.saveMicrosoftCalendars([], "me@corp.test");
+  db.syncCalendarContacts("microsoft", "me@corp.test", [{ email, displayName: "Friend B" }], []);
+  assert.equal(db.searchContacts(email)[0].display_name, "Friend B");
+  db.setActiveAccountId("account-a");
+  assert.deepEqual(db.getContactLookupSources().contacts, [{ email, display_name: "Friend A" }]);
+
+  db.setActiveAccountId("account-b");
+  db.syncCalendarContacts("microsoft", "me@corp.test", [], [email]);
+  assert.deepEqual(db.searchContacts(email), []);
+  db.setActiveAccountId("account-a");
+  assert.equal(db.searchContacts(email)[0].display_name, "Friend A");
+  db.db.close();
+});
+
+test("upgrading attributes only names with a single known source and can reopen safely", (t) => {
+  let db = createDb(t);
+  if (!db) return;
+  db.saveGoogleCalendars([], "me@gmail.test");
+  db.db.exec(`
+    ALTER TABLE contact_sources DROP COLUMN display_name;
+    ALTER TABLE contact_sources DROP COLUMN created_at;
+    ALTER TABLE contact_sources DROP COLUMN updated_at;
+    INSERT INTO contacts (email, display_name)
+      VALUES ('single@example.com', 'Known'), ('shared@example.com', 'Unknown origin');
+    INSERT INTO contact_sources (email, source) VALUES
+      ('single@example.com', 'google:me@gmail.test'),
+      ('shared@example.com', 'google:me@gmail.test'),
+      ('shared@example.com', 'manual');
+  `);
+  db.db.close();
+  db = new DatabaseManager();
+  db.setActiveAccountId("account-a");
+  assert.equal(db.searchContacts("single@")[0].display_name, "Known");
+  assert.equal(db.searchContacts("shared@")[0].display_name, null);
+  db.syncCalendarContacts(
+    "google",
+    "me@gmail.test",
+    [{ email: "shared@example.com", displayName: "Updated" }],
+    []
+  );
+  db.db.close();
+  db = new DatabaseManager();
+  db.setActiveAccountId("account-a");
+  assert.equal(db.searchContacts("shared@")[0].display_name, "Updated");
+  db.setActiveAccountId("account-b");
+  assert.equal(db.searchContacts("shared@")[0].display_name, null);
+  db.db.close();
+});
+
+test("a room flagged anywhere in scope is excluded, even where it isn't flagged", (t) => {
   const db = createDb(t);
   if (!db) return;
   db.saveGoogleCalendars(
@@ -614,6 +691,8 @@ test("a room any stored event flags is excluded, even where it isn't flagged", (
     "me@example.com",
     "lincoln@corp.test",
   ]);
+  db.setActiveAccountId("account-b");
+  assert.deepEqual(db.getContactLookupSources().excludedEmails, []);
   db.db.close();
 });
 
@@ -629,7 +708,7 @@ test("a Microsoft account keeps its tenant and aliases until it's disconnected",
   };
   db.saveMicrosoftTokens({ ...tokens, tenant_id: "tenant-1", account_id: "account-a" });
   // A refresh without an id_token carries no tenant.
-  db.updateMicrosoftTokens(tokens.microsoft_email, tokens);
+  db.updateMicrosoftTokens(db.getMicrosoftTokensByEmail(tokens.microsoft_email).id, tokens);
   db.saveMicrosoftOwnAddresses("cpiha@corp.test", ["chad.piha@corp.test"]);
   db.saveMicrosoftCalendars([{ id: "m-cal", summary: "Calendar" }], "cpiha@corp.test");
 

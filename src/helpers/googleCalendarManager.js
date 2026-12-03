@@ -152,13 +152,19 @@ class GoogleCalendarManager {
     return result;
   }
 
-  async revokeAllTokens() {
+  async revokeTokens(accountId) {
     try {
-      const allTokens = this.databaseManager.getAllGoogleTokens();
-      await Promise.allSettled(allTokens.map((t) => this.oauth.revokeToken(t.access_token)));
+      const tokens = this.databaseManager
+        .getAllGoogleTokens()
+        .filter((login) => accountId === undefined || login.account_id === accountId);
+      await Promise.allSettled(tokens.map((login) => this.oauth.revokeToken(login.access_token)));
     } catch (err) {
       debugLogger.error("Error revoking Google tokens", { error: err.message }, "gcal");
     }
+  }
+
+  async revokeAllTokens() {
+    await this.revokeTokens();
     this._clearAll();
   }
 
@@ -383,13 +389,20 @@ class GoogleCalendarManager {
       this.databaseManager.removeStaleCalendarEvents(
         "google",
         calendar.id,
-        toUpsert.map((event) => event.id)
+        toUpsert.map((event) => event.id),
+        accountEmail
       );
     }
-    if (toUpsert.length > 0) this.databaseManager.upsertCalendarEvents(toUpsert);
-    if (toRemove.length > 0) this.databaseManager.removeCalendarEvents(toRemove);
+    if (toUpsert.length > 0) this.databaseManager.upsertCalendarEvents(toUpsert, accountEmail);
+    if (toRemove.length > 0)
+      this.databaseManager.removeCalendarEvents(toRemove, "google", calendar.id, accountEmail);
     if (nextSyncToken) {
-      this.databaseManager.updateCalendarSyncToken(calendar.id, nextSyncToken, tokenExpiresAt);
+      this.databaseManager.updateCalendarSyncToken(
+        calendar.id,
+        nextSyncToken,
+        tokenExpiresAt,
+        accountEmail
+      );
     }
     this.databaseManager.syncCalendarContacts(
       "google",

@@ -1641,6 +1641,39 @@ test("account deletion updates deleted and relocated note mirrors when the enter
   assert.deepEqual(rewritten, [relocatedNote]);
 });
 
+test("device erasure revokes the deleted account's Google logins before removing its rows", async (t) => {
+  const originalTokenState = tokenState;
+  const originalManager = fakeThis.googleCalendarManager;
+  const calls = [];
+  const GoogleCalendarManager = require("../../src/helpers/googleCalendarManager");
+  const google = new GoogleCalendarManager({
+    getAllGoogleTokens: () => [
+      { account_id: "deleted-account", access_token: "deleted" },
+      { account_id: "another-account", access_token: "other" },
+    ],
+  });
+  google.oauth.revokeToken = async (token) => calls.push(`revoke ${token}`);
+  google.accountChanged = () => {};
+  fakeThis.googleCalendarManager = google;
+  t.after(() => {
+    fakeThis.googleCalendarManager = originalManager;
+    delete connectorManager.disconnectAll;
+    delete databaseManager.deleteAccountData;
+    tokenState = originalTokenState;
+  });
+  tokenState = { token: "delete-token", generation: 90 };
+  connectorManager.disconnectAll = async () => {};
+  databaseManager.deleteAccountData = () => {
+    calls.push("delete");
+    return { deletedNoteIds: [], relocatedNotes: [] };
+  };
+  const remove = (erasingDevice) =>
+    handlers.get("delete-account-data")({}, "deleted-account", 90, { erasingDevice });
+  assert.equal((await remove(false)).success, true);
+  assert.equal((await remove(true)).success, true);
+  assert.deepEqual(calls, ["delete", "revoke deleted", "delete"]);
+});
+
 test("folder ownership evidence is fenced at the queued IPC boundary", async () => {
   tokenState = { token: "folder-claim-token", generation: 101 };
   await setScope("folder-claim-account", 101);

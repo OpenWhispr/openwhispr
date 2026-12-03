@@ -835,10 +835,20 @@ test("notification Start's new note tags the event's attendees", async (t) => {
   const dana = { email: "dana@x.com", displayName: "Dana", self: false };
   const me = { email: "me@x.com", displayName: "Me", self: true };
   const room = { email: "room@x.com", displayName: "Room 4", self: false, resource: true };
+  c.db.saveGoogleTokens({
+    google_email: me.email,
+    access_token: "access",
+    refresh_token: "refresh",
+    expires_at: Date.now() + 3_600_000,
+    scope: "calendar",
+    account_id: c.db.activeAccountId,
+  });
+  c.db.saveGoogleCalendars([{ id: "test-calendar", summary: "Work", is_primary: true }], me.email);
   c.db.upsertCalendarEvents([
     {
       id: "event",
       calendar_id: "test-calendar",
+      account_email: me.email,
       provider: "google",
       summary: "Weekly",
       start_time: "2026-07-22T10:00:00Z",

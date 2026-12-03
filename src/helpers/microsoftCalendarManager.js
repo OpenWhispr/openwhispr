@@ -292,7 +292,11 @@ class MicrosoftCalendarManager {
       // stored in full would demote that meeting to an untitled time block, so
       // keep its details while applying any explicit RSVP update.
       if (isStrippedOccurrence(item)) {
-        const cached = this.databaseManager.getCalendarEventById(item.id);
+        const cached = this.databaseManager.getCalendarEventById(item.id, {
+          provider: "microsoft",
+          id: calendar.id,
+          account_email: accountEmail,
+        });
         if (cached) {
           toUpsert.push({
             ...cached,
@@ -325,13 +329,20 @@ class MicrosoftCalendarManager {
       this.databaseManager.removeStaleCalendarEvents(
         "microsoft",
         calendar.id,
-        events.map((event) => event.id)
+        events.map((event) => event.id),
+        accountEmail
       );
     }
-    if (toUpsert.length > 0) this.databaseManager.upsertCalendarEvents(toUpsert);
-    if (toRemove.length > 0) this.databaseManager.removeCalendarEvents(toRemove);
+    if (toUpsert.length > 0) this.databaseManager.upsertCalendarEvents(toUpsert, accountEmail);
+    if (toRemove.length > 0)
+      this.databaseManager.removeCalendarEvents(toRemove, "microsoft", calendar.id, accountEmail);
     if (deltaLink) {
-      this.databaseManager.updateMicrosoftCalendarSyncToken(calendar.id, deltaLink, tokenExpiresAt);
+      this.databaseManager.updateMicrosoftCalendarSyncToken(
+        calendar.id,
+        deltaLink,
+        tokenExpiresAt,
+        accountEmail
+      );
     }
     this.databaseManager.syncCalendarContacts(
       "microsoft",
@@ -483,7 +494,7 @@ class MicrosoftCalendarManager {
       const ownAddresses = [...new Set(addresses)];
       this.databaseManager.saveMicrosoftOwnAddresses(email, ownAddresses);
       // Syncs before this lookup may have stored an alias as a contact.
-      this.databaseManager.removeContacts(ownAddresses);
+      this.databaseManager.syncCalendarContacts("microsoft", email, [], ownAddresses);
     } catch (err) {
       signal.throwIfAborted();
       debugLogger.warn(

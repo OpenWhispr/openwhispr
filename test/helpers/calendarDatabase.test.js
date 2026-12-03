@@ -82,9 +82,9 @@ function withStoredEventCalendars(db) {
       db.db
         .prepare(
           `INSERT OR IGNORE INTO ${provider}_calendars (id, summary, is_selected, account_email)
-           VALUES (?, ?, 0, ?)`
+           SELECT ?, ?, 0, ? WHERE NOT EXISTS (SELECT 1 FROM ${provider}_calendars WHERE id = ?)`
         )
-        .run(event.calendar_id, event.calendar_id, `${provider}@example.com`);
+        .run(event.calendar_id, event.calendar_id, `${provider}@example.com`, event.calendar_id);
     }
     return upsertCalendarEvents(events);
   };

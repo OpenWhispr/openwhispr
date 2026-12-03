@@ -303,7 +303,7 @@ test("connecting an address another account connected moves the login, and a ref
   db.setActiveAccountId("account-a");
   connectGoogle(db, ALICE);
 
-  db.updateGoogleTokens(ALICE, {
+  db.updateGoogleTokens(db.getGoogleTokensByEmail(ALICE).id, {
     access_token: "refreshed",
     refresh_token: "refresh",
     expires_at: Date.now() + 3_600_000,
@@ -322,8 +322,9 @@ test("connecting an address another account connected moves the login, and a ref
 
   // A refresh of a login disconnected while it ran doesn't bring it back.
   db.setActiveAccountId("account-b");
+  const loginId = db.getGoogleTokensByEmail(ALICE).id;
   db.removeGoogleAccount(ALICE);
-  db.updateGoogleTokens(ALICE, {
+  db.updateGoogleTokens(loginId, {
     access_token: "late",
     refresh_token: "refresh",
     expires_at: Date.now() + 3_600_000,
@@ -332,6 +333,57 @@ test("connecting an address another account connected moves the login, and a ref
   assert.deepEqual(db.getAllGoogleTokens(), []);
   db.db.close();
 });
+
+for (const [provider, OAuth] of [
+  ["Google", require("../../src/helpers/googleCalendarOAuth")],
+  ["Microsoft", require("../../src/helpers/microsoftCalendarOAuth")],
+]) {
+  test(`${provider} refreshes belong to the original login even across switches and reconnects`, async (t) => {
+    const db = openDb(t);
+    if (!db) return;
+    t.after(() => db.db.close());
+    const oauth = new OAuth(db);
+    const read = () => db[`get${provider}TokensByEmail`](ALICE);
+    const connect = (owner) => {
+      db.setActiveAccountId(owner);
+      db[`save${provider}Tokens`]({
+        [`${provider.toLowerCase()}_email`]: ALICE,
+        account_id: owner,
+        scope: "calendar",
+        access_token: "expired",
+        refresh_token: owner,
+        expires_at: 0,
+      });
+    };
+
+    // A switch alone must retain the rotation for the original login.
+    connect("account-a");
+    oauth.refreshAccessToken = async () => ({ access_token: "renewed", expires_in: 60 });
+    const first = oauth.getValidAccessToken(ALICE);
+    db.setActiveAccountId("account-b");
+    await first;
+    assert.equal(read(), null);
+    db.setActiveAccountId("account-a");
+    assert.equal(read().access_token, "renewed");
+
+    // B reconnects and refreshes the same address before A's next refresh finishes.
+    const pending = Promise.withResolvers();
+    oauth.refreshAccessToken = (refreshToken) =>
+      refreshToken === "account-a"
+        ? pending.promise
+        : Promise.resolve({ access_token: "fresh-b", expires_in: 3600 });
+    const stale = oauth.getValidAccessToken(ALICE);
+    connect("account-b");
+    const fresh = oauth.getValidAccessToken(ALICE);
+    pending.resolve({ access_token: "stale-a", refresh_token: "rotated-a", expires_in: 3600 });
+    await Promise.all([
+      assert.rejects(stale, /login changed during refresh/),
+      fresh.then((accessToken) => assert.equal(accessToken, "fresh-b")),
+    ]);
+    assert.equal(read().access_token, "fresh-b");
+    assert.equal(read().refresh_token, "account-b");
+  });
+}
 
 test("deleting an account removes its calendar logins and what they synced", (t) => {
   const db = openDb(t);
@@ -506,4 +558,204 @@ test("autocomplete offers a contact stored before sources only where nobody else
   db.setActiveAccountId("account-b");
   assert.equal(db.searchContacts("old").length, 0, "a second account");
   db.db.close();
+});
+
+test("both invitees keep their meeting, reminder and note link after incremental sync", async (t) => {
+  const db = openDb(t);
+  if (!db) return;
+  const CalendarReminderScheduler = require("../../src/helpers/calendarReminderScheduler");
+  const scheduler = new CalendarReminderScheduler(db);
+  const manager = new GoogleCalendarManager(db, null, scheduler);
+  t.after(() => {
+    manager.stop();
+    scheduler.stop();
+    db.db.close();
+  });
+  const delivered = [];
+  scheduler.meetingDetectionEngine = {
+    handleCalendarReminder: (event) => delivered.push(event.summary),
+  };
+  const start = inMinutes(0.75);
+  manager._apiGet = async (path, email) => ({
+    items: path.includes("syncToken=")
+      ? []
+      : [
+          {
+            id: "invite",
+            summary: email,
+            start: { dateTime: start },
+            end: { dateTime: inMinutes(45) },
+            attendees: [{ email: "guest@example.org" }],
+          },
+        ],
+    nextSyncToken: email,
+  });
+
+  const bob = "bob@example.org";
+  for (const email of [ALICE, bob]) {
+    db.setActiveAccountId(email);
+    connectGoogle(db, email);
+    await manager.syncEvents();
+  }
+  db.setActiveAccountId(ALICE);
+  await manager.syncEvents();
+  assert.deepEqual(delivered, [ALICE, bob]);
+  assert.deepEqual(
+    db.getUpcomingEvents(60).map((event) => event.summary),
+    [ALICE]
+  );
+  assert.equal(db.getCalendarEventById("invite").summary, ALICE);
+
+  db.setActiveAccountId(bob);
+  manager._apiGet = async () => ({ items: [{ id: "invite", status: "cancelled" }] });
+  await manager.syncEvents();
+  assert.equal(db.getCalendarEventById("invite"), null);
+  db.setActiveAccountId(ALICE);
+  assert.equal(db.getCalendarEventById("invite").summary, ALICE);
+});
+
+test("subscribing to another login's primary calendar shares neither cache nor cursor", async (t) => {
+  const db = openDb(t);
+  if (!db) return;
+  t.after(() => db.db.close());
+  const bob = "bob@example.org";
+  const manager = new GoogleCalendarManager(db, null, { scheduleNextMeeting() {} });
+  manager._apiGet = async (path, email) => {
+    if (path.includes("calendarList")) {
+      return {
+        items: [
+          {
+            id: ALICE,
+            summary: ALICE,
+            primary: email === ALICE,
+            backgroundColor: email === ALICE ? "#111111" : "#222222",
+          },
+        ],
+      };
+    }
+    return {
+      items: path.includes("syncToken=")
+        ? []
+        : [
+            {
+              id: "invite",
+              summary: email === ALICE ? "Planning" : "Busy",
+              start: { dateTime: inMinutes(30) },
+              end: { dateTime: inMinutes(60) },
+            },
+          ],
+      nextSyncToken: email,
+    };
+  };
+  db.setActiveAccountId("a");
+  connectGoogle(db, ALICE);
+  await manager.fetchCalendars(ALICE);
+  await manager.syncEvents();
+  const note = db.saveNote("Planning", "Notes", "meeting").note;
+  db.updateNote(note.id, { calendar_event_id: "invite" });
+  db.setActiveAccountId("b");
+  connectGoogle(db, bob);
+  await manager.fetchCalendars(bob);
+  manager.primaryOnly = false;
+  await manager.fetchCalendars(bob);
+  const shared = db.getSelectedCalendars().find((row) => row.id === ALICE);
+  assert.equal(shared.sync_token, null);
+  assert.equal(db.getCalendarEventById("invite"), null);
+  await manager._syncCalendar(shared);
+  assert.equal(db.getCalendarEventById("invite").summary, "Busy");
+  assert.equal(db.getLinkableCalendarEvents()[0].calendar_color, "#222222");
+
+  manager.primaryOnly = true;
+  await manager.fetchCalendars(bob);
+  manager.primaryOnly = false;
+  await manager.fetchCalendars(bob);
+  const reselected = db.getSelectedCalendars().find((row) => row.id === ALICE);
+  assert.equal(reselected.sync_token, null);
+  await manager._syncCalendar(reselected);
+  db.removeStaleCalendarEvents("google", ALICE, [], bob);
+  assert.equal(db.getCalendarEventById("invite"), null);
+  await manager._syncCalendar(shared);
+  db.deleteAccountData("b");
+  db.setActiveAccountId("a");
+  assert.equal(db.getSelectedCalendars()[0].sync_token, ALICE);
+  await manager.syncEvents();
+  assert.equal(db.getCalendarEventById("invite").summary, "Planning");
+  assert.equal(db.getLinkableCalendarEvents()[0].calendar_color, "#111111");
+});
+
+test("multiple visible logins return one copy per invitation and disconnect independently", (t) => {
+  const db = openDb(t);
+  if (!db) return;
+  t.after(() => db.db.close());
+  const bob = "bob@example.org";
+  for (const email of [ALICE, bob]) {
+    connectGoogle(db, email);
+    db.saveGoogleCalendars([{ id: ALICE, summary: "Shared" }], email);
+    db.upsertCalendarEvents([meeting("google", ALICE, "invite", email, [])], email);
+  }
+  assert.deepEqual(
+    db.getUpcomingEvents(60).map((event) => event.summary),
+    [ALICE]
+  );
+  assert.equal(db.getCalendarEventById("invite").summary, ALICE);
+  db.removeGoogleAccount(ALICE);
+  assert.equal(db.getCalendarEventById("invite").summary, bob);
+});
+
+test("upgrading the single-copy cache preserves public IDs and invalidates old cursors once", (t) => {
+  let db = openDb(t);
+  if (!db) return;
+  connectGoogle(db, ALICE);
+  syncGoogleMeeting(db, ALICE, "invite", "Planning", "guest@example.org");
+  const note = db.saveNote("Planning", "Keep", "meeting").note;
+  db.updateNote(note.id, { calendar_event_id: "invite" });
+  db.updateCalendarSyncToken(ALICE, "old", Date.now() + 60000);
+  const bob = "bob@example.org";
+  connectGoogle(db, bob);
+  syncGoogleMeeting(db, bob, "ambiguous", "Private planning", "guest@example.org");
+  db.db
+    .prepare("UPDATE google_calendars SET account_email = ?, is_primary = 0 WHERE id = ?")
+    .run(ALICE, bob);
+  for (const table of ["google_calendars", "microsoft_calendars", "calendar_events"]) {
+    db.db.exec(`CREATE TABLE old_rows AS SELECT * FROM ${table};
+      DROP TABLE ${table};
+      ALTER TABLE old_rows RENAME TO ${table};
+      CREATE UNIQUE INDEX old_${table}_key ON ${table}(id)`);
+  }
+  db.db.exec("ALTER TABLE calendar_events DROP COLUMN account_email");
+  db.db.close();
+  db = openDb(t, { fresh: false });
+  assert.equal(db.getCalendarEventById(db.getNote(note.id).calendar_event_id).summary, "Planning");
+  assert.equal(db.getCalendarEventById("ambiguous"), null);
+  db.upsertCalendarEvents([meeting("google", bob, "ambiguous", "Busy", [])], ALICE);
+  assert.equal(db.getCalendarEventById("ambiguous").summary, "Busy");
+  assert.equal(db.getSelectedCalendars()[0].sync_token, null);
+  db.updateCalendarSyncToken(ALICE, "fresh", Date.now() + 60000);
+  db.db.close();
+  db = openDb(t, { fresh: false });
+  assert.equal(db.getSelectedCalendars().find((row) => row.id === ALICE).sync_token, "fresh");
+  db.db.close();
+});
+
+test("Outlook delta cursors, occurrence backfills and removals use the exact login", (t) => {
+  const db = openDb(t);
+  if (!db) return;
+  t.after(() => db.db.close());
+  const bob = "bob@contoso.example";
+  for (const email of [ALICE_MS, bob]) {
+    connectMicrosoft(db, email);
+    db.saveMicrosoftCalendars([{ id: "work", summary: email }], email);
+    db.upsertCalendarEvents([meeting("microsoft", "work", "occurrence", email, [])], email);
+    db.updateMicrosoftCalendarSyncToken("work", email, Date.now() + 60000, email);
+  }
+  const calendars = db.getSelectedMicrosoftCalendars().filter((cal) => cal.id === "work");
+  assert.equal(calendars.length, 2);
+  for (const calendar of calendars) {
+    assert.equal(calendar.sync_token, calendar.account_email);
+    const cached = db.getCalendarEventById("occurrence", { provider: "microsoft", ...calendar });
+    assert.equal(cached.summary, calendar.account_email);
+  }
+  db.removeCalendarEvents(["occurrence"], "microsoft", "work", ALICE_MS);
+  db.removeMicrosoftAccount(ALICE_MS);
+  assert.equal(db.getCalendarEventById("occurrence").summary, bob);
 });

@@ -4189,6 +4189,10 @@ class IPCHandlers {
           await this.connectorManager?.disconnectAll({
             erasingDevice: options?.erasingDevice === true,
           });
+          // cleanup-app revokes the remaining logins after this account's
+          // rows are gone. Ordinary account deletion only removes them locally.
+          if (options?.erasingDevice === true)
+            await this.googleCalendarManager?.revokeTokens(accountId);
           const snapshots = this._captureMirrorDeletionNotes({ account_id: accountId });
           const result = this.databaseManager.deleteAccountData(accountId);
           // Its calendar logins went with it.

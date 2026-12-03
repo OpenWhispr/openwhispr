@@ -37,7 +37,10 @@ function createOAuth(saved) {
   return new MicrosoftCalendarOAuth({
     activeAccountId: null,
     saveMicrosoftTokens: (tokens) => saved.push(tokens),
-    updateMicrosoftTokens: (email, tokens) => saved.push({ microsoft_email: email, ...tokens }),
+    updateMicrosoftTokens: (id, tokens) => {
+      saved.push({ id, ...tokens });
+      return { success: true };
+    },
   });
 }
 
@@ -65,7 +68,7 @@ test("a refresh without an id_token saves no tenant, so the stored one is kept",
   oauth.refreshAccessToken = async () => ({ access_token: "new", expires_in: 3600 });
 
   await oauth._refreshAndSaveTokens({
-    microsoft_email: "chad@corp.test",
+    id: 1,
     refresh_token: "refresh",
     scope: "scope",
   });
@@ -83,7 +86,7 @@ test("a refresh with an id_token saves its tenant", async () => {
     id_token: idToken({ tid: "tenant-2" }),
   });
 
-  await oauth._refreshAndSaveTokens({ microsoft_email: "chad@corp.test", refresh_token: "r" });
+  await oauth._refreshAndSaveTokens({ id: 1, refresh_token: "r" });
 
   assert.equal(saved[0].tenant_id, "tenant-2");
 });

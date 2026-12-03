@@ -132,13 +132,14 @@ class MicrosoftCalendarOAuth {
 
     // Microsoft rotates refresh tokens on every refresh, so concurrent
     // refreshes (focus sync racing the interval sync) would persist competing
-    // rotations; share one in-flight refresh per account instead.
-    let refreshPromise = this._refreshInFlight.get(accountEmail);
+    // rotations; share one in-flight refresh per login. A reconnect gets
+    // its own id even if the address stayed the same.
+    let refreshPromise = this._refreshInFlight.get(tokens.id);
     if (!refreshPromise) {
       refreshPromise = this._refreshAndSaveTokens(tokens).finally(() => {
-        this._refreshInFlight.delete(accountEmail);
+        this._refreshInFlight.delete(tokens.id);
       });
-      this._refreshInFlight.set(accountEmail, refreshPromise);
+      this._refreshInFlight.set(tokens.id, refreshPromise);
     }
     return refreshPromise;
   }
@@ -150,16 +151,15 @@ class MicrosoftCalendarOAuth {
     }
 
     // Persist the rotated refresh token or the old one stops working within 24h.
-    // The login keeps its owner, and a refresh never brings back one that was
-    // disconnected while it ran.
-    this.databaseManager.updateMicrosoftTokens(
-      tokens.microsoft_email,
+    const result = this.databaseManager.updateMicrosoftTokens(
+      tokens.id,
       this._tokenFields({
         ...refreshed,
         refresh_token: refreshed.refresh_token || tokens.refresh_token,
         scope: refreshed.scope || tokens.scope,
       })
     );
+    if (!result.success) throw new Error("Microsoft Calendar login changed during refresh");
 
     return refreshed.access_token;
   }

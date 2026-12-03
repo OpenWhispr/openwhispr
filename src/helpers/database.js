@@ -1,3 +1,4 @@
+const { CALENDAR_SCHEMA, migrateCalendarCache } = require("./calendarCacheSchema");
 const Database = require("better-sqlite3");
 const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
 const {
@@ -229,7 +230,7 @@ function resolveActionFields(kind, fields) {
 
 function toActionItem(row) {
   if (!row) return null;
-  let sections = null;
+  let sections;
   try {
     sections = row.sections ? JSON.parse(row.sections) : null;
   } catch {
@@ -336,7 +337,7 @@ function workspaceIdOrNull(value) {
 // days instead: REST providers store plain dates (the end exclusive) while the
 // Apple helper writes local instants, ending at either the next midnight or
 // the last second of the final day — one second later is the exclusive end
-// day in both cases. REST rows are never collapsed — Google and Microsoft are
+// day in both cases. Distinct provider IDs are never collapsed — Google and Microsoft are
 // never mirrors of each other.
 const ALL_DAY_FIRST_DAY = `CASE WHEN length(start_time) = 10 THEN start_time
   ELSE date(start_time, 'localtime') END`;
@@ -345,17 +346,25 @@ const ALL_DAY_END_DAY = `CASE WHEN length(end_time) = 10 THEN end_time
 const MIRROR_SLOT = `CASE WHEN is_all_day THEN 'day:' || ${ALL_DAY_FIRST_DAY} || '|' || ${ALL_DAY_END_DAY}
   ELSE datetime(start_time) || '|' || datetime(end_time) END`;
 
+// Several visible logins or calendars can carry the same invitation. Use
+// one predictable copy for lists, reminders and existing ID-only note links.
+const EVENT_COPY_ORDER = `(calendar_id = account_email) DESC, (self_response_status = 'declined'),
+  attendees_omitted, account_email, calendar_id`;
+
 function dedupedEventsQuery(where) {
   return `SELECT * FROM (
     SELECT *, MAX(provider != 'apple') OVER (
       PARTITION BY ${MIRROR_SLOT}, COALESCE(summary, '')
     ) AS has_synced
-    FROM calendar_events
-    WHERE ${where}
+    FROM (
+      SELECT *, ROW_NUMBER() OVER (
+        PARTITION BY provider, id ORDER BY ${EVENT_COPY_ORDER}
+      ) AS copy_rank FROM calendar_events WHERE ${where}
+    ) WHERE copy_rank = 1
   ) WHERE provider != 'apple' OR has_synced = 0 ORDER BY datetime(start_time) ASC`;
 }
 
-function stripDedupeColumn({ has_synced: _hasSynced, ...event }) {
+function stripDedupeColumn({ has_synced: _hasSynced, copy_rank: _copyRank, ...event }) {
   return event;
 }
 
@@ -370,10 +379,12 @@ const AVAILABILITY_PROVIDERS = new Set(["google", "microsoft", "apple"]);
 const SELECTED_CALENDAR_EVENT_FILTER = `(
   (provider = 'google' AND EXISTS (
     SELECT 1 FROM google_calendars WHERE google_calendars.id = calendar_events.calendar_id
+      AND google_calendars.account_email = calendar_events.account_email
       AND google_calendars.is_selected = 1
   )) OR
   (provider = 'microsoft' AND EXISTS (
     SELECT 1 FROM microsoft_calendars WHERE microsoft_calendars.id = calendar_events.calendar_id
+      AND microsoft_calendars.account_email = calendar_events.account_email
       AND microsoft_calendars.is_selected = 1
   )) OR
   (provider = 'apple' AND EXISTS (
@@ -744,10 +755,10 @@ class DatabaseManager {
     const microsoft = this._calendarScope("microsoft", "cal");
     return {
       sql: `(${alias}.provider = 'apple'
-        OR (${alias}.provider = 'google' AND ${alias}.calendar_id IN (
-          SELECT cal.id FROM google_calendars cal WHERE ${google.sql}))
-        OR (${alias}.provider = 'microsoft' AND ${alias}.calendar_id IN (
-          SELECT cal.id FROM microsoft_calendars cal WHERE ${microsoft.sql})))`,
+        OR (${alias}.provider = 'google' AND (${alias}.calendar_id, ${alias}.account_email) IN (
+          SELECT cal.id, cal.account_email FROM google_calendars cal WHERE ${google.sql}))
+        OR (${alias}.provider = 'microsoft' AND (${alias}.calendar_id, ${alias}.account_email) IN (
+          SELECT cal.id, cal.account_email FROM microsoft_calendars cal WHERE ${microsoft.sql})))`,
       params: [...google.params, ...microsoft.params],
     };
   }
@@ -804,23 +815,25 @@ class DatabaseManager {
   _deleteCalendarLoginsOf(accountId) {
     for (const provider of Object.keys(CALENDARS_TABLE_BY_PROVIDER)) {
       const tokensTable = `${provider}_calendar_tokens`;
-      const calendarsTable = CALENDARS_TABLE_BY_PROVIDER[provider];
       const emails = this.db
         .prepare(`SELECT ${provider}_email AS email FROM ${tokensTable} WHERE account_id = ?`)
         .all(accountId)
         .map((row) => row.email);
-      for (const email of emails) {
-        this.db
-          .prepare(
-            `DELETE FROM calendar_events WHERE provider = ? AND calendar_id IN (
-               SELECT id FROM ${calendarsTable} WHERE account_email = ?)`
-          )
-          .run(provider, email);
-        this.db.prepare(`DELETE FROM ${calendarsTable} WHERE account_email = ?`).run(email);
-        this.db.prepare(`DELETE FROM ${tokensTable} WHERE ${provider}_email = ?`).run(email);
-        this._removeContactSources("source = ?", contactSource(provider, email));
-      }
+      for (const email of emails) this._deleteCalendarLogin(provider, email);
     }
+  }
+
+  _deleteCalendarLogin(provider, email) {
+    this.db
+      .prepare("DELETE FROM calendar_events WHERE provider = ? AND account_email = ?")
+      .run(provider, email);
+    this.db
+      .prepare(`DELETE FROM ${CALENDARS_TABLE_BY_PROVIDER[provider]} WHERE account_email = ?`)
+      .run(email);
+    this.db
+      .prepare(`DELETE FROM ${provider}_calendar_tokens WHERE ${provider}_email = ?`)
+      .run(email);
+    this._removeContactSources("source = ?", contactSource(provider, email));
   }
 
   // One-time attribution (user_version 7) of the logins stored before logins
@@ -1906,19 +1919,7 @@ class DatabaseManager {
         );
       }
 
-      this.db.exec(`
-        CREATE TABLE IF NOT EXISTS google_calendars (
-          id TEXT PRIMARY KEY,
-          summary TEXT NOT NULL,
-          description TEXT,
-          background_color TEXT,
-          is_selected INTEGER NOT NULL DEFAULT 1,
-          sync_token TEXT,
-          sync_token_expires_at INTEGER,
-          account_email TEXT,
-          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        )
-      `);
+      this.db.exec(CALENDAR_SCHEMA.google_calendars);
 
       try {
         this.db.exec("ALTER TABLE google_calendars ADD COLUMN account_email TEXT");
@@ -1985,19 +1986,7 @@ class DatabaseManager {
         }
       })();
 
-      this.db.exec(`
-        CREATE TABLE IF NOT EXISTS microsoft_calendars (
-          id TEXT PRIMARY KEY,
-          summary TEXT NOT NULL,
-          background_color TEXT,
-          is_selected INTEGER NOT NULL DEFAULT 1,
-          is_primary INTEGER NOT NULL DEFAULT 0,
-          sync_token TEXT,
-          sync_token_expires_at INTEGER,
-          account_email TEXT,
-          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        )
-      `);
+      this.db.exec(CALENDAR_SCHEMA.microsoft_calendars);
 
       // One-time reset (user_version 2): pre-fix builds stored recurring
       // occurrences untitled when the series-master fetch failed, and delta
@@ -2021,24 +2010,7 @@ class DatabaseManager {
         this.db.pragma("user_version = 3");
       }
 
-      this.db.exec(`
-        CREATE TABLE IF NOT EXISTS calendar_events (
-          id TEXT PRIMARY KEY,
-          calendar_id TEXT NOT NULL,
-          summary TEXT,
-          start_time TEXT NOT NULL,
-          end_time TEXT NOT NULL,
-          is_all_day INTEGER NOT NULL DEFAULT 0,
-          status TEXT NOT NULL DEFAULT 'confirmed',
-          availability_status TEXT NOT NULL DEFAULT 'unknown',
-          self_response_status TEXT NOT NULL DEFAULT 'unknown',
-          hangout_link TEXT,
-          conference_data TEXT,
-          organizer_email TEXT,
-          attendees_count INTEGER DEFAULT 0,
-          synced_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        )
-      `);
+      this.db.exec(CALENDAR_SCHEMA.calendar_events);
 
       try {
         this.db.exec(
@@ -2153,6 +2125,7 @@ class DatabaseManager {
       } catch (err) {
         if (!err.message.includes("duplicate column")) throw err;
       }
+      migrateCalendarCache(this.db);
       try {
         this.db.exec("ALTER TABLE notes ADD COLUMN participants TEXT");
       } catch (err) {
@@ -2188,13 +2161,37 @@ class DatabaseManager {
           PRIMARY KEY (email, source)
         )
       `);
-      // Pre-release builds kept a single source in contacts.source.
-      if (this.db.pragma("table_info(contacts)").some((column) => column.name === "source")) {
-        this.db.exec(
-          "INSERT OR IGNORE INTO contact_sources (email, source) SELECT email, source FROM contacts WHERE source IS NOT NULL"
-        );
-        this.db.exec("UPDATE contacts SET source = NULL WHERE source IS NOT NULL");
-      }
+      this.db.transaction(() => {
+        const columns = this.db.pragma("table_info(contact_sources)");
+        if (!columns.some((column) => column.name === "display_name")) {
+          this.db.exec(`
+            ALTER TABLE contact_sources ADD COLUMN display_name TEXT;
+            ALTER TABLE contact_sources ADD COLUMN created_at DATETIME;
+            ALTER TABLE contact_sources ADD COLUMN updated_at DATETIME;
+          `);
+          // The old name was overwritten by whichever login synced last. Only
+          // copy it when its source is unambiguous. A later sync fills in names
+          // for shared addresses independently for each login.
+          this.db.exec(`
+            UPDATE contact_sources SET
+              display_name = CASE WHEN NOT EXISTS (
+                SELECT 1 FROM contact_sources AS other
+                 WHERE other.email = contact_sources.email AND other.source != contact_sources.source
+              ) THEN contacts.display_name END,
+              created_at = contacts.created_at, updated_at = contacts.updated_at
+            FROM contacts WHERE contacts.email = contact_sources.email;
+            UPDATE contacts SET display_name = NULL WHERE email IN (SELECT email FROM contact_sources);
+          `);
+        }
+        // Pre-release builds kept a single source in contacts.source.
+        if (this.db.pragma("table_info(contacts)").some((column) => column.name === "source")) {
+          this.db.exec(`
+            INSERT OR IGNORE INTO contact_sources (email, source, display_name, created_at, updated_at)
+            SELECT email, source, display_name, created_at, updated_at FROM contacts WHERE source IS NOT NULL;
+            UPDATE contacts SET source = NULL, display_name = NULL WHERE source IS NOT NULL;
+          `);
+        }
+      })();
 
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS speaker_profiles (
@@ -8950,7 +8947,6 @@ class DatabaseManager {
       if (!this.db) throw new Error("Database not initialized");
       return this.db.transaction(() => {
         let note = null;
-        let space = null;
         let folder = null;
 
         if (noteId != null) {
@@ -8963,10 +8959,7 @@ class DatabaseManager {
             }
           }
         }
-        if (spaceId != null) {
-          space = this.getSpace(spaceId);
-          if (!space) return null;
-        }
+        if (spaceId != null && !this.getSpace(spaceId)) return null;
         if (folderId != null) {
           folder = this._getFolderInAccountScope(folderId);
           if (!folder || folder.deleted_at || !this.getSpace(folder.space_id)) return null;
@@ -9164,6 +9157,7 @@ class DatabaseManager {
            (google_email, access_token, refresh_token, expires_at, scope, account_id, legacy_unattributed)
          VALUES (?, ?, ?, ?, ?, ?, 0)
          ON CONFLICT(google_email) DO UPDATE SET
+           id = excluded.id,
            access_token = excluded.access_token,
            refresh_token = excluded.refresh_token,
            expires_at = excluded.expires_at,
@@ -9187,20 +9181,21 @@ class DatabaseManager {
     }
   }
 
-  // A refresh keeps the login's owner, and never brings back a login that
-  // was disconnected while it ran.
-  updateGoogleTokens(email, { access_token, refresh_token, expires_at, scope }) {
+  // Every connect takes a fresh AUTOINCREMENT id, even at the same address.
+  // A late refresh can update its original login after a switch or claim, but
+  // never a replacement.
+  updateGoogleTokens(loginId, { access_token, refresh_token, expires_at, scope }) {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      this.db
+      const { changes } = this.db
         .prepare(
           `UPDATE google_calendar_tokens
               SET access_token = ?, refresh_token = ?, expires_at = ?, scope = ?,
                   updated_at = CURRENT_TIMESTAMP
-            WHERE google_email = ?`
+            WHERE id = ?`
         )
-        .run(access_token, refresh_token, expires_at, scope, email);
-      return { success: true };
+        .run(access_token, refresh_token, expires_at, scope, loginId);
+      return { success: changes > 0 };
     } catch (error) {
       debugLogger.error("Error updating Google tokens", { error: error.message }, "gcal");
       throw error;
@@ -9395,21 +9390,7 @@ class DatabaseManager {
       if (!this.db) throw new Error("Database not initialized");
       if (!this.getGoogleTokensByEmail(email)) return { success: false, error: "not_found" };
       const transaction = this.db.transaction(() => {
-        const calendarIds = this.db
-          .prepare("SELECT id FROM google_calendars WHERE account_email = ?")
-          .all(email)
-          .map((c) => c.id);
-        if (calendarIds.length > 0) {
-          const placeholders = calendarIds.map(() => "?").join(", ");
-          this.db
-            .prepare(
-              `DELETE FROM calendar_events WHERE provider = 'google' AND calendar_id IN (${placeholders})`
-            )
-            .run(...calendarIds);
-        }
-        this.db.prepare("DELETE FROM google_calendars WHERE account_email = ?").run(email);
-        this.db.prepare("DELETE FROM google_calendar_tokens WHERE google_email = ?").run(email);
-        this._removeContactSources("source = ?", contactSource("google", email));
+        this._deleteCalendarLogin("google", email);
       });
       transaction();
       this.onCalendarEventsUpdated?.();
@@ -9437,11 +9418,10 @@ class DatabaseManager {
       const stmt = this.db.prepare(
         `INSERT INTO google_calendars (id, summary, description, background_color, account_email, is_primary)
          VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
+         ON CONFLICT(id, account_email) DO UPDATE SET
            summary = excluded.summary,
            description = excluded.description,
            background_color = excluded.background_color,
-           account_email = excluded.account_email,
            is_primary = excluded.is_primary`
       );
       for (const cal of calendars) {
@@ -9450,7 +9430,7 @@ class DatabaseManager {
           cal.summary,
           cal.description || null,
           cal.background_color || null,
-          accountEmail,
+          accountEmail ?? "",
           cal.is_primary ? 1 : 0
         );
       }
@@ -9549,17 +9529,34 @@ class DatabaseManager {
     }
   }
 
-  upsertCalendarEvents(events) {
+  // Older callers can omit the address for a calendar with exactly one
+  // visible login. Never guess which copy to mutate for a shared calendar.
+  _calendarEmail(provider, calendarId) {
+    if (provider === "apple") return "";
+    const scope = this._calendarScope(provider);
+    const rows = this.db
+      .prepare(
+        `SELECT account_email FROM ${CALENDARS_TABLE_BY_PROVIDER[provider]} WHERE id = ? AND ${scope.sql} LIMIT 2`
+      )
+      .all(calendarId, ...scope.params);
+    if (rows.length > 1) throw new Error("Calendar login required for a shared calendar");
+    return rows[0]?.account_email ?? "";
+  }
+
+  upsertCalendarEvents(events, accountEmail) {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const transaction = this.db.transaction((eventList) => {
         const stmt = this.db.prepare(
-          "INSERT OR REPLACE INTO calendar_events (id, calendar_id, provider, summary, start_time, end_time, is_all_day, status, availability_status, self_response_status, hangout_link, conference_data, organizer_email, attendees_count, attendees, web_link, attendees_omitted, organizer_self, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)"
+          "INSERT OR REPLACE INTO calendar_events (id, calendar_id, account_email, provider, summary, start_time, end_time, is_all_day, status, availability_status, self_response_status, hangout_link, conference_data, organizer_email, attendees_count, attendees, web_link, attendees_omitted, organizer_self, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)"
         );
         for (const e of eventList) {
           stmt.run(
             e.id,
             e.calendar_id,
+            accountEmail ??
+              e.account_email ??
+              this._calendarEmail(e.provider || "google", e.calendar_id),
             e.provider || "google",
             e.summary || null,
             e.start_time,
@@ -9729,14 +9726,14 @@ class DatabaseManager {
       const colors = new Map(
         this.db
           .prepare(
-            `SELECT 'google' AS provider, id, background_color AS color FROM google_calendars
+            `SELECT 'google' AS provider, account_email, id, background_color AS color FROM google_calendars
              UNION ALL
-             SELECT 'microsoft', id, background_color FROM microsoft_calendars
+             SELECT 'microsoft', account_email, id, background_color FROM microsoft_calendars
              UNION ALL
-             SELECT 'apple', id, color FROM apple_calendars`
+             SELECT 'apple', '', id, color FROM apple_calendars`
           )
           .all()
-          .map((row) => [`${row.provider}:${row.id}`, row.color])
+          .map((row) => [`${row.provider}:${row.account_email}:${row.id}`, row.color])
       );
       const scope = this._calendarEventScope();
       return this.db
@@ -9750,7 +9747,7 @@ class DatabaseManager {
         .filter((event) => event.self_response_status !== "declined")
         .map((row) => {
           const event = stripDedupeColumn(row);
-          const color = colors.get(`${event.provider}:${event.calendar_id}`);
+          const color = colors.get(`${event.provider}:${event.account_email}:${event.calendar_id}`);
           return {
             ...event,
             calendar_color: /^#[0-9a-f]{6}$/i.test(color ?? "") ? color : null,
@@ -9766,14 +9763,22 @@ class DatabaseManager {
     }
   }
 
-  getCalendarEventById(eventId) {
+  getCalendarEventById(eventId, copy) {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const scope = this._calendarEventScope();
       return (
         this.db
-          .prepare(`SELECT * FROM calendar_events WHERE id = ? AND ${scope.sql}`)
-          .get(eventId, ...scope.params) || null
+          .prepare(
+            `SELECT * FROM calendar_events WHERE id = ? AND ${scope.sql}
+            ${copy ? "AND provider = ? AND calendar_id = ? AND account_email = ?" : ""}
+            ORDER BY ${EVENT_COPY_ORDER} LIMIT 1`
+          )
+          .get(
+            eventId,
+            ...scope.params,
+            ...(copy ? [copy.provider, copy.id, copy.account_email] : [])
+          ) || null
       );
     } catch (error) {
       debugLogger.error("Error getting calendar event by id", { error: error.message }, "gcal");
@@ -9885,7 +9890,7 @@ class DatabaseManager {
   // contacts). Contacts come only from hand-added rows and connected
   // accounts; rows older builds stored have no source and are left out.
   // excludedEmails includes the user's calendar accounts and organizer identities,
-  // plus every address a stored event flags as a room or resource.
+  // plus every address an event in scope flags as a room or resource.
   getContactLookupSources(meetingLimit = 1000) {
     try {
       if (!this.db) throw new Error("Database not initialized");
@@ -9902,6 +9907,7 @@ class DatabaseManager {
               AND (provider != 'google' OR EXISTS (
                 SELECT 1 FROM google_calendars
                  WHERE google_calendars.id = calendar_events.calendar_id
+                   AND google_calendars.account_email = calendar_events.account_email
                    AND (google_calendars.is_primary = 1 OR google_calendars.id = google_calendars.account_email)
               ))
             ORDER BY ABS(julianday(start_time) - julianday('now')) IS NULL,
@@ -9913,12 +9919,8 @@ class DatabaseManager {
       const sources = this._contactSourcesInScope(accounts);
       const contacts = this.db
         .prepare(
-          `SELECT email, display_name FROM contacts
-            WHERE email IN (
-              SELECT email FROM contact_sources
-               WHERE source IN (${sources.map(() => "?").join(", ")})
-            )
-            ORDER BY updated_at DESC`
+          `SELECT email, display_name FROM (${this._visibleContactsQuery(sources)})
+            ORDER BY updated_at DESC, email`
         )
         .all(...sources);
       const microsoftLogin = this._calendarLoginScope("login");
@@ -9934,12 +9936,13 @@ class DatabaseManager {
           `SELECT attendee.value ->> '$.email' AS email
              FROM calendar_events, json_each(calendar_events.attendees) AS attendee
             WHERE json_valid(calendar_events.attendees)
+              AND ${eventScope.sql}
               AND attendee.value ->> '$.resource' = 1
             UNION
            SELECT organizer_email AS email FROM calendar_events
-            WHERE organizer_self = 1 AND organizer_email IS NOT NULL`
+            WHERE organizer_self = 1 AND organizer_email IS NOT NULL AND ${eventScope.sql}`
         )
-        .all()
+        .all(...eventScope.params, ...eventScope.params)
         .map((row) => row.email);
       const excludedEmails = [
         ...accounts.map((row) => row.account_email),
@@ -10006,23 +10009,30 @@ class DatabaseManager {
     })();
   }
 
-  // With a source (see contactSource), records that it has seen these
-  // contacts.
+  // Each source keeps its own name. A shared email must not carry a name
+  // from a login outside the current scope, even when this sync has no name.
   upsertContacts(contacts, source = null) {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const transaction = this.db.transaction((list) => {
         const upsert = this.db.prepare(
-          "INSERT INTO contacts (email, display_name, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(email) DO UPDATE SET display_name = COALESCE(excluded.display_name, contacts.display_name), updated_at = CURRENT_TIMESTAMP"
+          `INSERT INTO contacts (email, display_name) VALUES (?, ?)
+           ON CONFLICT(email) DO UPDATE SET display_name = excluded.display_name,
+             updated_at = CURRENT_TIMESTAMP`
         );
         const addSource = this.db.prepare(
-          "INSERT OR IGNORE INTO contact_sources (email, source) VALUES (?, ?)"
+          `INSERT INTO contact_sources (email, source, display_name, created_at, updated_at)
+           VALUES (?, ?, ?, CURRENT_TIMESTAMP, strftime('%Y-%m-%d %H:%M:%f', 'now'))
+           ON CONFLICT(email, source) DO UPDATE SET
+             display_name = COALESCE(excluded.display_name, contact_sources.display_name),
+             updated_at = excluded.updated_at`
         );
         for (const c of list) {
           if (!c.email) continue;
           const email = c.email.toLowerCase().trim();
-          upsert.run(email, c.displayName || null);
-          if (source) addSource.run(email, source);
+          const name = c.displayName || null;
+          upsert.run(email, source ? null : name);
+          if (source) addSource.run(email, source, name);
         }
       });
       transaction(contacts);
@@ -10033,26 +10043,63 @@ class DatabaseManager {
     }
   }
 
-  // A note participant becomes a hand-added contact only when nothing stored
-  // it before: picking a synced contact from autocomplete leaves it to the
-  // accounts that synced it.
+  _legacyContactsVisible() {
+    return this.activeAccountId
+      ? !this.hasOtherAccountRows()
+      : !this.db.prepare("SELECT 1 FROM device_accounts LIMIT 1").get();
+  }
+
+  // Return one row per address, using the most recent non-empty name in
+  // scope. Only autocomplete includes contacts from before sources existed.
+  _visibleContactsQuery(sources, includeLegacy = false) {
+    const legacy = includeLegacy
+      ? `UNION ALL SELECT email, display_name, created_at, updated_at FROM contacts
+           WHERE email NOT IN (SELECT email FROM contact_sources)`
+      : "";
+    return `SELECT email, display_name, created_at, updated_at FROM (
+              SELECT email, display_name,
+                     MIN(created_at) OVER (PARTITION BY email) AS created_at,
+                     MAX(updated_at) OVER (PARTITION BY email) AS updated_at,
+                     ROW_NUMBER() OVER (
+                       PARTITION BY email ORDER BY display_name IS NULL, updated_at DESC, source
+                     ) AS preference
+                FROM contact_sources WHERE source IN (${sources.map(() => "?").join(", ")})
+            ) WHERE preference = 1 ${legacy}`;
+  }
+
+  // Picking a visible calendar contact must not make it permanent. An
+  // address stored only by another account is a new manual entry here.
   addManualContact(contact) {
     if (!this.db) throw new Error("Database not initialized");
     const email = contact.email?.toLowerCase().trim();
-    const isNew =
-      Boolean(email) && !this.db.prepare("SELECT 1 FROM contacts WHERE email = ?").get(email);
-    return this.upsertContacts([contact], isNew ? contactSource("manual") : null);
+    if (!email) return { success: true };
+    const sources = this._contactSourcesInScope();
+    const visible = this._visibleContactsQuery(sources, this._legacyContactsVisible());
+    if (this.db.prepare(`SELECT 1 FROM (${visible}) WHERE email = ?`).get(...sources, email)) {
+      return { success: true };
+    }
+    return this.upsertContacts([contact], contactSource("manual"));
   }
 
-  // Hand-added contacts stay, whatever a sync says about the address.
-  removeContacts(emails) {
+  // A login's own addresses and room flags do not invalidate another
+  // login's contacts. Unsourced legacy rows can only be pruned in scope.
+  removeContacts(emails, source) {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      const stmt = this.db.prepare(
-        "DELETE FROM contacts WHERE email = ? AND email NOT IN (SELECT email FROM contact_sources WHERE source = ?)"
+      const removeSource = this.db.prepare(
+        "DELETE FROM contact_sources WHERE email = ? AND source = ?"
       );
+      const removeOrphan = this.db.prepare(
+        `DELETE FROM contacts WHERE email = ? AND NOT EXISTS (
+           SELECT 1 FROM contact_sources WHERE contact_sources.email = contacts.email
+         )`
+      );
+      const includeLegacy = this._legacyContactsVisible();
       const transaction = this.db.transaction((list) => {
-        for (const email of list) stmt.run(email.toLowerCase().trim(), contactSource("manual"));
+        for (const email of new Set(list.map((item) => item.toLowerCase().trim()))) {
+          const removed = removeSource.run(email, source);
+          if (removed.changes || includeLegacy) removeOrphan.run(email);
+        }
       });
       transaction(emails);
       return { success: true };
@@ -10079,8 +10126,9 @@ class DatabaseManager {
   // deleted rather than stored: older builds stored them, and nothing else
   // prunes this table.
   syncCalendarContacts(provider, accountEmail, contacts, notContacts) {
-    if (contacts.length > 0) this.upsertContacts(contacts, contactSource(provider, accountEmail));
-    if (notContacts.length > 0) this.removeContacts(notContacts);
+    const source = contactSource(provider, accountEmail);
+    if (contacts.length > 0) this.upsertContacts(contacts, source);
+    if (notContacts.length > 0) this.removeContacts(notContacts, source);
   }
 
   searchContacts(query) {
@@ -10093,23 +10141,14 @@ class DatabaseManager {
       // synced them: to the device's only account, or signed out on a device
       // no account has used.
       const sources = this._contactSourcesInScope();
-      const legacyRowsAreOwned = this.activeAccountId
-        ? !this.hasOtherAccountRows()
-        : !this.db.prepare("SELECT 1 FROM device_accounts LIMIT 1").get();
-      const legacy = legacyRowsAreOwned
-        ? "OR email NOT IN (SELECT email FROM contact_sources)"
-        : "";
+      const visible = this._visibleContactsQuery(sources, this._legacyContactsVisible());
       return this.db
         .prepare(
-          `SELECT email, display_name, created_at, updated_at FROM contacts
-            WHERE (email LIKE ? OR display_name LIKE ?)
-              AND (email IN (
-                SELECT email FROM contact_sources
-                 WHERE source IN (${sources.map(() => "?").join(", ")})
-              ) ${legacy})
+          `SELECT * FROM (${visible})
+            WHERE email LIKE ? OR display_name LIKE ?
             ORDER BY display_name ASC, email ASC LIMIT 20`
         )
-        .all(pattern, pattern, ...sources);
+        .all(...sources, pattern, pattern);
     } catch (error) {
       debugLogger.error("Error searching contacts", { error: error.message }, "database");
       throw error;
@@ -10134,14 +10173,19 @@ class DatabaseManager {
     }
   }
 
-  updateCalendarSyncToken(calendarId, syncToken, expiresAt) {
+  updateCalendarSyncToken(calendarId, syncToken, expiresAt, accountEmail) {
     try {
       if (!this.db) throw new Error("Database not initialized");
       this.db
         .prepare(
-          "UPDATE google_calendars SET sync_token = ?, sync_token_expires_at = ? WHERE id = ?"
+          "UPDATE google_calendars SET sync_token = ?, sync_token_expires_at = ? WHERE id = ? AND account_email = ?"
         )
-        .run(syncToken, expiresAt, calendarId);
+        .run(
+          syncToken,
+          expiresAt,
+          calendarId,
+          accountEmail ?? this._calendarEmail("google", calendarId)
+        );
       return { success: true };
     } catch (error) {
       debugLogger.error("Error updating sync token", { error: error.message }, "gcal");
@@ -10149,11 +10193,19 @@ class DatabaseManager {
     }
   }
 
-  removeCalendarEvents(eventIds) {
+  removeCalendarEvents(eventIds, provider, calendarId, accountEmail) {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const placeholders = eventIds.map(() => "?").join(", ");
-      this.db.prepare(`DELETE FROM calendar_events WHERE id IN (${placeholders})`).run(...eventIds);
+      const scope = provider
+        ? {
+            sql: "provider = ? AND calendar_id = ? AND account_email = ?",
+            params: [provider, calendarId, accountEmail],
+          }
+        : this._calendarEventScope();
+      this.db
+        .prepare(`DELETE FROM calendar_events WHERE id IN (${placeholders}) AND ${scope.sql}`)
+        .run(...eventIds, ...scope.params);
       this.onCalendarEventsUpdated?.();
       return { success: true };
     } catch (error) {
@@ -10167,13 +10219,19 @@ class DatabaseManager {
   // sync token existed (e.g. the app was offline past the token TTL), so they
   // would otherwise linger and fire reminders for cancelled meetings. Rows
   // referenced by meeting notes are kept so notes retain calendar metadata.
-  removeStaleCalendarEvents(provider, calendarId, freshEventIds) {
+  removeStaleCalendarEvents(provider, calendarId, freshEventIds, accountEmail) {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const placeholders = freshEventIds.map(() => "?").join(", ");
       const freshFilter = freshEventIds.length > 0 ? `AND id NOT IN (${placeholders})` : "";
-      const stale = `provider = ? AND calendar_id = ? ${freshFilter}`;
-      const params = [provider, calendarId, ...freshEventIds];
+      const stale = `provider = ? AND calendar_id = ? AND account_email = ? ${freshFilter}`;
+      const notes = this._accountScopeCondition("notes");
+      const params = [
+        provider,
+        calendarId,
+        accountEmail ?? this._calendarEmail(provider, calendarId),
+        ...freshEventIds,
+      ];
       this.db.transaction(() => {
         this.db
           .prepare(
@@ -10182,10 +10240,10 @@ class DatabaseManager {
              AND id NOT IN (
                SELECT calendar_event_id
                FROM notes
-               WHERE calendar_event_id IS NOT NULL AND deleted_at IS NULL
+               WHERE calendar_event_id IS NOT NULL AND deleted_at IS NULL AND ${notes.sql}
              )`
           )
-          .run(...params);
+          .run(...params, ...notes.params);
         // A note still needs the old event title, but the provider no longer
         // vouches for its attendee list.
         this.db
@@ -10210,12 +10268,23 @@ class DatabaseManager {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const calendarsTable = CALENDARS_TABLE_BY_PROVIDER[provider];
-      if (!calendarsTable) throw new Error(`Unknown calendar provider: ${provider}`);
-      this.db
-        .prepare(
-          `DELETE FROM calendar_events WHERE provider = ? AND calendar_id NOT IN (SELECT id FROM ${calendarsTable} WHERE is_selected = 1)`
-        )
-        .run(provider);
+      const scope = this._calendarScope(provider);
+      this.db.transaction(() => {
+        this.db
+          .prepare(
+            `DELETE FROM calendar_events WHERE provider = ? AND (calendar_id, account_email) IN (
+             SELECT id, account_email FROM ${calendarsTable} WHERE is_selected = 0 AND ${scope.sql}
+           )`
+          )
+          .run(provider, ...scope.params);
+        // Reselecting a pruned calendar needs a full snapshot.
+        this.db
+          .prepare(
+            `UPDATE ${calendarsTable} SET sync_token = NULL, sync_token_expires_at = NULL
+             WHERE is_selected = 0 AND ${scope.sql}`
+          )
+          .run(...scope.params);
+      })();
       this.onCalendarEventsUpdated?.();
       return { success: true };
     } catch (error) {
@@ -10236,6 +10305,7 @@ class DatabaseManager {
            (microsoft_email, access_token, refresh_token, expires_at, scope, tenant_id, account_id, legacy_unattributed)
          VALUES (?, ?, ?, ?, ?, ?, ?, 0)
          ON CONFLICT(microsoft_email) DO UPDATE SET
+           id = excluded.id,
            access_token = excluded.access_token,
            refresh_token = excluded.refresh_token,
            expires_at = excluded.expires_at,
@@ -10261,20 +10331,19 @@ class DatabaseManager {
     }
   }
 
-  // A refresh keeps the login's owner, and never brings back a login that
-  // was disconnected while it ran.
-  updateMicrosoftTokens(email, { access_token, refresh_token, expires_at, scope, tenant_id }) {
+  // As for Google, persist the rotation only for the login that requested it.
+  updateMicrosoftTokens(loginId, { access_token, refresh_token, expires_at, scope, tenant_id }) {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      this.db
+      const { changes } = this.db
         .prepare(
           `UPDATE microsoft_calendar_tokens
               SET access_token = ?, refresh_token = ?, expires_at = ?, scope = ?,
                   tenant_id = COALESCE(?, tenant_id), updated_at = CURRENT_TIMESTAMP
-            WHERE microsoft_email = ?`
+            WHERE id = ?`
         )
-        .run(access_token, refresh_token, expires_at, scope, tenant_id ?? null, email);
-      return { success: true };
+        .run(access_token, refresh_token, expires_at, scope, tenant_id ?? null, loginId);
+      return { success: changes > 0 };
     } catch (error) {
       debugLogger.error("Error updating Microsoft tokens", { error: error.message }, "mcal");
       throw error;
@@ -10344,23 +10413,7 @@ class DatabaseManager {
       if (!this.db) throw new Error("Database not initialized");
       if (!this.getMicrosoftTokensByEmail(email)) return { success: false, error: "not_found" };
       const transaction = this.db.transaction(() => {
-        const calendarIds = this.db
-          .prepare("SELECT id FROM microsoft_calendars WHERE account_email = ?")
-          .all(email)
-          .map((c) => c.id);
-        if (calendarIds.length > 0) {
-          const placeholders = calendarIds.map(() => "?").join(", ");
-          this.db
-            .prepare(
-              `DELETE FROM calendar_events WHERE provider = 'microsoft' AND calendar_id IN (${placeholders})`
-            )
-            .run(...calendarIds);
-        }
-        this.db.prepare("DELETE FROM microsoft_calendars WHERE account_email = ?").run(email);
-        this.db
-          .prepare("DELETE FROM microsoft_calendar_tokens WHERE microsoft_email = ?")
-          .run(email);
-        this._removeContactSources("source = ?", contactSource("microsoft", email));
+        this._deleteCalendarLogin("microsoft", email);
       });
       transaction();
       this.onCalendarEventsUpdated?.();
@@ -10377,10 +10430,9 @@ class DatabaseManager {
       const stmt = this.db.prepare(
         `INSERT INTO microsoft_calendars (id, summary, background_color, account_email, is_primary)
          VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
+         ON CONFLICT(id, account_email) DO UPDATE SET
            summary = excluded.summary,
            background_color = excluded.background_color,
-           account_email = excluded.account_email,
            is_primary = excluded.is_primary`
       );
       for (const cal of calendars) {
@@ -10388,7 +10440,7 @@ class DatabaseManager {
           cal.id,
           cal.summary,
           cal.background_color || null,
-          accountEmail,
+          accountEmail ?? "",
           cal.is_primary ? 1 : 0
         );
       }
@@ -10433,14 +10485,19 @@ class DatabaseManager {
     }
   }
 
-  updateMicrosoftCalendarSyncToken(calendarId, syncToken, expiresAt) {
+  updateMicrosoftCalendarSyncToken(calendarId, syncToken, expiresAt, accountEmail) {
     try {
       if (!this.db) throw new Error("Database not initialized");
       this.db
         .prepare(
-          "UPDATE microsoft_calendars SET sync_token = ?, sync_token_expires_at = ? WHERE id = ?"
+          "UPDATE microsoft_calendars SET sync_token = ?, sync_token_expires_at = ? WHERE id = ? AND account_email = ?"
         )
-        .run(syncToken, expiresAt, calendarId);
+        .run(
+          syncToken,
+          expiresAt,
+          calendarId,
+          accountEmail ?? this._calendarEmail("microsoft", calendarId)
+        );
       return { success: true };
     } catch (error) {
       debugLogger.error("Error updating sync token", { error: error.message }, "mcal");

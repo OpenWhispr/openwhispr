@@ -127,12 +127,13 @@ class GoogleCalendarOAuth {
       }
 
       const newExpiresAt = Date.now() + refreshed.expires_in * 1000;
-      this.databaseManager.updateGoogleTokens(tokens.google_email, {
+      const result = this.databaseManager.updateGoogleTokens(tokens.id, {
         access_token: refreshed.access_token,
         refresh_token: tokens.refresh_token,
         expires_at: newExpiresAt,
         scope: tokens.scope,
       });
+      if (!result.success) throw new Error("Google Calendar login changed during refresh");
 
       return refreshed.access_token;
     }

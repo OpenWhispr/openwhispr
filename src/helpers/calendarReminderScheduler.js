@@ -25,6 +25,17 @@ class CalendarReminderScheduler {
     this.notifiedMeetings = new Set();
   }
 
+  // A shared invitation has the same public ID for both accounts. Deliver
+  // it once to each, even if they switch back and forth before it starts.
+  _deliveryPrefix(provider) {
+    const owner = provider === "apple" ? null : (this.databaseManager.activeAccountId ?? null);
+    return `${provider}:${JSON.stringify(owner)}:`;
+  }
+
+  _deliveryKey(event) {
+    return this._deliveryPrefix(event.provider || "google") + event.id;
+  }
+
   scheduleNextMeeting() {
     if (this.activeMeeting) {
       this.reconcileProvider(this.activeMeeting.provider);
@@ -34,7 +45,7 @@ class CalendarReminderScheduler {
       // during the meeting) is active again, without a second reminder.
       const delivered = this.databaseManager
         .getUpcomingEvents(1)
-        .find((event) => this.notifiedMeetings.has(notificationKey(event)));
+        .find((event) => this.notifiedMeetings.has(this._deliveryKey(event)));
       if (delivered) {
         this.activeMeeting = delivered;
         this._scheduleMeetingEnd(delivered);
@@ -48,7 +59,7 @@ class CalendarReminderScheduler {
 
     const upcoming = this.databaseManager.getUpcomingEvents(1440);
     const next = upcoming.find(
-      (event) => isReminderEligible(event) && !this.notifiedMeetings.has(notificationKey(event))
+      (event) => isReminderEligible(event) && !this.notifiedMeetings.has(this._deliveryKey(event))
     );
     if (!next) return;
 
@@ -82,7 +93,7 @@ class CalendarReminderScheduler {
     }
 
     this.activeMeeting = event;
-    this.notifiedMeetings.add(notificationKey(event));
+    this.notifiedMeetings.add(this._deliveryKey(event));
 
     debugLogger.info("Calendar meeting reminder due", { summary: event.summary }, "calendar");
     this.meetingDetectionEngine?.handleCalendarReminder(event);
@@ -186,7 +197,7 @@ class CalendarReminderScheduler {
       this._clearMeetingEndTimer();
     }
 
-    const prefix = `${provider}:`;
+    const prefix = this._deliveryPrefix(provider);
     for (const key of this.notifiedMeetings) {
       if (key.startsWith(prefix)) this.notifiedMeetings.delete(key);
     }
