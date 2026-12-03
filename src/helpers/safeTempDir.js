@@ -26,12 +26,12 @@ function privateDirName() {
   return `openwhispr-${process.getuid()}`;
 }
 
-// Find previous runs' scratch directories for the startup sweep, including
-// older mkdtemp names that lacked the uid. Enumeration never changes permissions.
+// Find previous runs' scratch directories for the startup sweep. Enumeration
+// never changes permissions.
 function getPrivateTempDirs(systemTemp) {
   if (process.platform === "win32") return [];
   const name = privateDirName();
-  const randomName = new RegExp(`^(?:${name}|openwhispr)-[a-zA-Z0-9]{6}$`);
+  const randomName = new RegExp(`^${name}-[a-zA-Z0-9]{6}$`);
   try {
     return fs
       .readdirSync(systemTemp)

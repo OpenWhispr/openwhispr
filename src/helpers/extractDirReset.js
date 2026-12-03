@@ -57,35 +57,4 @@ async function resetExtractDir(dir) {
   await fsPromises.mkdir(dir);
 }
 
-function createExtractDir(root) {
-  return fsPromises.mkdtemp(path.join(root, "openwhispr-extract-"));
-}
-
-// Extraction folders left by a quit or crash, once untouched for a day, including
-// older builds' `temp-extract-XXXXXX` ones.
-async function cleanupAbandonedExtractDirs(root) {
-  const entries = await fsPromises.readdir(root).catch(() => []);
-  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-  for (const entry of entries) {
-    if (!/^(?:openwhispr|temp)-extract-[a-zA-Z0-9]{6}$/.test(entry)) continue;
-    const dir = path.join(root, entry);
-    try {
-      const stat = await fsPromises.lstat(dir);
-      if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid())) continue;
-      if (stat.mtimeMs >= cutoff) continue;
-      const files = await fsPromises.readdir(dir);
-      const stats = await Promise.all(files.map((name) => fsPromises.lstat(path.join(dir, name))));
-      if (stats.some((file) => file.mtimeMs >= cutoff)) continue;
-      await removeExtractDir(dir);
-    } catch {
-      // Another download may have cleaned it up, or a file may still be locked.
-    }
-  }
-}
-
-module.exports = {
-  removeExtractDir,
-  resetExtractDir,
-  createExtractDir,
-  cleanupAbandonedExtractDirs,
-};
+module.exports = { removeExtractDir, resetExtractDir };

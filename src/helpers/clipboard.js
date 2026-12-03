@@ -131,16 +131,19 @@ function writeClipboardInRenderer(webContents, text) {
 
 // wl-copy exits only once the compositor has taken the selection, a round trip a
 // loaded or cold system can stretch past 50 ms. Where wl-copy is required (#2621), a
-// write killed early holds the paste back. Writing stdin to a temp file first adds a step.
-const WL_COPY_TIMEOUT_MS = 500;
+// write killed early holds the paste back, so it gets the other clipboard tools' 200 ms.
+const WL_COPY_TIMEOUT_MS = 200;
 
 // The text goes on stdin, never in the arguments: every account on the machine can
 // read /proc/<pid>/cmdline, and wl-copy's forked child keeps its arguments for as long
 // as it owns the selection (Linux also refuses one of 128 KiB or more). Typed, so
-// wl-copy doesn't run xdg-mime to sniff it.
+// wl-copy doesn't run xdg-mime to sniff it. stdout and stderr are ignored: the forked
+// child keeps them open while it owns the selection, and spawnSync would wait on a
+// pipe until the timeout killed it.
 function spawnWlCopy(flags, text) {
   return spawnSync("wl-copy", [...flags, "--type", "text/plain"], {
     input: text,
+    stdio: ["pipe", "ignore", "ignore"],
     timeout: WL_COPY_TIMEOUT_MS,
   });
 }

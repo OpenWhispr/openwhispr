@@ -15,6 +15,9 @@ let tempDir = null;
 require.cache[require.resolve("electron")] = {
   exports: { app: { getPath: () => userDataDir } },
 };
+require.cache[require.resolve("../../src/helpers/safeTempDir.js")] = {
+  exports: { getSafeTempDir: () => tempDir },
+};
 
 // Pin to linux-x64 so asset-config resolution behaves identically on any host
 Object.defineProperty(process, "platform", { value: "linux" });
@@ -179,7 +182,7 @@ test("CUDA: resolves its exact asset from the pinned tag and installs binary + c
   assert.equal(manager.getCudaBinaryPath(), binaryPath);
   assert.equal(manager.isDownloaded(), true);
   assert.equal(
-    fs.readdirSync(path.join(userDataDir, "bin")).some((e) => e.startsWith("download-")),
+    fs.readdirSync(path.join(userDataDir, "bin")).some((e) => e.startsWith("temp-extract-stage-")),
     false,
     "staging dir swapped away"
   );
@@ -216,8 +219,8 @@ test("whisper Vulkan: pinned asset, no companion libs, rejects a digest mismatch
 
   assert.equal(manager.isDownloaded(), false);
   assert.equal(state.extractDirs.length, 0, "mismatched archive is never extracted");
-  assert.ok(!fs.existsSync(state.downloads[0].dest), "archive cleaned up after failure");
-  assert.deepEqual(fs.readdirSync(tempDir), [], "work dir removed");
+  const archivePath = path.join(tempDir, "whisper-server-linux-x64-vulkan.zip");
+  assert.ok(!fs.existsSync(archivePath), "archive cleaned up after failure");
 });
 
 test("digest: pinned match installs; API-reported digest is the fallback and also fails closed", async () => {
@@ -349,86 +352,6 @@ test("cleanup on failure: archive and extract dir removed, next download can sta
     fs.writeFileSync(path.join(destDir, "libcublas.so.12"), "cublas");
     fs.writeFileSync(path.join(destDir, "libcublasLt.so.12"), "cublasLt");
   };
-  await manager.download();
-  assert.equal(manager.isDownloaded(), true);
-});
-
-test("CUDA and Vulkan downloads use separate folders, so one never disturbs the other", async () => {
-  state.release = makeRelease("whisper-server-linux-x64-cuda.zip");
-  state.extractedFiles = {
-    "whisper-server-linux-x64-cuda": "binary",
-    "libcudart.so.12": "cudart",
-    "libcublas.so.12": "cublas",
-    "libcublasLt.so.12": "cublasLt",
-  };
-  state.downloadImpl = async (_url, dest) => {
-    if (state.downloads.length === 1) {
-      fs.writeFileSync(`${dest}.tmp`, "partial");
-      if (process.getuid) assert.equal(fs.statSync(path.dirname(dest)).mode & 0o777, 0o700);
-      state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
-      state.extractedFiles = { "llama-server": "binary" };
-      await new LlamaVulkanManager().download();
-      assert.equal(fs.readFileSync(`${dest}.tmp`, "utf8"), "partial");
-      assert.notEqual(path.dirname(state.downloads[1].dest), path.dirname(dest));
-      state.extractedFiles = {
-        "whisper-server-linux-x64-cuda": "binary",
-        "libcudart.so.12": "cudart",
-        "libcublas.so.12": "cublas",
-        "libcublasLt.so.12": "cublasLt",
-      };
-    }
-    fs.writeFileSync(dest, state.archiveContent);
-  };
-  await cudaManagerWithoutDigestPin().download();
-  assert.deepEqual(fs.readdirSync(path.join(userDataDir, "bin")).sort(), [
-    "llama-vulkan",
-    "whisper-cuda",
-  ]);
-});
-
-test("a leftover download of another release is discarded, never unpacked into", async () => {
-  const leftover = path.join(userDataDir, "bin", "download-llama-vulkan");
-  fs.mkdirSync(path.join(leftover, "extracted"), { recursive: true });
-  fs.writeFileSync(path.join(leftover, "extracted", "libvulkan.so.1"), "planted");
-  fs.writeFileSync(path.join(leftover, "download.json"), "another release");
-  state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
-  state.extractedFiles = { "llama-server": "binary" };
-  const extract = state.extractImpl;
-  state.extractImpl = async (archivePath, destDir) => {
-    assert.deepEqual(fs.readdirSync(destDir), [], "extracts into a new, empty directory");
-    await extract(archivePath, destDir);
-  };
-
-  await new LlamaVulkanManager().download();
-
-  assert.equal(state.extractDirs[0], path.join(leftover, "extracted"));
-  assert.deepEqual(fs.readdirSync(path.join(userDataDir, "bin", "llama-vulkan")), [
-    "llama-server-vulkan",
-  ]);
-  assert.ok(!fs.existsSync(leftover), "download folder removed after installation");
-  assert.deepEqual(fs.readdirSync(tempDir), [], "nothing is staged in the temp dir");
-});
-
-test("an interrupted download without a digest starts over", async () => {
-  state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
-  state.extractedFiles = { "llama-server": "binary" };
-  const manager = new LlamaVulkanManager();
-  const tmp = path.join(manager.downloadDir, "llama-b9763-bin-ubuntu-vulkan-x64.tar.gz.tmp");
-  const key = JSON.stringify([
-    "test-tag",
-    undefined,
-    state.release.assets[1].browser_download_url,
-    1000,
-    "",
-  ]);
-  fs.mkdirSync(manager.downloadDir, { recursive: true });
-  fs.writeFileSync(path.join(manager.downloadDir, "download.json"), key);
-  fs.writeFileSync(tmp, "partial");
-  state.downloadImpl = async (_url, dest) => {
-    assert.ok(!fs.existsSync(`${dest}.tmp`), "the unverifiable partial is gone");
-    fs.writeFileSync(dest, state.archiveContent);
-  };
-
   await manager.download();
   assert.equal(manager.isDownloaded(), true);
 });
@@ -589,7 +512,7 @@ test("atomic install: an incomplete CUDA runtime leaves no half-installed pack",
   assert.equal(manager.isDownloaded(), false);
   assert.ok(!fs.existsSync(path.join(userDataDir, "bin", "whisper-cuda")));
   assert.equal(
-    fs.readdirSync(path.join(userDataDir, "bin")).some((e) => e.startsWith("download-")),
+    fs.readdirSync(path.join(userDataDir, "bin")).some((e) => e.startsWith("temp-extract-stage-")),
     false,
     "staging dir cleaned up"
   );
@@ -943,20 +866,4 @@ test("getBinaryPath: logs warning with missing required libraries when binary ex
   } finally {
     debugLogger.warn = originalWarn;
   }
-});
-
-test("delete: discards the pack's own interrupted download only", async () => {
-  seedPack("whisper-cuda", ["whisper-server-linux-x64-cuda"]);
-  const own = path.join(userDataDir, "bin", "download-whisper-cuda");
-  const other = path.join(userDataDir, "bin", "download-whisper-vulkan");
-  for (const dir of [own, other]) {
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "pack.zip.tmp"), "partial");
-  }
-
-  const result = await new WhisperCudaManager().delete();
-
-  assert.equal(result.success, true);
-  assert.ok(!fs.existsSync(own));
-  assert.ok(fs.existsSync(other), "another pack's download stays resumable");
 });

@@ -5,12 +5,7 @@ const { spawn } = require("child_process");
 const { pipeline } = require("node:stream/promises");
 const debugLogger = require("./debugLogger");
 const { runSystemTar } = require("./systemTar");
-const {
-  removeExtractDir,
-  resetExtractDir,
-  createExtractDir,
-  cleanupAbandonedExtractDirs,
-} = require("./extractDirReset");
+const { removeExtractDir, resetExtractDir } = require("./extractDirReset");
 const { downloadFile, createDownloadSignal, checkDiskSpace } = require("./downloadUtils");
 const { resolveBinaryPath, gracefulStopProcess } = require("../utils/serverUtils");
 const { getModelsDirForService } = require("./modelDirUtils");
@@ -133,7 +128,6 @@ class DiarizationManager {
   async downloadModels(progressCallback = null) {
     const modelsDir = this.getModelsDir();
     await fsPromises.mkdir(modelsDir, { recursive: true });
-    await cleanupAbandonedExtractDirs(modelsDir);
 
     const segArchivePath = path.join(modelsDir, `${SEGMENTATION_DIR}.tar.bz2`);
     const segModelPath = path.join(modelsDir, SEGMENTATION_ONNX);
@@ -260,12 +254,13 @@ class DiarizationManager {
     }
   }
 
-  // Unpacks into a new, empty directory beside the models and moves its top-level
+  // Unpacks into an emptied directory beside the models and moves its top-level
   // files and directories into destDir. System tar follows links it finds on disk, so
   // it never runs over destDir itself or over what an earlier attempt left behind.
   async _extractTarBz2(archivePath, destDir) {
-    const extractDir = await createExtractDir(destDir);
+    const extractDir = path.join(destDir, "temp-extract-diarization");
     try {
+      await resetExtractDir(extractDir);
       try {
         await this._runSystemTar(archivePath, extractDir);
       } catch (err) {

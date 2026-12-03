@@ -32,23 +32,6 @@ test("the JavaScript fallback rejects a corrupt archive", async (t) => {
   assert.deepEqual(fs.readdirSync(dir), ["segmentation.tar.bz2"], "no extract folder left");
 });
 
-test("retry reclaims old extraction folders even when models are already installed", async (t) => {
-  const { dir, manager } = fixture(t, "");
-  manager.getModelsDir = () => dir;
-  manager.isModelDownloaded = manager.isVadModelDownloaded = () => true;
-  const stale = fs.mkdtempSync(path.join(dir, "temp-extract-"));
-  const active = fs.mkdtempSync(path.join(dir, "temp-extract-"));
-  const unrelated = path.join(dir, "temp-extract-backup-model");
-  fs.mkdirSync(unrelated);
-  fs.writeFileSync(path.join(active, "model.onnx"), "recent");
-  const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
-  for (const folder of [stale, active, unrelated]) fs.utimesSync(folder, old, old);
-  assert.equal((await manager.downloadModels()).success, true);
-  assert.ok(!fs.existsSync(stale));
-  assert.ok(fs.existsSync(active));
-  assert.ok(fs.existsSync(unrelated));
-});
-
 test("retry removes the archive left after moving the segmentation model into place", async (t) => {
   const { dir, manager } = fixture(t, "");
   manager.getModelsDir = () => dir;

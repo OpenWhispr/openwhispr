@@ -1259,15 +1259,14 @@ test(
     const freshPrivate = make(privateTemp, "ow-url-2.mp3", false);
     const staleLegacy = make(systemTemp, "ow-diarize-raw-3.pcm");
     const previousRun = fs.mkdtempSync(`${privateTemp}-`);
-    const oldFallback = fs.mkdtempSync(path.join(systemTemp, "openwhispr-"));
     const staleRecording = make(previousRun, "ow-diarize-raw-mic-5.pcm");
     const freshRecording = make(previousRun, "ow-diarize-raw-6.pcm", false);
-    const staleDownload = make(oldFallback, "ow-url-7.mp3");
+    const staleDownload = make(previousRun, "ow-url-7.mp3");
     const staleDraft = make(privateTemp, "ow-voice-draft-8-abcdef12.webm");
     const staleLegacyDraft = make(systemTemp, "ow-voice-draft-9-abcdef12.webm");
     const freshDraft = make(previousRun, "ow-voice-draft-10-abcdef12.webm", false);
     const otherRecording = make(privateTemp, "ow-voice-draft-notes.webm");
-    const otherFile = make(oldFallback, "notes.txt");
+    const otherFile = make(previousRun, "notes.txt");
     const unrelated = make(systemTemp, "something-else.pcm");
     const staleLink = path.join(systemTemp, "ow-url-4.mp3");
     fs.symlinkSync(make(systemTemp, "link-target"), staleLink);

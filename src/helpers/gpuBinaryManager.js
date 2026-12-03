@@ -15,7 +15,7 @@ const {
   findFile,
   findFiles,
 } = require("./downloadUtils");
-const { removeExtractDir } = require("./extractDirReset");
+const { getSafeTempDir } = require("./safeTempDir");
 
 const DISK_SPACE_MULTIPLIER = 2.5;
 const FALLBACK_ASSET_SIZE = 100_000_000;
@@ -73,12 +73,6 @@ class GpuBinaryManager {
 
   get binDir() {
     return path.join(this.binRoot, this.config.dirName);
-  }
-
-  // Holds the archive, its unpacked files and the staged pack. A quit or crash
-  // leaves it behind, and the next download of the same asset resumes from it.
-  get downloadDir() {
-    return path.join(this.binRoot, `download-${this.config.dirName}`);
   }
 
   _getAssetConfig() {
@@ -161,7 +155,9 @@ class GpuBinaryManager {
   }
 
   // The binaries are unsigned and release assets are mutable — fail closed on mismatch
-  async _verifyDigest(expected, archivePath) {
+  async _verifyDigest(asset, archivePath) {
+    const pinned = this.config.expectedDigests?.[asset.name];
+    const expected = pinned || (asset.digest || "").replace(/^sha256:/, "");
     if (!expected) return;
 
     const actual = await sha256File(archivePath);
@@ -186,49 +182,18 @@ class GpuBinaryManager {
     const { signal, abort } = createDownloadSignal();
     this._downloadSignal = { abort };
 
-    const downloadDir = this.downloadDir;
-    let started = false;
+    const tempDir = getSafeTempDir();
+    let archivePath = null;
+    let extractDir = null;
+    let stagingDir = null;
 
     try {
       await fsPromises.mkdir(this.binRoot, { recursive: true });
       await cleanupStaleDownloads(this.binRoot);
 
       const { asset, version } = await this._resolveAsset(assetConfig);
-      const digest =
-        this.config.expectedDigests?.[asset.name] || (asset.digest || "").replace(/^sha256:/, "");
-      const key = JSON.stringify([
-        version,
-        asset.id,
-        asset.browser_download_url,
-        asset.size,
-        digest,
-      ]);
-      const keyPath = path.join(downloadDir, "download.json");
-      const archivePath = path.join(downloadDir, asset.name);
-      const extractDir = path.join(downloadDir, "extracted");
-      const stagingDir = path.join(downloadDir, "stage");
 
-      // Only a verifiable download of the very same asset is resumed.
-      const savedKey = await fsPromises.readFile(keyPath, "utf8").catch(() => null);
-      let savedBytes = 0;
-      if (digest && savedKey === key) {
-        // downloadFile renames .tmp once the transfer finishes, so a quit while
-        // hashing or unpacking leaves the complete archive under its final name.
-        const info =
-          (await fsPromises.lstat(archivePath).catch(() => null)) ||
-          (await fsPromises.lstat(`${archivePath}.tmp`).catch(() => null));
-        if (info?.isFile() && info.size <= asset.size) savedBytes = info.size;
-      }
-      if (savedBytes > 0) {
-        await removeExtractDir(extractDir);
-        await removeExtractDir(stagingDir);
-      } else {
-        await removeExtractDir(downloadDir);
-      }
-
-      const installBytes = (asset.size || FALLBACK_ASSET_SIZE) * DISK_SPACE_MULTIPLIER;
-      // Saved archive bytes already occupy this volume. Keep the full extraction allowance.
-      const requiredBytes = installBytes - savedBytes;
+      const requiredBytes = (asset.size || FALLBACK_ASSET_SIZE) * DISK_SPACE_MULTIPLIER;
       const spaceCheck = await checkDiskSpace(this.binRoot, requiredBytes);
       if (!spaceCheck.ok) {
         throw new Error(
@@ -243,31 +208,29 @@ class GpuBinaryManager {
         size: asset.size,
       });
 
-      started = true;
-      await fsPromises.mkdir(downloadDir, { recursive: true, mode: 0o700 });
-      await fsPromises.writeFile(keyPath, key);
+      archivePath = path.join(tempDir, asset.name);
+      extractDir = path.join(tempDir, `temp-extract-${Date.now()}`);
 
-      if (savedBytes === asset.size && fs.existsSync(archivePath)) {
-        // Don't request a Range beyond EOF. Still verify before unpacking.
-        onProgress?.(asset.size, asset.size);
-      } else {
-        await downloadFile(asset.browser_download_url, archivePath, {
-          signal,
-          expectedSize: asset.size,
-          onProgress,
-        });
-      }
+      await downloadFile(asset.browser_download_url, archivePath, {
+        signal,
+        expectedSize: asset.size,
+        onProgress,
+      });
 
-      await this._verifyDigest(digest, archivePath);
-      if (signal.aborted) throw Object.assign(new Error("Download cancelled"), { isAbort: true });
+      await this._verifyDigest(asset, archivePath);
 
-      await fsPromises.mkdir(extractDir);
+      await fsPromises.mkdir(extractDir, { recursive: true });
       await extractArchive(archivePath, extractDir);
 
       const binaryPath = await findFile(extractDir, assetConfig.binaryName);
       if (!binaryPath) throw new Error(`${assetConfig.binaryName} not found in archive`);
 
-      await fsPromises.mkdir(stagingDir);
+      // Stage the complete pack beside its final directory (same volume), then
+      // swap it in with one rename. The prefix keeps cleanupStaleDownloads able
+      // to reap a staging dir orphaned by a crash.
+      stagingDir = path.join(this.binRoot, `temp-extract-stage-${this.config.dirName}`);
+      await fsPromises.rm(stagingDir, { recursive: true, force: true });
+      await fsPromises.mkdir(stagingDir, { recursive: true });
 
       const outputPath = path.join(stagingDir, assetConfig.outputName);
       await fsPromises.copyFile(binaryPath, outputPath);
@@ -290,7 +253,6 @@ class GpuBinaryManager {
       }
 
       // Same retries as delete(): the old pack can be briefly locked on Windows
-      if (signal.aborted) throw Object.assign(new Error("Download cancelled"), { isAbort: true });
       await fsPromises.rm(this.binDir, {
         recursive: true,
         force: true,
@@ -298,24 +260,21 @@ class GpuBinaryManager {
         retryDelay: DELETE_RETRY_DELAY_MS,
       });
       await fsPromises.rename(stagingDir, this.binDir);
+      stagingDir = null;
 
       debugLogger.info(`${this.config.name} binary installed`, { version, path: this.binDir });
       return { version };
     } finally {
       this._downloading = false;
       this._downloadSignal = null;
-      // Cancelling or failing discards the attempt; only a quit or crash leaves it to resume.
-      if (started) await this._removeDownloadDir();
+      if (archivePath) await fsPromises.unlink(archivePath).catch(() => {});
+      if (extractDir) {
+        await fsPromises.rm(extractDir, { recursive: true, force: true }).catch(() => {});
+      }
+      if (stagingDir) {
+        await fsPromises.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+      }
     }
-  }
-
-  async _removeDownloadDir() {
-    await removeExtractDir(this.downloadDir).catch((error) => {
-      debugLogger.warn(`${this.config.name} download folder could not be removed`, {
-        path: this.downloadDir,
-        error: error.message,
-      });
-    });
   }
 
   cancelDownload() {
@@ -334,13 +293,10 @@ class GpuBinaryManager {
     const assetConfig = this._getAssetConfig();
     if (!assetConfig) return { deletedCount: 0, freedBytes: 0, error: null };
 
-    // Removing the pack also discards what an interrupted download of it left behind.
-    if (!this._downloading && fs.existsSync(this.downloadDir)) await this._removeDownloadDir();
-
     const measureDir = async () => {
       let count = 0;
       let bytes = 0;
-      let entries;
+      let entries = [];
       try {
         entries = await fsPromises.readdir(this.binDir);
       } catch {
