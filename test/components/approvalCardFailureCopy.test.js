@@ -136,7 +136,7 @@ test("a Gmail card speaks Gmail: its failures, a bad address, and where to check
   }
 
   const pending = render(gmailCard({}));
-  assert.match(pending, />To<\/span><input[^>]*value="josh@acme\.test"/);
+  assert.match(pending, />To<\/span><textarea[^>]*>josh@acme\.test<\/textarea>/);
   assert.match(pending, />From<\/span><span[^>]*>you@example\.test</);
 
   const badAddress = render(

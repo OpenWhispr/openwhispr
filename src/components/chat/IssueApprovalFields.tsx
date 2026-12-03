@@ -1,17 +1,11 @@
 import { useId, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
+import { singleLine } from "../../helpers/connectors/outgoingText";
 import { liveCardNotesFor } from "./liveCardNotes";
 import { INLINE_TEXT_FIELD, INLINE_TITLE_FIELD } from "./interactions/cardStyles";
 import type { IssueFieldProblem, IssueFields, IssueVerb } from "../../utils/issueApprovalFields";
 
 const TITLE_PROBLEMS: ReadonlySet<IssueFieldProblem> = new Set(["missingTitle", "titleTooLong"]);
-
-// A title is one line in every tracker. A pasted line break becomes a space
-// here, so the card never shows a title main would refuse to send; Unicode's
-// line and paragraph separators count, since main reads them as line breaks.
-function singleLine(value: string): string {
-  return value.replace(/[\r\n\u{2028}\u{2029}]+/gu, " ");
-}
 
 interface IssueApprovalFieldsProps {
   verb: IssueVerb;
@@ -59,7 +53,7 @@ function IssueFieldsLayout({
     return (
       <div>
         {hasTitle && (
-          <p className="font-medium break-words" dir="auto">
+          <p className="font-medium whitespace-pre-wrap break-words" dir="auto">
             {fields.title}
           </p>
         )}

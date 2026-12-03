@@ -18,7 +18,7 @@ const {
   characterCount,
   clarify,
 } = require("./connectorText");
-const { withoutHiddenCharacters } = require("./outgoingText");
+const { singleLineOutgoingText, withoutHiddenCharacters } = require("./outgoingText");
 
 const MAX_LABELS = 10;
 // GitHub's 256-character search limit counts only the words, never the
@@ -283,20 +283,30 @@ function commitFailedWith(failure) {
   return commitFailed(failure.errorCode, failure.message);
 }
 
-// The distinct names, in the order given, without what the card would show
-// as nothing.
+// Repository label names are identifiers. Keep the original for lookup.
 function labelList(value) {
   const seen = new Set();
   const labels = [];
   for (const raw of Array.isArray(value) ? value : []) {
     if (typeof raw !== "string") continue;
-    const label = withoutHiddenCharacters(raw).trim();
+    const label = raw.trim();
     const key = label.toLowerCase();
     if (!label || seen.has(key)) continue;
     seen.add(key);
     labels.push(label);
   }
   return labels;
+}
+
+// An exact repository match must keep its spelling on the wire. Spell out
+// invisible characters on the card so similar labels can be told apart.
+function displayLabel(label) {
+  if (singleLineOutgoingText(label) === label) return label;
+  return Array.from(label, (char) =>
+    singleLineOutgoingText(char) === char
+      ? char
+      : `[U+${char.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`
+  ).join("");
 }
 
 function repoPath(repo) {
@@ -665,10 +675,7 @@ function createGithubConnector({
     // A title is one line: line breaks become spaces. What the card would
     // show as nothing (tag characters, zero-width spaces) is dropped, so the
     // card shows what goes.
-    const title =
-      typeof args?.title === "string"
-        ? withoutHiddenCharacters(args.title).replace(/\n+/g, " ").trim()
-        : "";
+    const title = typeof args?.title === "string" ? singleLineOutgoingText(args.title).trim() : "";
     if (!title) return clarify("Ask the user what the issue's title should be.");
     if (characterCount(title) > MAX_TITLE_LENGTH) {
       return failed("too_long", `Keep the title to ${MAX_TITLE_LENGTH} characters or fewer.`);
@@ -725,13 +732,19 @@ function createGithubConnector({
           .map((label) => [label.name.toLowerCase(), label.name])
       );
       for (const label of requested) {
-        const match = existing.get(label.toLowerCase());
-        if (match) labels.push(match);
-        // Only the first 1,000 labels were read, so this one may exist all
-        // the same: it goes as asked, and the card lists it with the others
-        // rather than saying the repo doesn't have it.
-        else if (listed.truncated) labels.push(label);
-        else dropped.push(label);
+        const exact = existing.get(label.toLowerCase());
+        const cleaned = withoutHiddenCharacters(label).trim();
+        // Beyond the listing limit the original may still exist. Never
+        // substitute a different label when we can't check the original.
+        if (!exact && listed.truncated && cleaned !== label) {
+          return clarify(
+            `GitHub's label list is incomplete, so I couldn't verify "${displayLabel(label)}". Ask the user to pick another label or omit it.`
+          );
+        }
+        const match = exact ?? (listed.truncated ? label : existing.get(cleaned.toLowerCase()));
+        if (match) {
+          if (!labels.includes(match)) labels.push(match);
+        } else if (cleaned) dropped.push(label);
       }
     }
 
@@ -739,13 +752,13 @@ function createGithubConnector({
     if (labels.length > 0) {
       notes.push({
         key: "connectors.approval.issue.notes.labels",
-        values: { labels: labels.join(", ") },
+        values: { labels: labels.map(displayLabel).join(", ") },
       });
     }
     if (dropped.length > 0) {
       notes.push({
         key: "connectors.approval.issue.notes.droppedLabels",
-        values: { destination: repo.fullName, labels: dropped.join(", ") },
+        values: { destination: repo.fullName, labels: dropped.map(displayLabel).join(", ") },
       });
     }
     // GitHub silently drops labels when the user can't push to the repo.

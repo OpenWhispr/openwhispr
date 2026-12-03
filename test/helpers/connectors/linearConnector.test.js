@@ -445,7 +445,7 @@ test("prepare shows the issue the card will create, without calling Linear", asy
     "create_issue",
     {
       team: "Engineering",
-      title: " Crash\r\non launch ",
+      title: " Crash\r\non\u2028\u2029launch ",
       description: "Steps:\n1. Open the app",
       priority: "high",
       assignToMe: true,

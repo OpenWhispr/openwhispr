@@ -373,3 +373,18 @@ test("an unknown target is rejected", async () => {
     /Unknown compose target/
   );
 });
+
+test("every compose target uses one subject line, including clipboard overflow", async () => {
+  const { COMPOSE_TARGETS, buildComposeRequest } = await load();
+  for (const target of COMPOSE_TARGETS) {
+    const draft = { target, to: ["dana@example.com"], subject: "Q3\u2028numbers\r\n\u2029today" };
+    const short = buildComposeRequest(draft);
+    assert.equal(
+      new URL(short.url).searchParams.get(target === "gmail" ? "su" : "subject"),
+      "Q3 numbers today"
+    );
+    const tail = "x".repeat(7000);
+    const long = buildComposeRequest({ ...draft, subject: draft.subject + tail, body: "A\u2028B" });
+    assert.equal(long.clipboardText, "Q3 numbers today" + tail + "\n\nA\nB");
+  }
+});

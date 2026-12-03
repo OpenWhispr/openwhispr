@@ -1,21 +1,17 @@
-import { useState, type ReactElement } from "react";
+import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { recipientLabel } from "../../helpers/connectors/emailCompose";
+import { recipientLabel, RIGHT_TO_LEFT } from "../../helpers/connectors/emailCompose";
+import { singleLine } from "../../helpers/connectors/outgoingText";
 import {
+  addressEditorText,
   parseAddressList,
   type EmailFieldProblems,
   type EmailFields,
 } from "../../utils/emailApprovalFields";
 import { cn } from "../lib/utils";
+import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "../ui/BidiInterpolatedText";
 import { INLINE_FIELD } from "./interactions/cardStyles";
 import { HeaderRow } from "./interactions/HeaderRow";
-
-// A subject is one header line. A pasted line break becomes a space here,
-// so the card never shows a subject main would refuse to send; Unicode's line
-// and paragraph separators count, since main reads them as line breaks.
-function singleLine(value: string): string {
-  return value.replace(/[\r\n\u{2028}\u{2029}]+/gu, " ");
-}
 
 interface EmailApprovalFieldsProps {
   fields: EmailFields;
@@ -46,6 +42,15 @@ function invalidFields(
   };
 }
 
+function RecipientList({ addresses }: { addresses: string[] }) {
+  return addresses.map((address, index) => (
+    <Fragment key={index}>
+      {index > 0 && ", "}
+      <bdi dir="ltr">{recipientLabel(address)}</bdi>
+    </Fragment>
+  ));
+}
+
 // A pasted "Name <address>" (Outlook's "Last, First <address>" too) sends to
 // the bare address, so the card shows what it resolved to: a typed entry
 // read as part of a name can't disappear unnoticed.
@@ -53,11 +58,63 @@ function ResolvedAddresses({ addresses }: { addresses: string[] }): ReactElement
   const { t } = useTranslation();
   if (addresses.length === 0) return null;
   return (
-    <p className="ps-18 text-xs text-muted-foreground agent:ps-16 agent:text-[13px]" dir="auto">
-      {t("connectors.approval.email.sendsTo", {
-        addresses: addresses.map(recipientLabel).join(", "),
-      })}
+    <p
+      className="break-words ps-18 text-xs text-muted-foreground agent:ps-16 agent:text-[13px]"
+      dir="auto"
+    >
+      <BidiInterpolatedText
+        text={t("connectors.approval.email.sendsTo", { addresses: BIDI_VALUE_TOKEN })}
+        value={<RecipientList addresses={addresses} />}
+      />
     </p>
+  );
+}
+
+// Keep the unparsed text while editing, including a newly typed separator
+// and any pasted display names. Only the parsed addresses reach Send.
+function RecipientEditor({
+  addresses,
+  label,
+  onChange,
+  ...validity
+}: {
+  addresses: string[];
+  label: string;
+  onChange: (addresses: string[]) => void;
+  "aria-invalid"?: true;
+  "aria-describedby"?: string;
+}) {
+  const { t } = useTranslation();
+  const [text, setText] = useState(() =>
+    addresses.join(addresses.some((address) => RIGHT_TO_LEFT.test(address)) ? "\n" : ", ")
+  );
+  return (
+    <>
+      <HeaderRow label={label}>
+        <textarea
+          aria-label={label}
+          title={t("connectors.approval.email.addressHint")}
+          {...validity}
+          rows={1}
+          className={cn(INLINE_FIELD, "field-sizing-content max-h-36 resize-none")}
+          dir="ltr"
+          value={text}
+          onChange={({ target }) => {
+            const value = addressEditorText(target.value);
+            if (value !== target.value) {
+              const { selectionStart, selectionEnd, selectionDirection } = target;
+              target.value = value;
+              target.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+            }
+            setText(value);
+            onChange(parseAddressList(value));
+          }}
+        />
+      </HeaderRow>
+      {(text.includes("<") || addresses.some((address) => recipientLabel(address) !== address)) && (
+        <ResolvedAddresses addresses={addresses} />
+      )}
+    </>
   );
 }
 
@@ -73,55 +130,22 @@ function EmailFieldsEditor({
   const invalid = invalidFields(fields, problems);
   const validity = (isInvalid: boolean): { "aria-invalid"?: true; "aria-describedby"?: string } =>
     isInvalid ? { "aria-invalid": true, "aria-describedby": problemsId } : {};
-  // To and Cc are edited as text: re-joining the parsed list on every
-  // keystroke would swallow the comma the user just typed.
-  const [toText, setToText] = useState(() => fields.to.join(", "));
-  const [ccText, setCcText] = useState(() => fields.cc.join(", "));
-  const addressHint = t("connectors.approval.email.addressHint");
-
   return (
     <>
-      <HeaderRow label={t("connectors.approval.email.toLabel")}>
-        <input
-          aria-label={t("connectors.approval.email.toLabel")}
-          title={addressHint}
-          {...validity(invalid.to)}
-          type="text"
-          className={INLINE_FIELD}
-          dir="auto"
-          value={toText}
-          onChange={(event) => {
-            setToText(event.target.value);
-            onChange({ to: parseAddressList(event.target.value) });
-          }}
-        />
-      </HeaderRow>
-      {(toText.includes("<") ||
-        fields.to.some((address) => recipientLabel(address) !== address)) && (
-        <ResolvedAddresses addresses={fields.to} />
-      )}
+      <RecipientEditor
+        label={t("connectors.approval.email.toLabel")}
+        addresses={fields.to}
+        {...validity(invalid.to)}
+        onChange={(to) => onChange({ to })}
+      />
       {showCc && (
-        <HeaderRow label={t("connectors.approval.email.ccLabel")}>
-          <input
-            aria-label={t("connectors.approval.email.ccLabel")}
-            title={addressHint}
-            {...validity(invalid.cc)}
-            type="text"
-            className={INLINE_FIELD}
-            dir="auto"
-            value={ccText}
-            onChange={(event) => {
-              setCcText(event.target.value);
-              onChange({ cc: parseAddressList(event.target.value) });
-            }}
-          />
-        </HeaderRow>
+        <RecipientEditor
+          label={t("connectors.approval.email.ccLabel")}
+          addresses={fields.cc}
+          {...validity(invalid.cc)}
+          onChange={(cc) => onChange({ cc })}
+        />
       )}
-      {showCc &&
-        (ccText.includes("<") ||
-          fields.cc.some((address) => recipientLabel(address) !== address)) && (
-          <ResolvedAddresses addresses={fields.cc} />
-        )}
       <HeaderRow label={t("connectors.approval.email.subjectLabel")}>
         <input
           aria-label={t("connectors.approval.email.subjectLabel")}
@@ -144,7 +168,7 @@ function EmailFieldsEditor({
 // still reads and writes the raw address.
 function EmailFieldsView({ fields, showCc }: { fields: EmailFields; showCc: boolean }) {
   const { t } = useTranslation();
-  const value = (text: string, className = "") => (
+  const value = (text: ReactNode, className = "") => (
     <span className={`min-w-0 flex-1 break-words text-foreground ${className}`} dir="auto">
       {text}
     </span>
@@ -152,15 +176,15 @@ function EmailFieldsView({ fields, showCc }: { fields: EmailFields; showCc: bool
   return (
     <>
       <HeaderRow label={t("connectors.approval.email.toLabel")}>
-        {value(fields.to.map(recipientLabel).join(", "))}
+        {value(<RecipientList addresses={fields.to} />)}
       </HeaderRow>
       {showCc && fields.cc.length > 0 && (
         <HeaderRow label={t("connectors.approval.email.ccLabel")}>
-          {value(fields.cc.map(recipientLabel).join(", "))}
+          {value(<RecipientList addresses={fields.cc} />)}
         </HeaderRow>
       )}
       <HeaderRow label={t("connectors.approval.email.subjectLabel")}>
-        {value(fields.subject, "font-medium")}
+        {value(fields.subject, "whitespace-pre-wrap font-medium")}
       </HeaderRow>
     </>
   );

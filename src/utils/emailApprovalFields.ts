@@ -5,6 +5,7 @@ import {
   MAX_EMAIL_BODY_BYTES,
   MAX_EMAIL_RECIPIENTS,
   MAX_EMAIL_SUBJECT_LENGTH,
+  RIGHT_TO_LEFT,
 } from "../helpers/connectors/emailCompose";
 
 /** An email card's fields, exactly as Send commits them. */
@@ -26,7 +27,14 @@ export interface EmailFieldProblems {
 
 // Commas as typed in every locale (Arabic ، and the CJK fullwidth ， and 、),
 // and the semicolons Outlook users type between addresses.
-const ADDRESS_SEPARATOR = /[,;،，、]/;
+const ADDRESS_SEPARATOR = /[,;،，、\n]/;
+
+// A comma does not end a bidi paragraph: digits from the next recipient
+// can join the preceding RTL domain. Give each its own paragraph in the
+// editor, keeping the same character offsets for the caret and selection.
+export function addressEditorText(text: string): string {
+  return RIGHT_TO_LEFT.test(text) ? text.split(ADDRESS_SEPARATOR).join("\n") : text;
+}
 
 /**
  * The addresses in a To or Cc input, in order. A pasted "Name <address>"

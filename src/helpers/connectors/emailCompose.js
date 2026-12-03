@@ -1,7 +1,7 @@
 // ESM like meetingJoinUrl.js: shared with the renderer (the email_draft tool
 // checks addresses) and loaded by the main-process email connector through
 // require(esm).
-import { withoutHiddenCharacters } from "./outgoingText.js";
+import { singleLineOutgoingText, withoutHiddenCharacters } from "./outgoingText.js";
 
 export const COMPOSE_TARGETS = /** @type {const} */ ([
   "gmail",
@@ -49,7 +49,7 @@ const HIDDEN_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/u
 // Right-to-left letters need no control character to reorder what's next to
 // them. These are the ranges Unicode sets aside for right-to-left scripts
 // (bidi classes R and AL, with the Arabic digits), assigned yet or not.
-const RIGHT_TO_LEFT =
+export const RIGHT_TO_LEFT =
   /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 const LOOKALIKE_SCRIPTS = [
   /\p{Script=Latin}/u,
@@ -81,7 +81,9 @@ export function asciiDomain(domain) {
   }
 }
 
-export function isValidEmailAddress(value) {
+// A contact lookup resolves a person, not an outgoing To/Cc header. Keep
+// those people discoverable even if an email card cannot show their address.
+export function isContactEmailAddress(value) {
   if (
     typeof value !== "string" ||
     value.length > 254 ||
@@ -98,18 +100,23 @@ export function isValidEmailAddress(value) {
   // RFC 5321 caps a local part at 64 octets. "=?" in one would be decoded as
   // an encoded word in the To header, showing the recipient something else.
   if (new TextEncoder().encode(local).length > 64 || local.includes("=?")) return false;
+  if (domain.split(".").some(mixesLookalikeScripts)) return false;
+  const ascii = asciiDomain(domain);
+  // The URL parser reads a numeric domain (0x7f.01) as an IPv4 address, so
+  // the card would show one domain and the message go to another.
+  return ascii !== null && !IPV4_HOST.test(ascii);
+}
+
+export function isValidEmailAddress(value) {
+  if (!isContactEmailAddress(value)) return false;
+  const local = value.slice(0, value.indexOf("@"));
   // A right-to-left character in the local part draws the "@" and what
   // follows it into its run: josh\u05F3@1acme.com is shown as
   // josh1@\u05F3acme.com, and a dir="auto" row reads
   // \u05F3acme.com\u05F3@billing.team from the right, as
   // billing.team@\u05F3acme.com\u05F3. So a local part may have one only in
   // an address that is right-to-left throughout.
-  if (RIGHT_TO_LEFT.test(local) && !isRightToLeftThroughout(value)) return false;
-  if (domain.split(".").some(mixesLookalikeScripts)) return false;
-  const ascii = asciiDomain(domain);
-  // The URL parser reads a numeric domain (0x7f.01) as an IPv4 address, so
-  // the card would show one domain and the message go to another.
-  return ascii !== null && !IPV4_HOST.test(ascii);
+  return !RIGHT_TO_LEFT.test(local) || isRightToLeftThroughout(value);
 }
 
 // How a recipient is shown to the user and the model: a non-ASCII domain also
@@ -134,17 +141,24 @@ export function emailBodyBytes(body) {
   return new TextEncoder().encode(body.replace(/\r\n|\r|\n/g, "\r\n")).length;
 }
 
-// What an email card's header and receipt name: the first recipient, and how
-// many more, each counted once however often it's listed (as main sends it).
-// Never the subject or body.
-export function recipientsLabel(to, cc = []) {
+// Gmail sends each address once. The first spelling wins, with To
+// taking precedence over Cc. Keep the receipt and MIME header in sync.
+export function distinctRecipients(to, cc) {
   const seen = new Set();
-  const all = [...to, ...cc].filter((address) => {
+  const keep = (address) => {
     const key = address.toLowerCase();
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
-  });
+  };
+  return { to: to.filter(keep), cc: cc.filter(keep) };
+}
+
+// What an email card's header and receipt name: the first recipient, and
+// how many more. Never the subject or body.
+export function recipientsLabel(to, cc = []) {
+  const recipients = distinctRecipients(to, cc);
+  const all = [...recipients.to, ...recipients.cc];
   if (all.length === 0) return "";
   return all.length > 1 ? `${recipientLabel(all[0])} +${all.length - 1}` : recipientLabel(all[0]);
 }
@@ -174,20 +188,18 @@ function buildUrl(target, { to, cc, subject, body }) {
   const toList = encodeAddresses(to);
   const ccList = cc.length > 0 ? encodeAddresses(cc) : "";
 
+  const encodedSubject = encodeURIComponent(subject);
   if (target === "mailto") {
-    // RFC 6068: line breaks in a mailto body are CRLF. A subject is one header
-    // line, and some mail apps would read a line break in it as a new header.
+    // RFC 6068: line breaks in a mailto body are CRLF.
     const encodedBody = body ? encodeURIComponent(body.replace(/\r\n|\r|\n/g, "\r\n")) : "";
-    const mailtoSubject = subject ? encodeURIComponent(subject.replace(/[\r\n]+/g, " ")) : "";
     const query = joinQuery([
       ["cc", ccList],
-      ["subject", mailtoSubject],
+      ["subject", encodedSubject],
       ["body", encodedBody],
     ]);
     return `mailto:${toList}${query ? `?${query}` : ""}`;
   }
 
-  const encodedSubject = subject ? encodeURIComponent(subject) : "";
   const encodedBody = body ? encodeURIComponent(body) : "";
   if (target === "gmail") {
     const query = joinQuery([
@@ -216,7 +228,7 @@ export function buildComposeRequest({ target, to, cc = [], subject = "", body = 
   // throw. What the compose window would show as nothing (tag characters,
   // zero-width spaces) is dropped here, where main and the renderer's preview
   // both build the request, so they agree on whether it fits the link.
-  subject = withoutHiddenCharacters(subject.toWellFormed());
+  subject = singleLineOutgoingText(subject.toWellFormed());
   body = withoutHiddenCharacters(body.toWellFormed());
   const maxLength = maxComposeUrlLength(target, platform);
   const fits = (url) => url.length <= maxLength;

@@ -56,8 +56,11 @@ test("outside edit mode the fields are shown, Cc only when it has addresses, and
     renderToStaticMarkup(React.createElement(EmailApprovalFields, { ...VIEW, fields }));
 
   const markup = render(FIELDS);
-  assert.match(markup, /josh@acme\.test, dana@acme\.test/);
-  assert.match(markup, /Q3 numbers/);
+  assert.match(
+    markup,
+    /<bdi dir="ltr">josh@acme\.test<\/bdi>, <bdi dir="ltr">dana@acme\.test<\/bdi>/
+  );
+  assert.match(markup, /whitespace-pre-wrap[^>]*>Q3 numbers/);
   assert.match(
     markup,
     /connectors\.approval\.email\.fromLabel<\/span><span[^>]*>you@example\.test</
@@ -86,7 +89,7 @@ test("outside edit mode a non-ASCII domain also shows its punycode form", async 
 
 test("in edit mode To and Cc show the raw address, not its punycode form", async (t) => {
   const { container } = await mountEditor(t, { ...FIELDS, to: ["a@müller.de"], cc: [] });
-  assert.equal(field(container, "toLabel").value, "a@müller.de");
+  assert.equal(field(container, "toLabel").defaultValue, "a@müller.de");
 });
 
 test("pending bare IDN recipients disclose punycode in To and Cc while edits stay raw", async (t) => {
@@ -95,8 +98,8 @@ test("pending bare IDN recipients disclose punycode in To and Cc while edits sta
     to: ["a@аррӏе.com"],
     cc: ["b@müller.de"],
   });
-  assert.equal(field(container, "toLabel").value, "a@аррӏе.com");
-  assert.equal(field(container, "ccLabel").value, "b@müller.de");
+  assert.equal(field(container, "toLabel").defaultValue, "a@аррӏе.com");
+  assert.equal(field(container, "ccLabel").defaultValue, "b@müller.de");
   assert.match(container.textContent, /xn--80ak6aa92e\.com/);
   assert.match(container.textContent, /xn--mller-kva\.de/);
 
@@ -142,7 +145,7 @@ async function mountEditor(t, initial = FIELDS, { showCc = true } = {}) {
 test("typing in To reports the parsed list and keeps the comma the user just typed", async (t) => {
   const { container, patches } = await mountEditor(t);
   const to = field(container, "toLabel");
-  assert.equal(to.value, "josh@acme.test, dana@acme.test");
+  assert.equal(to.defaultValue, "josh@acme.test, dana@acme.test");
 
   await React.act(async () => type(to, "josh@acme.test,"));
   assert.deepEqual(patches.at(-1), { to: ["josh@acme.test"] });
@@ -153,6 +156,38 @@ test("typing in To reports the parsed list and keeps the comma the user just typ
   await React.act(async () => type(field(container, "ccLabel"), "sam@acme.test, Sam <s@x.test>"));
   assert.deepEqual(patches.at(-1), { cc: ["sam@acme.test", "s@x.test"] });
   assert.equal(field(container, "ccLabel").value, "sam@acme.test, Sam <s@x.test>");
+});
+
+test("RTL recipients stay in separate bidi paragraphs in both editable address lists", async (t) => {
+  const idn = "aviv@דוגמה.ישראל";
+  const number = "123@example.com";
+  const { container, patches } = await mountEditor(t, {
+    ...FIELDS,
+    to: [idn, number],
+  });
+  const to = field(container, "toLabel");
+  assert.equal(to.tagName, "TEXTAREA");
+  assert.equal(to.getAttribute("dir"), "ltr");
+  assert.equal(to.defaultValue, `${idn}\n${number}`);
+  const resolved = findElement(
+    container,
+    (element) => element.tagName === "BDI" && element.textContent === number
+  );
+  assert.equal(resolved.getAttribute("dir"), "ltr");
+
+  const cc = field(container, "ccLabel");
+  const caret = idn.length + 1;
+  cc.selectionStart = cc.selectionEnd = caret;
+  cc.selectionDirection = "none";
+  let selection;
+  cc.setSelectionRange = (...args) => (selection = args);
+  await React.act(async () => type(cc, `${idn}،${number};`));
+  assert.deepEqual(selection, [caret, caret, "none"]);
+  assert.equal(cc.value, `${idn}\n${number}\n`);
+  assert.deepEqual(patches.at(-1), { cc: [idn, number] });
+
+  await React.act(async () => type(cc, cc.value + "Smith, Dana <dana@example.com>"));
+  assert.deepEqual(patches.at(-1), { cc: [idn, number, "dana@example.com"] });
 });
 
 test("a line break typed or pasted into Subject becomes a space", async (t) => {

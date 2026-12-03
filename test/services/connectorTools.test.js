@@ -2469,3 +2469,14 @@ test("approved edits replace the claimed destination and content for every appro
   }
   assert.equal(commits.length, 4);
 });
+
+test("email_draft asks for an alternate address before drafting to a group", async (t) => {
+  installBrowserGlobals(t);
+  const { createEmailDraftTool } = await loadEmail();
+  const result = await createEmailDraftTool("gmail").execute({
+    to: ["aviv@example.com", "דני@example.com"],
+  });
+  assert.equal(result.data.status, "needs_clarification");
+  assert.match(result.data.message, /alternate addresses/);
+  assert.match(result.data.message, /Do not omit/);
+});

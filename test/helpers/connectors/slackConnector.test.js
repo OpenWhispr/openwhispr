@@ -1671,3 +1671,15 @@ test("a destination the model names wins over the open Slack window", async () =
   );
   assert.equal(prepared.preview.destinationLabel, "#leads");
 });
+
+test("mixed-direction email still resolves a Slack member by exact address", async () => {
+  const destination = "דני@example.com";
+  const { connector, slack } = await setupSlack({
+    "users.lookupByEmail": [ok(FIXTURES.lookupGabe)],
+  });
+  const prepared = await connector.prepare("send_message", { destination, text: "Hi" }, BOUND);
+  assert.equal(prepared.status, "ready");
+  assert.deepEqual(slack.methods(), ["users.lookupByEmail"]);
+  assert.deepEqual(slack.calls[0].params, { email: destination });
+  assert.match(prepared.preview.destinationLabel, /@gabe/);
+});

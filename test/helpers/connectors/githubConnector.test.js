@@ -974,7 +974,7 @@ test("prepare shows the issue card, with the repo's own labels and the ones it d
   });
 
   const prepared = await prepareIssue(connector, {
-    title: "Login\ntimes out\r\n",
+    title: "Login\ntimes\u2028\u2029out\r\n",
     labels: ["BUG", "auth", "urgent", "bug", " ", 7],
   });
 
@@ -1207,6 +1207,44 @@ test("labels past the 1,000 GitHub listed are kept as asked, never reported miss
     ),
     false
   );
+});
+
+test("an exact repository label keeps its identity and is distinguishable on the card", async () => {
+  const label = "front\u00ADend";
+  for (const names of [[label], [label, "frontend"]]) {
+    const { connector, github } = await setupGithub({
+      [LABELS]: [json(names.map((name) => ({ name })))],
+      [CREATE]: [CREATED],
+    });
+    const issue = await prepareIssue(connector, { labels: [label] });
+    assert.deepEqual(issue.preview.notes[0], {
+      key: "connectors.approval.issue.notes.labels",
+      values: { labels: "front[U+00AD]end" },
+    });
+    await connector.commit("create_issue", issue.payload, {}, BOUND);
+    assert.deepEqual(hits(github, CREATE)[0].json.labels, [label]);
+  }
+});
+
+test("a partial label list cannot rule out an exact match beyond the last page", async () => {
+  const page = json([{ name: "frontend" }], 200, {
+    link: '<https://api.github.com/repos/acme/api/labels?per_page=100&page=2>; rel="next"',
+  });
+  const { connector, github } = await setupGithub({ [LABELS]: [page] });
+  const prepared = await connector.prepare(
+    "create_issue",
+    { repo: "acme/api", title: "Refresh", labels: ["front\u00ADend"] },
+    BOUND
+  );
+  assert.equal(prepared.status, "needs_clarification");
+  assert.match(prepared.message, /front\[U\+00AD\]end/);
+  assert.equal(writes(github).length, 0);
+});
+
+test("two requests for the same label after cleanup only add it once", async () => {
+  const { connector } = await setupGithub({ [LABELS]: [json([{ name: "frontend" }])] });
+  const issue = await prepareIssue(connector, { labels: ["front\u00ADend", "FRONTEND"] });
+  assert.deepEqual(issue.payload.labels, ["frontend"]);
 });
 
 test("a labels read GitHub can't find is about the repo, never an issue or pull request", async () => {

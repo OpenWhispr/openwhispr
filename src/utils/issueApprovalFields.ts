@@ -55,8 +55,9 @@ export function characterCount(text: string): number {
  */
 export function issueFieldProblem(fields: IssueFields, verb: IssueVerb): IssueFieldProblem | null {
   if (verb === "issue") {
-    if (fields.title.trim() === "") return "missingTitle";
-    if (characterCount(fields.title) > MAX_ISSUE_TITLE_LENGTH) return "titleTooLong";
+    const title = fields.title.trim();
+    if (title === "") return "missingTitle";
+    if (characterCount(title) > MAX_ISSUE_TITLE_LENGTH) return "titleTooLong";
   } else if (fields.body.trim() === "") {
     return "missingBody";
   }

@@ -4,6 +4,7 @@
 const {
   isValidEmailAddress,
   bareEmailAddress,
+  distinctRecipients,
   recipientsLabel,
   emailBodyBytes,
   MAX_EMAIL_RECIPIENTS: MAX_RECIPIENTS,
@@ -16,7 +17,7 @@ const { connectorResultPage } = require("./oauthResultPage");
 const { buildRawMessage } = require("./gmailMime");
 const { isTransportErrorCode } = require("./deliveryClassifier");
 const { characterCount } = require("./connectorText");
-const { withoutHiddenCharacters } = require("./outgoingText");
+const { singleLineOutgoingText, withoutHiddenCharacters } = require("./outgoingText");
 
 function stringList(value) {
   return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
@@ -25,23 +26,15 @@ function stringList(value) {
 // Trimmed, bare (a "Name <address>" keeps only the address) and de-duplicated
 // case-insensitively. An address in both To and Cc stays in To only.
 function normalizeRecipients({ to, cc } = {}) {
-  const seen = new Set();
+  const bare = (list) => stringList(list).map(bareEmailAddress).filter(Boolean);
+  const recipients = distinctRecipients(bare(to), bare(cc));
   const invalid = [];
-  const clean = (list) => {
-    const kept = [];
-    for (const raw of stringList(list)) {
-      const address = bareEmailAddress(raw);
-      const key = address.toLowerCase();
-      if (!address || seen.has(key)) continue;
-      seen.add(key);
-      if (isValidEmailAddress(address)) kept.push(address);
-      else invalid.push(address);
-    }
-    return kept;
+  const valid = (address) => {
+    if (isValidEmailAddress(address)) return true;
+    invalid.push(address);
+    return false;
   };
-  const toList = clean(to);
-  const ccList = clean(cc);
-  return { to: toList, cc: ccList, invalid };
+  return { to: recipients.to.filter(valid), cc: recipients.cc.filter(valid), invalid };
 }
 
 // Plan 3 Task 1 checked the #sent/<id> link (spec §10).
@@ -201,10 +194,7 @@ function createGmailConnector({ api, auth, credentials }) {
       // compose path. The card shows the subject and body as text, so what
       // would show as nothing there (tag characters, zero-width spaces) is
       // dropped.
-      const subject =
-        typeof args?.subject === "string"
-          ? withoutHiddenCharacters(args.subject).replace(/\n+/g, " ")
-          : "";
+      const subject = typeof args?.subject === "string" ? singleLineOutgoingText(args.subject) : "";
       if (characterCount(subject) > MAX_SUBJECT_LENGTH) return prepareFailed("too_long");
       const body = typeof args?.body === "string" ? withoutHiddenCharacters(args.body) : "";
       if (emailBodyBytes(body) > MAX_BODY_BYTES) return prepareFailed("too_long");

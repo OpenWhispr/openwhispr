@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { distinctRecipients } from "../helpers/connectors/emailCompose";
 import type { ToolExecutionContext } from "../services/tools/ToolRegistry";
 import type {
   ApprovalEdits,
@@ -10,7 +11,11 @@ import type {
 } from "../types/connectors";
 import type { ConnectionTarget } from "../types/agentInteractions";
 import { isConnectorReady, useConnectorStatusStore } from "./connectorStatusStore";
-import { withoutHiddenCharacters } from "../helpers/connectors/outgoingText";
+import {
+  singleLine,
+  singleLineOutgoingText,
+  withoutHiddenCharacters,
+} from "../helpers/connectors/outgoingText";
 
 export const APPROVAL_TTL_MS = 10 * 60 * 1000;
 
@@ -140,7 +145,11 @@ function mergeFields(current: DraftFields, patch: Partial<DraftFields>): DraftFi
   for (const [name, value] of Object.entries(patch)) {
     if (value === undefined || !Object.hasOwn(current, name)) continue;
     if (Array.isArray(value) !== Array.isArray(current[name])) continue;
-    next[name] = Array.isArray(value) ? [...value] : value;
+    // Only message fields are normalized. Salesforce's valueN fields
+    // are CRM data, so editing one must preserve its other characters.
+    if (Array.isArray(value)) next[name] = [...value];
+    else if (name === "title" || name === "subject") next[name] = singleLineOutgoingText(value);
+    else next[name] = name === "body" ? withoutHiddenCharacters(value) : value;
   }
   return next;
 }
@@ -273,36 +282,24 @@ export function requestApproval(
   });
 }
 
-// The card shows its text as text, so an edit (typed, pasted, or a selection
-// edit) keeps nothing that shows as nothing: Send commits what the card shows.
-// Main drops the same characters again at Send.
-function visibleFields(fields: Partial<DraftFields>): Partial<DraftFields> {
-  return Object.fromEntries(
-    Object.entries(fields).map(([name, value]) => [
-      name,
-      typeof value === "string" ? withoutHiddenCharacters(value) : value,
-    ])
-  );
-}
-
 export function updateApprovalDraft(
   key: string,
-  edit: { title?: string; body?: string; fields?: Partial<DraftFields> }
+  patch: { title?: string; body?: string; fields?: Partial<DraftFields> }
 ): void {
   const entry = entryFor(key);
   if (!entry || (entry.state !== "pending" && !entry.awaitingRetry)) return;
-  const patch = {
-    ...(edit.title !== undefined ? { title: withoutHiddenCharacters(edit.title) } : {}),
-    ...(edit.body !== undefined ? { body: withoutHiddenCharacters(edit.body) } : {}),
-    ...(edit.fields !== undefined ? { fields: visibleFields(edit.fields) } : {}),
-  };
   const { fields } = entry.draft;
   patchEntry(key, {
     draft: {
       ...entry.draft,
-      ...(patch.body !== undefined ? { body: patch.body } : {}),
+      ...(patch.body !== undefined
+        ? {
+            body:
+              entry.connectorId === "salesforce" ? patch.body : withoutHiddenCharacters(patch.body),
+          }
+        : {}),
       ...(patch.title !== undefined && entry.preview.title !== undefined
-        ? { title: patch.title }
+        ? { title: singleLine(patch.title) }
         : {}),
       ...(patch.fields !== undefined && fields !== undefined
         ? { fields: mergeFields(fields, patch.fields) }
@@ -539,13 +536,27 @@ async function rebind(key: string): Promise<void> {
   });
 }
 
+// Keep separators and trailing spaces while typing. Finalize the same
+// fields as main for button and voice approval, the receipt and retry.
+function draftForSend({ preview, draft }: ApprovalEntry): ApprovalDraft {
+  const { fields } = draft;
+  if (preview.verbKey === "issue" && typeof fields?.title === "string") {
+    return { ...draft, fields: { ...fields, title: fields.title.trim() } };
+  }
+  if (preview.verbKey === "email" && Array.isArray(fields?.to) && Array.isArray(fields.cc)) {
+    return { ...draft, fields: { ...fields, ...distinctRecipients(fields.to, fields.cc) } };
+  }
+  return draft;
+}
+
 // Commits what the card holds and settles the card on the outcome. A send that
 // lost its login prepares again on its own once per Send, when the service is
 // connected; otherwise the card asks to connect.
 async function commitDraft(key: string): Promise<void> {
   const entry = entryFor(key);
   if (!entry) return;
-  const { title, body, fields } = entry.draft;
+  const draft = draftForSend(entry);
+  const { title, body, fields } = draft;
   // A fields card commits its fields; main keeps only those the action declares.
   const edits: ConnectorEdits = fields
     ? copyFields(fields)
@@ -554,7 +565,7 @@ async function commitDraft(key: string): Promise<void> {
   // withdraw a card waiting on the user, and a Send that comes back without
   // sending returns the card to that; settle() disarms them for every final
   // outcome.
-  patchEntry(key, { state: "committing", notice: undefined });
+  patchEntry(key, { state: "committing", notice: undefined, draft });
 
   let raw: unknown;
   try {
@@ -578,7 +589,7 @@ async function commitDraft(key: string): Promise<void> {
     return;
   }
 
-  const userEdits = userEditsOf(entry);
+  const userEdits = userEditsOf({ ...entry, draft });
   // Where it went, when that isn't where the first prepare said: as main
   // reports it, or as the card showed it after a reconnect prepared it again.
   const reported =

@@ -187,3 +187,16 @@ test("removeEventAttendees takes off only the attendees that event added", async
     fromOtherEvent,
   ]);
 });
+
+test("everyone includes people who need an alternate email address", async () => {
+  const { personAttendees } = require("../../src/helpers/connectors/contactSearch.js");
+  const { noteAttendeesContext } = await load();
+  const people = personAttendees({}, [
+    { displayName: "Aviv", email: "aviv@example.com" },
+    { displayName: "Dani", email: "דני@example.com" },
+  ]);
+  assert.equal(people.length, 2);
+  const block = noteAttendeesContext(people);
+  assert.ok(block.includes("- Dani <דני@example.com> [alternate email required]"));
+  assert.match(block, /ask the user for another address/);
+});

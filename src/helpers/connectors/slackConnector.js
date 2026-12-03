@@ -1,5 +1,5 @@
 const { resolveTarget } = require("./targetResolution");
-const { isValidEmailAddress } = require("./emailCompose");
+const { isContactEmailAddress } = require("./emailCompose");
 const { withoutHiddenCharacters } = require("./outgoingText");
 const { createSlackApi } = require("./slackApi");
 const { createSlackAuth } = require("./slackAuth");
@@ -164,7 +164,7 @@ function textProblem(text) {
 function parseDestination(raw) {
   const value = raw.trim();
   if (value.startsWith("#")) return { kind: "channel", query: value.slice(1) };
-  if (isValidEmailAddress(value)) return { kind: "email", query: value };
+  if (isContactEmailAddress(value)) return { kind: "email", query: value };
   if (value.startsWith("@")) return { kind: "person", query: value.slice(1) };
   const link = parseSlackLink(value);
   if (link) return { kind: "link", query: link.channelId, threadTs: link.threadTs };

@@ -3,6 +3,7 @@ import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../ToolRe
 import {
   bareEmailAddress,
   buildComposeRequest,
+  isContactEmailAddress,
   isValidEmailAddress,
   recipientLabel,
 } from "../../../helpers/connectors/emailCompose";
@@ -131,6 +132,12 @@ function recipientsOrQuestion(args: Record<string, unknown>): Recipients | ToolR
   const cc = addressList(args.cc);
   const invalid = [...to, ...cc].filter((address) => !isValidEmailAddress(address));
   if (to.length === 0 || invalid.length > 0) {
+    const unsupported = invalid.filter(isContactEmailAddress);
+    if (unsupported.length > 0) {
+      return needsClarificationResult(
+        `The email card cannot display these mixed-direction addresses reliably: ${unsupported.map((address) => JSON.stringify(address)).join(", ")}. Ask the user for alternate addresses before drafting. Do not omit these recipients or retry the same addresses.`
+      );
+    }
     const rejected = invalid.map((address) => JSON.stringify(address)).join(", ");
     return needsClarificationResult(
       `Every recipient must be an email address like name@example.com${rejected ? ` (not ${rejected})` : ""}. If you already know the address, call email_draft again with it. If you only have a name, call find_contact first.`

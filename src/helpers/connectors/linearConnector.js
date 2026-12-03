@@ -21,7 +21,7 @@ const {
   characterCount,
   clarify,
 } = require("./connectorText");
-const { withoutHiddenCharacters } = require("./outgoingText");
+const { singleLineOutgoingText, withoutHiddenCharacters } = require("./outgoingText");
 
 // Linear's own priority numbers; the card words each
 // name from connectors.linear.notes.priority.<name>.
@@ -363,10 +363,7 @@ function createLinearConnector({
     // A title is one line: line breaks become spaces, as the card's field
     // can't hold them. What the card would show as nothing (tag characters,
     // zero-width spaces) is dropped, so the card shows what goes.
-    const title =
-      typeof args?.title === "string"
-        ? withoutHiddenCharacters(args.title).replace(/\n+/g, " ").trim()
-        : "";
+    const title = typeof args?.title === "string" ? singleLineOutgoingText(args.title).trim() : "";
     const description =
       typeof args?.description === "string" ? withoutHiddenCharacters(args.description) : "";
     const problem = titleProblem(title) ?? bodyProblem(description, { required: false });
@@ -413,7 +410,6 @@ function createLinearConnector({
       const found = await withRefresh(binding, access, (token) =>
         teams.resolveProject(binding, token, team.id, projectInput)
       );
-      access = found.access;
       if (found.result.clarification) {
         const { message, candidates } = found.result.clarification;
         return clarify(message, candidates);

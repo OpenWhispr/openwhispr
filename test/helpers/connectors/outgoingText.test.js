@@ -64,3 +64,29 @@ test("every line break becomes a line feed", async () => {
   const { withoutHiddenCharacters } = await load();
   assert.equal(withoutHiddenCharacters("a\r\nb\rc\u{2028}d\u{2029}e"), "a\nb\nc\nd\ne");
 });
+
+test("localized dates, percentages and amounts retain their reading order on every pass", async () => {
+  const { withoutHiddenCharacters } = await load();
+  // Representative Intl output, independent of the locale data installed on the host.
+  for (const value of [
+    "3\u{200F}/12\u{200F}/2026", // ar-AE date
+    "\u{200E}-5%", // he percent
+    "\u{200E}-5\u{200E}%\u{200E}", // ar-AE percent
+    "\u{200F}\u{200E}-5.00\u{00A0}\u{200F}$", // he currency
+    "\u{061C}-\u{200F}٥٫٠٠\u{00A0}US$", // ar-EG currency
+  ]) {
+    for (const text of [value, `التاريخ ${value}`, `השינוי הוא ${value}`]) {
+      const prepared = withoutHiddenCharacters(text);
+      assert.equal(prepared, text);
+      assert.equal(withoutHiddenCharacters(prepared), text);
+    }
+  }
+  assert.equal(withoutHiddenCharacters("abc\u{200F}12 1\u{200E}2 3\u{200D}/12"), "abc12 12 3/12");
+});
+
+test("single-line fields flatten line breaks and opt in to outgoing text cleanup", async () => {
+  const { singleLine, singleLineOutgoingText } = await load();
+  const text = "a\r\n\u{2028}b\u{2029}\u{200B}\nc";
+  assert.equal(singleLine(text), "a b \u{200B} c");
+  assert.equal(singleLineOutgoingText(text), "a b c");
+});
