@@ -5358,7 +5358,8 @@
       "saved": "Salvo.",
       "declinedCreate": "Cancelado. A nota não foi criada.",
       "declinedUpdate": "Cancelado. A nota não foi alterada.",
-      "outdated": "Não salvo. A nota mudou depois que este cartão foi criado.",
+      "outdated": "Não foi possível salvar. A nota ou o destino mudou.",
+      "folderCreated": "A pasta “{{folder}}” foi criada.",
       "failed": "Não foi possível salvar a nota.",
       "notSaved": "Nada foi salvo."
     }

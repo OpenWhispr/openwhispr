@@ -1236,16 +1236,10 @@ export function createChatTurnEngine(
           fullContent = responseContent();
           scheduleContentFlush();
         }
-        // A note card's write can land after Stop; what it wrote is still recorded.
-        const noteCardSaved =
-          noteCardRecordFrom(
-            toolCalls.find((call) => call.id === id)?.name ?? "",
-            result.success ? result.data : null
-          )?.status === "saved";
-        if (cancelled()) {
-          const call = toolCalls.find((call) => call.id === id);
-          if (call && !SKILL_CARD_TOOLS.has(call.name) && !noteCardSaved) return;
-        }
+        // Stop withdraws a pending card, but a save in progress can still succeed or fail.
+        const name = toolCalls.find((call) => call.id === id)?.name;
+        const noteCard = name && result.success ? noteCardRecordFrom(name, result.data) : null;
+        if (cancelled() && name && !SKILL_CARD_TOOLS.has(name) && !noteCard) return;
         const metadata =
           result.success && result.data && typeof result.data === "object"
             ? (result.data as ToolCallInfo["metadata"])
@@ -1258,8 +1252,8 @@ export function createChatTurnEngine(
         };
         turnHooks.annotate?.(id, patch);
         const call = toolCalls.find((call) => call.id === id);
-        // Stop can discard a partial answer, but cannot undo a skill or note already saved.
-        if (call && (readSkillCardRecord(call)?.status === "saved" || noteCardSaved)) {
+        // Keep the settled receipt even if Stop discards the partial answer or already saved it.
+        if (call && (noteCard || readSkillCardRecord(call)?.status === "saved")) {
           save(
             options?.persistAssistantMessage ?? onTurnCheckpoint ?? onStreamComplete,
             allowInteractions ||

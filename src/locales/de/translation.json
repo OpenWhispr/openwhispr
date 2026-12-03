@@ -5690,7 +5690,8 @@
       "saved": "Gespeichert.",
       "declinedCreate": "Abgebrochen. Die Notiz wurde nicht erstellt.",
       "declinedUpdate": "Abgebrochen. Die Notiz wurde nicht geändert.",
-      "outdated": "Nicht gespeichert. Die Notiz hat sich geändert, nachdem diese Karte erstellt wurde.",
+      "outdated": "Nicht gespeichert. Die Notiz oder ihr Ziel hat sich geändert.",
+      "folderCreated": "Der Ordner „{{folder}}“ wurde erstellt.",
       "failed": "Die Notiz konnte nicht gespeichert werden.",
       "notSaved": "Es wurde nichts gespeichert."
     }

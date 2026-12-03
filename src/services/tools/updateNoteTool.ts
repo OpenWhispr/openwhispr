@@ -1,8 +1,9 @@
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "./ToolRegistry";
-import { planFolder, resolveFolderId } from "./utils";
+import { planFolder, resolveFolderId, teamspaceMatches } from "./utils";
 import { captureNoteWriteGuard, noteScopeCheck, type NoteScope } from "./noteScope";
 import { syncService } from "../SyncService.js";
-import { noteAudience, othersCanRead } from "./noteAudience";
+import { resolveNoteAudience, othersCanRead } from "./noteAudience";
+import { NoteSharingService } from "../NoteSharingService";
 import {
   MAX_NOTE_CARDS_PER_ANSWER,
   NOTE_CARD_SLOT,
@@ -19,12 +20,12 @@ import {
 import { joinFolderPath } from "../../components/notes/shared";
 import type { NoteItem, NoteWriteGuard } from "../../types/electron";
 
-// The AI SDK runs a step's tool calls concurrently. Edits of one note take
-// turns, so the second reads the first's write instead of failing main's check
-// that the note is unchanged since this call read it.
-const noteLocks = new Map<number, Promise<void>>();
+// Concurrent calls in one answer must see each other's approved edits. Keep the turn's
+// place in line while a card is open, but release the note lock so other chats can edit.
+const noteLocks = new Map<number | string, Promise<void>>();
 
-async function lockNote(id: number): Promise<() => void> {
+async function lockNote(noteId: number, messageId?: string): Promise<() => void> {
+  const id = messageId === undefined ? noteId : `${messageId}:${noteId}`;
   const previous = noteLocks.get(id) ?? Promise.resolve();
   let release = (): void => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -148,16 +149,20 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
         };
       }
 
-      const writeGuard = await captureNoteWriteGuard(scope).catch(() => null);
-      if (writeGuard === null)
-        return {
-          success: false,
-          data: null,
-          displayText: "Note write account could not be verified",
-        };
-      if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
-      const unlock = once(await lockNote(id));
+      const pendingGuard = captureNoteWriteGuard(scope).catch(() => null);
+      const releaseTurn = context?.messageId ? await lockNote(id, context.messageId) : undefined;
+      let unlock: (() => void) | undefined;
       try {
+        const writeGuard = await pendingGuard;
+        if (writeGuard === null)
+          return {
+            success: false,
+            data: null,
+            displayText: "Note write account could not be verified",
+          };
+        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
+        unlock = await lockNote(id);
+        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
         const note = await window.electronAPI.getNote(id);
         if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
         if (!note || !inScope(note)) {
@@ -174,11 +179,15 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
         // user approves it on a card; sync would take the edit to them.
         const spaces = (await window.electronAPI.getSpaces?.()) ?? [];
         if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
-        const audience = noteAudience(
+        const audience = await resolveNoteAudience(
           spaces.find((space) => space.id === note.space_id),
-          note
+          note,
+          NoteSharingService.getShareSettings
         );
+        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
         if (othersCanRead(audience)) {
+          unlock();
+          unlock = undefined;
           return await updateWithApproval(note, approvalAudience(audience), {
             updates,
             clearFields,
@@ -188,7 +197,6 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
             scope,
             context,
             inScope,
-            unlock,
           });
         }
 
@@ -258,18 +266,10 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
           displayText: `Failed to update note: ${(error as Error).message}`,
         };
       } finally {
-        unlock();
+        unlock?.();
+        releaseTurn?.();
       }
     },
-  };
-}
-
-function once(release: () => void): () => void {
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    release();
   };
 }
 
@@ -295,10 +295,12 @@ const CARD_FIELDS = [
   "created_at",
   "is_shared",
   "share_token",
+  "left_team",
 ];
 const fieldText = (note: NoteItem, field: string): string =>
   String((note as unknown as Record<string, unknown>)[field] ?? "");
 const sameNote = (a: NoteItem, b: NoteItem): boolean =>
+  (!a.left_team || fieldText(a, "cloud_id") === fieldText(b, "cloud_id")) &&
   CARD_FIELDS.every((field) => fieldText(a, field) === fieldText(b, field));
 
 type NoteUpdates = Parameters<typeof window.electronAPI.updateNote>[1];
@@ -324,7 +326,6 @@ interface ApprovalArgs {
   scope: NoteScope;
   context: ToolExecutionContext | undefined;
   inScope: (note: Pick<NoteItem, "id" | "space_id">) => boolean;
-  unlock: () => void;
 }
 
 /**
@@ -344,12 +345,12 @@ async function updateWithApproval(
     scope,
     context,
     inScope,
-    unlock,
   }: ApprovalArgs
 ): Promise<ToolResult> {
   if (!context || !scope.askApproval) return approvalUnavailableResult("update", audience);
-  const folder = folderName ? await planFolder(folderName, note.space_id) : null;
-  if (folder?.error) return { success: false, data: null, displayText: folder.error };
+  const plan = folderName ? await planFolder(folderName, note.space_id) : null;
+  if (plan?.error) return { success: false, data: null, displayText: plan.error };
+  const folder = plan?.folder;
 
   const changes: NoteFieldChange[] = [];
   if (updates.title !== undefined && updates.title !== note.title) {
@@ -365,8 +366,8 @@ async function updateWithApproval(
       after: updates.enhanced_content ?? "",
     });
   }
-  if (folder && folder.folderId !== note.folder_id) {
-    changes.push({ field: "folder", before: await folderLabel(note), after: folder.label ?? "" });
+  if (folder && (folder.folderId == null || folder.folderId !== note.folder_id)) {
+    changes.push({ field: "folder", before: await folderLabel(note), after: folder.label });
   }
   if (context.signal.aborted) return { success: false, data: null, displayText: "" };
   if (!context.claimTurnSlot(NOTE_CARD_SLOT, MAX_NOTE_CARDS_PER_ANSWER)) {
@@ -377,36 +378,37 @@ async function updateWithApproval(
     };
   }
   const title = updates.title || note.title;
-  // Other edits of this note go on while the user decides; Save checks it is unchanged.
-  unlock();
 
   let folderCreated = false;
   const commit = async (): Promise<NoteCommitResult> => {
-    const release = once(await lockNote(note.id));
+    const release = await lockNote(note.id);
     try {
       const current = await window.electronAPI.getNote(note.id);
       if (!current || current.deleted_at || !inScope(current) || !sameNote(current, note)) {
         return { ok: false, error: "changed" };
       }
-      const write: NoteUpdates = { ...updates };
+      if (
+        audience.kind === "team" &&
+        !(await teamspaceMatches(note.space_id, audience.spaceName))
+      ) {
+        return { ok: false, error: "changed" };
+      }
       if (folderName && folder) {
         const resolved = await resolveFolderId(
           folderName,
-          { createIfMissing: true, writeGuard },
+          { createIfMissing: true, writeGuard, approved: folder },
           note.space_id
         );
-        if (resolved.error) return { ok: false, error: "failed" };
-        // The card named an existing folder: a different one now means it changed meanwhile.
-        if (folder.folderId != null && resolved.folderId !== folder.folderId) {
-          return { ok: false, error: "changed" };
+        if (resolved.error !== undefined) {
+          return { ok: false, error: resolved.changed ? "changed" : "failed" };
         }
-        write.folder_id = resolved.folderId;
+        updates.folder_id = resolved.folderId;
         folderCreated = resolved.created;
       }
       const result = await window.electronAPI.updateNote(
         note.id,
         {
-          ...write,
+          ...updates,
           ...(clearFields.length && {
             clear_fields: clearFields.map((field) =>
               field === "summary" ? "enhanced_content" : "content"
@@ -445,7 +447,12 @@ async function updateWithApproval(
     commit
   );
   const card = { kind: "update" as const, title, audience };
-  if (outcome.state !== "saved") return noteCardResult(outcome, card);
+  if (outcome.state !== "saved") {
+    return noteCardResult(outcome, {
+      ...card,
+      createdFolder: folderCreated ? folder?.label : undefined,
+    });
+  }
   const suffix = folderCreated ? ` (moved to new folder "${folderName}")` : "";
   return noteCardResult(outcome, card, {
     id: note.id,

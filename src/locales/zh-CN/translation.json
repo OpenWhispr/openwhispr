@@ -5330,7 +5330,8 @@
       "saved": "已保存。",
       "declinedCreate": "已取消。未创建笔记。",
       "declinedUpdate": "已取消。笔记未更改。",
-      "outdated": "未保存。此卡片生成后笔记已更改。",
+      "outdated": "未保存。笔记或其保存位置已更改。",
+      "folderCreated": "已创建文件夹“{{folder}}”。",
       "failed": "无法保存笔记。",
       "notSaved": "未保存任何内容。"
     }

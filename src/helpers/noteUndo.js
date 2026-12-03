@@ -23,6 +23,9 @@ const GUARDED_FIELDS = [
   "created_at",
 ];
 const EDITABLE_FIELDS = ["title", "content", "enhanced_content", "folder_id"];
+// Sharing can change while the renderer checks the audience or resolves a folder.
+// Compare these on write without retiring an existing Undo when sharing changes.
+const EXPECTED_FIELDS = [...GUARDED_FIELDS, "is_shared", "share_token", "left_team"];
 // A cloud pull stores an empty field as NULL, so here and in the trigger ''
 // and NULL are equal: the echo of a cleared summary is not a later edit.
 const sameValue = (a, b) => (a ?? "") === (b ?? "");
@@ -76,7 +79,11 @@ function updateNoteWithUndo(manager, id, updates, expected, turn) {
   return manager.db.transaction(() => {
     const before = manager.getNote(id);
     if (!before || before.deleted_at) return { success: false, error: "Note not found" };
-    if (!expected || GUARDED_FIELDS.some((key) => !sameValue(before[key], expected[key]))) {
+    if (
+      !expected ||
+      EXPECTED_FIELDS.some((key) => !sameValue(before[key], expected[key])) ||
+      (before.left_team && !sameValue(before.cloud_id, expected.cloud_id))
+    ) {
       return { success: false, error: "Note changed. Read it again before editing." };
     }
     if (
@@ -97,6 +104,8 @@ function updateNoteWithUndo(manager, id, updates, expected, turn) {
         .map((key) => [key, before[key]])
     );
     if (!Object.keys(previous).length) return { success: true, note: before };
+    // Keep the same write checks if the recovery journal couldn't be initialized.
+    if (!manager.noteUndoReady) return manager.updateNote(id, updates);
     // Read before the write: the update trigger retires the live recovery.
     const live = liveUndo(manager, "note_id", id);
     const result = manager.updateNote(id, updates);

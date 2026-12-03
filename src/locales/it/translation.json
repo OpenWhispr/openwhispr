@@ -5352,7 +5352,8 @@
       "saved": "Salvato.",
       "declinedCreate": "Annullato. La nota non è stata creata.",
       "declinedUpdate": "Annullato. La nota non è stata modificata.",
-      "outdated": "Non salvato. La nota è cambiata dopo la creazione di questa scheda.",
+      "outdated": "Non salvato. La nota o la sua destinazione è cambiata.",
+      "folderCreated": "La cartella «{{folder}}» è stata creata.",
       "failed": "Impossibile salvare la nota.",
       "notSaved": "Non è stato salvato nulla."
     }

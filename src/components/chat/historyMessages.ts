@@ -66,7 +66,7 @@ const ACTION_OUTCOME: Record<string, string> = {
   not_saved: "not saved",
   // A note card's outcomes (create_note and update_note writing a note others read).
   declined: "declined by the user",
-  outdated: "not saved, the note had changed",
+  outdated: "not saved, the note or its destination had changed",
 };
 const OUTCOME_URL_MAX_CHARS = 200;
 
@@ -139,6 +139,7 @@ function callOutcome(call: ToolCallInfo): CallOutcome | null {
     return cutOff ? { outcome: "outcome not recorded" } : null;
   }
   const outcome = ACTION_OUTCOME[status];
+  if (data.card === "note" && data.createdFolder) return { outcome: `${outcome}, folder created` };
   if (status !== "sent") return { outcome };
   const reference = traceText(data.reference);
   const link = outcomeUrl(data.url);

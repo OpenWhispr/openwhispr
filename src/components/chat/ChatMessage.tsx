@@ -195,10 +195,11 @@ function useToolCallCard(
   if (!interaction) {
     if (approval) return <ApprovalCard entry={approval} />;
     if (skillApproval) return <SkillApprovalCard entry={skillApproval} />;
-    if (noteApproval) return <NoteApprovalCard entry={noteApproval} />;
+    const noteRecord = readNoteCardRecord(toolCall);
+    if (noteApproval)
+      return <NoteApprovalCard entry={noteApproval} createdFolder={noteRecord?.createdFolder} />;
     const skillRecord = readSkillCardRecord(toolCall);
     if (skillRecord) return <SkillCardSummary record={skillRecord} />;
-    const noteRecord = readNoteCardRecord(toolCall);
     return noteRecord ? <NoteCardSummary record={noteRecord} /> : null;
   }
   let card: ReactElement;

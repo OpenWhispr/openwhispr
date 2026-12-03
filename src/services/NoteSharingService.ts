@@ -41,7 +41,7 @@ function accessPath(cloudId: string, suffix: string = ""): string {
 }
 
 async function getShareSettings(cloudNoteId: string): Promise<ShareStateResponse> {
-  const state = await cloudGet<ShareStateResponse>(sharePath(cloudNoteId));
+  const state = await cloudGet<ShareStateResponse>(sharePath(cloudNoteId), "no-store");
   if (state.access) return state;
 
   // The ACL API is deployed independently from legacy link sharing. A 404 is
@@ -102,7 +102,7 @@ export interface AccessPrincipalSuggestion extends NoteAccessPrincipal {
 }
 
 async function getAccessSettings(cloudNoteId: string): Promise<NoteAccessState> {
-  return cloudGet<NoteAccessState>(accessPath(cloudNoteId));
+  return cloudGet<NoteAccessState>(accessPath(cloudNoteId), "no-store");
 }
 
 async function searchAccessPrincipals(

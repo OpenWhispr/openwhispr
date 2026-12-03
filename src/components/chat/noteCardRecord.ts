@@ -17,10 +17,8 @@ const AUDIENCES = new Set<NoteCardRecord["audience"]>(["team", "shared", "unknow
 export function noteCardRecordFrom(name: string, data: unknown): NoteCardRecord | null {
   if (!NOTE_CARD_TOOLS.has(name)) return null;
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-  const { card, kind, status, title, audience, spaceName, message, id } = data as Record<
-    string,
-    unknown
-  >;
+  const { card, kind, status, title, audience, spaceName, message, id, createdFolder } =
+    data as Record<string, unknown>;
   if (card !== "note") return null;
   if (kind !== "create" && kind !== "update") return null;
   if (!STATUSES.has(status as NoteCardRecord["status"])) return null;
@@ -34,6 +32,7 @@ export function noteCardRecordFrom(name: string, data: unknown): NoteCardRecord 
     audience: audience as NoteCardRecord["audience"],
     spaceName: typeof spaceName === "string" ? spaceName : null,
     message: typeof message === "string" ? message : "",
+    ...(typeof createdFolder === "string" && { createdFolder }),
     ...(typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? { id } : {}),
   };
 }

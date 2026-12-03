@@ -226,8 +226,23 @@ function OutcomeText({
   }
 }
 
+function FolderReceipt({ folder }: { folder: string }) {
+  const { t } = useTranslation();
+  return (
+    <p className="break-words text-muted-foreground" dir="auto">
+      {t("agentMode.noteApproval.folderCreated", { folder: shown(folder) })}
+    </p>
+  );
+}
+
 /** Asks before the assistant writes a note other people read; nothing is written before Save. */
-export function NoteApprovalCard({ entry }: { entry: NoteApprovalEntry }): ReactElement {
+export function NoteApprovalCard({
+  entry,
+  createdFolder,
+}: {
+  entry: NoteApprovalEntry;
+  createdFolder?: string;
+}): ReactElement {
   const { t } = useTranslation();
   const cardRef = useRef<HTMLDivElement>(null);
   return (
@@ -246,6 +261,7 @@ export function NoteApprovalCard({ entry }: { entry: NoteApprovalEntry }): React
           announces each change. */}
       <div role="status" aria-live="polite" className="text-xs">
         <OutcomeText kind={entry.kind} state={entry.state} audience={entry.audience} />
+        {createdFolder && <FolderReceipt folder={createdFolder} />}
       </div>
 
       {entry.state === "pending" && (
@@ -298,6 +314,7 @@ export function NoteCardSummary({ record }: { record: NoteCardRecord }): ReactEl
       <CardHeader kind={record.kind} title={record.title} audience={audience} />
       <div role="status" aria-live="polite" className="text-xs">
         <OutcomeText kind={record.kind} state={record.status} audience={audience} />
+        {record.createdFolder && <FolderReceipt folder={record.createdFolder} />}
       </div>
     </div>
   );

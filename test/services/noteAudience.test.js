@@ -24,6 +24,50 @@ test("only a note in a known Private space, unshared, is read by the user alone"
   assert.equal(othersCanRead(noteAudience(undefined, plain)), true);
 });
 
+test("only a locally private cloud note needs a sharing lookup", async (t) => {
+  const { resolveNoteAudience } = await import("../../src/services/tools/noteAudience.ts");
+  const space = { kind: "private", name: "Private" };
+  const backedUp = { is_shared: 0, share_token: null, cloud_id: "cloud-1" };
+  const lookup = t.mock.fn(async () => ({ share: { visibility: "private" } }));
+  assert.equal(
+    (await resolveNoteAudience(space, { ...backedUp, cloud_id: null }, lookup)).kind,
+    "private"
+  );
+  assert.equal(
+    (await resolveNoteAudience(space, { ...backedUp, is_shared: 1 }, lookup)).kind,
+    "shared"
+  );
+  assert.equal(
+    (await resolveNoteAudience({ kind: "team", name: "Docs" }, backedUp, lookup)).kind,
+    "team"
+  );
+  assert.equal(lookup.mock.callCount(), 0);
+  assert.equal((await resolveNoteAudience(space, backedUp, lookup)).kind, "private");
+  assert.deepEqual(lookup.mock.calls[0].arguments, ["cloud-1"]);
+});
+
+test("a cloud note with other readers or unavailable sharing settings needs approval", async () => {
+  const { resolveNoteAudience } = await import("../../src/services/tools/noteAudience.ts");
+  const space = { kind: "private", name: "Private" };
+  const note = { is_shared: 0, share_token: null, cloud_id: "cloud-1" };
+  const audience = async (visibility, access) =>
+    (await resolveNoteAudience(space, note, async () => ({ share: { visibility }, access }))).kind;
+  for (const visibility of ["link", "domain", "invited"]) {
+    assert.equal(await audience(visibility), "shared");
+  }
+  assert.equal(await audience("private", { my_permission: "owner", grants: [] }), "private");
+  assert.equal(
+    await audience("private", { my_permission: "owner", grants: [{ id: "reader" }] }),
+    "shared"
+  );
+  assert.equal(await audience("private", { my_permission: "editor", grants: [] }), "shared");
+  assert.equal(await audience(undefined), "unknown");
+  const offline = await resolveNoteAudience(space, note, async () => {
+    throw new Error("Offline");
+  });
+  assert.equal(offline.kind, "unknown");
+});
+
 test("hidden and reordering characters are shown by code point; joiners and breaks stay", async () => {
   const { revealHiddenCharacters } = await import("../../src/utils/revealHiddenCharacters.ts");
   assert.equal(

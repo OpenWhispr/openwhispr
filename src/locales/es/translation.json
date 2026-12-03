@@ -5404,7 +5404,8 @@
       "saved": "Guardado.",
       "declinedCreate": "Cancelado. No se creó la nota.",
       "declinedUpdate": "Cancelado. La nota no se modificó.",
-      "outdated": "No se guardó. La nota cambió después de crear esta tarjeta.",
+      "outdated": "No se guardó. La nota o su destino cambió.",
+      "folderCreated": "Se creó la carpeta «{{folder}}».",
       "failed": "No se pudo guardar la nota.",
       "notSaved": "No se guardó nada."
     }

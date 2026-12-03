@@ -5330,7 +5330,8 @@
       "saved": "已儲存。",
       "declinedCreate": "已取消。未建立筆記。",
       "declinedUpdate": "已取消。筆記未變更。",
-      "outdated": "未儲存。這張卡片產生後筆記已變更。",
+      "outdated": "未儲存。筆記或其儲存位置已變更。",
+      "folderCreated": "已建立資料夾「{{folder}}」。",
       "failed": "無法儲存筆記。",
       "notSaved": "未儲存任何內容。"
     }

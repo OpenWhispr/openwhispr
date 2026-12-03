@@ -44,6 +44,7 @@ async function setup(t, { electronAPI, initialStorage, options } = {}) {
     }
   );
   return {
+    vite,
     engine,
     service,
     writes,
@@ -75,6 +76,68 @@ for (const explicit of [true, false]) {
     assert.equal(fixture.state(), "idle");
   });
 }
+
+test("reopening after Stop shows withdrawn note cards and the outcome of saves already underway", async (t) => {
+  const note = { id: 1, space_id: 1, title: "Budget", content: "2024", is_shared: 1 };
+  let finishWrite;
+  const { engine, service, vite } = await setup(t, {
+    electronAPI: {
+      getPrivateSpaceId: async () => 1,
+      getSpaces: async () => [{ kind: "private", id: 1 }],
+      getNote: async () => note,
+      updateNote: () => new Promise((resolve) => (finishWrite = resolve)),
+    },
+    options: { allowInteractions: true, allowNoteApprovals: true },
+  });
+  const { syncService } = await vite.ssrLoadModule("/services/SyncService.ts");
+  t.mock.method(syncService, "debouncedPush", () => {});
+  const approvals = await vite.ssrLoadModule("/stores/noteApprovalStore.ts");
+  const { decodeChatMessages, replyMetadata } = await vite.ssrLoadModule(
+    "/components/chat/chatPersistence.ts"
+  );
+  const { readNoteCardRecord } = await vite.ssrLoadModule("/components/chat/noteCardRecord.ts");
+  t.mock.method(service, "processTextStreamingAI", async function* (_m, _n, _p, _c, tools) {
+    const args = { id: note.id, content: "2025" };
+    yield {
+      type: "tool_calls",
+      calls: [{ id: "a", name: "update_note", arguments: JSON.stringify(args) }],
+    };
+    await tools.update_note.execute(args, { toolCallId: "a", messages: [] });
+  });
+
+  for (const status of ["not_saved", "saved", "failed"]) {
+    finishWrite = undefined;
+    let row;
+    const send = engine.send("Update budget", [], {
+      persistAssistantMessage: (_id, content, calls, { turn }) => {
+        row = {
+          id: 1,
+          role: "assistant",
+          content,
+          metadata: JSON.stringify(replyMetadata(calls, turn)),
+        };
+      },
+    });
+    await flush();
+    const card = Object.values(approvals.useNoteApprovalStore.getState().entries).find(
+      (entry) => entry.state === "pending"
+    );
+    assert.ok(card);
+    if (status !== "not_saved") {
+      void approvals.saveNoteApproval(card.key);
+      await flush();
+      assert.ok(finishWrite);
+    }
+    engine.cancel({ explicit: true });
+    await send;
+    if (status === "not_saved") assert.equal(finishWrite, undefined);
+    else finishWrite({ success: status === "saved" });
+    await flush();
+    const [loaded] = decodeChatMessages({ messages: [row] });
+    assert.equal(loaded.turn.status, "stopped");
+    assert.equal(readNoteCardRecord(loaded.toolCalls[0])?.status, status);
+  }
+});
 
 test("leaving after Stop doesn't save the answer the user discarded", async (t) => {
   const fixture = await setup(t);

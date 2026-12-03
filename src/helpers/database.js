@@ -229,7 +229,7 @@ function resolveActionFields(kind, fields) {
 
 function toActionItem(row) {
   if (!row) return null;
-  let sections = null;
+  let sections;
   try {
     sections = row.sections ? JSON.parse(row.sections) : null;
   } catch {
@@ -5596,22 +5596,24 @@ class DatabaseManager {
     audioDuration = null,
     folderId = null,
     spaceId = null,
-    transcript = null
+    transcript = null,
+    pinDestination = false
   ) {
-    try {
-      if (!this.db) {
-        throw new Error("Database not initialized");
-      }
+    const insert = () => {
       let folderFallback = null;
       if (folderId) {
         // D2: a note's space always follows its folder's space.
         const folder = this._getFolderInAccountScope(folderId);
+        if (pinDestination && folder?.space_id !== spaceId) {
+          return { success: false, error: "Note destination changed" };
+        }
         if (!folder) throw new Error("Folder not found in the active account scope");
         spaceId = folder.space_id;
         // A folder whose delete is pending would take the note with it when the
         // delete lands, so a recording or upload finishing there goes to the top
         // of the folder's space instead.
         if (this._folderDeletePending(folder)) {
+          if (pinDestination) return { success: false, error: "Note destination changed" };
           folderFallback = { reason: "folder_deleted", folderId };
           folderId = null;
         }
@@ -5656,6 +5658,11 @@ class DatabaseManager {
       const note = fetchStmt.get(result.lastInsertRowid);
 
       return { success: true, note, ...(folderFallback && { folderFallback }) };
+    };
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      // A guarded create must still go to the selected space when its folder is resolved.
+      return pinDestination ? this.db.transaction(insert).immediate() : insert();
     } catch (error) {
       debugLogger.error("Error saving note", { error: error.message }, "notes");
       throw error;
@@ -5969,7 +5976,7 @@ class DatabaseManager {
   }
 
   updateNote(id, updates, options) {
-    if (options?.undoable && this.noteUndoReady) {
+    if (options?.undoable) {
       return noteUndo.updateNoteWithUndo(this, id, updates, options.expected, options.turn);
     }
     try {
@@ -8771,7 +8778,6 @@ class DatabaseManager {
       if (!this.db) throw new Error("Database not initialized");
       return this.db.transaction(() => {
         let note = null;
-        let space = null;
         let folder = null;
 
         if (noteId != null) {
@@ -8784,10 +8790,7 @@ class DatabaseManager {
             }
           }
         }
-        if (spaceId != null) {
-          space = this.getSpace(spaceId);
-          if (!space) return null;
-        }
+        if (spaceId != null && !this.getSpace(spaceId)) return null;
         if (folderId != null) {
           folder = this._getFolderInAccountScope(folderId);
           if (!folder || folder.deleted_at || !this.getSpace(folder.space_id)) return null;

@@ -1,5 +1,5 @@
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "./ToolRegistry";
-import { planFolder, resolveFolderId, resolveSpace } from "./utils";
+import { planFolder, resolveFolderId, resolveSpace, teamspaceMatches } from "./utils";
 import { syncService } from "../SyncService.js";
 import { readActiveWorkspaceId } from "../../stores/workspaceStore";
 import { listedDefaultWorkspaceId } from "../../lib/assistantNoteScope";
@@ -162,20 +162,7 @@ export function createCreateNoteTool(scope: NoteScope): ToolDefinition {
         }
 
         if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
-        const noteArgs: Parameters<typeof window.electronAPI.saveNote> = [
-          title,
-          content,
-          "personal",
-          null,
-          null,
-          folderId,
-          spaceId,
-        ];
-        if (writeGuard) {
-          noteArgs[7] = null;
-          noteArgs[8] = writeGuard;
-        }
-        const result = await window.electronAPI.saveNote(...noteArgs);
+        const result = await saveNoteIn(title, content, folderId, spaceId, writeGuard);
 
         if (!result.success || !result.note) {
           return { success: false, data: null, displayText: "Failed to create note" };
@@ -203,20 +190,19 @@ export function createCreateNoteTool(scope: NoteScope): ToolDefinition {
 
 type SaveNoteArgs = Parameters<typeof window.electronAPI.saveNote>;
 
-async function saveNoteIn(
+function saveNoteIn(
   title: string,
   content: string,
   folderId: number | null,
   spaceId: number,
   writeGuard: NoteWriteGuard | undefined
-): Promise<NoteItem | null> {
+): ReturnType<typeof window.electronAPI.saveNote> {
   const noteArgs: SaveNoteArgs = [title, content, "personal", null, null, folderId, spaceId];
   if (writeGuard) {
     noteArgs[7] = null;
     noteArgs[8] = writeGuard;
   }
-  const result = await window.electronAPI.saveNote(...noteArgs);
-  return result.success && result.note ? result.note : null;
+  return window.electronAPI.saveNote(...noteArgs);
 }
 
 /**
@@ -243,8 +229,9 @@ async function createInTeamspace(
 ): Promise<ToolResult> {
   const audience = approvalAudience({ kind: "team", spaceName: space.name });
   if (!context || !scope.askApproval) return approvalUnavailableResult("create", audience);
-  const folder = folderName ? await planFolder(folderName, space.id) : null;
-  if (folder?.error) return { success: false, data: null, displayText: folder.error };
+  const plan = folderName ? await planFolder(folderName, space.id) : null;
+  if (plan?.error) return { success: false, data: null, displayText: plan.error };
+  const folder = plan?.folder;
   if (context.signal.aborted) return { success: false, data: null, displayText: "" };
   if (!context.claimTurnSlot(NOTE_CARD_SLOT, MAX_NOTE_CARDS_PER_ANSWER)) {
     return {
@@ -254,37 +241,34 @@ async function createInTeamspace(
     };
   }
 
-  let saved: { note: NoteItem; folderId: number | null; folderCreated: boolean } | null = null;
+  let saved: NoteItem | null = null;
+  let folderCreated = false;
   const commit = async (): Promise<NoteCommitResult> => {
-    const spaces = (await window.electronAPI.getSpaces?.()) ?? [];
-    const now = spaces.find((candidate) => candidate.id === space.id);
-    if (
-      !now ||
-      now.kind !== "team" ||
-      now.name !== space.name ||
-      !scope.spaceIds.includes(space.id)
-    ) {
+    if (!scope.spaceIds.includes(space.id) || !(await teamspaceMatches(space.id, space.name))) {
       return { ok: false, error: "changed" };
     }
     let folderId: number | null = null;
-    let folderCreated = false;
     if (folderName && folder) {
       const resolved = await resolveFolderId(
         folderName,
-        { createIfMissing: true, writeGuard },
+        { createIfMissing: true, writeGuard, approved: folder },
         space.id
       );
-      if (resolved.error) return { ok: false, error: "failed" };
-      // The card named an existing folder: a different one now means it changed meanwhile.
-      if (folder.folderId != null && resolved.folderId !== folder.folderId) {
-        return { ok: false, error: "changed" };
+      if (resolved.error !== undefined) {
+        return { ok: false, error: resolved.changed ? "changed" : "failed" };
       }
       folderId = resolved.folderId;
       folderCreated = resolved.created;
     }
-    const note = await saveNoteIn(title, content, folderId, space.id, writeGuard);
-    if (!note) return { ok: false, error: "failed" };
-    saved = { note, folderId, folderCreated };
+    const result = await saveNoteIn(title, content, folderId, space.id, writeGuard);
+    if (!result.success || !result.note) {
+      return {
+        ok: false,
+        error: result.error === "Note destination changed" ? "changed" : "failed",
+      };
+    }
+    const note = result.note;
+    saved = note;
     await scope.protectNotes?.([note]).catch(() => {});
     syncService.debouncedPush("note", note.id);
     return { ok: true };
@@ -297,27 +281,28 @@ async function createInTeamspace(
       audience,
       title,
       content,
-      folder: folder ? { label: folder.label ?? "", isNew: folder.folderId == null } : null,
+      folder: folder ? { label: folder.label, isNew: folder.folderId == null } : null,
     },
     commit
   );
   // Assigned by commit, which TypeScript can't see run.
-  const written = saved as {
-    note: NoteItem;
-    folderId: number | null;
-    folderCreated: boolean;
-  } | null;
+  const written = saved as NoteItem | null;
   if (outcome.state === "saved" && written) {
-    const suffix = written.folderCreated ? ` in new folder "${folderName}"` : "";
+    const suffix = folderCreated ? ` in new folder "${folderName}"` : "";
     return noteCardResult(
       outcome,
-      { kind: "create", title: written.note.title, audience },
+      { kind: "create", title: written.title, audience },
       {
-        id: written.note.id,
-        data: { id: written.note.id, title: written.note.title, folder_id: written.folderId },
-        displayText: `Created note: "${written.note.title}" in ${space.name}${suffix}`,
+        id: written.id,
+        data: { folder_id: written.folder_id },
+        displayText: `Created note: "${written.title}" in ${space.name}${suffix}`,
       }
     );
   }
-  return noteCardResult(outcome, { kind: "create", title, audience });
+  return noteCardResult(outcome, {
+    kind: "create",
+    title,
+    audience,
+    createdFolder: folderCreated ? folder?.label : undefined,
+  });
 }

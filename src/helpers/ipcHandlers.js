@@ -3588,7 +3588,8 @@ class IPCHandlers {
           audioDuration,
           folderId,
           spaceId,
-          transcript
+          transcript,
+          writeGuard !== undefined && spaceId != null && folderId != null
         );
         if (result?.success && result?.note) {
           setImmediate(() => broadcastToWindows("note-added", result.note));

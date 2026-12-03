@@ -3023,9 +3023,9 @@
       "noChanges": "لا تغييرات مرئية.",
       "added": "تمت الإضافة:",
       "removed": "تمت الإزالة:",
-      "unchangedLines_zero": "⋯ لا أسطر دون تغيير",
-      "unchangedLines_one": "⋯ سطر واحد دون تغيير",
-      "unchangedLines_two": "⋯ سطران دون تغيير",
+      "unchangedLines_zero": "⋯ {{count}} سطر دون تغيير",
+      "unchangedLines_one": "⋯ {{count}} سطر دون تغيير",
+      "unchangedLines_two": "⋯ {{count}} سطران دون تغيير",
       "unchangedLines_few": "⋯ {{count}} أسطر دون تغيير",
       "unchangedLines_many": "⋯ {{count}} سطرًا دون تغيير",
       "unchangedLines_other": "⋯ {{count}} سطر دون تغيير",
@@ -3036,7 +3036,8 @@
       "saved": "تم الحفظ.",
       "declinedCreate": "تم الإلغاء. لم يتم إنشاء الملاحظة.",
       "declinedUpdate": "تم الإلغاء. لم يتم تغيير الملاحظة.",
-      "outdated": "لم يتم الحفظ. تغيّرت الملاحظة بعد إنشاء هذه البطاقة.",
+      "outdated": "لم يتم الحفظ. تغيّرت الملاحظة أو وجهتها.",
+      "folderCreated": "تم إنشاء المجلد «{{folder}}».",
       "failed": "تعذّر حفظ الملاحظة.",
       "notSaved": "لم يتم حفظ أي شيء."
     }

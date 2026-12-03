@@ -206,4 +206,22 @@ test("a note card renders in place of its step, and a reopened chat rebuilds it 
   assert.equal(summary().getAttribute("data-state"), "declined");
   assert.match(container.textContent, /agentMode\.noteApproval\.declinedCreate/);
   assert.doesNotMatch(container.textContent, /create_note/, "no bare step beside it");
+  const partial = {
+    id: "call-1",
+    name: "create_note",
+    arguments: "{}",
+    status: "completed",
+    metadata: {
+      card: "note",
+      kind: "create",
+      status: "failed",
+      title: "Plan",
+      audience: "team",
+      spaceName: "Engineering",
+      createdFolder: "Plans",
+    },
+  };
+  await render("msg-reloaded", partial);
+  assert.equal(summary().getAttribute("data-state"), "failed");
+  assert.match(container.textContent, /agentMode\.noteApproval\.folderCreated/);
 });

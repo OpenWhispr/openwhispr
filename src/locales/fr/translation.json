@@ -5718,7 +5718,8 @@
       "saved": "Enregistré.",
       "declinedCreate": "Annulé. La note n'a pas été créée.",
       "declinedUpdate": "Annulé. La note n'a pas été modifiée.",
-      "outdated": "Non enregistré. La note a changé après la création de cette carte.",
+      "outdated": "Non enregistré. La note ou sa destination a changé.",
+      "folderCreated": "Le dossier « {{folder}} » a été créé.",
       "failed": "Impossible d'enregistrer la note.",
       "notSaved": "Rien n'a été enregistré."
     }

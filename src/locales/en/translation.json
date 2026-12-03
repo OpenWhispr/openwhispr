@@ -5690,7 +5690,8 @@
       "saved": "Saved.",
       "declinedCreate": "Cancelled. The note wasn't created.",
       "declinedUpdate": "Cancelled. The note wasn't changed.",
-      "outdated": "Not saved. The note changed after this card was made.",
+      "outdated": "Not saved. The note or its destination changed.",
+      "folderCreated": "The folder “{{folder}}” was created.",
       "failed": "Couldn't save the note.",
       "notSaved": "Nothing was saved."
     }

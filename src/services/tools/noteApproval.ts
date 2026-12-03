@@ -20,6 +20,8 @@ export interface NoteCardRecord {
   audience: NoteApprovalAudience["kind"];
   /** The teamspace the note is in; null for a shared note or one the app couldn't place. */
   spaceName: string | null;
+  /** The approved folder was created, but the subsequent note write failed. */
+  createdFolder?: string;
   message: string;
   id?: number;
 }
@@ -65,7 +67,7 @@ function outcomeText(outcome: NoteApprovalOutcome, kind: "create" | "update"): s
     case "declined":
       return `The user declined the ${noun} on the card. Nothing was written. Don't try it again unless the user asks.`;
     case "changed":
-      return "Nothing was written: the note or where it goes changed after the card was made. Say so; read the note again before proposing the change again.";
+      return "The note was not saved because it or its destination changed. Read it again before proposing the change again.";
     case "failed":
       return `The ${noun} couldn't be saved. Say so and offer to try again.`;
     case "not_saved":
@@ -87,7 +89,12 @@ const RECORD_STATUS = {
  */
 export function noteCardResult(
   outcome: NoteApprovalOutcome,
-  card: { kind: "create" | "update"; title: string; audience: NoteApprovalAudience },
+  card: {
+    kind: "create" | "update";
+    title: string;
+    audience: NoteApprovalAudience;
+    createdFolder?: string;
+  },
   saved?: { id: number; data?: Record<string, unknown>; displayText: string }
 ): ToolResult {
   const record: NoteCardRecord = {
@@ -97,7 +104,10 @@ export function noteCardResult(
     title: card.title,
     audience: card.audience.kind,
     spaceName: card.audience.kind === "team" ? card.audience.spaceName : null,
-    message: outcomeText(outcome, card.kind),
+    ...(card.createdFolder && { createdFolder: card.createdFolder }),
+    message:
+      outcomeText(outcome, card.kind) +
+      (card.createdFolder ? " Tell the user the new folder was created." : ""),
     ...(outcome.state === "saved" && saved ? { id: saved.id } : {}),
   };
   if (outcome.state === "saved" && saved) {

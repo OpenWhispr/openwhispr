@@ -562,6 +562,11 @@ test("safe assistant edits and atomic Undo", async (t) => {
       const note = fresh();
       assert.equal((await edit(note, { title: "No journal" })).success, true);
       assert.equal(database.getNote(note.id).title, "No journal");
+      const expected = database.getNote(note.id);
+      database.updateNoteShareState(note.id, { is_shared: 1 });
+      const stale = database.updateNote(note.id, { title: "Stale" }, { undoable: true, expected });
+      assert.equal(stale.success, false);
+      assert.equal(database.getNote(note.id).title, "No journal");
       assert.deepEqual(database.getNoteUndos(), []);
       assert.equal(database.claimNoteUndo("any"), false);
       database.discardNoteUndo(note.id);
