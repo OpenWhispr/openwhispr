@@ -277,11 +277,53 @@ describe.each([
     await act(async () => fireEvent.press(screen.getByRole('button', { name: 'allowMicrophone' })));
     expect(screen.getByText('microphoneBlockedBody')).toBeTruthy();
     expect(textColour('microphoneBlockedStep2')).toBe(tokens.ink);
-    const callsBefore = mockRequestMicrophone.mock.calls.length;
-    fireEvent.press(screen.getByRole('button', { name: 'openSettings' }));
+    // Android answered without a dialog: it really won't ask, so Settings opens.
+    mockRequestMicrophone.mockResolvedValueOnce('blocked');
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'openSettings' })));
     expect(AndroidDictation.openSettings).toHaveBeenCalledWith('app');
-    expect(mockRequestMicrophone.mock.calls.length).toBe(callsBefore);
     expect(onNext).not.toHaveBeenCalled();
+  });
+
+  it('Microphone: Open Settings asks Android first, since a dismissed dialog or "Ask every time" reads as blocked', async () => {
+    const { AndroidDictation } = jest.requireMock('../../../modules/android-dictation/src');
+    AndroidDictation.openSettings.mockClear();
+    const onNext = jest.fn();
+    inTheme(scheme, () => <MicrophoneScreen onBack={jest.fn()} onNext={onNext} />);
+    mockRequestMicrophone.mockResolvedValueOnce('blocked');
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'allowMicrophone' })));
+    expect(screen.getByText('microphoneBlockedBody')).toBeTruthy();
+    // Android shows its dialog this time and the user allows it.
+    mockRequestMicrophone.mockResolvedValueOnce('granted');
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'openSettings' })));
+    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(AndroidDictation.openSettings).not.toHaveBeenCalled();
+  });
+
+  it('Microphone: a refusal after a shown dialog stays on the screen instead of opening Settings', async () => {
+    const { AndroidDictation } = jest.requireMock('../../../modules/android-dictation/src');
+    AndroidDictation.openSettings.mockClear();
+    inTheme(scheme, () => <MicrophoneScreen onBack={jest.fn()} onNext={jest.fn()} />);
+    mockRequestMicrophone.mockResolvedValueOnce('blocked');
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'allowMicrophone' })));
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValueOnce(now).mockReturnValueOnce(now + 3000);
+    mockRequestMicrophone.mockResolvedValueOnce('blocked');
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'openSettings' })));
+    clock.mockRestore();
+    expect(AndroidDictation.openSettings).not.toHaveBeenCalled();
+    expect(screen.getByText('microphoneBlockedBody')).toBeTruthy();
+  });
+
+  it('Microphone: moves on only once, however often it hears the microphone is allowed', async () => {
+    const onNext = jest.fn();
+    inTheme(scheme, () => <MicrophoneScreen onBack={jest.fn()} onNext={onNext} />);
+    mockRequestMicrophone.mockResolvedValue('granted');
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'allowMicrophone' })));
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'allowMicrophone' })));
+    fireEvent.press(screen.getByRole('button', { name: 'skip' }));
+    mockRequestMicrophone.mockReset();
+    mockRequestMicrophone.mockImplementation(async () => 'granted');
+    expect(onNext).toHaveBeenCalledTimes(1);
   });
 
   it('the practice menu draws its card, tiles and rows like the real hold menu', () => {

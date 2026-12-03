@@ -99,6 +99,9 @@ function SettingCard({ header, label, on }: { header?: string; label: string; on
 
 // Returning phones skip the practices, where the microphone is normally first asked for (Figma
 // 5648:7667). Allow opens Android's own dialog; once Android stops asking, Settings is the way.
+// A request Android answers without showing its dialog comes back at once.
+const NO_DIALOG_MS = 500;
+
 export function MicrophoneScreen({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   const t = useOnboardingT();
   const s = useOnboardingStyles();
@@ -106,22 +109,37 @@ export function MicrophoneScreen({ onBack, onNext }: { onBack: () => void; onNex
   const colors = useOnboardingColors();
   const [access, setAccess] = useState<'ask' | 'denied' | 'blocked'>('ask');
   const asking = useRef(false);
+  // Granting fires twice (the app returning to the front, then the request
+  // resolving); a second onNext would skip the step after this one.
+  const advanced = useRef(false);
+  const advance = useCallback(() => {
+    if (advanced.current) return;
+    advanced.current = true;
+    onNext();
+  }, [onNext]);
   const status = useDictationStatus((next) => {
-    if (next.microphone) onNext();
+    if (next.microphone) advance();
   });
   const allow = useCallback(async () => {
-    if (status.microphone) return onNext();
-    if (access === 'blocked') return AndroidDictation?.openSettings('app');
+    if (status.microphone) return advance();
     if (asking.current) return;
     asking.current = true;
     try {
+      // Android reports a dismissed dialog, and a return from Settings with
+      // "Ask every time", the same as a permanent refusal, so ask again even
+      // when blocked. Only a refusal that comes straight back means Android
+      // showed nothing and Settings is the way.
+      const started = Date.now();
       const result = await requestMicrophone();
-      if (result === 'granted') onNext();
-      else setAccess(result);
+      if (result === 'granted') return advance();
+      if (access === 'blocked' && result === 'blocked' && Date.now() - started < NO_DIALOG_MS) {
+        return AndroidDictation?.openSettings('app');
+      }
+      setAccess(result);
     } finally {
       asking.current = false;
     }
-  }, [access, onNext, status.microphone]);
+  }, [access, advance, status.microphone]);
   const steps = [
     [t('microphoneBlockedStep1'), t('microphoneBlockedStep1Row'), t('microphoneBlockedStep1Value')],
     [t('microphoneBlockedStep2'), t('microphoneBlockedStep2Row'), t('microphoneBlockedStep2Value')],
@@ -129,7 +147,7 @@ export function MicrophoneScreen({ onBack, onNext }: { onBack: () => void; onNex
   return (
     <Screen
       onBack={onBack}
-      right={<PillButton label={t('skip')} onPress={onNext} />}
+      right={<PillButton label={t('skip')} onPress={advance} />}
       footer={
         <GlassButton
           label={t(access === 'blocked' ? 'openSettings' : 'allowMicrophone')}
