@@ -568,7 +568,9 @@ export function runBackgroundAction(
   activeRuns.set(noteId, runId);
   const releaseRequests = trackRequest(runId);
   const sameOwner = captureInferenceOwner("noteFormatting");
+  let accountChanged = false;
   const cancelWithNotice = (reason: "account" | "route"): void => {
+    if (reason === "account") accountChanged = true;
     if (activeRuns.get(noteId) !== runId) return;
     cancelAction(noteId);
     if (reason === "account") {
@@ -725,30 +727,38 @@ export function runBackgroundAction(
         throw new Error(labels.actionFailed);
       }
       const previousSummary = before?.enhanced_content ?? null;
-      // The DB write already succeeded, so offer Undo even if a cancel landed concurrently.
-      pushAppliedEvent({
-        noteId,
-        action,
-        previous: {
-          enhanced_content: previousSummary,
-          enhancement_prompt: before?.enhancement_prompt ?? null,
-          enhancement_template_id: before?.enhancement_template_id ?? null,
-          enhanced_at_content_hash: before?.enhanced_at_content_hash ?? null,
-          ...(title && before && { title: before.title }),
-          // Undoing a first summary is a deliberate clear, so it syncs to every
-          // device; a bare blank stays local and the summary would come back.
-          ...(!previousSummary?.trim() && { clear_fields: ["enhanced_content"] }),
-        },
-      });
+      // The DB write already succeeded, so offer Undo within the same account
+      // even if a cancel landed concurrently, but never offer Account A's Undo
+      // inside Account B.
+      if (!accountChanged) {
+        pushAppliedEvent({
+          noteId,
+          action,
+          previous: {
+            enhanced_content: previousSummary,
+            enhancement_prompt: before?.enhancement_prompt ?? null,
+            enhancement_template_id: before?.enhancement_template_id ?? null,
+            enhanced_at_content_hash: before?.enhanced_at_content_hash ?? null,
+            ...(title && before && { title: before.title }),
+            // Undoing a first summary is a deliberate clear, so it syncs to every
+            // device; a bare blank stays local and the summary would come back.
+            ...(!previousSummary?.trim() && { clear_fields: ["enhanced_content"] }),
+          },
+        });
+      }
 
-      setNoteState(noteId, { status: "success", actionName: action.name, progress: null });
-
-      const timer = setTimeout(() => {
-        processingFlags.set(noteId, false);
-        clearNoteState(noteId);
-        successTimers.delete(noteId);
-      }, 600);
-      successTimers.set(noteId, timer);
+      // Do not clobber a replacement run that already took over this note.
+      if (activeRuns.get(noteId) === runId) {
+        setNoteState(noteId, { status: "success", actionName: action.name, progress: null });
+        const existingTimer = successTimers.get(noteId);
+        if (existingTimer) clearTimeout(existingTimer);
+        const timer = setTimeout(() => {
+          processingFlags.set(noteId, false);
+          clearNoteState(noteId);
+          successTimers.delete(noteId);
+        }, 600);
+        successTimers.set(noteId, timer);
+      }
     } catch (err) {
       if (isCancelled()) return;
       processingFlags.set(noteId, false);
@@ -780,7 +790,13 @@ export function runBackgroundAction(
       unsubscribeAuth();
       unsubscribeOwner();
       releaseRequests();
-      if (activeRuns.get(noteId) === runId) activeRuns.delete(noteId);
+      if (activeRuns.get(noteId) === runId) {
+        activeRuns.delete(noteId);
+        if (processingFlags.get(noteId) && !successTimers.has(noteId)) {
+          processingFlags.set(noteId, false);
+          clearNoteState(noteId);
+        }
+      }
     }
   })();
 }

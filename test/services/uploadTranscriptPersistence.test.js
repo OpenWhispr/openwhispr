@@ -265,6 +265,16 @@ test("note write guard with allowTokenRotation survives same-account token refre
   authState.token = null;
   assert.equal(isStaleNoteWrite(guard), true);
 
+  // Signing back in as the same account after sign-out starts a new session generation and rejects pre-sign-out guards.
+  owner._activeAccountSessionStartGeneration = 4;
+  authState.token = "tok-4";
+  authState.generation = 4;
+  assert.equal(isStaleNoteWrite(guard), true);
+  assert.equal(
+    isStaleNoteWrite({ accountId: "acct-a", authGeneration: 4, allowTokenRotation: true }),
+    false
+  );
+
   // Switching to another account rejects even with a fresh token.
   authState.token = "tok-3";
   authState.generation = 3;

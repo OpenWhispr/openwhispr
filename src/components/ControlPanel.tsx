@@ -880,6 +880,7 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
         if (result.success && result.transcription) {
           const rawText = result.transcription.text;
           const translationRequested = result.transcription.route_kind === "translation";
+          if (!sameOwner() && (translationRequested || useCleanupModel)) return;
           const requestedLanguage =
             (translationRequested ? s.translationSourceLanguage : s.preferredLanguage) || "auto";
           const transcriptLanguage =
@@ -915,6 +916,19 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
               const agentName = getAgentName();
               const route = resolveReasoningRoute(rawText, settings, agentName, false, true);
               if (route.kind === "translation") {
+                if (settings.useCleanupModel && !route.cleanupReachable) {
+                  const managedCleanup = getManagedScopeResolution(
+                    "dictationCleanup",
+                    settings.enterpriseSetupMode
+                  );
+                  if (managedCleanup.kind === "error") {
+                    toast({
+                      title: t("app.toasts.cleanupFailed.title"),
+                      ...providerErrorToastProps(managedCleanup, t),
+                      variant: "destructive",
+                    });
+                  }
+                }
                 const { text, translated, cleanupRetained } = await executeTranslationChain({
                   text: rawText,
                   cleanupReachable: route.cleanupReachable,

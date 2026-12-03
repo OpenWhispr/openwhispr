@@ -331,12 +331,10 @@ test("switching workspaces before a queued upload finishes skips title generatio
   let titleCalls = 0;
   store.processBatchQueue(
     {
-      transcription: {
-        ...transcription,
-        generateTitle: async () => {
-          titleCalls += 1;
-          return "Wrong workspace title";
-        },
+      transcription,
+      generateTitle: async () => {
+        titleCalls += 1;
+        return "AI title";
       },
       folderId: null,
     },
@@ -350,4 +348,26 @@ test("switching workspaces before a queued upload finishes skips title generatio
   assert.equal(titleCalls, 0, "workspace A transcript must not be sent to workspace B for a title");
   assert.equal(saved.length, 1);
   assert.equal(saved[0][0].title, "Audio");
+
+  // A file queued earlier and then transcribed under workspace B still generates its title.
+  store.clearBatchQueue();
+  store.addFiles([{ name: "next.wav", path: "/tmp/next.wav", sizeBytes: 1 }]);
+  store.processBatchQueue(
+    {
+      transcription,
+      generateTitle: async () => {
+        titleCalls += 1;
+        return "Workspace B title";
+      },
+      folderId: null,
+    },
+    diarization
+  );
+  await flush();
+  results[1]({ success: true, text: "Workspace B transcript" });
+  await flush();
+
+  assert.equal(titleCalls, 1);
+  assert.equal(saved.length, 2);
+  assert.equal(saved[1][0].title, "Workspace B title");
 });

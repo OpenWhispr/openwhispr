@@ -27,6 +27,7 @@ import { getAIModel } from "./ai/providers";
 import { localServerFetch, startLocalServer } from "./ai/localServerFetch";
 import { createEnterpriseChatModel } from "./ai/enterpriseChatModel";
 import {
+  DICTATION_INFERENCE_SCOPES,
   captureInferenceOwner,
   getManagedScopeResolution,
   refreshEnterpriseIdentityForUse,
@@ -778,7 +779,13 @@ class ReasoningService extends BaseReasoningService {
     const { controller: abortController, release } = this.createStreamOperation(signal);
     try {
       if (abortController.signal.aborted) return;
-      const resolved = await this.resolveManagedScope(model, provider, config, "chatIntelligence");
+      let resolved;
+      try {
+        resolved = await this.resolveManagedScope(model, provider, config, "chatIntelligence");
+      } catch (error) {
+        if (abortController.signal.aborted) return;
+        throw error;
+      }
       if (abortController.signal.aborted) return;
       if (resolved.isManaged) {
         const scope = resolved.config.inferenceScope;
@@ -1912,12 +1919,15 @@ class ReasoningService extends BaseReasoningService {
   async isAvailable(): Promise<boolean> {
     try {
       const settings = getSettings();
-      // Mirrors processText's precedence: managed access outranks every manual route.
-      const managed = getManagedScopeResolution("dictationCleanup", settings.enterpriseSetupMode);
+      // Mirrors processText's precedence: managed access on any dictation scope
+      // (cleanup, agent, or translation) outranks manual routes.
+      const managedResolutions = DICTATION_INFERENCE_SCOPES.map((scope) =>
+        getManagedScopeResolution(scope, settings.enterpriseSetupMode)
+      );
       // A held managed scope still runs its route, which reports the policy
-      // message: a command is never pasted as text, nor cleanup skipped silently.
-      if (managed.kind === "error") return true;
-      if (managed.kind === "managed") {
+      // message: a command is never pasted as text, nor cleanup/translation skipped silently.
+      if (managedResolutions.some((managed) => managed.kind === "error")) return true;
+      if (managedResolutions.some((managed) => managed.kind === "managed")) {
         logger.logReasoning("API_KEY_CHECK", { managedEnterprise: true });
         return true;
       }

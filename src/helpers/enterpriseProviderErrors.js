@@ -489,9 +489,18 @@ function mapEnterpriseError(provider, error, config = {}) {
   // SDK errors can contain request bodies, headers and upstream error details.
   if (provider === "anthropic") {
     const unwrapped = unwrapRetryError(error);
-    const code = typeof unwrapped?.code === "string" ? unwrapped.code : undefined;
+    const cause = unwrapped?.cause;
+    const code =
+      typeof unwrapped?.code === "string"
+        ? unwrapped.code
+        : typeof cause?.code === "string"
+          ? cause.code
+          : undefined;
     const status = Number.isInteger(unwrapped?.status) ? unwrapped.status : undefined;
-    const name = unwrapped?.name;
+    const name =
+      unwrapped?.name === "TimeoutError" || cause?.name === "TimeoutError"
+        ? "TimeoutError"
+        : unwrapped?.name;
     if (code === "MANAGED_CONFIG_CHANGED" || status === 409) {
       return {
         message: "Checking your organization's managed setup. Try again in a moment.",
@@ -606,7 +615,13 @@ function mapEnterpriseError(provider, error, config = {}) {
         retryable: true,
       };
     }
-    if (status === undefined && classifyNetworkError(unwrapped)) {
+    if (name === "AbortError" && status === undefined) {
+      return {
+        message: "Request cancelled",
+        code: code || "TRANSCRIPTION_CANCELLED",
+      };
+    }
+    if (status === undefined && classifyNetworkError(unwrapped).isNetworkError) {
       return {
         message: "Couldn't reach Anthropic. Check your connection.",
         messageKey: "providerErrors.unreachable",

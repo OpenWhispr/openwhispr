@@ -919,8 +919,8 @@ test("held Anthropic-only workspace fences on leave, shows loading on cold start
   useEnterpriseIdentityStore.getState().clear();
   assert.equal(localStorage.getItem("managedAnthropicModels:account-a:workspace-a"), null);
 
-  // Cross-account personal -> managed transition fences Account A's work before it can dispatch to Account B.
-  usePolicyStore.setState({ status: "unmanaged", policy: null });
+  // Cross-account personal -> managed transition fences Account A's work and notifies listeners.
+  usePolicyStore.setState({ status: "unmanaged", policy: null, accountId: "account-a" });
   useEnterpriseIdentityStore.setState({
     accountId: "account-a",
     workspaceId: "workspace-personal-a",
@@ -930,9 +930,13 @@ test("held Anthropic-only workspace fences on leave, shows loading on cold start
     managedScopes: [],
     enforcedScopes: [],
   });
+  let routeChangedCount = 0;
+  const unsub = store.subscribeInferenceRouteChange(() => {
+    routeChangedCount += 1;
+  }, "dictationCleanup");
   const accountAPersonal = store.captureInferenceOwner("dictationCleanup");
   assert.equal(accountAPersonal(), true);
-  usePolicyStore.setState({ status: "managed", policy: anthropicPolicy });
+  usePolicyStore.setState({ status: "managed", policy: anthropicPolicy, accountId: "account-b" });
   useEnterpriseIdentityStore.setState({
     accountId: "account-b",
     workspaceId: "workspace-b",
@@ -942,9 +946,36 @@ test("held Anthropic-only workspace fences on leave, shows loading on cold start
     managedScopes: SCOPES,
     enforcedScopes: SCOPES,
   });
+  unsub();
   assert.equal(
     accountAPersonal(),
     false,
     "Account A's personal dictation must not dispatch into Account B's managed Anthropic"
   );
+  assert.equal(routeChangedCount, 1, "Account A personal -> Account B managed notifies listeners");
+
+  // Signed-out (null) -> Managed Account B also fences via captureInferenceOwner.
+  usePolicyStore.setState({ status: "unmanaged", policy: null, accountId: null });
+  useEnterpriseIdentityStore.setState({
+    accountId: null,
+    workspaceId: null,
+    authGeneration: null,
+    status: "idle",
+    config: null,
+    managedScopes: [],
+    enforcedScopes: [],
+  });
+  const signedOutOwner = store.captureInferenceOwner("dictationCleanup");
+  assert.equal(signedOutOwner(), true);
+  usePolicyStore.setState({ status: "managed", policy: anthropicPolicy, accountId: "account-b" });
+  useEnterpriseIdentityStore.setState({
+    accountId: "account-b",
+    workspaceId: "workspace-b",
+    authGeneration: 3,
+    status: "ready",
+    config: anthropicConfig("workspace-b"),
+    managedScopes: SCOPES,
+    enforcedScopes: SCOPES,
+  });
+  assert.equal(signedOutOwner(), false);
 });

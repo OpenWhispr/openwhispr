@@ -2220,6 +2220,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     }
     this._streamingCommitActive = false;
     const rawWav = await rawWavPromise;
+    if (wasCancelled()) {
+      await abandonBatch(audioBlob);
+      return;
+    }
 
     await this.processAudio(
       audioBlob,
@@ -2369,8 +2373,18 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       return true;
     }
     if (this.isRecording && !this.isStreaming) {
-      // The mic died mid-recovery, so no live recorder exists; discard what was
-      // captured instead of leaving the recording uncancelable.
+      // If stopRecording() already called recorder.stop(), detach its pending
+      // onstop so it cannot later enter finalizeBatchRecording and duplicate
+      // the discarded history entry or route-fenced toast.
+      if (this.mediaRecorder) {
+        const stopping = this.mediaRecorder;
+        stopping.onstop = () => {
+          stopping.stream?.getTracks().forEach((track) => track.stop());
+          this._markCaptureStreamReleased();
+        };
+      }
+      // The mic died mid-recovery or recorder was already stopping; discard what
+      // was captured instead of leaving the recording uncancelable.
       this.discardBatchRecording();
       return true;
     }
@@ -3646,11 +3660,11 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     const useReasoning =
       !!s.useCleanupModel || dictationAgentReachable(s) || translationChainReachable(s);
     const now = Date.now();
-    // A managed setup that loads, fails or changes provider decides the answer anew.
-    const managedKey = (() => {
-      const managed = getManagedScopeResolution("dictationCleanup", s.enterpriseSetupMode);
+    // A managed setup that loads, fails or changes provider on any dictation scope decides anew.
+    const managedKey = DICTATION_INFERENCE_SCOPES.map((scope) => {
+      const managed = getManagedScopeResolution(scope, s.enterpriseSetupMode);
       return managed.kind === "managed" ? `managed:${managed.provider}` : managed.kind;
-    })();
+    }).join("|");
     const cacheValid =
       this.reasoningAvailabilityCache &&
       now < this.reasoningAvailabilityCache.expiresAt &&
@@ -3999,6 +4013,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       let route;
       try {
         const screenContext = this.voiceAgentRequested ? await this.consumeScreenContext() : null;
+        if (wasCancelled()) return normalizedText;
         route = resolveReasoningRoute(
           normalizedText,
           settings,
@@ -5075,11 +5090,11 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         );
       }
     } catch (error) {
-      requestController?.signal.throwIfAborted();
       if (wasCancelled()) {
         if (typeof error?.transcript === "string" && error.transcript) throw error;
         throwIfRecordingCancelled(wasCancelled);
       }
+      requestController?.signal.throwIfAborted();
       if (
         error.name === "AbortError" ||
         error.code === "AUTH_CONTEXT_CHANGED" ||
@@ -5418,6 +5433,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         }
       );
 
+      let audioSaved = false;
       if (result?.id && audioBlob) {
         if (audioRetentionDays > 0) {
           try {
@@ -5430,6 +5446,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
               provider: null,
               model: null,
             });
+            audioSaved = true;
           } catch (audioErr) {
             logger.warn(
               "Failed to save audio for failed transcription",
@@ -5445,7 +5462,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           this.lastAudioMetadata = null;
         }
       }
-      return Boolean(result?.id);
+      return Boolean(result?.id && (keptTranscript || audioSaved));
     } catch (error) {
       logger.error(
         "Failed to save failed transcription record",
@@ -6139,14 +6156,14 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
       this.streamingProcessor.port.onmessage = (event) => {
         // The worklet posts its remaining PCM followed by a "flushed" sentinel
-        // on stop; the sentinel must not be sent as audio (realtime backends
-        // reject the odd-length non-PCM bytes with "Invalid audio data").
-        if (!ownsSession() || !this.isStreaming || workletFlushed) return;
+        // on stop; always settle the flush waiter even if ownership changed so
+        // flushStreamingWorklet never hangs until its watchdog expires.
         if (event.data === "flushed") {
           workletFlushed = true;
           this._streamingFlushResolve?.();
           return;
         }
+        if (!ownsSession() || !this.isStreaming || workletFlushed) return;
         // Measured from the first chunk: a recording that fails over later
         // still has its opening words in the gate.
         recordPcm16SpeechWindow(this._streamingSpeechGateState, event.data);
@@ -6787,8 +6804,11 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         1000
       : null;
     const analyticsOccurredAt = new Date(this.recordingStartTime || Date.now());
-    const keepFencedTranscript = () => {
-      const fencedText = finalText || this.streamingFinalText || this.streamingPartialText || "";
+    const keepFencedTranscript = (overrideTranscript) => {
+      const fencedText =
+        typeof overrideTranscript === "string"
+          ? overrideTranscript
+          : finalText || this.streamingFinalText || this.streamingPartialText || "";
       const fencedAudio =
         fallbackBlob || this.getLargestRecordedSegment(this._streamingFallbackSegments || []);
       delivery.resultHandled = this._keepRouteFencedDictation(
@@ -7138,7 +7158,12 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           );
         }
       } catch (languageFallbackErr) {
-        if (wasCancelled()) return keepFencedTranscript();
+        if (wasCancelled())
+          return keepFencedTranscript(
+            typeof languageFallbackErr?.transcript === "string"
+              ? languageFallbackErr.transcript
+              : ""
+          );
         failLanguageFallback(languageFallbackErr);
       }
     }
@@ -7444,7 +7469,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           }
         } catch (fallbackErr) {
           // The cancelled upload's rejection is the expected outcome.
-          if (wasCancelled()) return keepFencedTranscript();
+          if (wasCancelled()) return keepFencedTranscript(fallbackErr?.transcript);
           logger.error("Batch fallback failed", { error: fallbackErr.message }, "streaming");
           failBatchFallback(fallbackErr);
         }

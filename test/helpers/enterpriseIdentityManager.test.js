@@ -1134,6 +1134,64 @@ test("refreshing an Anthropic record with mode disabled aborts active relay stre
   await assert.rejects(active, { name: "AbortError" });
 });
 
+test("stream preserved across routine token rotation still aborts when Anthropic is later disabled", async (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-anthropic-rot-disable-"));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  let generation = 4;
+  let token = "token-1";
+  let config = anthropicConfig();
+  const manager = createEnterpriseIdentityManager({
+    cachePath: path.join(tempDir, "config.json"),
+    getApiUrl: () => "https://api.example.com",
+    getAppVersion: () => "1.12.3",
+    tokenStore: { getState: () => ({ token, generation }) },
+    proxyFetch: async (_url, { method, signal }) => {
+      if (method === "GET") return jsonResponse({ data: config });
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      );
+    },
+  });
+  const { anthropicRelay } = await manager.resolveProvider(chatRequest());
+  const active = anthropicRelay.send(relayBody);
+
+  // Routine token rotation preserves active stream.
+  generation = 5;
+  token = "token-2";
+  manager.clear({ preserveActiveStreams: true });
+  await flush();
+
+  // Admin subsequently disables Anthropic; next config refresh under token-2 aborts the preserved stream.
+  config = {
+    ...anthropicConfig(),
+    generation: 2,
+    providers: [{ ...anthropicConfig().providers[0], mode: "disabled" }],
+  };
+  await manager.getConfig({ ...request({ expectedAuthGeneration: 5 }), forceRefresh: true });
+  await assert.rejects(active, { name: "AbortError" });
+});
+
+test("mapEnterpriseError maps non-HTTP Anthropic errors and wrapped fetch timeouts accurately", () => {
+  const { mapEnterpriseError } = require("../../src/helpers/enterpriseProviderErrors");
+  const internal = mapEnterpriseError("anthropic", new Error("Managed Anthropic stream failed"));
+  assert.equal(internal.messageKey, "common.managedConfigUnavailable");
+  assert.notEqual(internal.code, "NETWORK_ERROR");
+
+  const wrappedTimeout = mapEnterpriseError(
+    "anthropic",
+    Object.assign(new Error("fetch failed"), {
+      name: "AI_APICallError",
+      cause: Object.assign(new Error("headers timeout"), { code: "UND_ERR_HEADERS_TIMEOUT" }),
+    })
+  );
+  assert.equal(wrappedTimeout.messageKey, "providerErrors.timeout");
+  assert.equal(wrappedTimeout.retryable, true);
+
+  const aborted = mapEnterpriseError("anthropic", new DOMException("Aborted", "AbortError"));
+  assert.equal(aborted.code, "TRANSCRIPTION_CANCELLED");
+  assert.notEqual(aborted.messageKey, "providerErrors.unreachable");
+});
+
 test("mapEnterpriseError maps Anthropic relay refusals without leaking upstream details", () => {
   const { mapEnterpriseError } = require("../../src/helpers/enterpriseProviderErrors");
   const cases = [

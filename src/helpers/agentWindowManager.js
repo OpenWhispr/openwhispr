@@ -144,8 +144,6 @@ class AgentWindowManager {
   // screen, Alt+F4, Cmd+W): it drops its take and turn, starts a new chat, and hides.
   dismiss() {
     if (!this.window) return;
-    this.pending?.resolve?.(false);
-    this.pending = null;
     this._send("agent-window-dismiss");
     this._hide();
   }

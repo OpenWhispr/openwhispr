@@ -199,8 +199,9 @@ function createEnterpriseIdentityManager({
   }
 
   function abortRelay(identity) {
-    relayControllers.get(identity.cacheKey)?.abort();
-    relayControllers.delete(identity.cacheKey);
+    const scope = scopeKey(identity.accountId, identity.workspaceId);
+    relayControllers.get(scope)?.abort();
+    relayControllers.delete(scope);
   }
 
   function clearCloudCredentials(identity) {
@@ -389,9 +390,9 @@ function createEnterpriseIdentityManager({
     const previous = configs.get(identity.cacheKey)?.config;
     if (previous && previous.generation !== config.generation) clearCloudCredentials(identity);
     // Only disabling or removing Anthropic stops open relay streams; adding a
-    // model or updating defaults lets already-accepted streams finish.
-    if (previous && anthropicVersion(previous) != null && anthropicVersion(config) == null)
-      abortRelay(identity);
+    // model or updating defaults lets already-accepted streams finish. Check
+    // unconditionally so streams preserved across a routine token rotation stop too.
+    if (anthropicVersion(config) == null) abortRelay(identity);
     configs.set(identity.cacheKey, { config, refreshedAt: now() });
     try {
       writeCache(cachePath, identity, config);
@@ -574,10 +575,11 @@ function createEnterpriseIdentityManager({
 
   function createAnthropicRelay(identity, resolution) {
     const baseURL = `${identity.apiUrl}/api/workspaces/${encodeURIComponent(identity.workspaceId)}/enterprise-providers/anthropic`;
-    let controller = relayControllers.get(identity.cacheKey);
+    const scope = scopeKey(identity.accountId, identity.workspaceId);
+    let controller = relayControllers.get(scope);
     if (!controller) {
       controller = new AbortController();
-      relayControllers.set(identity.cacheKey, controller);
+      relayControllers.set(scope, controller);
     }
     const identitySignal = AbortSignal.any([controller.signal, identity.sessionSignal]);
     return {
@@ -794,14 +796,13 @@ function createEnterpriseIdentityManager({
         controller.abort();
         sessionControllers.delete(scope);
       }
+      for (const [scope, controller] of relayControllers) {
+        if (scope === kept) continue;
+        controller.abort();
+        relayControllers.delete(scope);
+      }
     }
-    for (const entries of [
-      relayControllers,
-      configs,
-      configRequests,
-      cloudCredentials,
-      cloudCredentialRequests,
-    ]) {
+    for (const entries of [configs, configRequests, cloudCredentials, cloudCredentialRequests]) {
       for (const key of entries.keys()) if (leaving(key)) entries.delete(key);
     }
     if (kept) {

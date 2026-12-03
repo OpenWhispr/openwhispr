@@ -201,17 +201,6 @@ export default function InferenceConfigEditor({
             <p className="mt-0.5 text-xs text-muted-foreground">
               {managed.messageKey ? t(managed.messageKey) : managed.message}
             </p>
-            {enterpriseSetupMode === "manual" && managedAvailable.kind === "managed" && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="mt-2"
-                onClick={() => setEnterpriseSetupMode("managed")}
-              >
-                {t("settingsPage.aiModels.managedEnterprise.useManaged")}
-              </Button>
-            )}
           </div>
         </div>
       </div>
@@ -242,7 +231,13 @@ export default function InferenceConfigEditor({
           {managed.provider === "anthropic" ? (
             <Select
               value={managed.model}
-              onValueChange={(model) => setManagedAnthropicModel(scope, model)}
+              onValueChange={(model) => {
+                try {
+                  setManagedAnthropicModel(scope, model);
+                } catch {
+                  // A background refresh removed this model while the picker was open.
+                }
+              }}
             >
               <SelectTrigger aria-label={t("common.model")}>
                 <SelectValue />

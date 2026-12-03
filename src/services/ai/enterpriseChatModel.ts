@@ -51,12 +51,12 @@ export function createEnterpriseChatModel(
   const settingsForStep = (): EnterpriseCallSettings => {
     const settings = getEnterpriseCallSettings(provider, inferenceScope);
     const current = settings.managedContext;
-    if (
-      started &&
-      (current?.accountId !== started.accountId ||
+    const mismatch = started
+      ? current?.accountId !== started.accountId ||
         current.workspaceId !== started.workspaceId ||
-        current.provider !== started.provider)
-    )
+        current.provider !== started.provider
+      : Boolean(current);
+    if (mismatch)
       throw Object.assign(
         new Error("Managed enterprise configuration changed. Retry the request."),
         {
@@ -94,9 +94,9 @@ export function createEnterpriseChatModel(
         unsubscribe = undefined;
       };
 
+      let settled = false;
       const stream = new ReadableStream<LanguageModelV3StreamPart>({
         start: (controller) => {
-          let settled = false;
           const fail = (
             message: string,
             meta?: {
@@ -132,6 +132,7 @@ export function createEnterpriseChatModel(
               stopListening();
               controller.close();
             } else if (payload.part) {
+              if (settled) return;
               controller.enqueue(payload.part as LanguageModelV3StreamPart);
             }
           });
@@ -160,6 +161,7 @@ export function createEnterpriseChatModel(
             .catch((error: Error) => fail(error.message));
         },
         cancel: () => {
+          settled = true;
           stopListening();
           api.enterpriseStreamCancel?.(streamId);
         },

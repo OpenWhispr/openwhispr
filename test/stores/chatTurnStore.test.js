@@ -438,8 +438,8 @@ test("switching workspaces mid-stream clears running in main chat so the next se
     workspaceId: "workspace-a",
     authGeneration: 1,
     status: "ready",
-    managedScopes: ["chat"],
-    enforcedScopes: ["chat"],
+    managedScopes: ["chatIntelligence"],
+    enforcedScopes: ["chatIntelligence"],
     config: {
       workspaceId: "workspace-a",
       generation: 1,
@@ -450,19 +450,20 @@ test("switching workspaces mid-stream clears running in main chat so the next se
           allowManualSetup: false,
           config: {
             allowedModels: ["claude-sonnet-4-6"],
-            scopeDefaults: { chat: "claude-sonnet-4-6" },
+            scopeDefaults: { chatIntelligence: "claude-sonnet-4-6" },
           },
         },
       ],
     },
   });
-  assert.equal(inferenceRoutingKey("chat"), "managed:member:workspace-a");
+  assert.equal(inferenceRoutingKey("chatIntelligence"), "managed:member:workspace-a");
   store.selectChat({ kind: "conversation", conversationId: 2 });
   assert.equal(send("first question"), true);
   await until(() => streams.length === 1);
   assert.equal(state().entries["conversation:2"].running, true);
 
   useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
+  assert.equal(inferenceRoutingKey("chatIntelligence"), "managed:member:workspace-b");
   streams[0].resolve("stale workspace A text");
   await until(() => state().entries["conversation:2"].running === false);
   assert.equal(state().entries["conversation:2"].settling, false);

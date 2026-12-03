@@ -249,12 +249,17 @@ export function requiresManagedAnthropic(llm: OrgPolicy["llm"] | undefined): boo
 }
 
 /** Workspace AI text may use Anthropic but never OpenWhispr's hosted processing. Mirrors the API. */
-function keepsTextOffHostedProcessing(llm: OrgPolicy["llm"]): boolean {
+export function keepsTextOffHostedProcessing(llm: OrgPolicy["llm"]): boolean {
   return (
     llm.allowedModes.includes("enterprise") &&
     llm.allowedEnterpriseProviders.includes("anthropic") &&
     !llm.allowedModes.includes("openwhispr")
   );
+}
+
+/** Whether OpenWhispr hosted processing is allowed under the current policy snapshot. */
+export function isHostedProcessingAllowed(state: PolicyDecisionSnapshot): boolean {
+  return managedPolicyDecision(state, (policy) => !keepsTextOffHostedProcessing(policy.llm));
 }
 
 /** Whether the agent's web_search tool is allowed. */

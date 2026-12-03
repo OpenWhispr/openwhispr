@@ -1245,6 +1245,7 @@ class IPCHandlers {
     this._enterpriseAudioScopeRevision = (this._enterpriseAudioScopeRevision ?? 0) + 1;
     this.enterpriseIdentityManager?.clear({ preserveActiveStreams: Boolean(token) });
     if (!token) {
+      this._activeAccountSessionStartGeneration = generation;
       const scopeChanged = this.databaseManager.activeAccountId !== null;
       this._noteFilesSync?.flushSync();
       this.databaseManager.setActiveAccountId(null);
@@ -2582,18 +2583,26 @@ class IPCHandlers {
       tokenStore.getState().generation !== expectedAuthGeneration ||
       scopedAccountByGeneration.get(expectedAuthGeneration) !==
         this.databaseManager.activeAccountId;
-    const isStaleNoteWrite = (guard) =>
-      guard !== undefined &&
-      (!guard ||
+    const isStaleNoteWrite = (guard) => {
+      if (guard === undefined) return false;
+      const tokenState = tokenStore.getState();
+      const sessionStart = this._activeAccountSessionStartGeneration ?? 0;
+      return (
+        !guard ||
+        typeof guard !== "object" ||
         !(guard.accountId === null || typeof guard.accountId === "string") ||
         !Number.isSafeInteger(guard.authGeneration) ||
         guard.accountId !== this.databaseManager.activeAccountId ||
-        (guard.authGeneration !== tokenStore.getState().generation &&
+        (guard.authGeneration !== tokenState.generation &&
           !(
             guard.allowTokenRotation === true &&
             guard.accountId !== null &&
-            Boolean(tokenStore.getState().token)
-          )));
+            Boolean(tokenState.token) &&
+            guard.authGeneration >= sessionStart &&
+            guard.authGeneration <= tokenState.generation
+          ))
+      );
+    };
     // Each handler takes at most one renderer argument, so the job's signal
     // always lands after it and can't be supplied by the renderer. onRefused
     // hears a refusal of work that did not go ahead, with that argument.
@@ -4077,7 +4086,10 @@ class IPCHandlers {
         this.windowManager.retireMeetingNotificationScope();
         this._cancelCalendarAuthorizations();
       }
-      if (accountChanged) this._noteFilesSync?.flushSync();
+      if (accountChanged) {
+        this._activeAccountSessionStartGeneration = tokenStore.getState().generation;
+        this._noteFilesSync?.flushSync();
+      }
       this.databaseManager.setActiveAccountId(accountId);
       this.databaseManager.claimSignedOutLocalRows();
       this.databaseManager.claimLegacyRowsOfOnlyAccount();
@@ -7687,6 +7699,11 @@ class IPCHandlers {
       const requestKey = `${event.sender.id}:${streamId}`;
       if (this.enterpriseStreamAborts.has(requestKey))
         return { success: false, error: "Enterprise stream already started" };
+      const cancelReason = () =>
+        Object.assign(new Error("Request cancelled"), {
+          name: "AbortError",
+          code: "TRANSCRIPTION_CANCELLED",
+        });
       const abortController = new AbortController();
       this.enterpriseStreamAborts.set(requestKey, abortController);
       this._enterpriseStreamProviders.set(requestKey, provider);
@@ -7694,26 +7711,34 @@ class IPCHandlers {
       // renderer listeners — abort so the provider request isn't billed for
       // a generation nobody receives.
       const abortOnGone = (_event, _url, isInPlace, isMainFrame) => {
-        if (isMainFrame && !isInPlace) abortController.abort();
+        if (isMainFrame && !isInPlace) abortController.abort(cancelReason());
       };
-      const abortOnDestroyed = () => abortController.abort();
+      const abortOnDestroyed = () => abortController.abort(cancelReason());
       event.sender.on("did-start-navigation", abortOnGone);
       event.sender.once("destroyed", abortOnDestroyed);
       const startStream = createProductHandler(
         "enterprise-stream-start",
         async (streamEvent) => {
           let runtime;
-          let signal = this._productRequestContext.getStore().signal;
-          const send = (message) => {
-            if (!signal.aborted && !streamEvent.sender.isDestroyed()) {
+          const policySignal = this._productRequestContext.getStore().signal;
+          const streamController = new AbortController();
+          let signal = AbortSignal.any([policySignal, streamController.signal]);
+          const send = (message, { allowAfterStreamAbort = false } = {}) => {
+            const blocked = allowAfterStreamAbort ? policySignal.aborted : signal.aborted;
+            if (!blocked && !streamEvent.sender.isDestroyed()) {
               streamEvent.sender.send("enterprise-stream-part", { streamId, ...message });
             }
           };
           let idleTimer;
+          let stopped = false;
           const resetIdleTimer = () => {
+            if (stopped) return;
             clearTimeout(idleTimer);
             idleTimer = setTimeout(
-              () => abortController.abort(),
+              () =>
+                streamController.abort(
+                  new DOMException("Anthropic stream timed out", "TimeoutError")
+                ),
               getLlmRequestTimeoutSeconds({ streaming: true }) * 1000
             );
           };
@@ -7749,7 +7774,7 @@ class IPCHandlers {
                 signal.throwIfAborted();
                 if (done) break;
                 if (streamEvent.sender.isDestroyed()) {
-                  abortController.abort();
+                  abortController.abort(cancelReason());
                   break;
                 }
                 if (provider === "anthropic") {
@@ -7760,7 +7785,7 @@ class IPCHandlers {
                 send({ part: value });
               }
             } finally {
-              if (provider === "anthropic" && !finished) abortController.abort();
+              if (provider === "anthropic" && !finished) streamController.abort();
               if (signal.aborted) await reader.cancel(signal.reason).catch(() => {});
               reader.releaseLock();
             }
@@ -7782,9 +7807,10 @@ class IPCHandlers {
               ...(mapped.messageParams ? { messageParams: mapped.messageParams } : {}),
               ...(mapped.retryable !== undefined ? { retryable: mapped.retryable } : {}),
             };
-            send(errorPayload);
+            send(errorPayload, { allowAfterStreamAbort: true });
             return { success: false, ...errorPayload };
           } finally {
+            stopped = true;
             clearTimeout(idleTimer);
           }
         },
@@ -7792,7 +7818,7 @@ class IPCHandlers {
         abortController.signal
       );
       try {
-        if (event.sender.isDestroyed()) abortController.abort();
+        if (event.sender.isDestroyed()) abortController.abort(cancelReason());
         return await startStream(event, payload);
       } finally {
         this.enterpriseStreamAborts.delete(requestKey);
@@ -9664,8 +9690,17 @@ class IPCHandlers {
           active.accountId !== context.accountId ||
           active.authGeneration !== context.authGeneration ||
           dictationWorkspace() !== context.workspaceId
-        )
-          throw new Error("Managed Anthropic requires the current workspace connection.");
+        ) {
+          throw Object.assign(
+            new Error("Managed Anthropic requires the current workspace connection."),
+            {
+              code:
+                active.authGeneration !== context?.authGeneration
+                  ? "AUTH_CONTEXT_CHANGED"
+                  : "MANAGED_CONFIG_CHANGED",
+            }
+          );
+        }
         // The binding of the current account and workspace, made again if a
         // personal-to-managed change retired it, so switching away still stops this request.
         workspaceSignal = observeDictationWorkspace({
@@ -9712,7 +9747,9 @@ class IPCHandlers {
       if (provider === "anthropic") {
         const selectedModel = model || resolved.model;
         if (!resolved.config.allowedModels.includes(selectedModel))
-          throw new Error("Model is not allowed by workspace policy.");
+          throw Object.assign(new Error("Model is not allowed by workspace policy."), {
+            code: "MODEL_NOT_ALLOWED",
+          });
         return {
           provider,
           model: selectedModel,

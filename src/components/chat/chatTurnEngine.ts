@@ -29,6 +29,7 @@ import {
   isAgentAllowed,
   isConnectorsAllowed,
   isConnectorsBlockedByOrg,
+  isHostedProcessingAllowed,
   isLlmSelectionAllowed,
   isScreenContextAllowed,
   isWebSearchAllowed,
@@ -632,7 +633,12 @@ export function createChatTurnEngine(
       };
       const refresh = refreshEnterpriseIdentityForUse();
       if (refresh) {
-        await refresh;
+        try {
+          await refresh;
+        } catch (err) {
+          if (err instanceof Error && err.name === "AbortError") return;
+          throw err;
+        }
         if (cancelled()) return;
       }
       const currentOpenNote = turnOptions.openNote;
@@ -815,7 +821,7 @@ export function createChatTurnEngine(
         registry = createToolRegistry({
           isSignedIn: settings.isSignedIn,
           cloudBackupEnabled:
-            (!managedAnthropic || webSearchEnabled) && settings.cloudBackupEnabled,
+            (!managedAnthropic || isHostedProcessingAllowed(policy)) && settings.cloudBackupEnabled,
           calendarConnected,
           searchScope: scope,
           scopeSpaceIds,

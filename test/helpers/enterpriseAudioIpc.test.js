@@ -459,6 +459,54 @@ test(
       }
     });
 
+    await t.test(
+      "mid-stream Anthropic drop returns mapped error, not DEVICE_POLICY_BLOCKED",
+      async (t) => {
+        t.mock.method(fakeThis.enterpriseIdentityManager, "resolveProvider", async () => ({
+          managed: true,
+          provider: "anthropic",
+          model: "claude-haiku-4-5",
+          generation: 1,
+          version: 1,
+          config: { allowedModels: ["claude-haiku-4-5"] },
+          anthropicRelay: {
+            baseURL: "https://api.example.test/relay",
+            signal: new AbortController().signal,
+            send: async () =>
+              new Response(
+                `event: message_start\ndata: ${JSON.stringify({
+                  type: "message_start",
+                  message: {
+                    id: "msg_drop",
+                    type: "message",
+                    role: "assistant",
+                    model: "claude-haiku-4-5",
+                    content: [],
+                    stop_reason: null,
+                    stop_sequence: null,
+                    usage: { input_tokens: 1, output_tokens: 0 },
+                  },
+                })}\n\n`,
+                { status: 200, headers: { "Content-Type": "text/event-stream" } }
+              ),
+          },
+        }));
+        const dropped = await handlers.get("enterprise-stream-start")(
+          { sender },
+          {
+            streamId: "dropped-stream",
+            provider: "anthropic",
+            modelId: "claude-haiku-4-5",
+            config,
+            options: { prompt: [] },
+          }
+        );
+        assert.equal(dropped.success, false);
+        assert.notEqual(dropped.code, "DEVICE_POLICY_BLOCKED");
+        assert.equal(dropped.messageKey, "common.managedConfigUnavailable");
+      }
+    );
+
     const heldPolicy = Promise.withResolvers();
     let loading = true;
     fakeThis.effectivePolicyManager.getCurrent = () =>

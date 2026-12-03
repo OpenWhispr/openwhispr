@@ -689,14 +689,14 @@ export const useAudioRecording = (toast, options = {}) => {
     // A dictation on a managed route ends when the route is left; it says so instead of vanishing.
     const reportWorkspaceChanged = (saved = false) => {
       window.electronAPI?.dismissDictationPreview?.();
-      const managed = getManagedScopeResolution(
-        "dictationCleanup",
-        getSettings().enterpriseSetupMode
-      );
-      if (managed.kind === "error") {
+      const setupMode = getSettings().enterpriseSetupMode;
+      const managedError = DICTATION_INFERENCE_SCOPES.map((scope) =>
+        getManagedScopeResolution(scope, setupMode)
+      ).find((resolution) => resolution.kind === "error");
+      if (managedError) {
         toast({
           title: t("hooks.audioRecording.workspaceChanged.title"),
-          ...providerErrorToastProps(managed, t),
+          ...providerErrorToastProps(managedError, t),
           variant: "destructive",
         });
         return;
@@ -1353,18 +1353,21 @@ export const useAudioRecording = (toast, options = {}) => {
       attempt.abandoned = true;
       const manager = audioManagerRef.current;
       const state = manager.getState();
-      if (state.isStreaming || state.isStreamingStartInProgress) {
-        void manager.cancelStreamingRecording().catch((error) => {
-          logger.warn("Failed to stop the previous recording session", { error: error?.message });
-        });
-      } else if (state.isProcessing) {
+      if (state.isProcessing) {
         const defersNoticeToPipeline =
           typeof manager._keepRouteFencedDictation === "function" &&
-          Boolean(manager._activeProcessingPipeline || manager._streamingStopPromise);
+          Boolean(
+            manager._activeProcessingPipeline ||
+            (manager._streamingStopPromise && manager._streamingStopMode === "finalize")
+          );
         manager.cancelProcessing();
         // Real AudioManager reports the actual save outcome via onRouteFenced once
         // _keepRouteFencedDictation finishes; connecting/early-stop paths and stubs toast now.
         if (defersNoticeToPipeline) return;
+      } else if (state.isStreaming || state.isStreamingStartInProgress) {
+        void manager.cancelStreamingRecording().catch((error) => {
+          logger.warn("Failed to stop the previous recording session", { error: error?.message });
+        });
       } else if (state.isRecording) {
         // Cancelling releases the microphone and keeps the audio as a discarded
         // recording where retention allows, instead of transcribing it.

@@ -71,14 +71,19 @@ function readAnthropicModels(
 }
 
 /** Signing out forgets the account's choices in every workspace. */
-function forgetAnthropicModels(accountId: string | null, allAccounts = false): void {
+function forgetAnthropicModels(
+  accountId: string | null,
+  options: { allAccounts?: boolean; keepAccountId?: string | null } = {}
+): void {
+  const { allAccounts = false, keepAccountId = null } = options;
   if (!accountId && !allAccounts) return;
   const prefix = allAccounts ? ANTHROPIC_MODELS_PREFIX : `${ANTHROPIC_MODELS_PREFIX}${accountId}:`;
+  const keepPrefix = keepAccountId ? `${ANTHROPIC_MODELS_PREFIX}${keepAccountId}:` : null;
   try {
     const keys: string[] = [];
     for (let index = 0; index < localStorage.length; index++) {
       const key = localStorage.key(index);
-      if (key?.startsWith(prefix)) keys.push(key);
+      if (key?.startsWith(prefix) && (!keepPrefix || !key.startsWith(keepPrefix))) keys.push(key);
     }
     for (const key of keys) localStorage.removeItem(key);
   } catch {
@@ -185,6 +190,11 @@ function enforcedAudioOperationsOnError(
 let requestSequence = 0;
 let inFlightKey: string | null = null;
 let inFlightPromise: Promise<void> | null = null;
+let lastResolvedWorkspaceConfig: {
+  accountId: string;
+  workspaceId: string;
+  config: ManagedEnterpriseConfig;
+} | null = null;
 let lifecycleListenersReady = false;
 
 export const useEnterpriseIdentityStore = create<EnterpriseIdentityState>((set, get) => ({
@@ -252,6 +262,9 @@ export const useEnterpriseIdentityStore = create<EnterpriseIdentityState>((set, 
         }
         const summary = summarize(result.config ?? null);
         persistScopes(accountId, workspaceId, summary);
+        lastResolvedWorkspaceConfig = result.config
+          ? { accountId, workspaceId, config: result.config }
+          : null;
         set({
           status: "ready",
           config: result.config ?? null,
@@ -308,12 +321,17 @@ export const useEnterpriseIdentityStore = create<EnterpriseIdentityState>((set, 
     requestSequence += 1;
     inFlightKey = null;
     inFlightPromise = null;
+    lastResolvedWorkspaceConfig = null;
     const { accountId } = get();
     // A workspace-less moment for the same account is no sign-out. When signing
     // out after a workspace-less transition or restart (`accountId` already
-    // null), sweep any remaining saved workspace model picks too.
-    if (!options?.next?.accountId) forgetAnthropicModels(accountId, true);
-    else if (options.next.accountId !== accountId) forgetAnthropicModels(accountId);
+    // null), sweep any remaining saved workspace model picks for other accounts too.
+    if (!options?.next?.accountId) forgetAnthropicModels(accountId, { allAccounts: true });
+    else if (options.next.accountId !== accountId)
+      forgetAnthropicModels(accountId, {
+        allAccounts: accountId === null,
+        keepAccountId: options.next.accountId,
+      });
     clearManagedEnterpriseIdentity(options);
     set({
       accountId: null,
@@ -789,9 +807,19 @@ function routesToManagedProvider(
   if (state.enforcedScopes.includes(scope) || hinted.enforced.includes(scope)) return true;
   if (!state.managedScopes.includes(scope) && !hinted.managed.includes(scope)) return false;
   // A required record still routes in manual setup; an optional one does not.
+  // During a same-workspace token rotation, consult the last resolved config
+  // for that workspace so a policy-blocked optional provider does not flicker
+  // to managed via persisted hints.
   const mode = effectiveSetupMode(setupMode, scope);
-  if (state.config) {
-    const resolved = resolveManagedEnterpriseScope(state.config, scope, mode);
+  const routingConfig =
+    state.config ??
+    (state.status === "loading" &&
+    lastResolvedWorkspaceConfig?.accountId === state.accountId &&
+    lastResolvedWorkspaceConfig?.workspaceId === state.workspaceId
+      ? lastResolvedWorkspaceConfig.config
+      : null);
+  if (routingConfig) {
+    const resolved = resolveManagedEnterpriseScope(routingConfig, scope, mode);
     if (resolved.kind === "manual") return false;
     if (
       resolved.kind === "managed" &&
@@ -805,6 +833,10 @@ function routesToManagedProvider(
   }
   if (state.status === "error") return mode === "managed";
   return mode !== "manual";
+}
+
+function effectiveRouteAccountId(): string | null {
+  return useEnterpriseIdentityStore.getState().accountId ?? usePolicyStore.getState().accountId;
 }
 
 /**
@@ -831,6 +863,7 @@ function currentRoutes(): Record<InferenceRouteScope, string> {
 }
 
 let inferenceRoutes = currentRoutes();
+let lastRouteAccountId: string | null = effectiveRouteAccountId();
 const inferenceOwnerGenerations = Object.fromEntries(
   INFERENCE_ROUTE_SCOPES.map((scope) => [scope, 0])
 ) as Record<InferenceRouteScope, number>;
@@ -841,18 +874,24 @@ const inferenceRouteListeners = new Set<{
 
 function reevaluateInferenceRoutes(): void {
   const next = currentRoutes();
+  const nextAccountId = effectiveRouteAccountId();
+  const switchedSignedInAccount =
+    lastRouteAccountId !== null && nextAccountId !== null && nextAccountId !== lastRouteAccountId;
   const left: InferenceRouteScope[] = [];
   for (const scope of INFERENCE_ROUTE_SCOPES) {
     // Leaving a managed route fences its work: that workspace's audio and text
-    // must not reach another provider. Personal work belongs to the member and
-    // may finish on the provider the workspace now manages.
+    // must not reach another provider. Switching from one signed-in account's
+    // personal route into another account's managed route also notifies listeners
+    // so live recordings/streams stop instead of stalling.
     if (
       next[scope] !== inferenceRoutes[scope] &&
-      inferenceRoutes[scope] !== PERSONAL_INFERENCE_ROUTE
+      (inferenceRoutes[scope] !== PERSONAL_INFERENCE_ROUTE ||
+        (switchedSignedInAccount && next[scope] !== PERSONAL_INFERENCE_ROUTE))
     )
       left.push(scope);
   }
   inferenceRoutes = next;
+  lastRouteAccountId = nextAccountId;
   if (!left.length) return;
   for (const scope of left) inferenceOwnerGenerations[scope]++;
   for (const { scopes, listener } of [...inferenceRouteListeners])
@@ -874,25 +913,27 @@ export function bindInferenceRouteSetupMode(
 
 /**
  * Captures the routes of the scopes some work will use. The check turns false
- * once any of them leaves the managed route it was on, and stays false even if
- * that route is selected again.
+ * once any of them leaves the managed route it was on (or crosses accounts into
+ * a managed route), and stays false even if that route is selected again.
  */
 export function captureInferenceOwner(
   scopes: InferenceScope | readonly InferenceScope[]
 ): () => boolean {
-  const startAccountId = useEnterpriseIdentityStore.getState().accountId;
+  const startAccountId = effectiveRouteAccountId();
   const captured = routeScopes(scopes).map(
     (scope) => [scope, inferenceOwnerGenerations[scope]] as const
   );
   return () => {
-    const currentAccountId = useEnterpriseIdentityStore.getState().accountId;
-    const switchedAccount =
-      startAccountId !== null && currentAccountId !== null && currentAccountId !== startAccountId;
+    const currentAccountId = effectiveRouteAccountId();
     return captured.every(([scope, generation]) => {
       if (inferenceOwnerGenerations[scope] !== generation) return false;
-      // Never let a personal-route task started under Account A dispatch into
-      // Account B's managed provider after an account switch.
-      if (switchedAccount && inferenceRoutingKey(scope) !== PERSONAL_INFERENCE_ROUTE) return false;
+      // Never let personal/signed-out work dispatch into a different account's
+      // managed provider after sign-in or account switch.
+      if (
+        currentAccountId !== startAccountId &&
+        inferenceRoutingKey(scope) !== PERSONAL_INFERENCE_ROUTE
+      )
+        return false;
       return true;
     });
   };

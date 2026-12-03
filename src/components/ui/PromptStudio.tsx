@@ -487,7 +487,11 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
                 ).displayProvider
               : "";
             const cleanupDisplayProvider =
-              managedCleanup.kind === "managed" ? managedCleanup.provider : "";
+              managedCleanup.kind === "managed"
+                ? managedCleanup.provider
+                : managedCleanup.kind === "error"
+                  ? "enterprise"
+                  : "";
             const scopeProvider = isTranslate
               ? translationDisplayProvider
               : isAgent
