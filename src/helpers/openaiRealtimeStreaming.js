@@ -1,5 +1,6 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { closedBeforeReady, tagWebSocketError } = require("./streamingCloseError");
 const { i18nMain } = require("./i18nMain");
 const {
   DEFAULT_OPENAI_REALTIME_MODEL,
@@ -48,7 +49,9 @@ async function createSocketWithTimeout(createSocket, timeoutMs, controller) {
     timer = setTimeout(() => {
       controller.abort();
       socketPromise.then((socket) => socket?.close?.()).catch(() => {});
-      reject(Object.assign(new Error("Realtime socket setup timeout"), { code: "ETIMEDOUT" }));
+      reject(
+        Object.assign(new Error("Realtime socket setup timeout"), { networkCode: "ETIMEDOUT" })
+      );
     }, timeoutMs);
   });
   try {
@@ -170,6 +173,8 @@ class OpenAIRealtimeStreaming {
     this._vadEventCount = 0;
     this._sessionExpired = false;
     this._connectionLossNotified = false;
+    this._setupError = null;
+    this._usesSocketFactory = Boolean(createSocket);
 
     const url = "wss://api.openai.com/v1/realtime?intent=transcription";
     debugLogger.debug(`${this.providerLabel} connecting`, this._logContext({ model: this.model }));
@@ -189,7 +194,7 @@ class OpenAIRealtimeStreaming {
     } catch (err) {
       this.isConnecting = false;
       this.cleanup();
-      throw this._safeError(err);
+      throw this._safeError(tagWebSocketError(err));
     } finally {
       if (this._socketSetupAbort === setupController) this._socketSetupAbort = null;
     }
@@ -202,13 +207,17 @@ class OpenAIRealtimeStreaming {
         this.isConnecting = false;
         this.cleanup();
         reject(
-          Object.assign(new Error(`${this.providerLabel} connection timeout`), {
-            code: "ETIMEDOUT",
-          })
+          this._setupError ??
+            Object.assign(new Error(`${this.providerLabel} connection timeout`), {
+              networkCode: "ETIMEDOUT",
+            })
         );
       }, this.connectTimeoutMs);
 
       this.ws = ws;
+      // A socket this client already let go of (a cancelled or timed-out connect)
+      // still reports its own error and close; neither may reach the callbacks.
+      const socket = ws;
 
       this.ws.on("open", () => {
         debugLogger.debug(`${this.providerLabel} WebSocket opened`, this._logContext());
@@ -219,7 +228,9 @@ class OpenAIRealtimeStreaming {
       });
 
       this.ws.on("error", (error) => {
-        error = this._safeError(error);
+        if (this.ws !== socket) return;
+        // Tagged before an enterprise session hides the message that identifies it.
+        error = this._safeError(tagWebSocketError(error));
         const wasActive = this.isConnected;
         debugLogger.error(
           `${this.providerLabel} WebSocket error`,
@@ -228,7 +239,7 @@ class OpenAIRealtimeStreaming {
         this.isConnecting = false;
         this.cleanup();
         if (this.pendingReject) {
-          this.pendingReject(error);
+          this.pendingReject(this._setupError ?? error);
           this.pendingReject = null;
           this.pendingResolve = null;
         }
@@ -240,6 +251,7 @@ class OpenAIRealtimeStreaming {
       });
 
       this.ws.on("close", (code, reason) => {
+        if (this.ws !== socket) return;
         const wasActive = this.isConnected;
         this.isConnecting = false;
         debugLogger.debug(
@@ -251,9 +263,8 @@ class OpenAIRealtimeStreaming {
           })
         );
         if (this.pendingReject) {
-          const error = new Error(`WebSocket closed before ready (code: ${code})`);
-          if (code === 1006) error.code = "ECONNRESET";
-          this.pendingReject(error);
+          const error = closedBeforeReady(`WebSocket closed before ready (code: ${code})`, code);
+          this.pendingReject(this._setupError ?? error);
           this.pendingReject = null;
           this.pendingResolve = null;
         }
@@ -465,13 +476,19 @@ class OpenAIRealtimeStreaming {
             );
           }
           const error = new Error(errMsg);
-          if (this.pendingReject) {
-            // A refused session configuration will never become ready. Preserve
-            // the provider's error instead of reporting a retryable timeout.
-            this.pendingReject(error);
-            this.pendingReject = null;
-            this.pendingResolve = null;
-            this.cleanup();
+          if (this.pendingReject && !isEmptyBuffer) {
+            if (this.preconfigured || !this._usesSocketFactory) {
+              // Nothing is sent before a preconfigured session is ready, and OpenAI
+              // refuses a session.update whole, so this session will never be ready.
+              this.pendingReject(error);
+              this.pendingReject = null;
+              this.pendingResolve = null;
+              this.cleanup();
+            } else {
+              // An OpenAI-compatible server may refuse one field and apply the rest.
+              // If it never becomes ready, its own error explains why, not a timeout.
+              this._setupError ??= error;
+            }
           }
           this.onError?.(error);
           break;
@@ -494,6 +511,7 @@ class OpenAIRealtimeStreaming {
       code: /^Unexpected server response: (401|403)$/.test(error.message)
         ? "MANAGED_AUTH_REJECTED"
         : error.code,
+      ...(error.networkCode && { networkCode: error.networkCode }),
     });
   }
 
@@ -520,6 +538,7 @@ class OpenAIRealtimeStreaming {
   }
 
   _markConnected() {
+    this._setupError = null;
     this.isConnected = true;
     this.isConnecting = false;
     clearTimeout(this.connectionTimeout);

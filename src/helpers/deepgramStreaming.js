@@ -1,5 +1,6 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { closedBeforeReady } = require("./streamingCloseError");
 const { getRegistryData } = require("../models/registryData.js");
 
 const SAMPLE_RATE = 16000;
@@ -688,7 +689,11 @@ class DeepgramStreaming {
 
       this.connectionTimeout = setTimeout(() => {
         this.cleanup();
-        reject(new Error("Deepgram WebSocket connection timeout"));
+        reject(
+          Object.assign(new Error("Deepgram WebSocket connection timeout"), {
+            networkCode: "ETIMEDOUT",
+          })
+        );
       }, WEBSOCKET_TIMEOUT_MS);
 
       this.ws = new WebSocket(url, {
@@ -741,7 +746,9 @@ class DeepgramStreaming {
           wasActive,
         });
         if (this.pendingReject) {
-          this.pendingReject(new Error(`WebSocket closed before ready (code: ${code})`));
+          this.pendingReject(
+            closedBeforeReady(`WebSocket closed before ready (code: ${code})`, code)
+          );
           this.pendingReject = null;
           this.pendingResolve = null;
         }

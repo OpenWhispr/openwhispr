@@ -1,5 +1,6 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { closedBeforeReady } = require("./streamingCloseError");
 
 const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 30000;
@@ -413,7 +414,11 @@ class AssemblyAiStreaming {
 
       this.connectionTimeout = setTimeout(() => {
         this.cleanup();
-        reject(new Error("AssemblyAI WebSocket connection timeout"));
+        reject(
+          Object.assign(new Error("AssemblyAI WebSocket connection timeout"), {
+            networkCode: "ETIMEDOUT",
+          })
+        );
       }, WEBSOCKET_TIMEOUT_MS);
 
       this.ws = new WebSocket(url);
@@ -450,7 +455,9 @@ class AssemblyAiStreaming {
           wasActive,
         });
         if (this.pendingReject) {
-          this.pendingReject(new Error(`AssemblyAI WebSocket closed before ready (code: ${code})`));
+          this.pendingReject(
+            closedBeforeReady(`AssemblyAI WebSocket closed before ready (code: ${code})`, code)
+          );
           this.pendingReject = null;
           this.pendingResolve = null;
         }

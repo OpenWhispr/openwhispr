@@ -2385,6 +2385,7 @@ if (gotSingleInstanceLock) {
       // sidecar shutdown is best-effort (the reaper cleans up orphans on relaunch).
       // The windows haven't closed yet, so a live meeting still ends as app-quit;
       // a stop the exit cuts short is written from its marker at the next launch.
+      ipcHandlers?.stopMeetingStartsForQuit?.();
       meetingAuditLog?.closeOpenSession();
       performSyncTeardown();
       sidecarRegistry.shutdownAll().catch(() => {});
@@ -2394,6 +2395,11 @@ if (gotSingleInstanceLock) {
     performSyncTeardown();
     Promise.allSettled([
       sidecarRegistry.shutdownAll(),
+      // A meeting still connecting would otherwise go live after the log closed.
+      Promise.race([
+        ipcHandlers?.stopMeetingStartsForQuit?.(),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]),
       Promise.race([
         meetingAuditLog?.closeOpenSession(),
         new Promise((resolve) => setTimeout(resolve, 1500)),

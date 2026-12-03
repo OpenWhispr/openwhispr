@@ -44,18 +44,120 @@ test("a silent handshake times out with a retryable transport code", async () =>
     createSocket: async () => socket,
     connectTimeoutMs: 10,
   });
-  await assert.rejects(pending, { code: "ETIMEDOUT" });
+  const error = await pending.catch((rejection) => rejection);
+  assert.equal(error.networkCode, "ETIMEDOUT");
+  // `code` stays unset, so dictation's provider-error copy is unchanged.
+  assert.equal(error.code, undefined);
   assert.equal(socket.readyState, WS.CLOSED);
 });
 
-test("an explicit provider refusal before ready is reported immediately", async () => {
+test("a connection that drops before ready is marked as a transport failure", async () => {
   const Streaming = (await load()).default;
   const socket = makeFakeSocket(WS.OPEN);
   const pending = new Streaming().connect({ apiKey: "test", createSocket: async () => socket });
   await new Promise((resolve) => setImmediate(resolve));
+  socket.emit("close", 1006, Buffer.from(""));
+  await assert.rejects(pending, { networkCode: "ECONNRESET" });
+});
+
+for (const [message, expected] of [
+  // The enterprise transport ends a dial that outlasts its connect timeout this way.
+  ["WebSocket was closed before the connection was established", { networkCode: "ECONNRESET" }],
+  ["Opening handshake has timed out", { networkCode: "ETIMEDOUT" }],
+  ["Unexpected server response: 503", { networkCode: "UPSTREAM_UNAVAILABLE" }],
+  ["Unexpected server response: 401", { code: "MANAGED_AUTH_REJECTED", transient: false }],
+]) {
+  test(`an enterprise session's hidden handshake failure keeps its kind: ${message}`, async () => {
+    const Streaming = (await load()).default;
+    const { isTransientMeetingConnectionError } =
+      await import("../../src/helpers/meetingConnectionStartup.js");
+    const socket = makeFakeSocket(WS.CONNECTING);
+    const pending = new Streaming().connect({
+      mode: "enterprise",
+      createSocket: async () => socket,
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    socket.emit("error", new Error(message));
+    const error = await pending.catch((rejection) => rejection);
+    assert.notEqual(error.message, message, "the enterprise message stays hidden");
+    if (expected.networkCode) assert.equal(error.networkCode, expected.networkCode);
+    if (expected.code) assert.equal(error.code, expected.code);
+    assert.equal(isTransientMeetingConnectionError(error), expected.transient ?? true);
+  });
+}
+
+test("a preconfigured session's refusal before ready is reported immediately", async () => {
+  const Streaming = (await load()).default;
+  const socket = makeFakeSocket(WS.OPEN);
+  const pending = new Streaming().connect({
+    apiKey: "test",
+    preconfigured: true,
+    createSocket: async () => socket,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
   socket.emit("message", JSON.stringify({ type: "error", error: { message: "Invalid model" } }));
-  await assert.rejects(pending, { message: "Invalid model" });
+  await assert.rejects(pending, (error) => {
+    assert.equal(error.message, "Invalid model");
+    assert.equal(error.networkCode, undefined);
+    return true;
+  });
   assert.equal(socket.readyState, WS.CLOSED);
+});
+
+test("an OpenAI-compatible server that refuses one session field can still become ready", async (t) => {
+  const Streaming = (await load()).default;
+  const socket = makeFakeSocket(WS.OPEN);
+  const streaming = new Streaming();
+  t.after(() => streaming.cleanup());
+  const errors = [];
+  streaming.onError = (error) => errors.push(error.message);
+  const pending = streaming.connect({ apiKey: "test", createSocket: async () => socket });
+  await new Promise((resolve) => setImmediate(resolve));
+  socket.emit("message", JSON.stringify({ type: "session.created" }));
+  socket.emit(
+    "message",
+    JSON.stringify({ type: "error", error: { message: "Unknown parameter: noise_reduction" } })
+  );
+  socket.emit("message", JSON.stringify({ type: "session.updated" }));
+  await pending;
+  assert.equal(streaming.isConnected, true);
+  assert.deepEqual(errors, ["Unknown parameter: noise_reduction"]);
+});
+
+test("a refused session configuration that never becomes ready reports the refusal", async () => {
+  const Streaming = (await load()).default;
+  const socket = makeFakeSocket(WS.OPEN);
+  const pending = new Streaming().connect({
+    apiKey: "test",
+    createSocket: async () => socket,
+    connectTimeoutMs: 20,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  socket.emit("message", JSON.stringify({ type: "session.created" }));
+  socket.emit("message", JSON.stringify({ type: "error", error: { message: "Invalid model" } }));
+  await assert.rejects(pending, (error) => {
+    assert.equal(error.message, "Invalid model");
+    // Not a timeout, so the meeting start surfaces it instead of retrying.
+    assert.equal(error.networkCode, undefined);
+    return true;
+  });
+});
+
+test("a socket let go of during its handshake reports nothing afterwards", async () => {
+  const Streaming = (await load()).default;
+  const socket = makeFakeSocket(WS.CONNECTING);
+  const streaming = new Streaming();
+  const reported = [];
+  streaming.onError = (error) => reported.push(error.message);
+  streaming.onConnectionLost = (error) => reported.push(error.message);
+  const pending = streaming.connect({ apiKey: "test", createSocket: async () => socket });
+  await new Promise((resolve) => setImmediate(resolve));
+  await streaming.disconnect({ commit: false });
+  await assert.rejects(pending, { message: "Realtime connection cancelled" });
+  // ws reports a socket closed mid-handshake on the next tick.
+  socket.emit("error", new Error("WebSocket was closed before the connection was established"));
+  socket.emit("close", 1006, Buffer.from(""));
+  assert.deepEqual(reported, []);
 });
 
 async function connectByok(streaming, socket, options) {

@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   Users,
   AlertTriangle,
+  X,
 } from "../icons";
 import ShareNoteDialog, { type NoteExportOption } from "./ShareNoteDialog";
 import { reconcileLocalShareState } from "./shareNoteRules";
@@ -50,7 +51,9 @@ import { NoteBacklinks } from "../ui/editorBlocks/NoteBacklinks";
 import type { Editor } from "@tiptap/react";
 import { MeetingTranscriptChat, SelectionBar } from "./MeetingTranscriptChat";
 import {
+  dismissConnectionStartFailure,
   useMeetingRecordingStore,
+  watchConnectionStartStatus,
   type TranscriptSegment,
 } from "../../stores/meetingRecordingStore";
 import {
@@ -307,6 +310,10 @@ export default function NoteEditor({
     markNoteEdited(note.id);
     onStartRecording();
   };
+  const handleRetryConnection = (): void => {
+    dismissConnectionStartFailure();
+    handleStartRecording();
+  };
   const recordingRefusal = meetingRecordingRefusal(usePolicySnapshot());
   const recordingChoiceRefusal = useTranscriptionChoiceRefusal("meeting");
   // An upload's transcription lives in its transcript, so until the user writes
@@ -373,6 +380,12 @@ export default function NoteEditor({
   });
   const shareCapabilities = noteCapabilities(notePermission);
   const canEditNote = shareCapabilities.canEdit;
+  // While this note shows its connection banner, a failed start is told there, not in a toast.
+  const showsConnectionFailure = canEditNote && recordingAllowed;
+  useEffect(
+    () => (showsConnectionFailure ? watchConnectionStartStatus(note.id) : undefined),
+    [note.id, showsConnectionFailure]
+  );
   // Re-filing is owner-only on shared personal notes (a denied folder_id
   // PATCH would fork an unexpected Personal copy); team members keep
   // same-space folder moves.
@@ -1484,27 +1497,50 @@ export default function NoteEditor({
           </div>
         )}
 
-        {connectionStartStatus && (
-          <div
-            className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex items-center gap-3 px-5 py-2 text-sm")}
-          >
-            <span role="status">
-              {t(
-                connectionStartStatus === "retrying"
-                  ? "notes.editor.retryingConnection"
-                  : "notes.editor.connectionStartFailed"
-              )}
-            </span>
-            {connectionStartStatus === "failed" && canEditNote && recordingAllowed && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={isProcessing}
-                onClick={handleStartRecording}
+        {connectionStartStatus === "retrying" && (
+          <div className="h-8 mt-2 shrink-0 border-y border-border/50 bg-muted/40">
+            <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
+              <Loader2
+                aria-hidden="true"
+                className="w-3 h-3 shrink-0 animate-spin text-foreground/50"
+              />
+              <p role="status" className="text-[11px] text-foreground/60 flex-1 truncate">
+                {t("notes.editor.retryingConnection")}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Without permission to record, the policy banner below explains instead. */}
+        {connectionStartStatus === "failed" && showsConnectionFailure && (
+          <div className="h-8 mt-2 shrink-0 border-y border-warning/20 bg-warning/8 dark:bg-warning/10">
+            <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
+              <AlertTriangle
+                aria-hidden="true"
+                className="w-3 h-3 shrink-0 text-amber-600 dark:text-warning"
+              />
+              <p
+                role="alert"
+                className="text-[11px] text-amber-700 dark:text-warning/90 flex-1 truncate"
+              >
+                {t("notes.editor.connectionStartFailed")}
+              </p>
+              <button
+                type="button"
+                onClick={handleRetryConnection}
+                className="shrink-0 rounded-sm text-[11px] font-medium text-amber-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 dark:text-warning/90"
               >
                 {t("notes.editor.retryConnection")}
-              </Button>
-            )}
+              </button>
+              <button
+                type="button"
+                onClick={dismissConnectionStartFailure}
+                aria-label={t("common.dismiss")}
+                className="shrink-0 rounded-sm p-0.5 text-amber-700/70 hover:text-amber-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 dark:text-warning/70 dark:hover:text-warning"
+              >
+                <X aria-hidden="true" className="w-3 h-3" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -1611,7 +1647,7 @@ export default function NoteEditor({
                 <p className="mt-2 max-w-xs text-base leading-6 text-muted-foreground">
                   {t("notes.editor.transcriptEmptyDescription")}
                 </p>
-                {canEditNote && recordingAllowed && (
+                {canEditNote && recordingAllowed && connectionStartStatus !== "failed" && (
                   <Button
                     className="mt-6 rounded-full px-5 font-medium"
                     onClick={handleStartRecording}

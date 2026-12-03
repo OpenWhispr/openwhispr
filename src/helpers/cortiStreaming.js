@@ -1,5 +1,6 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { closedBeforeReady } = require("./streamingCloseError");
 
 const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 30000;
@@ -122,7 +123,11 @@ class CortiStreaming {
 
       this.connectionTimeout = setTimeout(() => {
         this.cleanup();
-        reject(new Error("Corti WebSocket connection timeout"));
+        reject(
+          Object.assign(new Error("Corti WebSocket connection timeout"), {
+            networkCode: "ETIMEDOUT",
+          })
+        );
       }, WEBSOCKET_TIMEOUT_MS);
 
       const ws = new WebSocket(url);
@@ -170,7 +175,9 @@ class CortiStreaming {
         wasActive,
       });
       if (this.pendingReject) {
-        this.pendingReject(new Error(`Corti WebSocket closed before ready (code: ${code})`));
+        this.pendingReject(
+          closedBeforeReady(`Corti WebSocket closed before ready (code: ${code})`, code)
+        );
         this.pendingReject = null;
         this.pendingResolve = null;
       }

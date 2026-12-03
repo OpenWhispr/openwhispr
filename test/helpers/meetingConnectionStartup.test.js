@@ -1,0 +1,216 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {
+  connectMeetingWithRetry,
+  isTransientMeetingConnectionError,
+} = require("../../src/helpers/meetingConnectionStartup");
+
+const failure = (fields, message = "failed") => Object.assign(new Error(message), fields);
+const fast = { retryDelays: [1, 1] };
+
+test("transport failures from every meeting provider are worth a fresh connection", () => {
+  for (const error of [
+    failure({ networkCode: "ETIMEDOUT" }), // OpenAI, Deepgram, AssemblyAI, Corti, Sarvam timeouts
+    failure({ networkCode: "ECONNRESET" }), // a 1006 close before ready
+    failure({ code: "ECONNRESET" }), // a raw socket error
+    failure({ code: "ENOTFOUND" }),
+    failure({ code: "ECONNREFUSED" }),
+    failure({ code: "TIMEOUT" }), // the enterprise transport's dial
+    failure({ code: "PROVIDER_TIMEOUT" }), // ElevenLabs
+    failure({ code: "PROVIDER_UNAVAILABLE" }),
+    failure({ code: "PROVIDER_UNREACHABLE", cause: failure({ code: "ECONNRESET" }) }),
+    failure({ code: "NETWORK_ERROR", networkCode: "UND_ERR_SOCKET" }), // a token request
+    failure({ status: 503 }, "Token request failed: 503"),
+    failure({}, "Unexpected server response: 502"),
+    failure({}, "net::ERR_CONNECTION_RESET"),
+    failure({}, "net::ERR_INTERNET_DISCONNECTED"),
+    failure({ cause: failure({ code: "UND_ERR_CONNECT_TIMEOUT" }) }, "fetch failed"),
+  ])
+    assert.equal(isTransientMeetingConnectionError(error), true, error.message);
+});
+
+test("refusals and unknown failures surface at once", () => {
+  for (const error of [
+    failure({ code: "ETIMEDOUT", fatal: true }),
+    failure({ code: "AUTH_REQUIRED" }),
+    failure({ code: "DEVICE_POLICY_BLOCKED" }),
+    failure({ code: "POLICY_MEETING_RECORDING_DISABLED", status: 503 }),
+    failure({ code: "PROVIDER_AUTH_FAILED" }),
+    failure({ code: "PROVIDER_RATE_LIMITED" }),
+    failure({ code: "PROVIDER_UNREACHABLE", cause: failure({ code: "CERT_HAS_EXPIRED" }) }),
+    failure({ status: 401 }, "Token request failed: 401"),
+    failure({}, "Unexpected server response: 401"),
+    failure({}, "net::ERR_ABORTED"),
+    failure({}, "Invalid model"),
+    new DOMException("This operation was aborted", "AbortError"),
+    null,
+  ])
+    assert.equal(isTransientMeetingConnectionError(error), false, String(error?.message));
+});
+
+test("a transient failure is retried with a fresh attempt", async () => {
+  const retries = [];
+  let attempts = 0;
+  const result = await connectMeetingWithRetry(
+    async () => {
+      attempts++;
+      if (attempts === 1) throw failure({ networkCode: "ETIMEDOUT" });
+      return "connected";
+    },
+    { ...fast, signal: new AbortController().signal, onRetry: (...args) => retries.push(args) }
+  );
+  assert.equal(result, "connected");
+  assert.equal(attempts, 2);
+  assert.deepEqual(retries, [[1, "ETIMEDOUT"]]);
+});
+
+test("running out of attempts keeps what the renderer needs to word the last failure", async () => {
+  let attempts = 0;
+  const last = failure(
+    {
+      code: "NETWORK_ERROR",
+      networkCode: "EAI_AGAIN",
+      messageKey: "streaming.errors.cloudUnreachable.dnsBlocked",
+      status: 503,
+    },
+    "getaddrinfo EAI_AGAIN"
+  );
+  await assert.rejects(
+    connectMeetingWithRetry(
+      async () => {
+        attempts++;
+        throw last;
+      },
+      { ...fast, signal: new AbortController().signal }
+    ),
+    (error) => {
+      assert.equal(error.code, "MEETING_CONNECTION_RETRIES_EXHAUSTED");
+      assert.equal(error.message, "getaddrinfo EAI_AGAIN");
+      assert.equal(error.messageKey, "streaming.errors.cloudUnreachable.dnsBlocked");
+      assert.equal(error.networkCode, "EAI_AGAIN");
+      assert.equal(error.status, 503);
+      assert.equal(error.cause, last);
+      return true;
+    }
+  );
+  assert.equal(attempts, 3);
+});
+
+test("a refusal is never retried", async () => {
+  let attempts = 0;
+  const refused = failure({ code: "AUTH_REQUIRED" });
+  await assert.rejects(
+    connectMeetingWithRetry(
+      async () => {
+        attempts++;
+        throw refused;
+      },
+      { ...fast, signal: new AbortController().signal }
+    ),
+    (error) => error === refused
+  );
+  assert.equal(attempts, 1);
+});
+
+test("an attempt's own refusal outranks the abort that followed it", async () => {
+  const controller = new AbortController();
+  const blocked = failure({ code: "DEVICE_POLICY_BLOCKED" });
+  await assert.rejects(
+    connectMeetingWithRetry(
+      async () => {
+        controller.abort();
+        throw blocked;
+      },
+      { ...fast, signal: controller.signal }
+    ),
+    (error) => error === blocked
+  );
+});
+
+test("a cancelled start says why when the policy ended it", async () => {
+  const controller = new AbortController();
+  const policyRefusal = failure({ code: "DEVICE_POLICY_BLOCKED" });
+  await assert.rejects(
+    connectMeetingWithRetry(
+      (signal) =>
+        new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          controller.abort();
+        }),
+      {
+        ...fast,
+        signal: controller.signal,
+        explainAbort: () => {
+          throw policyRefusal;
+        },
+      }
+    ),
+    (error) => error === policyRefusal
+  );
+});
+
+test("a stop during the wait before a retry ends the start without another attempt", async () => {
+  const controller = new AbortController();
+  let attempts = 0;
+  await assert.rejects(
+    connectMeetingWithRetry(
+      async () => {
+        attempts++;
+        throw failure({ networkCode: "ECONNRESET" });
+      },
+      {
+        retryDelays: [5_000, 5_000],
+        signal: controller.signal,
+        onRetry: () => setImmediate(() => controller.abort()),
+      }
+    ),
+    { name: "AbortError" }
+  );
+  assert.equal(attempts, 1);
+});
+
+test("retries end at the budget, cutting an attempt that runs past it", async () => {
+  let attempts = 0;
+  const startedAt = Date.now();
+  await assert.rejects(
+    connectMeetingWithRetry(
+      (signal) => {
+        attempts++;
+        if (attempts === 1) return Promise.reject(failure({ networkCode: "ETIMEDOUT" }));
+        // A retry that hangs is ended by the budget, not left to its own timeout.
+        return new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+        );
+      },
+      { retryDelays: [1, 1], retryBudgetMs: 2_300, signal: new AbortController().signal }
+    ),
+    { code: "MEETING_CONNECTION_RETRIES_EXHAUSTED", networkCode: "ETIMEDOUT" }
+  );
+  assert.equal(attempts, 2);
+  assert.ok(Date.now() - startedAt < 4_000);
+});
+
+test("the first attempt keeps its own timeouts, and no retry starts without room to finish", async () => {
+  let attempts = 0;
+  await assert.rejects(
+    connectMeetingWithRetry(
+      async () => {
+        attempts++;
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        throw failure({ networkCode: "ETIMEDOUT" });
+      },
+      { retryDelays: [1, 1], retryBudgetMs: 50, signal: new AbortController().signal }
+    ),
+    { code: "MEETING_CONNECTION_RETRIES_EXHAUSTED" }
+  );
+  assert.equal(attempts, 1);
+
+  const result = await connectMeetingWithRetry(
+    async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return "slow but connected";
+    },
+    { retryDelays: [1, 1], retryBudgetMs: 10, signal: new AbortController().signal }
+  );
+  assert.equal(result, "slow but connected");
+});

@@ -1109,9 +1109,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   meetingTranscriptionStop: (expectedSessionId, reason) =>
     ipcRenderer.invoke("meeting-transcription-stop", expectedSessionId, reason),
   meetingTranscriptionCancel: () => ipcRenderer.invoke("meeting-transcription-cancel"),
-  onMeetingTranscriptionStartRetrying: registerListener(
-    "meeting-transcription-start-retrying",
-    (callback) => (_event, sessionId) => callback(sessionId)
+  onMeetingTranscriptionStartProgress: registerListener(
+    "meeting-transcription-start-progress",
+    (callback) => (_event, sessionId, phase) => callback(sessionId, phase)
   ),
   onMeetingTranscriptionSegment: registerListener(
     "meeting-transcription-segment",

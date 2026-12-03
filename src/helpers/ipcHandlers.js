@@ -246,7 +246,10 @@ const LocalModelDownloadStatus = require("./localModelDownloadStatus");
 const { readLocalSetupSpace } = require("./localSetupSpace");
 const AgentStreamRequestRegistry = require("./agentStreamRequestRegistry");
 const createMeetingTranscriptionLifecycle = require("./meetingTranscriptionLifecycle");
-const { connectMeetingWithRetry } = require("./meetingConnectionStartup");
+const {
+  connectMeetingWithRetry,
+  isTransientMeetingConnectionError,
+} = require("./meetingConnectionStartup");
 const liveSpeakerIdentifier = require("./liveSpeakerIdentifier");
 const { supportsLiveSpeakerIdentification } = require("./liveSpeakerIdPolicy");
 const { resolveLiveSpeakerLimit, autoDisplayCount } = require("./liveSpeakerLimit");
@@ -2157,7 +2160,11 @@ class IPCHandlers {
     this._remoteCalendarsStarted = false;
     abortDisallowedRequests(this, this.effectivePolicyManager.getCurrent(), true);
     cancelWindowRequests(this._enterpriseReasoningRequests);
-    if (this._meetingMicStreaming || this._meetingSystemStreaming)
+    if (
+      this._meetingMicStreaming ||
+      this._meetingSystemStreaming ||
+      this._isRemoteMeetingStartInProgress?.()
+    )
       this._stopMeetingForPolicy?.("policyRestricted");
     for (const key of [
       "assemblyAiStreaming",
@@ -10431,6 +10438,8 @@ class IPCHandlers {
     });
 
     let meetingTranscriptionStartInProgress = false;
+    // A start's remote connect (and its retries), before any stream is published.
+    let meetingRemoteConnectInProgress = false;
     let meetingTranscriptionPrepareInProgress = false;
     let meetingTranscriptionPreparePromise = null;
 
@@ -11451,8 +11460,17 @@ class IPCHandlers {
         { streams }
       ).catch((error) => {
         this._audioFeaturePolicy.refreshOnRefusal(event, error);
+        // Turning local-only aborts the request in flight; that is the refusal, not the network.
+        assertMeetingProductAllowed(options);
         throw error;
       });
+      assertMeetingProductAllowed(options);
+      if (options.purpose === "meeting") assertMeetingAllowed();
+      return token;
+    };
+    // The device policy can turn local-only (or drop the provider) at any moment,
+    // including while a meeting's sockets are still connecting.
+    const assertMeetingProductAllowed = (options) => {
       const effective = this.effectivePolicyManager.getCurrent();
       if (
         effective.localOnly ||
@@ -11461,8 +11479,6 @@ class IPCHandlers {
         throw Object.assign(new Error(policyBlockedMessage(effective)), {
           code: "DEVICE_POLICY_BLOCKED",
         });
-      if (options.purpose === "meeting") assertMeetingAllowed();
-      return token;
     };
 
     const getMeetingSystemAudioCapabilityMode = () => {
@@ -11565,10 +11581,35 @@ class IPCHandlers {
       assertMeetingCredential(options, startingKey);
       // Publish both tracks together. A late close from a failed warmup must
       // never disconnect a replacement or launch live-session recovery.
-      const tracks = pairs.map((pair) => ({ ...pair, stream: new StreamingClass() }));
+      const tracks = pairs.map((pair) => ({
+        ...pair,
+        stream: new StreamingClass(),
+        failure: null,
+        lastError: null,
+      }));
       const cancelled = Promise.withResolvers();
       const abort = () => cancelled.reject(signal.reason);
       signal.addEventListener("abort", abort, { once: true });
+      // Until publication, a track that fails (a fatal provider error after it
+      // is ready, a dropped socket) reports here: its sibling may still be
+      // connecting, and the real handlers must not see a track that never went live.
+      const trackFailed = Promise.withResolvers();
+      trackFailed.promise.catch(() => {});
+      for (const track of tracks) {
+        const fail = (error) => {
+          if (track.failure) return;
+          track.failure =
+            error ?? new Error("Meeting transcription connection lost during startup.");
+          trackFailed.reject(startupTrackError(track));
+        };
+        track.stream.onConnectionLost = fail;
+        track.stream.onSessionExpired = () =>
+          fail(new Error("Meeting transcription session ended during startup."));
+        track.stream.onError = (error) => {
+          if (error?.fatal) fail(error);
+          else track.lastError ??= error;
+        };
+      }
       try {
         const connected = Promise.all(
           tracks.map(({ stream, secret, source }) =>
@@ -11579,18 +11620,13 @@ class IPCHandlers {
             })
           )
         );
-        await Promise.race([connected, cancelled.promise]);
+        await Promise.race([connected, cancelled.promise, trackFailed.promise]);
         assertMeetingAllowed();
+        assertMeetingProductAllowed(options);
         signal.throwIfAborted();
         assertMeetingCredential(options, startingKey);
-        if (tracks.some(({ stream }) => !stream.isConnected)) {
-          throw Object.assign(
-            new Error("Meeting transcription connection closed during startup."),
-            {
-              code: "ECONNRESET",
-            }
-          );
-        }
+        const failedTrack = tracks.find(({ failure, stream }) => failure || !stream.isConnected);
+        if (failedTrack) throw startupTrackError(failedTrack);
         for (const { ref, source, stream } of tracks) {
           this[ref] = stream;
           attachMeetingStreamingHandlers(stream, win, source);
@@ -11606,6 +11642,26 @@ class IPCHandlers {
       }
 
       return win;
+    };
+    // What a track that failed before publication reports: its own error when
+    // that names the failure (fatal or not, so a refused key is never retried),
+    // else a dropped connection that a fresh attempt may get past.
+    const startupTrackError = ({ failure, lastError }) => {
+      const cause = failure ?? lastError;
+      if (
+        cause &&
+        (cause.fatal ||
+          isTransientMeetingConnectionError(cause) ||
+          (typeof cause.code === "string" && cause.code))
+      )
+        return cause;
+      return Object.assign(
+        new Error(
+          "Meeting transcription connection closed during startup.",
+          cause ? { cause } : undefined
+        ),
+        { networkCode: "ECONNRESET" }
+      );
     };
 
     // System audio captured in main (the macOS tap, the Windows and Linux
@@ -13089,6 +13145,14 @@ class IPCHandlers {
       return { success: true };
     });
 
+    // Tells the renderer that owns a starting meeting how its start is going:
+    // "accepted" once main has registered the session, so a stop can cancel it,
+    // and "retrying" before each fresh connection attempt.
+    const sendMeetingStartProgress = (sender, sessionId, phase) => {
+      if (sender?.isDestroyed?.()) return;
+      sender?.send?.("meeting-transcription-start-progress", sessionId, phase);
+    };
+
     const startMeetingTranscription = async (event, options, signal) => {
       const startingKey = getMeetingConnectionKey(options);
       options = await resolveEnterpriseMeetingOptions(event, options);
@@ -13257,21 +13321,32 @@ class IPCHandlers {
           });
         }
 
+        meetingRemoteConnectInProgress = true;
         await connectMeetingWithRetry(
-          () => {
+          (attemptSignal) => {
             assertMeetingAllowed();
-            return connectRealtimeStreaming(event, options, signal, startingKey);
+            return connectRealtimeStreaming(event, options, attemptSignal, startingKey);
           },
-          signal,
-          (retry, code) => {
-            debugLogger.info(
-              "Retrying meeting transcription connection",
-              { retry, code },
-              "meeting"
-            );
-            event.sender.send("meeting-transcription-start-retrying", recordingSessionId);
+          {
+            signal,
+            // A policy change ends the start through the same signal as a stop;
+            // it reports its own refusal rather than a bare abort.
+            explainAbort: () => {
+              assertMeetingAllowed();
+              assertMeetingProductAllowed(options);
+            },
+            onRetry: (retry, code) => {
+              debugLogger.info(
+                "Retrying meeting transcription connection",
+                { retry, code },
+                "meeting"
+              );
+              sendMeetingStartProgress(event.sender, recordingSessionId, "retrying");
+            },
           }
-        );
+        ).finally(() => {
+          meetingRemoteConnectInProgress = false;
+        });
         const realtimeWin = BrowserWindow.fromWebContents(event.sender);
         await startLiveSpeakerIdentification(realtimeWin, systemAudioMode);
         await startMeetingAec(systemAudioMode);
@@ -13829,6 +13904,12 @@ class IPCHandlers {
       },
     });
 
+    this.stopMeetingStartsForQuit = () =>
+      meetingTranscriptionLifecycle.stopStartingSessions("app-quit");
+    // A start still connecting holds no published streams yet, but the remote
+    // retirement must end it as it would a live recording.
+    this._isRemoteMeetingStartInProgress = () => meetingRemoteConnectInProgress;
+
     ipcMain.handle("is-meeting-recording-disabled", () =>
       this.managedMeetingPolicy.isMeetingRecordingDisabled()
     );
@@ -13860,6 +13941,7 @@ class IPCHandlers {
             policySignal,
             authGeneration: tokenStore.getState().generation,
           },
+          onQueued: () => sendMeetingStartProgress(event.sender, sessionId, "accepted"),
         });
       },
       (failure, options = {}) => auditMeetingRefusal(failure, options.startSource, options.noteId)
