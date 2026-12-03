@@ -1654,24 +1654,39 @@ test("device erasure revokes the deleted account's Google logins before removing
   });
   google.oauth.revokeToken = async (token) => calls.push(`revoke ${token}`);
   google.accountChanged = () => {};
-  fakeThis.googleCalendarManager = google;
   t.after(() => {
     fakeThis.googleCalendarManager = originalManager;
     delete connectorManager.disconnectAll;
     delete databaseManager.deleteAccountData;
     tokenState = originalTokenState;
   });
-  tokenState = { token: "delete-token", generation: 90 };
-  connectorManager.disconnectAll = async () => {};
+  tokenState = { token: "delete-calendar-token", generation: 92 };
+  await setScope("deleted-account", 92);
+  fakeThis.googleCalendarManager = google;
+  connectorManager.disconnectAll = async ({ erasingDevice }) =>
+    calls.push(erasingDevice ? "revoke shared grants" : "keep shared grants");
   databaseManager.deleteAccountData = () => {
     calls.push("delete");
     return { deletedNoteIds: [], relocatedNotes: [] };
   };
   const remove = (erasingDevice) =>
-    handlers.get("delete-account-data")({}, "deleted-account", 90, { erasingDevice });
+    handlers.get("delete-account-data")({}, "deleted-account", 92, { erasingDevice });
   assert.equal((await remove(false)).success, true);
   assert.equal((await remove(true)).success, true);
-  assert.deepEqual(calls, ["delete", "revoke deleted", "delete"]);
+  assert.deepEqual(calls, [
+    "keep shared grants",
+    "delete",
+    "revoke deleted",
+    "revoke shared grants",
+    "delete",
+  ]);
+
+  calls.length = 0;
+  google.oauth.revokeToken = async () => {
+    tokenState = { token: "replacement", generation: 93 };
+  };
+  assert.equal((await remove(true)).code, "AUTH_CONTEXT_CHANGED");
+  assert.deepEqual(calls, [], "a changed sign-in stops connector and local cleanup");
 });
 
 test("folder ownership evidence is fenced at the queued IPC boundary", async () => {

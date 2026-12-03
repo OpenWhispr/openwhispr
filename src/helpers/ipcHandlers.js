@@ -4182,6 +4182,19 @@ class IPCHandlers {
           };
         }
         try {
+          // cleanup-app revokes the remaining logins after this account's
+          // rows are gone. Ordinary account deletion only removes them locally.
+          if (options?.erasingDevice === true) {
+            await this.googleCalendarManager?.revokeTokens(accountId);
+            const current = tokenStore.getState();
+            if (!current.token || current.generation !== expectedGeneration) {
+              return {
+                success: false,
+                code: "AUTH_CONTEXT_CHANGED",
+                error: "Authentication context changed during calendar cleanup",
+              };
+            }
+          }
           // Best effort; each revoke has a 5s deadline (connectorManager.js).
           // Erasing the device takes the calendar logins with it, so a grant
           // Gmail shares with a calendar is revoked too: cleanup-app runs
@@ -4189,20 +4202,15 @@ class IPCHandlers {
           await this.connectorManager?.disconnectAll({
             erasingDevice: options?.erasingDevice === true,
           });
-          // cleanup-app revokes the remaining logins after this account's
-          // rows are gone. Ordinary account deletion only removes them locally.
-          if (options?.erasingDevice === true)
-            await this.googleCalendarManager?.revokeTokens(accountId);
           const snapshots = this._captureMirrorDeletionNotes({ account_id: accountId });
           const result = this.databaseManager.deleteAccountData(accountId);
-          // Its calendar logins went with it.
-          this._calendarAccountsChanged();
           let productEventsFailure;
           try {
             this.productEvents?.purge(accountId);
           } catch (error) {
             productEventsFailure = error;
           }
+          this._calendarAccountsChanged();
           this.audioStorageManager.deleteAudioForTranscriptions(result.deletedTranscriptionIds);
           this.metaActivation?.purge(accountId);
           this.notifyVectorChanges();
