@@ -93,8 +93,8 @@ export function MeetingInProgressBar(): React.JSX.Element | null {
       pointerEvents="box-none"
       style={{
         position: 'absolute',
-        left: 0,
-        right: 0,
+        left: insets.left,
+        right: insets.right,
         bottom,
         alignItems: 'center',
         zIndex: 9000,

@@ -23,6 +23,7 @@ import { useLiveMeetingNoteId } from '@/components/notes/liveMeetingNote';
 import { SyncStatusLabel } from '@/components/notes/SyncStatusLabel';
 import { useManualSyncRefresh } from '@/hooks/useManualSyncRefresh';
 import { Fab, FAB_BOTTOM_PADDING, type FabAction } from '@/components/ui/Fab';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 const FAB_ACTIONS: FabAction[] = [
   { id: 'note', label: 'New Note', icon: 'square.and.pencil', mdIcon: 'SquarePen' },
@@ -207,10 +208,10 @@ export default function FoldersScreen(): ReactElement {
         onSearchChange={setSearchValue}
       />
       <ScrollView
-        contentContainerStyle={{
-          padding: SCROLL_PADDING,
-          paddingBottom: FAB_BOTTOM_PADDING,
-        }}
+        contentContainerStyle={[
+          readableColumn,
+          { padding: SCROLL_PADDING, paddingBottom: FAB_BOTTOM_PADDING },
+        ]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}

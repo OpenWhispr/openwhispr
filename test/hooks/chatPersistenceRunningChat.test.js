@@ -1353,6 +1353,62 @@ test("simultaneous recovery exposes one answer and peers reload its saved outcom
   );
 });
 
+test("leaving the chat's managed route stops a live question and keeps the conversation", async (t) => {
+  const h = await mountPersistence(t, { streaming: true, senderConversationId: 100 });
+  const auth = await h.vite.ssrLoadModule("/lib/authRequestContext.ts");
+  const { useEnterpriseIdentityStore } = await h.vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  await h.act(() =>
+    useEnterpriseIdentityStore.setState({
+      accountId: "account-a",
+      workspaceId: "workspace-a",
+      managedScopes: ["chatIntelligence"],
+    })
+  );
+  await h.act(() => auth.observeAuthTokenStateEvent({ generation: 1, hasToken: true }));
+  let signal;
+  h.service.processTextStreamingAI = async function* (_m, _model, _p, _config, tools, stream) {
+    signal = stream;
+    yield { type: "content", text: "Partial plan" };
+    yield {
+      type: "tool_calls",
+      calls: [{ id: "question", name: "ask_user", arguments: "{}" }],
+    };
+    await tools.ask_user.execute(
+      { questions: [{ id: "city", kind: "text", prompt: "City?" }] },
+      { toolCallId: "question", messages: [] }
+    );
+    yield { type: "content", text: "Old task continued" };
+  };
+  let sending;
+  await h.act(async () => {
+    sending = h.send("Plan the trip");
+    await new Promise(setImmediate);
+  });
+  assert.equal(h.current().messages.at(-1).turn.status, "waiting");
+  const version = h.current().getSessionVersion();
+  await h.act(async () => {
+    useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b", managedScopes: [] });
+  });
+  assert.equal(signal.aborted, true, "the managed turn stops");
+  await h.act(() => sending);
+  assert.equal(h.current().getSessionVersion(), version, "the account did not change");
+  assert.equal(h.current().conversationId, 100, "the conversation stays open");
+  const reply = h.current().messages.at(-1);
+  assert.equal(reply.role, "assistant");
+  assert.ok(reply.content.includes("Partial plan"), "the partial reply is kept");
+  assert.ok(!reply.content.includes("Old task continued"), "the turn never continues");
+  const saved = h.db.rows.filter((row) => row.conversation_id === 100 && row.role === "assistant");
+  assert.ok(saved.length > 0, "the stopped reply is saved");
+  assert.ok(saved.every((row) => !String(row.content).includes("Old task continued")));
+  assert.ok(
+    Object.values(h.store.useAgentInteractionStore.getState().entries).every(
+      (entry) => entry.state === "settled"
+    )
+  );
+});
+
 test("account and credential boundaries stop a live question without writing its continuation", async (t) => {
   for (const boundary of ["account", "generation", "scopeGeneration", "signout"]) {
     await t.test(boundary, async (t) => {

@@ -2306,8 +2306,14 @@ for (const overlap of ["before account switch", "after account switch"]) {
         0,
         "account retirement drops held audio immediately"
       );
-      if (overlap === "after account switch")
-        assert.deepEqual(await duplicate(), { success: false, error: "Operation in progress" });
+      if (overlap === "after account switch") {
+        // Account retirement cancels the in-flight connect right away, so a start
+        // after the switch is no longer wedged on "Operation in progress" and
+        // starts fresh (never retaining the old account's socket).
+        const nextResult = await duplicate();
+        assert.equal(nextResult.success, false);
+        assert.notEqual(nextResult.error, "Operation in progress");
+      }
       if (peer.readyState === peer.OPEN)
         peer.send(JSON.stringify({ type: "Begin", id: "old-owner-session" }));
       assert.equal((await first).code, "AUTH_CONTEXT_CHANGED");
@@ -2324,7 +2330,8 @@ for (const overlap of ["before account switch", "after account switch"]) {
       assert.equal(streaming.onFinalTranscript, null);
       assert.equal(streaming.onError, null);
       assert.equal(streaming.onSessionEnd, null);
-      assert.equal(fakeThis.assemblyAiStreaming, null);
+      if (overlap === "before account switch") assert.equal(fakeThis.assemblyAiStreaming, null);
+      else assert.notEqual(fakeThis.assemblyAiStreaming, streaming);
     }
   );
 }

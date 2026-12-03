@@ -267,12 +267,16 @@ export interface ReasoningProvider {
 export type ReasoningProviders = Record<string, ReasoningProvider>;
 
 export type EnterpriseProvider = "bedrock" | "azure" | "vertex";
+export type EnterpriseTextProvider = EnterpriseProvider | "anthropic";
 export const ENTERPRISE_PROVIDERS: readonly EnterpriseProvider[] = ["bedrock", "azure", "vertex"];
 export function isEnterpriseProvider(value: unknown): value is EnterpriseProvider {
   return typeof value === "string" && (ENTERPRISE_PROVIDERS as readonly string[]).includes(value);
 }
 
-export function enterpriseProviderName(provider: EnterpriseProvider | "openai-compatible"): string {
+export function enterpriseProviderName(
+  provider: EnterpriseTextProvider | "openai-compatible"
+): string {
+  if (provider === "anthropic") return "Anthropic";
   if (provider === "openai-compatible") return "OpenAI-compatible";
   return modelRegistry.getEnterpriseProviders().find((p) => p.id === provider)?.name ?? provider;
 }
@@ -530,6 +534,14 @@ export function getCloudModel(
   for (const provider of modelData.enterpriseProviders) {
     const model = provider.models.find((m) => m.id === modelId);
     if (model) return model;
+  }
+  // Anthropic accepts pinned revisions even when the catalog lists only the family alias.
+  if (providerId === "anthropic" && /^claude-[a-z0-9.-]+-\d{8}$/.test(modelId)) {
+    const alias = modelId.slice(0, -9);
+    return modelRegistry
+      .getCloudProviders()
+      .find(({ id }) => id === "anthropic")
+      ?.models.find(({ id }) => id === alias);
   }
   // OpenRouter ids carry a vendor prefix (google/gemini-3.5-flash-lite) that the
   // registry stores without, so retry on the upstream id. Its Claude versions

@@ -29,7 +29,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockGetStatus.mockResolvedValue('granted');
   jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() } as never);
-  jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+  jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
 });
 

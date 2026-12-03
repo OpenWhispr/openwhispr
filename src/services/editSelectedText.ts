@@ -1,5 +1,6 @@
 import ReasoningService from "./ReasoningService";
 import type { ReasoningConfig } from "./BaseReasoningService";
+import { cancelRequest, trackRequest } from "./ai/requestCancellation";
 import { providerSupportsImages } from "./ai/inferenceProviders";
 import { getSettings } from "../stores/settingsStore";
 import { resolveChatStreamingInference } from "../helpers/dictationAgentInference";
@@ -111,21 +112,24 @@ export async function editSelectedText(
         ? buildLocalSelectionEditSystemPrompt({ customPrompt: screenPrompt })
         : buildSelectionEditSystemPrompt(screenPrompt, marker);
   }
+  const requestId = config.requestId!;
+  const releaseRequest = trackRequest(requestId);
   const cancel = (): void => {
-    if (local) void window.electronAPI?.cancelLocalReasoning?.(config.requestId);
+    cancelRequest(requestId);
+    if (local) void window.electronAPI?.cancelLocalReasoning?.(requestId);
   };
-  signal.throwIfAborted();
-  signal.addEventListener("abort", cancel, { once: true });
-  const run = (runConfig: ReasoningConfig): Promise<string> =>
-    ReasoningService.processText(
-      usesJsonResponse
-        ? buildLocalSelectionEditUserPrompt(instruction, selectedText)
-        : buildSelectionEditUserPrompt(instruction, selectedText),
-      target.model,
-      agentName,
-      runConfig
-    );
   try {
+    signal.throwIfAborted();
+    signal.addEventListener("abort", cancel, { once: true });
+    const run = (runConfig: ReasoningConfig): Promise<string> =>
+      ReasoningService.processText(
+        usesJsonResponse
+          ? buildLocalSelectionEditUserPrompt(instruction, selectedText)
+          : buildSelectionEditUserPrompt(instruction, selectedText),
+        target.model,
+        agentName,
+        runConfig
+      );
     let result: string;
     try {
       result = await run(config);
@@ -142,5 +146,6 @@ export async function editSelectedText(
       : extractSelectionEditReplacement(result, marker);
   } finally {
     signal.removeEventListener("abort", cancel);
+    releaseRequest();
   }
 }

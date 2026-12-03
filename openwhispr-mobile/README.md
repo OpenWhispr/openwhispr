@@ -24,7 +24,7 @@ For a custom API, configure its paired notes viewer as described in [CONTRIBUTIN
 
 ## Tech stack
 
-Expo SDK 55 · React 19 · expo-router (NativeTabs) · NativeWind · Zustand · Drizzle + expo-sqlite · whisper.rn · Sentry
+Expo SDK 58 · React 19 · expo-router (NativeTabs) · NativeWind · Zustand · Drizzle + expo-sqlite · whisper.rn · Sentry
 
 ## Platform status
 

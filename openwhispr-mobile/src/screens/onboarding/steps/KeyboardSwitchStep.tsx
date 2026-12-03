@@ -1,6 +1,6 @@
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Keyboard, StyleSheet, TextInput, View } from 'react-native';
+import { Keyboard, StyleSheet, TextInput, View, type TextInputInstance } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import Animated, {
   Easing,
@@ -35,7 +35,7 @@ const ROW_HEIGHT = 48;
 
 export function KeyboardSwitchStep() {
   const { goNext, progress } = useOnboardingStep('keyboard-switch');
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const [advanceError, setAdvanceError] = useState<string | null>(null);
   const [helpVisible, setHelpVisible] = useState(false);
   const advanceOnDetection = useCallback((): void => {

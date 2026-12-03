@@ -21,6 +21,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 const mockAppStateListeners: ((state: string) => void)[] = [];
 
 jest.mock('react-native', () => ({
+  Platform: require('./reactNativePlatformMock').mockIosPlatform,
   AppState: {
     addEventListener: (_event: string, listener: (state: string) => void) => {
       mockAppStateListeners.push(listener);

@@ -9,7 +9,7 @@ type Node = ReturnType<RenderResult['getByText']>;
 // cell's own Text around it.
 function cellText(span: Node): Node {
   let node = span.parent;
-  while (node && node.type !== 'Text') node = node.parent;
+  while (node && (node.type as string) !== 'Text') node = node.parent;
   if (!node) throw new Error('span has no enclosing cell Text');
   return node;
 }

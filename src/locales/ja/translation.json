@@ -1041,6 +1041,16 @@
         "description": "処理が終わる前にアカウントが切り替わりました。文字起こしは、話したときのアカウントの履歴にあります。",
         "descriptionNotSaved": "処理が終わる前にアカウントが切り替わりました。今すぐ尋ねるには、もう一度話しかけてください。"
       },
+      "commandWorkspaceChanged": {
+        "title": "コマンドに応答できませんでした",
+        "description": "アシスタントが応答する前にアカウントまたはワークスペースが切り替わりました。今すぐ尋ねるには、もう一度話しかけてください。"
+      },
+      "workspaceChanged": {
+        "title": "ディクテーションを停止しました",
+        "description": "ディクテーション中にアカウントまたはワークスペースが切り替わりました。",
+        "descriptionSaved": "ディクテーション中にアカウントまたはワークスペースが切り替わりました。文字起こしは履歴にあります。",
+        "descriptionAudioSaved": "ディクテーション中にアカウントまたはワークスペースが切り替わりました。再試行できるよう録音が履歴に保存されました。"
+      },
       "micDisconnected": {
         "title": "マイクが切断されました",
         "description": "録音は継続中です。マイクが利用可能になると自動的に再開されます。",
@@ -3851,6 +3861,9 @@
       "transcriptEmptyTitle": "文字起こしはまだありません",
       "transcriptEmptyDescription": "録音を始めると、話した内容がここに表示されます。",
       "startRecording": "録音を開始",
+      "retryingConnection": "文字起こしを開始するため再接続しています…",
+      "connectionStartFailed": "文字起こしを開始できませんでした。接続を確認して、もう一度お試しください。",
+      "retryConnection": "再接続",
       "generateSummary": "AI要約を生成",
       "generateWithTemplate": "{{template}}で生成",
       "startWriting": "書き始める...",

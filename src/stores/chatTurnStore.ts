@@ -17,6 +17,7 @@ import {
 import type { AgentState, Message } from "../components/chat/types";
 import { usePolicyStore } from "./policyStore";
 import { isAgentAllowed } from "./policyRules";
+import { captureInferenceOwner } from "./enterpriseIdentityStore";
 import { normalizeAgentSelectionContext } from "../utils/agentSelectionContext";
 
 export type ChatSelection =
@@ -51,6 +52,8 @@ export interface StartChatSendInput {
   sourceNoteId?: number;
   /** Its space: the turn leaves the note out when the active workspace doesn't hold it. */
   sourceNoteSpaceId?: number | null;
+  /** Route fence captured at submission, before pre-send async checks. */
+  sameRoute?: () => boolean;
   options?: SendToAIOptions;
 }
 
@@ -222,12 +225,14 @@ export function startChatSend(input: StartChatSendInput): boolean {
   const state = useChatTurnStore.getState();
   const selectionKey = chatSelectionKey(input.selection);
   const previous = state.entries[selectionKey];
+  const sameRoute = input.sameRoute ?? captureInferenceOwner("chatIntelligence");
   if (
     !input.text.trim() ||
     selectionKey !== chatSelectionKey(state.selection) ||
     input.selection.kind === "submission" ||
     previous?.running ||
     previous?.settlingNote ||
+    !sameRoute() ||
     !isAgentAllowed(usePolicyStore.getState())
   )
     return false;
@@ -284,7 +289,7 @@ export function startChatSend(input: StartChatSendInput): boolean {
     (operation.conversationId === null ||
       (!deletedConversations.has(operation.conversationId) &&
         (conversationRevisions.get(operation.conversationId) ?? 0) === conversationRevision));
-  const active = (): boolean => ownerCurrent() && !operation.cancelled;
+  const active = (): boolean => ownerCurrent() && !operation.cancelled && sameRoute();
   const patchEntry = (
     allowed: () => boolean,
     update: (current: ChatTurnEntry) => Partial<ChatTurnEntry>
@@ -347,7 +352,9 @@ export function startChatSend(input: StartChatSendInput): boolean {
           window.electronAPI?.onFolderDeleted?.(invalidateNote),
         ]
       : [];
+    const createdInThisSend = operation.conversationId === null;
     let claimedId: number | null = null;
+    let userPersisted = false;
     try {
       if (operation.conversationId === null) {
         const title = input.text.length > 50 ? `${input.text.slice(0, 50)}...` : input.text;
@@ -382,10 +389,16 @@ export function startChatSend(input: StartChatSendInput): boolean {
         writeChatSkills(row.id, input.skills);
       }
       const boundId = operation.conversationId;
-      if (!active()) return;
+      if (!active()) {
+        if (createdInThisSend) removeAbandonedConversation(boundId, operation.generation);
+        return;
+      }
       const claim = await claimChatConversation(boundId);
       if (claim?.owned) claimedId = boundId;
-      if (!active()) return;
+      if (!active()) {
+        if (createdInThisSend) removeAbandonedConversation(boundId, operation.generation);
+        return;
+      }
       if (claim && !claim.owned) throw new Error("Another window is running this conversation");
       const userRowId = await appendChatMessage(
         boundId,
@@ -393,6 +406,7 @@ export function startChatSend(input: StartChatSendInput): boolean {
         input.text,
         selectedContext ? { selectedContext } : undefined
       );
+      userPersisted = true;
       if (!active()) return;
       setDbId(userMessageId, userRowId);
       bumpListRevision();
@@ -489,8 +503,69 @@ export function startChatSend(input: StartChatSendInput): boolean {
       } else showSaveError();
     } finally {
       noteDisposers.forEach((dispose) => dispose?.());
-      patch(() => ({ running: false, agentState: "idle", toolStatus: "", activeToolName: "" }));
-      patchEntry(ownerCurrent, () => ({ settling: false, settlingNote: false }));
+      // Always clear terminal running/settling state for the owning account even
+      // when a workspace switch tripped sameRoute(), so Main Chat never sticks on Stop.
+      if (!userPersisted && !sameRoute() && ownerCurrent()) {
+        if (createdInThisSend) {
+          useChatTurnStore.setState((current) => {
+            const entries = { ...current.entries };
+            if (entries[operation.key]?.submissionId !== submissionId) return current;
+            delete entries[operation.key];
+            const stillSelected = chatSelectionKey(current.selection) === operation.key;
+            return {
+              entries,
+              newChatDraft: withQuestionReturned(current.newChatDraft, input.text),
+              ...(stillSelected
+                ? {
+                    selection: { kind: "new-chat" as const },
+                    newChatSkills: input.skills,
+                    selectionRevision: current.selectionRevision + 1,
+                  }
+                : {}),
+            };
+          });
+        } else {
+          useChatTurnStore.setState((current) => {
+            const target = current.entries[operation.key];
+            if (target?.submissionId !== submissionId) return current;
+            const entries = {
+              ...current.entries,
+              [operation.key]: {
+                ...target,
+                messages: target.messages.filter((message) => message.id !== userMessageId),
+                running: false,
+                settling: false,
+                settlingNote: false,
+                agentState: "idle" as const,
+                toolStatus: "",
+                activeToolName: "",
+              },
+            };
+            const targetConversationId = operation.conversationId;
+            return targetConversationId === null
+              ? { entries }
+              : {
+                  entries,
+                  drafts: {
+                    ...current.drafts,
+                    [targetConversationId]: withQuestionReturned(
+                      current.drafts[targetConversationId] ?? "",
+                      input.text
+                    ),
+                  },
+                };
+          });
+        }
+      } else {
+        patchEntry(ownerCurrent, () => ({
+          running: false,
+          settling: false,
+          settlingNote: false,
+          agentState: "idle",
+          toolStatus: "",
+          activeToolName: "",
+        }));
+      }
       submissions.delete(submissionId);
       // Even for a dropped chat: a delete that fails keeps its row, which must not stay busy.
       if (claimedId !== null) releaseChatConversation(claimedId);
