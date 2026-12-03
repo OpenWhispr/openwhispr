@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router, useNavigation } from 'expo-router';
+import { router } from 'expo-router';
 import { Text } from '@/components/ui/Text';
 import { AppFont } from '@/android/shared/lib/fonts';
 import { useNavigationBarCanvas } from '../navigationBar';
@@ -154,12 +154,6 @@ export function RecordingView({
   const dark = n.theme.scheme === 'dark';
   const insets = useSafeAreaInsets();
   useNavigationBarCanvas(n.canvas);
-  // The recorder's own header gives way to this layout while it records.
-  const navigation = useNavigation();
-  useEffect(() => {
-    navigation.setOptions({ headerShown: false });
-    return () => navigation.setOptions({ headerShown: true });
-  }, [navigation]);
   const [tab, setTab] = useState<NoteTab>(transcript ? 'transcript' : 'notes');
   const amber = status === 'reconnecting' || status === 'connecting';
   const waiting = status === 'starting' || status === 'saving';

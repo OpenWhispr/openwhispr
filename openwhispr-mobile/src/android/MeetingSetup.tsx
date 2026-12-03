@@ -28,8 +28,11 @@ export function MeetingSetup({
   autoStart = false,
   ready = true,
   title,
+  place,
 }: {
   onStart: () => void;
+  /** Where it was started from, so the sheet it goes back to files it there. */
+  place?: { folderId?: number; spaceId?: number; eventId?: number };
   /** A start is under way; the view already reads "Starting". */
   busy?: boolean;
   /** Started from the Notes Start sheet (Figma R0): begin at once instead of asking again. */
@@ -44,11 +47,13 @@ export function MeetingSetup({
   const sentBack = useRef(false);
   const startRef = useRef(onStart);
   startRef.current = onStart;
+  const placeRef = useRef(place);
+  placeRef.current = place;
   useEffect(() => {
     if (started.current || sentBack.current) return;
     if (!autoStart || !canStart) {
       sentBack.current = true;
-      requestMeetingSheet(null);
+      requestMeetingSheet(null, placeRef.current);
       return;
     }
     const go = () => {

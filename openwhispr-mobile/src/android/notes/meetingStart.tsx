@@ -27,13 +27,21 @@ export function useMeetingStart(place: { folderId?: number; spaceId?: number }) 
   const [keyName, setKeyName] = useState<string | null>(null);
   const [needsModel, setNeedsModel] = useState(false);
   const [notice, setNotice] = useState<MeetingStartNotice | null>(null);
+  // Where Start recording files the meeting: this screen's folder, or the one a recorder that sent
+  // the user back was started in.
+  const [startPlace, setStartPlace] = useState(place);
   const checkModel = () =>
     useNotesStore
       .getState()
       .isLocalAsrModelReady()
       .then((ready) => setNeedsModel(!ready))
       .catch(() => setNeedsModel(false));
-  const open = (preferred?: GoogleCalendarEvent | null, why: MeetingStartNotice | null = null) => {
+  const open = (
+    preferred?: GoogleCalendarEvent | null,
+    why: MeetingStartNotice | null = null,
+    from = place,
+  ) => {
+    setStartPlace(from);
     const local = meetingOnDevice();
     setOnDevice(local);
     // Named as Settings → Processing → Meetings names it, since that key is what records.
@@ -60,7 +68,14 @@ export function useMeetingStart(place: { folderId?: number; spaceId?: number }) 
   useEffect(() => {
     if (!focused || !request) return;
     const taken = takeMeetingSheetRequest();
-    if (taken) open(null, taken.notice);
+    if (!taken) return;
+    const { notice: why, eventId, folderId, spaceId } = taken;
+    open(
+      // The event it was started with, when today's list still has it; otherwise no event.
+      events.find((value) => value.id === eventId) ?? null,
+      why,
+      folderId !== undefined || spaceId !== undefined ? { folderId, spaceId } : place,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focused, request]);
   return {
@@ -92,8 +107,8 @@ export function useMeetingStart(place: { folderId?: number; spaceId?: number }) 
             !meetingKey() &&
             requiresRealAccount(useAuthStore.getState().user)
           )
-            signInThenStartMeeting({ ...place, eventId: event?.id });
-          else startMeeting({ ...place, eventId: event?.id, autostart: true });
+            signInThenStartMeeting({ ...startPlace, eventId: event?.id });
+          else startMeeting({ ...startPlace, eventId: event?.id, autostart: true });
         }}
       />
     ),

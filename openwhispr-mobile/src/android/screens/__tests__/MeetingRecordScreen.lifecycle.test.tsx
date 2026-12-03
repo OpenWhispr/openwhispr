@@ -775,7 +775,7 @@ it('goes back to the sheet when the mode changes while a start waits for its mod
   expect(mockRequestSheet).toHaveBeenCalledWith(null, { folderId: 2, spaceId: undefined });
 });
 
-it('shows Couldn\'t start on the sheet, never a system alert, when a start throws', async () => {
+it("shows Couldn't start on the sheet, never a system alert, when a start throws", async () => {
   mockMode = 'private';
   mockNotes.isLocalAsrModelReady.mockRejectedValueOnce(new Error('Model check failed'));
   const view = render(<MeetingRecordScreen />);

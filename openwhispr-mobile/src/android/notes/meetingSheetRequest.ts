@@ -4,10 +4,15 @@ import { router } from 'expo-router';
 /** Why the recorder sent the user back to the Record a meeting sheet (Figma R5·3, R5·4). */
 export type MeetingStartNotice = 'mic' | 'failed';
 
-type Request = {
-  notice: MeetingStartNotice | null;
+type Place = {
   folderId?: number;
   spaceId?: number;
+  /** The calendar event picked for it, so Try again keeps it. */
+  eventId?: number;
+};
+
+type Request = Place & {
+  notice: MeetingStartNotice | null;
   /** Bumps on every request, so the same notice twice still reopens the sheet. */
   id: number;
 };
@@ -23,12 +28,11 @@ export const useMeetingSheetRequest = create<{ request: Request | null }>(() => 
 
 let nextId = 1;
 
-export function requestMeetingSheet(
-  notice: MeetingStartNotice | null,
-  place: { folderId?: number; spaceId?: number } = {},
-) {
+export function requestMeetingSheet(notice: MeetingStartNotice | null, place: Place = {}) {
   useMeetingSheetRequest.setState({ request: { notice, ...place, id: nextId++ } });
-  if (router.canGoBack()) router.back();
+  // Back to the Notes screen below; a link that opened the recorder on its own (a cold start) has
+  // none, and going back would land on Home, so Notes takes its place.
+  if (router.canDismiss()) router.back();
   else router.replace('/(tabs)/(notes)');
 }
 

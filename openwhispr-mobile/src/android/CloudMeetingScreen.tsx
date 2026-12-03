@@ -102,12 +102,13 @@ export function CloudMeetingScreen(): React.JSX.Element {
   // The calendar event picked on the Notes Start sheet names the note and links it (Figma R0).
   const { calendarEvents, setSelectedCalendarEventId, selectedMeetingContext } =
     useMeetingCalendar(phase);
-  // Where it was started from, so a sheet opened again (a notice) files it there too.
+  const pickedEventId = params.eventId ? Number(params.eventId) : null;
+  // Where it was started from and with which event, so a sheet opened again (a notice) keeps both.
   const place = {
     folderId: params.folderId ? Number(params.folderId) : undefined,
     spaceId: params.spaceId ? Number(params.spaceId) : undefined,
+    eventId: pickedEventId ?? undefined,
   };
-  const pickedEventId = params.eventId ? Number(params.eventId) : null;
   useEffect(() => {
     if (pickedEventId != null && calendarEvents.some((event) => event.id === pickedEventId))
       setSelectedCalendarEventId(pickedEventId);
@@ -498,6 +499,7 @@ export function CloudMeetingScreen(): React.JSX.Element {
     return (
       <MeetingSetup
         title={selectedMeetingContext?.title}
+        place={place}
         busy={starting}
         autoStart={params.autostart === '1'}
         ready={pickedEventId == null || selectedMeetingContext != null}

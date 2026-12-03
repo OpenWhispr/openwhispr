@@ -69,7 +69,7 @@ it('opened without the Start sheet, goes back to Notes and opens it', () => {
   jest.advanceTimersByTime(2000);
   expect(start).not.toHaveBeenCalled();
   expect(mockRequestSheet).toHaveBeenCalledTimes(1);
-  expect(mockRequestSheet).toHaveBeenCalledWith(null);
+  expect(mockRequestSheet).toHaveBeenCalledWith(null, undefined);
 });
 
 it('sends a signed-out OpenWhispr Cloud meeting back to the sheet instead of a Sign in card', () => {
@@ -78,7 +78,7 @@ it('sends a signed-out OpenWhispr Cloud meeting back to the sheet instead of a S
   render(<MeetingSetup onStart={start} autoStart />);
   jest.advanceTimersByTime(2000);
   expect(start).not.toHaveBeenCalled();
-  expect(mockRequestSheet).toHaveBeenCalledWith(null);
+  expect(mockRequestSheet).toHaveBeenCalledWith(null, undefined);
 });
 
 it.each([

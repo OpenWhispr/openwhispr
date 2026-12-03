@@ -128,11 +128,6 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     folderId: params.folderId ? Number(params.folderId) : undefined,
     spaceId: params.spaceId ? Number(params.spaceId) : undefined,
   };
-  // Figma R5: a start that ends without recording goes back to the Record a meeting sheet.
-  const backToSheet = (notice: MeetingStartNotice | null) => {
-    sentBack.current = true;
-    requestMeetingSheet(notice, startedIn);
-  };
   useAudioRecording({ allowsBackgroundRecording: true, onError: () => setPhase('prompt') });
   const cloudMeeting = useCloudMeeting({
     enabled:
@@ -148,6 +143,12 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     if (pickedEventId != null && calendarEvents.some((event) => event.id === pickedEventId))
       setSelectedCalendarEventId(pickedEventId);
   }, [pickedEventId, calendarEvents, setSelectedCalendarEventId]);
+  // Figma R5: a start that ends without recording goes back to the Record a meeting sheet, with
+  // the folder and calendar event it was started with.
+  const backToSheet = (notice: MeetingStartNotice | null) => {
+    sentBack.current = true;
+    requestMeetingSheet(notice, { ...startedIn, eventId: pickedEventId ?? undefined });
+  };
   const startContext = JSON.stringify({
     ...startedIn,
     meeting: selectedMeetingContext,
@@ -756,6 +757,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     return (
       <MeetingSetup
         title={selectedMeetingContext?.title}
+        place={startedIn}
         busy={starting}
         autoStart={params.autostart === '1'}
         ready={pickedEventId == null || selectedMeetingContext != null}
