@@ -107,6 +107,22 @@ describe('Processing · Fable’s take', () => {
     expect(at('meeting')).toEqual({ place: 'cloud' });
   });
 
+  // PR #3541: the Assistant shows where it runs, and never follows Text cleanup.
+  it('shows an unsaved Assistant where it runs, never where Text cleanup is', () => {
+    const at = (inference: UserConfig['inference']) =>
+      places.placementOf(config(inference), 'agent', 'cloud', 'account');
+    // Dictation on the phone: an unsaved Assistant runs there (keepTextLocal).
+    expect(at({ dictation: { mode: 'local' }, cleanup: { mode: 'openwhispr' } })).toEqual({
+      place: 'device',
+    });
+    // Dictation on Cloud: Cloud, whatever cleanup is set to.
+    expect(at({ cleanup: { mode: 'local' } })).toEqual({ place: 'cloud' });
+    // Saved: its own choice.
+    expect(at({ dictation: { mode: 'local' }, agent: { mode: 'openwhispr' } })).toEqual({
+      place: 'cloud',
+    });
+  });
+
   it('splits a custom server’s models into speech and text', () => {
     expect(
       places.splitModels(['whisper-large-v3', 'llama-3.3-70b', 'parakeet-tdt', 'nomic-embed-text']),

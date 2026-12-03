@@ -522,6 +522,34 @@ describe('the Assistant splitting from Text cleanup', () => {
     expect(useConfigStore.getState().config?.rememberedInference?.agent).toEqual({ openai });
   });
 
+  it('saves the Assistant On device where it ran there: Cloud cleanup, dictation on the phone', async () => {
+    mockGetConfig.mockResolvedValue({
+      ...before,
+      defaultMode: 'cloud',
+      inference: { dictation: { mode: 'local' }, cleanup: { mode: 'openwhispr' } },
+    });
+
+    await useConfigStore.getState().loadConfig();
+
+    expect(useConfigStore.getState().config?.inference).toEqual({
+      dictation: { mode: 'local' },
+      cleanup: { mode: 'openwhispr' },
+      agent: { mode: 'local' },
+    });
+  });
+
+  it('copies Cloud cleanup to the Assistant when dictation runs on Cloud', async () => {
+    mockGetConfig.mockResolvedValue({
+      ...before,
+      defaultMode: 'cloud',
+      inference: { cleanup: { mode: 'openwhispr' } },
+    });
+
+    await useConfigStore.getState().loadConfig();
+
+    expect(useConfigStore.getState().config?.inference?.agent).toEqual({ mode: 'openwhispr' });
+  });
+
   it('leaves both unset when nothing is saved for cleanup, since they share the default', async () => {
     mockGetConfig.mockResolvedValue({ ...before, defaultMode: 'cloud' });
 

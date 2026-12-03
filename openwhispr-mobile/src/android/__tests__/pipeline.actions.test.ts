@@ -440,14 +440,15 @@ describe('the Assistant task on Processing', () => {
     expect(request.routing).toEqual({});
   });
 
-  it("keeps an unsaved Assistant's words on the phone when they were transcribed there", async () => {
+  // The phone route itself comes from the snapshot (inferenceRouting.test.ts); here, that the take
+  // uses it as is.
+  it('runs an unsaved Assistant on the phone route it was snapshotted with', async () => {
     await processAndroidAudio(
       audio,
       job('write', routes.local),
       new AbortController().signal,
       jest.fn(),
     );
-    // Its route is the phone's (keepTextLocal), which can't fall back to Cloud.
     expect(ReasoningService.processText).toHaveBeenCalledWith(
       expect.objectContaining({
         inferenceRoute: { mode: 'local', scope: 'agent' },
