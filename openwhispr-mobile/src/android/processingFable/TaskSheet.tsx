@@ -158,7 +158,9 @@ export function TaskSheet({
   const settings = useSettings();
   const config = useConfigStore((s) => s.config);
   const activeMode = useProcessingModeStore((s) => s.activeMode);
-  const cloudAccess = cloudAccessFor(useAuthStore((s) => s.user));
+  const user = useAuthStore((s) => s.user);
+  const cloudAccess = cloudAccessFor(user);
+  const signedIn = !!user && !user.isAnonymous;
   const sources = useSavedSources() ?? [];
   const { ready } = useModelsReady();
   const queued = usePhoneQueue((s) => s.jobs);
@@ -305,7 +307,9 @@ export function TaskSheet({
               icon="Cloud"
               title={t('cloud')}
               tag={meeting ? { label: t('live') } : undefined}
-              subtitle={t(meeting ? 'wordsAsPeopleTalk' : 'fastest')}
+              subtitle={t(
+                meeting ? 'wordsAsPeopleTalk' : signedIn ? 'cloudSignedIn' : 'cloudSignedOut',
+              )}
               selected={placement.place === 'cloud' && !waiting}
               onPress={() => pick(() => setTask(task, { mode: 'openwhispr' }))}
             />
