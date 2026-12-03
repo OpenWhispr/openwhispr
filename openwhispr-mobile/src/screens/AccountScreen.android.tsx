@@ -43,6 +43,7 @@ import {
 } from '@/android/settings/bubbleAppearance';
 import { processingSummary } from '@/android/processingFable/places';
 import { GlyphTile } from '@/android/settings/BubbleAssistantScreen';
+import { useAssistantOffByWorkspace } from '@/android/lib/assistantPolicy';
 import { languageChoice } from '@/android/onboarding/languages';
 
 const HISTORY_LABEL: Record<number, SettingsKey> = {
@@ -70,7 +71,10 @@ export default function SettingsScreen() {
   const processing = processingSummary(t, config, activeMode, cloudAccessFor(user));
   const sync = useSyncStore();
   const opacity = useBubbleLook((s) => s.opacity);
-  const assistantOn = useBubbleAssistant((s) => s.on);
+  // A managed workspace that turned the assistant off shows it off here, as on its own page.
+  const assistantSwitchOn = useBubbleAssistant((s) => s.on);
+  const assistantOffByWorkspace = useAssistantOffByWorkspace();
+  const assistantOn = assistantSwitchOn && !assistantOffByWorkspace;
   const { status, offCount, refresh } = usePermissions();
   const [switching, setSwitching] = useState(false);
   const signedIn = !requiresRealAccount(user);

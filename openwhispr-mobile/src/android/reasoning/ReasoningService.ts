@@ -21,6 +21,7 @@ import {
 } from '@/services/reasoning/LocalReasoningService';
 import { dlog, startTimer } from '@/android/lib/debugLog';
 import { failureFields } from '@/android/dictation/dictationLog';
+import { ASSISTANT_OFF_BY_WORKSPACE } from '@/android/lib/assistantPolicy';
 
 // Cleanup's lines go under `clean`, everything else (Assistant, translate, note chat) under `asst`.
 const logArea = (scope: string | undefined) => (!scope || scope === 'cleanup' ? 'clean' : 'asst');
@@ -55,6 +56,12 @@ function isPolicyModeBlocked(error: unknown): boolean {
   return e.status === 403 && e.code === 'POLICY_MODE_BLOCKED';
 }
 
+function isAssistantBlocked(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const e = error as ApiErrorLike;
+  return e.status === 403 && e.code === 'POLICY_FEATURE_BLOCKED';
+}
+
 interface ReasonApiResponse {
   text: string;
   model: string;
@@ -79,6 +86,7 @@ interface CallApiOptions {
    * whole prompt, notes included, would show as the answer.
    */
   keepTextOnEmptyReply?: boolean;
+  requestPurpose?: 'agent';
 }
 
 export interface ReasoningPlacement {
@@ -158,6 +166,7 @@ export class ReasoningService {
     if (options.agentName) {
       body.agentName = options.agentName;
     }
+    if (options.requestPurpose) body.requestPurpose = options.requestPurpose;
 
     let data: ReasonApiResponse;
     const elapsed = startTimer();
@@ -175,6 +184,7 @@ export class ReasoningService {
       if (isPolicyModeBlocked(error)) {
         throw new Error("Your organization's policy doesn't allow OpenWhispr cloud AI.");
       }
+      if (isAssistantBlocked(error)) throw new Error(ASSISTANT_OFF_BY_WORKSPACE);
       throw error;
     }
 
@@ -185,6 +195,7 @@ export class ReasoningService {
       model: data.model || 'unknown',
       server_ms: data.processingMs,
       client_prompt: !!options.systemPrompt,
+      purpose: options.requestPurpose,
       dict_sent: (options.customDictionary?.length ?? 0) + (options.sharedDictionary?.length ?? 0),
       empty: !data.text || undefined,
     });
@@ -244,6 +255,7 @@ export class ReasoningService {
       appCategory,
       agentName,
       routing,
+      requestPurpose,
     } = request;
     const { resolveMobileProviderRoute } =
       require('@/lib/inferenceRouting') as typeof import('@/lib/inferenceRouting');
@@ -357,6 +369,7 @@ export class ReasoningService {
       tone,
       appCategory,
       agentName,
+      requestPurpose,
     });
   }
 

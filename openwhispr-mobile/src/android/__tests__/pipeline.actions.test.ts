@@ -18,6 +18,11 @@ import { ReasoningService } from '@/android/reasoning/ReasoningService';
 import type { TranscriptionProvider } from '@/android/types';
 
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+// The workspace policy reads the phone's SQLite storage, which jest doesn't have.
+jest.mock('@/android/lib/assistantPolicy', () => ({
+  ASSISTANT_OFF_BY_WORKSPACE: 'Agent features are turned off by your organization.',
+  assistantOffByWorkspace: () => false,
+}));
 // The Assistant tests snapshot their routes with Android's real routing (policy included).
 jest.mock('@/lib/inferenceRouting', () => ({
   snapshotTextInference: () => ({}),
@@ -426,7 +431,12 @@ describe('the Assistant task on Processing', () => {
         jest.fn(),
       );
       expect(ReasoningService.processText).toHaveBeenCalledWith(
-        expect.objectContaining({ inferenceRoute: agentRoute, inferenceScope: 'agent' }),
+        // requestPurpose lets OpenWhispr Cloud apply a workspace's "assistant off" switch.
+        expect.objectContaining({
+          inferenceRoute: agentRoute,
+          inferenceScope: 'agent',
+          requestPurpose: 'agent',
+        }),
       );
     },
   );

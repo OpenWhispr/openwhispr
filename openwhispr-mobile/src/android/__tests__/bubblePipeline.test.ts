@@ -26,6 +26,17 @@ jest.mock('../../../modules/android-dictation/src', () => ({
     }),
   },
 }));
+let mockAssistantOff = false;
+const mockPolicyListeners: (() => void)[] = [];
+jest.mock('@/android/lib/assistantPolicy', () => ({
+  ASSISTANT_OFF_BY_WORKSPACE: 'Agent features are turned off by your organization.',
+  assistantOffByWorkspace: () => mockAssistantOff,
+  refreshAssistantPolicy: jest.fn(async () => mockAssistantOff),
+  subscribeAssistantPolicy: (listener: () => void) => {
+    mockPolicyListeners.push(listener);
+    return () => {};
+  },
+}));
 jest.mock('expo-file-system/legacy', () => ({ deleteAsync: jest.fn(async () => {}) }));
 jest.mock('../appData', () => ({ bootAppData: jest.fn(async () => {}) }));
 jest.mock('../accountData', () => ({
@@ -99,6 +110,7 @@ beforeAll(() => {
   expect(native.setMenuContext).toHaveBeenCalledWith({
     translateTarget: 'Spanish',
     assistantBlock: '',
+    holdAction: 'menu',
   });
 });
 beforeEach(() => {
@@ -196,12 +208,14 @@ it('greys the Assistant for a guest, or when its route is unavailable', () => {
   expect(native.setMenuContext).toHaveBeenLastCalledWith({
     translateTarget: 'Spanish',
     assistantBlock: 'sign-in',
+    holdAction: 'menu',
   });
   mockRoute = { agentUnavailable: 'Choose a voice assistant provider' };
   mockAuthListeners.forEach((listener) => listener());
   expect(native.setMenuContext).toHaveBeenLastCalledWith({
     translateTarget: 'Spanish',
     assistantBlock: 'unavailable',
+    holdAction: 'menu',
   });
   // Nothing changed: the bubble isn't told again.
   native.setMenuContext.mockClear();
@@ -210,6 +224,55 @@ it('greys the Assistant for a guest, or when its route is unavailable', () => {
   mockGuest = false;
   mockRoute = { agentRoute: { mode: 'openwhispr' } };
   mockAuthListeners.forEach((listener) => listener());
+});
+
+describe('a workspace with the assistant turned off', () => {
+  afterEach(() => {
+    mockAssistantOff = false;
+    mockPolicyListeners.forEach((listener) => listener());
+  });
+
+  it('hides the menu: a hold is hold to talk, and comes back when the policy allows it', () => {
+    mockAssistantOff = true;
+    mockPolicyListeners.forEach((listener) => listener());
+    expect(native.setMenuContext).toHaveBeenLastCalledWith(
+      expect.objectContaining({ holdAction: 'talk' }),
+    );
+    mockAssistantOff = false;
+    mockPolicyListeners.forEach((listener) => listener());
+    expect(native.setMenuContext).toHaveBeenLastCalledWith(
+      expect.objectContaining({ holdAction: 'menu' }),
+    );
+  });
+
+  it.each(['write', 'translate', 'edit'])(
+    'refuses a %s take a menu opened earlier started, on Cloud and On device alike',
+    async (mode) => {
+      mockAssistantOff = true;
+      mockListeners.onStart({ selection: mode === 'edit' ? 'old words' : '', mode });
+      mockListeners.onRecording(audio);
+      await flush();
+      expect(createAndroidJob).not.toHaveBeenCalled();
+      expect(processAndroidAudio).not.toHaveBeenCalled();
+      expect(useBubbleResult.getState().error).toBe(
+        'Agent features are turned off by your organization.',
+      );
+      // The menu is put right at once.
+      expect(native.setMenuContext).toHaveBeenLastCalledWith(
+        expect.objectContaining({ holdAction: 'talk' }),
+      );
+    },
+  );
+
+  it('still dictates, with cleanup as before', async () => {
+    mockAssistantOff = true;
+    jest.mocked(processAndroidAudio).mockResolvedValueOnce('Hello there.');
+    mockListeners.onStart({ selection: '', mode: 'dictate' });
+    mockListeners.onRecording(audio);
+    await flush();
+    expect(createAndroidJob).toHaveBeenCalledWith('dictate', 'Spanish', '', undefined, undefined);
+    expect(native.insert).toHaveBeenCalledWith('Hello there.', expect.anything());
+  });
 });
 
 it('keeps a failed recording so Retry sends the same audio again, then deletes it', async () => {
