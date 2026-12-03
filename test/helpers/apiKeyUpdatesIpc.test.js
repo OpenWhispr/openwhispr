@@ -1437,6 +1437,47 @@ test("a fatal provider error on a ready track ends the start without retrying", 
   assert.equal(target._meetingMicStreaming, null, "the refused track was never published");
 });
 
+for (const [label, emit, expectedError] of [
+  [
+    "onError before close",
+    (track) => {
+      track.onError(new Error("Invalid API key"));
+      track.onConnectionLost(new Error("Connection lost (code: 1008)"));
+    },
+    "Invalid API key",
+  ],
+  [
+    "intentional 1008 close",
+    (track) => {
+      track.onConnectionLost(new Error("Connection lost (code: 1008)"));
+    },
+    "Connection lost (code: 1008)",
+  ],
+]) {
+  test(`a ready track ${label} ends the start without retrying`, async (t) => {
+    resetMeeting(t);
+    invoke("save-openai-key", "test");
+    const tracks = [];
+    const systemReady = deferred();
+    t.mock.method(FakeStreaming.prototype, "connect", async function () {
+      tracks.push(this);
+      if (tracks.length === 2) return systemReady.promise.then(() => (this.isConnected = true));
+      this.isConnected = true;
+      setImmediate(() => emit(this));
+    });
+    const { sender, progress } = progressSender();
+    const result = await handlers.get("meeting-transcription-start")(
+      { sender },
+      { provider: "openai-realtime", mode: "byok", sessionId: `refusal-${label}` }
+    );
+    assert.equal(result.success, false, label);
+    assert.equal(result.error, expectedError, label);
+    assert.deepEqual(progress, [[`refusal-${label}`, "accepted"]], label);
+    systemReady.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+}
+
 test("a ready track that drops before its sibling connects is retried", async (t) => {
   resetMeeting(t);
   invoke("save-openai-key", "test");
@@ -1494,13 +1535,10 @@ test("the device turning local-only during a cold handshake refuses the start", 
 
 test("a policy refusal during a start's token mint keeps its own reason", async (t) => {
   resetMeeting(t);
-  const previousUrl = process.env.OPENWHISPR_API_URL;
-  process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
+  withManagedApi(t);
   t.after(() => {
     setDeviceValues({});
     fetchToken = mintToken;
-    if (previousUrl === undefined) delete process.env.OPENWHISPR_API_URL;
-    else process.env.OPENWHISPR_API_URL = previousUrl;
   });
   const audit = recordMeetingAudit(t);
   const mint = deferred();
@@ -1529,13 +1567,10 @@ test("a policy refusal during a start's token mint keeps its own reason", async 
 
 test("the device turning local-only during a start's token request refuses the start", async (t) => {
   resetMeeting(t);
-  const previousUrl = process.env.OPENWHISPR_API_URL;
-  process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
+  withManagedApi(t);
   t.after(() => {
     setDeviceValues({});
     fetchToken = mintToken;
-    if (previousUrl === undefined) delete process.env.OPENWHISPR_API_URL;
-    else process.env.OPENWHISPR_API_URL = previousUrl;
   });
   const audit = recordMeetingAudit(t);
   const mint = deferred();

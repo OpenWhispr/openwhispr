@@ -307,11 +307,11 @@ export default function NoteEditor({
     state.recordingNoteId === note.id ? state.connectionStartStatus : null
   );
   const handleStartRecording = (): void => {
+    dismissConnectionStartFailure();
     markNoteEdited(note.id);
     onStartRecording();
   };
   const handleRetryConnection = (): void => {
-    dismissConnectionStartFailure();
     handleStartRecording();
   };
   const recordingRefusal = meetingRecordingRefusal(usePolicySnapshot());
@@ -1504,7 +1504,11 @@ export default function NoteEditor({
                 aria-hidden="true"
                 className="w-3 h-3 shrink-0 animate-spin text-foreground/50"
               />
-              <p role="status" className="text-[11px] text-foreground/60 flex-1 truncate">
+              <p
+                role="status"
+                title={t("notes.editor.retryingConnection")}
+                className="text-[11px] text-foreground/60 flex-1 truncate"
+              >
                 {t("notes.editor.retryingConnection")}
               </p>
             </div>
@@ -1521,6 +1525,7 @@ export default function NoteEditor({
               />
               <p
                 role="alert"
+                title={t("notes.editor.connectionStartFailed")}
                 className="text-[11px] text-amber-700 dark:text-warning/90 flex-1 truncate"
               >
                 {t("notes.editor.connectionStartFailed")}
@@ -1528,7 +1533,8 @@ export default function NoteEditor({
               <button
                 type="button"
                 onClick={handleRetryConnection}
-                className="shrink-0 rounded-sm text-[11px] font-medium text-amber-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 dark:text-warning/90"
+                disabled={isProcessing}
+                className="shrink-0 rounded-sm text-[11px] font-medium text-amber-700 hover:underline disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 dark:text-warning/90"
               >
                 {t("notes.editor.retryConnection")}
               </button>

@@ -545,16 +545,26 @@ const isConnectionStatusShown = (noteId: number | null | undefined): boolean =>
 /** The note's editor shows its connection notice while mounted; leaving the note ends a failed one. */
 export function watchConnectionStartStatus(noteId: number): () => void {
   connectionStatusViewers.set(noteId, (connectionStatusViewers.get(noteId) ?? 0) + 1);
+  let disposed = false;
   return () => {
+    if (disposed) return;
+    disposed = true;
     const viewers = (connectionStatusViewers.get(noteId) ?? 1) - 1;
     if (viewers > 0) {
       connectionStatusViewers.set(noteId, viewers);
       return;
     }
     connectionStatusViewers.delete(noteId);
-    const state = useMeetingRecordingStore.getState();
-    if (state.connectionStartStatus === "failed" && state.recordingNoteId === noteId)
-      useMeetingRecordingStore.setState({ connectionStartStatus: null });
+    const current = useMeetingRecordingStore.getState();
+    if (current.connectionStartStatus !== "failed" || current.recordingNoteId !== noteId) return;
+    // Defer clearing past a synchronous StrictMode unmount/remount cycle;
+    // leaving the note for real leaves it with no viewers on the microtask.
+    queueMicrotask(() => {
+      if (connectionStatusViewers.has(noteId)) return;
+      const state = useMeetingRecordingStore.getState();
+      if (state.connectionStartStatus === "failed" && state.recordingNoteId === noteId)
+        useMeetingRecordingStore.setState({ connectionStartStatus: null });
+    });
   };
 }
 
@@ -1338,6 +1348,7 @@ async function startRecordingAttempt(
   let releaseNoteAfterStart = false;
   const setup = meetingRecordingStartCoordinator.runStart(sessionId, async (startOperation) => {
     if (isRecordingFlag || isStartingFlag) return;
+    dismissConnectionStartFailure();
     const refresh = refreshEnterpriseIdentityForUse();
     if (refresh) {
       await refresh;
@@ -1752,8 +1763,26 @@ async function startRecordingAttempt(
         prepareMeetingSystemAudioCapture(initialSystemAudioAccess, beginCapture);
 
       // Held until main connects; capturedAt keeps main's timeline on capture time.
+      // Capped at 30 s of 24 kHz 16-bit PCM so an extended retry cannot overflow
+      // provider socket buffers (Sarvam's 2 MB cap) or grow unbounded.
+      const MAX_STARTUP_AUDIO_BUFFER_BYTES = 30 * 24_000 * 2;
       const pendingMicChunks: { chunk: ArrayBuffer; capturedAt: number }[] = [];
       const pendingSystemChunks: { chunk: ArrayBuffer; capturedAt: number }[] = [];
+      let pendingMicBytes = 0;
+      let pendingSystemBytes = 0;
+      const pushStartupChunk = (
+        queue: { chunk: ArrayBuffer; capturedAt: number }[],
+        bytes: number,
+        chunk: ArrayBuffer
+      ): number => {
+        const copy = chunk.slice(0);
+        queue.push({ chunk: copy, capturedAt: Date.now() });
+        let total = bytes + copy.byteLength;
+        while (total > MAX_STARTUP_AUDIO_BUFFER_BYTES && queue.length > 1) {
+          total -= queue.shift()!.chunk.byteLength;
+        }
+        return total;
+      };
       let socketReady = false;
 
       const micCapturePromise = getMeetingMicConstraints()
@@ -1833,7 +1862,7 @@ async function startRecordingAttempt(
                 window.electronAPI?.meetingTranscriptionSend?.(chunk, "mic");
                 return;
               }
-              pendingMicChunks.push({ chunk: chunk.slice(0), capturedAt: Date.now() });
+              pendingMicBytes = pushStartupChunk(pendingMicChunks, pendingMicBytes, chunk);
             },
             workletOptions: meetingMicWorkletOptions,
             onSuggestInput2: () => {
@@ -1980,6 +2009,7 @@ async function startRecordingAttempt(
         const failure = {
           isRecording: false,
           isTranscribing: false,
+          recordingStartedAt: null,
           connectionStartStatus: connectionFailed ? ("failed" as const) : null,
           micMuted: false,
         };
@@ -2038,7 +2068,12 @@ async function startRecordingAttempt(
             ? "No microphone is available and system audio capture is unsupported on this device."
             : systemCaptureError?.message ||
                 "No microphone is available and system audio capture could not be started.",
-          { isRecording: false, isTranscribing: false, connectionStartStatus: null }
+          {
+            isRecording: false,
+            isTranscribing: false,
+            recordingStartedAt: null,
+            connectionStartStatus: null,
+          }
         );
         await teardownStart();
         return;
@@ -2343,7 +2378,7 @@ async function startRecordingAttempt(
               window.electronAPI?.meetingTranscriptionSend?.(chunk, "system");
               return;
             }
-            pendingSystemChunks.push({ chunk: chunk.slice(0), capturedAt: Date.now() });
+            pendingSystemBytes = pushStartupChunk(pendingSystemChunks, pendingSystemBytes, chunk);
           },
         });
         systemSource = source;
@@ -2476,12 +2511,18 @@ async function startRecordingAttempt(
       isStartingFlag = false;
       socketReady = true;
 
+      const bufferedChunks = pendingMicChunks.length;
+      const bufferedSystemChunks = pendingSystemChunks.length;
       for (const { chunk, capturedAt } of pendingMicChunks) {
         window.electronAPI?.meetingTranscriptionSend?.(chunk, "mic", capturedAt);
       }
       for (const { chunk, capturedAt } of pendingSystemChunks) {
         window.electronAPI?.meetingTranscriptionSend?.(chunk, "system", capturedAt);
       }
+      pendingMicChunks.length = 0;
+      pendingSystemChunks.length = 0;
+      pendingMicBytes = 0;
+      pendingSystemBytes = 0;
 
       const totalMs = performance.now() - startTime;
       logger.info(
@@ -2489,8 +2530,8 @@ async function startRecordingAttempt(
         {
           systemAudioMode,
           systemAudioStrategy,
-          bufferedChunks: pendingMicChunks.length,
-          bufferedSystemChunks: pendingSystemChunks.length,
+          bufferedChunks,
+          bufferedSystemChunks,
           streamsMs: Math.round(streamsMs),
           totalMs: Math.round(totalMs),
           wasPrepared: isPrepared,
@@ -2511,6 +2552,7 @@ async function startRecordingAttempt(
       reportMeetingError(describeMeetingSetupError(err), {
         isRecording: false,
         isTranscribing: false,
+        recordingStartedAt: null,
         connectionStartStatus: null,
       });
       isRecordingFlag = false;
@@ -2520,9 +2562,10 @@ async function startRecordingAttempt(
   });
   const result = setup
     .finally(async () => {
-      if (releaseNoteAfterStart && args.noteSessionId) {
+      const releaseNoteSessionId = pending.args.noteSessionId ?? args.noteSessionId;
+      if (releaseNoteAfterStart && releaseNoteSessionId) {
         await window.electronAPI
-          .meetingNoteOpenedWithoutRecording?.(args.noteSessionId)
+          .meetingNoteOpenedWithoutRecording?.(releaseNoteSessionId)
           .catch((error: unknown) =>
             logger.warn(
               "Failed to release meeting reminder after startup",

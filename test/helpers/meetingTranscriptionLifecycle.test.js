@@ -297,16 +297,20 @@ test("a stop passes its reason through, owner loss stops as window-lost", async 
   ]);
 });
 
-test("a stop aborts the start it interrupts, and a stop after the start succeeded aborts nothing it uses", async () => {
+test("a stop aborts the start it interrupts, and a stop after the start succeeded still stops cleanly", async () => {
   const startDeferred = createDeferred();
   let startSignal;
+  const stops = [];
   const lifecycle = createMeetingTranscriptionLifecycle({
     start: async ({ signal }) => {
       startSignal = signal;
       await startDeferred.promise;
       return signal.aborted ? { success: false, error: "aborted" } : { success: true };
     },
-    stop: async () => ({ success: true }),
+    stop: async (sessionId, reason) => {
+      stops.push([sessionId, reason]);
+      return { success: true };
+    },
   });
 
   const startPromise = lifecycle.startSession({
@@ -321,6 +325,30 @@ test("a stop aborts the start it interrupts, and a stop after the start succeede
   startDeferred.resolve();
   assert.equal((await startPromise).success, false);
   assert.deepEqual(await stopPromise, { success: true });
+
+  const liveLifecycle = createMeetingTranscriptionLifecycle({
+    start: async ({ signal }) => {
+      startSignal = signal;
+      return { success: true };
+    },
+    stop: async (sessionId, reason) => {
+      stops.push([sessionId, reason]);
+      return { success: true };
+    },
+  });
+  assert.equal(
+    (
+      await liveLifecycle.startSession({
+        sessionId: "meeting-2",
+        ownerWebContents: createOwnerWebContents(),
+        options: {},
+      })
+    ).success,
+    true
+  );
+  assert.equal(startSignal.aborted, false);
+  assert.deepEqual(await liveLifecycle.stopSession("meeting-2", "user"), { success: true });
+  assert.deepEqual(stops, [["meeting-2", "user"]]);
 });
 
 test("onQueued runs once a stop can find the session", async () => {

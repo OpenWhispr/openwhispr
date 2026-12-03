@@ -2,7 +2,11 @@ const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
 const { resolveSarvamMode, sarvamLanguage, sarvamKeyterms } = require("../utils/sarvam");
 const { providerError, providerHttpError, PROVIDER_ERROR_CODES } = require("./providerHttpErrors");
-const { closedBeforeReady } = require("./streamingCloseError");
+const {
+  closedBeforeReady,
+  connectTimeoutError,
+  tagWebSocketError,
+} = require("./streamingCloseError");
 const { downsample24kTo16k } = require("../utils/audioUtils");
 const { captureStartFromDelivery, createMeetingCaptureClock } = require("./meetingCaptureClock");
 
@@ -105,10 +109,7 @@ class SarvamRealtimeStreaming {
     this.ws = ws;
     this.ready = Promise.withResolvers();
     this.timer = setTimeout(
-      () =>
-        this.fail(
-          Object.assign(new Error("Sarvam connection timed out"), { networkCode: "ETIMEDOUT" })
-        ),
+      () => this.fail(connectTimeoutError("Sarvam connection timed out")),
       10000
     );
     ws.on("message", (data) => {
@@ -136,7 +137,7 @@ class SarvamRealtimeStreaming {
       });
       response.on("end", refuse);
     });
-    ws.on("error", (error) => this.fail(error));
+    ws.on("error", (error) => this.fail(tagWebSocketError(error)));
     ws.on("close", (code, reason) => {
       if (!this.closed) this.fail(closeError(code, reason?.toString() ?? ""));
     });

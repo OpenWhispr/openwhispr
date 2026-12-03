@@ -1,6 +1,10 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
-const { closedBeforeReady, tagWebSocketError } = require("./streamingCloseError");
+const {
+  closedBeforeReady,
+  connectTimeoutError,
+  tagWebSocketError,
+} = require("./streamingCloseError");
 const { i18nMain } = require("./i18nMain");
 const {
   DEFAULT_OPENAI_REALTIME_MODEL,
@@ -49,9 +53,7 @@ async function createSocketWithTimeout(createSocket, timeoutMs, controller) {
     timer = setTimeout(() => {
       controller.abort();
       socketPromise.then((socket) => socket?.close?.()).catch(() => {});
-      reject(
-        Object.assign(new Error("Realtime socket setup timeout"), { networkCode: "ETIMEDOUT" })
-      );
+      reject(connectTimeoutError("Realtime socket setup timeout"));
     }, timeoutMs);
   });
   try {
@@ -206,24 +208,21 @@ class OpenAIRealtimeStreaming {
       this.connectionTimeout = setTimeout(() => {
         this.isConnecting = false;
         this.cleanup();
-        reject(
-          this._setupError ??
-            Object.assign(new Error(`${this.providerLabel} connection timeout`), {
-              networkCode: "ETIMEDOUT",
-            })
-        );
+        reject(this._setupError ?? connectTimeoutError(`${this.providerLabel} connection timeout`));
       }, this.connectTimeoutMs);
 
       this.ws = ws;
       // A socket this client already let go of (a cancelled or timed-out connect)
-      // still reports its own error and close; neither may reach the callbacks.
+      // still reports its own events; none may reach the callbacks.
       const socket = ws;
 
       this.ws.on("open", () => {
+        if (this.ws !== socket) return;
         debugLogger.debug(`${this.providerLabel} WebSocket opened`, this._logContext());
       });
 
       this.ws.on("message", (data) => {
+        if (this.ws !== socket) return;
         this.handleMessage(data);
       });
 
@@ -489,6 +488,7 @@ class OpenAIRealtimeStreaming {
               // If it never becomes ready, its own error explains why, not a timeout.
               this._setupError ??= error;
             }
+            break;
           }
           this.onError?.(error);
           break;
@@ -694,18 +694,19 @@ class OpenAIRealtimeStreaming {
       })
     );
 
-    if (!this.ws) return { text: this.getFullTranscript() };
-
-    this.isDisconnecting = true;
-
-    if (!commit && this.pendingReject) {
+    if (this.pendingReject) {
       this.pendingReject(new Error("Realtime connection cancelled"));
       this.pendingReject = null;
       this.pendingResolve = null;
+      this.isDisconnecting = true;
       this.cleanup();
       this.isDisconnecting = false;
       return { text: this.getFullTranscript() };
     }
+
+    if (!this.ws) return { text: this.getFullTranscript() };
+
+    this.isDisconnecting = true;
 
     if (this.ws.readyState === WebSocket.CONNECTING) {
       this.ws.once("open", () => this.ws?.close());

@@ -299,13 +299,71 @@ test("retry progress belongs to the starting note, and the open note shows exhau
   assert.equal(state().connectionStartStatus, "retrying");
   await session.finish(EXHAUSTED);
   assert.equal(state().isRecording, false);
+  assert.equal(state().recordingStartedAt, null);
   assert.equal(state().connectionStartStatus, "failed");
   assert.equal(state().recordingNoteId, 23);
   assert.equal(state().error, null, "the note says it with Retry; a toast would say it twice");
   assert.deepEqual(session.releasedNotes, ["reminder-23"]);
   assert.equal(session.resources().stoppedTracks, 1);
   leaveNote();
+  await Promise.resolve();
   assert.equal(state().connectionStartStatus, null, "leaving the note ends its notice");
+});
+
+test("watchConnectionStartStatus survives a StrictMode mount/unmount/remount and is idempotent", async (t) => {
+  const session = await pendingStartup(t, { noteArgs: { noteId: 26 } });
+  const state = session.store.useMeetingRecordingStore.getState;
+  await session.finish(EXHAUSTED);
+  assert.equal(state().connectionStartStatus, "failed");
+
+  // StrictMode runs mount -> cleanup -> mount synchronously before microtasks.
+  const firstMount = session.store.watchConnectionStartStatus(26);
+  firstMount();
+  firstMount(); // Idempotent: a second call must not decrement a later viewer.
+  const secondMount = session.store.watchConnectionStartStatus(26);
+  await Promise.resolve();
+  assert.equal(
+    state().connectionStartStatus,
+    "failed",
+    "opening a failed note later survives StrictMode double-mount"
+  );
+
+  // Real navigation unmounts without remounting, clearing the banner on the microtask.
+  secondMount();
+  await Promise.resolve();
+  assert.equal(state().connectionStartStatus, null);
+});
+
+test("a retry that succeeds clears the reconnecting notice without releasing the reminder", async (t) => {
+  const session = await pendingStartup(t, {
+    noteArgs: { noteId: 27, noteSessionId: "reminder-27" },
+  });
+  const state = session.store.useMeetingRecordingStore.getState;
+  session.retrying();
+  assert.equal(state().connectionStartStatus, "retrying");
+  await session.finish(CONNECTED);
+  assert.equal(state().isRecording, true);
+  assert.equal(state().connectionStartStatus, null);
+  assert.deepEqual(session.releasedNotes, []);
+});
+
+test("startup mic audio buffer caps at 30 seconds across long retries, keeping the newest speech", async (t) => {
+  const session = await pendingStartup(t, { noteArgs: { noteId: 28 } });
+  // Push 16 chunks of 100 KB (1.6 MB total > 1.44 MB cap); oldest chunks must be dropped.
+  const chunkSamples = new Array(50_000).fill(0);
+  for (let i = 1; i <= 16; i++) {
+    chunkSamples[0] = i;
+    session.speak(chunkSamples);
+  }
+  await session.finish(CONNECTED);
+  const micSent = session.sent.filter((_, index) => session.sources[index] === "mic");
+  const totalBytes = micSent.reduce((sum, samples) => sum + samples.length * 2, 0);
+  assert.ok(
+    totalBytes <= 30 * 24_000 * 2,
+    `buffered bytes (${totalBytes}) must stay under 30s cap`
+  );
+  assert.equal(micSent[micSent.length - 1][0], 16, "most recent chunk is retained");
+  assert.ok(micSent[0][0] > 1, "oldest chunks were evicted");
 });
 
 for (const [label, result, expectedError] of [

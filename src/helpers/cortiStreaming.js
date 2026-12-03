@@ -1,6 +1,10 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
-const { closedBeforeReady } = require("./streamingCloseError");
+const {
+  closedBeforeReady,
+  connectTimeoutError,
+  tagWebSocketError,
+} = require("./streamingCloseError");
 
 const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 30000;
@@ -123,16 +127,13 @@ class CortiStreaming {
 
       this.connectionTimeout = setTimeout(() => {
         this.cleanup();
-        reject(
-          Object.assign(new Error("Corti WebSocket connection timeout"), {
-            networkCode: "ETIMEDOUT",
-          })
-        );
+        reject(connectTimeoutError("Corti WebSocket connection timeout"));
       }, WEBSOCKET_TIMEOUT_MS);
 
       const ws = new WebSocket(url);
       this.ws = ws;
       ws.on("open", () => {
+        if (ws !== this.ws) return;
         debugLogger.debug("Corti WebSocket connected, sending config");
         ws.send(JSON.stringify({ type: "config", configuration }));
       });
@@ -151,6 +152,7 @@ class CortiStreaming {
 
     ws.on("error", (error) => {
       if (ws !== this.ws) return;
+      tagWebSocketError(error);
       const wasActive = this.isConnected;
       debugLogger.error("Corti WebSocket error", { error: error.message });
       this.cleanup();
@@ -497,6 +499,16 @@ class CortiStreaming {
   }
 
   async disconnect({ commit = true } = {}) {
+    if (this.pendingReject) {
+      this.pendingReject(new Error("Realtime connection cancelled"));
+      this.pendingReject = null;
+      this.pendingResolve = null;
+      this.isDisconnecting = true;
+      const result = { text: this.accumulatedText };
+      this.cleanup();
+      this.isDisconnecting = false;
+      return result;
+    }
     if (!this.ws) {
       // A stop before the socket exists must not leave the start's held audio behind.
       this.cleanup();

@@ -2395,13 +2395,17 @@ if (gotSingleInstanceLock) {
     performSyncTeardown();
     Promise.allSettled([
       sidecarRegistry.shutdownAll(),
-      // A meeting still connecting would otherwise go live after the log closed.
+      // Stop in-flight meeting starts before closing the audit log so a start
+      // finishing on quit cannot write a new session after closeOpenSession().
       Promise.race([
-        ipcHandlers?.stopMeetingStartsForQuit?.(),
-        new Promise((resolve) => setTimeout(resolve, 1500)),
-      ]),
-      Promise.race([
-        meetingAuditLog?.closeOpenSession(),
+        (() => {
+          const stopStarts = ipcHandlers?.stopMeetingStartsForQuit?.();
+          return stopStarts
+            ? Promise.resolve(stopStarts)
+                .catch(() => {})
+                .then(() => meetingAuditLog?.closeOpenSession?.())
+            : meetingAuditLog?.closeOpenSession?.();
+        })(),
         new Promise((resolve) => setTimeout(resolve, 1500)),
       ]),
       Promise.race([

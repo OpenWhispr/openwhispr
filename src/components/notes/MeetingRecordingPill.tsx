@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { MicOff, Square } from "../icons";
+import { Loader2, MicOff, Square } from "../icons";
 import { stopRecording, useMeetingRecordingStore } from "../../stores/meetingRecordingStore";
 import { cn } from "../lib/utils";
 import { isControlPanelWindow } from "../../utils/windowContext";
@@ -40,6 +40,9 @@ export default function MeetingRecordingPill({
   const micLevel = useMeetingRecordingStore((s) => s.currentMicLevel);
   const micCaptureStatus = useMeetingRecordingStore((s) => s.micCaptureStatus);
   const micMuted = useMeetingRecordingStore((s) => s.micMuted);
+  const isRetryingConnection = useMeetingRecordingStore(
+    (s) => s.connectionStartStatus === "retrying"
+  );
   const isWaitingForMic =
     !micMuted && (micCaptureStatus === "reconnecting" || micCaptureStatus === "unavailable");
   const [isStopping, setIsStopping] = useState(false);
@@ -97,7 +100,13 @@ export default function MeetingRecordingPill({
             "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/30"
           )}
         >
-          {micMuted ? (
+          {isRetryingConnection ? (
+            <Loader2
+              aria-hidden="true"
+              size={14}
+              className="shrink-0 animate-spin text-foreground/60"
+            />
+          ) : micMuted ? (
             <MicOff size={14} className="text-amber-600 dark:text-amber-400" />
           ) : (
             <div className="flex items-end gap-0.75 h-4">
@@ -117,11 +126,13 @@ export default function MeetingRecordingPill({
             id={descriptionId}
             className="text-xs font-medium text-foreground/80 truncate max-w-[12rem]"
           >
-            {micMuted
-              ? t("notes.meetingPill.micMuted")
-              : isWaitingForMic
-                ? t("notes.meetingPill.waitingForMicrophone")
-                : title}
+            {isRetryingConnection
+              ? t("notes.editor.retryingConnection")
+              : micMuted
+                ? t("notes.meetingPill.micMuted")
+                : isWaitingForMic
+                  ? t("notes.meetingPill.waitingForMicrophone")
+                  : title}
           </span>
         </button>
 

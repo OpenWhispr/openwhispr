@@ -105,3 +105,15 @@ test("a session that expires mid-recording is explained without a Sign in action
   assert.equal(toast.description, i18n.t("notes.meeting.signInExpired"));
   assert.equal(toast.actions, undefined);
 });
+
+test("exhausted connection retries while the note isn't open toast the translated notice without Sign in", async (t) => {
+  const { toast, i18n } = await startWithResult(t, {
+    success: false,
+    code: "MEETING_CONNECTION_RETRIES_EXHAUSTED",
+    error: "OpenAI Realtime connection timeout",
+  });
+
+  assert.ok(i18n.exists("notes.editor.connectionStartFailed"));
+  assert.equal(toast.description, i18n.t("notes.editor.connectionStartFailed"));
+  assert.equal(toast.actions, undefined);
+});

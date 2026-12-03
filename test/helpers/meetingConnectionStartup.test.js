@@ -4,6 +4,7 @@ const {
   connectMeetingWithRetry,
   isTransientMeetingConnectionError,
 } = require("../../src/helpers/meetingConnectionStartup");
+const { createServerTokenPoster } = require("../../src/helpers/realtimeTokenProviders");
 
 const failure = (fields, message = "failed") => Object.assign(new Error(message), fields);
 const fast = { retryDelays: [1, 1] };
@@ -20,10 +21,14 @@ test("transport failures from every meeting provider are worth a fresh connectio
     failure({ code: "PROVIDER_UNAVAILABLE" }),
     failure({ code: "PROVIDER_UNREACHABLE", cause: failure({ code: "ECONNRESET" }) }),
     failure({ code: "NETWORK_ERROR", networkCode: "UND_ERR_SOCKET" }), // a token request
+    failure({ code: "NETWORK_ERROR", networkCode: "TimeoutError" }),
+    failure({ code: "NETWORK_ERROR", cause: failure({ code: "ECONNRESET" }) }),
+    failure({ code: "PROXY_FAILED", cause: failure({ code: "ETIMEDOUT" }) }),
     failure({ status: 503 }, "Token request failed: 503"),
     failure({}, "Unexpected server response: 502"),
     failure({}, "net::ERR_CONNECTION_RESET"),
     failure({}, "net::ERR_INTERNET_DISCONNECTED"),
+    failure({}, "net::ERR_HTTP2_PROTOCOL_ERROR"),
     failure({ cause: failure({ code: "UND_ERR_CONNECT_TIMEOUT" }) }, "fetch failed"),
   ])
     assert.equal(isTransientMeetingConnectionError(error), true, error.message);
@@ -38,6 +43,15 @@ test("refusals and unknown failures surface at once", () => {
     failure({ code: "PROVIDER_AUTH_FAILED" }),
     failure({ code: "PROVIDER_RATE_LIMITED" }),
     failure({ code: "PROVIDER_UNREACHABLE", cause: failure({ code: "CERT_HAS_EXPIRED" }) }),
+    failure({
+      code: "PROVIDER_UNREACHABLE",
+      cause: failure({ code: "SELF_SIGNED_CERT_IN_CHAIN" }),
+    }),
+    failure({
+      code: "PROVIDER_UNREACHABLE",
+      cause: failure({ code: "ERR_TLS_CERT_ALTNAME_INVALID" }),
+    }),
+    failure({ code: "PROXY_FAILED", cause: failure({ code: "CERT_UNTRUSTED" }) }),
     failure({ status: 401 }, "Token request failed: 401"),
     failure({}, "Unexpected server response: 401"),
     failure({}, "net::ERR_ABORTED"),
@@ -71,6 +85,7 @@ test("running out of attempts keeps what the renderer needs to word the last fai
       code: "NETWORK_ERROR",
       networkCode: "EAI_AGAIN",
       messageKey: "streaming.errors.cloudUnreachable.dnsBlocked",
+      messageParams: { provider: "ElevenLabs" },
       status: 503,
     },
     "getaddrinfo EAI_AGAIN"
@@ -87,6 +102,7 @@ test("running out of attempts keeps what the renderer needs to word the last fai
       assert.equal(error.code, "MEETING_CONNECTION_RETRIES_EXHAUSTED");
       assert.equal(error.message, "getaddrinfo EAI_AGAIN");
       assert.equal(error.messageKey, "streaming.errors.cloudUnreachable.dnsBlocked");
+      assert.deepEqual(error.messageParams, { provider: "ElevenLabs" });
       assert.equal(error.networkCode, "EAI_AGAIN");
       assert.equal(error.status, 503);
       assert.equal(error.cause, last);
@@ -170,24 +186,34 @@ test("a stop during the wait before a retry ends the start without another attem
 });
 
 test("retries end at the budget, cutting an attempt that runs past it", async () => {
-  let attempts = 0;
-  const startedAt = Date.now();
-  await assert.rejects(
-    connectMeetingWithRetry(
-      (signal) => {
-        attempts++;
-        if (attempts === 1) return Promise.reject(failure({ networkCode: "ETIMEDOUT" }));
-        // A retry that hangs is ended by the budget, not left to its own timeout.
-        return new Promise((_, reject) =>
-          signal.addEventListener("abort", () => reject(signal.reason), { once: true })
-        );
-      },
-      { retryDelays: [1, 1], retryBudgetMs: 2_300, signal: new AbortController().signal }
-    ),
-    { code: "MEETING_CONNECTION_RETRIES_EXHAUSTED", networkCode: "ETIMEDOUT" }
-  );
-  assert.equal(attempts, 2);
-  assert.ok(Date.now() - startedAt < 4_000);
+  for (const abortShape of [
+    (signal) => signal.reason,
+    () => new DOMException("The operation was aborted", "AbortError"),
+    () => new Error("net::ERR_ABORTED"),
+    () => new Error("Realtime connection cancelled"),
+  ]) {
+    let attempts = 0;
+    await assert.rejects(
+      connectMeetingWithRetry(
+        (signal) => {
+          attempts++;
+          if (attempts === 1) return Promise.reject(failure({ networkCode: "ETIMEDOUT" }));
+          // A retry that hangs is ended by the budget, not left to its own timeout.
+          return new Promise((_, reject) =>
+            signal.addEventListener("abort", () => reject(abortShape(signal)), { once: true })
+          );
+        },
+        {
+          retryDelays: [1, 1],
+          retryBudgetMs: 60,
+          minRetryWindowMs: 20,
+          signal: new AbortController().signal,
+        }
+      ),
+      { code: "MEETING_CONNECTION_RETRIES_EXHAUSTED", networkCode: "ETIMEDOUT" }
+    );
+    assert.equal(attempts, 2);
+  }
 });
 
 test("the first attempt keeps its own timeouts, and no retry starts without room to finish", async () => {
@@ -213,4 +239,67 @@ test("the first attempt keeps its own timeouts, and no retry starts without room
     { retryDelays: [1, 1], retryBudgetMs: 10, signal: new AbortController().signal }
   );
   assert.equal(result, "slow but connected");
+});
+
+test("cyclic error causes never overflow transient classification", () => {
+  const cyclic = failure({ code: "PROXY_FAILED" });
+  cyclic.cause = cyclic;
+  assert.equal(isTransientMeetingConnectionError(cyclic), false);
+});
+
+test("createServerTokenPoster rethrows aborts directly instead of wrapping them as NETWORK_ERROR", async () => {
+  let logged = 0;
+  const postServerToken = createServerTokenPoster({
+    getApiUrl: () => "https://api.openwhispr.test",
+    getAuthHeader: async () => ({ Authorization: "Bearer test" }),
+    proxyFetch: (_url, { signal }) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener(
+          "abort",
+          () => reject(new DOMException("This operation was aborted", "AbortError")),
+          { once: true }
+        );
+      }),
+    withPolicyHeaders: (headers) => headers,
+    classifyAndLog: () => {
+      logged++;
+      return {
+        code: "AbortError",
+        messageKey: "streaming.errors.cloudUnreachable.timeout",
+        isNetworkError: true,
+      };
+    },
+  });
+
+  // 1. User cancel surfaces AbortError without logging a network failure.
+  const userCancel = new AbortController();
+  setImmediate(() => userCancel.abort());
+  await assert.rejects(
+    connectMeetingWithRetry((signal) => postServerToken("/api/token", {}, { signal }), {
+      ...fast,
+      signal: userCancel.signal,
+    }),
+    { name: "AbortError" }
+  );
+  assert.equal(logged, 0);
+
+  // 2. Budget expiry during token retry exhausts with attempt 1's transient error.
+  let attempts = 0;
+  await assert.rejects(
+    connectMeetingWithRetry(
+      (signal) => {
+        attempts++;
+        if (attempts === 1) return Promise.reject(failure({ code: "ECONNREFUSED" }, "refused"));
+        return postServerToken("/api/token", {}, { signal });
+      },
+      {
+        retryDelays: [1, 1],
+        retryBudgetMs: 60,
+        minRetryWindowMs: 20,
+        signal: new AbortController().signal,
+      }
+    ),
+    { code: "MEETING_CONNECTION_RETRIES_EXHAUSTED", message: "refused" }
+  );
+  assert.equal(logged, 0);
 });

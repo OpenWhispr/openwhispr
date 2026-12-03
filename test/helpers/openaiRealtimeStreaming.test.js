@@ -104,7 +104,7 @@ test("a preconfigured session's refusal before ready is reported immediately", a
   assert.equal(socket.readyState, WS.CLOSED);
 });
 
-test("an OpenAI-compatible server that refuses one session field can still become ready", async (t) => {
+test("an OpenAI-compatible server that refuses one session field can still become ready without firing onError", async (t) => {
   const Streaming = (await load()).default;
   const socket = makeFakeSocket(WS.OPEN);
   const streaming = new Streaming();
@@ -121,7 +121,76 @@ test("an OpenAI-compatible server that refuses one session field can still becom
   socket.emit("message", JSON.stringify({ type: "session.updated" }));
   await pending;
   assert.equal(streaming.isConnected, true);
-  assert.deepEqual(errors, ["Unknown parameter: noise_reduction"]);
+  assert.deepEqual(
+    errors,
+    [],
+    "pre-ready server error must not fire onError and auto-stop dictation"
+  );
+});
+
+test("enterprise socket setup failures preserve transient classification through redaction", async () => {
+  const Streaming = (await load()).default;
+  const { isTransientMeetingConnectionError } =
+    await import("../../src/helpers/meetingConnectionStartup.js");
+  for (const raw of [
+    Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }),
+    }),
+    Object.assign(new Error("Enterprise proxy connection failed"), {
+      code: "PROXY_FAILED",
+      cause: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }),
+    }),
+    new DOMException("signal timed out", "TimeoutError"),
+    new Error("net::ERR_CONNECTION_RESET"),
+    Object.assign(new Error("Upstream bad gateway"), { status: 503 }),
+  ]) {
+    const error = await new Streaming()
+      .connect({
+        mode: "enterprise",
+        createSocket: async () => {
+          throw raw;
+        },
+      })
+      .catch((rejection) => rejection);
+    assert.notEqual(error.message, raw.message, "enterprise error message stays redacted");
+    assert.equal(isTransientMeetingConnectionError(error), true, raw.message);
+  }
+});
+
+test("createSocketWithTimeout tags socket setup timeouts as transient ETIMEDOUT", async () => {
+  const Streaming = (await load()).default;
+  let aborted = false;
+  const error = await new Streaming()
+    .connect({
+      apiKey: "test",
+      connectTimeoutMs: 10,
+      createSocket: (signal) =>
+        new Promise(() => {
+          signal.addEventListener("abort", () => {
+            aborted = true;
+          });
+        }),
+    })
+    .catch((rejection) => rejection);
+  assert.equal(aborted, true);
+  assert.equal(error.networkCode, "ETIMEDOUT");
+  assert.equal(error.code, undefined);
+});
+
+test("a socket let go of during its handshake ignores late messages too", async () => {
+  const Streaming = (await load()).default;
+  const socket = makeFakeSocket(WS.OPEN);
+  const streaming = new Streaming();
+  const reported = [];
+  streaming.onError = (error) => reported.push(error.message);
+  const pending = streaming.connect({ apiKey: "test", createSocket: async () => socket });
+  await new Promise((resolve) => setImmediate(resolve));
+  await streaming.disconnect({ commit: false });
+  await assert.rejects(pending, { message: "Realtime connection cancelled" });
+  socket.emit("message", JSON.stringify({ type: "session.updated" }));
+  socket.emit("message", JSON.stringify({ type: "error", error: { message: "late error" } }));
+  assert.equal(streaming.isConnected, false);
+  assert.deepEqual(reported, []);
 });
 
 test("a refused session configuration that never becomes ready reports the refusal", async () => {

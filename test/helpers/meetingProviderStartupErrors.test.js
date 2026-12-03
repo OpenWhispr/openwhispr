@@ -10,6 +10,7 @@ const { WebSocketServer } = require("ws");
 const DeepgramStreaming = require("../../src/helpers/deepgramStreaming");
 const AssemblyAiStreaming = require("../../src/helpers/assemblyAiStreaming");
 const CortiStreaming = require("../../src/helpers/cortiStreaming");
+const ElevenLabsStreaming = require("../../src/helpers/elevenLabsStreaming");
 const { SarvamMeetingStreaming } = require("../../src/helpers/sarvamRealtimeStreaming");
 const { isTransientMeetingConnectionError } = require("../../src/helpers/meetingConnectionStartup");
 
@@ -35,9 +36,9 @@ async function silentServer(t) {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => {
+  t.after(async () => {
     for (const socket of sockets) socket.destroy();
-    server.close();
+    await new Promise((resolve) => server.close(resolve));
   });
   return `ws://127.0.0.1:${server.address().port}`;
 }
@@ -178,3 +179,50 @@ test("Sarvam: a socket that drops before the session begins is a transport failu
   assert.equal(error.networkCode, "ECONNRESET");
   assert.equal(isTransientMeetingConnectionError(error), true);
 });
+
+for (const [label, closeFn, transient] of [
+  ["abnormal drop (1006)", (socket) => setImmediate(() => socket._socket.destroy()), true],
+  ["intentional refusal (1008)", (socket) => socket.close(1008, "Unauthorized"), false],
+]) {
+  test(`ElevenLabs: ${label} before session_started is ${transient ? "" : "not "}retried`, async (t) => {
+    const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await once(server, "listening");
+    server.on("connection", closeFn);
+    t.after(() => closeServer(server));
+    const streaming = new ElevenLabsStreaming();
+    releaseClient(t, streaming);
+    streaming.buildWebSocketUrl = () => `ws://127.0.0.1:${server.address().port}`;
+    const error = await streaming.connect({ apiKey: "test-key" }).catch((rejection) => rejection);
+    assert.equal(isTransientMeetingConnectionError(error), transient);
+  });
+}
+
+for (const [name, Client, connectOptions] of [
+  ["Deepgram", DeepgramStreaming, { token: "token" }],
+  ["AssemblyAI", AssemblyAiStreaming, { token: "token" }],
+  ["Corti", CortiStreaming, { token: "token", environment: "eu", tenant: "base" }],
+]) {
+  test(`${name}: cancelling mid-handshake (commit false, commit true, or after cleanupAll) settles connect`, async (t) => {
+    for (const cancel of [
+      (s) => s.disconnect({ commit: false }),
+      (s) => s.disconnect(),
+      (s) => {
+        s.cleanupAll?.();
+        return s.disconnect({ commit: false });
+      },
+    ]) {
+      const url = await silentServer(t);
+      const streaming = new Client();
+      releaseClient(t, streaming);
+      streaming.buildWebSocketUrl = () => url;
+      const reported = [];
+      streaming.onError = (error) => reported.push(error.message);
+      const pending = streaming.connect(connectOptions);
+      await settle();
+      await cancel(streaming);
+      await assert.rejects(pending, { message: "Realtime connection cancelled" });
+      await settle();
+      assert.deepEqual(reported, []);
+    }
+  });
+}
