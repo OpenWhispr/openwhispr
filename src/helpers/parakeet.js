@@ -42,6 +42,7 @@ const {
   getModelType,
   isSherpaLocalProvider,
 } = require("./parakeetModelInfo");
+const { installBundle, discardStaging, stagedBytes } = require("./qwen3AsrBundle");
 
 // Room a download reserves: the archive plus its unpacked model while both exist.
 const PARAKEET_DISK_SPACE_FACTOR = 2.5;
@@ -485,8 +486,7 @@ class ParakeetManager {
       await fsPromises.mkdir(modelsDir, { recursive: true });
 
       // A bundle resumes from what an earlier attempt verified, so only the rest needs room.
-      const alreadyStaged =
-        modelType === "qwen3-asr" ? await require("./qwen3AsrBundle").stagedBytes(modelPath) : 0;
+      const alreadyStaged = modelType === "qwen3-asr" ? await stagedBytes(modelPath) : 0;
       const requiredSpace = Math.max(
         0,
         parakeetDownloadSpace(modelConfig.size, modelType, PARAKEET_DISK_SPACE_FACTOR) -
@@ -517,7 +517,7 @@ class ParakeetManager {
       };
       let archiveReady = false;
       if (modelType === "qwen3-asr") {
-        await require("./qwen3AsrBundle").installBundle(modelConfig, modelPath, {
+        await installBundle(modelConfig, modelPath, {
           download: downloadFile,
           signal,
           onProgress,
@@ -655,9 +655,7 @@ class ParakeetManager {
       if (error.isAbort || signal.aborted) {
         await fsPromises.unlink(archivePath).catch(() => {});
         if (modelType === "qwen3-asr") {
-          await require("./qwen3AsrBundle")
-            .discardStaging(modelPath)
-            .catch(() => {});
+          await discardStaging(modelPath).catch(() => {});
         }
         throw Object.assign(new Error("Download interrupted by user"), {
           code: "DOWNLOAD_CANCELLED",

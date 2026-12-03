@@ -20,6 +20,7 @@ const { createAbortError } = require("./abortError");
 const sidecarPidFile = require("./sidecarPidFile");
 const { parseOfflineMessage, createOnlineAccumulator } = require("./parakeetWsResult");
 const { getModelType, getSherpaModelType } = require("./parakeetModelInfo");
+const { decoderArgs } = require("./qwen3AsrBundle");
 const { pcm16ToFloat32 } = require("../utils/audioUtils");
 const {
   computeTranscriptionTimeoutMs,
@@ -268,7 +269,7 @@ class ParakeetWsServer {
 
     const qwen = getModelType(modelName) === "qwen3-asr";
     const modelArgs = qwen
-      ? require("./qwen3AsrBundle").decoderArgs(modelDir)
+      ? decoderArgs(modelDir)
       : getModelType(modelName) === "cohere-transcribe"
         ? [
             `--cohere-transcribe-encoder=${path.join(modelDir, "encoder.int8.onnx")}`,

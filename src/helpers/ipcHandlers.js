@@ -10063,7 +10063,7 @@ class IPCHandlers {
         debugLogger.debug("Fourier pilot not requested", { reason }, "transcription");
         return {};
       };
-      if (language?.toLowerCase() !== "en") return drop("language");
+      if (language?.toLowerCase().split(/[-_]/)[0] !== "en") return drop("language");
       if (bearerAccountId(authHeader) !== accountId) return drop("account");
       const offer = fourierOffer?.accountId === accountId ? fourierOffer : null;
       const age = offer ? Date.now() - offer.at : Infinity;

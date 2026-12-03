@@ -79,7 +79,9 @@ async function publish(staging, target) {
   try {
     renameWithRetry(staging, target);
   } catch (installError) {
-    renameWithRetry(old, target);
+    try {
+      renameWithRetry(old, target);
+    } catch {}
     throw installError;
   }
   await fs.rm(old, { recursive: true, force: true }).catch(() => {});
