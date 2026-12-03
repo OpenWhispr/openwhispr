@@ -14,7 +14,7 @@ import { Text } from '@/components/ui/Text';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
 import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { SystemIcon } from '@/components/ui/SystemIcon';
-import { readableInset } from '@/components/ui/readableColumn';
+import { contentReadableInset } from '@/components/ui/horizontalSafeArea';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { useSheetDragToDismiss } from '@/hooks/useSheetDragToDismiss';
 
@@ -67,8 +67,9 @@ export function FormSheet({
 }: FormSheetProps) {
   const insets = useSafeAreaInsets();
   // A wide window (the iPhone Duo's inner display sideways, an iPad) gets a centred sheet rather
-  // than one stretched edge to edge.
-  const sideInset = readableInset(useWindowDimensions().width);
+  // than one stretched edge to edge, and the sheet stays out of the side safe areas (the Duo's
+  // outer display keeps its status cluster in a column down the right edge).
+  const columnInset = contentReadableInset(useWindowDimensions().width, insets);
   const keyboardHeight = useKeyboardHeight(visible);
   const { dragGesture, sheetStyle } = useSheetDragToDismiss(visible, onClose);
 
@@ -94,8 +95,8 @@ export function FormSheet({
           style={[
             {
               position: 'absolute',
-              left: sideInset,
-              right: sideInset,
+              left: insets.left + columnInset,
+              right: insets.right + columnInset,
               bottom: 0,
               top: insets.top + SHEET_TOP_PEEK,
               borderTopLeftRadius: SHEET_RADIUS,

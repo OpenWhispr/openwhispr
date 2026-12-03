@@ -8,7 +8,6 @@ import {
   Platform,
   ActivityIndicator,
   Alert,
-  useWindowDimensions,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -120,7 +119,8 @@ import {
   groupTranscriptSegments,
   type TranscriptBlock,
 } from '@/lib/diarization/transcriptDisplay';
-import { readableColumn, readableInset } from '@/components/ui/readableColumn';
+import { readableColumn } from '@/components/ui/readableColumn';
+import { useReadableInset } from '@/components/ui/horizontalSafeArea';
 
 const NOTE_EDITOR_BOTTOM_PADDING = 180;
 const NOTE_EDITOR_KEYBOARD_BOTTOM_PADDING = 8;
@@ -270,7 +270,7 @@ export default function NoteEditorScreen({
   const [awaitingConnectionCheck, setAwaitingConnectionCheck] = useState(0);
   const keyboardHeight = useKeyboardHeight();
   const insets = useSafeAreaInsets();
-  const { width: windowWidth } = useWindowDimensions();
+  const columnInset = useReadableInset();
 
   const contentRef = useRef(content);
   contentRef.current = content;
@@ -1317,7 +1317,7 @@ export default function NoteEditorScreen({
   // The tab bar is hidden on the note editor, so the pill sits on the home-indicator inset.
   const askPillBottom = insets.bottom + ASK_PILL_GAP;
   // The pill lines up with the note's text column, which a wide window centres.
-  const askPillSide = readableInset(windowWidth) + 20;
+  const askPillSide = columnInset + 20;
   // Uploads can be lectures or voice memos, so only meetings get meeting-worded shortcuts.
   const chatSuggestions = getNoteChatSuggestions(
     usesSegmentTranscript && note?.noteType !== 'upload',
@@ -1657,7 +1657,7 @@ export default function NoteEditorScreen({
           }
           style={{
             position: 'absolute',
-            right: 20,
+            right: columnInset + 20,
             bottom: FAB_BOTTOM,
             width: 56,
             height: 56,

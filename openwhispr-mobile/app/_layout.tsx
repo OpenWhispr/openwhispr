@@ -1,6 +1,6 @@
 import '../global.css';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, useColorScheme } from 'react-native';
+import { AppState, useColorScheme, type ColorSchemeName } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Stack, router, useSegments } from 'expo-router';
@@ -52,6 +52,7 @@ import { startKeyboardDirectOutbox } from '@/lib/keyboardDirectOutbox';
 import { startKeyboardFullAccessProbe } from '@/lib/keyboardFullAccessProbe';
 import { OpenWhisprSuperwallProvider } from '@/components/superwall/OpenWhisprSuperwallProvider';
 import { eraseProviderCredentialsFromPreviousInstall } from '@/services/providers/ProviderCredentials';
+import { useHorizontalSafeAreaStyle } from '@/components/ui/horizontalSafeArea';
 
 initSentry();
 initAppsFlyer();
@@ -244,39 +245,7 @@ function RootLayout() {
     // Once onboarding is done, an explicit sign-out still lands on AuthScreen.
     if (!onboardingFinished) return <OnboardingFlow />;
     if (!user && !isGuest) return <AuthScreen />;
-    return (
-      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-        <Stack screenOptions={{ headerShown: false }}>
-          {/* Returning Home from outside the tabs replaces the root screen; suppress
-              the default slide so reopening to Home doesn't animate as if navigating. */}
-          <Stack.Screen name="index" options={{ animation: 'none' }} />
-          <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
-          <Stack.Screen
-            name="(account)"
-            options={{ animation: 'slide_from_right', gestureEnabled: true }}
-          />
-          <Stack.Screen
-            name="auth"
-            options={{
-              presentation: 'modal',
-              animation: 'slide_from_bottom',
-              gestureEnabled: true,
-            }}
-          />
-          {/* A self-contained recovery task with its own Close, not a drill-down —
-              same modal shape as auth. Declared rather than left to the navigator's
-              defaults so the presentation is ours and cannot drift. */}
-          <Stack.Screen
-            name="keyboard-full-access"
-            options={{
-              presentation: 'modal',
-              animation: 'slide_from_bottom',
-              gestureEnabled: true,
-            }}
-          />
-        </Stack>
-      </ThemeProvider>
-    );
+    return <RootStack colorScheme={colorScheme} />;
   };
 
   return (
@@ -293,6 +262,51 @@ function RootLayout() {
         {showSplash && <AnimatedSplash appReady={appReady} onFinish={() => setShowSplash(false)} />}
       </OpenWhisprSuperwallProvider>
     </GestureHandlerRootView>
+  );
+}
+
+/**
+ * Every screen outside the tabs keeps its content out of the side safe areas. A child of the
+ * root layout, so it reads the insets from the SafeAreaProvider the layout renders.
+ */
+function RootStack({ colorScheme }: { colorScheme: ColorSchemeName | null }): React.JSX.Element {
+  const contentStyle = useHorizontalSafeAreaStyle();
+  return (
+    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+      <Stack screenOptions={{ headerShown: false, contentStyle }}>
+        {/* Returning Home from outside the tabs replaces the root screen; suppress
+            the default slide so reopening to Home doesn't animate as if navigating. */}
+        <Stack.Screen name="index" options={{ animation: 'none' }} />
+        {/* The native tab bar belongs in the side safe area (the Duo's outer display keeps it
+            in the right-hand column), so the tabs pad their own stacks instead. */}
+        <Stack.Screen name="(tabs)" options={{ animation: 'none', contentStyle: undefined }} />
+        <Stack.Screen
+          name="(account)"
+          options={{ animation: 'slide_from_right', gestureEnabled: true }}
+        />
+        {/* Sign-in keeps its gradient edge to edge and insets its own content. */}
+        <Stack.Screen
+          name="auth"
+          options={{
+            contentStyle: undefined,
+            presentation: 'modal',
+            animation: 'slide_from_bottom',
+            gestureEnabled: true,
+          }}
+        />
+        {/* A self-contained recovery task with its own Close, not a drill-down —
+            same modal shape as auth. Declared rather than left to the navigator's
+            defaults so the presentation is ours and cannot drift. */}
+        <Stack.Screen
+          name="keyboard-full-access"
+          options={{
+            presentation: 'modal',
+            animation: 'slide_from_bottom',
+            gestureEnabled: true,
+          }}
+        />
+      </Stack>
+    </ThemeProvider>
   );
 }
 

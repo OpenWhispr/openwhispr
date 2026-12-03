@@ -228,7 +228,9 @@ export default function AuthScreen({
         pointerEvents="none"
       />
       <KeyboardAvoidingView
-        style={styles.flex}
+        // The gradient runs edge to edge; the form stays out of the side safe areas (the Duo's
+        // outer display keeps its status cluster in a column down the right edge).
+        style={[styles.flex, { paddingLeft: insets.left, paddingRight: insets.right }]}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView

@@ -19,6 +19,9 @@ jest.mock('react-native-reanimated', () => ({
   withTiming: jest.fn(),
 }));
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
 jest.mock('@/components/ui/OpenWhisprMark', () => ({ OpenWhisprMark: () => null }));
 
@@ -90,6 +93,31 @@ describe('chat components', () => {
     );
     fireEvent.press(disabled.getByText('Prep me for Design review'));
     expect(onPress).not.toHaveBeenCalled();
+  });
+
+  it('ChatSuggestionChips wraps in a wide window and scrolls on a phone', () => {
+    const suggestions: ChatSuggestion[] = [
+      { label: 'Summarize my meetings this week', prompt: 'Summarize my meetings this week' },
+      { label: 'What did I decide recently?', prompt: 'What did I decide recently?' },
+    ];
+    const ReactNative = require('react-native');
+    const dimensions = jest.spyOn(ReactNative, 'useWindowDimensions');
+    try {
+      dimensions.mockReturnValue({ width: 951, height: 669, scale: 3, fontScale: 1 });
+      const wide = render(
+        <ChatSuggestionChips suggestions={suggestions} onPress={jest.fn()} disabled={false} />,
+      );
+      expect(wide.getByTestId('chat-suggestion-chips-wrapped')).toBeTruthy();
+
+      dimensions.mockReturnValue({ width: 402, height: 874, scale: 3, fontScale: 1 });
+      const phone = render(
+        <ChatSuggestionChips suggestions={suggestions} onPress={jest.fn()} disabled={false} />,
+      );
+      expect(phone.queryByTestId('chat-suggestion-chips-wrapped')).toBeNull();
+      expect(phone.getByText('What did I decide recently?')).toBeTruthy();
+    } finally {
+      dimensions.mockRestore();
+    }
   });
 
   it('ChatConversationRow shows title, preview and opens on press', () => {

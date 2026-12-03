@@ -78,7 +78,7 @@ export function OnboardingShell({
     }
   };
   return (
-    <SafeAreaView className="flex-1 bg-systemBackground" edges={['top', 'bottom']}>
+    <SafeAreaView className="flex-1 bg-systemBackground" edges={['top', 'bottom', 'left', 'right']}>
       <View className="flex-1" style={readableColumn}>
         <View className="flex-row items-center justify-between px-6 pt-2">
           {onBack ? (

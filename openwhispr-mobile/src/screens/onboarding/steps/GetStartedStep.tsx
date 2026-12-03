@@ -23,7 +23,7 @@ export function GetStartedStep() {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-systemBackground" edges={['top', 'bottom']}>
+    <SafeAreaView className="flex-1 bg-systemBackground" edges={['top', 'bottom', 'left', 'right']}>
       <View className="flex-1" style={readableColumn}>
         <View className="flex-1 items-center justify-center gap-5 px-8">
           <OpenWhisprMark size={64} color={DEEP_BLUE} />

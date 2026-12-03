@@ -27,6 +27,10 @@ jest.mock('expo-router', () => {
   };
   return { Stack, useSegments: () => mockSegments };
 });
+// The iPhone Duo's outer display: its status cluster and tab bar sit in a column on the right.
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 76, bottom: 0, left: 0 }),
+}));
 jest.mock('expo-router/unstable-native-tabs', () => {
   const NativeTabs = ({
     hidden,
@@ -79,6 +83,17 @@ describe('Chat stack', () => {
     }
     expect(resolvedOptions('note/actions').title).toBe('Actions');
     expect(resolvedOptions('note/voice-enrollment').title).toBe('Voice Sample');
+  });
+
+  it('keeps every screen content out of the side safe areas', () => {
+    render(<ChatLayout />);
+
+    for (const name of ['index', '[id]', 'history', 'note/[id]', 'note/actions']) {
+      expect(resolvedOptions(name).contentStyle).toMatchObject({
+        paddingLeft: 0,
+        paddingRight: 76,
+      });
+    }
   });
 
   it('hides the native bar on the screens that draw their own header', () => {

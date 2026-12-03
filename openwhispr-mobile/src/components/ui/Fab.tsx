@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { useIsFocused } from 'expo-router/react-navigation';
 import Animated, {
@@ -14,7 +14,7 @@ import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
 import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { Glass } from '@/components/ui/Glass';
 import { TAB_BAR_CLEARANCE } from '@/components/ui/tabBarClearance';
-import { readableInset } from '@/components/ui/readableColumn';
+import { useReadableInset } from '@/components/ui/horizontalSafeArea';
 import { safeHaptics } from '@/lib/utils';
 
 const BRAND = '#007AFF';
@@ -55,11 +55,10 @@ export function Fab({
   onActionPress,
 }: FabProps) {
   const isFocused = useIsFocused();
-  const { width: windowWidth } = useWindowDimensions();
   // The readable column's edge plus the usual margin: 20 pt on a phone; on a wide
   // window (the iPhone Duo's inner display held sideways) it keeps the button by the
   // content and clear of the side tab bar.
-  const right = FAB_RIGHT + readableInset(windowWidth);
+  const right = FAB_RIGHT + useReadableInset();
   const hasMenu = (actions?.length ?? 0) > 0;
   const [open, setOpen] = useState(false);
   const progress = useSharedValue(0);
