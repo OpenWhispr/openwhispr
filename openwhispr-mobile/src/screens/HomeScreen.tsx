@@ -55,6 +55,7 @@ import { Transcript } from '@/types';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { buildUsageGateParams, SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { ProAccessConfirmation } from '@/components/billing/ProAccessConfirmation';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 function HandoffPhoneIllustration({ transcribing }: { transcribing: boolean }) {
   const pulse = useSharedValue(0);
@@ -592,7 +593,7 @@ export default function HomeScreen() {
         </Pressable>
       </View>
 
-      <View className="flex-1">
+      <View className="flex-1" style={readableColumn}>
         {recentTranscripts.length > 0 && (
           <Text className="mb-1.5 px-8 text-xs font-semibold text-secondaryLabel uppercase tracking-wider">
             Recent

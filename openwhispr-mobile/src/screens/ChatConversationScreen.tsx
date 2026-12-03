@@ -43,6 +43,7 @@ import type { ChatConversationSummary, ChatMessage } from '@/lib/chat/types';
 import { useChatStore } from '@/store/useChatStore';
 import { useNotesStore } from '@/store/useNotesStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 // How close to the end counts as reading the latest message, so new content keeps it in view.
 const NEAR_BOTTOM_PX = 80;
@@ -288,7 +289,7 @@ export function ChatConversationScreen(): React.JSX.Element {
       <ScrollView
         ref={scrollRef}
         className="flex-1"
-        contentContainerStyle={styles.messages}
+        contentContainerStyle={[readableColumn, styles.messages]}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}

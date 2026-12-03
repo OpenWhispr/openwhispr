@@ -18,6 +18,7 @@ import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { BRAND } from '@/config/colors';
 import type { ChatOverNoteMessage } from '@/lib/notes/chatOverNote';
 import type { NoteChatSuggestion } from '@/lib/notes/noteChatSuggestions';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 const INPUT_KEYBOARD_GAP = 10;
 
@@ -82,11 +83,10 @@ export function NoteChatSheet({
         />
         <View
           className="rounded-t-[28px] bg-systemBackground px-5 pt-3"
-          style={{
-            height: sheetHeight,
-            paddingBottom: bottomPad,
-            borderCurve: 'continuous',
-          }}
+          style={[
+            readableColumn,
+            { height: sheetHeight, paddingBottom: bottomPad, borderCurve: 'continuous' },
+          ]}
         >
           <View className="mb-2 self-center h-1.5 w-9 rounded-full bg-quaternaryLabel" />
           <View className="mb-3 flex-row items-center justify-between">

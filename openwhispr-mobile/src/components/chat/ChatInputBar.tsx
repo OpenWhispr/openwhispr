@@ -6,6 +6,7 @@ import { NO_SPEECH_ERROR_MESSAGE } from '@/lib/permissions';
 import { safeHaptics } from '@/lib/utils';
 import { ChatComposer } from './ChatComposer';
 import { ChatComposerNotice } from './ChatComposerNotice';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 const COMPOSER_KEYBOARD_GAP = 10;
 // The listening mic and Stop share a spot, so a double tap on the mic would stop the question it
@@ -84,10 +85,13 @@ export function ChatInputBar({
   return (
     <View
       className="px-4 pt-2"
-      style={{
-        paddingBottom:
-          keyboardHeight > 0 ? keyboardHeight + COMPOSER_KEYBOARD_GAP : restingBottomPadding,
-      }}
+      style={[
+        readableColumn,
+        {
+          paddingBottom:
+            keyboardHeight > 0 ? keyboardHeight + COMPOSER_KEYBOARD_GAP : restingBottomPadding,
+        },
+      ]}
     >
       {accessory}
       {notice ??

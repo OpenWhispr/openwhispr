@@ -1,5 +1,12 @@
 import { type ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, View, type ViewStyle } from 'react-native';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,6 +14,7 @@ import { Text } from '@/components/ui/Text';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
 import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { readableInset } from '@/components/ui/readableColumn';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { useSheetDragToDismiss } from '@/hooks/useSheetDragToDismiss';
 
@@ -58,6 +66,9 @@ export function FormSheet({
   children,
 }: FormSheetProps) {
   const insets = useSafeAreaInsets();
+  // A wide window (the iPhone Duo's inner display sideways, an iPad) gets a centred sheet rather
+  // than one stretched edge to edge.
+  const sideInset = readableInset(useWindowDimensions().width);
   const keyboardHeight = useKeyboardHeight(visible);
   const { dragGesture, sheetStyle } = useSheetDragToDismiss(visible, onClose);
 
@@ -83,8 +94,8 @@ export function FormSheet({
           style={[
             {
               position: 'absolute',
-              left: 0,
-              right: 0,
+              left: sideInset,
+              right: sideInset,
               bottom: 0,
               top: insets.top + SHEET_TOP_PEEK,
               borderTopLeftRadius: SHEET_RADIUS,

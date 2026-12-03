@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/Button';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { describeOnboardingError } from '@/lib/onboardingErrors';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 interface OnboardingShellProps {
   progress?: { current: number; total: number };
@@ -78,7 +79,7 @@ export function OnboardingShell({
   };
   return (
     <SafeAreaView className="flex-1 bg-systemBackground" edges={['top', 'bottom']}>
-      <View className="flex-1">
+      <View className="flex-1" style={readableColumn}>
         <View className="flex-row items-center justify-between px-6 pt-2">
           {onBack ? (
             <Pressable

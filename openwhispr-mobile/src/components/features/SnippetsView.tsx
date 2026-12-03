@@ -10,6 +10,7 @@ import { useSnippetsStore } from '@/store/useSnippetsStore';
 import type { Snippet } from '@/lib/snippets';
 import { safeHaptics } from '@/lib/utils';
 import { iosColor } from '@/config/colors';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 function SnippetRow({
   snippet,
@@ -132,7 +133,7 @@ export function SnippetsView() {
         <ScrollView
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
-          contentContainerStyle={{ paddingBottom: FAB_BOTTOM_PADDING }}
+          contentContainerStyle={[readableColumn, { paddingBottom: FAB_BOTTOM_PADDING }]}
           showsVerticalScrollIndicator={false}
         >
           <View className="mx-4 mb-3 mt-3 flex-row">

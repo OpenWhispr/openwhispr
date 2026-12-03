@@ -22,6 +22,7 @@ import { AppFont } from '@/lib/fonts';
 import { BRAND_GRADIENT } from '@/config/colors';
 import { LinearGradient } from 'expo-linear-gradient';
 import { OpenWhisprMark } from '@/components/ui/OpenWhisprMark';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 type AuthMode = null | 'signin' | 'signup';
 type AuthScreenProps = {
@@ -233,6 +234,7 @@ export default function AuthScreen({
         <ScrollView
           style={styles.flex}
           contentContainerStyle={[
+            readableColumn,
             styles.scrollContent,
             { paddingTop: insets.top + 20, paddingBottom: Math.max(insets.bottom, 16) },
           ]}
