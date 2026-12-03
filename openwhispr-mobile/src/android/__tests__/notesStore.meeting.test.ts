@@ -1235,6 +1235,35 @@ describe('voice profile enrollment', () => {
     expect(useNotesStore.getState().isDiarizerModelDownloading()).toBe(false);
   });
 
+  it('fetches a missing speaker model before separating speakers, and goes on if it fails', async () => {
+    useNotesStore = useAndroidNotesStore;
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({ id: 7, noteType: 'meeting' });
+    const order: string[] = [];
+    const diarize = jest.fn(async () => {
+      order.push('diarize');
+      return { segments: [], embeddings: {} };
+    });
+    const downloadModel = jest.fn(async () => {
+      order.push('download');
+      throw new Error('offline');
+    });
+    mockGetDiarizer.mockReturnValue({
+      diarize,
+      isModelDownloaded: jest.fn(async () => false),
+      downloadModel,
+    });
+    mockProcessMeeting.mockImplementation(
+      async (_input: unknown, deps: { diarizer: { diarize: typeof diarize } }) => {
+        await deps.diarizer.diarize();
+        return { speakerEmbeddingsByLabel: {} };
+      },
+    );
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    // processMeeting keeps the transcript without speakers when the model still isn't there.
+    expect(order).toEqual(['download', 'diarize']);
+    expect(useNotesStore.getState().isDiarizerModelDownloading()).toBe(false);
+  });
+
   it('deletes the diarizer model through the explicit delete action', async () => {
     const deleteModel = jest.fn(async () => undefined);
     mockGetDiarizer.mockReturnValueOnce({
@@ -1704,8 +1733,43 @@ describe('Android private meeting recovery ownership', () => {
       expect(notesRepository.updateNote).not.toHaveBeenCalled();
       expect(notesRepository.updateSpeaker).not.toHaveBeenCalled();
       expect(mockLogTranscriptionCompleted).not.toHaveBeenCalled();
-      expect(mockAuthListeners.size).toBe(0);
+      // A note of an account that left waits for that account to show Try again.
+      expect(mockAuthListeners.size).toBe(change === 'account' ? 1 : 0);
       expect(mockModeListeners.size).toBe(0);
+    },
+  );
+  it.each(['mode', 'account'] as const)(
+    'leaves the note on Try again, never Transcribing, when a %s change stops it',
+    async (change) => {
+      (notesRepository.getTranscriptionStatus as jest.Mock).mockReturnValue('transcribing');
+      let finish!: (value: { speakerEmbeddingsByLabel: Record<string, number[]> }) => void;
+      mockProcessMeeting.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const owner = mockAuthState.user;
+      const rejected = useNotesStore
+        .getState()
+        .runMeetingPipeline(7, 'file:///app/documents/meeting-7.wav', 2)
+        .catch((error: unknown) => error);
+      if (change === 'mode') {
+        mockProcessingModeState.activeMode = 'cloud';
+        mockModeListeners.forEach((fn) => fn(mockProcessingModeState));
+      } else {
+        mockAuthState.user = null;
+        mockAuthListeners.forEach((fn) => fn());
+      }
+      finish({ speakerEmbeddingsByLabel: {} });
+      expect(await rejected).toBeInstanceOf(Error);
+      if (change === 'account') {
+        // Not while someone else is signed in: when the owner comes back.
+        expect(notesRepository.setTranscriptionStatus).not.toHaveBeenCalledWith(7, 'failed');
+        mockAuthState.user = owner;
+        mockAuthListeners.forEach((fn) => fn());
+      }
+      expect(notesRepository.setTranscriptionStatus).toHaveBeenLastCalledWith(7, 'failed');
     },
   );
   it('preserves the saved source and marks an explicitly cancelled job retryable', async () => {

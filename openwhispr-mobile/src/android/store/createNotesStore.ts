@@ -187,6 +187,7 @@ export type MeetingLifecycle = {
     checkpoint(): void;
     ownsNote(): boolean;
     ownsSavedNote(): boolean;
+    recoverInterruptedNoteWhenOwnerReturns(sourceFile: string, recover: () => void): void;
     dispose(): void;
   };
   canUseCloud?: () => boolean;
@@ -290,16 +291,27 @@ export function createNotesStore(
   };
 
   let diarizerModelDownload: Promise<void> | null = null;
+  // Shared, so a second caller can't start another download into the same model folder.
+  const downloadDiarizer = (): Promise<void> => {
+    diarizerModelDownload ??= loadDiarizer()
+      .downloadModel()
+      .finally(() => {
+        diarizerModelDownload = null;
+      });
+    return diarizerModelDownload;
+  };
 
-  // Diarizing with the model missing downloads it natively, into the folder a download
-  // already running is writing, so it waits for that download first.
+  // A meeting can start before the speaker model lands (Figma R4): separating speakers waits for
+  // the download running, or starts it (a retry, or one that failed while recording). Without the
+  // model the transcript is still kept, without speakers (processMeeting).
   const diarizerAfterModelDownload = (
     diarizer: Diarizer,
     checkpoint: () => void = () => {},
   ): Diarizer => ({
     ...diarizer,
     diarize: async (wavUri, numberOfSpeakers) => {
-      await diarizerModelDownload?.catch(() => undefined);
+      if (diarizerModelDownload || !(await diarizer.isModelDownloaded()))
+        await downloadDiarizer().catch(() => undefined);
       checkpoint();
       return diarizer.diarize(wavUri, numberOfSpeakers);
     },
@@ -886,14 +898,18 @@ export function createNotesStore(
         await finalizeMeetingNoteContent(noteId, checkpoint);
         checkpoint();
       } catch (error) {
-        if (
-          context?.ownsNote() &&
-          ['recording', 'transcribing', 'diarizing'].includes(
-            notesRepository.getTranscriptionStatus(noteId),
+        const markFailed = () => {
+          if (
+            ['recording', 'transcribing', 'diarizing'].includes(
+              notesRepository.getTranscriptionStatus(noteId),
+            )
           )
-        ) {
-          notesRepository.setTranscriptionStatus(noteId, 'failed');
-        }
+            notesRepository.setTranscriptionStatus(noteId, 'failed');
+        };
+        // A mode change stops the work but leaves the note its owner's: it shows Try again rather
+        // than Transcribing for good. A note of an account that left gets it when that account returns.
+        if (context?.ownsSavedNote()) markFailed();
+        else context?.recoverInterruptedNoteWhenOwnerReturns(wavUri, markFailed);
         throw error;
       } finally {
         context?.dispose();
@@ -962,15 +978,7 @@ export function createNotesStore(
       return LocalTranscriptionService.isReadyForLanguage();
     },
 
-    // Shared, so a second caller can't start another download into the same model folder.
-    downloadDiarizerModel: () => {
-      diarizerModelDownload ??= loadDiarizer()
-        .downloadModel()
-        .finally(() => {
-          diarizerModelDownload = null;
-        });
-      return diarizerModelDownload;
-    },
+    downloadDiarizerModel: downloadDiarizer,
     isDiarizerModelDownloading: () => diarizerModelDownload !== null,
 
     deleteDiarizerModel: async () => {
