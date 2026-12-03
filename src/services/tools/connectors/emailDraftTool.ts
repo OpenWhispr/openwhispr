@@ -126,11 +126,17 @@ interface Recipients {
 }
 
 // Names and malformed addresses go back to the model, which fixes the call
-// or looks the person up; nothing is prepared or opened for them.
-function recipientsOrQuestion(args: Record<string, unknown>): Recipients | ToolResult {
+// or looks the person up; nothing is prepared or opened for them. Only the
+// Gmail card refuses addresses it can't show faithfully (isValidEmailAddress);
+// a compose window shows the user the address in their own email app.
+function recipientsOrQuestion(
+  args: Record<string, unknown>,
+  { onCard }: { onCard: boolean }
+): Recipients | ToolResult {
   const to = addressList(args.to);
   const cc = addressList(args.cc);
-  const invalid = [...to, ...cc].filter((address) => !isValidEmailAddress(address));
+  const accepts = onCard ? isValidEmailAddress : isContactEmailAddress;
+  const invalid = [...to, ...cc].filter((address) => !accepts(address));
   if (to.length === 0 || invalid.length > 0) {
     const unsupported = invalid.filter(isContactEmailAddress);
     if (unsupported.length > 0) {
@@ -214,7 +220,7 @@ function createGmailSendTool(canConnect: boolean): ToolDefinition {
       args: Record<string, unknown>,
       context?: ToolExecutionContext
     ): Promise<ToolResult> {
-      const recipients = recipientsOrQuestion(args);
+      const recipients = recipientsOrQuestion(args, { onCard: true });
       if (isToolResult(recipients)) return recipients;
       if (context?.signal.aborted) return notSentResult("cancelled");
 
@@ -274,7 +280,7 @@ function createComposeDraftTool(target: ComposeTarget): ToolDefinition {
       args: Record<string, unknown>,
       context?: ToolExecutionContext
     ): Promise<ToolResult> {
-      const recipients = recipientsOrQuestion(args);
+      const recipients = recipientsOrQuestion(args, { onCard: false });
       if (isToolResult(recipients)) return recipients;
       const { to, cc } = recipients;
 
