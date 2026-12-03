@@ -339,6 +339,17 @@ describe('Gemini live dictation', () => {
     );
   });
 
+  test('an upload never asks for a live transcript', async () => {
+    await TranscriptionService.transcribe({
+      audioUri: 'file:///upload.m4a',
+      provider: 'byok',
+      requestContext: 'file',
+      jobId: 'upload-1',
+      inferenceRoute: geminiRoute,
+    });
+    expect(mockTakeLive).not.toHaveBeenCalled();
+  });
+
   test('other providers never ask for a live transcript', async () => {
     mockResolvedProviderRoute = mockProviderRoute;
     await transcribe();

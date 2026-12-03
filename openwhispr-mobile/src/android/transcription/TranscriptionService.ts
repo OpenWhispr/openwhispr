@@ -1143,7 +1143,7 @@ export class TranscriptionService {
         transcriptionLifecycle.assertCurrent(request);
         const recoveryJobId = request.jobId ?? request.clientTranscriptionId;
         // A Gemini take streamed live while it recorded; its transcript replaces this request.
-        if (route.providerId === 'gemini' && recoveryJobId) {
+        if (scope === 'dictation' && route.providerId === 'gemini' && recoveryJobId) {
           const { takeLiveTranscript } =
             require('@/android/dictation/liveDictation') as typeof import('@/android/dictation/liveDictation');
           const live = await takeLiveTranscript(
