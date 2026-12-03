@@ -52,6 +52,37 @@ const UUID_FIX_BLOCK =
   '  end\n' +
   'end\n';
 
+// Keeps Expo's Swift macro plugin flag through cocoapods-spm's own post_integrate step.
+// Expo SDK 58 modules use Swift macros: Expo appends `-load-plugin-executable
+// ".../ExpoModulesMacros#ExpoModulesMacros"` to OTHER_SWIFT_FLAGS in every pod target's xcconfig
+// on disk while integrating the user project. cocoapods-spm runs after that and rewrites those
+// xcconfigs from CocoaPods' in-memory build settings, which never saw the flag, so every Expo
+// module then fails with "plugin for module 'ExpoModulesMacros' not found". This hook runs between
+// the two: it copies the flag Expo wrote into the in-memory settings, so the rewrite keeps it.
+// Expo stays the owner of the flag's value; nothing is added where Expo added nothing.
+const MACRO_FLAG_FIX_BLOCK =
+  'post_integrate do |installer|\n' +
+  '  macro_flag = /-load-plugin-executable "[^"]*#ExpoModulesMacros"/\n' +
+  '  keep_macro_flag = lambda do |build_settings, xcconfig_path|\n' +
+  '    next unless File.exist?(xcconfig_path)\n' +
+  '    flag = File.read(xcconfig_path)[macro_flag]\n' +
+  '    next unless flag\n' +
+  '    attributes = build_settings.xcconfig.attributes\n' +
+  "    swift_flags = attributes['OTHER_SWIFT_FLAGS'] || '$(inherited)'\n" +
+  '    attributes[\'OTHER_SWIFT_FLAGS\'] = "#{swift_flags} #{flag}" unless swift_flags.include?(flag)\n' +
+  '  end\n' +
+  '  installer.pod_targets.each do |target|\n' +
+  '    target.build_settings.each do |config, settings|\n' +
+  '      keep_macro_flag.call(settings, target.xcconfig_path(config))\n' +
+  '    end\n' +
+  '  end\n' +
+  '  installer.aggregate_targets.each do |target|\n' +
+  '    target.user_build_configurations.each_key do |config|\n' +
+  '      keep_macro_flag.call(target.build_settings(config), target.xcconfig_path(config))\n' +
+  '    end\n' +
+  '  end\n' +
+  'end\n';
+
 function addSpmPkg(contents) {
   if (contents.includes(MARKER)) return contents; // idempotent across prebuilds
 
@@ -63,7 +94,10 @@ function addSpmPkg(contents) {
     '# Fix cocoapods-spm + Xcode 26 corrupting Pods.xcodeproj (see UUID_FIX_BLOCK in the plugin).\n' +
     UUID_FIX_BLOCK +
     `${SPM_PLUGIN_LINE}\n` +
-    `${SPM_PKG_LINE}\n`;
+    `${SPM_PKG_LINE}\n` +
+    '#\n' +
+    "# Keep Expo's Swift macro plugin flag through cocoapods-spm (see MACRO_FLAG_FIX_BLOCK).\n" +
+    MACRO_FLAG_FIX_BLOCK;
 
   // Declare the package at the Podfile top level, just before the first target block.
   const match = contents.match(/^\s*target\s+['"]/m);
@@ -74,7 +108,7 @@ function addSpmPkg(contents) {
   return `${contents}\n${block}`;
 }
 
-module.exports = function withSpeakerDiarization(config) {
+function withSpeakerDiarization(config) {
   return withDangerousMod(config, [
     'ios',
     async (cfg) => {
@@ -92,4 +126,7 @@ module.exports = function withSpeakerDiarization(config) {
       return cfg;
     },
   ]);
-};
+}
+
+module.exports = withSpeakerDiarization;
+module.exports.addSpmPkg = addSpmPkg;
