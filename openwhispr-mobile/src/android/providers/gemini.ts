@@ -161,11 +161,6 @@ const LIVE_URL =
 export const GEMINI_LIVE_MODEL = 'gemini-3.5-transcribe-live';
 /** Google ends a Live connection after about 10 minutes, so a meeting moves to a new one first. */
 export const GEMINI_LIVE_ROTATION_MS = 9 * 60 * 1000;
-/**
- * The pause that ends a line, as quickTurns.ts sets for OpenAI: people answer within half a
- * second, and a line that holds two voices can't be given one speaker.
- */
-const LINE_PAUSE_MS = 500;
 // Gemini sends no timings: a line starts a little before its first caption arrived and ends
 // about one pause (plus the reply's trip) before its final text did.
 const CAPTION_LAG_MS = 700;
@@ -205,7 +200,6 @@ export function geminiLiveSocket(
         model: `models/${model}`,
         generationConfig: { responseModalities: ['TEXT'] },
         inputAudioTranscription: transcription,
-        realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: LINE_PAUSE_MS } },
       },
     }),
     audio: (data) =>

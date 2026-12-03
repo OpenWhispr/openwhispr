@@ -506,7 +506,6 @@ describe('Gemini live meetings', () => {
         model: 'models/gemini-3.5-transcribe-live',
         generationConfig: { responseModalities: ['TEXT'] },
         inputAudioTranscription: { languageCodes: ['en'] },
-        realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 500 } },
       },
     });
     // Audio before setupComplete would be thrown away by Google, so the transport waits.
