@@ -256,11 +256,12 @@ describe('the Processing row reads where every task runs', () => {
     expect(screen.getByText('mixed')).toBeTruthy();
   });
 
-  it('counts an Assistant with nothing saved where Text cleanup runs', () => {
+  it('counts an Assistant with nothing saved where it runs, never where Text cleanup is', () => {
     const { agent: _agent, ...rest } = everyTask({ mode: 'local' });
-    // Cleanup itself is off, so only the Assistant (which still runs on its engine) makes it Mixed.
+    // Dictation is on the phone, so an unsaved Assistant runs there too (PR #3541); cleanup on
+    // Cloud, switched off, no longer pulls it to Cloud.
     row({ cleanupEnabled: false, inference: { ...rest, cleanup: { mode: 'openwhispr' } } });
-    expect(screen.getByText('mixed')).toBeTruthy();
+    expect(screen.getByText('thisPhone')).toBeTruthy();
   });
 
   it('leaves out Text cleanup while it is switched off', () => {

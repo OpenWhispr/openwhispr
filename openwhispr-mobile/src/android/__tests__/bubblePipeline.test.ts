@@ -43,7 +43,7 @@ jest.mock('../accountData', () => ({
   useAccountData: { getState: jest.fn(() => ({ owner: 'user-1', error: null, blocked: false })) },
 }));
 jest.mock('../headlessStartup', () => ({ runHeadlessStartup: jest.fn() }));
-let mockRoute: Record<string, unknown> = { cleanupRoute: { mode: 'openwhispr' } };
+let mockRoute: Record<string, unknown> = { agentRoute: { mode: 'openwhispr' } };
 jest.mock('@/lib/inferenceRouting', () => ({ snapshotTranscriptionJob: () => mockRoute }));
 let mockGuest = false;
 jest.mock('@/lib/accountAccess', () => ({ requiresRealAccount: () => mockGuest }));
@@ -82,10 +82,10 @@ jest.mock('../pipeline', () => {
   return {
     AndroidCleanupError: CleanupError,
     createAndroidJob: jest.fn((mode: string) => ({ mode })),
-    assistantRoute: (route: { cleanupRoute?: unknown; cleanupUnavailable?: string }) => ({
-      route: route.cleanupRoute,
-      unavailable: route.cleanupUnavailable,
-      scope: 'cleanup',
+    assistantRoute: (route: { agentRoute?: unknown; agentUnavailable?: string }) => ({
+      route: route.agentRoute,
+      unavailable: route.agentUnavailable,
+      scope: 'agent',
     }),
     processAndroidAudio: jest.fn(),
   };
@@ -210,7 +210,7 @@ it('greys the Assistant for a guest, or when its route is unavailable', () => {
     assistantBlock: 'sign-in',
     holdAction: 'menu',
   });
-  mockRoute = { cleanupUnavailable: 'Choose a cleanup provider' };
+  mockRoute = { agentUnavailable: 'Choose a voice assistant provider' };
   mockAuthListeners.forEach((listener) => listener());
   expect(native.setMenuContext).toHaveBeenLastCalledWith({
     translateTarget: 'Spanish',
@@ -222,7 +222,7 @@ it('greys the Assistant for a guest, or when its route is unavailable', () => {
   mockAuthListeners.forEach((listener) => listener());
   expect(native.setMenuContext).not.toHaveBeenCalled();
   mockGuest = false;
-  mockRoute = { cleanupRoute: { mode: 'openwhispr' } };
+  mockRoute = { agentRoute: { mode: 'openwhispr' } };
   mockAuthListeners.forEach((listener) => listener());
 });
 

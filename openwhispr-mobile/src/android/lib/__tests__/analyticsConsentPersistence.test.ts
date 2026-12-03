@@ -122,6 +122,8 @@ it.each(['resolve', 'reject'] as const)(
       localModeUpgraded: true,
       noteChatSplit: true,
       notesLocalModeSplit: true,
+      assistantSplit: true,
+      inference: { agent: { mode: 'openwhispr' } },
     });
     await useConfigStore.getState().loadConfig();
     expect(useConfigStore.getState().error).toBe(outcome === 'reject' ? 'disk full' : null);

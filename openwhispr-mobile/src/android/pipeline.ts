@@ -63,17 +63,16 @@ export interface AndroidJob {
 }
 
 /**
- * Where the bubble's Assistant, Translate and Edit selection run: the Assistant task on Processing,
- * or with nothing saved for it, Text cleanup's engine (where they ran before the task existed).
+ * Where the bubble's Assistant, Translate and Edit selection run: the Assistant task on Processing.
+ * With nothing saved for it, the Assistant runs the same default Text cleanup would; it no longer
+ * follows a choice saved for cleanup (see assistantSplitConfig).
  */
 export function assistantRoute(route: TranscriptionJobRoute): {
-  route: TranscriptionJobRoute['cleanupRoute'];
+  route: TranscriptionJobRoute['agentRoute'];
   unavailable?: string;
-  scope: 'agent' | 'cleanup';
+  scope: 'agent';
 } {
-  if (useConfigStore.getState().config?.inference?.agent)
-    return { route: route.agentRoute, unavailable: route.agentUnavailable, scope: 'agent' };
-  return { route: route.cleanupRoute, unavailable: route.cleanupUnavailable, scope: 'cleanup' };
+  return { route: route.agentRoute, unavailable: route.agentUnavailable, scope: 'agent' };
 }
 
 /**
@@ -338,14 +337,9 @@ export async function processAndroidAudio(
         requestPurpose: 'agent',
         inferenceScope: assistant.scope,
         inferenceRoute: assistant.route,
-        // A saved Assistant task runs where the user put it (Processing); one that follows Text
-        // cleanup keeps words transcribed on the phone there, as before it had a task.
-        routing:
-          assistant.route?.mode === 'providers'
-            ? { sendToChosenProvider: true }
-            : assistant.scope === 'agent'
-              ? {}
-              : { isPrivateNote: job.route.provider === 'local' },
+        // The Assistant runs where its task is set (Processing). With nothing saved, its route
+        // already keeps words transcribed on the phone there (androidRoutingPolicy.keepTextLocal).
+        routing: assistant.route?.mode === 'providers' ? { sendToChosenProvider: true } : {},
         signal,
         maxTokens: actionMaxTokens(job),
       }).catch((error: unknown) => {
