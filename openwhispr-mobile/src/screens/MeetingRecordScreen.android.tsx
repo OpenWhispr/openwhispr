@@ -16,7 +16,7 @@ export function MeetingRecordScreen(): React.JSX.Element {
   const live = meetingRecordsLive(route);
   const signedIn = !!user && !user.isAnonymous;
   useEffect(() => {
-    dlog.info('meet', 'route', { mode: live ? 'cloud' : 'local', why: route, signed_in: signedIn });
+    dlog.info('meet', 'route', { mode: live ? 'live' : 'local', why: route, signed_in: signedIn });
   }, [live, route, signedIn]);
   return live ? <CloudMeetingScreen /> : <LocalMeetingScreen />;
 }

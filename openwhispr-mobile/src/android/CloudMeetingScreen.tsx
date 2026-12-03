@@ -251,7 +251,7 @@ export function CloudMeetingScreen(): React.JSX.Element {
           notesRepository.updateNoteMeta(note.id, { sourceFile });
           const context = createCloudMeetingContext(note.id);
           const run = { noteId: note.id, sourceFile, context, run: startMeetingRun() };
-          dlog.info('meet', 'start', { run: run.run, cloud: true });
+          dlog.info('meet', 'start', { run: run.run, cloud: true, why: meetingRoute() });
           capture.current = run;
           context.signal.addEventListener(
             'abort',

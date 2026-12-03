@@ -1,5 +1,10 @@
 import { useConfigStore } from '@/android/store/useConfigStore';
-import type { InferenceSelection } from '@/android/providers/mobileProviders';
+import {
+  getMobileProvidersForScope,
+  resolveMobileInferenceRoute,
+  type InferenceRoute,
+  type InferenceSelection,
+} from '@/android/providers/mobileProviders';
 import {
   getProviderCredential,
   getProviderCredentialReference,
@@ -11,6 +16,8 @@ import type {
 import { assemblyAiLiveSocket, assemblyAiStreamingToken } from './assemblyai';
 import { deepgramLiveSocket } from './deepgram';
 import { requestJson } from './http';
+// Deepgram and AssemblyAI take files through their own clients, registered here.
+import './register';
 
 /** The providers whose keys can transcribe a meeting while people talk. */
 export const LIVE_PROVIDERS = ['openai', 'deepgram', 'assemblyai'] as const;
@@ -36,6 +43,36 @@ export function meetingKey(): (InferenceSelection & { providerId: LiveProviderId
   return selection?.mode === 'providers' && isLiveProvider(selection.providerId)
     ? (selection as InferenceSelection & { providerId: LiveProviderId })
     : null;
+}
+
+/**
+ * The key saved for meetings, as a route for a saved meeting recording (Try again, recovery): the
+ * same provider and key, on that provider's model for whole files when the live one isn't one.
+ * Null without a key, or when the provider can't transcribe a file.
+ */
+export async function meetingKeyFileRoute(): Promise<Extract<
+  InferenceRoute,
+  { mode: 'providers' }
+> | null> {
+  const key = meetingKey();
+  if (!key) return null;
+  const provider = getMobileProvidersForScope('upload').find(({ id }) => id === key.providerId);
+  const modelId = provider?.models.some(({ id }) => id === key.modelId)
+    ? key.modelId
+    : provider?.models[0]?.id;
+  if (!modelId) return null;
+  const result = resolveMobileInferenceRoute({
+    scope: 'upload',
+    selection: {
+      mode: 'providers',
+      providerId: key.providerId,
+      modelId,
+      credentialRef: key.credentialRef ?? (await getProviderCredentialReference(key.providerId)),
+    },
+    // The transcription service applies the workspace policy when it sends the file.
+    policy: { status: 'unmanaged' },
+  });
+  return result.ok && result.route.mode === 'providers' ? result.route : null;
 }
 
 async function keyFor(provider: LiveProviderId): Promise<string> {

@@ -353,7 +353,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
       context === latestStartContext.current;
     const route = meetingRoute();
     const cloud = meetingRecordsLive(route);
-    dlog.info('meet', 'route', { mode: cloud ? 'cloud' : 'local', why: route });
+    dlog.info('meet', 'route', { mode: cloud ? 'live' : 'local', why: route });
     let launched = false;
     const authorize = async () => {
       if (!isCurrent()) return;

@@ -33,12 +33,18 @@ export const androidMeetingLifecycle: MeetingLifecycle = {
     const run = newRunId('m');
     setMeetingDebugRun(run);
     const elapsed = startTimer();
+    const onPhone = !!note.isPrivate || meetingOnDevice();
+    // A key saved for meetings transcribes the recording too, signed in or not, and spends no
+    // OpenWhispr words; without one it goes to OpenWhispr Cloud, which needs an account.
+    const { meetingKey, meetingKeyFileRoute } =
+      require('./providers/liveMeeting') as typeof import('./providers/liveMeeting');
+    const keyRoute = onPhone || !meetingKey() ? null : await meetingKeyFileRoute();
     dlog.info('meet', 'retry', {
       run,
-      mode: note.isPrivate || meetingOnDevice() ? 'local' : 'cloud',
+      mode: onPhone ? 'local' : keyRoute ? 'own_key' : 'cloud',
       private: !!note.isPrivate,
     });
-    if (note.isPrivate || meetingOnDevice()) {
+    if (onPhone) {
       await get().runMeetingPipeline(
         noteId,
         note.sourceFile,
@@ -46,7 +52,8 @@ export const androidMeetingLifecycle: MeetingLifecycle = {
       );
       return;
     }
-    if (!user || user.isAnonymous) throw new Error('Sign in to retry this meeting with Cloud.');
+    if (!keyRoute && (!user || user.isAnonymous))
+      throw new Error('Sign in to retry this meeting with Cloud.');
     const context = createCloudMeetingContext(noteId);
     try {
       context?.checkpoint();
@@ -55,7 +62,9 @@ export const androidMeetingLifecycle: MeetingLifecycle = {
         require('@/android/transcription/TranscriptionService') as typeof import('@/android/transcription/TranscriptionService');
       const result = await TranscriptionService.transcribe({
         audioUri: note.sourceFile,
-        provider: 'cloud',
+        ...(keyRoute
+          ? { provider: 'byok' as const, inferenceRoute: keyRoute }
+          : { provider: 'cloud' as const }),
         requestContext: 'file',
         purpose: 'meeting',
         clientTranscriptionId: getMeetingTranscriptionId(notesRepository, noteId),
