@@ -7,6 +7,7 @@ const {
 const { isLocalModelPolicyRefusal } = require("./localModelPolicyGate");
 const { OrukeetStreaming, MANAGED_STREAM_OPTIONS } = require("./orukeetStreaming");
 const { connectManagedOrukeet } = require("./orukeetCloudSession");
+const { WARM_IDLE_TIMEOUT_MS } = require("./warmConnectionIdleTimer");
 const {
   ipcMain,
   app,
@@ -846,6 +847,10 @@ function retireStreaming(streaming) {
 // The dictation's renderer hears of the revocation at once and falls back,
 // rather than streaming into a closed session behind a frozen preview.
 function retireProductStream(handlers, property) {
+  if (property === "geminiStreaming" && handlers._geminiIdleTimer) {
+    clearTimeout(handlers._geminiIdleTimer);
+    handlers._geminiIdleTimer = null;
+  }
   handlers[property]?.onError?.(new Error(i18nMain.t("common.policyTranscriptionRestricted")));
   retireStreaming(handlers[property]);
   handlers[property] = null;
@@ -934,6 +939,7 @@ class IPCHandlers {
     this._dictationStreaming = null;
     this._dictationConnectPromise = null;
     this._dictationIdleTimer = null;
+    this._geminiIdleTimer = null;
     this._dictationPreviewEnabled = false;
     this._meetingMicStreaming = null;
     this._meetingSystemStreaming = null;
@@ -13215,7 +13221,7 @@ class IPCHandlers {
       };
     };
 
-    const DICTATION_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+    const DICTATION_IDLE_TIMEOUT_MS = WARM_IDLE_TIMEOUT_MS;
     const ORUKEET_IDLE_TIMEOUT_MS = 60 * 1000;
 
     // A managed Orukeet start owns the connection until its stop. Warmups are for
@@ -16628,6 +16634,7 @@ class IPCHandlers {
         if (byok) dropStaleReadyWarmConnection(streaming);
 
         if (streaming.hasWarmConnection()) {
+          streaming.resetWarmIdleTimer?.(options.idleTimeoutMs);
           debugLogger.debug("Deepgram connection already warm", {}, "streaming");
           return { success: true, alreadyWarm: true };
         }
@@ -16898,14 +16905,39 @@ class IPCHandlers {
       return geminiConnectInFlight;
     };
 
+    let geminiRecordingActive = false;
+
+    const clearGeminiIdleTimer = () => {
+      if (this._geminiIdleTimer) {
+        clearTimeout(this._geminiIdleTimer);
+        this._geminiIdleTimer = null;
+      }
+    };
+
+    const startGeminiIdleTimer = (timeoutMs) => {
+      clearGeminiIdleTimer();
+      if (geminiRecordingActive) return;
+      const effectiveTimeout = timeoutMs === undefined ? DICTATION_IDLE_TIMEOUT_MS : timeoutMs;
+      if (effectiveTimeout === null || effectiveTimeout <= 0) return;
+      this._geminiIdleTimer = setTimeout(() => {
+        this._geminiIdleTimer = null;
+        if (geminiRecordingActive || !this.geminiStreaming?.isConnected) return;
+        debugLogger.debug("Closing idle Gemini Live warmup connection", {}, "streaming");
+        this.geminiStreaming.disconnect({ commit: false }).catch(() => {});
+      }, effectiveTimeout);
+      this._geminiIdleTimer.unref?.();
+    };
+
     handleRemoteProduct("gemini-streaming-warmup", async (event, options = {}) => {
       try {
         if (ownProductStream(this.geminiStreaming)?.isConnected) {
           ensureGeminiStreaming(event);
+          startGeminiIdleTimer(options.idleTimeoutMs);
           debugLogger.debug("Gemini Live connection already warm", {}, "streaming");
           return { success: true, alreadyWarm: true };
         }
         await connectGeminiStreaming(event, options);
+        startGeminiIdleTimer(options.idleTimeoutMs);
         return { success: true };
       } catch (error) {
         debugLogger.error("Gemini streaming warmup error", { error: error.message });
@@ -16920,6 +16952,8 @@ class IPCHandlers {
       }
 
       geminiStreamingStartInProgress = true;
+      geminiRecordingActive = true;
+      clearGeminiIdleTimer();
       geminiStartAudio = [];
       geminiStartAudioBytes = 0;
       try {
@@ -16939,6 +16973,7 @@ class IPCHandlers {
         debugLogger.debug("Gemini streaming started", { usedWarmConnection }, "streaming");
         return { success: true, usedWarmConnection };
       } catch (error) {
+        geminiRecordingActive = false;
         debugLogger.error("Gemini streaming start error", { error: error.message });
         if (error.code === "AUTH_EXPIRED") {
           return { success: false, error: "Session expired", code: "AUTH_EXPIRED" };
@@ -17003,6 +17038,8 @@ class IPCHandlers {
     });
 
     ipcMain.handle("gemini-streaming-stop", async () => {
+      geminiRecordingActive = false;
+      clearGeminiIdleTimer();
       try {
         const model = this.geminiStreaming?.currentModel || GEMINI_LIVE_MODEL;
         const audioBytesSent = this.geminiStreaming?.audioBytesSent || 0;
@@ -17032,7 +17069,11 @@ class IPCHandlers {
         }
         const streaming = ownProductStream(this.cortiStreaming);
         dropStaleReadyWarmConnection(streaming);
-        if (streaming.hasWarmConnection() || streaming.isConnected) {
+        if (streaming.hasWarmConnection()) {
+          streaming.resetWarmIdleTimer?.(options.idleTimeoutMs);
+          return { success: true, alreadyWarm: true };
+        }
+        if (streaming.isConnected) {
           return { success: true, alreadyWarm: true };
         }
         const generation = credentialGeneration;
@@ -17044,6 +17085,7 @@ class IPCHandlers {
           tenant,
           language: options.language,
           keyterms: options.keyterms,
+          idleTimeoutMs: options.idleTimeoutMs,
           credentialGeneration: generation,
         });
         return { success: true };

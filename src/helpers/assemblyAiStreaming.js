@@ -5,6 +5,7 @@ const {
   connectTimeoutError,
   tagWebSocketError,
 } = require("./streamingCloseError");
+const { WARM_IDLE_TIMEOUT_MS, WarmConnectionIdleTimer } = require("./warmConnectionIdleTimer");
 
 const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 30000;
@@ -14,7 +15,6 @@ const TOKEN_EXPIRY_MS = 300000;
 const REWARM_DELAY_MS = 2000;
 const MAX_REWARM_ATTEMPTS = 10;
 const KEEPALIVE_INTERVAL_MS = 15000;
-const WARM_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 const COLD_START_BUFFER_MAX = 3 * SAMPLE_RATE * 2; // 3 seconds of 16-bit PCM
 const MIN_FRAME_MS = 50;
 // AssemblyAI hard-closes the session outside 50-1000 ms but documents 50-250 ms
@@ -57,9 +57,14 @@ class AssemblyAiStreaming {
     this.rewarmAttempts = 0;
     this.rewarmTimer = null;
     this.keepAliveInterval = null;
-    this.warmIdleTimer = null;
     this.warmIdleTimeoutMs = options?.warmIdleTimeoutMs ?? WARM_IDLE_TIMEOUT_MS;
-    this.warmIdleExpiresAt = null;
+    this._warmIdle = new WarmConnectionIdleTimer({
+      defaultTimeoutMs: this.warmIdleTimeoutMs,
+      onTimeout: () => {
+        debugLogger.debug("AssemblyAI warm connection idle timeout reached, closing connection");
+        this.cleanupWarmConnection();
+      },
+    });
     this.isDisconnecting = false;
     this.pendingAudio = [];
     this.pendingAudioBytes = 0;
@@ -149,33 +154,21 @@ class AssemblyAiStreaming {
     }
   }
 
-  startWarmIdleTimer(timeoutMs = this.warmIdleTimeoutMs) {
-    this.stopWarmIdleTimer();
-    const effectiveTimeout = timeoutMs !== undefined ? timeoutMs : WARM_IDLE_TIMEOUT_MS;
-    if (effectiveTimeout === null || effectiveTimeout <= 0) {
-      return;
-    }
-    this.warmIdleTimeoutMs = effectiveTimeout;
-    this.warmIdleExpiresAt = Date.now() + effectiveTimeout;
-    this.warmIdleTimer = setTimeout(() => {
-      this.warmIdleTimer = null;
-      this.warmIdleExpiresAt = null;
-      debugLogger.debug("AssemblyAI warm connection idle timeout reached, closing connection");
-      this.cleanupWarmConnection();
-    }, effectiveTimeout);
+  get warmIdleTimer() {
+    return this._warmIdle.timer;
+  }
+
+  startWarmIdleTimer(timeoutMs) {
+    this._warmIdle.start(timeoutMs);
   }
 
   stopWarmIdleTimer() {
-    if (this.warmIdleTimer) {
-      clearTimeout(this.warmIdleTimer);
-      this.warmIdleTimer = null;
-    }
-    this.warmIdleExpiresAt = null;
+    this._warmIdle.stop();
   }
 
-  resetWarmIdleTimer(timeoutMs = this.warmIdleTimeoutMs) {
+  resetWarmIdleTimer(timeoutMs) {
     if (this.hasWarmConnection()) {
-      this.startWarmIdleTimer(timeoutMs);
+      this._warmIdle.start(timeoutMs);
     }
   }
 
@@ -233,7 +226,11 @@ class AssemblyAiStreaming {
             this.warmConnectionReady = true;
             this.warmSessionId = message.id || null;
             this.startKeepAlive();
-            this.startWarmIdleTimer(options.idleTimeoutMs);
+            if (Object.prototype.hasOwnProperty.call(options, "_warmIdleDeadline")) {
+              this._warmIdle.armUntil(options._warmIdleDeadline);
+            } else {
+              this.startWarmIdleTimer(options.idleTimeoutMs);
+            }
             debugLogger.debug("AssemblyAI connection warmed up", { sessionId: message.id });
             resolve();
           }
@@ -262,11 +259,11 @@ class AssemblyAiStreaming {
           }
           return;
         }
-        this.stopKeepAlive();
-        this.stopWarmIdleTimer();
         const wasReady = this.warmConnectionReady;
         const savedOptions = this.warmConnectionOptions ? { ...this.warmConnectionOptions } : null;
-        const isIdleExpired = this.warmIdleExpiresAt && Date.now() >= this.warmIdleExpiresAt;
+        // Read before cleanupWarmConnection() clears the idle timer so a server-side drop
+        // keeps the original idle deadline instead of resetting to a fresh window.
+        const idleDeadline = this._warmIdle.expiresAt;
         debugLogger.debug("AssemblyAI warm connection closed", {
           wasReady,
           code,
@@ -278,8 +275,11 @@ class AssemblyAiStreaming {
           reject(new Error(`AssemblyAI warmup connection closed before ready (code: ${code})`));
           return;
         }
-        if (wasReady && savedOptions && !isIdleExpired) {
-          this.warmConnectionOptions = savedOptions;
+        if (wasReady && savedOptions && !this._warmIdle.hasExpired(idleDeadline)) {
+          this.warmConnectionOptions =
+            idleDeadline !== null
+              ? { ...savedOptions, _warmIdleDeadline: idleDeadline }
+              : savedOptions;
           this.scheduleRewarm();
         }
       });
@@ -295,7 +295,8 @@ class AssemblyAiStreaming {
       // Active session in progress, don't re-warm
       return;
     }
-    if (this.warmIdleExpiresAt && Date.now() >= this.warmIdleExpiresAt) {
+    const deadline = this.warmConnectionOptions?._warmIdleDeadline;
+    if (this._warmIdle.hasExpired(deadline)) {
       debugLogger.debug("AssemblyAI warm connection idle window expired, skipping re-warm");
       return;
     }
@@ -315,15 +316,11 @@ class AssemblyAiStreaming {
     this.rewarmTimer = setTimeout(() => {
       this.rewarmTimer = null;
       if (this.hasWarmConnection() || this.isConnected) return;
-      if (this.warmIdleExpiresAt && Date.now() >= this.warmIdleExpiresAt) return;
-      const remainingTimeout = this.warmIdleExpiresAt
-        ? Math.max(1, this.warmIdleExpiresAt - Date.now())
-        : undefined;
-      this.warmup({ ...this.warmConnectionOptions, token, idleTimeoutMs: remainingTimeout }).catch(
-        (err) => {
-          debugLogger.debug("AssemblyAI auto re-warm failed", { error: err.message });
-        }
-      );
+      const savedOptions = this.warmConnectionOptions;
+      if (!savedOptions || this._warmIdle.hasExpired(savedOptions._warmIdleDeadline)) return;
+      this.warmup({ ...savedOptions, token }).catch((err) => {
+        debugLogger.debug("AssemblyAI auto re-warm failed", { error: err.message });
+      });
     }, delay);
   }
 

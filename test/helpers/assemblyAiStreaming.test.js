@@ -40,7 +40,7 @@ async function withBeginServer(run, { onAudioFrame, beginDelayMs = 0 } = {}) {
   });
 
   try {
-    await run(`ws://127.0.0.1:${server.address().port}`, connections);
+    await run(`ws://127.0.0.1:${server.address().port}`, connections, server);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -540,6 +540,39 @@ test("resetWarmIdleTimer resets the idle timer expiration", async () => {
       // At 50ms more, idle timeout fires
       await new Promise((resolve) => setTimeout(resolve, 50));
       assert.equal(streaming.hasWarmConnection(), false);
+    } finally {
+      streaming.cleanupAll();
+    }
+  });
+});
+
+test("server-side warm close preserves the original idle deadline and default timeout", async () => {
+  await withBeginServer(async (url, _connections, server) => {
+    const streaming = new AssemblyAiStreaming({ warmIdleTimeoutMs: 5000 });
+    dialLoopback(streaming, url);
+
+    try {
+      await streaming.warmup({ token: "test-token", idleTimeoutMs: 120 });
+      const originalDeadline = streaming._warmIdle.expiresAt;
+      assert.ok(originalDeadline > Date.now());
+
+      // Simulate server dropping the warm socket partway through the idle window.
+      const closed = new Promise((resolve) => streaming.warmConnection.once("close", resolve));
+      const [serverSocket] = server.clients;
+      serverSocket.close(1001);
+      await closed;
+
+      // Saved options carry the original deadline so a scheduled re-warm cannot reset the window.
+      assert.equal(streaming.warmConnectionOptions._warmIdleDeadline, originalDeadline);
+      assert.equal(streaming.warmIdleTimeoutMs, 5000);
+      assert.notEqual(streaming.rewarmTimer, null);
+
+      // Once the original deadline passes, a direct re-warm attempt is suppressed.
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      clearTimeout(streaming.rewarmTimer);
+      streaming.rewarmTimer = null;
+      streaming.scheduleRewarm();
+      assert.equal(streaming.rewarmTimer, null);
     } finally {
       streaming.cleanupAll();
     }
