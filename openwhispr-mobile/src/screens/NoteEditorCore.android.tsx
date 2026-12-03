@@ -117,7 +117,17 @@ import { deleteNotesWithUndo } from '@/android/notes/pendingDeletes';
 import { notesT } from '@/android/notes/strings';
 import { NoteChips } from '@/android/notes/noteChips';
 import { initialsOf } from '@/android/notes/initials';
-import { CloudFinishCard, useCloudFinishJob } from '@/android/notes/cloudFinish';
+import {
+  CloudFinishCard,
+  MeetingFailedCard,
+  MeetingWorkCard,
+  MeetingWorkTranscriptCard,
+  SavedForLaterCard,
+  useCloudFinishJob,
+  useMeetingWorkJob,
+} from '@/android/notes/cloudFinish';
+import { runMeetingWork } from '@/android/notes/meetingWork';
+import { meetingOnDevice } from '@/android/meetingRouting';
 import { BackButton, useNotesLook } from '@/android/notes/look';
 import { showToast } from '@/android/settings/kit';
 import { useNavigationBarCanvas } from '@/android/navigationBar';
@@ -371,7 +381,12 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
     const isAudioTranscript = isAudioTranscriptNote(note);
     // Figma R2b: a Cloud meeting still saving its last words, naming speakers, writing the summary.
     const cloudFinish = useCloudFinishJob(note?.id);
+    // Figma R2c / R3: a recorded meeting transcribed after Stop, retried, or saved for later.
+    const meetingWork = useMeetingWorkJob(note?.id);
     const transcriptStatus = note?.transcriptionStatus ?? 'idle';
+    const managedMeetingAudio =
+      note?.noteType === 'meeting' && isManagedMeetingAudioUri(note.id, note.sourceFile);
+    const meetingOnPhone = note?.isPrivate === 1 || meetingOnDevice();
     // transcriptRevision is an intentional cache-bust dep: it bumps on local speaker/segment writes
     // (which don't change note identity) to force these reads to re-run.
     const transcriptSegments = useMemo(
@@ -512,6 +527,15 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
       isAudioTranscript && !hasTranscriptSegments && isTranscriptInProgress;
     const shouldShowTranscriptFailed =
       isAudioTranscript && (platform || !hasTranscriptSegments) && transcriptStatus === 'failed';
+    const meetingFailed =
+      !meetingWork && !cloudFinish && managedMeetingAudio && transcriptStatus === 'failed';
+    // Only the audio was kept (Keep only the audio): nothing transcribed yet.
+    const meetingSavedForLater =
+      !meetingWork &&
+      !cloudFinish &&
+      managedMeetingAudio &&
+      transcriptStatus === 'idle' &&
+      !hasTranscriptSegments;
     const shouldRenderPlainEditor =
       !isAudioTranscript ||
       (!hasTranscriptSegments && (transcriptStatus === 'idle' || transcriptStatus === 'done'));
@@ -1122,6 +1146,22 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
       );
     }, [copy, deleteNote, noteId, router, flushDraft, stack.root]);
 
+    // Try again / Transcribe now: the note's card follows the run (R2c), Trying again on a retry.
+    const transcribeMeeting = useCallback(
+      (retrying: boolean) => {
+        if (!note) return;
+        safeHaptics('medium');
+        runMeetingWork(note.id, () => retryMeetingTranscription(note.id), {
+          retrying,
+          onPhone: meetingOnPhone,
+          speakerModelLoading: () => useNotesStore.getState().isDiarizerModelDownloading(),
+        }).catch(() => {
+          // The note is `failed` now, and its card offers Try again.
+        });
+      },
+      [meetingOnPhone, note, retryMeetingTranscription],
+    );
+
     const handleRetryTranscript = useCallback(async () => {
       if (!note || isRetryingTranscript) return;
       safeHaptics('medium');
@@ -1482,6 +1522,18 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
                   transcriptDone={transcriptStatus === 'done'}
                   onRetry={cloudFinish.retry}
                 />
+              ) : meetingWork ? (
+                <MeetingWorkCard work={meetingWork} />
+              ) : meetingFailed ? (
+                <MeetingFailedCard
+                  onPhone={meetingOnPhone}
+                  onRetry={() => transcribeMeeting(true)}
+                />
+              ) : meetingSavedForLater ? (
+                <SavedForLaterCard
+                  minutes={durationMinutes ?? 0}
+                  onTranscribe={() => transcribeMeeting(false)}
+                />
               ) : isEnhancing ? (
                 <View style={[n.edgeCard, { padding: 16, gap: 12 }]}>
                   <View style={{ flexDirection: 'row' }}>
@@ -1597,6 +1649,23 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
                   </TextInput>
                 )}
               </View>
+            ) : meetingWork && !hasTranscriptSegments ? (
+              <MeetingWorkTranscriptCard work={meetingWork} />
+            ) : meetingFailed ? (
+              <View style={{ gap: 12 }}>
+                <MeetingFailedCard
+                  onPhone={meetingOnPhone}
+                  onRetry={() => transcribeMeeting(true)}
+                />
+                {hasTranscriptSegments ? (
+                  <TranscriptCard blocks={transcriptBlocks} onSpeakerPress={handleSpeakerPress} />
+                ) : null}
+              </View>
+            ) : meetingSavedForLater ? (
+              <SavedForLaterCard
+                minutes={durationMinutes ?? 0}
+                onTranscribe={() => transcribeMeeting(false)}
+              />
             ) : shouldShowTranscriptStatus ? (
               <View
                 style={[

@@ -26,7 +26,10 @@ jest.mock('../../settings/ownKey', () => ({
     { id: 'assemblyai', name: 'AssemblyAI' },
   ],
 }));
-jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('expo-router', () => ({
+  router: { push: jest.fn(), back: jest.fn(), canGoBack: () => true },
+}));
+jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 jest.mock('@/store/useNotesStore', () => ({
   useNotesStore: { getState: () => ({ isLocalAsrModelReady: async () => true }) },
 }));
@@ -94,4 +97,15 @@ describe('Start recording', () => {
     expect(startMeeting).toHaveBeenCalledTimes(1);
     expect(signInThenStartMeeting).not.toHaveBeenCalled();
   });
+});
+
+it('opens the sheet again with the notice the recorder sent back', () => {
+  const { requestMeetingSheet } = jest.requireActual(
+    '../meetingSheetRequest',
+  ) as typeof import('../meetingSheetRequest');
+  mockKey = null;
+  const { result } = renderHook(() => useMeetingStart({}));
+  act(() => requestMeetingSheet('mic'));
+  render(<>{result.current.sheet}</>);
+  expect(mockSheet.mock.calls.at(-1)![0]).toMatchObject({ visible: true, notice: 'mic' });
 });

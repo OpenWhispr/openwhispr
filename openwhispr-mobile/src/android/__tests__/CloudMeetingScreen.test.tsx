@@ -137,7 +137,47 @@ jest.mock('@/components/notes/SpeakerCountPrompt', () => ({
       onPress: onSubmit,
     }),
 }));
+const mockRequestSheet = jest.fn();
+let mockLeaveProps:
+  | { onStopAndSave: () => void; onKeepRecording: () => void; onKeepOnlyAudio: () => void }
+  | undefined;
+jest.mock('@/android/notes/meetingSheetRequest', () => ({
+  requestMeetingSheet: (...args: unknown[]) => mockRequestSheet(...args),
+}));
+jest.mock('@/android/notes/meetingWork', () => ({
+  runMeetingWork: (_noteId: number, work: () => Promise<void>) => work(),
+}));
+jest.mock('@/android/notes/LeaveRecordingSheet', () => ({
+  LeaveRecordingSheet: (props: {
+    visible: boolean;
+    onStopAndSave: () => void;
+    onKeepRecording: () => void;
+    onKeepOnlyAudio: () => void;
+  }) => {
+    mockLeaveProps = props;
+    const { Pressable, View } = require('react-native');
+    return props.visible
+      ? require('react').createElement(
+          View,
+          null,
+          require('react').createElement(Pressable, {
+            testID: 'leave-stop-save',
+            onPress: props.onStopAndSave,
+          }),
+          require('react').createElement(Pressable, {
+            testID: 'leave-keep-recording',
+            onPress: props.onKeepRecording,
+          }),
+          require('react').createElement(Pressable, {
+            testID: 'leave-keep-audio',
+            onPress: props.onKeepOnlyAudio,
+          }),
+        )
+      : null;
+  },
+}));
 jest.mock('@/android/MeetingSetup', () => ({
+  StartingView: () => null,
   MeetingSetup: ({ onStart, busy }: { onStart: () => void; busy: boolean }) =>
     require('react').createElement(require('react-native').Pressable, {
       testID: 'begin',
@@ -313,6 +353,8 @@ beforeEach(() => {
   mockParams = { folderId: '2' };
   mockFeature = undefined;
   mockMeetingKey = null;
+  mockRequestSheet.mockClear();
+  mockLeaveProps = undefined;
   mockFinalize.mockReset().mockResolvedValue(undefined);
   mockStopCloud.mockReset().mockResolvedValue(mockParts);
   mockCancelCloud.mockReset().mockResolvedValue(undefined);
@@ -330,7 +372,9 @@ it.each([PermissionsAndroid.RESULTS.DENIED, PermissionsAndroid.RESULTS.NEVER_ASK
     expect(mockCreateNote).not.toHaveBeenCalled();
     expect(view.queryByTestId('stop')).toBeNull();
     expect(view.getByTestId('begin')).toBeTruthy();
-    expect(Alert.alert).toHaveBeenCalledWith('errorTitle', 'permissionDenied');
+    // Back to the Record a meeting sheet with its Microphone is off notice (Figma R5·3).
+    expect(mockRequestSheet).toHaveBeenCalledWith('mic', { folderId: 2, spaceId: undefined });
+    expect(Alert.alert).not.toHaveBeenCalled();
 
     await act(async () => fireEvent.press(view.getByTestId('begin')));
     await act(async () => {
@@ -349,7 +393,9 @@ it('keeps setup usable when the Android permission request fails', async () => {
   await act(async () => mockFeature?.());
   expect(mockCreateNote).not.toHaveBeenCalled();
   expect(view.getByTestId('begin')).toBeTruthy();
-  expect(Alert.alert).toHaveBeenCalledWith('errorTitle', 'meetingInterrupted');
+  // Couldn't start recording on the sheet (Figma R5·4), no system alert.
+  expect(mockRequestSheet).toHaveBeenCalledWith('failed', { folderId: 2, spaceId: undefined });
+  expect(Alert.alert).not.toHaveBeenCalled();
   await act(async () => fireEvent.press(view.getByTestId('begin')));
   await act(async () => mockFeature?.());
   expect(mockCreateNote).toHaveBeenCalledTimes(1);
@@ -595,8 +641,9 @@ async function openCancelAlert() {
     .mocked(require('@react-navigation/native').usePreventRemove)
     .mock.calls.at(-1)![1] as () => void;
   act(() => guard());
-  const buttons = jest.mocked(Alert.alert).mock.calls.at(-1)![2]!;
-  return { view, cancel: buttons.find((button) => button.text === 'cancel')!.onPress! };
+  // Figma R3·1: Back opens the in-app sheet; Keep only the audio is the old Cancel.
+  const sheet = mockLeaveProps!;
+  return { view, cancel: () => sheet.onKeepOnlyAudio() };
 }
 it('waits for native Stop before Cancel marks the note retryable or navigates', async () => {
   let stopped!: () => void;
@@ -612,7 +659,8 @@ it('waits for native Stop before Cancel marks the note retryable or navigates', 
   expect(mockReplace).not.toHaveBeenCalled();
   expect(view.queryByTestId('begin')).toBeNull();
   await act(async () => stopped());
-  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'failed');
+  // Saved for later (Figma R3·2), not failed.
+  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'idle');
   expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
 });
 it('ignores a retained Cancel alert after the active account changes', async () => {

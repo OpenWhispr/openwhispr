@@ -1,16 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, PermissionsAndroid, View } from 'react-native';
+import { Alert, PermissionsAndroid } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { usePreventRemove } from '@react-navigation/native';
 import { useTranslation } from 'react-i18next';
-import { MeetingSetup } from './MeetingSetup';
+import { MeetingSetup, StartingView } from './MeetingSetup';
+import { LeaveRecordingSheet } from '@/android/notes/LeaveRecordingSheet';
+import { requestMeetingSheet } from '@/android/notes/meetingSheetRequest';
 import { useMeetingCalendar } from '@/android/shared/hooks/useMeetingCalendar';
 import { createCloudMeetingContext } from './cloudMeetingContext';
 import { useCloudMeeting, CloudMeetingFinishError } from './useCloudMeeting';
 import { CloudMeetingRecording } from '@/components/notes/CloudMeetingRecording.android';
-import { Text } from '@/components/ui/Text';
-import { useTheme } from './ThemeProvider';
-import { ProcessingWaveform } from '@/android/shared/components/features/WaveformVisualizer';
 import { notesRepository } from '@/android/shared/data';
 import { useNotesStore } from '@/android/store/useNotesStore';
 import { useAuthStore } from '@/android/store/useAuthStore';
@@ -62,8 +61,6 @@ function hasMeetingKey(): boolean {
 }
 export function CloudMeetingScreen(): React.JSX.Element {
   const { t } = useTranslation('android');
-  // Colours read at render, so a light/dark switch repaints in place (no remount).
-  const k = useTheme().tokens;
   const params = useLocalSearchParams<{
     folderId?: string;
     spaceId?: string;
@@ -75,6 +72,7 @@ export function CloudMeetingScreen(): React.JSX.Element {
   const [noteId, setNoteId] = useState<number>();
   const [rawNotes, setRawNotes] = useState('');
   const [exitToNote, setExitToNote] = useState<number | null>(null);
+  const [leaveVisible, setLeaveVisible] = useState(false);
   const focused = useRef(true);
   const mounted = useRef(true);
   useEffect(() => {
@@ -98,6 +96,11 @@ export function CloudMeetingScreen(): React.JSX.Element {
   // The calendar event picked on the Notes Start sheet names the note and links it (Figma R0).
   const { calendarEvents, setSelectedCalendarEventId, selectedMeetingContext } =
     useMeetingCalendar(phase);
+  // Where it was started from, so a sheet opened again (a notice) files it there too.
+  const place = {
+    folderId: params.folderId ? Number(params.folderId) : undefined,
+    spaceId: params.spaceId ? Number(params.spaceId) : undefined,
+  };
   const pickedEventId = params.eventId ? Number(params.eventId) : null;
   useEffect(() => {
     if (pickedEventId != null && calendarEvents.some((event) => event.id === pickedEventId))
@@ -121,6 +124,16 @@ export function CloudMeetingScreen(): React.JSX.Element {
     if (status != null && canTransition(status as TranscriptionStatus, 'failed'))
       useNotesStore.getState().transitionStatus(id, 'failed');
   }, []);
+  // Keep only the audio (Figma R3·2): the note opens as Saved for later, not failed.
+  const markSavedForLater = useCallback(
+    (id: number) => {
+      const status = notesRepository.getNoteById(id)?.transcriptionStatus;
+      if (status != null && canTransition(status as TranscriptionStatus, 'idle'))
+        useNotesStore.getState().transitionStatus(id, 'idle');
+      else markFailed(id);
+    },
+    [markFailed],
+  );
   const saveRaw = useCallback((run: Capture) => {
     if (capture.current !== run || !run.context.ownsNote() || raw.current === lastSaved.current)
       return;
@@ -145,7 +158,7 @@ export function CloudMeetingScreen(): React.JSX.Element {
         await cancelCloud();
         if (draftError) throw draftError;
         const ownsSaved = run.context.ownsSavedNote();
-        if (ownsSaved) markFailed(run.noteId);
+        if (ownsSaved) (why === 'keep_audio' ? markSavedForLater : markFailed)(run.noteId);
         else
           run.context.recoverInterruptedNoteWhenOwnerReturns(run.sourceFile, () =>
             markFailed(run.noteId),
@@ -175,7 +188,7 @@ export function CloudMeetingScreen(): React.JSX.Element {
         }
       }
     },
-    [cancelCloud, markFailed, saveRaw],
+    [cancelCloud, markFailed, markSavedForLater, saveRaw],
   );
   const invalidate = useCallback(
     (why = 'screen_left') => {
@@ -234,7 +247,7 @@ export function CloudMeetingScreen(): React.JSX.Element {
       const granted = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
       if (!current()) return;
       if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-        Alert.alert(t('errorTitle'), t('permissionDenied'));
+        requestMeetingSheet('mic', place);
         return;
       }
       const feature = () => {
@@ -275,7 +288,7 @@ export function CloudMeetingScreen(): React.JSX.Element {
           dlog.failure('meet', 'start_failed', error, { cloud: true });
           if (created != null && current()) markFailed(created);
           Sentry.captureException(error);
-          if (current()) Alert.alert(t('errorTitle'), t('meetingInterrupted'));
+          if (current()) requestMeetingSheet('failed', place);
         }
       };
       // A meeting on the user's own key spends no OpenWhispr words, so no paywall stands before it.
@@ -290,7 +303,7 @@ export function CloudMeetingScreen(): React.JSX.Element {
         });
     } catch (error) {
       Sentry.captureException(error);
-      if (current()) Alert.alert(t('errorTitle'), t('meetingInterrupted'));
+      if (current()) requestMeetingSheet('failed', place);
     } finally {
       if (current()) {
         busy.current = false;
@@ -458,26 +471,14 @@ export function CloudMeetingScreen(): React.JSX.Element {
       cancel(capture.current, true, 'cancel_retry').catch(Sentry.captureException);
       return;
     }
-    const run = capture.current;
-    Alert.alert(t('meetingLeaveTitle'), t('meetingLeaveBody'), [
-      { text: t('meetingKeepRecording'), style: 'cancel' },
-      {
-        text: t('meetingStopSave'),
-        onPress: () => {
-          if (run && capture.current === run) finish().catch(Sentry.captureException);
-        },
-      },
-      {
-        text: t('cancel'),
-        onPress: () => {
-          cancel(run, true).catch(Sentry.captureException);
-        },
-      },
-    ]);
+    // Figma R3·1: the in-app sheet, not a system dialog.
+    setLeaveVisible(true);
   });
+  if (phase === 'prompt' && exitToNote != null) return <StartingView status="saving" />;
   if (phase === 'prompt')
     return (
       <MeetingSetup
+        title={selectedMeetingContext?.title}
         busy={starting}
         autoStart={params.autostart === '1'}
         ready={pickedEventId == null || selectedMeetingContext != null}
@@ -488,39 +489,41 @@ export function CloudMeetingScreen(): React.JSX.Element {
     );
   if (phase === 'recording' || phase === 'cancel-failed')
     return (
-      <CloudMeetingRecording
-        status={phase === 'cancel-failed' ? 'error' : cloud.status}
-        error={phase === 'cancel-failed' ? t('meetingSaveFailedBody') : cloud.error}
-        stopLabel={phase === 'cancel-failed' ? t('retry') : undefined}
-        elapsedSeconds={cloud.elapsedSeconds}
-        rawNotes={rawNotes}
-        onChangeRawNotes={setRawNotes}
-        utterances={cloud.utterances}
-        partialText={cloud.partialText}
-        speakerLabels={cloud.speakerLabels}
-        title={selectedMeetingContext?.title}
-        peopleCount={selectedMeetingContext?.participants?.length}
-        noteId={noteId}
-        onStop={() => {
-          if (phase === 'cancel-failed')
-            cancel(capture.current, true, 'cancel_retry').catch(Sentry.captureException);
-          else finish().catch(Sentry.captureException);
-        }}
-      />
+      <>
+        <CloudMeetingRecording
+          status={phase === 'cancel-failed' ? 'error' : cloud.status}
+          error={phase === 'cancel-failed' ? t('meetingSaveFailedBody') : cloud.error}
+          stopLabel={phase === 'cancel-failed' ? t('retry') : undefined}
+          elapsedSeconds={cloud.elapsedSeconds}
+          rawNotes={rawNotes}
+          onChangeRawNotes={setRawNotes}
+          utterances={cloud.utterances}
+          partialText={cloud.partialText}
+          speakerLabels={cloud.speakerLabels}
+          title={selectedMeetingContext?.title}
+          peopleCount={selectedMeetingContext?.participants?.length}
+          noteId={noteId}
+          onStop={() => {
+            if (phase === 'cancel-failed')
+              cancel(capture.current, true, 'cancel_retry').catch(Sentry.captureException);
+            else finish().catch(Sentry.captureException);
+          }}
+        />
+        <LeaveRecordingSheet
+          visible={leaveVisible && phase === 'recording'}
+          onPhone={false}
+          onStopAndSave={() => {
+            setLeaveVisible(false);
+            finish().catch(Sentry.captureException);
+          }}
+          onKeepRecording={() => setLeaveVisible(false)}
+          onKeepOnlyAudio={() => {
+            setLeaveVisible(false);
+            cancel(capture.current, true, 'keep_audio').catch(Sentry.captureException);
+          }}
+        />
+      </>
     );
-  return (
-    <View
-      style={{
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 28,
-        paddingHorizontal: 24,
-        backgroundColor: k.canvas,
-      }}
-    >
-      <ProcessingWaveform color={k.accent} size={48} />
-      <Text style={{ color: k.ink }}>{t('meetingSaveForLater')}</Text>
-    </View>
-  );
+  // Cancelling (Keep only the audio): the recording view, held, until the note opens.
+  return <StartingView status="saving" title={selectedMeetingContext?.title} />;
 }

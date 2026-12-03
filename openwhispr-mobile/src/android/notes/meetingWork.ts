@@ -1,0 +1,103 @@
+import { create } from 'zustand';
+
+/**
+ * Figma R2c / R3·3: a meeting being transcribed after it was recorded (On device after Stop, a
+ * Try again, Transcribe now, or one picked up after the app closed mid-way). The note opens at
+ * once and its card follows this job: `transcribing` with how far the phone has got, then
+ * `speakers`, then `summary` while the title and summary are written.
+ */
+export type MeetingWorkStage = 'transcribing' | 'speakers' | 'summary';
+export type MeetingWork = {
+  stage: MeetingWorkStage;
+  /** Windows decoded of the recording's total, when it's long enough to have more than one. */
+  part?: { done: number; total: number };
+  /** A Try again or a resumed run: the card says so. */
+  retrying: boolean;
+  /** Transcribed on this phone (On device, a private note) rather than by Cloud. */
+  onPhone: boolean;
+  /** Separating speakers is waiting for the speaker model to finish downloading. */
+  speakerModel: boolean;
+};
+
+export const useMeetingWork = create<{ jobs: Record<number, MeetingWork> }>(() => ({ jobs: {} }));
+
+const running = new Map<number, Promise<void>>();
+const POLL_MS = 400;
+
+function update(noteId: number, change: Partial<MeetingWork>) {
+  useMeetingWork.setState((state) => {
+    const job = state.jobs[noteId];
+    return job ? { jobs: { ...state.jobs, [noteId]: { ...job, ...change } } } : state;
+  });
+}
+
+function stageOf(noteId: number): MeetingWorkStage {
+  // Loaded on use, so a list row reading a job doesn't load the notes database.
+  const { notesRepository } =
+    require('@/android/shared/data') as typeof import('@/android/shared/data');
+  const status = notesRepository.getTranscriptionStatus(noteId);
+  return status === 'diarizing' ? 'speakers' : status === 'done' ? 'summary' : 'transcribing';
+}
+
+export function useMeetingWorkJob(noteId: number | null | undefined): MeetingWork | null {
+  return useMeetingWork((state) => (noteId != null ? (state.jobs[noteId] ?? null) : null));
+}
+
+export function isMeetingWorkRunning(noteId: number): boolean {
+  return running.has(noteId);
+}
+
+/**
+ * Runs `work` (the meeting pipeline or a retry) for a note and publishes its stage until it
+ * settles. One run per note: a second call while one runs gets the first. The work's own errors
+ * reach the caller; the note's status (`failed`) is what the card shows afterwards.
+ */
+export function runMeetingWork(
+  noteId: number,
+  work: () => Promise<void>,
+  options: { retrying?: boolean; onPhone: boolean; speakerModelLoading?: () => boolean },
+): Promise<void> {
+  const existing = running.get(noteId);
+  if (existing) return existing;
+  useMeetingWork.setState((state) => ({
+    jobs: {
+      ...state.jobs,
+      [noteId]: {
+        stage: 'transcribing',
+        retrying: options.retrying ?? false,
+        onPhone: options.onPhone,
+        speakerModel: false,
+      },
+    },
+  }));
+  // The phone decodes one recording at a time, so its progress belongs to the job transcribing.
+  const { dictationEvents } =
+    require('../../../modules/android-dictation/src') as typeof import('../../../modules/android-dictation/src');
+  const progress = dictationEvents?.addListener('onSpeechProgress', ({ done, total }) => {
+    const job = useMeetingWork.getState().jobs[noteId];
+    if (job?.stage === 'transcribing' && total > 1) update(noteId, { part: { done, total } });
+  });
+  const poll = setInterval(() => {
+    const stage = stageOf(noteId);
+    update(noteId, {
+      stage,
+      speakerModel: stage === 'speakers' && (options.speakerModelLoading?.() ?? false),
+    });
+  }, POLL_MS);
+  const promise = (async () => {
+    try {
+      await work();
+    } finally {
+      clearInterval(poll);
+      progress?.remove();
+      running.delete(noteId);
+      useMeetingWork.setState((state) => {
+        const jobs = { ...state.jobs };
+        delete jobs[noteId];
+        return { jobs };
+      });
+    }
+  })();
+  running.set(noteId, promise);
+  return promise;
+}

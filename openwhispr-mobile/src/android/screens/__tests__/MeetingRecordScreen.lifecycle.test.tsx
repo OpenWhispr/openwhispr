@@ -176,7 +176,47 @@ jest.mock('@/components/notes/SpeakerCountPrompt', () => ({
       onPress: onSubmit,
     }),
 }));
+const mockRequestSheet = jest.fn();
+let mockLeaveProps:
+  | { onStopAndSave: () => void; onKeepRecording: () => void; onKeepOnlyAudio: () => void }
+  | undefined;
+jest.mock('@/android/notes/meetingSheetRequest', () => ({
+  requestMeetingSheet: (...args: unknown[]) => mockRequestSheet(...args),
+}));
+jest.mock('@/android/notes/meetingWork', () => ({
+  runMeetingWork: (_noteId: number, work: () => Promise<void>) => work(),
+}));
+jest.mock('@/android/notes/LeaveRecordingSheet', () => ({
+  LeaveRecordingSheet: (props: {
+    visible: boolean;
+    onStopAndSave: () => void;
+    onKeepRecording: () => void;
+    onKeepOnlyAudio: () => void;
+  }) => {
+    mockLeaveProps = props;
+    const { Pressable, View } = require('react-native');
+    return props.visible
+      ? require('react').createElement(
+          View,
+          null,
+          require('react').createElement(Pressable, {
+            testID: 'leave-stop-save',
+            onPress: props.onStopAndSave,
+          }),
+          require('react').createElement(Pressable, {
+            testID: 'leave-keep-recording',
+            onPress: props.onKeepRecording,
+          }),
+          require('react').createElement(Pressable, {
+            testID: 'leave-keep-audio',
+            onPress: props.onKeepOnlyAudio,
+          }),
+        )
+      : null;
+  },
+}));
 jest.mock('@/android/MeetingSetup', () => ({
+  StartingView: () => null,
   MeetingSetup: ({ onStart }: { onStart: () => void }) =>
     require('react').createElement(require('react-native').Pressable, {
       testID: 'begin',
@@ -332,6 +372,8 @@ jest.mock('@/hooks/useCloudMeeting.android', () => ({
 }));
 
 beforeEach(() => {
+  mockRequestSheet.mockClear();
+  mockLeaveProps = undefined;
   jest.clearAllMocks();
   Platform.OS = 'android';
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
@@ -380,7 +422,9 @@ it.each([PermissionsAndroid.RESULTS.DENIED, PermissionsAndroid.RESULTS.NEVER_ASK
     expect(mockCreateNote).not.toHaveBeenCalled();
     expect(view.queryByTestId('stop')).toBeNull();
     expect(view.getByTestId('begin')).toBeTruthy();
-    expect(Alert.alert).toHaveBeenCalledWith('errorTitle', 'permissionDenied');
+    // Back to the Record a meeting sheet with its Microphone is off notice (Figma R5·3).
+    expect(mockRequestSheet).toHaveBeenCalledWith('mic', { folderId: 2, spaceId: undefined });
+    expect(Alert.alert).not.toHaveBeenCalled();
 
     await act(async () => fireEvent.press(view.getByTestId('begin')));
     await act(async () => {
@@ -399,7 +443,7 @@ it('keeps setup usable when the Android permission request fails', async () => {
   await act(async () => mockFeature?.());
   expect(mockCreateNote).not.toHaveBeenCalled();
   expect(view.getByTestId('begin')).toBeTruthy();
-  expect(Alert.alert).toHaveBeenCalledWith('errorTitle', 'permissionDenied');
+  expect(mockRequestSheet).toHaveBeenCalledWith('mic', { folderId: 2, spaceId: undefined });
   await act(async () => fireEvent.press(view.getByTestId('begin')));
   await act(async () => mockFeature?.());
   expect(mockCreateNote).toHaveBeenCalledTimes(1);
@@ -571,7 +615,6 @@ it('uses durable Android capture and persists its source before processing', asy
     7,
     'file:///app/documents/meeting-7.wav',
     undefined,
-    { signal: expect.any(AbortSignal) },
   );
   expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
 });
@@ -621,7 +664,7 @@ it('retains an interrupted local note for retry without running the pipeline', a
   expect(mockNotes.runMeetingPipeline).not.toHaveBeenCalled();
 });
 
-it('aborts local processing on leave and ignores its late completion', async () => {
+it('opens the note at once on Stop and keeps transcribing after the screen is left (Figma R2c)', async () => {
   let finish!: () => void;
   mockNotes.runMeetingPipeline.mockImplementationOnce(
     () =>
@@ -631,11 +674,12 @@ it('aborts local processing on leave and ignores its late completion', async () 
   );
   const view = await startPrivateMeeting();
   await act(async () => fireEvent.press(view.getByTestId('meeting-stop')));
-  const signal = mockNotes.runMeetingPipeline.mock.calls[0]?.[3]?.signal;
+  // The note opens before the transcription finishes; its card follows the work.
+  expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
   act(() => mockBlur?.());
-  expect(signal?.aborted).toBe(true);
   await act(async () => finish());
-  expect(mockReplace).not.toHaveBeenCalled();
+  expect(mockNotes.transitionStatus).not.toHaveBeenCalledWith(7, 'failed');
+  expect(mockReplace).toHaveBeenCalledTimes(1);
 });
 
 it.each([true, false])(
@@ -669,28 +713,14 @@ it.each([true, false])(
   },
 );
 
-it('clears cancelled Local processing on refocus and ignores its late result after a new recording', async () => {
-  let processed!: () => void;
-  mockNotes.runMeetingPipeline.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        processed = resolve;
-      }),
-  );
+it('marks the note failed when transcribing on the phone fails, with no system alert', async () => {
+  mockNotes.runMeetingPipeline.mockRejectedValueOnce(new Error('Parakeet crashed'));
   const view = await startPrivateMeeting();
   await act(async () => fireEvent.press(view.getByTestId('meeting-stop')));
-  expect(view.getByText('Preparing meeting notes…')).toBeTruthy();
-  await act(async () => mockBlur?.());
-  act(() => {
-    mockFocus?.();
-  });
-  expect(view.queryByText('Preparing meeting notes…')).toBeNull();
-  await act(async () => fireEvent.press(view.getByTestId('begin')));
-  await act(async () => mockFeature?.());
-  expect(view.getByTestId('meeting-stop')).toBeTruthy();
-  await act(async () => processed());
-  expect(view.getByTestId('meeting-stop')).toBeTruthy();
-  expect(mockReplace).not.toHaveBeenCalled();
+  expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
+  // The note shows its Couldn't transcribe card (R2c·4).
+  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'failed');
+  expect(Alert.alert).not.toHaveBeenCalled();
 });
 
 it('saves the latest Local draft when leaving before the debounce fires', async () => {
@@ -718,24 +748,16 @@ it('still stops Local capture when the draft cannot be saved during cancellation
   expect(view.getByTestId('begin')).toBeTruthy();
 });
 
-it('cancels the speaker-model download and never starts from its late completion', async () => {
+it('records at once while the speaker model downloads (Figma R4)', async () => {
   mockMode = 'private';
   mockNotes.isDiarizerModelReady.mockResolvedValue(false);
-  let downloaded!: () => void;
-  mockNotes.downloadDiarizerModel.mockImplementationOnce(
-    () =>
-      new Promise<void>((done) => {
-        downloaded = done;
-      }),
-  );
+  mockNotes.downloadDiarizerModel.mockImplementationOnce(() => new Promise<void>(() => {}));
   const view = render(<MeetingRecordScreen />);
   await act(async () => fireEvent.press(view.getByTestId('begin')));
-  await act(async () => fireEvent.press(view.getByTestId('model-download')));
-  await act(async () => fireEvent.press(view.getByTestId('model-download-cancel')));
-  expect(mockCancelDownload).toHaveBeenCalledWith('meeting-speakers');
-  await act(async () => downloaded());
   await act(async () => mockFeature?.());
-  expect(mockCreateNote).not.toHaveBeenCalled();
+  expect(mockNotes.downloadDiarizerModel).toHaveBeenCalledTimes(1);
+  expect(mockDurableStart).toHaveBeenCalledTimes(1);
+  expect(view.queryByTestId('model-download')).toBeNull();
 });
 
 it('preserves a failed native start as a retryable note with its durable source', async () => {
@@ -763,39 +785,25 @@ it('stops pending native startup on leave and never revives the recording screen
   expect(mockNotes.runMeetingPipeline).not.toHaveBeenCalled();
 });
 
-it('offers to stop and save before leaving a local recording', async () => {
+it('offers to stop and save before leaving a local recording, in the app (Figma R5·1)', async () => {
   await startPrivateMeeting();
   const guard = jest.mocked(require('@react-navigation/native').usePreventRemove).mock.calls.at(-1);
   expect(guard?.[0]).toBe(true);
   act(() => (guard?.[1] as () => void)());
-  const buttons = jest.mocked(Alert.alert).mock.calls.at(-1)?.[2];
-  expect(buttons?.some((button) => button.text === 'meetingKeepRecording')).toBe(true);
-  await act(async () => buttons?.find((button) => button.text === 'meetingStopSave')?.onPress?.());
+  expect(Alert.alert).not.toHaveBeenCalled();
+  await act(async () => mockLeaveProps!.onStopAndSave());
   expect(mockNotes.runMeetingPipeline).toHaveBeenCalledTimes(1);
 });
 
-it('allows saving for later during local processing and retains a retryable note', async () => {
-  let processed!: () => void;
-  mockNotes.runMeetingPipeline.mockImplementationOnce(
-    () =>
-      new Promise<void>((done) => {
-        processed = done;
-      }),
-  );
-  const view = await startPrivateMeeting();
-  await act(async () => fireEvent.press(view.getByTestId('meeting-stop')));
-  const signal = mockNotes.runMeetingPipeline.mock.calls[0]?.[3]?.signal;
+it('keeps only the audio and opens the note as Saved for later (Figma R3·2)', async () => {
+  await startPrivateMeeting();
   const guard = jest.mocked(require('@react-navigation/native').usePreventRemove).mock.calls.at(-1);
   act(() => (guard?.[1] as () => void)());
-  const buttons = jest.mocked(Alert.alert).mock.calls.at(-1)?.[2];
-  await act(async () =>
-    buttons?.find((button) => button.text === 'meetingSaveForLater')?.onPress?.(),
-  );
-  expect(signal?.aborted).toBe(true);
-  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'failed');
+  await act(async () => mockLeaveProps!.onKeepOnlyAudio());
+  expect(mockDurableStop).toHaveBeenCalledTimes(1);
+  expect(mockNotes.runMeetingPipeline).not.toHaveBeenCalled();
+  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'idle');
   expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
-  await act(async () => processed());
-  expect(mockReplace).toHaveBeenCalledTimes(1);
 });
 
 // Regression: canceling on account change must expose Retry when A returns,

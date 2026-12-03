@@ -1,40 +1,56 @@
-import { useEffect, useRef } from 'react';
-import { ActivityIndicator, ScrollView, View } from 'react-native';
-import { router } from 'expo-router';
-import { useTranslation } from 'react-i18next';
+import React, { useEffect, useRef } from 'react';
 import { useAuthStore } from '@/android/store/useAuthStore';
 import { meetingOnDevice } from './meetingRouting';
 import { requiresRealAccount } from '@/android/lib/accountAccess';
-import { Text } from '@/components/ui/Text';
-import { Button, Card, useUiStyles } from './ui';
+import { RecordingView } from './notes/RecordingView';
+import { notesT } from './notes/strings';
+import { requestMeetingSheet } from './notes/meetingSheetRequest';
 
 /** How long a start from the Notes Start sheet waits for its calendar event to load. */
 const AUTOSTART_WAIT_MS = 1500;
 
+/** Whether this meeting can start without anything more from the user. */
+function canStartNow(user: Parameters<typeof requiresRealAccount>[0]): boolean {
+  if (meetingOnDevice()) return true;
+  const { meetingKey } =
+    require('./providers/liveMeeting') as typeof import('./providers/liveMeeting');
+  return !!meetingKey() || !requiresRealAccount(user);
+}
+
+/**
+ * The recorder before it records. Started from the Record a meeting sheet (Figma R0), it shows
+ * the recording view at once in "Starting" (R5·2) and begins; opened any other way (a link
+ * without the sheet, or a meeting that needs a sign-in), it goes back to Notes and opens that
+ * sheet, so no setup page or stock header ever shows.
+ */
 export function MeetingSetup({
   onStart,
-  busy,
   autoStart = false,
   ready = true,
+  title,
 }: {
   onStart: () => void;
-  busy: boolean;
+  /** A start is under way; the view already reads "Starting". */
+  busy?: boolean;
   /** Started from the Notes Start sheet (Figma R0): begin at once instead of asking again. */
   autoStart?: boolean;
   /** Whatever the start needs has loaded (the picked calendar event); waits at most 1.5 s. */
   ready?: boolean;
+  title?: string | null;
 }) {
-  const styles = useUiStyles();
-  const { t } = useTranslation('android');
   const user = useAuthStore((state) => state.user);
-  // Meetings set to run on the phone record locally; the others connect live.
-  const privateMode = meetingOnDevice();
-  const canStart = privateMode || !requiresRealAccount(user);
+  const canStart = canStartNow(user);
   const started = useRef(false);
+  const sentBack = useRef(false);
   const startRef = useRef(onStart);
   startRef.current = onStart;
   useEffect(() => {
-    if (!autoStart || !canStart || started.current) return;
+    if (started.current || sentBack.current) return;
+    if (!autoStart || !canStart) {
+      sentBack.current = true;
+      requestMeetingSheet(null);
+      return;
+    }
     const go = () => {
       if (started.current) return;
       started.current = true;
@@ -45,37 +61,28 @@ export function MeetingSetup({
     const timer = setTimeout(go, ready ? 50 : AUTOSTART_WAIT_MS);
     return () => clearTimeout(timer);
   }, [autoStart, canStart, ready]);
-  if (autoStart && canStart && (busy || !started.current))
-    return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-        <ActivityIndicator />
-      </View>
-    );
+  return <StartingView title={title} />;
+}
+
+/** The recording view while the microphone starts (or the note is about to open). */
+export function StartingView({
+  title,
+  status = 'starting',
+}: {
+  title?: string | null;
+  status?: 'starting' | 'saving';
+}) {
   return (
-    <ScrollView contentContainerStyle={styles.content}>
-      <Text accessibilityRole="header" style={styles.title}>
-        {t('meetingSetupTitle')}
-      </Text>
-      <Card>
-        <Text style={styles.body}>{t(privateMode ? 'meetingLocalBody' : 'meetingCloudBody')}</Text>
-        {privateMode ? (
-          <>
-            <Button label={t('meetingStart')} busy={busy} onPress={onStart} />
-            <Button
-              secondary
-              label={t('models')}
-              onPress={() => router.push('/(account)/ai-models')}
-            />
-          </>
-        ) : requiresRealAccount(user) ? (
-          <Button
-            label={t('signIn')}
-            onPress={() => router.push('/auth?reason=meeting&returnTo=meeting')}
-          />
-        ) : (
-          <Button label={t('meetingStart')} busy={busy} onPress={onStart} />
-        )}
-      </Card>
-    </ScrollView>
+    <RecordingView
+      status={status}
+      elapsedSeconds={0}
+      title={title?.trim() || notesT('untitled')}
+      chips={[]}
+      rawNotes=""
+      onChangeRawNotes={() => {}}
+      transcript={null}
+      onStop={() => {}}
+      keyboardHeight={0}
+    />
   );
 }
