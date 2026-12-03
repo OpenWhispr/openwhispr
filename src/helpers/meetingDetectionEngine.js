@@ -17,6 +17,7 @@ const { isIgnorableCaptureApp } = require("./meetingCaptureApps");
 
 const IMMINENT_THRESHOLD_MS = 5 * 60 * 1000;
 const AUTO_END_TICK_MS = 1000;
+const RECORDING_SWITCH_STOP_TIMEOUT_MS = 5000;
 
 const PLACEHOLDER_PREFIX = { __detected__: "detected", __manual__: "manual" };
 
@@ -367,6 +368,7 @@ class MeetingDetectionEngine {
     if (this._meetingModeActive) this.setMeetingModeActive(false);
     this._syncAudioActivityDetector();
     this._syncMeetingProcessDetector();
+    session.onSwitchStopped?.();
     return true;
   }
 
@@ -594,20 +596,19 @@ class MeetingDetectionEngine {
       owner.prompt.recordingRefusal = attendeeRefusal;
       return { success: false, code: attendeeRefusal };
     }
-    // A recording that began after this card appeared keeps the meeting: a new
-    // note would stay empty beside it, so the card opens the recording's note.
+    // A recording that began after this card appeared: the card for its own
+    // meeting opens that note, and one for any other meeting stops it first.
     // Under manual transcription policy, the card only opens a note without capturing.
     if (this._recordingSession && !this._isManualTranscriptionStart()) {
-      const recordingThisEvent = this._isRecordingCalendarEvent(eventId);
-      await this._showActiveRecordingNote({ activate: action !== "join" });
-      if (!recordingThisEvent) {
-        this.windowManager.sendMeetingStartRefused?.("RECORDING_IN_PROGRESS");
+      if (this._isRecordingCalendarEvent(eventId)) {
+        await this._showActiveRecordingNote({ activate: action !== "join" });
+        if (this.windowManager.isMeetingNotificationOwner?.(owner) !== false) {
+          this.activeDetections.delete(owner.prompt.detectionId);
+          this.windowManager.dismissMeetingNotification({ notifyEngine: false });
+        }
+        return { success: true, value: null };
       }
-      if (this.windowManager.isMeetingNotificationOwner?.(owner) !== false) {
-        this.activeDetections.delete(owner.prompt.detectionId);
-        this.windowManager.dismissMeetingNotification({ notifyEngine: false });
-      }
-      return { success: true, value: null };
+      await this._stopRecordingForSwitch();
     }
     let note = owner.committedNoteId
       ? db.getNote(owner.committedNoteId)
@@ -705,6 +706,40 @@ class MeetingDetectionEngine {
     }
   }
 
+  // Each meeting records in its own note, so a start for another meeting stops
+  // the live recording and waits for main to end its session. A renderer that
+  // doesn't stop in time leaves the new start to its own busy notice.
+  _stopRecordingForSwitch() {
+    const session = this._recordingSession;
+    session.switchStop ??= new Promise((resolve) => {
+      const { sessionId, noteId, ownerWebContents } = session;
+      const timer = setTimeout(() => resolve(false), RECORDING_SWITCH_STOP_TIMEOUT_MS);
+      session.onSwitchStopped = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      debugLogger.info("Stopping the live recording for another meeting", { noteId }, "meeting");
+      try {
+        ownerWebContents.send("meeting-stop-requested", { sessionId });
+      } catch (error) {
+        debugLogger.error(
+          "Failed to request a meeting stop for another meeting",
+          { error: error?.message, sessionId },
+          "meeting"
+        );
+        clearTimeout(timer);
+        resolve(false);
+      }
+    }).then((stopped) => {
+      if (stopped) {
+        const note = session.noteId != null ? this.databaseManager.getNote(session.noteId) : null;
+        this.windowManager.sendMeetingRecordingSwitched?.(note?.title ?? "");
+      }
+      return stopped;
+    });
+    return session.switchStop;
+  }
+
   async startManualMeeting(options) {
     const refusal = await this._meetingStartRefusal(options?.startSource);
     if (refusal) {
@@ -752,8 +787,7 @@ class MeetingDetectionEngine {
     );
   }
 
-  // Resolves with the org's refusal, or RECORDING_IN_PROGRESS while a note other
-  // than this event's records, for the caller to explain.
+  // Resolves with the org's refusal, if any, for the caller to explain.
   async joinCalendarMeeting(eventId, trigger = "calendar-join", options) {
     const refusal = await this._meetingStartRefusal(options?.startSource);
     if (refusal) return refusal;
@@ -773,18 +807,13 @@ class MeetingDetectionEngine {
     if (code && trigger === "calendar-join" && getMeetingJoinUrl(event) && !options?.notesOnly)
       return attendeeRefusal;
 
-    // The recording keeps going in its own note. When that note isn't this
-    // event's, the caller says why this meeting isn't being transcribed.
-    // Under manual transcription policy, calendar joins open the event's note
-    // without capturing, so they don't compete with the live recording.
+    // A join for the meeting already recording opens its note; one for any other
+    // meeting stops that recording first. Under manual transcription policy,
+    // calendar joins open the event's note without capturing, beside the recording.
     const manualStart = trigger !== "hotkey" && this._isManualTranscriptionStart();
     if (this._recordingSession && !code && !options?.notesOnly && !manualStart) {
-      const recordingThisEvent = this._isRecordingCalendarEvent(event.id);
-      await this._showActiveRecordingNote(options);
-      if (!recordingThisEvent && trigger === "calendar-join" && getMeetingJoinUrl(event)) {
-        this.windowManager.sendMeetingStartRefused?.("RECORDING_IN_PROGRESS");
-      }
-      return recordingThisEvent ? undefined : { success: false, code: "RECORDING_IN_PROGRESS" };
+      if (this._isRecordingCalendarEvent(event.id)) return this._showActiveRecordingNote(options);
+      await this._stopRecordingForSwitch();
     }
 
     let note = this.databaseManager.getOwnNoteByCalendarEventId(event.id);

@@ -145,6 +145,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "meeting-start-refused",
     (callback) => (_event, code) => callback(code)
   ),
+  onMeetingRecordingSwitched: registerListener(
+    "meeting-recording-switched",
+    (callback) => (_event, stoppedTitle) => callback(stoppedTitle)
+  ),
   onStartDictation: registerListener("start-dictation", (callback) => () => callback()),
   onStopDictation: registerListener("stop-dictation", (callback) => () => callback()),
   onPrepareDictation: registerListener("prepare-dictation", (callback) => () => callback()),
@@ -1782,6 +1786,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   ),
   onMeetingAutoEndRequested: registerListener(
     "meeting-auto-end-requested",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingStopRequested: registerListener(
+    "meeting-stop-requested",
     (callback) => (_event, data) => callback(data)
   ),
   getMeetingNotificationDestination: () =>

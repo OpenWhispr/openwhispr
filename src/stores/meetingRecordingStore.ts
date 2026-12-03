@@ -1314,7 +1314,10 @@ async function startRecordingAttempt(
   args: StartRecordingArgs,
   previousIssue?: MeetingModelIssue
 ): Promise<StartRecordingResult> {
-  // An automatic request waits for an in-progress start to settle.
+  // A live recording, or a start past admission, answers for itself: true to its
+  // own note and "busy" to any other. (An automatic request waits for that start
+  // to settle instead.) An automatic start queued behind it for this same note is
+  // dropped, since this request answers for that note and a second "busy" would repeat.
   if ((isRecordingFlag && !isStartingFlag) || (isStartingFlag && !args.canAutoStart)) {
     if (
       isStartingFlag &&

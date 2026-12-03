@@ -159,20 +159,25 @@ test("meeting system-audio availability forwards the scoped session", async () =
   ]);
 });
 
-test("meeting auto-end listener strips the event and can unsubscribe", () => {
-  const { api, listeners } = loadPreloadApi();
-  const payload = { sessionId: "meeting-2" };
-  let received;
-  const unsubscribe = api.onMeetingAutoEndRequested((request) => {
-    received = request;
+for (const [method, channel, payload] of [
+  ["onMeetingAutoEndRequested", "meeting-auto-end-requested", { sessionId: "meeting-2" }],
+  ["onMeetingStopRequested", "meeting-stop-requested", { sessionId: "meeting-2" }],
+  ["onMeetingRecordingSwitched", "meeting-recording-switched", "Standup"],
+]) {
+  test(`${channel} listener strips the event and can unsubscribe`, () => {
+    const { api, listeners } = loadPreloadApi();
+    let received;
+    const unsubscribe = api[method]((request) => {
+      received = request;
+    });
+
+    listeners.get(channel)?.({ sender: "ipc" }, payload);
+
+    assert.equal(received, payload);
+    unsubscribe();
+    assert.equal(listeners.has(channel), false);
   });
-
-  listeners.get("meeting-auto-end-requested")?.({ sender: "ipc" }, payload);
-
-  assert.equal(received, payload);
-  unsubscribe();
-  assert.equal(listeners.has("meeting-auto-end-requested"), false);
-});
+}
 
 test("note and folder sync receipts forward their originating sign-in", async () => {
   const { api, invocations } = loadPreloadApi();

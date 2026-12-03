@@ -76,6 +76,7 @@ function createEngine(engineOptions) {
   const meetingNavigations = [];
   const noteNavigations = [];
   const refusals = [];
+  const switches = [];
   const windowManager = {
     notificationPrefs: {},
     showMeetingNotification: (data) => shown.push(data),
@@ -83,6 +84,7 @@ function createEngine(engineOptions) {
     queueMeetingNoteNavigation: async (payload) => meetingNavigations.push(payload),
     queueNoteNavigation: async (payload) => noteNavigations.push(payload),
     sendMeetingStartRefused: (code) => refusals.push(code),
+    sendMeetingRecordingSwitched: (title) => switches.push(title),
   };
 
   const engine = new MeetingDetectionEngine(
@@ -103,6 +105,21 @@ function createEngine(engineOptions) {
     meetingNavigations,
     noteNavigations,
     refusals,
+    switches,
+  };
+}
+
+// Answers a stop request the way the recording renderer does: main ends the
+// session, which lets a start for another meeting go ahead.
+function stoppingRenderer(engine) {
+  const requests = [];
+  return {
+    requests,
+    isDestroyed: () => false,
+    send: (channel, payload) => {
+      requests.push([channel, payload]);
+      setImmediate(() => engine.endRecordingSession(payload.sessionId));
+    },
   };
 }
 
@@ -804,7 +821,7 @@ function ownedNotification(t, detectionOverrides = {}) {
 }
 
 for (const action of ["start", "join"]) {
-  test(`a card's ${action} after a recording began opens that recording's note, not a new one`, async (t) => {
+  test(`a card's ${action} for another meeting stops the live recording and records its own`, async (t) => {
     openedUrls.length = 0;
     const c = ownedNotification(t, {
       event: {
@@ -815,15 +832,19 @@ for (const action of ["start", "join"]) {
       },
     });
     if (!c) return;
-    const navigationOptions = [];
-    c.windowManager.queueNoteNavigation = async (payload, options) => {
-      c.noteNavigations.push(payload);
-      navigationOptions.push(options);
+    const live = c.db.saveNote("Standup", "", "meeting").note;
+    const renderer = stoppingRenderer(c.engine);
+    const sessionAtNavigation = [];
+    const queueMeetingNoteNavigation = c.windowManager.queueMeetingNoteNavigation;
+    c.windowManager.queueMeetingNoteNavigation = (payload, options) => {
+      sessionAtNavigation.push(c.engine._recordingSession);
+      return queueMeetingNoteNavigation(payload, options);
     };
     await c.engine.beginRecordingSession({
       sessionId: "live",
       autoEndEligible: false,
-      noteId: 500,
+      noteId: live.id,
+      ownerWebContents: renderer,
     });
 
     const result = await c.engine.handleNotificationResponse(
@@ -833,20 +854,46 @@ for (const action of ["start", "join"]) {
       c.owner
     );
 
-    assert.deepEqual(result, { success: true, value: null });
-    assert.equal(c.db.getNotes().length, 0, "no note is made for the card's meeting");
-    assert.deepEqual(c.meetingNavigations, []);
-    assert.deepEqual(c.noteNavigations, [{ noteId: 500, recordingSessionId: "live" }]);
-    assert.deepEqual(navigationOptions, [{ activate: action !== "join" }]);
+    assert.equal(result.success, true);
+    assert.deepEqual(renderer.requests, [["meeting-stop-requested", { sessionId: "live" }]]);
+    assert.deepEqual(sessionAtNavigation, [null], "the recording ended before the meeting opened");
+    assert.deepEqual(c.switches, ["Standup"]);
+    assert.equal(c.db.getNotes().length, 2, "the card's meeting gets its own note");
+    assert.equal(c.meetingNavigations.length, 1);
+    assert.notEqual(c.meetingNavigations[0].noteId, live.id);
+    assert.deepEqual(c.noteNavigations, []);
+    assert.deepEqual(c.refusals, []);
     assert.deepEqual(openedUrls, action === "join" ? ["https://meet.google.com/abc-defg-hij"] : []);
-    assert.deepEqual(c.refusals, ["RECORDING_IN_PROGRESS"]);
-    assert.equal(c.windowManager.isMeetingNotificationOwner(c.owner), false, "the card closes");
-    assert.equal(c.engine.activeDetections.has(c.owner.prompt.detectionId), false);
-    assert.equal(c.engine._meetingNoteSession, null);
-    assert.equal(c.engine._recordingSession.noteId, 500);
+    assert.equal(c.engine._meetingModeActive, true, "the old recording's end left the new hold");
     c.engine.stop();
   });
 }
+
+test("a card for the meeting already recording opens that note, not a new one", async (t) => {
+  const c = ownedNotification(t);
+  if (!c) return;
+  const live = c.db.saveNote("Weekly", "", "meeting").note;
+  c.db.updateNote(live.id, { calendar_event_id: "event" });
+  const renderer = stoppingRenderer(c.engine);
+  await c.engine.beginRecordingSession({
+    sessionId: "live",
+    autoEndEligible: false,
+    noteId: live.id,
+    ownerWebContents: renderer,
+  });
+
+  const result = await c.respond();
+
+  assert.deepEqual(result, { success: true, value: null });
+  assert.deepEqual(renderer.requests, []);
+  assert.deepEqual(c.noteNavigations, [{ noteId: live.id, recordingSessionId: "live" }]);
+  assert.deepEqual(c.meetingNavigations, []);
+  assert.equal(c.db.getNotes().length, 1);
+  assert.equal(c.windowManager.isMeetingNotificationOwner(c.owner), false, "the card closes");
+  assert.equal(c.engine.activeDetections.has(c.owner.prompt.detectionId), false);
+  assert.equal(c.engine._recordingSession.noteId, live.id);
+  c.engine.stop();
+});
 
 test("a card replaced while opening the active recording note is not dismissed", async (t) => {
   const c = ownedNotification(t);
@@ -861,10 +908,12 @@ test("a card replaced while opening the active recording note is not dismissed",
     c.noteNavigations.push(payload);
     replaced = true;
   };
+  const live = c.db.saveNote("Weekly", "", "meeting").note;
+  c.db.updateNote(live.id, { calendar_event_id: "event" });
   await c.engine.beginRecordingSession({
     sessionId: "live",
     autoEndEligible: false,
-    noteId: 500,
+    noteId: live.id,
   });
 
   const result = await c.engine.handleNotificationResponse(
@@ -1178,33 +1227,79 @@ for (const [noteId, ownNote] of [
   [40, { id: 41, space_id: 1, folder_id: 7 }],
   [null, null],
 ]) {
-  test(`calendar Join during a live recording preserves its note (${noteId}, ${ownNote?.id ?? "no"} event note)`, async () => {
-    const { engine, meetingNavigations, noteNavigations, windowManager } = createEngine();
-    const { databaseManager, lookups, saved } = createJoinDatabase(ownNote);
+  test(`calendar Join for another meeting stops the live recording and records its own (${noteId}, ${ownNote?.id ?? "no"} event note)`, async () => {
+    const { engine, meetingNavigations, noteNavigations, refusals, switches, windowManager } =
+      createEngine();
+    const { databaseManager, saved } = createJoinDatabase(ownNote);
+    databaseManager.getNote = (id) => (id === 40 ? { id: 40, title: "Standup" } : null);
     engine.databaseManager = databaseManager;
-    const navigationOptions = [];
-    windowManager.queueNoteNavigation = async (payload, options) => {
-      noteNavigations.push(payload);
-      navigationOptions.push(options);
+    const sessionAtNavigation = [];
+    windowManager.queueMeetingNoteNavigation = async (payload) => {
+      sessionAtNavigation.push(engine._recordingSession);
+      meetingNavigations.push(payload);
     };
-    await engine.beginRecordingSession({ sessionId: "live", autoEndEligible: false, noteId });
+    const renderer = stoppingRenderer(engine);
+    await engine.beginRecordingSession({
+      sessionId: "live",
+      autoEndEligible: false,
+      noteId,
+      ownerWebContents: renderer,
+    });
 
-    const options = { activate: false, startSource: "calendar-join" };
-    const result = await engine.joinCalendarMeeting("other", "calendar-join", options);
+    const result = await engine.joinCalendarMeeting("other", "calendar-join", {
+      activate: false,
+      startSource: "calendar-join",
+    });
 
-    assert.deepEqual(result, { success: false, code: "RECORDING_IN_PROGRESS" });
-    assert.deepEqual(
-      noteNavigations,
-      noteId == null ? [] : [{ noteId, recordingSessionId: "live" }]
-    );
-    assert.deepEqual(navigationOptions, noteId == null ? [] : [options]);
-    assert.deepEqual(meetingNavigations, []);
-    assert.deepEqual(lookups, noteId == null ? [] : ["other"]);
-    assert.deepEqual(saved, []);
-    assert.equal(engine._recordingSession.sessionId, "live");
+    assert.equal(result, undefined);
+    assert.deepEqual(renderer.requests, [["meeting-stop-requested", { sessionId: "live" }]]);
+    assert.deepEqual(sessionAtNavigation, [null], "the recording ended before the meeting opened");
+    assert.deepEqual(switches, [noteId == null ? "" : "Standup"]);
+    assert.equal(meetingNavigations.length, 1);
+    assert.equal(meetingNavigations[0].noteId, ownNote?.id ?? 99);
+    assert.deepEqual(saved, ownNote ? [] : ["Weekly sync"]);
+    assert.deepEqual(noteNavigations, []);
+    assert.deepEqual(refusals, []);
+    assert.equal(engine._meetingModeActive, true, "the old recording's end left the new hold");
     engine.stop();
   });
 }
+
+test("joins racing during one recording ask it to stop once", async () => {
+  const { engine, meetingNavigations, switches } = createEngine();
+  const { databaseManager } = createJoinDatabase(null);
+  databaseManager.getNote = () => ({ id: 40, title: "Standup" });
+  engine.databaseManager = databaseManager;
+  const renderer = stoppingRenderer(engine);
+  await engine.beginRecordingSession({
+    sessionId: "live",
+    autoEndEligible: false,
+    noteId: 40,
+    ownerWebContents: renderer,
+  });
+
+  await Promise.all([
+    engine.joinCalendarMeeting("one", "calendar-join", { activate: false }),
+    engine.joinCalendarMeeting("two", "calendar-join", { activate: false }),
+  ]);
+
+  assert.equal(renderer.requests.length, 1);
+  assert.deepEqual(switches, ["Standup"]);
+  assert.equal(meetingNavigations.length, 2);
+  engine.stop();
+});
+
+test("calendar Join whose recording renderer is gone still opens its meeting, without a notice", async () => {
+  const { engine, meetingNavigations, switches } = createEngine();
+  engine.databaseManager = createJoinDatabase(null).databaseManager;
+  await engine.beginRecordingSession({ sessionId: "live", autoEndEligible: false, noteId: 40 });
+
+  await engine.joinCalendarMeeting("other", "calendar-join", { activate: false });
+
+  assert.equal(meetingNavigations.length, 1);
+  assert.deepEqual(switches, []);
+  engine.stop();
+});
 
 test("calendar Join for the meeting already recording opens its note without a refusal", async () => {
   const { engine, meetingNavigations, noteNavigations, refusals } = createEngine();
@@ -1240,30 +1335,6 @@ test("calendar Join for a recording that moved to a recovery copy still recogniz
   assert.deepEqual(meetingNavigations, []);
   assert.deepEqual(refusals, []);
   engine.stop();
-});
-
-test("linked calendar Join during another note's recording notifies the pill; linkless stays in panel", async () => {
-  for (const [withLink, expectedRefusals] of [
-    [true, ["RECORDING_IN_PROGRESS"]],
-    [false, []],
-  ]) {
-    const { engine, noteNavigations, refusals } = createEngine();
-    const { databaseManager } = createJoinDatabase(null);
-    databaseManager.getCalendarEventById = (id) => ({
-      id,
-      summary: "Other",
-      ...(withLink ? { hangout_link: "https://meet.google.com/xyz" } : {}),
-    });
-    engine.databaseManager = databaseManager;
-    await engine.beginRecordingSession({ sessionId: "live", autoEndEligible: false, noteId: 40 });
-
-    const result = await engine.joinCalendarMeeting("other", "calendar-join", { activate: false });
-
-    assert.deepEqual(result, { success: false, code: "RECORDING_IN_PROGRESS" });
-    assert.deepEqual(noteNavigations, [{ noteId: 40, recordingSessionId: "live" }]);
-    assert.deepEqual(refusals, expectedRefusals);
-    engine.stop();
-  }
 });
 
 test("under manual transcription policy, calendar Join opens the event's note beside a live recording", async () => {

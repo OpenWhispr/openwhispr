@@ -1124,6 +1124,13 @@ class WindowManager {
     this.mainWindow.webContents.send("meeting-start-refused", code);
   }
 
+  // A meeting start that stopped another note's recording says so on the pill,
+  // which stays visible over the call the user just joined.
+  sendMeetingRecordingSwitched(stoppedTitle) {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+    this.mainWindow.webContents.send("meeting-recording-switched", stoppedTitle);
+  }
+
   // The tray's and the pill menu's Ask assistant: the agent window opens to the
   // composer, and its renderer explains a policy refusal itself.
   openAgentWindow() {

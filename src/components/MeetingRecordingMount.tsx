@@ -13,7 +13,7 @@ import {
   stopRecordingForPolicy,
   useMeetingRecordingStore,
 } from "../stores/meetingRecordingStore";
-import { requestMeetingRecordingAutoEnd } from "../helpers/meetingRecordingSession";
+import { requestMeetingRecordingStop } from "../helpers/meetingRecordingSession";
 import logger from "../utils/logger";
 import { usePolicySnapshot } from "../hooks/usePolicy";
 import {
@@ -23,6 +23,7 @@ import {
 } from "../stores/policyRules";
 import { providerErrorActions } from "../utils/describeProviderError";
 import { requestSignIn } from "../utils/requestSignIn";
+import type { MeetingStopReason } from "../types/electron";
 
 const MeetingModelRecoveryDialog = lazy(() =>
   import("./notes/MeetingModelRecoveryDialog").then((module) => ({
@@ -102,21 +103,28 @@ export default function MeetingRecordingMount(): ReactElement | null {
   }, []);
 
   useEffect(() => {
-    const unsubscribeStop = window.electronAPI?.onMeetingAutoEndRequested?.((request) => {
-      requestMeetingRecordingAutoEnd(
+    // Main stops a recording when its meeting ends, and when a start for
+    // another meeting takes over.
+    const stopOnRequest = (reason: MeetingStopReason) => (request: { sessionId?: unknown }) => {
+      requestMeetingRecordingStop(
         request,
-        (sessionId) => stopRecording(sessionId, "auto-end"),
+        (sessionId) => stopRecording(sessionId, reason),
         (error, sessionId) => {
           logger.error(
-            "Meeting auto-end stop failed; recording is still running",
-            { error: error instanceof Error ? error.message : String(error), sessionId },
+            "Requested meeting stop failed; recording is still running",
+            { error: error instanceof Error ? error.message : String(error), sessionId, reason },
             "meeting"
           );
         }
       );
-    });
+    };
+    const unsubscribeAutoEnd = window.electronAPI?.onMeetingAutoEndRequested?.(
+      stopOnRequest("auto-end")
+    );
+    const unsubscribeStop = window.electronAPI?.onMeetingStopRequested?.(stopOnRequest("user"));
 
     return () => {
+      unsubscribeAutoEnd?.();
       unsubscribeStop?.();
     };
   }, []);
@@ -138,13 +146,10 @@ export default function MeetingRecordingMount(): ReactElement | null {
     const errorKey = sentinel === "managedConfig" ? argument : MEETING_ERROR_KEYS[sentinel];
     const needsSignIn = sentinel === "signInRequired";
     const isBusyNotice = sentinel === "recordingInAnotherNote";
+    const message = errorKey ? t(errorKey, { provider: argument }) : error;
     toast({
-      title: isBusyNotice ? t(errorKey) : t("notes.meeting.title"),
-      description: isBusyNotice
-        ? undefined
-        : errorKey
-          ? t(errorKey, { provider: argument })
-          : error,
+      title: isBusyNotice ? message : t("notes.meeting.title"),
+      description: isBusyNotice ? undefined : message,
       variant: isBusyNotice ? "default" : "destructive",
       duration: needsSignIn || sentinel === "signInExpired" ? 8000 : undefined,
       actions: needsSignIn
