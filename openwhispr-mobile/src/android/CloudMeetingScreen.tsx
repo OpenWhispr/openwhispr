@@ -54,6 +54,46 @@ function startMeetingRun(): string {
   return run;
 }
 
+/**
+ * Whether the signed-in account is on a paid plan, which has every cloud word and so meets no
+ * paywall. Read for this account: right after a sign-in the store may hold nothing for it yet, and
+ * Superwall, which learns the plan a moment later, would show the out-of-words paywall to a
+ * paying account.
+ */
+async function onPaidPlan(): Promise<boolean> {
+  try {
+    const { useUsageStore, getUsageOwnerKey } =
+      require('./store/useUsageStore') as typeof import('./store/useUsageStore');
+    const owner = getUsageOwnerKey();
+    if (!owner) return false;
+    const held = useUsageStore.getState();
+    if (held.usage && held.ownerKey === owner) return held.usage.isSubscribed;
+    const result = await held.load(true);
+    if (result.status === 'loaded') return result.usage.isSubscribed;
+    // Another load for this account overtook this one (sign-in starts its own): wait for it.
+    return await new Promise<boolean>((resolve) => {
+      let unsubscribe = () => {};
+      const timer = setTimeout(() => settle(false), USAGE_WAIT_MS);
+      function settle(paid: boolean) {
+        clearTimeout(timer);
+        unsubscribe();
+        resolve(paid);
+      }
+      const check = (state: ReturnType<typeof useUsageStore.getState>) => {
+        if (state.usage && state.ownerKey === owner) settle(state.usage.isSubscribed);
+        else if (!state.isLoading) settle(false);
+      };
+      unsubscribe = useUsageStore.subscribe(check);
+      check(useUsageStore.getState());
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** How long a Cloud start waits for the account's plan before asking Superwall anyway. */
+const USAGE_WAIT_MS = 5000;
+
 /** Android live meetings (OpenWhispr Cloud or a key); the local screen owns the phone's own. */
 export function CloudMeetingScreen(): React.JSX.Element {
   const { t } = useTranslation('android');
@@ -308,8 +348,9 @@ export function CloudMeetingScreen(): React.JSX.Element {
           if (current()) back('failed');
         }
       };
-      // Only OpenWhispr Cloud spends the account's words; a key meeting meets no paywall.
-      if (meetingRoute() !== 'cloud') feature();
+      // Only OpenWhispr Cloud spends the account's words; a key meeting meets no paywall, and
+      // nor does a paid plan.
+      if (meetingRoute() !== 'cloud' || (await onPaidPlan())) feature();
       else {
         const allowed = await register({
           placement: SUPERWALL_PLACEMENTS.meetingRecordStart,
