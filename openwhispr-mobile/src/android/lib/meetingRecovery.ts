@@ -11,6 +11,8 @@ import { createMeetingRecoveryLifecycle } from '@/android/lib/meetingRecoveryLif
 import { useNotesStore } from '@/android/store/useNotesStore';
 import { dlog, newRunId } from '@/android/lib/debugLog';
 import { setMeetingDebugRun } from '@/android/meetingModels';
+import { runMeetingWork } from '@/android/notes/meetingWork';
+import { meetingOnDevice } from '@/android/meetingRouting';
 import type { TranscriptionStatus } from '@/android/types';
 
 export const MEETING_RESUME_MARKER_PREFIX = 'meetingResumeAttempted:';
@@ -218,7 +220,19 @@ export function startMeetingRecoveryOnce(): void {
         resume: (noteId) => {
           // A resumed meeting is its own run in the debug log.
           setMeetingDebugRun(newRunId('m'));
-          return useNotesStore.getState().retryMeetingTranscription(noteId);
+          // Its note shows the transcribing card with "Trying again" (Figma R3·3).
+          const note = notesRepository.getNoteById(noteId);
+          return runMeetingWork(
+            noteId,
+            () => useNotesStore.getState().retryMeetingTranscription(noteId),
+            {
+              retrying: true,
+              onPhone: note?.isPrivate === 1 || meetingOnDevice(),
+              audioUri: note?.sourceFile,
+              speakerModelLoading: () => useNotesStore.getState().isDiarizerModelDownloading(),
+              willSummarize: () => useNotesStore.getState().willSummarizeMeeting(noteId),
+            },
+          );
         },
         storage: run.getStorage(),
         reportError: (error, noteId) =>

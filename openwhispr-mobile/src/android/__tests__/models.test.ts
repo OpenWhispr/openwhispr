@@ -21,6 +21,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { AndroidDictation } from '../../../modules/android-dictation/src';
 import {
   ANDROID_MODELS,
+  androidModelDownload,
   cancelAndroidDownload,
   DEFAULT_TEXT_MODEL,
   downloadAndroidModel,
@@ -424,4 +425,29 @@ describe('new text model default', () => {
     expect(FileSystem.getInfoAsync).not.toHaveBeenCalled();
     expect(mockConfigState.updateConfig).not.toHaveBeenCalled();
   });
+});
+
+it('shares the download running so a second caller can wait for it, and a busy call keeps it', async () => {
+  jest.mocked(FileSystem.getInfoAsync).mockResolvedValueOnce({
+    exists: false,
+    isDirectory: false,
+    uri: modelPath(id),
+  });
+  let finish!: () => void;
+  jest.mocked(FileSystem.createDownloadResumable).mockReturnValueOnce({
+    downloadAsync: jest.fn(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ status: 200 });
+        }),
+    ),
+  } as never);
+  const first = downloadAndroidModel(id);
+  expect(androidModelDownload(id)).toBe(first);
+  await expect(downloadAndroidModel(id)).rejects.toThrow(i18n.t('downloadBusy'));
+  expect(androidModelDownload(id)).toBe(first);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  finish();
+  await first;
+  expect(androidModelDownload(id)).toBeUndefined();
 });

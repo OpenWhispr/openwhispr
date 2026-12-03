@@ -213,6 +213,8 @@ export const dictationEvents = AndroidDictation
       onOpenSignIn: () => void;
       onOpenModels: () => void;
       onStatusChange: () => void;
+      /** Parakeet: windows decoded so far of the recording's total (a meeting's "Part 3 of 8"). */
+      onSpeechProgress: (event: { done: number; total: number }) => void;
       /** The field the bubble typed into changed within 45 s: its text then and now. */
       onFieldEdited: (event: { before: string; after: string }) => void;
       /** Undo on the bubble's learned tab. */

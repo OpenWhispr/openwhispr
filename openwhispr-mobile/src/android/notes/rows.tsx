@@ -20,6 +20,8 @@ import { plainNoteText } from './liveMarkdownSpans';
 import { NoteTile, useNotesLook, type NotesLook } from './look';
 import { consumeRestored } from './pendingDeletes';
 import { useNotesT, type NotesT } from './strings';
+import { useMeetingWorkJob } from './meetingWork';
+import { meetingStatusLine } from './meetingStatusLine';
 
 export type NoteKind = 'meeting' | 'upload' | 'note';
 
@@ -123,12 +125,14 @@ export function NoteRow({
   const title = note.title?.trim() || t('untitled');
   const preview = notePreview(note);
   const metaLine = meta ?? noteMeta(note, t);
+  const work = useMeetingWorkJob(note.id);
+  const status = detail ? null : meetingStatusLine(note, work, t);
   return (
     <Pressable
       cssInterop={false}
       accessibilityRole={selectMode ? 'checkbox' : 'button'}
       accessibilityState={selectMode ? { checked: Boolean(selected) } : undefined}
-      accessibilityLabel={[title, preview, metaLine].filter(Boolean).join(', ')}
+      accessibilityLabel={[title, status?.text ?? preview, metaLine].filter(Boolean).join(', ')}
       onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={350}
@@ -148,12 +152,19 @@ export function NoteRow({
         <Text numberOfLines={1} style={n.rowTitle}>
           {title}
         </Text>
-        {detail ??
-          (preview ? (
-            <Text numberOfLines={1} style={n.rowSub}>
-              {preview}
-            </Text>
-          ) : null)}
+        {status ? (
+          <Text numberOfLines={1} style={[n.rowSub, status.accent ? { color: n.accent } : null]}>
+            {status.text}
+          </Text>
+        ) : null}
+        {status
+          ? null
+          : (detail ??
+            (preview ? (
+              <Text numberOfLines={1} style={n.rowSub}>
+                {preview}
+              </Text>
+            ) : null))}
         {metaLine ? (
           <Text numberOfLines={1} style={n.rowMeta}>
             {metaLine}

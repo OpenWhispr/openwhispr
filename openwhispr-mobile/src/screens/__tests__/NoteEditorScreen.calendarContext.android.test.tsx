@@ -1240,6 +1240,103 @@ describe('NoteEditorScreen body tabs', () => {
     expect(getByText('Transcript failed')).toBeTruthy();
   });
 
+  it('shows Saved for later with Transcribe now for a meeting kept as audio only (Figma R3·2)', async () => {
+    const originalPlatform = Platform.OS;
+    Platform.OS = 'android';
+    try {
+      mockSegments = [];
+      mockRetryMeetingTranscription.mockResolvedValueOnce(undefined);
+      mockNote = note({ transcriptionStatus: 'idle', sourceFile: 'managed://meeting-7.wav' });
+      mockNotesState.notes = [mockNote];
+      const { getByTestId, getByText } = render(<NoteEditorScreen />);
+      expect(getByTestId('meeting-saved-for-later')).toBeTruthy();
+      await act(async () => fireEvent.press(getByText('Transcribe now')));
+      expect(mockRetryMeetingTranscription).toHaveBeenCalledWith(7);
+    } finally {
+      Platform.OS = originalPlatform;
+    }
+  });
+
+  it('says why Transcribe now stopped before it started, on the card', async () => {
+    const originalPlatform = Platform.OS;
+    Platform.OS = 'android';
+    try {
+      mockSegments = [];
+      mockRetryMeetingTranscription.mockRejectedValueOnce(
+        new Error('Sign in to retry this meeting with Cloud.'),
+      );
+      mockNote = note({ transcriptionStatus: 'idle', sourceFile: 'managed://meeting-7.wav' });
+      mockNotesState.notes = [mockNote];
+      const { getByTestId, getByText } = render(<NoteEditorScreen />);
+      await act(async () => fireEvent.press(getByText('Transcribe now')));
+      expect(getByTestId('meeting-saved-for-later-error')).toBeTruthy();
+      expect(getByText('Sign in to retry this meeting with Cloud.')).toBeTruthy();
+    } finally {
+      Platform.OS = originalPlatform;
+    }
+  });
+
+  it('keeps the summary of a meeting whose transcript failed on the Summary tab', () => {
+    const originalPlatform = Platform.OS;
+    Platform.OS = 'android';
+    try {
+      mockSegments = [];
+      mockNote = note({
+        transcriptionStatus: 'failed',
+        sourceFile: 'managed://meeting-7.wav',
+        enhancedContent: '## Summary',
+      });
+      mockNotesState.notes = [mockNote];
+      const { getByTestId, queryByTestId } = render(<NoteEditorScreen />);
+      expect(getByTestId('template-chip')).toBeTruthy();
+      expect(queryByTestId('meeting-failed')).toBeNull();
+      fireEvent.press(getByTestId('note-tab-transcript'));
+      expect(getByTestId('meeting-failed')).toBeTruthy();
+    } finally {
+      Platform.OS = originalPlatform;
+    }
+  });
+
+  it('shows the working card while a meeting is transcribed after Stop (Figma R2c)', () => {
+    const originalPlatform = Platform.OS;
+    Platform.OS = 'android';
+    const { useMeetingWork } = jest.requireActual(
+      '@/android/notes/meetingWork',
+    ) as typeof import('@/android/notes/meetingWork');
+    try {
+      mockSegments = [];
+      mockNote = note({
+        transcriptionStatus: 'transcribing',
+        sourceFile: 'managed://meeting-7.wav',
+      });
+      mockNotesState.notes = [mockNote];
+      act(() =>
+        useMeetingWork.setState({
+          jobs: {
+            7: {
+              stage: 'transcribing',
+              onPhone: true,
+              retrying: false,
+              speakerModel: false,
+              summary: true,
+              part: { done: 3, total: 8 },
+            },
+          },
+        }),
+      );
+      const { getByTestId, getByText } = render(<NoteEditorScreen />);
+      expect(getByTestId('meeting-work')).toBeTruthy();
+      expect(getByText('Transcribing on this phone…')).toBeTruthy();
+      // Three parts are done, so the phone is on the fourth.
+      expect(getByText('Part 4 of 8')).toBeTruthy();
+      fireEvent.press(getByTestId('note-tab-transcript'));
+      expect(getByTestId('meeting-work-transcript')).toBeTruthy();
+    } finally {
+      act(() => useMeetingWork.setState({ jobs: {} }));
+      Platform.OS = originalPlatform;
+    }
+  });
+
   it.each([true, false])(
     'shows captured text and an incomplete warning with retry only when audio exists (%s)',
     (hasAudio) => {
@@ -1251,12 +1348,22 @@ describe('NoteEditorScreen body tabs', () => {
           sourceFile: hasAudio ? 'managed://meeting-7.wav' : null,
         });
         mockNotesState.notes = [mockNote];
-        const { getByText, getByTestId, queryByText } = render(<NoteEditorScreen />);
+        const { getByText, getByTestId, queryByText, queryByTestId } = render(<NoteEditorScreen />);
         fireEvent.press(getByTestId('note-tab-transcript'));
-        expect(getByText('Transcript incomplete')).toBeTruthy();
         expect(getByText(mockSegments[0].text)).toBeTruthy();
-        if (hasAudio) expect(getByText('Retry transcription')).toBeTruthy();
-        else expect(queryByText('Retry transcription')).toBeNull();
+        if (hasAudio) {
+          // A meeting with its recording and part of its transcript: Transcript incomplete, never
+          // Couldn't transcribe above the words it did get, with Try again.
+          expect(getByTestId('meeting-failed')).toBeTruthy();
+          expect(getByText('Transcript incomplete')).toBeTruthy();
+          expect(queryByText('Couldn’t transcribe this recording')).toBeNull();
+          expect(getByText('Try again')).toBeTruthy();
+          expect(queryByText('Retry transcription')).toBeNull();
+        } else {
+          expect(getByText('Transcript incomplete')).toBeTruthy();
+          expect(queryByText('Retry transcription')).toBeNull();
+          expect(queryByTestId('meeting-failed')).toBeNull();
+        }
       } finally {
         Platform.OS = originalPlatform;
       }

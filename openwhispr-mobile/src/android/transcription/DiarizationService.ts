@@ -1,11 +1,12 @@
-import type { Diarizer } from '@/android/shared/lib/diarization/diarizer';
+import type { DiarizationResult, Diarizer } from '@/android/shared/lib/diarization/diarizer';
 import { assertTransition } from '@/android/shared/lib/diarization/transcriptionStatus';
 import {
   whisperSegmentsToWords,
   diarizationToTurns,
   speakerLabelFor,
 } from '@/android/shared/lib/diarization/diarizationBridge';
-import { mergeWordsWithSpeakers } from '@/android/shared/lib/diarization/mergeSegments';
+import { mergeWordsWithSpeakers, type Word } from '@/android/shared/lib/diarization/mergeSegments';
+import { dlog } from '@/android/lib/debugLog';
 import { applyProvisional } from '@/android/shared/lib/diarization/speakerState';
 import type { TranscriptionResponse, TranscriptionStatus } from '@/android/types';
 import type { NewSegment, NewSpeaker, Speaker } from '@/data/types';
@@ -48,6 +49,26 @@ export interface ProcessMeetingResult {
   speakerEmbeddingsByLabel: Record<string, number[]>;
 }
 
+/** A pause this long starts a new line in a transcript without speakers. */
+const PAUSE_MS = 1500;
+
+/** Lines of a transcript without speakers: a new one after a sentence ends or a long pause. */
+export const wordsWithoutSpeakers = (noteId: number, words: Word[]): NewSegment[] => {
+  const segments: NewSegment[] = [];
+  let line: { text: string; startMs: number; endMs: number } | null = null;
+  for (const word of words) {
+    if (line && word.startMs - line.endMs < PAUSE_MS && !/[.!?]$/.test(line.text)) {
+      line.text = `${line.text} ${word.text}`;
+      line.endMs = word.endMs;
+      continue;
+    }
+    if (line) segments.push({ noteId, ...line, speakerLabel: null });
+    line = { text: word.text, startMs: word.startMs, endMs: word.endMs };
+  }
+  if (line) segments.push({ noteId, ...line, speakerLabel: null });
+  return segments;
+};
+
 export const processMeeting = async (
   input: ProcessMeetingInput,
   deps: DiarizationDeps,
@@ -86,7 +107,18 @@ export const processMeeting = async (
     }
 
     advance('diarizing');
-    const diarization = await deps.diarizer.diarize(wavUri, countHint);
+    let diarization: DiarizationResult;
+    try {
+      diarization = await deps.diarizer.diarize(wavUri, countHint);
+    } catch (error) {
+      checkpoint();
+      // No speaker model (it never arrived, or an older app build can't run it): the transcript
+      // is still the meeting's, so it's kept without speakers rather than thrown away.
+      dlog.failure('meet', 'diarize', error, { kept: 'transcript' });
+      deps.repo.replaceSegments(noteId, wordsWithoutSpeakers(noteId, words));
+      advance('done');
+      return { speakerEmbeddingsByLabel: {} };
+    }
     checkpoint();
     const turns = diarizationToTurns(diarization);
     const speakerEmbeddingsByLabel = Object.fromEntries(

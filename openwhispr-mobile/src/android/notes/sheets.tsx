@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, TextInput, View } from 'react-native';
+import { Linking, Pressable, TextInput, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
 import type { GoogleCalendarEvent } from '@/data/calendarTypes';
@@ -13,6 +13,7 @@ import { useNotesT } from './strings';
 import type { Workspace } from './library';
 import { parseCalendarParticipants } from '@/android/shared/lib/calendar/meetingContext';
 import { MeetingModelList, MeetingModelRow } from './meetingModelSheet';
+import type { MeetingStartNotice } from './meetingSheetRequest';
 
 /** A row with a tile, a title and a line under it; used by every sheet here. */
 function SheetRow({
@@ -322,6 +323,7 @@ export function StartSheet({
   onChange,
   onStart,
   onModelsChanged,
+  notice,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -338,6 +340,8 @@ export function StartSheet({
   onStart: () => void;
   /** A model finished downloading on the sheet: read what the meeting needs again. */
   onModelsChanged?: () => void;
+  /** Why the recorder sent the user back here (Figma R5·3 microphone off, R5·4 couldn't start). */
+  notice?: MeetingStartNotice | null;
 }) {
   const t = useNotesT();
   const n = useNotesLook();
@@ -456,12 +460,57 @@ export function StartSheet({
           />
         ) : null}
       </Card>
+      {notice ? <StartNotice notice={notice} /> : null}
       <Text style={{ fontSize: 13, lineHeight: 18, color: n.secondary }}>{t('startFooter')}</Text>
       <GlassButton
-        label={t('startRecording')}
+        testID="start-recording"
+        label={notice === 'failed' ? t('tryAgain') : t('startRecording')}
         onPress={onStart}
         disabled={onDevice && needsModel}
       />
     </BottomSheet>
+  );
+}
+
+/** Figma R5·3 / R5·4: a plain notice on the Record a meeting sheet, in the error fill. */
+function StartNotice({ notice }: { notice: MeetingStartNotice }) {
+  const t = useNotesT();
+  const n = useNotesLook();
+  const mic = notice === 'mic';
+  return (
+    <View
+      testID={`start-notice-${notice}`}
+      accessibilityLiveRegion="polite"
+      style={{
+        backgroundColor: n.theme.tokens.errorFill,
+        borderRadius: 16,
+        padding: 14,
+        gap: 4,
+      }}
+    >
+      <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '500', color: n.text }}>
+        {t(mic ? 'micOff' : 'couldntStart')}
+      </Text>
+      <Text style={{ fontSize: 13, lineHeight: 18, color: n.secondary }}>
+        {t(mic ? 'micOffBody' : 'couldntStartBody')}
+      </Text>
+      {mic ? (
+        <Pressable
+          cssInterop={false}
+          accessibilityRole="button"
+          onPress={() => void Linking.openSettings()}
+          hitSlop={8}
+          style={({ pressed }) => ({
+            alignSelf: 'flex-start',
+            marginTop: 6,
+            opacity: pressed ? 0.6 : 1,
+          })}
+        >
+          <Text style={{ color: n.accent, fontSize: 15, lineHeight: 20, fontWeight: '500' }}>
+            {t('openSettings')}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
   );
 }

@@ -293,3 +293,39 @@ it('switches the Notes list in place: same list, state kept, new colours', async
   expect(flat(screen.getByText('Meetings').props.style).color).toBe(darkTheme.ink);
   expect(flat(screen.getAllByTestId('page')[0].props.style).backgroundColor).toBe(darkTheme.canvas);
 });
+
+it('shows a meeting row’s step and part in the accent while its job runs (Figma R3·4)', () => {
+  const { useMeetingWork } = jest.requireActual(
+    '../meetingWork',
+  ) as typeof import('../meetingWork');
+  act(() =>
+    useMeetingWork.setState({
+      jobs: {
+        3: {
+          stage: 'transcribing',
+          onPhone: true,
+          retrying: false,
+          speakerModel: false,
+          summary: true,
+          part: { done: 2, total: 8 },
+        },
+      },
+    }),
+  );
+  try {
+    renderIn(
+      'light',
+      <NoteRow
+        note={
+          note(3, { noteType: 'meeting', transcriptionStatus: 'transcribing' }) as unknown as Note
+        }
+        onPress={() => undefined}
+      />,
+    );
+    const line = screen.getByText(/rowTranscribingOnPhone/);
+    expect(flat(line.props.style).color).toBe(lightTheme.accent);
+    expect(screen.queryByText('First line')).toBeNull();
+  } finally {
+    act(() => useMeetingWork.setState({ jobs: {} }));
+  }
+});

@@ -14,7 +14,11 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Owns the CPU runtime on one worker. Cancellation discards results; it never frees an
  * ONNX session while native inference is using it. Model downloads are verified by the caller. */
-class ParakeetEngine(private val context: Context) {
+class ParakeetEngine(
+  private val context: Context,
+  /** Windows decoded so far of a recording's total; a meeting's note shows "Part 3 of 8". */
+  private val onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+) {
   private val worker = Executors.newSingleThreadExecutor()
   private val generation = AtomicLong()
   private var recognizer: OfflineRecognizer? = null
@@ -53,8 +57,10 @@ class ParakeetEngine(private val context: Context) {
         val tokens = mutableListOf<ParakeetChunks.Token>()
         val texts = mutableListOf<String>()
         RandomAccessFile(converted, "r").use { wav ->
-          for (window in windows) {
+          onProgress(0, windows.size)
+          for ((index, window) in windows.withIndex()) {
             check(job == generation.get()) { "Dictation cancelled." }
+            if (index > 0) onProgress(index, windows.size)
             val audio = ParakeetChunks.trimSilence(ParakeetChunks.read(wav, window))
             if (audio.samples.isEmpty()) continue
             val stream = engine.createStream()
@@ -75,6 +81,7 @@ class ParakeetEngine(private val context: Context) {
             } finally { stream.release() }
           }
         }
+        onProgress(windows.size, windows.size)
         promise.resolve(mapOf("text" to texts.filter { it.isNotBlank() }.joinToString(" "),
           "duration" to sampleCount.toDouble() / ParakeetChunks.RATE,
           "processingMs" to SystemClock.elapsedRealtime() - started,

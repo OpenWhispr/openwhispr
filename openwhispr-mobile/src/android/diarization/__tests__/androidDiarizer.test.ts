@@ -10,6 +10,7 @@ jest.mock('@/android/models', () => ({
   modelReady: jest.fn(async () => true),
   modelPath: () => 'file:///models/meeting-speakers',
   downloadAndroidModel: jest.fn(),
+  androidModelDownload: jest.fn(),
   removeAndroidModel: jest.fn(),
 }));
 jest.mock('@/android/LocalTextModel', () => ({
@@ -31,7 +32,7 @@ import { AndroidDiarizer } from '@/android/diarization/androidDiarizer';
 import { getDiarizer as getIosDiarizer } from '@/lib/diarization/getDiarizer';
 import { FluidAudioDiarizer } from '@/lib/diarization/fluidAudioDiarizer';
 import { AndroidDictation } from '../../../../modules/android-dictation/src';
-import { modelReady } from '@/android/models';
+import { androidModelDownload, downloadAndroidModel, modelReady } from '@/android/models';
 import { withAndroidInference } from '@/android/inferenceQueue';
 
 const result = {
@@ -113,4 +114,11 @@ it('discards a native result returned after cancellation', async () => {
   AndroidDiarizer.cancel();
   finish(result);
   await rejected;
+});
+
+it('joins a speaker-model download already running instead of failing as busy', async () => {
+  const running = Promise.resolve();
+  jest.mocked(androidModelDownload).mockReturnValueOnce(running);
+  expect(AndroidDiarizer.downloadModel()).toBe(running);
+  expect(downloadAndroidModel).not.toHaveBeenCalled();
 });

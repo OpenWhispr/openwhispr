@@ -12,10 +12,8 @@ export default function NotesLayout() {
       <Stack.Screen name="notes" options={{ headerShown: false }} />
       <Stack.Screen name="[id]" options={customHeaderStackOptions} />
       <Stack.Screen name="import-audio" options={{ headerShown: false }} />
-      <Stack.Screen
-        name="meeting-record"
-        options={{ title: 'Record meeting', headerLargeTitle: false }}
-      />
+      {/* Every state is the recording view (Figma R1, R5·2), which draws its own header. */}
+      <Stack.Screen name="meeting-record" options={{ headerShown: false }} />
       <Stack.Screen
         name="voice-profiles"
         options={{ title: 'Voice Profiles', headerLargeTitle: false }}
