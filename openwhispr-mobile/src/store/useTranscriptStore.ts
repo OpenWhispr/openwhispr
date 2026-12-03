@@ -564,11 +564,23 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         await exclusive(async () => {
           const current = get().transcripts;
           await StorageService.clearTranscripts();
-          await Promise.all(current.map((t) => deleteManagedTranscriptAudio(t.audioUrl)));
-          set({ transcripts: [], isLoading: false });
+          set({ transcripts: [], currentTranscript: null, isLoading: false });
+          // The next load would bring an interrupted dictation back from its recovery entry.
+          // A job still running keeps its entry: its handoff or request is using it.
+          const activeKeyboardJobId = AppGroupStorage.getItem('keyboard_recording_job_id');
+          for (const job of listPendingProviderRecoveryJobs()) {
+            if (job.jobId === activeKeyboardJobId || isProviderJobActive(job.jobId)) continue;
+            clearKeyboardProviderRecovery(job.jobId);
+            await deleteManagedTranscriptAudio(job.audioUri).catch(() => undefined);
+          }
+          // Best effort: a file left behind is collected by the next load.
+          await Promise.all(
+            current.map((t) => deleteManagedTranscriptAudio(t.audioUrl).catch(() => undefined)),
+          );
         });
       } catch (error) {
         set({ error: (error as Error).message, isLoading: false });
+        throw error;
       }
     },
   };

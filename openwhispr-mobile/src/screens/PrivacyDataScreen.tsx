@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Alert } from 'react-native';
 import { SettingsRow, SettingsSection } from '@/components/ui/SettingsSection';
 import { SettingsScreen } from '@/components/ui/SettingsScreen';
 import { SettingsSwitch } from '@/components/ui/SettingsSwitch';
@@ -6,6 +7,7 @@ import { useConfigStore } from '@/store/useConfigStore';
 import { useConfigToggle } from '@/hooks/useConfigToggle';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useNotesStore } from '@/store/useNotesStore';
+import { useTranscriptStore } from '@/store/useTranscriptStore';
 import { useUsageStore } from '@/store/useUsageStore';
 import { useSyncStore } from '@/sync/useSyncStore';
 import { requestSync } from '@/sync/syncEngine';
@@ -44,6 +46,9 @@ export default function PrivacyDataScreen() {
   const voiceProfiles = useNotesStore((s) => s.voiceProfiles);
   const loadVoiceProfiles = useNotesStore((s) => s.loadVoiceProfiles);
   const deleteAllVoiceProfiles = useNotesStore((s) => s.deleteAllVoiceProfiles);
+  const transcriptCount = useTranscriptStore((s) => s.transcripts.length);
+  const loadTranscripts = useTranscriptStore((s) => s.loadTranscripts);
+  const clearTranscripts = useTranscriptStore((s) => s.clearTranscripts);
   const cloudBackupEnabled = config?.cloudBackupEnabled ?? true;
   const usageAnalytics = config?.usageAnalyticsEnabled ?? true;
   const signedIn = !!user && !isGuest;
@@ -60,6 +65,10 @@ export default function PrivacyDataScreen() {
   useEffect(() => {
     loadVoiceProfiles();
   }, [loadVoiceProfiles]);
+
+  useEffect(() => {
+    loadTranscripts();
+  }, [loadTranscripts]);
 
   useEffect(() => {
     if (signedIn) loadUsage();
@@ -88,6 +97,22 @@ export default function PrivacyDataScreen() {
       },
     );
   }, [deleteAllVoiceProfiles]);
+
+  const handleClearTranscripts = useCallback(() => {
+    confirmDestructive(
+      'Clear Transcription History',
+      'All dictations and uploaded transcriptions in your history, and any audio kept for retries, will be permanently deleted from this device. Notes are not affected.',
+      async () => {
+        try {
+          await clearTranscripts();
+          safeHaptics('warning');
+        } catch {
+          Alert.alert('Clear Failed', 'Unable to clear transcription history. Try again.');
+        }
+      },
+      { destructiveLabel: 'Clear History' },
+    );
+  }, [clearTranscripts]);
 
   const description = describeSyncStatus(
     cloudBackupEnabled,
@@ -132,6 +157,20 @@ export default function PrivacyDataScreen() {
           mdIcon="TextCursor"
           title="Voice Assistant Context"
           description="Selected text is always sent to the cloud service when you use the Voice Assistant. If Share Cursor Context is on, the surrounding text near your cursor is also sent. This setting is off by default and can be changed in Voice Assistant settings."
+          showChevron={false}
+        />
+        <SettingsRow
+          iconStyle="line"
+          icon="clock.arrow.circlepath"
+          mdIcon="History"
+          title="Clear Transcription History"
+          description={
+            transcriptCount === 0
+              ? 'No transcriptions are stored on this device.'
+              : `${transcriptCount} ${transcriptCount === 1 ? 'transcription' : 'transcriptions'} will be deleted from this device.`
+          }
+          destructive
+          onPress={transcriptCount > 0 ? handleClearTranscripts : undefined}
           showChevron={false}
         />
         <SettingsRow

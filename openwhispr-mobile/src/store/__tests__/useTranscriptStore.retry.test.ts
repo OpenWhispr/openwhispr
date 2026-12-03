@@ -1216,3 +1216,60 @@ describe('retry destination in Bring Your Own Key mode', () => {
     );
   });
 });
+
+describe('clearing history', () => {
+  const load = async (rows: Transcript[]) => {
+    mockGetTranscripts.mockResolvedValue(rows);
+    useTranscriptStore.setState({ transcripts: [], isLoaded: false, error: null });
+    await useTranscriptStore.getState().loadTranscripts();
+    jest.clearAllMocks();
+    mockDeleteManagedTranscriptAudio.mockResolvedValue(undefined);
+  };
+
+  it('removes every row and the audio kept for retries', async () => {
+    await load([
+      failedTranscript({ updatedAt: Date.now() }),
+      failedTranscript({ id: 't2', status: 'completed', text: 'done', audioUrl: undefined }),
+    ]);
+
+    await useTranscriptStore.getState().clearTranscripts();
+
+    expect(mockClearTranscripts).toHaveBeenCalledTimes(1);
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
+      'file://docs/transcript-audio/t1.m4a',
+    );
+  });
+
+  it('drops idle recovery entries, so an interrupted dictation does not come back', async () => {
+    await load([failedTranscript()]);
+    mockAppGroupGetItem.mockImplementation((key) =>
+      key === 'keyboard_recording_job_id' ? 'job-live' : null,
+    );
+    mockListPendingProviderRecoveryJobs.mockReturnValue([
+      { jobId: 'job-idle', audioUri: 'file://docs/transcript-audio/idle.m4a' },
+      { jobId: 'job-live', audioUri: 'file://docs/transcript-audio/live.m4a' },
+    ]);
+
+    await useTranscriptStore.getState().clearTranscripts();
+
+    expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledTimes(1);
+    expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledWith('job-idle');
+    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
+      'file://docs/transcript-audio/idle.m4a',
+    );
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalledWith(
+      'file://docs/transcript-audio/live.m4a',
+    );
+  });
+
+  it('keeps history and reports the failure when storage refuses', async () => {
+    await load([failedTranscript()]);
+    mockClearTranscripts.mockRejectedValueOnce(new Error('disk'));
+
+    await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow('disk');
+
+    expect(useTranscriptStore.getState().transcripts).toHaveLength(1);
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
+  });
+});
