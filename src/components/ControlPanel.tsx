@@ -55,6 +55,7 @@ import {
   limitBatchKeyterms,
 } from "../utils/snippets";
 import { sarvamTranscriptLanguage } from "../utils/sarvam";
+import { refreshFourierOffer, savedAudioFourierAccount } from "../helpers/fourierPilotSelection";
 import { providerCleanupStandsIn } from "../helpers/dictationRouting";
 import { handleMeetingRecordingRequest } from "../helpers/meetingRecordingRequest";
 import { useMeetingNoteSession } from "../hooks/useMeetingNoteSession";
@@ -853,8 +854,10 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
           return;
         }
         const sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES);
+        await refreshFourierOffer(s, user?.id);
         const result = await window.electronAPI.retryTranscription(id, {
           managed,
+          fourierAccount: savedAudioFourierAccount(s, user?.id),
           useLocalWhisper: s.useLocalWhisper,
           localTranscriptionProvider: s.localTranscriptionProvider,
           cloudTranscriptionMode: s.cloudTranscriptionMode,
@@ -1153,7 +1156,7 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
         });
       }
     },
-    [toast, t, useCleanupModel]
+    [toast, t, useCleanupModel, user?.id]
   );
 
   const toggleShowDiscarded = useCallback(() => {
