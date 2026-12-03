@@ -2369,6 +2369,9 @@ class DatabaseManager {
       this.db.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_transcriptions_client_id ON transcriptions(client_transcription_id)"
       );
+      this.db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_transcriptions_cloud_id ON transcriptions(cloud_id)"
+      );
 
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS analytics_events (
@@ -2416,6 +2419,7 @@ class DatabaseManager {
         if (!err.message.includes("duplicate column")) throw err;
       }
       this._initPersonalRowAccounts();
+      this._mergePulledTranscriptionCopies();
       this.db.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_dictionary_client_id ON custom_dictionary(client_dict_id)"
       );
@@ -2905,6 +2909,76 @@ class DatabaseManager {
     } catch (error) {
       debugLogger.error("Error saving transcription", { error: error.message }, "database");
       throw error;
+    }
+  }
+
+  // Older builds matched a pulled dictation only by its client id, which the
+  // cloud leaves blank for uploads and older clients, so every full pull stored
+  // another copy and history counted each one. A copy goes only when nothing
+  // tells it apart from the one kept: same cloud row, text and status, no audio,
+  // live and synced, one account at most. It goes without a tombstone, since a
+  // delete is pushed by cloud id and would take the dictation itself. The copy
+  // kept is one with a live counter, the account's own first, so removing the
+  // other copies' history counters leaves the dictation counted once.
+  _mergePulledTranscriptionCopies() {
+    try {
+      const groups = this.db
+        .prepare(
+          `SELECT cloud_id FROM transcriptions
+           WHERE cloud_id IS NOT NULL
+           GROUP BY cloud_id
+           HAVING COUNT(*) > 1
+             AND COUNT(DISTINCT account_id) <= 1
+             AND COUNT(DISTINCT text) = 1
+             AND COUNT(DISTINCT COALESCE(raw_text, '')) = 1
+             AND COUNT(DISTINCT status) = 1
+             AND MAX(has_audio) = 0
+             AND COUNT(deleted_at) = 0
+             AND SUM(sync_status IS NOT 'synced') = 0`
+        )
+        .all();
+      if (groups.length === 0) return;
+
+      const copiesKeptFirst = this.db.prepare(
+        `SELECT transcription.id, TRIM(transcription.client_transcription_id) AS event_id
+         FROM transcriptions transcription
+         WHERE transcription.cloud_id = ?
+         ORDER BY NOT EXISTS (
+                    SELECT 1 FROM analytics_events event
+                    WHERE event.event_id = TRIM(transcription.client_transcription_id)
+                      AND event.deleted_at IS NULL
+                  ),
+                  transcription.account_id IS NULL,
+                  transcription.id`
+      );
+      const deleteCopy = this.db.prepare("DELETE FROM transcriptions WHERE id = ?");
+      const deleteHistoryCounter = this.db.prepare(
+        `DELETE FROM analytics_events
+         WHERE event_id = ? AND counter_version = ? AND deleted_at IS NULL`
+      );
+      const removed = this.db.transaction(() => {
+        let count = 0;
+        for (const { cloud_id: cloudId } of groups) {
+          const [, ...extra] = copiesKeptFirst.all(cloudId);
+          for (const copy of extra) {
+            deleteCopy.run(copy.id);
+            deleteHistoryCounter.run(copy.event_id, ANALYTICS_HISTORICAL_COUNTER_VERSION);
+          }
+          count += extra.length;
+        }
+        return count;
+      })();
+      debugLogger.info(
+        "Merged pulled transcription copies",
+        { dictations: groups.length, removed },
+        "database"
+      );
+    } catch (error) {
+      debugLogger.error(
+        "Error merging pulled transcription copies",
+        { error: error.message },
+        "database"
+      );
     }
   }
 
@@ -14069,6 +14143,29 @@ class DatabaseManager {
     }
   }
 
+  // A cloud row with no client id (an upload, or a dictation from an older
+  // client) is known on this device only by its cloud id.
+  getTranscriptionByCloudId(cloudId) {
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      const scope = this._syncRowScope("transcriptions");
+      return (
+        this.db
+          .prepare(
+            `SELECT * FROM transcriptions WHERE cloud_id = ? AND ${scope.sql} ORDER BY id LIMIT 1`
+          )
+          .get(cloudId, ...scope.params) || null
+      );
+    } catch (error) {
+      debugLogger.error(
+        "Error getting transcription by cloud id",
+        { error: error.message },
+        "database"
+      );
+      throw error;
+    }
+  }
+
   upsertTranscriptionFromCloud(cloudTranscription) {
     try {
       if (!this.db) throw new Error("Database not initialized");
@@ -14099,12 +14196,19 @@ class DatabaseManager {
           sync_status = 'synced'
       `);
       return this.db.transaction(() => {
+        const cloudClientId = cloudTranscription.client_transcription_id || null;
         const existing = this.db
           .prepare(
-            `SELECT id, text, raw_text, status, account_id FROM transcriptions
-             WHERE client_transcription_id = ?`
+            `SELECT id, client_transcription_id, text, raw_text, status, account_id
+             FROM transcriptions
+             WHERE ${cloudClientId ? "client_transcription_id" : "cloud_id"} = ?
+             ORDER BY id LIMIT 1`
           )
-          .get(cloudTranscription.client_transcription_id);
+          .get(cloudClientId ?? cloudTranscription.id);
+        // A cloud row with no client id is matched by its cloud id, and its first
+        // copy here takes that id as its own, so every later pull lands on it.
+        const clientId =
+          existing?.client_transcription_id ?? cloudClientId ?? cloudTranscription.id;
         if (this._ownedByOtherAccount(existing)) {
           debugLogger.warn(
             "Skipping cloud transcription that belongs to another local account",
@@ -14120,7 +14224,7 @@ class DatabaseManager {
           this.db
             .prepare(`UPDATE transcriptions SET ${claim.sql} WHERE id = ?`)
             .run(...claim.params, existing.id);
-          return this.getTranscriptionByClientId(cloudTranscription.client_transcription_id);
+          return this.getTranscriptionByClientId(clientId);
         }
         if (
           existing &&
@@ -14129,7 +14233,7 @@ class DatabaseManager {
           this._invalidateAnalyticsHistoryFromTranscription(existing.id);
         }
         stmt.run(
-          cloudTranscription.client_transcription_id,
+          clientId,
           cloudTranscription.id,
           text,
           rawText,
@@ -14140,7 +14244,7 @@ class DatabaseManager {
         );
         return this.db
           .prepare("SELECT * FROM transcriptions WHERE client_transcription_id = ?")
-          .get(cloudTranscription.client_transcription_id);
+          .get(clientId);
       })();
     } catch (error) {
       debugLogger.error(

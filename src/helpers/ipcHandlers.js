@@ -5012,6 +5012,9 @@ class IPCHandlers {
     ipcMain.handle("db-get-transcription-by-client-id", (_, clientId) =>
       this.databaseManager.getTranscriptionByClientId(clientId)
     );
+    ipcMain.handle("db-get-transcription-by-cloud-id", (_, cloudId) =>
+      this.databaseManager.getTranscriptionByCloudId(cloudId)
+    );
     ipcMain.handle(
       "db-upsert-transcription-from-cloud",
       (_, cloudTranscription, expectedAuthGeneration) =>

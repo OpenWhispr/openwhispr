@@ -5340,9 +5340,9 @@ export class SyncService {
         if (cloudTs.length === 0) break;
 
         for (const cloudT of cloudTs) {
-          const local = await window.electronAPI.getTranscriptionByClientId?.(
-            cloudT.client_transcription_id ?? ""
-          );
+          const local = cloudT.client_transcription_id
+            ? await window.electronAPI.getTranscriptionByClientId?.(cloudT.client_transcription_id)
+            : await window.electronAPI.getTranscriptionByCloudId?.(cloudT.id);
 
           if (cloudT.deleted_at) {
             if (local) {
