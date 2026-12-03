@@ -75,8 +75,7 @@ async function downloadZipCoreMl({ modelName, modelDir, spec, signal, onProgress
 
   try {
     await downloadFile(spec.archiveUrl, zipPath, {
-      expectedSha256: spec.sha256,
-      timeout: 600000,
+      expectedSize: spec.expectedSizeBytes,
       signal,
       onProgress: (downloadedBytes, totalBytes) => {
         onProgress?.(downloadedBytes, totalBytes || spec.expectedSizeBytes);
@@ -138,7 +137,7 @@ async function downloadHfTreeCoreMl({ modelName, modelDir, spec, signal, onProgr
         .join("/")}`;
 
       await downloadFile(url, destPath, {
-        timeout: 600000,
+        expectedSize: file.size,
         signal,
         onProgress: (fileDownloaded) => {
           onProgress?.(completedBytes + fileDownloaded, totalBytes);

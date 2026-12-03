@@ -16,19 +16,17 @@ const {
 const { getSafeTempDir } = require("./safeTempDir");
 const { createAbortError } = require("./abortError");
 const sidecarPidFile = require("./sidecarPidFile");
-const {
-  computeTranscriptionTimeoutMs,
-  TRANSCRIPTION_TIMEOUT_FLOOR_MS,
-} = require("./transcriptionTimeout");
+const { computeTranscriptionTimeoutMs } = require("./transcriptionTimeout");
 const { isAppleSiliconMac, getCoreMlModelSpec } = require("./parakeetCoreMlCatalog");
 
 // Distinct port range from sherpa-onnx WS server (6006-6029).
 const PORT_RANGE_START = 6030;
 const PORT_RANGE_END = 6049;
-const STARTUP_TIMEOUT_MS = 120000; // First CoreML ANE compilation can take several seconds.
+const STARTUP_TIMEOUT_MS = 120000;
 const HEALTH_CHECK_INTERVAL_MS = 5000;
 const HEALTH_CHECK_TIMEOUT_MS = 2000;
 const FLOAT32_BYTES_PER_SECOND = 16000 * 4;
+const MAX_STDERR_BUFFER_CHARS = 8192;
 
 class ParakeetCoreMlServer {
   constructor() {
@@ -72,24 +70,19 @@ class ParakeetCoreMlServer {
     return release;
   }
 
-  async start(modelName, coreMlDir, { transcription } = {}) {
+  async start(modelName, coreMlDir) {
     const stopSignal = this.stopSignal;
     return runLocalModelOperation(
       this,
       "transcription",
       modelName,
       () =>
-        this._policyAllowedStart(
-          modelName,
-          coreMlDir,
-          localModelOperationSignal(this, stopSignal),
-          transcription
-        ),
+        this._policyAllowedStart(modelName, coreMlDir, localModelOperationSignal(this, stopSignal)),
       { onAbort: () => !stopSignal.aborted && this.stop() }
     );
   }
 
-  async _policyAllowedStart(modelName, coreMlDir, stopSignal, transcription) {
+  async _policyAllowedStart(modelName, coreMlDir, stopSignal) {
     if (this.stoppingPromise) {
       await this.stoppingPromise;
     }
@@ -109,7 +102,7 @@ class ParakeetCoreMlServer {
     }
 
     if (this.process) {
-      await this.stop({ excludeTranscription: transcription });
+      await this.stop();
     }
 
     this.starting = { modelName, modelDir: coreMlDir };
@@ -160,7 +153,7 @@ class ParakeetCoreMlServer {
     debugLogger.debug("Starting parakeet CoreML/ANE server", { port, modelName, args });
 
     const child = spawn(binaryPath, args, {
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "ignore", "pipe"],
       cwd: getSafeTempDir(),
       detached: true,
     });
@@ -176,9 +169,9 @@ class ParakeetCoreMlServer {
 
     child.stderr.on("data", (data) => {
       const text = data.toString();
-      stderrBuffer += text;
+      stderrBuffer = (stderrBuffer + text).slice(-MAX_STDERR_BUFFER_CHARS);
       debugLogger.debug("parakeet-coreml stderr", { data: text.trim() });
-      if (text.includes("Listening on:")) {
+      if (stderrBuffer.includes("Listening on:")) {
         readyResolve(true);
       }
     });
@@ -189,31 +182,31 @@ class ParakeetCoreMlServer {
         this.ready = false;
         this.process = null;
         this._clearHealthCheck();
+        sidecarPidFile.clear("parakeet-coreml");
       }
       readyResolve(false);
     });
 
+    let startupTimer = null;
+    let onStopAbort = null;
     try {
       const listening = await Promise.race([
         readyFromStderr,
         new Promise((_, reject) => {
-          const timer = setTimeout(
+          startupTimer = setTimeout(
             () =>
               reject(new Error(`parakeet-coreml startup timed out after ${STARTUP_TIMEOUT_MS}ms`)),
             STARTUP_TIMEOUT_MS
           );
-          timer.unref?.();
+          startupTimer.unref?.();
         }),
         new Promise((_, reject) => {
           if (stopSignal.aborted) {
             reject(createAbortError("Parakeet CoreML startup cancelled"));
             return;
           }
-          stopSignal.addEventListener(
-            "abort",
-            () => reject(createAbortError("Parakeet CoreML startup cancelled")),
-            { once: true }
-          );
+          onStopAbort = () => reject(createAbortError("Parakeet CoreML startup cancelled"));
+          stopSignal.addEventListener("abort", onStopAbort, { once: true });
         }),
       ]);
 
@@ -249,6 +242,9 @@ class ParakeetCoreMlServer {
         });
       }
       throw error;
+    } finally {
+      clearTimeout(startupTimer);
+      if (onStopAbort) stopSignal.removeEventListener("abort", onStopAbort);
     }
   }
 
@@ -308,10 +304,7 @@ class ParakeetCoreMlServer {
       : Buffer.from(float32Samples.buffer, float32Samples.byteOffset, float32Samples.byteLength);
 
     const audioSeconds = pcmBuffer.length / FLOAT32_BYTES_PER_SECOND;
-    const timeoutMs = Math.max(
-      TRANSCRIPTION_TIMEOUT_FLOOR_MS,
-      computeTranscriptionTimeoutMs(audioSeconds)
-    );
+    const timeoutMs = computeTranscriptionTimeoutMs(audioSeconds);
 
     const query = language ? `?language=${encodeURIComponent(language)}` : "";
     const startedAt = Date.now();
@@ -378,14 +371,19 @@ class ParakeetCoreMlServer {
 
   async _killProcess(child) {
     if (!child) return;
-    await gracefulStopProcess(child, { label: "parakeet-coreml" });
-    sidecarPidFile.remove("parakeet-coreml");
+    try {
+      await gracefulStopProcess(child);
+    } finally {
+      sidecarPidFile.clear("parakeet-coreml");
+    }
   }
 
   async stop() {
     if (this.stoppingPromise) return this.stoppingPromise;
-    this.stopController.abort();
+    const startup = this.startupPromise;
+    this.stopController.abort(createAbortError("parakeet-coreml server stopped"));
     this.stopController = new AbortController();
+    this.activeTranscriptions.clear();
     this._clearHealthCheck();
     const proc = this.process;
     this.process = null;
@@ -401,15 +399,17 @@ class ParakeetCoreMlServer {
         this.stoppingPromise = null;
       }
     })();
-    return this.stoppingPromise;
+    await this.stoppingPromise;
+    await startup?.catch(() => {});
   }
 
   getStatus() {
     return {
       available: this.isAvailable(),
       running: this.ready && this.process !== null,
+      starting: this.startupPromise !== null,
       port: this.port,
-      modelName: this.modelName,
+      modelName: this.modelName || this.starting?.modelName || null,
       backend: "coreml-ane",
     };
   }

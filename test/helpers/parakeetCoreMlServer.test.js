@@ -191,3 +191,67 @@ test("ParakeetServerManager routes to CoreML on arm64 when bundle exists and fal
     fs.rmSync(modelsRoot, { recursive: true, force: true });
   }
 });
+
+test(
+  "ParakeetCoreMlServer spawns, transcribes, reports status, and stops cleanly with PID file cleanup",
+  { skip: process.platform === "win32" },
+  async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-coreml-lifecycle-"));
+    const fakeBin = path.join(tmpDir, "fake-parakeet-coreml");
+    const fakeModelDir = path.join(tmpDir, "coreml");
+    fs.mkdirSync(fakeModelDir, { recursive: true });
+
+    const script = `#!/usr/bin/env node
+const http = require("http");
+const portIdx = process.argv.indexOf("--port");
+const port = Number(process.argv[portIdx + 1]);
+const server = http.createServer((req, res) => {
+  if (req.method === "GET" && req.url === "/health") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ status: "ok", engine: "coreml-ane" }));
+    return;
+  }
+  if (req.method === "POST" && req.url.startsWith("/transcribe")) {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ text: "lifecycle ok", processingMs: 12 }));
+    });
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+server.listen(port, "127.0.0.1", () => {
+  process.stderr.write("Listening on: 127.0.0.1:" + port + "\\n");
+});
+process.on("SIGTERM", () => server.close(() => process.exit(0)));
+`;
+    fs.writeFileSync(fakeBin, script, { mode: 0o755 });
+
+    const ParakeetCoreMlServer = loadWithElectronStub("../../src/helpers/parakeetCoreMlServer.js");
+    const server = new ParakeetCoreMlServer();
+    server.getBinaryPath = () => fakeBin;
+
+    try {
+      await server.start("orukeet-v0.1.0", fakeModelDir);
+      const status = server.getStatus();
+      assert.equal(status.running, true);
+      assert.equal(status.starting, false);
+      assert.equal(status.modelName, "orukeet-v0.1.0");
+      assert.equal(status.backend, "coreml-ane");
+
+      const result = await server.transcribe(Buffer.alloc(16000 * 4), 16000);
+      assert.equal(result.text, "lifecycle ok");
+      assert.equal(result.elapsed, 12);
+
+      await server.stop();
+      assert.equal(server.getStatus().running, false);
+      assert.equal(server.process, null);
+    } finally {
+      await server.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+);

@@ -186,8 +186,8 @@ private func loadLocalMLModel(
             if !fm.fileExists(atPath: compiledURL.path) {
                 do {
                     try fm.moveItem(at: tempCompiled, to: compiledURL)
+                    try? fm.removeItem(at: packageURL)
                 } catch {
-                    // Fall back to loading from tempCompiled if directory is read-only or raced.
                     let model = try MLModel(contentsOf: tempCompiled, configuration: config)
                     return (model, base)
                 }

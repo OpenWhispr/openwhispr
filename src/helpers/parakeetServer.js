@@ -238,9 +238,7 @@ class ParakeetServerManager {
       const runtime = getModelRuntime(modelName);
       if (useCoreMl) {
         if (this.wsServer.process) await this.wsServer.stop();
-        await this.coreMlServer.start(modelName, getCoreMlModelDir(modelDir), {
-          transcription: releaseTranscription,
-        });
+        await this.coreMlServer.start(modelName, getCoreMlModelDir(modelDir));
       } else {
         if (this.coreMlServer.process) await this.coreMlServer.stop();
         // Awaiting unconditionally also covers a startup's warm-up completion.
@@ -406,7 +404,10 @@ class ParakeetServerManager {
   }
 
   getServerStatus() {
-    if (this.coreMlServer.ready && this.coreMlServer.process !== null) {
+    if (
+      (this.coreMlServer.ready && this.coreMlServer.process !== null) ||
+      this.coreMlServer.startupPromise !== null
+    ) {
       return this.coreMlServer.getStatus();
     }
     return this.wsServer.getStatus();
