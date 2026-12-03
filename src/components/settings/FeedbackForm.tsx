@@ -16,7 +16,7 @@ import { CloudApiError } from "../../services/cloudApi";
 
 const MAX_SCREENSHOTS = 3;
 const MAX_MESSAGE_LENGTH = 5000;
-const F = "help.feedback";
+const KEY = "help.feedback";
 
 interface Screenshot {
   id: string;
@@ -65,8 +65,8 @@ export function FeedbackForm({
         setError(
           t(
             cause instanceof ScreenshotError && cause.reason === "tooLarge"
-              ? `${F}.errors.screenshotTooLarge`
-              : `${F}.errors.screenshotUnreadable`
+              ? `${KEY}.errors.screenshotTooLarge`
+              : `${KEY}.errors.screenshotUnreadable`
           )
         );
       } finally {
@@ -100,8 +100,8 @@ export function FeedbackForm({
       setError(
         t(
           cause instanceof CloudApiError && cause.status === 429
-            ? `${F}.errors.rateLimited`
-            : `${F}.errors.failed`
+            ? `${KEY}.errors.rateLimited`
+            : `${KEY}.errors.failed`
         )
       );
       setStatus("editing");
@@ -123,13 +123,13 @@ export function FeedbackForm({
         </span>
         <div className="flex min-w-0 flex-col gap-1">
           <p dir="auto" className="text-sm font-medium text-foreground">
-            {t(`${F}.${kind}.sentTitle`)}
+            {t(`${KEY}.${kind}.sentTitle`)}
           </p>
           <p dir="auto" className="text-xs leading-relaxed text-muted-foreground">
-            {t(`${F}.sentDescription`, { email })}
+            {t(`${KEY}.sentDescription`, { email })}
           </p>
           <PillButton variant="secondary" className="mt-3 self-start" onClick={reset}>
-            {t(`${F}.sendAnother`)}
+            {t(`${KEY}.sendAnother`)}
           </PillButton>
         </div>
       </div>
@@ -138,7 +138,7 @@ export function FeedbackForm({
 
   const detailRows = FEEDBACK_DIAGNOSTIC_KEYS.flatMap((key) => {
     const value = diagnostics[key];
-    return value ? [{ label: t(`${F}.details.${key}`), value }] : [];
+    return value ? [{ label: t(`${KEY}.details.${key}`), value }] : [];
   });
 
   return (
@@ -147,7 +147,7 @@ export function FeedbackForm({
         <TabsList variant="pill">
           {(["problem", "idea"] as const).map((option) => (
             <TabsTrigger key={option} value={option} variant="pill">
-              {t(`${F}.${option}.tab`)}
+              {t(`${KEY}.${option}.tab`)}
             </TabsTrigger>
           ))}
         </TabsList>
@@ -155,10 +155,10 @@ export function FeedbackForm({
 
       <div className="flex flex-col gap-1">
         <p dir="auto" className="text-sm font-medium text-foreground">
-          {t(`${F}.${kind}.title`)}
+          {t(`${KEY}.${kind}.title`)}
         </p>
         <p dir="auto" className="text-xs text-muted-foreground">
-          {t(`${F}.${kind}.description`)}
+          {t(`${KEY}.${kind}.description`)}
         </p>
       </div>
 
@@ -169,8 +169,8 @@ export function FeedbackForm({
         onPaste={handlePaste}
         maxLength={MAX_MESSAGE_LENGTH}
         rows={6}
-        placeholder={t(`${F}.${kind}.placeholder`)}
-        aria-label={t(`${F}.${kind}.title`)}
+        placeholder={t(`${KEY}.${kind}.placeholder`)}
+        aria-label={t(`${KEY}.${kind}.title`)}
         className={cn(INPUT_CLASS, "h-auto resize-y py-2.5 leading-relaxed")}
       />
 
@@ -190,7 +190,7 @@ export function FeedbackForm({
               onClick={() =>
                 setScreenshots((current) => current.filter(({ id }) => id !== screenshot.id))
               }
-              aria-label={t(`${F}.removeScreenshot`, { name: `screenshot-${index + 1}.jpg` })}
+              aria-label={t(`${KEY}.removeScreenshot`, { name: `screenshot-${index + 1}.jpg` })}
               className="absolute end-1 top-1 grid size-5 place-items-center rounded-full bg-background/90 text-foreground outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring/30"
             >
               <X aria-hidden="true" className="size-3" />
@@ -204,11 +204,11 @@ export function FeedbackForm({
               icon={ImagePlus}
               onClick={() => fileInput.current?.click()}
             >
-              {t(`${F}.addScreenshot`)}
+              {t(`${KEY}.addScreenshot`)}
             </PillButton>
             {screenshots.length === 0 && (
               <span dir="auto" className="text-xs text-muted-foreground/70">
-                {t(`${F}.pasteHint`)}
+                {t(`${KEY}.pasteHint`)}
               </span>
             )}
           </>
@@ -231,10 +231,10 @@ export function FeedbackForm({
           <div className="flex items-start justify-between gap-4">
             <div className="flex min-w-0 flex-col">
               <Checkbox checked={includeDiagnostics} onChange={setIncludeDiagnostics}>
-                {t(`${F}.includeDiagnostics`)}
+                {t(`${KEY}.includeDiagnostics`)}
               </Checkbox>
               <p dir="auto" className="ps-7 text-xs text-muted-foreground">
-                {t(`${F}.diagnosticsHint`)}
+                {t(`${KEY}.diagnosticsHint`)}
               </p>
             </div>
             {includeDiagnostics && (
@@ -244,7 +244,7 @@ export function FeedbackForm({
                 aria-expanded={showDetails}
                 className="shrink-0 rounded-sm py-1.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30"
               >
-                {t(showDetails ? `${F}.hideDetails` : `${F}.showDetails`)}
+                {t(showDetails ? `${KEY}.hideDetails` : `${KEY}.showDetails`)}
               </button>
             )}
           </div>
@@ -269,10 +269,10 @@ export function FeedbackForm({
           disabled={!message.trim() || encoding > 0}
           onClick={() => void submit()}
         >
-          {t(`${F}.${kind}.send`)}
+          {t(`${KEY}.${kind}.send`)}
         </PillButton>
         <span dir="auto" className="text-xs text-muted-foreground">
-          {t(`${F}.replyTo`, { email })}
+          {t(`${KEY}.replyTo`, { email })}
         </span>
       </div>
     </div>

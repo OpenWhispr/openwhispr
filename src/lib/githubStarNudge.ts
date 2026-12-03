@@ -1,7 +1,7 @@
 import type { UpsellDecision } from "./upsell";
 
-export const LOCAL_STAR_NUDGE_DICTATIONS = 10;
-export const STAR_NUDGE_DICTATIONS = 50;
+const LOCAL_STAR_NUDGE_DICTATIONS = 10;
+const STAR_NUDGE_DICTATIONS = 50;
 
 export type GitHubStarNudge = "local" | "general";
 
@@ -14,7 +14,7 @@ export function githubStarNudge(
   return dictations >= STAR_NUDGE_DICTATIONS ? "general" : null;
 }
 
-export interface SidebarCardsInput {
+interface SidebarCardsInput {
   nudge: GitHubStarNudge | null;
   upsell: UpsellDecision;
   upgradeDismissed: boolean;

@@ -6,6 +6,7 @@ import {
   type FeedbackKind,
 } from "../lib/support";
 import { getUsageState } from "../lib/usageStore";
+import { getLocalTranscriptionModel } from "../stores/policyRules";
 import { selectResolvedLLMConfig, useSettingsStore } from "../stores/settingsStore";
 import { blobToBase64 } from "../utils/blobToBase64";
 import { cloudPost } from "./cloudApi";
@@ -25,12 +26,6 @@ export async function collectFeedbackDiagnostics(): Promise<FeedbackDiagnostics>
   const usage = getUsageState();
   const version = await window.electronAPI?.getAppVersion?.().catch(() => null);
   const local = settings.transcriptionMode === "local";
-  const localModel =
-    settings.localTranscriptionProvider === "nvidia"
-      ? settings.parakeetModel
-      : settings.localTranscriptionProvider === "cohere"
-        ? settings.cohereModel
-        : settings.whisperModel;
   return {
     appVersion: version?.version,
     os: window.electronAPI?.getSystemInfo
@@ -40,7 +35,9 @@ export async function collectFeedbackDiagnostics(): Promise<FeedbackDiagnostics>
     transcription: describeEngine({
       mode: settings.transcriptionMode,
       provider: local ? settings.localTranscriptionProvider : settings.cloudTranscriptionProvider,
-      model: local ? localModel : settings.cloudTranscriptionModel,
+      model: local
+        ? getLocalTranscriptionModel(settings, "dictation")
+        : settings.cloudTranscriptionModel,
     }),
     cleanup: settings.useCleanupModel
       ? describeEngine(selectResolvedLLMConfig(settings, "dictationCleanup"))
