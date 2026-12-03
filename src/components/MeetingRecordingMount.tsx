@@ -3,6 +3,8 @@ import { useMeetingModelRecovery } from "../stores/meetingModelRecovery";
 import { useTranslation } from "react-i18next";
 import { useToast } from "./ui/useToast";
 import {
+  acceptMicInput2Suggestion,
+  dismissMicInput2Suggestion,
   getActiveRecordingSessionId,
   getMicAnalyser,
   persistLiveTranscript,
@@ -65,6 +67,9 @@ const MEETING_ERROR_KEYS: Record<string, string> = {
   signInExpired: "notes.meeting.signInExpired",
 };
 
+// Whether the Input 2 prompt is on screen (see the effect that shows it).
+let micInput2PromptOpen = false;
+
 export default function MeetingRecordingMount(): ReactElement | null {
   const request = useMeetingModelRecovery((state) => state.request);
   const { t } = useTranslation();
@@ -81,6 +86,7 @@ export default function MeetingRecordingMount(): ReactElement | null {
     (s) => s.systemAudioInterruptedNonce
   );
   const micCaptureStatus = useMeetingRecordingStore((s) => s.micCaptureStatus);
+  const micInput2Suggested = useMeetingRecordingStore((s) => s.micInput2Suggested);
   useEffect(() => {
     if (isRecording && meetingDenied) void stopRecordingForPolicy();
   }, [isRecording, meetingDenied]);
@@ -155,6 +161,33 @@ export default function MeetingRecordingMount(): ReactElement | null {
       duration: 8000,
     });
   }, [systemAudioSilentWarning, toast, t]);
+
+  // The store latches this once per recording, and only while Note Recording
+  // streams Input 1 and the user hasn't turned the suggestion down. It stays
+  // until the user answers, closes it, switches channel, or the recording
+  // stops: nothing switches on its own. Only the store closes it, never this
+  // effect's cleanup, and the open flag lives outside the component so route
+  // remounts keep the prompt up without duplicating it.
+  useEffect(() => {
+    if (!isRecording || !micInput2Suggested || micInput2PromptOpen) return;
+    micInput2PromptOpen = true;
+    const toastId = toast({
+      title: t("notes.meeting.micInput2.title"),
+      description: t("notes.meeting.micInput2.description"),
+      duration: 0,
+      actions: [
+        { label: t("notes.meeting.micInput2.switch"), onClick: acceptMicInput2Suggestion },
+        { label: t("notes.meeting.micInput2.keep"), onClick: dismissMicInput2Suggestion },
+      ],
+      onClose: () => useMeetingRecordingStore.setState({ micInput2Suggested: false }),
+    });
+    const unsubscribe = useMeetingRecordingStore.subscribe((next) => {
+      if (next.isRecording && next.micInput2Suggested) return;
+      unsubscribe();
+      micInput2PromptOpen = false;
+      dismiss(toastId);
+    });
+  }, [isRecording, micInput2Suggested, toast, dismiss, t]);
 
   useEffect(() => {
     const deliverInterruption = (): void => {
