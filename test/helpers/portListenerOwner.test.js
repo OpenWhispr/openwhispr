@@ -181,7 +181,7 @@ test("Linux: every listener on the port must be the child's", async () => {
   assert.equal(await getPortListenerOwnership(8178, 42, linuxDeps({ tcp6 })), "other");
 });
 
-test("Linux: tables that can't be read fail closed", async () => {
+test("Linux: tables that can't be read are unknown", async () => {
   assert.equal(await getPortListenerOwnership(8178, 42, linuxDeps({ tcp: eacces() })), "unknown");
   assert.equal(await getPortListenerOwnership(8178, 42, linuxDeps({ tcp6: eacces() })), "unknown");
   assert.equal(await getPortListenerOwnership(8178, 42, linuxDeps({ fds: eacces() })), "unknown");

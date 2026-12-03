@@ -6,7 +6,9 @@ const path = require("node:path");
 // line, which other accounts can read; the sidecar binds it only once it is up
 // (whisper-server after loading its model). Until then another account can listen
 // there and answer in the sidecar's place. An answer on the port therefore counts
-// as the sidecar's only once the OS says the listener there is the spawned child.
+// as the sidecar's once the OS says the listener there is the spawned child, and
+// a confirmed foreign listener fails the start. When the OS can't be asked, the
+// sidecar's health answer is trusted, with a warning, as it was before this check.
 // This is a startup check against the listeners visible to the current account.
 //
 // Resolves to one of:

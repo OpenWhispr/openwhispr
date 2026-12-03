@@ -1369,6 +1369,26 @@ test("a llama port another process holds fails the start without blaming the GPU
   );
 });
 
+test("the next llama port scan starts past a port another process holds", async (t) => {
+  const manager = new LlamaServerManager();
+  t.after(() => manager.stop());
+  manager.port = 8221;
+  manager.checkHealth = async () => true;
+  manager.checkPortOwner = async () => "other";
+
+  await assert.rejects(
+    manager._startWithBinary(
+      process.execPath,
+      ["-e", "setInterval(() => {}, 1000)"],
+      process.env,
+      10000
+    ),
+    { portTaken: true }
+  );
+  assert.equal(manager.takenPort, 8221);
+  assert.notEqual(await manager.findAvailablePort(), 8221);
+});
+
 test("a llama port-owner lookup tool that can't run trusts the health answer at once", async (t) => {
   const manager = new LlamaServerManager();
   t.after(() => manager.stop());

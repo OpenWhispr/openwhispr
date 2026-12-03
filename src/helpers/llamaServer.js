@@ -165,6 +165,8 @@ class LlamaServerManager {
     this.stopPromise = null;
     // A stop can finish while a port scan is pending and there is no child yet.
     this.stopGeneration = 0;
+    // The last port another process was found listening on (see findAvailablePort)
+    this.takenPort = null;
     this.deferredStop = null;
     this.handoffUntil = 0;
     // Counts handoffs, so a /slots read can tell one happened while it was out.
@@ -256,7 +258,12 @@ class LlamaServerManager {
   }
 
   async findAvailablePort() {
-    for (let port = PORT_RANGE_START; port <= PORT_RANGE_END; port++) {
+    // A listener on one specific address can pass the bind probes, so the scan
+    // starts past the port last found taken and comes back to it only last.
+    const size = PORT_RANGE_END - PORT_RANGE_START + 1;
+    const first = this.takenPort ? this.takenPort + 1 - PORT_RANGE_START : 0;
+    for (let i = 0; i < size; i++) {
+      const port = PORT_RANGE_START + ((first + i) % size);
       if (await isPortAvailable(port)) return port;
     }
     throw new Error(`No available ports in range ${PORT_RANGE_START}-${PORT_RANGE_END}`);
@@ -678,7 +685,7 @@ class LlamaServerManager {
         if (this.stopGeneration !== generation) throw cancelledError();
         if (err?.code === "LOCAL_MODEL_CANCELLED") throw err;
         // No other backend frees a port another process listens on; the next
-        // request picks a new one.
+        // request's scan starts past it (see findAvailablePort).
         if (err?.portTaken) throw err;
         lastError = err;
         // A binary the OS refuses to launch (e.g. Smart App Control blocking
@@ -845,6 +852,7 @@ class LlamaServerManager {
         // Our live child answers, but another process listens on the port too
         // (or holds it before our bind): no amount of waiting changes that.
         if (owner === "other") {
+          this.takenPort = port;
           settle(() => reject(portTakenError(port)));
           return;
         }

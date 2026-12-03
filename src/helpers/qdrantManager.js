@@ -235,7 +235,7 @@ class QdrantManager extends EventEmitter {
     }
 
     // Still unanswered at the deadline: fall back to the health answer.
-    if (lastOwner === "unknown") {
+    if (lastOwner === "unknown" && isCurrent()) {
       warnPortOwnerUnchecked(debugLogger, "qdrant", port, lastOwner);
       this.ready = true;
       return;
