@@ -2,20 +2,15 @@ import React from 'react';
 import { render } from '@testing-library/react-native';
 import { MeetingSetup } from '../MeetingSetup';
 
-let mockOnDevice = true;
-let mockKey: { providerId: string } | null = null;
-let mockSignedIn = false;
+// Where the meeting runs (meetingRoute); every route but needs_account starts here.
+let mockRoute = 'on_device';
 const mockRequestSheet = jest.fn();
 const mockRecordingView = jest.fn((_props: Record<string, unknown>) => null);
 jest.mock('@/store/useAuthStore', () => ({
-  useAuthStore: (select: (state: unknown) => unknown) =>
-    select({ user: mockSignedIn ? { id: 'owner', isAnonymous: false } : null }),
+  useAuthStore: (select: (state: unknown) => unknown) => select({ user: null }),
 }));
 jest.mock('@/android/store/useAuthStore', () => jest.requireMock('@/store/useAuthStore'));
-jest.mock('../meetingRouting', () => ({ meetingOnDevice: () => mockOnDevice }));
-jest.mock('../providers/liveMeeting', () => ({ meetingKey: () => mockKey }));
-jest.mock('@/lib/accountAccess', () => ({ requiresRealAccount: (user: unknown) => !user }));
-jest.mock('@/android/lib/accountAccess', () => jest.requireMock('@/lib/accountAccess'));
+jest.mock('../meetingRouting', () => ({ meetingRoute: () => mockRoute }));
 jest.mock('../notes/RecordingView', () => ({
   RecordingView: (props: Record<string, unknown>) => mockRecordingView(props),
 }));
@@ -38,9 +33,7 @@ jest.mock('../notes/meetingSheetRequest', () => ({
 
 beforeEach(() => {
   jest.useFakeTimers();
-  mockOnDevice = true;
-  mockKey = null;
-  mockSignedIn = false;
+  mockRoute = 'on_device';
   mockRequestSheet.mockClear();
   mockRecordingView.mockClear();
 });
@@ -85,7 +78,7 @@ it('opened without the Start sheet, goes back to Notes and opens it', () => {
 });
 
 it('sends a signed-out OpenWhispr Cloud meeting back to the sheet instead of a Sign in card', () => {
-  mockOnDevice = false;
+  mockRoute = 'needs_account';
   const start = jest.fn();
   render(<MeetingSetup onStart={start} autoStart />);
   jest.advanceTimersByTime(2000);
@@ -93,19 +86,16 @@ it('sends a signed-out OpenWhispr Cloud meeting back to the sheet instead of a S
   expect(mockRequestSheet).toHaveBeenCalledWith(null, undefined);
 });
 
-it.each([
-  ['On device', true, null, false],
-  ['a saved key', false, { providerId: 'deepgram' }, false],
-  ['Cloud, signed in', false, null, true],
-] as const)('starts at once with %s', (_name, onDevice, key, signedIn) => {
-  mockOnDevice = onDevice;
-  mockKey = key;
-  mockSignedIn = signedIn;
-  const start = jest.fn();
-  render(<MeetingSetup onStart={start} autoStart />);
-  jest.advanceTimersByTime(50);
-  expect(start).toHaveBeenCalledTimes(1);
-});
+it.each(['on_device', 'own_key', 'private_mode', 'cloud'])(
+  'starts at once on the %s route, a key or Private mode signed out included',
+  (route) => {
+    mockRoute = route;
+    const start = jest.fn();
+    render(<MeetingSetup onStart={start} autoStart />);
+    jest.advanceTimersByTime(50);
+    expect(start).toHaveBeenCalledTimes(1);
+  },
+);
 
 it.each([
   [undefined, 'Meetings'],

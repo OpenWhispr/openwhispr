@@ -35,14 +35,20 @@ export function startMeeting(place: Place & { eventId?: number; autostart?: bool
 
 /**
  * A meeting on OpenWhispr Cloud needs an account: the sign-in screen first, which comes back to
- * the recorder (with the start sheet's choices) and starts it once signed in.
+ * the recorder and starts it once signed in. The start sheet's folder, teamspace and event go
+ * with it only from a guest, whose notes become the account's: signed out, signing in opens the
+ * account's own notes, where those ids name something else.
  */
 export function signInThenStartMeeting(place: Place & { eventId?: number }) {
+  // Loaded on use, so the notes list needn't load the auth client.
+  const { useAuthStore } =
+    require('@/android/store/useAuthStore') as typeof import('@/android/store/useAuthStore');
+  const guest = !!useAuthStore.getState().user?.isAnonymous;
   const params: Record<string, string> = {
     reason: 'meeting',
     returnTo: 'meeting',
-    ...placeParams(place),
+    ...(guest ? placeParams(place) : {}),
   };
-  if (place.eventId != null) params.eventId = String(place.eventId);
+  if (guest && place.eventId != null) params.eventId = String(place.eventId);
   router.push({ pathname: '/auth', params });
 }

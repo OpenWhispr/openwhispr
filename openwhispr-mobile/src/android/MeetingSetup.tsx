@@ -1,7 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { useAuthStore } from '@/android/store/useAuthStore';
-import { meetingOnDevice } from './meetingRouting';
-import { requiresRealAccount } from '@/android/lib/accountAccess';
+import { meetingRoute } from './meetingRouting';
 import { RecordingView } from './notes/RecordingView';
 import { notesT } from './notes/strings';
 import i18n from './strings';
@@ -11,14 +10,6 @@ import { requestMeetingSheet } from './notes/meetingSheetRequest';
 
 /** How long a start from the Notes Start sheet waits for its calendar event to load. */
 const AUTOSTART_WAIT_MS = 1500;
-
-/** Whether this meeting can start without anything more from the user. */
-function canStartNow(user: Parameters<typeof requiresRealAccount>[0]): boolean {
-  if (meetingOnDevice()) return true;
-  const { meetingKey } =
-    require('./providers/liveMeeting') as typeof import('./providers/liveMeeting');
-  return !!meetingKey() || !requiresRealAccount(user);
-}
 
 /**
  * The recorder before it records. Started from the Record a meeting sheet (Figma R0), it shows
@@ -44,8 +35,10 @@ export function MeetingSetup({
   ready?: boolean;
   title?: string | null;
 }) {
-  const user = useAuthStore((state) => state.user);
-  const canStart = canStartNow(user);
+  // Subscribed so signing in re-renders; meetingRoute reads the same store.
+  useAuthStore((state) => state.user);
+  // Only OpenWhispr Cloud without an account can't start here; it goes back to the sheet.
+  const canStart = meetingRoute() !== 'needs_account';
   const started = useRef(false);
   const sentBack = useRef(false);
   const startRef = useRef(onStart);

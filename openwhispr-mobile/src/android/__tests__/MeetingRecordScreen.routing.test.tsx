@@ -11,26 +11,32 @@ const mockLocalUnmount = jest.fn();
 const mockCloudUnmount = jest.fn();
 
 jest.mock('@/store/useAuthStore', () => ({
-  useAuthStore: (select: (state: { user: MockUser }) => unknown) => select({ user: mockUser }),
+  useAuthStore: Object.assign(
+    (select: (state: { user: MockUser }) => unknown) => select({ user: mockUser }),
+    { getState: () => ({ user: mockUser }) },
+  ),
 }));
 jest.mock('@/android/store/useAuthStore', () => jest.requireMock('@/store/useAuthStore'));
 jest.mock('@/store/useProcessingModeStore', () => ({
-  useProcessingModeStore: (select: (state: { activeMode: typeof mockMode }) => unknown) =>
-    select({ activeMode: mockMode }),
+  useProcessingModeStore: Object.assign(
+    (select: (state: { activeMode: typeof mockMode }) => unknown) =>
+      select({ activeMode: mockMode }),
+    { getState: () => ({ activeMode: mockMode }) },
+  ),
 }));
 jest.mock('@/android/shared/store/useProcessingModeStore', () =>
   jest.requireMock('@/store/useProcessingModeStore'),
 );
-jest.mock('@/android/store/useConfigStore', () => ({
-  useConfigStore: (
-    select: (state: {
-      config: { inference: { meeting?: { mode?: string; providerId?: string } } };
-    }) => unknown,
-  ) =>
-    select({
-      config: { inference: { meeting: { mode: mockMeetingMode, providerId: mockProvider } } },
+jest.mock('@/android/store/useConfigStore', () => {
+  const state = () => ({
+    config: { inference: { meeting: { mode: mockMeetingMode, providerId: mockProvider } } },
+  });
+  return {
+    useConfigStore: Object.assign((select: (value: unknown) => unknown) => select(state()), {
+      getState: state,
     }),
-}));
+  };
+});
 jest.mock('@/android/providers/liveMeeting', () => ({
   meetingKey: () =>
     mockMeetingMode === 'providers' && mockProvider

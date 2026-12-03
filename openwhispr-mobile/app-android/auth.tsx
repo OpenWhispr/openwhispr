@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import AuthScreen, { isAuthReason } from '@/screens/AuthScreen.android';
 import { requiresRealAccount } from '@/android/lib/accountAccess';
@@ -21,6 +21,10 @@ export default function AuthRoute() {
   // An ended session found at launch keeps its account too (F4); usage may not know of it yet.
   const endedAccount = useEndedSession((state) => state.user?.id);
   const sessionRejected = rejected || (!!user && endedAccount === user.id);
+  // Signed up by email and waited on Verify your email: the meeting is no longer what the user is
+  // doing (verifying can take minutes), so it doesn't start by itself.
+  const waitedToVerify = useRef(false);
+  if (needsEmailVerification(user)) waitedToVerify.current = true;
 
   useEffect(() => {
     // An anonymous session is here to become an account; only a real one is
@@ -37,12 +41,20 @@ export default function AuthRoute() {
       return;
     }
     if (params.returnTo === 'meeting') {
+      if (waitedToVerify.current) {
+        router.replace('/(tabs)/(notes)');
+        return;
+      }
       // Signed in from Record a meeting: the meeting starts as the start sheet left it.
       const meeting: Record<string, string> = { autostart: '1' };
       if (params.folderId) meeting.folderId = params.folderId;
       else if (params.spaceId) meeting.spaceId = params.spaceId;
       if (params.eventId) meeting.eventId = params.eventId;
-      router.replace({ pathname: '/(tabs)/(notes)/meeting-record', params: meeting });
+      // Anchored, so Notes sits under the recorder and Back reaches its Stop and save.
+      router.replace(
+        { pathname: '/(tabs)/(notes)/meeting-record', params: meeting },
+        { withAnchor: true },
+      );
       return;
     }
     router.replace('/(tabs)/(record)');

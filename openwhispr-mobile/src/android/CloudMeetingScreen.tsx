@@ -4,6 +4,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { usePreventRemove } from '@react-navigation/native';
 import { useTranslation } from 'react-i18next';
 import { MeetingSetup, StartingView } from './MeetingSetup';
+import { meetingRoute } from './meetingRouting';
 import { LeaveRecordingSheet } from '@/android/notes/LeaveRecordingSheet';
 import { requestMeetingSheet, type MeetingStartNotice } from '@/android/notes/meetingSheetRequest';
 import { useMeetingCalendar } from '@/android/shared/hooks/useMeetingCalendar';
@@ -53,14 +54,7 @@ function startMeetingRun(): string {
   return run;
 }
 
-/** Android Cloud lifecycle only; the default screen continues to own Local and iOS. */
-
-/** Whether this meeting records on a key saved for meetings (loaded on use, as useCloudMeeting does). */
-function hasMeetingKey(): boolean {
-  const { meetingKey } =
-    require('./providers/liveMeeting') as typeof import('./providers/liveMeeting');
-  return !!meetingKey();
-}
+/** Android live meetings (OpenWhispr Cloud or a key); the local screen owns the phone's own. */
 export function CloudMeetingScreen(): React.JSX.Element {
   const { t } = useTranslation('android');
   const params = useLocalSearchParams<{
@@ -292,7 +286,7 @@ export function CloudMeetingScreen(): React.JSX.Element {
           notesRepository.updateNoteMeta(note.id, { sourceFile });
           const context = createCloudMeetingContext(note.id);
           const run = { noteId: note.id, sourceFile, context, run: startMeetingRun() };
-          dlog.info('meet', 'start', { run: run.run, cloud: true });
+          dlog.info('meet', 'start', { run: run.run, cloud: true, why: meetingRoute() });
           capture.current = run;
           context.signal.addEventListener(
             'abort',
@@ -314,8 +308,8 @@ export function CloudMeetingScreen(): React.JSX.Element {
           if (current()) back('failed');
         }
       };
-      // A meeting on the user's own key spends no OpenWhispr words, so no paywall stands before it.
-      if (hasMeetingKey()) feature();
+      // Only OpenWhispr Cloud spends the account's words; a key meeting meets no paywall.
+      if (meetingRoute() !== 'cloud') feature();
       else {
         const allowed = await register({
           placement: SUPERWALL_PLACEMENTS.meetingRecordStart,
@@ -550,7 +544,7 @@ export function CloudMeetingScreen(): React.JSX.Element {
           onKeepOnlyAudio={
             // A key meeting is transcribed live on the key; a saved recording can't be sent to it
             // later (providers take 25 MB, about 13 minutes, and AssemblyAI has no batch model).
-            hasMeetingKey()
+            meetingRoute() === 'own_key'
               ? undefined
               : () => {
                   setLeaveVisible(false);

@@ -106,9 +106,29 @@ describe('Android /auth route', () => {
       isGuest: false,
     };
     view.rerender(<AndroidAuthRoute />);
-    expect(mockReplace).toHaveBeenCalledWith({
-      pathname: '/(tabs)/(notes)/meeting-record',
-      params: { autostart: '1', folderId: '4', eventId: '9' },
-    });
+    expect(mockReplace).toHaveBeenCalledWith(
+      {
+        pathname: '/(tabs)/(notes)/meeting-record',
+        params: { autostart: '1', folderId: '4', eventId: '9' },
+      },
+      { withAnchor: true },
+    );
+  });
+
+  it('never starts a meeting by itself after a wait on Verify your email', () => {
+    mockParams = { reason: 'meeting', returnTo: 'meeting', folderId: '4' };
+    mockAuthState = {
+      user: { id: 'new-user', email: 'alex@example.com', isAnonymous: false, emailVerified: false },
+      isGuest: false,
+    };
+    const view = render(<AndroidAuthRoute />);
+    expect(mockReplace).not.toHaveBeenCalled();
+    mockAuthState = {
+      user: { id: 'new-user', email: 'alex@example.com', isAnonymous: false, emailVerified: true },
+      isGuest: false,
+    };
+    view.rerender(<AndroidAuthRoute />);
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)');
   });
 });

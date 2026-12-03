@@ -52,7 +52,11 @@ let mockParams = { folderId: '2' };
 
 const mockCancelDownload = jest.fn(async (_id: string) => undefined);
 jest.mock('@/android/notes/noteChips', () => ({ RecordingNoteChips: () => null }));
-jest.mock('@/android/meetingRouting', () => ({ meetingOnDevice: () => false }));
+jest.mock('@/android/meetingRouting', () => ({
+  meetingOnDevice: () => false,
+  meetingRoute: () => (mockMode === 'cloud' ? 'cloud' : 'private_mode'),
+  meetingRecordsLive: (route: string) => route === 'cloud' || route === 'own_key',
+}));
 // The R1 layout itself is tested on its own; here only its notes field and Stop matter.
 jest.mock('@/android/notes/RecordingView', () => {
   const mockReact = require('react');

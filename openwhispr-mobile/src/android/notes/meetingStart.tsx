@@ -3,11 +3,9 @@ import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
 import type { GoogleCalendarEvent } from '@/data/calendarTypes';
 import { useNotesStore } from '@/android/store/useNotesStore';
-import { meetingOnDevice } from '../meetingRouting';
+import { meetingOnDevice, meetingRoute } from '../meetingRouting';
 import { StartSheet } from './sheets';
 import { signInThenStartMeeting, startMeeting } from './start';
-import { useAuthStore } from '@/android/store/useAuthStore';
-import { requiresRealAccount } from '@/android/lib/accountAccess';
 import { useTodayMeetings } from './calendar';
 import {
   takeMeetingSheetRequest,
@@ -100,13 +98,7 @@ export function useMeetingStart(place: { folderId?: number; spaceId?: number }) 
         onStart={() => {
           setVisible(false);
           // OpenWhispr Cloud needs an account; this phone and a saved key don't.
-          const { meetingKey } =
-            require('../providers/liveMeeting') as typeof import('../providers/liveMeeting');
-          if (
-            !meetingOnDevice() &&
-            !meetingKey() &&
-            requiresRealAccount(useAuthStore.getState().user)
-          )
+          if (meetingRoute() === 'needs_account')
             signInThenStartMeeting({ ...startPlace, eventId: event?.id });
           else startMeeting({ ...startPlace, eventId: event?.id, autostart: true });
         }}

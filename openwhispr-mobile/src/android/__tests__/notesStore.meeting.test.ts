@@ -1,6 +1,10 @@
 const mockSelectedMeetingSpeech = jest.fn(() => 'parakeet-v3');
 let mockMeetingOnDevice = false;
 jest.mock('@/android/meetingRouting', () => ({ meetingOnDevice: () => mockMeetingOnDevice }));
+jest.mock('@/android/providers/liveMeeting', () => ({
+  meetingKey: () => null,
+  meetingKeyFileRoute: async () => null,
+}));
 jest.mock('@/lib/meetingAudioStorage', () => ({
   meetingAudioDirectory: () => 'file:///app/documents/',
   meetingAudioContext: () => ({ namespace: '', key: 'test', isCurrent: () => true }),
