@@ -13,6 +13,9 @@ public class AppGroupStorageModule: Module {
   }
   private let stopRequestedKey = "keyboard_stop_requested"
   private let stopRequestedAtMsKey = "keyboard_stop_requested_at_ms"
+  // Stamped by the keyboard (requestStart) and the hotkey (startWarm) before
+  // they post startRecording; the start observer consumes it (DarwinStartRequest).
+  private let startRequestedAtMsKey = "keyboard_start_requested_at_ms"
   private let hotkeyJsReadyAtMsKey = "hotkey_js_ready_at_ms"
   private let transcriptionStatusKey = "keyboard_transcription_status"
   private let transcriptionErrorKey = "keyboard_transcription_error"
@@ -348,6 +351,7 @@ public class AppGroupStorageModule: Module {
     defaults.set("0", forKey: "background_session_warm_mic")
     defaults.removeObject(forKey: stopRequestedKey)
     defaults.removeObject(forKey: stopRequestedAtMsKey)
+    defaults.removeObject(forKey: startRequestedAtMsKey)
     defaults.removeObject(forKey: "keyboard_audio_level")
     defaults.removeObject(forKey: "background_session_heartbeat")
     defaults.removeObject(forKey: containingAppForegroundKey)
@@ -960,6 +964,8 @@ public class AppGroupStorageModule: Module {
     setKeyboardStatus("recording")
     if let defaults = UserDefaults(suiteName: appGroupId) {
       defaults.removeObject(forKey: "keyboard_cancel_requested")
+      // A request stamped while the start observer was off must not start a later clip.
+      defaults.removeObject(forKey: startRequestedAtMsKey)
     }
     addDarwinStopObserver()
     startMeteringTimer()
@@ -1590,7 +1596,11 @@ public class AppGroupStorageModule: Module {
         let module = Unmanaged<AppGroupStorageModule>.fromOpaque(observer).takeUnretainedValue()
         DispatchQueue.main.async {
           module.logMarker("darwinStopObserver.received")
-          module.stopRecording(reason: "darwin.stopNotification")
+          // Any app can post this name, so it only prompts a check: the
+          // metering tick stops the clip when the App Group holds a stop
+          // request stamped after the clip began.
+          UserDefaults(suiteName: module.appGroupId)?.synchronize()
+          module.onMeteringTick()
         }
       },
       AppGroupStorageModule.darwinStopNotificationName as CFString,
@@ -1647,6 +1657,49 @@ public class AppGroupStorageModule: Module {
     }
   }
 
+  /// Takes the start request out of the App Group; true only when one was
+  /// waiting and is recent. Only our own targets can write it.
+  private func consumeStartRequest(_ defaults: UserDefaults) -> Bool {
+    guard let stamp = defaults.string(forKey: startRequestedAtMsKey) else { return false }
+    defaults.removeObject(forKey: startRequestedAtMsKey)
+    defaults.synchronize()
+    return DarwinStartRequest.isFresh(
+      stampMs: stamp, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+  }
+
+  // Darwin notifications carry no sender and any app can post ours, so the
+  // start post only prompts a check: a recording starts only for a start
+  // request the keyboard or hotkey stamped in the App Group, under the job id
+  // it wrote there.
+  private func handleDarwinStartNotification(allowRecheck: Bool) {
+    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    defaults.synchronize()
+    guard consumeStartRequest(defaults) else {
+      if allowRecheck {
+        // The senders flush before posting; give a write that hasn't reached
+        // this process yet one more look before refusing.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+          self?.handleDarwinStartNotification(allowRecheck: false)
+        }
+      } else {
+        logMarker("darwinStartObserver.ignoredNoStartRequest")
+      }
+      return
+    }
+    guard let jobId = sharedRecordingJobId() else {
+      logMarker("darwinStartObserver.ignoredNoJobId")
+      return
+    }
+    let ready = defaults.string(forKey: hotkeyJsReadyAtMsKey)?.hasPrefix("\(getpid()):") == true
+    if recordingStartupGate.requestStart(
+      jobId: jobId, isReady: ready,
+      stopRequested: defaults.string(forKey: stopRequestedKey) == "1",
+      cancelled: defaults.string(forKey: "keyboard_cancel_requested") == "1"
+    ) {
+      startDarwinRecording()
+    }
+  }
+
   private func addDarwinStartObserver() {
     guard !isObservingStartNotification else { return }
 
@@ -1661,18 +1714,7 @@ public class AppGroupStorageModule: Module {
         let module = Unmanaged<AppGroupStorageModule>.fromOpaque(observer).takeUnretainedValue()
         DispatchQueue.main.async {
           module.logMarker("darwinStartObserver.received")
-          guard let defaults = UserDefaults(suiteName: module.appGroupId) else { return }
-          defaults.synchronize()
-          let jobId = module.sharedRecordingJobId()
-            ?? module.resolveRecordingJobId(trigger: "darwin.startNotification")
-          let ready = defaults.string(forKey: module.hotkeyJsReadyAtMsKey)?.hasPrefix("\(getpid()):") == true
-          if module.recordingStartupGate.requestStart(
-            jobId: jobId, isReady: ready,
-            stopRequested: defaults.string(forKey: module.stopRequestedKey) == "1",
-            cancelled: defaults.string(forKey: "keyboard_cancel_requested") == "1"
-          ) {
-            module.startDarwinRecording()
-          }
+          module.handleDarwinStartNotification(allowRecheck: true)
         }
       },
       AppGroupStorageModule.darwinStartNotificationName as CFString,

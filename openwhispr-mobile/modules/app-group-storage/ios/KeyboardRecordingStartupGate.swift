@@ -24,3 +24,16 @@ struct KeyboardRecordingStartupGate {
     pendingJobId = nil
   }
 }
+
+// Any app can post the startRecording Darwin name, so a post is honoured only
+// for a start request the keyboard or hotkey stamped in the App Group (which
+// other apps can't write) just before posting. Each stamp starts one recording.
+enum DarwinStartRequest {
+  static let maxAgeMs: Int64 = 10_000
+
+  static func isFresh(stampMs: String?, nowMs: Int64, maxAgeMs: Int64 = DarwinStartRequest.maxAgeMs) -> Bool {
+    guard let stampMs, let requestedAtMs = Int64(stampMs) else { return false }
+    let ageMs = nowMs - requestedAtMs
+    return ageMs >= 0 && ageMs <= maxAgeMs
+  }
+}

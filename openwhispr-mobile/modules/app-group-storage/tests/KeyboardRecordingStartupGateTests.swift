@@ -40,6 +40,15 @@ struct KeyboardRecordingStartupGateTests {
     precondition(!gate.requestStart(jobId: "unmounted", isReady: false))
     gate.reset()
     precondition(!gate.release(currentJobId: "unmounted", stopRequested: false, cancelled: false))
+    // A bare Darwin start post (no stamp) or a stale or garbled stamp starts nothing.
+    let now: Int64 = 1_800_000_000_000
+    precondition(!DarwinStartRequest.isFresh(stampMs: nil, nowMs: now), "no stamp, no start")
+    precondition(!DarwinStartRequest.isFresh(stampMs: "", nowMs: now))
+    precondition(!DarwinStartRequest.isFresh(stampMs: "abc", nowMs: now))
+    precondition(DarwinStartRequest.isFresh(stampMs: String(now), nowMs: now))
+    precondition(DarwinStartRequest.isFresh(stampMs: String(now - 10_000), nowMs: now))
+    precondition(!DarwinStartRequest.isFresh(stampMs: String(now - 10_001), nowMs: now), "stale stamp")
+    precondition(!DarwinStartRequest.isFresh(stampMs: String(now + 1), nowMs: now), "stamp from the future")
     print("Keyboard recording startup gate tests passed")
   }
 }

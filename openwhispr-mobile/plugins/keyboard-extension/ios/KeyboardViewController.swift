@@ -6551,6 +6551,7 @@ private struct KeyboardHandoffProvider {
   private let audioLevelKey = "keyboard_audio_level"
   private let stopRequestedKey = "keyboard_stop_requested"
   private let stopRequestedAtMsKey = "keyboard_stop_requested_at_ms"
+  private let startRequestedAtMsKey = "keyboard_start_requested_at_ms"
   private let cancelRequestedKey = "keyboard_cancel_requested"
   private let shownAtMsKey = "keyboard_shown_at_ms"
   private let shownAtVersionKey = "keyboard_shown_version"
@@ -7005,6 +7006,8 @@ private struct KeyboardHandoffProvider {
       String(Int(Date().timeIntervalSince1970 * 1000)),
       forKey: transcriptionStatusUpdatedAtMsKey
     )
+    // The app stops on the Darwin post only for the stop request above, so flush it first.
+    defaults.synchronize()
     postDarwinNotification(Self.darwinStopNotificationName)
     let state = recordingStateSnapshot()
     KeyboardLog.echo(
@@ -7169,6 +7172,9 @@ private struct KeyboardHandoffProvider {
       defaults.removeObject(forKey: orphanedRawTranscriptKey)
       defaults.removeObject(forKey: orphanedRawTranscriptJobIdKey)
       defaults.set(jobId, forKey: recordingJobIdKey)
+      // The app starts on the Darwin post only for this stamp: any app can
+      // post the name, only our own targets can write the App Group.
+      defaults.set(String(Int(Date().timeIntervalSince1970 * 1000)), forKey: startRequestedAtMsKey)
       defaults.set("recording", forKey: transcriptionStatusKey)
       defaults.set(
         String(Int(Date().timeIntervalSince1970 * 1000)),

@@ -69,6 +69,8 @@ final class HotkeyDictationSession {
     defaults.removeObject(forKey: HotkeyKeys.orphanedRawTranscript)
     defaults.removeObject(forKey: HotkeyKeys.orphanedRawTranscriptJobId)
     defaults.set(jobId, forKey: HotkeyKeys.recordingJobId)
+    // The app starts on the Darwin post only for this stamp (any app can post the name).
+    defaults.set(String(startedAt), forKey: HotkeyKeys.startRequestedAtMs)
     defaults.set("recording", forKey: HotkeyKeys.transcriptionStatus)
     defaults.set(String(startedAt), forKey: HotkeyKeys.transcriptionStatusUpdatedAtMs)
     defaults.removeObject(forKey: HotkeyKeys.transcriptionError)

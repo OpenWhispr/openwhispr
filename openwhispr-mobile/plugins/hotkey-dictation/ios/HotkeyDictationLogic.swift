@@ -13,6 +13,7 @@ enum HotkeyKeys {
   static let audioLevel = "keyboard_audio_level"
   static let stopRequested = "keyboard_stop_requested"
   static let stopRequestedAtMs = "keyboard_stop_requested_at_ms"
+  static let startRequestedAtMs = "keyboard_start_requested_at_ms"
   static let backgroundSessionReady = "background_session_ready"
   static let backgroundSessionHeartbeat = "background_session_heartbeat"
   static let transcriptionStatus = "keyboard_transcription_status"
