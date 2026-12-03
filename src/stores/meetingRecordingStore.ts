@@ -10,7 +10,7 @@ import {
   type MeetingModelIssue,
 } from "./meetingModelRecovery";
 import i18n from "../i18n";
-import { getSettings, selectResolvedMeetingTranscription } from "./settingsStore";
+import { getSettings, selectResolvedMeetingTranscription, useSettingsStore } from "./settingsStore";
 import { useStreamingProvidersStore } from "./streamingProvidersStore";
 import { getMeetingStreamingTranscriptionProviders } from "../models/ModelRegistry";
 import { resolveMeetingTranscriptionOptions } from "../helpers/meetingTranscriptionRouting";
@@ -68,6 +68,11 @@ import {
   selectBaseSegments,
 } from "../utils/diarizationCompletion";
 import { createSerialQueue } from "../utils/serialQueue";
+import {
+  buildMeetingWorkletSource,
+  MEETING_INPUT_2_SUGGESTION,
+  type MeetingWorkletOptions,
+} from "../utils/meetingWorkletSource";
 import { reduceMeetingSegmentEvent, type MeetingSegmentEvent } from "./meetingSegmentReducer";
 import {
   pickSpeakerForRange,
@@ -173,6 +178,9 @@ interface MeetingRecordingState {
   micCaptureStatus: "inactive" | "active" | "reconnecting" | "unavailable";
   /** The user muted the microphone for this recording; system audio keeps going. */
   micMuted: boolean;
+  /** Latched once per recording when the mic's input 1 stays silent while input 2
+   * carries speech; MeetingRecordingMount offers to switch to Input 2. */
+  micInput2Suggested: boolean;
   windowWidth: number;
   /** The new note a recording went on in after its note vanished, for the notes view to announce
    * (it clears this once shown). `lostTitle` names the vanished note. */
@@ -385,44 +393,7 @@ const getMeetingWorkletBlobUrl = (() => {
   return () => {
     if (blobUrl) return blobUrl;
 
-    const code = `
-const BUFFER_SIZE = ${MEETING_AUDIO_BUFFER_SIZE};
-class MeetingPCMProcessor extends AudioWorkletProcessor {
-  constructor() {
-    super();
-    this._buffer = new Int16Array(BUFFER_SIZE);
-    this._offset = 0;
-    this._stopped = false;
-    this.port.onmessage = (event) => {
-      if (event.data === "stop") {
-        if (this._offset > 0) {
-          const partial = this._buffer.slice(0, this._offset);
-          this.port.postMessage(partial.buffer, [partial.buffer]);
-          this._buffer = new Int16Array(BUFFER_SIZE);
-          this._offset = 0;
-        }
-        this._stopped = true;
-      }
-    };
-  }
-  process(inputs) {
-    if (this._stopped) return false;
-    const input = inputs[0]?.[0];
-    if (!input) return true;
-    for (let i = 0; i < input.length; i++) {
-      const s = Math.max(-1, Math.min(1, input[i]));
-      this._buffer[this._offset++] = s < 0 ? s * 0x8000 : s * 0x7fff;
-      if (this._offset >= BUFFER_SIZE) {
-        this.port.postMessage(this._buffer.buffer, [this._buffer.buffer]);
-        this._buffer = new Int16Array(BUFFER_SIZE);
-        this._offset = 0;
-      }
-    }
-    return true;
-  }
-}
-registerProcessor("meeting-pcm-processor", MeetingPCMProcessor);
-`;
+    const code = buildMeetingWorkletSource(MEETING_AUDIO_BUFFER_SIZE);
 
     blobUrl = URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
     return blobUrl;
@@ -469,10 +440,14 @@ const createAudioPipeline = async ({
   stream,
   context,
   onChunk,
+  workletOptions,
+  onSuggestInput2,
 }: {
   stream: MediaStream;
   context: AudioContext;
   onChunk: (chunk: ArrayBuffer) => void;
+  workletOptions?: MeetingWorkletOptions;
+  onSuggestInput2?: () => void;
 }) => {
   if (context.state === "suspended") {
     await context.resume();
@@ -481,12 +456,23 @@ const createAudioPipeline = async ({
   await context.audioWorklet.addModule(getMeetingWorkletBlobUrl());
 
   const source = context.createMediaStreamSource(stream);
-  const processor = new AudioWorkletNode(context, "meeting-pcm-processor");
+  // The worklet reads one channel of the device (meetingWorkletSource.ts), so
+  // its node must hand over every channel. "max" is the default; it is spelled
+  // out so the node can't be made mono (Web Audio's 0.5·(L+R), which halves a
+  // one-sided mic under main's level gates) without that showing here.
+  const processor = new AudioWorkletNode(context, "meeting-pcm-processor", {
+    channelCountMode: "max",
+    processorOptions: workletOptions ?? {},
+  });
   const silentGain = context.createGain();
   silentGain.gain.value = 0;
 
   processor.port.onmessage = (event) => {
     const chunk = event.data;
+    if (chunk === MEETING_INPUT_2_SUGGESTION) {
+      onSuggestInput2?.();
+      return;
+    }
     if (!(chunk instanceof ArrayBuffer)) return;
     onChunk(chunk);
   };
@@ -635,6 +621,7 @@ export const useMeetingRecordingStore = create<MeetingRecordingState>()(() => ({
   currentMicLevel: 0,
   micCaptureStatus: "inactive",
   micMuted: false,
+  micInput2Suggested: false,
   windowWidth: typeof window !== "undefined" ? window.innerWidth : SIDE_PANEL_BREAKPOINT_PX,
   recordingCopy: null,
 }));
@@ -791,6 +778,36 @@ export function setMicMuted(muted: boolean): void {
       ?.meetingTranscriptionSetMicMuted?.(activeRecordingSessionId, muted)
       .catch(() => undefined);
   }
+}
+
+// Input 1 by default; the input 2 detection runs only while it would have
+// something to offer: streaming input 1, suggestion not turned down.
+const meetingMicWorkletOptions = (): MeetingWorkletOptions => {
+  const { meetingMicChannel, meetingMicChannelHintDismissed } = getSettings();
+  return {
+    channel: meetingMicChannel,
+    suggestInput2: meetingMicChannel === 0 && !meetingMicChannelHintDismissed,
+  };
+};
+
+// A channel picked in Settings or from the suggestion applies to a recording
+// in progress from the next audio block.
+useSettingsStore.subscribe((state, previous) => {
+  if (state.meetingMicChannel === previous.meetingMicChannel) return;
+  micProcessor?.port.postMessage({ channel: state.meetingMicChannel });
+});
+
+/** The user took the suggestion: Note Recording streams Input 2 from now on. */
+export function acceptMicInput2Suggestion(): void {
+  useMeetingRecordingStore.setState({ micInput2Suggested: false });
+  useSettingsStore.getState().setMeetingMicChannel(1);
+  logger.info("Meeting mic switched to input 2 from the suggestion", {}, "meeting");
+}
+
+/** The user kept Input 1: the suggestion isn't offered again. */
+export function dismissMicInput2Suggestion(): void {
+  useMeetingRecordingStore.setState({ micInput2Suggested: false });
+  useSettingsStore.getState().setMeetingMicChannelHintDismissed(true);
 }
 
 export const getActiveRecordingSessionId = (): string | null => activeRecordingSessionId;
@@ -1478,6 +1495,7 @@ async function startRecordingAttempt(
         systemAudioInterrupted: null,
         micCaptureStatus: "inactive",
         micMuted: false,
+        micInput2Suggested: false,
       });
       void captureRecordingOwner(args.noteId);
 
@@ -1760,6 +1778,17 @@ async function startRecordingAttempt(
                 return;
               }
               pendingMicChunks.push({ chunk: chunk.slice(0), capturedAt: Date.now() });
+            },
+            workletOptions: meetingMicWorkletOptions(),
+            onSuggestInput2: () => {
+              if (!isRecordingFlag || activeRecordingSessionId !== sessionId) return;
+              if (useMeetingRecordingStore.getState().micInput2Suggested) return;
+              logger.info(
+                "Meeting mic input 1 is silent while input 2 carries speech",
+                {},
+                "meeting"
+              );
+              useMeetingRecordingStore.setState({ micInput2Suggested: true });
             },
           }).then(async ({ source, processor }) => {
             if (!isCurrentStart()) {
@@ -2192,6 +2221,9 @@ async function startRecordingAttempt(
             nextSource.connect(micProcessor);
             if (micAnalyser) nextSource.connect(micAnalyser);
             micSource?.disconnect();
+            // A new device can carry its voice on another input; the input 2
+            // detection starts over.
+            micProcessor.port.postMessage("reset");
             previous?.getTracks().forEach((track) => track.stop());
             micSource = nextSource;
             micStream = replacement;
@@ -2696,6 +2728,7 @@ export async function stopRecording(
       systemAudioInterrupted: null,
       currentMicLevel: 0,
       micMuted: false,
+      micInput2Suggested: false,
       recordingStartedAt: null,
     });
     return { diarizationSessionId: null, stopped: false, cancelledStart: true };
@@ -2852,6 +2885,7 @@ export async function stopRecording(
       systemAudioInterrupted: null,
       currentMicLevel: 0,
       micMuted: false,
+      micInput2Suggested: false,
       recordingStartedAt: null,
     });
 

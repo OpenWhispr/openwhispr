@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "Identifier et étiqueter les intervenants",
         "description": "Lorsque désactivé, les transcriptions affichent « Vous » et « Autres »"
+      },
+      "micChannel": {
+        "title": "Canal du microphone",
+        "description": "L’entrée de l’interface audio sur laquelle votre micro est branché. Choisissez Entrée 2 si l’enregistrement de notes n’entend rien d’un micro branché sur la deuxième entrée.",
+        "input1": "Entrée 1",
+        "input2": "Entrée 2"
       }
     }
   },
@@ -4812,6 +4818,12 @@
       "systemAudioSilent": {
         "title": "Aucun son de réunion détecté pour le moment",
         "description": "Seul votre microphone a capté du son jusqu'à présent. Vous êtes en visioconférence ? Vérifiez que le son de la réunion est diffusé sur cet ordinateur et qu'il n'est pas coupé. Vous enregistrez en présentiel ? Vous pouvez ignorer ce message : votre microphone capte la salle."
+      },
+      "micInput2": {
+        "title": "Votre micro est peut-être sur l’entrée 2",
+        "description": "L’entrée 1 est silencieuse alors que l’entrée 2 capte de la voix. Passer l’enregistrement de notes sur l’entrée 2 ?",
+        "switch": "Passer à l’entrée 2",
+        "keep": "Garder l’entrée 1"
       },
       "systemAudioInterrupted": {
         "title": "Son de la réunion interrompu",

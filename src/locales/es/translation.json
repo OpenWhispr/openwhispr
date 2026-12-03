@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "Identificar y etiquetar participantes",
         "description": "Cuando está desactivado, las transcripciones muestran \"Tú\" y \"Otros\""
+      },
+      "micChannel": {
+        "title": "Canal del micrófono",
+        "description": "La entrada de la interfaz de audio a la que está conectado tu micrófono. Elige Entrada 2 si Grabación de notas no oye nada de un micrófono conectado a la segunda entrada.",
+        "input1": "Entrada 1",
+        "input2": "Entrada 2"
       }
     }
   },
@@ -4299,6 +4305,12 @@
       "systemAudioSilent": {
         "title": "Aún no se detecta el audio de la reunión",
         "description": "Hasta ahora solo tu micrófono ha captado sonido. ¿Estás en una videollamada? Comprueba que el audio de la reunión se reproduce en este equipo y no está silenciado. ¿Estás grabando en persona? Puedes ignorar este aviso: tu micrófono capta la sala."
+      },
+      "micInput2": {
+        "title": "Puede que tu micrófono esté en la Entrada 2",
+        "description": "La Entrada 1 está en silencio mientras la Entrada 2 capta voz. ¿Cambiar Grabación de notas a la Entrada 2?",
+        "switch": "Cambiar a Entrada 2",
+        "keep": "Mantener Entrada 1"
       },
       "systemAudioInterrupted": {
         "title": "Audio de la reunión interrumpido",

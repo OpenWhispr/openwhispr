@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "Identifica ed etichetta i partecipanti",
         "description": "Se disattivato, le trascrizioni mostrano \"Tu\" e \"Altri\""
+      },
+      "micChannel": {
+        "title": "Canale del microfono",
+        "description": "L’ingresso dell’interfaccia audio a cui è collegato il microfono. Scegli Ingresso 2 se Registrazione note non sente nulla da un microfono sul secondo ingresso.",
+        "input1": "Ingresso 1",
+        "input2": "Ingresso 2"
       }
     }
   },
@@ -4247,6 +4253,12 @@
       "systemAudioSilent": {
         "title": "Nessun audio della riunione rilevato finora",
         "description": "Finora solo il tuo microfono ha captato suoni. Sei in una videochiamata? Verifica che l'audio della riunione venga riprodotto su questo computer e non sia disattivato. Stai registrando di persona? Puoi ignorare questo avviso: il tuo microfono cattura la stanza."
+      },
+      "micInput2": {
+        "title": "Il microfono potrebbe essere sull’ingresso 2",
+        "description": "L’ingresso 1 è silenzioso mentre l’ingresso 2 capta la voce. Passare Registrazione note all’ingresso 2?",
+        "switch": "Passa all’ingresso 2",
+        "keep": "Mantieni ingresso 1"
       },
       "systemAudioInterrupted": {
         "title": "Audio della riunione interrotto",

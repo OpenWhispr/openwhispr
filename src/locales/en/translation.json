@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "Identify and label speakers",
         "description": "When off, transcripts show \"You\" and \"Others\""
+      },
+      "micChannel": {
+        "title": "Microphone channel",
+        "description": "The input your microphone is plugged into on an audio interface. Pick Input 2 if Note Recording hears nothing from a mic on the interface's second input.",
+        "input1": "Input 1",
+        "input2": "Input 2"
       }
     }
   },
@@ -4805,6 +4811,12 @@
       "systemAudioSilent": {
         "title": "No meeting audio detected yet",
         "description": "Only your microphone has picked up sound so far. On a video call? Check that the meeting audio is playing on this computer and isn't muted. Recording in person? You can ignore this — your microphone captures the room."
+      },
+      "micInput2": {
+        "title": "Your microphone may be on Input 2",
+        "description": "Input 1 is silent while Input 2 picks up speech. Switch Note Recording to Input 2?",
+        "switch": "Switch to Input 2",
+        "keep": "Keep Input 1"
       },
       "systemAudioInterrupted": {
         "title": "Meeting audio interrupted",

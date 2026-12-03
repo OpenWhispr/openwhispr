@@ -3,6 +3,8 @@ import { useMeetingModelRecovery } from "../stores/meetingModelRecovery";
 import { useTranslation } from "react-i18next";
 import { useToast } from "./ui/useToast";
 import {
+  acceptMicInput2Suggestion,
+  dismissMicInput2Suggestion,
   getActiveRecordingSessionId,
   getMicAnalyser,
   persistLiveTranscript,
@@ -81,6 +83,7 @@ export default function MeetingRecordingMount(): ReactElement | null {
     (s) => s.systemAudioInterruptedNonce
   );
   const micCaptureStatus = useMeetingRecordingStore((s) => s.micCaptureStatus);
+  const micInput2Suggested = useMeetingRecordingStore((s) => s.micInput2Suggested);
   useEffect(() => {
     if (isRecording && meetingDenied) void stopRecordingForPolicy();
   }, [isRecording, meetingDenied]);
@@ -155,6 +158,37 @@ export default function MeetingRecordingMount(): ReactElement | null {
       duration: 8000,
     });
   }, [systemAudioSilentWarning, toast, t]);
+
+  // The store latches this once per recording, and only while Note Recording
+  // streams Input 1 and the user hasn't turned the suggestion down. It stays
+  // until the user answers, closes it or the recording stops: nothing switches
+  // on its own.
+  useEffect(() => {
+    if (!micInput2Suggested) return;
+    const toastId = toast({
+      title: t("notes.meeting.micInput2.title"),
+      description: t("notes.meeting.micInput2.description"),
+      duration: 0,
+      actions: [
+        { label: t("notes.meeting.micInput2.switch"), onClick: acceptMicInput2Suggestion },
+        { label: t("notes.meeting.micInput2.keep"), onClick: dismissMicInput2Suggestion },
+      ],
+      onClose: () => useMeetingRecordingStore.setState({ micInput2Suggested: false }),
+    });
+    let open = true;
+    const close = (): void => {
+      if (!open) return;
+      open = false;
+      dismiss(toastId);
+    };
+    const unsubscribe = useMeetingRecordingStore.subscribe((next) => {
+      if (!next.isRecording || !next.micInput2Suggested) close();
+    });
+    return (): void => {
+      unsubscribe();
+      close();
+    };
+  }, [micInput2Suggested, toast, dismiss, t]);
 
   useEffect(() => {
     const deliverInterruption = (): void => {

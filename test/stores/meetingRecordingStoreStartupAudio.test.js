@@ -86,7 +86,7 @@ for (const unresolvedPolicy of [false, true]) {
 
 async function pendingStartup(
   t,
-  { prewarm = false, loopback = false, canAutoStart, onDisplayRequest } = {}
+  { prewarm = false, loopback = false, canAutoStart, onDisplayRequest, settings = {} } = {}
 ) {
   const ready = Promise.withResolvers();
   const requested = Promise.withResolvers();
@@ -141,9 +141,17 @@ async function pendingStartup(
   };
   installMicCaptureGlobals(t);
   const acquire = navigator.mediaDevices.getUserMedia;
+  const micTracks = [];
   navigator.mediaDevices.getUserMedia = async (...args) => {
     const stream = await acquire(...args);
-    for (const track of stream.getTracks()) track.stop = () => (stoppedTracks += 1);
+    for (const track of stream.getTracks()) {
+      track.stop = () => (stoppedTracks += 1);
+      track.listeners ??= {};
+      track.addEventListener = (type, listener) =>
+        (track.listeners[type] ??= new Set()).add(listener);
+      track.removeEventListener = (type, listener) => track.listeners[type]?.delete(listener);
+      micTracks.push(track);
+    }
     captured.resolve();
     return stream;
   };
@@ -161,12 +169,21 @@ async function pendingStartup(
   global.AudioWorkletNode = class extends Worklet {
     constructor(...args) {
       super(...args);
+      this.args = args;
+      this.posted = [];
+      const post = this.port.postMessage;
+      this.port.postMessage = (message) => {
+        this.posted.push(message);
+        post.call(this.port, message);
+      };
       worklets.push(this);
     }
   };
   installBrowserGlobals(t, { window: { electronAPI: api, setTimeout } });
+  for (const [key, value] of Object.entries(settings)) localStorage.setItem(key, value);
   const vite = await createRendererServer(t, { cachePrefix: "ow-meeting-startup-audio-" });
   const store = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   const preparing = prewarm ? store.prepareTranscription() : Promise.resolve();
   const starting = store.startRecording({ ...START_ARGS, canAutoStart });
   t.after(async () => {
@@ -179,6 +196,7 @@ async function pendingStartup(
   await new Promise((resolve) => setImmediate(resolve));
   return {
     store,
+    useSettingsStore,
     api,
     sent,
     sources,
@@ -191,6 +209,8 @@ async function pendingStartup(
       ready.resolve(result);
       await Promise.all([preparing, starting]);
     },
+    worklets,
+    micTracks,
     speak: (samples) => worklets[0]?.port.onmessage?.({ data: new Int16Array(samples).buffer }),
     speakSystem: (samples) =>
       worklets.at(-1)?.port.onmessage?.({ data: new Int16Array(samples).buffer }),
@@ -399,6 +419,130 @@ test("buffered system audio tells main when it was captured, like buffered mic a
   ]);
   assert.ok(session.capturedAt[0] >= before && session.capturedAt[0] <= after);
   assert.equal(session.capturedAt[1], undefined);
+  await session.store.stopRecording();
+});
+
+// The worklet reads one channel of the device (meetingWorkletSource.ts), so its
+// node must hand over every channel rather than let Web Audio average them
+// first. Only the microphone's reads the chosen input and looks for a voice on
+// input 2. Meeting counterpart of #2893 / #3437.
+test("meeting worklets get every channel; the mic's streams Input 1 and watches Input 2", async (t) => {
+  const session = await pendingStartup(t, { loopback: true });
+  session.ready.resolve({
+    ...CONNECTED,
+    systemAudioMode: "loopback",
+    systemAudioStrategy: "loopback",
+  });
+  await session.availabilityRequested;
+  session.availability.resolve({ success: true });
+  await session.starting;
+  assert.equal(session.worklets.length, 2, "one worklet for the mic, one for system audio");
+  for (const [label, worklet] of [
+    ["mic", session.worklets[0]],
+    ["system", session.worklets[1]],
+  ]) {
+    assert.equal(worklet.args[1], "meeting-pcm-processor", label);
+    assert.equal(worklet.args[2]?.channelCountMode, "max", `${label} worklet gets every channel`);
+    assert.equal(worklet.args[2]?.channelCount, undefined, `${label} worklet isn't forced mono`);
+  }
+  assert.deepEqual(session.worklets[0].args[2].processorOptions, {
+    channel: 0,
+    suggestInput2: true,
+  });
+  assert.deepEqual(session.worklets[1].args[2].processorOptions, {});
+  await session.store.stopRecording();
+});
+
+for (const [label, settings, expected] of [
+  ["Input 2 chosen", { meetingMicChannel: "1" }, { channel: 1, suggestInput2: false }],
+  [
+    "the suggestion turned down",
+    { meetingMicChannelHintDismissed: "true" },
+    { channel: 0, suggestInput2: false },
+  ],
+  ["a hand-edited channel", { meetingMicChannel: "5" }, { channel: 0, suggestInput2: true }],
+]) {
+  test(`the mic worklet follows the saved channel (${label})`, async (t) => {
+    const session = await pendingStartup(t, { settings });
+    await session.finish();
+    assert.deepEqual(session.worklets[0].args[2].processorOptions, expected);
+    await session.store.stopRecording();
+  });
+}
+
+const suggestInput2 = (worklet) => worklet.port.onmessage({ data: "suggest-input-2" });
+
+test("taking the Input 2 suggestion saves it and switches the live recording", async (t) => {
+  const session = await pendingStartup(t);
+  await session.finish();
+  const micWorklet = session.worklets[0];
+  const state = () => session.store.useMeetingRecordingStore.getState();
+  assert.equal(state().micInput2Suggested, false);
+  suggestInput2(micWorklet);
+  assert.equal(state().micInput2Suggested, true);
+  assert.deepEqual(micWorklet.posted, [], "a suggestion switches nothing by itself");
+  assert.equal(session.useSettingsStore.getState().meetingMicChannel, 0);
+  session.store.acceptMicInput2Suggestion();
+  assert.equal(state().micInput2Suggested, false);
+  assert.equal(session.useSettingsStore.getState().meetingMicChannel, 1);
+  assert.equal(localStorage.getItem("meetingMicChannel"), "1");
+  assert.deepEqual(micWorklet.posted, [{ channel: 1 }]);
+  // A choice made in Settings mid-recording applies as well.
+  session.useSettingsStore.getState().setMeetingMicChannel(0);
+  assert.deepEqual(micWorklet.posted, [{ channel: 1 }, { channel: 0 }]);
+  await session.store.stopRecording();
+});
+
+test("keeping Input 1 turns the suggestion down for good and switches nothing", async (t) => {
+  const session = await pendingStartup(t);
+  await session.finish();
+  const micWorklet = session.worklets[0];
+  suggestInput2(micWorklet);
+  session.store.dismissMicInput2Suggestion();
+  assert.equal(session.store.useMeetingRecordingStore.getState().micInput2Suggested, false);
+  assert.equal(session.useSettingsStore.getState().meetingMicChannelHintDismissed, true);
+  assert.equal(localStorage.getItem("meetingMicChannelHintDismissed"), "true");
+  assert.equal(session.useSettingsStore.getState().meetingMicChannel, 0);
+  assert.deepEqual(micWorklet.posted, []);
+  await session.store.stopRecording();
+});
+
+test("an unanswered suggestion ends with the recording", async (t) => {
+  const session = await pendingStartup(t);
+  await session.finish();
+  const state = () => session.store.useMeetingRecordingStore.getState();
+  suggestInput2(session.worklets[0]);
+  await session.store.stopRecording();
+  assert.equal(state().micInput2Suggested, false);
+  assert.equal(session.worklets[0].port.onmessage, null, "a stopped worklet reports nothing");
+  assert.equal(session.useSettingsStore.getState().meetingMicChannel, 0);
+});
+
+test("mic recovery tells the meeting worklet to judge the new device afresh", async (t) => {
+  const session = await pendingStartup(t);
+  await session.finish();
+  const micWorklet = session.worklets[0];
+  const [track] = session.micTracks;
+  assert.ok(track?.listeners?.ended?.size, "recovery watches the microphone track");
+  const replacement = {
+    readyState: "live",
+    label: "Replacement Mic",
+    stop() {},
+    getSettings: () => ({}),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  navigator.mediaDevices.getUserMedia = async () => ({
+    getTracks: () => [replacement],
+    getAudioTracks: () => [replacement],
+    getVideoTracks: () => [],
+  });
+  track.readyState = "ended";
+  for (const listener of track.listeners.ended) listener();
+  for (let i = 0; i < 100 && !micWorklet.posted.includes("reset"); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(micWorklet.posted, ["reset"], "the mic worklet is reset once, and not stopped");
   await session.store.stopRecording();
 });
 
