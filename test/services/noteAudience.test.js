@@ -94,11 +94,15 @@ test("a cloud note with other readers needs approval; an unreachable server leav
   for (const error of [apiError(403, "SSO_REQUIRED"), apiError(403), apiError(400)]) {
     assert.deepEqual(await failing(error), { kind: "unknown" }, `${error.status} ${error.code}`);
   }
-  // The share read succeeded but its access list failed, however it failed: ask.
-  for (const error of [apiError(503), apiError(0), new Error("Offline")]) {
-    Object.defineProperty(error, Symbol.for("openwhispr.shareAccessReadFailed"), { value: true });
-    assert.deepEqual(await failing(error), { kind: "unknown" });
-  }
+  // The share read succeeded but its access list failed: a share it found still counts, and
+  // "private" asks, since a grant may be missing.
+  const partial = (visibility) =>
+    resolveNoteAudience(space, note, async () => ({
+      share: { visibility },
+      accessUnavailable: true,
+    }));
+  assert.deepEqual(await partial("private"), { kind: "unknown" });
+  assert.deepEqual(await partial("link"), { kind: "shared", remoteShared: true });
 
   // The cloud lookup on its own tells "unreachable" from "answered, but unclear".
   const failed = await resolveCloudNoteAudience("cloud-1", async () => {

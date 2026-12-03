@@ -230,27 +230,6 @@ for (const [label, reply, asks] of [
   });
 }
 
-test("a move whose recheck reads a share but fails its access list is refused", async (t) => {
-  const { database, privateId, tools, context, pushes } = await setup(t);
-  const note = database.saveNote("Plan", "Before", "personal", null, null, null, privateId).note;
-  database.updateNoteCloudId(note.id, "cloud-plan");
-  let accessReads = 0;
-  globalThis.window.electronAPI.cloudApiRequest = async ({ path }) => {
-    if (path.endsWith("/share")) return answer(PRIVATE_SHARE);
-    // The first access read (before the move) answers; the recheck's fails.
-    return ++accessReads === 1
-      ? answer({ my_permission: "owner", grants: [] })
-      : failure(504, "GATEWAY_TIMEOUT");
-  };
-  const result = await tools()
-    .get("update_note")
-    .execute({ id: note.id, content: "After", folder: "Plans" }, context());
-  assert.equal(result.success, false);
-  assert.match(result.displayText, /Sharing changed/);
-  assert.equal(database.getNote(note.id).content, "Before");
-  assert.deepEqual(pushes, []);
-});
-
 test("a revoked remote share never opts an unshared note into sync", async (t) => {
   const { database, privateId, tools, context, nextCard, approvals, pushes } = await setup(t);
   const note = database.saveNote("Plan", "Before", "personal", null, null, null, privateId).note;
@@ -271,134 +250,22 @@ test("a revoked remote share never opts an unshared note into sync", async (t) =
   assert.deepEqual(pushes, []);
 });
 
-for (const outcome of ["revoked", "unavailable"]) {
-  test(`a remote share ${outcome} during an approved move never enables sync`, async (t) => {
-    const { database, privateId, tools, context, nextCard, approvals, pushes } = await setup(t);
-    const note = database.saveNote("Plan", "Before", "personal", null, null, null, privateId).note;
-    database.updateNoteCloudId(note.id, "cloud-plan");
-    const api = globalThis.window.electronAPI;
-    let visibility = "link";
-    api.cloudApiRequest = async () => {
-      if (visibility === "private" && outcome === "unavailable") throw new Error("Offline");
-      return {
-        success: true,
-        data: { share: { visibility }, access: { my_permission: "owner", grants: [] } },
-      };
-    };
-    api.createFolder = async (name, spaceId) => {
-      visibility = "private";
-      return database.createFolder(name, spaceId);
-    };
-    const shown = nextCard();
-    const running = tools()
-      .get("update_note")
-      .execute({ id: note.id, content: "After", folder: "Plans" }, context());
-    await approvals.saveNoteApproval((await shown).key);
-    const { data } = await running;
-    assert.equal(data.status, outcome === "revoked" ? "outdated" : "failed");
-    assert.equal(data.createdFolder, "Plans");
-    const current = database.getNote(note.id);
-    assert.equal(current.content, "Before");
-    assert.equal(current.folder_id, note.folder_id);
-    assert.equal(current.is_shared, 0);
-    assert.deepEqual(database.getPendingNotes("syncable"), []);
-    assert.deepEqual(database.getNoteUndos(), []);
-    assert.deepEqual(pushes, []);
-  });
-}
-
-for (const sharing of ["local", "remote"]) {
-  test(`a ${sharing} share during private folder creation refuses the edit and reports the folder`, async (t) => {
-    const { database, privateId, tools, context, pushes } = await setup(t);
-    const note = database.saveNote("Plan", "Before", "personal", null, null, null, privateId).note;
-    let visibility = "private";
-    if (sharing === "remote") database.updateNoteCloudId(note.id, "cloud-plan");
-    const api = globalThis.window.electronAPI;
-    api.cloudApiRequest = async () => ({
-      success: true,
-      data: { share: { visibility }, access: { my_permission: "owner", grants: [] } },
-    });
-    api.createFolder = async (name, spaceId) => {
-      if (sharing === "local") database.updateNoteShareState(note.id, { is_shared: 1 });
-      else visibility = "link";
-      return database.createFolder(name, spaceId);
-    };
-    const result = await tools()
-      .get("update_note")
-      .execute({ id: note.id, content: "After", folder: "Plans" }, context());
-    assert.equal(result.success, false);
-    assert.match(result.displayText, /folder "Plans" was created/);
-    assert.equal(database.getNote(note.id).content, "Before");
-    assert.equal(database.getNote(note.id).folder_id, note.folder_id);
-    assert.ok(database.getFolders(privateId).some((f) => f.name === "Plans"));
-    assert.deepEqual(pushes, []);
-  });
-}
-
-test("an edit during a backed-up note's move recheck refuses the move", async (t) => {
+test("a share during private folder creation refuses the edit and reports the folder", async (t) => {
   const { database, privateId, tools, context, pushes } = await setup(t);
   const note = database.saveNote("Plan", "Before", "personal", null, null, null, privateId).note;
-  database.updateNoteCloudId(note.id, "cloud-plan");
-  let calls = 0;
-  globalThis.window.electronAPI.cloudApiRequest = async () => {
-    // The second lookup is the move's recheck; another chat renames the note meanwhile.
-    if (++calls === 2) database.updateNote(note.id, { title: "Renamed elsewhere" });
-    return {
-      success: true,
-      data: { share: { visibility: "private" }, access: { my_permission: "owner", grants: [] } },
-    };
+  globalThis.window.electronAPI.createFolder = async (name, spaceId) => {
+    database.updateNoteShareState(note.id, { is_shared: 1 });
+    return database.createFolder(name, spaceId);
   };
   const result = await tools()
     .get("update_note")
     .execute({ id: note.id, content: "After", folder: "Plans" }, context());
   assert.equal(result.success, false);
-  assert.match(result.displayText, /Note changed/);
+  assert.match(result.displayText, /folder "Plans" was created/);
   assert.equal(database.getNote(note.id).content, "Before");
-  assert.equal(database.getNote(note.id).title, "Renamed elsewhere");
+  assert.equal(database.getNote(note.id).folder_id, note.folder_id);
+  assert.ok(database.getFolders(privateId).some((f) => f.name === "Plans"));
   assert.deepEqual(pushes, []);
-});
-
-test("a backed-up note deleted during its move's sharing check is reported deleted", async (t) => {
-  const { database, privateId, tools, context, pushes } = await setup(t);
-  const note = database.saveNote("Plan", "Before", "personal", null, null, null, privateId).note;
-  database.updateNoteCloudId(note.id, "cloud-plan");
-  let calls = 0;
-  globalThis.window.electronAPI.cloudApiRequest = async () => {
-    if (++calls === 2) database.updateNote(note.id, { deleted_at: "2026-12-03" });
-    return {
-      success: true,
-      data: { share: { visibility: "private" }, access: { my_permission: "owner", grants: [] } },
-    };
-  };
-  const result = await tools()
-    .get("update_note")
-    .execute({ id: note.id, content: "After", folder: "Plans" }, context());
-  assert.equal(result.success, false);
-  assert.match(result.displayText, /was deleted/);
-  assert.doesNotMatch(result.displayText, /Sharing changed/);
-  assert.deepEqual(pushes, []);
-});
-
-test("an unguarded change during a backed-up note's move recheck still saves the move", async (t) => {
-  const { database, privateId, tools, context } = await setup(t);
-  const note = database.saveNote("Plan", "Before", "personal", null, null, null, privateId).note;
-  database.updateNoteCloudId(note.id, "cloud-plan");
-  let calls = 0;
-  globalThis.window.electronAPI.cloudApiRequest = async () => {
-    // A sync acknowledgement during the recheck: not a guarded field.
-    if (++calls === 2) database.updateNote(note.id, { sync_status: "synced" });
-    return {
-      success: true,
-      data: { share: { visibility: "private" }, access: { my_permission: "owner", grants: [] } },
-    };
-  };
-  const result = await tools()
-    .get("update_note")
-    .execute({ id: note.id, content: "After", folder: "Plans" }, context());
-  assert.equal(result.success, true, result.displayText);
-  const saved = database.getNote(note.id);
-  assert.equal(saved.content, "After");
-  assert.equal(saved.folder_id, database.getFolders(privateId).find((f) => f.name === "Plans").id);
 });
 
 test("Stop releases a stalled sharing lookup so another chat can edit the same note", async (t) => {

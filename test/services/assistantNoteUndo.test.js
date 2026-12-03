@@ -459,7 +459,7 @@ test("safe assistant edits and atomic Undo", async (t) => {
           .run(`cloud-${note.id}`, note.id);
         return database.getNote(note.id);
       };
-      const lookup = tt.mock.method(NoteSharingService, "getShareSettings", async () => {
+      const lookup = tt.mock.method(NoteSharingService, "getShareAudienceState", async () => {
         throw new Error("Offline");
       });
 
@@ -497,7 +497,7 @@ test("safe assistant edits and atomic Undo", async (t) => {
       .run(`cloud-${note.id}`, note.id);
     const stalled = Promise.withResolvers();
     let calls = 0;
-    tt.mock.method(NoteSharingService, "getShareSettings", () =>
+    tt.mock.method(NoteSharingService, "getShareAudienceState", () =>
       ++calls === 1
         ? stalled.promise
         : Promise.resolve({
@@ -529,7 +529,7 @@ test("safe assistant edits and atomic Undo", async (t) => {
       .prepare("UPDATE notes SET cloud_id = ? WHERE id = ?")
       .run(`cloud-${note.id}`, note.id);
     const answers = [];
-    tt.mock.method(NoteSharingService, "getShareSettings", () => {
+    tt.mock.method(NoteSharingService, "getShareAudienceState", () => {
       const reply = Promise.withResolvers();
       answers.push(reply);
       return reply.promise;

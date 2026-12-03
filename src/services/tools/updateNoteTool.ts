@@ -13,7 +13,6 @@ import {
   othersCanRead,
   resolveCloudNoteAudience,
   resolveNoteAudience,
-  staysPrivate,
   type NoteAudience,
 } from "./noteAudience";
 import { NoteSharingService } from "../NoteSharingService";
@@ -231,7 +230,7 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
             audience: await resolveNoteAudience(
               space,
               current,
-              NoteSharingService.getShareSettings,
+              NoteSharingService.getShareAudienceState,
               context?.signal
             ),
           };
@@ -272,32 +271,6 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
           }
           updates.folder_id = resolved.folderId;
           folderCreated = resolved.created;
-          // A folder lookup or create can outlast the sharing check. A remote
-          // change won't necessarily appear in main's local note snapshot.
-          // As above, only a lookup that learned nothing leaves the note Private,
-          // and the lookup runs without the note lock.
-          if (note.cloud_id && !context?.signal.aborted) {
-            unlock?.();
-            unlock = undefined;
-            const now = await resolveCloudNoteAudience(
-              note.cloud_id,
-              NoteSharingService.getShareSettings,
-              context?.signal
-            );
-            if (!staysPrivate(now)) {
-              throw new Error("Sharing changed. Request approval again.");
-            }
-            if (context?.signal.aborted) throw new Error("Note operation cancelled.");
-            unlock = await lockNote(id);
-            const current = await window.electronAPI.getNote(id);
-            if (!current || current.deleted_at || !inScope(current)) {
-              throw new Error(`Note with ID ${id} was deleted.`);
-            }
-            if (!sameNote(current, note)) {
-              throw new Error("Note changed. Read it again before editing.");
-            }
-            note = current;
-          }
         }
 
         if (context?.signal.aborted) throw new Error("Note operation cancelled.");
@@ -387,7 +360,7 @@ const sameSharing = (a: NoteItem, b: NoteItem): boolean =>
 type NoteUpdates = Parameters<typeof window.electronAPI.updateNote>[1];
 
 async function confirmRemoteShare(cloudId: string): Promise<NoteCommitResult> {
-  const now = await resolveCloudNoteAudience(cloudId, NoteSharingService.getShareSettings);
+  const now = await resolveCloudNoteAudience(cloudId, NoteSharingService.getShareAudienceState);
   if (now.kind === "unreachable" || now.kind === "unknown") return { ok: false, error: "failed" };
   if (now.kind !== "shared" || !now.remoteShared) return { ok: false, error: "changed" };
   return { ok: true };
@@ -479,7 +452,6 @@ async function updateWithApproval(
       }
       if (sharedCloudId) {
         if (current.cloud_id !== sharedCloudId) return { ok: false, error: "changed" };
-        // Refuse a stale card before creating its folder.
         const confirmed = await confirmRemoteShare(sharedCloudId);
         if (!confirmed.ok) return confirmed;
       }
@@ -505,12 +477,6 @@ async function updateWithApproval(
         }
         updates.folder_id = resolved.folderId;
         folderCreated = resolved.created;
-        // A remote revocation during folder resolution won't appear in the
-        // local snapshot. Recheck before enabling shared sync on this copy.
-        if (sharedCloudId) {
-          const confirmed = await confirmRemoteShare(sharedCloudId);
-          if (!confirmed.ok) return confirmed;
-        }
       }
       const result = await window.electronAPI.updateNote(
         note.id,

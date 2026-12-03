@@ -42,14 +42,10 @@ export type CloudNoteAudience =
   | { kind: "unknown" }
   | { kind: "unreachable" };
 
-// Same key as NoteSharingService's SHARE_ACCESS_READ_FAILED.
-const SHARE_ACCESS_READ_FAILED = Symbol.for("openwhispr.shareAccessReadFailed");
-
 // A failure that says nothing about who reads the note. Any other answer from the
 // server could hide a share, so it asks.
 function learnedNothing(error: unknown): boolean {
   if (!error || typeof error !== "object") return true;
-  if ((error as Record<symbol, unknown>)[SHARE_ACCESS_READ_FAILED]) return false;
   const { status, code } = error as { status?: unknown; code?: unknown };
   if (code === "not_found") return true;
   if (typeof status !== "number") return true;
@@ -70,22 +66,18 @@ function learnedNothing(error: unknown): boolean {
 export async function resolveNoteAudience(
   space: AudienceSpace,
   note: AudienceNote,
-  getShareSettings: typeof NoteSharingService.getShareSettings,
+  getShareAudienceState: typeof NoteSharingService.getShareAudienceState,
   signal?: AbortSignal
 ): Promise<NoteAudience> {
   const local = noteAudience(space, note);
   if (local.kind !== "private" || !note.cloud_id) return local;
-  const cloud = await resolveCloudNoteAudience(note.cloud_id, getShareSettings, signal);
+  const cloud = await resolveCloudNoteAudience(note.cloud_id, getShareAudienceState, signal);
   return cloud.kind === "unreachable" ? local : cloud;
 }
 
-/** Whether a cloud answer leaves a locally Private note private. */
-export const staysPrivate = (cloud: CloudNoteAudience): boolean =>
-  cloud.kind === "private" || cloud.kind === "unreachable";
-
 export async function resolveCloudNoteAudience(
   cloudId: string,
-  getShareSettings: typeof NoteSharingService.getShareSettings,
+  getShareAudienceState: typeof NoteSharingService.getShareAudienceState,
   signal?: AbortSignal
 ): Promise<CloudNoteAudience> {
   if (signal?.aborted) return { kind: "unreachable" };
@@ -99,7 +91,7 @@ export async function resolveCloudNoteAudience(
   const timeout = setTimeout(stop, SHARE_LOOKUP_TIMEOUT_MS);
   signal?.addEventListener("abort", stop, { once: true });
   try {
-    const state = await Promise.race([getShareSettings(cloudId), stopped]);
+    const state = await Promise.race([getShareAudienceState(cloudId), stopped]);
     if (state === null) return { kind: "unreachable" };
     const visibility = state?.share?.visibility;
     // Only a confirmed link or invitation sets the sync flag. Access grants
@@ -107,7 +99,7 @@ export async function resolveCloudNoteAudience(
     if (visibility === "link" || visibility === "domain" || visibility === "invited") {
       return { kind: "shared", remoteShared: true };
     }
-    if (visibility !== "private") return { kind: "unknown" };
+    if (visibility !== "private" || state.accessUnavailable) return { kind: "unknown" };
     const access = state?.access;
     if (access && (access.my_permission !== "owner" || access.grants.length > 0)) {
       return { kind: "shared" };
