@@ -33,10 +33,10 @@
  * device behind the same node) or when the channel count changes.
  *
  * Every window is counted in samples, so it holds at any sample rate and block
- * size, and nothing allocates once the channel count is known. Kept as source
- * text, like the rest of the worklet: Function.prototype.toString isn't safe,
- * since transforms (esbuild's keepNames) add module-level helpers. Tests
- * evaluate this same text.
+ * size, and nothing allocates during `process()`. Kept as source text, like the
+ * rest of the worklet: Function.prototype.toString isn't safe, since transforms
+ * (esbuild's keepNames) add module-level helpers. Tests evaluate this same
+ * text.
  */
 export const INPUT_2_DETECTOR_SOURCE = `
 function createInput2Detector(sampleRate) {
@@ -52,7 +52,11 @@ function createInput2Detector(sampleRate) {
   const SUGGEST_RATIO = 100;
   const HOLD_SEGMENTS = 10;
   const MIN_LEVEL = 1e-10;
+  const LIVE_MIN_ENERGY = 1e-7;
+  const SUGGEST_MIN_ENERGY = 1e-6;
   const HIGH_PASS_HZ = 200;
+  const PADDED_HIGH_OFFSET =
+    WINDOW_SEGMENTS - Math.min(WINDOW_SEGMENTS - 1, Math.floor(HIGH_PERCENTILE * WINDOW_SEGMENTS));
 
   const segmentSamples = Math.max(1, Math.round(SEGMENT_SECONDS * sampleRate));
 
@@ -96,11 +100,11 @@ function createInput2Detector(sampleRate) {
     reported = false;
   };
 
-  // Sorts the newest n segments of a ring into scratch (insertion sort, no
-  // allocation); slots not filled yet count as silence.
-  const sortNewest = (ring, n) => {
-    for (let k = 0; k < n; k++) {
-      const v = k < ringFilled ? ring[(ringIndex - 1 - k + 2 * WINDOW_SEGMENTS) % WINDOW_SEGMENTS] : 0;
+  // Sorts the newest ringFilled segments of a ring into scratch (insertion
+  // sort, no allocation).
+  const sortNewest = (ring) => {
+    for (let k = 0; k < ringFilled; k++) {
+      const v = ring[(ringIndex - 1 - k + 2 * WINDOW_SEGMENTS) % WINDOW_SEGMENTS];
       let j = k - 1;
       while (j >= 0 && scratch[j] > v) {
         scratch[j + 1] = scratch[j];
@@ -115,22 +119,28 @@ function createInput2Detector(sampleRate) {
   // stayed silent for long enough?
   const decide = () => {
     for (let c = 0; c < 2; c++) {
-      sortNewest(rings[c], ringFilled);
+      sortNewest(rings[c]);
       high[c] = at(ringFilled, HIGH_PERCENTILE);
       low[c] = at(ringFilled, LOW_PERCENTILE);
-      sortNewest(rings[c], WINDOW_SEGMENTS);
-      padded[c] = at(WINDOW_SEGMENTS, HIGH_PERCENTILE);
+      // Unfilled slots are 0 (non-negative energies sort above them), so the
+      // zero-padded 90th percentile sits at ringFilled - PADDED_HIGH_OFFSET.
+      padded[c] =
+        ringFilled >= PADDED_HIGH_OFFSET
+          ? Math.max(MIN_LEVEL, scratch[ringFilled - PADDED_HIGH_OFFSET])
+          : MIN_LEVEL;
     }
     if (
       ringFilled >= LIVE_MIN_SEGMENTS &&
+      padded[0] >= LIVE_MIN_ENERGY &&
       padded[0] >= LIVE_SPREAD_RATIO * low[0] &&
-      padded[0] * LIVE_WITHIN_RATIO >= Math.max(padded[0], padded[1])
+      padded[0] * LIVE_WITHIN_RATIO >= padded[1]
     ) {
       input1Live = true;
       return false;
     }
     const suggests =
       ringFilled >= SUGGEST_MIN_SEGMENTS &&
+      padded[1] >= SUGGEST_MIN_ENERGY &&
       high[1] >= SPEECH_RATIO * low[1] &&
       padded[1] >= SUGGEST_RATIO * high[0];
     heldSegments = suggests ? heldSegments + 1 : 0;
@@ -193,7 +203,7 @@ export const MEETING_INPUT_2_SUGGESTION = "suggest-input-2";
 
 export interface MeetingWorkletOptions {
   /** The input channel streamed: 0 (Input 1) or 1 (Input 2). */
-  channel?: number;
+  channel?: 0 | 1;
   /** Watch for a voice on input 2 while streaming input 1 (the microphone only). */
   suggestInput2?: boolean;
 }
@@ -240,7 +250,7 @@ class MeetingPCMProcessor extends AudioWorkletProcessor {
       }
     };
   }
-  process(inputs) {
+  process(inputs, outputs) {
     if (this._stopped) return false;
     const channels = inputs[0];
     if (!channels || channels.length === 0) return true;
@@ -250,6 +260,8 @@ class MeetingPCMProcessor extends AudioWorkletProcessor {
     }
     // A mono device, or one without the chosen input, streams its first channel.
     const input = channels[this._channel] || channels[0];
+    const output = outputs && outputs[0] && outputs[0][0];
+    if (output && output.length >= input.length) output.set(input);
     for (let i = 0; i < input.length; i++) {
       const s = Math.max(-1, Math.min(1, input[i]));
       this._buffer[this._offset++] = s < 0 ? s * 0x8000 : s * 0x7fff;

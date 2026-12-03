@@ -446,7 +446,7 @@ const createAudioPipeline = async ({
   stream: MediaStream;
   context: AudioContext;
   onChunk: (chunk: ArrayBuffer) => void;
-  workletOptions?: MeetingWorkletOptions;
+  workletOptions?: MeetingWorkletOptions | (() => MeetingWorkletOptions);
   onSuggestInput2?: () => void;
 }) => {
   if (context.state === "suspended") {
@@ -455,14 +455,18 @@ const createAudioPipeline = async ({
 
   await context.audioWorklet.addModule(getMeetingWorkletBlobUrl());
 
+  const resolvedOptions =
+    typeof workletOptions === "function" ? workletOptions() : (workletOptions ?? {});
   const source = context.createMediaStreamSource(stream);
   // The worklet reads one channel of the device (meetingWorkletSource.ts), so
   // its node must hand over every channel. "max" is the default; it is spelled
   // out so the node can't be made mono (Web Audio's 0.5·(L+R), which halves a
-  // one-sided mic under main's level gates) without that showing here.
+  // one-sided mic under main's level gates) without that showing here. Its
+  // mono output mirrors the selected channel for the live mic meter.
   const processor = new AudioWorkletNode(context, "meeting-pcm-processor", {
     channelCountMode: "max",
-    processorOptions: workletOptions ?? {},
+    outputChannelCount: [1],
+    processorOptions: resolvedOptions,
   });
   const silentGain = context.createGain();
   silentGain.gain.value = 0;
@@ -481,7 +485,7 @@ const createAudioPipeline = async ({
   processor.connect(silentGain);
   silentGain.connect(context.destination);
 
-  return { source, processor };
+  return { source, processor, channel: resolvedOptions.channel ?? 0 };
 };
 
 // Detach the AudioContext from hardware output — when BT headphones switch to
@@ -791,10 +795,22 @@ const meetingMicWorkletOptions = (): MeetingWorkletOptions => {
 };
 
 // A channel picked in Settings or from the suggestion applies to a recording
-// in progress from the next audio block.
+// in progress from the next audio block, and clears any open suggestion toast.
 useSettingsStore.subscribe((state, previous) => {
-  if (state.meetingMicChannel === previous.meetingMicChannel) return;
-  micProcessor?.port.postMessage({ channel: state.meetingMicChannel });
+  if (state.meetingMicChannel !== previous.meetingMicChannel) {
+    micProcessor?.port.postMessage({ channel: state.meetingMicChannel });
+    if (useMeetingRecordingStore.getState().micInput2Suggested) {
+      useMeetingRecordingStore.setState({ micInput2Suggested: false });
+    }
+    return;
+  }
+  if (
+    state.meetingMicChannelHintDismissed &&
+    !previous.meetingMicChannelHintDismissed &&
+    useMeetingRecordingStore.getState().micInput2Suggested
+  ) {
+    useMeetingRecordingStore.setState({ micInput2Suggested: false });
+  }
 });
 
 /** The user took the suggestion: Note Recording streams Input 2 from now on. */
@@ -1147,7 +1163,7 @@ async function cleanup(): Promise<void> {
     micStream?.getTracks().forEach((t) => t.stop());
   } catch {}
   micStream = null;
-  useMeetingRecordingStore.setState({ micCaptureStatus: "inactive" });
+  useMeetingRecordingStore.setState({ micCaptureStatus: "inactive", micInput2Suggested: false });
 
   try {
     await micContext?.close();
@@ -1779,9 +1795,11 @@ async function startRecordingAttempt(
               }
               pendingMicChunks.push({ chunk: chunk.slice(0), capturedAt: Date.now() });
             },
-            workletOptions: meetingMicWorkletOptions(),
+            workletOptions: meetingMicWorkletOptions,
             onSuggestInput2: () => {
               if (!isRecordingFlag || activeRecordingSessionId !== sessionId) return;
+              const { meetingMicChannel, meetingMicChannelHintDismissed } = getSettings();
+              if (meetingMicChannel !== 0 || meetingMicChannelHintDismissed) return;
               if (useMeetingRecordingStore.getState().micInput2Suggested) return;
               logger.info(
                 "Meeting mic input 1 is silent while input 2 carries speech",
@@ -1790,7 +1808,7 @@ async function startRecordingAttempt(
               );
               useMeetingRecordingStore.setState({ micInput2Suggested: true });
             },
-          }).then(async ({ source, processor }) => {
+          }).then(async ({ source, processor, channel }) => {
             if (!isCurrentStart()) {
               source.disconnect();
               await flushAndDisconnectProcessor(processor);
@@ -1798,15 +1816,21 @@ async function startRecordingAttempt(
             }
             micSource = source;
             micProcessor = processor;
+            const latestChannel = getSettings().meetingMicChannel;
+            if (latestChannel !== channel) {
+              processor.port.postMessage({ channel: latestChannel });
+            }
 
-            // AnalyserNode must reach the destination for Chrome's pull-based
-            // renderer to update its internal buffer; route through a muted gain.
+            // AnalyserNode taps the processor's mono output so the waveform and
+            // level pill reflect the selected microphone channel, not a stereo
+            // downmix or channel 0 on multi-channel interfaces. It must reach
+            // destination for Chrome's pull-based graph to update its buffer.
             const analyser = ctx.createAnalyser();
             analyser.fftSize = 256;
             analyser.smoothingTimeConstant = 0.4;
             const analyserSink = ctx.createGain();
             analyserSink.gain.value = 0;
-            source.connect(analyser);
+            processor.connect(analyser);
             analyser.connect(analyserSink);
             analyserSink.connect(ctx.destination);
             micAnalyser = analyser;
@@ -2219,10 +2243,12 @@ async function startRecordingAttempt(
             applyMicMuted(replacement, useMeetingRecordingStore.getState().micMuted);
             const nextSource = micContext.createMediaStreamSource(replacement);
             nextSource.connect(micProcessor);
-            if (micAnalyser) nextSource.connect(micAnalyser);
             micSource?.disconnect();
-            // A new device can carry its voice on another input; the input 2
-            // detection starts over.
+            // A new device can carry its voice on another input; dismiss any
+            // suggestion for the old device and start detection over.
+            if (useMeetingRecordingStore.getState().micInput2Suggested) {
+              useMeetingRecordingStore.setState({ micInput2Suggested: false });
+            }
             micProcessor.port.postMessage("reset");
             previous?.getTracks().forEach((track) => track.stop());
             micSource = nextSource;

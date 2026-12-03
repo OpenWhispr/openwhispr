@@ -86,7 +86,14 @@ for (const unresolvedPolicy of [false, true]) {
 
 async function pendingStartup(
   t,
-  { prewarm = false, loopback = false, canAutoStart, onDisplayRequest, settings = {} } = {}
+  {
+    prewarm = false,
+    loopback = false,
+    canAutoStart,
+    onDisplayRequest,
+    settings = {},
+    onAddModule,
+  } = {}
 ) {
   const ready = Promise.withResolvers();
   const requested = Promise.withResolvers();
@@ -160,7 +167,33 @@ async function pendingStartup(
     return acquire(...args);
   };
   const Context = global.AudioContext;
+  const mediaSources = [];
+  const analysers = [];
   global.AudioContext = class extends Context {
+    constructor(...args) {
+      super(...args);
+      const originalAddModule = this.audioWorklet.addModule;
+      this.audioWorklet.addModule = async (...moduleArgs) => {
+        await onAddModule?.();
+        return originalAddModule.apply(this.audioWorklet, moduleArgs);
+      };
+    }
+    createMediaStreamSource(...args) {
+      const src = super.createMediaStreamSource(...args);
+      src.connectedTo = [];
+      const connect = src.connect;
+      src.connect = (target) => {
+        src.connectedTo.push(target);
+        return connect.call(src, target);
+      };
+      mediaSources.push(src);
+      return src;
+    }
+    createAnalyser(...args) {
+      const analyser = super.createAnalyser(...args);
+      analysers.push(analyser);
+      return analyser;
+    }
     async close() {
       closedContexts += 1;
     }
@@ -171,6 +204,12 @@ async function pendingStartup(
       super(...args);
       this.args = args;
       this.posted = [];
+      this.connectedTo = [];
+      const connect = this.connect;
+      this.connect = (target) => {
+        this.connectedTo.push(target);
+        return connect.call(this, target);
+      };
       const post = this.port.postMessage;
       this.port.postMessage = (message) => {
         this.posted.push(message);
@@ -210,6 +249,8 @@ async function pendingStartup(
       await Promise.all([preparing, starting]);
     },
     worklets,
+    mediaSources,
+    analysers,
     micTracks,
     speak: (samples) => worklets[0]?.port.onmessage?.({ data: new Int16Array(samples).buffer }),
     speakSystem: (samples) =>
@@ -444,7 +485,16 @@ test("meeting worklets get every channel; the mic's streams Input 1 and watches 
     assert.equal(worklet.args[1], "meeting-pcm-processor", label);
     assert.equal(worklet.args[2]?.channelCountMode, "max", `${label} worklet gets every channel`);
     assert.equal(worklet.args[2]?.channelCount, undefined, `${label} worklet isn't forced mono`);
+    assert.deepEqual(worklet.args[2]?.outputChannelCount, [1], `${label} worklet outputs mono`);
   }
+  assert.ok(
+    session.worklets[0].connectedTo.includes(session.analysers[0]),
+    "mic analyser meters the worklet's selected-channel mono output"
+  );
+  assert.ok(
+    !session.mediaSources[0].connectedTo.includes(session.analysers[0]),
+    "mic analyser does not tap raw multi-channel source"
+  );
   assert.deepEqual(session.worklets[0].args[2].processorOptions, {
     channel: 0,
     suggestInput2: true,
@@ -518,10 +568,12 @@ test("an unanswered suggestion ends with the recording", async (t) => {
   assert.equal(session.useSettingsStore.getState().meetingMicChannel, 0);
 });
 
-test("mic recovery tells the meeting worklet to judge the new device afresh", async (t) => {
+test("mic recovery clears an open suggestion, resets the worklet, and keeps analyser routed through it", async (t) => {
   const session = await pendingStartup(t);
   await session.finish();
   const micWorklet = session.worklets[0];
+  suggestInput2(micWorklet);
+  assert.equal(session.store.useMeetingRecordingStore.getState().micInput2Suggested, true);
   const [track] = session.micTracks;
   assert.ok(track?.listeners?.ended?.size, "recovery watches the microphone track");
   const replacement = {
@@ -543,7 +595,108 @@ test("mic recovery tells the meeting worklet to judge the new device afresh", as
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.deepEqual(micWorklet.posted, ["reset"], "the mic worklet is reset once, and not stopped");
+  assert.equal(
+    session.store.useMeetingRecordingStore.getState().micInput2Suggested,
+    false,
+    "a suggestion for the unplugged device is cleared on recovery"
+  );
+  const replacementSource = session.mediaSources.at(-1);
+  assert.ok(replacementSource.connectedTo.includes(micWorklet));
+  assert.ok(!replacementSource.connectedTo.includes(session.analysers[0]));
   await session.store.stopRecording();
+});
+
+test("manual Settings changes clear an open suggestion and block stale worklet suggestions", async (t) => {
+  const session = await pendingStartup(t);
+  await session.finish();
+  const micWorklet = session.worklets[0];
+  const state = () => session.store.useMeetingRecordingStore.getState();
+
+  suggestInput2(micWorklet);
+  assert.equal(state().micInput2Suggested, true);
+  session.useSettingsStore.getState().setMeetingMicChannel(1);
+  assert.equal(
+    state().micInput2Suggested,
+    false,
+    "switching channel in Settings clears open prompt"
+  );
+  assert.deepEqual(micWorklet.posted, [{ channel: 1 }]);
+
+  // A cross-thread suggestion arriving after channel switched to Input 2 is ignored.
+  suggestInput2(micWorklet);
+  assert.equal(state().micInput2Suggested, false);
+
+  // Back on Input 1 with the hint permanently dismissed: stale suggestion is also ignored.
+  session.useSettingsStore.getState().setMeetingMicChannel(0);
+  session.useSettingsStore.getState().setMeetingMicChannelHintDismissed(true);
+  suggestInput2(micWorklet);
+  assert.equal(state().micInput2Suggested, false);
+  await session.store.stopRecording();
+});
+
+test("a channel change during async worklet startup applies to the new worklet", async (t) => {
+  const gate = Promise.withResolvers();
+  const addModuleEntered = Promise.withResolvers();
+  const session = await pendingStartup(t, {
+    onAddModule: async () => {
+      addModuleEntered.resolve();
+      await gate.promise;
+    },
+  });
+  await addModuleEntered.promise;
+  assert.equal(session.worklets.length, 0, "worklet not instantiated yet");
+  session.useSettingsStore.getState().setMeetingMicChannel(1);
+  gate.resolve();
+  await session.finish();
+  assert.deepEqual(session.worklets[0].args[2].processorOptions, {
+    channel: 1,
+    suggestInput2: false,
+  });
+  await session.store.stopRecording();
+});
+
+test("a failed startup clears an early Input 2 suggestion", async (t) => {
+  const session = await pendingStartup(t);
+  suggestInput2(session.worklets[0]);
+  assert.equal(session.store.useMeetingRecordingStore.getState().micInput2Suggested, true);
+  await session.finish({ success: false, error: "Provider down" });
+  assert.equal(session.store.useMeetingRecordingStore.getState().isRecording, false);
+  assert.equal(session.store.useMeetingRecordingStore.getState().micInput2Suggested, false);
+});
+
+test("cross-window storage events snap meetingMicChannel and sync hint dismissal", async (t) => {
+  const listeners = new Map();
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: undefined,
+      addEventListener: (type, fn) => {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener: (type, fn) => listeners.get(type)?.delete(fn),
+    },
+  });
+  const vite = await createRendererServer(t, { cachePrefix: "ow-settings-mic-channel-sync-" });
+  const { initializeSettings, useSettingsStore } = await vite.ssrLoadModule(
+    "/stores/settingsStore.ts"
+  );
+  await initializeSettings();
+  const emitStorage = (key, newValue) => {
+    for (const fn of listeners.get("storage") ?? [])
+      fn({ key, newValue, storageArea: localStorage });
+  };
+  emitStorage("meetingMicChannel", "1");
+  assert.equal(useSettingsStore.getState().meetingMicChannel, 1);
+  emitStorage("meetingMicChannel", "abc");
+  assert.equal(
+    useSettingsStore.getState().meetingMicChannel,
+    1,
+    "NaN preserves current valid value"
+  );
+  emitStorage("meetingMicChannel", "9");
+  assert.equal(useSettingsStore.getState().meetingMicChannel, 0, "out-of-range value snaps to 0");
+  emitStorage("meetingMicChannelHintDismissed", "true");
+  assert.equal(useSettingsStore.getState().meetingMicChannelHintDismissed, true);
 });
 
 test("stopping during a slow connect releases the microphone before main settles", async (t) => {

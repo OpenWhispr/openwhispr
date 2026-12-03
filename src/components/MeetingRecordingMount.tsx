@@ -164,14 +164,12 @@ export default function MeetingRecordingMount(): ReactElement | null {
 
   // The store latches this once per recording, and only while Note Recording
   // streams Input 1 and the user hasn't turned the suggestion down. It stays
-  // until the user answers, closes it or the recording stops: nothing switches
-  // on its own. Only the store closes it, never this effect's cleanup: the
-  // provider's `dismiss` changes whenever its toasts do, so showing the prompt
-  // re-runs this effect, and a cleanup that dismissed it would show it again,
-  // forever. The open flag lives outside the component, which routes may
-  // remount while the prompt stays up.
+  // until the user answers, closes it, switches channel, or the recording
+  // stops: nothing switches on its own. Only the store closes it, never this
+  // effect's cleanup, and the open flag lives outside the component so route
+  // remounts keep the prompt up without duplicating it.
   useEffect(() => {
-    if (!micInput2Suggested || micInput2PromptOpen) return;
+    if (!isRecording || !micInput2Suggested || micInput2PromptOpen) return;
     micInput2PromptOpen = true;
     const toastId = toast({
       title: t("notes.meeting.micInput2.title"),
@@ -189,7 +187,7 @@ export default function MeetingRecordingMount(): ReactElement | null {
       micInput2PromptOpen = false;
       dismiss(toastId);
     });
-  }, [micInput2Suggested, toast, dismiss, t]);
+  }, [isRecording, micInput2Suggested, toast, dismiss, t]);
 
   useEffect(() => {
     const deliverInterruption = (): void => {

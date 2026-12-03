@@ -60,7 +60,7 @@ function MeetingEchoCancellationRow() {
 
 // A stereo interface with the mic on its second input records silence on
 // Input 1 (#2893). A recording offers the switch once; it never makes it.
-function MeetingMicChannelRow() {
+export function MeetingMicChannelRow() {
   const { t } = useTranslation();
   const meetingMicChannel = useSettingsStore((s) => s.meetingMicChannel);
   const setMeetingMicChannel = useSettingsStore((s) => s.setMeetingMicChannel);

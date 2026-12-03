@@ -4256,7 +4256,7 @@
       },
       "micInput2": {
         "title": "Il microfono potrebbe essere sull’ingresso 2",
-        "description": "L’ingresso 1 è silenzioso mentre l’ingresso 2 capta la voce. Passare Registrazione note all’ingresso 2?",
+        "description": "L’ingresso 1 è silenzioso mentre l’ingresso 2 capta la voce. Usare l’ingresso 2 per Registrazione note?",
         "switch": "Passa all’ingresso 2",
         "keep": "Mantieni ingresso 1"
       },

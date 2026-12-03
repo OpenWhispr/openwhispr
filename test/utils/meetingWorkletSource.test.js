@@ -447,3 +447,65 @@ test("characterization: a silent user beside a guest on input 2 is offered the s
   const guest = add(speech(secs, 0.05, 223), room(secs, 224));
   assert.equal((await suggestsAt([user, guest])).length, 1);
 });
+
+test("dead-channel warmup or sub-gate ripple on input 1 does not suppress input 2 detection", async () => {
+  const secs = 15;
+  const voice = add(keep(speech(secs, 0.05, 231), [[3, secs]]), room(secs, 232));
+  // 0.5 s digital silence (ADC warmup) then steady -86 dBFS preamp hiss on input 1.
+  const warmup = noise(secs, 0.00005, 233);
+  warmup.fill(0, 0, at(0.5));
+  assert.equal((await suggestsAt([warmup, voice])).length, 1, "warmup + hiss on dead input 1");
+  // A 1.2 s -86 dBFS ripple on a -100 dBFS dead input 1 before the user speaks.
+  const ripple = noise(secs, 0.00001, 234);
+  const bump = noise(secs, 0.00005, 235);
+  for (let i = at(0.5); i < at(1.7); i++) ripple[i] = bump[i];
+  assert.equal((await suggestsAt([ripple, voice])).length, 1, "sub-1-LSB ripple on dead input 1");
+});
+
+test("inaudible sub-gate noise on input 2 is not suggested", async () => {
+  const secs = 12;
+  const silence = new Float32Array(samples(secs));
+  // Speech-shaped noise around -77 dBFS (~10x below MEETING_MIC_SILENCE_RMS).
+  const inaudible = speech(secs, 0.0004, 241);
+  assert.deepEqual(await suggestsAt([silence, inaudible]), []);
+});
+
+test("4-channel interfaces and non-128 block sizes detect and stream correctly", async () => {
+  const secs = 10;
+  const voice = add(speech(secs, 0.05, 251), room(secs, 252));
+  const dead = noise(secs, 0.00003, 253);
+  const reports4ch = await suggestsAt([dead, voice, noise(secs, 0.00003, 254), dead]);
+  assert.equal(reports4ch.length, 1, "4-channel interface detects voice on input 2");
+  for (const blockSize of [64, 256]) {
+    const push = await loadDetector();
+    const reports = [];
+    for (let start = 0; start + blockSize <= voice.length; start += blockSize) {
+      if (push([dead.subarray(start, start + blockSize), voice.subarray(start, start + blockSize)]))
+        reports.push((start + blockSize) / SR);
+    }
+    assert.equal(reports.length, 1, `block size ${blockSize}: one report`);
+    assert.ok(
+      reports[0] >= 3.9 && reports[0] <= 4.6,
+      `block size ${blockSize}: at ${reports[0]} s`
+    );
+  }
+});
+
+test("the worklet mirrors the selected channel to its mono output for live metering", async () => {
+  const { processor } = await loadProcessor({ channel: 0 });
+  const ch0 = noise(BLOCK / SR, 0.01, 261);
+  const ch1 = speech(BLOCK / SR, 0.4, 262);
+  const ch2 = noise(BLOCK / SR, 0.02, 263);
+  const ch3 = noise(BLOCK / SR, 0.03, 264);
+  const out = new Float32Array(BLOCK);
+
+  processor.process([[ch0, ch1, ch2, ch3]], [[out]]);
+  assert.deepEqual(out, ch0, "output mirrors input 1 by default");
+
+  processor.port.onmessage({ data: { channel: 1 } });
+  processor.process([[ch0, ch1, ch2, ch3]], [[out]]);
+  assert.deepEqual(out, ch1, "output mirrors input 2 on a 4-channel interface after switch");
+
+  processor.process([[ch0]], [[out]]);
+  assert.deepEqual(out, ch0, "output falls back to channel 0 on a mono device");
+});

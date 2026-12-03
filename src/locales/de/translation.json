@@ -57,7 +57,7 @@
       },
       "micChannel": {
         "title": "Mikrofonkanal",
-        "description": "Der Eingang des Audio-Interfaces, an dem dein Mikrofon steckt. Wähle Eingang 2, wenn die Notizaufnahme von einem Mikrofon am zweiten Eingang nichts hört.",
+        "description": "Der Eingang des Audio-Interfaces, an dem Ihr Mikrofon angeschlossen ist. Wählen Sie Eingang 2, wenn die Notizaufnahme von einem Mikrofon am zweiten Eingang nichts hört.",
         "input1": "Eingang 1",
         "input2": "Eingang 2"
       }
@@ -4813,9 +4813,9 @@
         "description": "Bisher hat nur Ihr Mikrofon Ton aufgenommen. Sie sind in einem Videoanruf? Prüfen Sie, ob der Meeting-Ton auf diesem Computer wiedergegeben wird und nicht stummgeschaltet ist. Sie nehmen vor Ort auf? Dann können Sie diesen Hinweis ignorieren – Ihr Mikrofon nimmt den Raum auf."
       },
       "micInput2": {
-        "title": "Dein Mikrofon steckt vielleicht an Eingang 2",
+        "title": "Ihr Mikrofon ist möglicherweise an Eingang 2",
         "description": "Eingang 1 ist stumm, während Eingang 2 Sprache aufnimmt. Notizaufnahme auf Eingang 2 umstellen?",
-        "switch": "Zu Eingang 2 wechseln",
+        "switch": "Eingang 2 nutzen",
         "keep": "Eingang 1 behalten"
       },
       "systemAudioInterrupted": {

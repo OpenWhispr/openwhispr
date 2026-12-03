@@ -57,7 +57,7 @@
       },
       "micChannel": {
         "title": "Canal del micrófono",
-        "description": "La entrada de la interfaz de audio a la que está conectado tu micrófono. Elige Entrada 2 si Grabación de notas no oye nada de un micrófono conectado a la segunda entrada.",
+        "description": "La entrada de la interfaz de audio a la que está conectado tu micrófono. Elige Entrada 2 si la grabación de notas no oye nada de un micrófono conectado a la segunda entrada.",
         "input1": "Entrada 1",
         "input2": "Entrada 2"
       }
@@ -4308,7 +4308,7 @@
       },
       "micInput2": {
         "title": "Puede que tu micrófono esté en la Entrada 2",
-        "description": "La Entrada 1 está en silencio mientras la Entrada 2 capta voz. ¿Cambiar Grabación de notas a la Entrada 2?",
+        "description": "La Entrada 1 está en silencio mientras la Entrada 2 capta voz. ¿Cambiar la grabación de notas a la Entrada 2?",
         "switch": "Cambiar a Entrada 2",
         "keep": "Mantener Entrada 1"
       },
