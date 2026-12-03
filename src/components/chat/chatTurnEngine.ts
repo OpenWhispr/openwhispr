@@ -32,6 +32,7 @@ import {
 } from "../../stores/policyRules";
 import { usePolicyStore } from "../../stores/policyStore";
 import { readSkillCardRecord, SKILL_CARD_TOOLS } from "./skillCardRecord";
+import { noteCardRecordFrom } from "./noteCardRecord";
 import { getUsageState } from "../../lib/usageStore";
 import { readIsSubscribed } from "../../lib/subscriptionFlag";
 import { hasConnectorPlan } from "../../utils/connectorEligibility";
@@ -291,6 +292,12 @@ export interface ChatTurnOptions {
    * policy allow them. Off unless a surface opts in: they act outside the app.
    */
   allowConnectors?: boolean;
+  /**
+   * The surface shows note cards: a note other people read (one created in a teamspace, an
+   * edit of a teamspace or shared note) is written once the user approves it there. Off, the
+   * note tools never write such a note.
+   */
+  allowNoteApprovals?: boolean;
   /**
    * Name capabilities that exist but aren't usable here, and how to turn them
    * on. Off only where the request already says what to do without them (the
@@ -553,6 +560,7 @@ export function createChatTurnEngine(
       inferenceScope = "chatIntelligence",
       allowInteractions = false,
       allowConnectors = false,
+      allowNoteApprovals = false,
       nameUnavailableCapabilities = true,
       productHelpEnabled = true,
       skillsEnabled = false,
@@ -812,6 +820,7 @@ export function createChatTurnEngine(
           },
           connectors,
           keepNotesUnchanged,
+          noteApprovals: allowNoteApprovals,
           interactions,
           skills: skillsEnabled
             ? {
@@ -1227,9 +1236,15 @@ export function createChatTurnEngine(
           fullContent = responseContent();
           scheduleContentFlush();
         }
+        // A note card's write can land after Stop; what it wrote is still recorded.
+        const noteCardSaved =
+          noteCardRecordFrom(
+            toolCalls.find((call) => call.id === id)?.name ?? "",
+            result.success ? result.data : null
+          )?.status === "saved";
         if (cancelled()) {
           const call = toolCalls.find((call) => call.id === id);
-          if (call && !SKILL_CARD_TOOLS.has(call.name)) return;
+          if (call && !SKILL_CARD_TOOLS.has(call.name) && !noteCardSaved) return;
         }
         const metadata =
           result.success && result.data && typeof result.data === "object"
@@ -1243,8 +1258,8 @@ export function createChatTurnEngine(
         };
         turnHooks.annotate?.(id, patch);
         const call = toolCalls.find((call) => call.id === id);
-        // Stop can discard a partial answer, but cannot undo a skill already saved.
-        if (call && readSkillCardRecord(call)?.status === "saved") {
+        // Stop can discard a partial answer, but cannot undo a skill or note already saved.
+        if (call && (readSkillCardRecord(call)?.status === "saved" || noteCardSaved)) {
           save(
             options?.persistAssistantMessage ?? onTurnCheckpoint ?? onStreamComplete,
             allowInteractions ||

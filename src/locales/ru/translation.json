@@ -5472,6 +5472,41 @@
         "saved": "Я сохранил ключ API {{provider}}.",
         "done": "Я закончил в настройках."
       }
+    },
+    "noteApproval": {
+      "createHeader": "Создать «{{title}}» в {{space}}?",
+      "updateHeader": "Сохранить изменения в «{{title}}»?",
+      "audienceTeam": "Эту заметку могут читать все в {{space}}.",
+      "audienceShared": "Эта заметка открыта другим людям.",
+      "audienceUnknown": "Эту заметку, возможно, могут читать другие люди.",
+      "folder": "Папка: {{folder}}",
+      "newFolder": "Новая папка: {{folder}}",
+      "createsFolder": "При сохранении также будет создана эта папка.",
+      "fields": {
+        "title": "Название",
+        "content": "Заметки",
+        "summary": "Сводка ИИ",
+        "folder": "Папка"
+      },
+      "empty": "(пусто)",
+      "cleared": "Это поле будет очищено.",
+      "noChanges": "Видимых изменений нет.",
+      "added": "Добавлено:",
+      "removed": "Удалено:",
+      "unchangedLines_one": "⋯ {{count}} строка без изменений",
+      "unchangedLines_few": "⋯ {{count}} строки без изменений",
+      "unchangedLines_many": "⋯ {{count}} строк без изменений",
+      "unchangedLines_other": "⋯ {{count}} строки без изменений",
+      "create": "Создать",
+      "save": "Сохранить",
+      "saving": "Сохранение…",
+      "created": "Создано в {{space}}.",
+      "saved": "Сохранено.",
+      "declinedCreate": "Отменено. Заметка не создана.",
+      "declinedUpdate": "Отменено. Заметка не изменена.",
+      "outdated": "Не сохранено. Заметка изменилась после появления этой карточки.",
+      "failed": "Не удалось сохранить заметку.",
+      "notSaved": "Ничего не сохранено."
     }
   },
   "agentWindow": {

@@ -3002,6 +3002,43 @@
         "saved": "حفظت مفتاح API الخاص بـ {{provider}}.",
         "done": "انتهيت من الإعدادات."
       }
+    },
+    "noteApproval": {
+      "createHeader": "هل تريد إنشاء «{{title}}» في {{space}}؟",
+      "updateHeader": "هل تريد حفظ التغييرات على «{{title}}»؟",
+      "audienceTeam": "يمكن لكل من في {{space}} قراءة هذه الملاحظة.",
+      "audienceShared": "هذه الملاحظة مشتركة مع أشخاص آخرين.",
+      "audienceUnknown": "قد يتمكن أشخاص آخرون من قراءة هذه الملاحظة.",
+      "folder": "المجلد: {{folder}}",
+      "newFolder": "مجلد جديد: {{folder}}",
+      "createsFolder": "سيؤدي الحفظ أيضًا إلى إنشاء هذا المجلد.",
+      "fields": {
+        "title": "العنوان",
+        "content": "الملاحظات",
+        "summary": "ملخص الذكاء الاصطناعي",
+        "folder": "المجلد"
+      },
+      "empty": "(فارغ)",
+      "cleared": "سيتم إفراغ هذا الحقل.",
+      "noChanges": "لا تغييرات مرئية.",
+      "added": "تمت الإضافة:",
+      "removed": "تمت الإزالة:",
+      "unchangedLines_zero": "⋯ لا أسطر دون تغيير",
+      "unchangedLines_one": "⋯ سطر واحد دون تغيير",
+      "unchangedLines_two": "⋯ سطران دون تغيير",
+      "unchangedLines_few": "⋯ {{count}} أسطر دون تغيير",
+      "unchangedLines_many": "⋯ {{count}} سطرًا دون تغيير",
+      "unchangedLines_other": "⋯ {{count}} سطر دون تغيير",
+      "create": "إنشاء",
+      "save": "حفظ",
+      "saving": "جارٍ الحفظ…",
+      "created": "تم الإنشاء في {{space}}.",
+      "saved": "تم الحفظ.",
+      "declinedCreate": "تم الإلغاء. لم يتم إنشاء الملاحظة.",
+      "declinedUpdate": "تم الإلغاء. لم يتم تغيير الملاحظة.",
+      "outdated": "لم يتم الحفظ. تغيّرت الملاحظة بعد إنشاء هذه البطاقة.",
+      "failed": "تعذّر حفظ الملاحظة.",
+      "notSaved": "لم يتم حفظ أي شيء."
     }
   },
   "agentWindow": {

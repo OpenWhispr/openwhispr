@@ -81,6 +81,37 @@ export async function resolveFolderId(
   return { error: `${reason}. ${availableFolders(retry)}` };
 }
 
+export type FolderPlan =
+  | { folderId: number; label: string; error?: undefined }
+  | { folderId: null; label: string; error?: undefined }
+  | { folderId?: undefined; label?: undefined; error: string };
+
+/**
+ * Where resolveFolderId would put a note, without creating anything: an existing folder, or a
+ * new one (folderId null) it would create. A card shows this before anything is written.
+ */
+export async function planFolder(folderName: string, spaceId: number | null): Promise<FolderPlan> {
+  const normalized = typeof folderName === "string" ? folderName.trim() : "";
+  if (!normalized) return { error: "Folder name cannot be empty" };
+  const folders = await window.electronAPI.getFolders(spaceId);
+  const match = findFolder(folders, normalized);
+  if (match) {
+    const label = folderLabels(folders).find(({ folder }) => folder.id === match.id)?.label;
+    return { folderId: match.id, label: label ?? match.name };
+  }
+  const path = splitFolderPath(normalized);
+  const parent =
+    path &&
+    folders.find((f) => f.parent_folder_id == null && sameFolderName(f.name, path.parentName));
+  if (path && !parent) {
+    return { error: `Folder "${normalized}" not found. ${availableFolders(folders)}` };
+  }
+  return {
+    folderId: null,
+    label: path && parent ? joinFolderPath(parent.name, path.name) : normalized,
+  };
+}
+
 type ResolveSpaceResult =
   { space: SpaceItem; error?: undefined } | { space?: undefined; error: string };
 

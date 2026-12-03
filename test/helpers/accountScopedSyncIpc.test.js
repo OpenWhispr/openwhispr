@@ -1566,6 +1566,17 @@ test("conversation privacy IPC refuses stale accounts, foreign rows and malforme
   assert.equal(db.getAgentConversation(chat.id).device_only, 1);
 });
 
+// A chat turn's context for a note tool call, on a surface that shows note cards.
+let noteToolCalls = 0;
+const noteTurnContext = (signal) => ({
+  messageId: "msg-note-write",
+  toolCallId: `call-${++noteToolCalls}`,
+  signal,
+  onApprovalRequested() {},
+  claimTurnSlot: () => true,
+  releaseTurnSlot() {},
+});
+
 for (const operation of ["create", "update"]) {
   for (const existingFolder of [false, true]) {
     test(`${operation}_note cannot write after cancellation/account switch while resolving ${existingFolder ? "existing" : "new"} folder`, async (t) => {
@@ -1611,7 +1622,7 @@ for (const operation of ["create", "update"]) {
       );
       const tool = (
         operation === "create" ? module.createCreateNoteTool : module.createUpdateNoteTool
-      )({ spaceIds: [team.id] });
+      )({ spaceIds: [team.id], askApproval: true });
       const { executeTool } = await vite.ssrLoadModule("/services/tools/ToolRegistry.ts");
       const controller = new AbortController();
       const execute = tool.execute;
@@ -1629,7 +1640,7 @@ for (const operation of ["create", "update"]) {
           space: team.name,
           folder: "Target",
         },
-        { signal: controller.signal }
+        noteTurnContext(controller.signal)
       );
       await waiting;
       controller.abort();
@@ -1706,7 +1717,16 @@ for (const operation of ["create", "update"]) {
         );
         const tool = (
           operation === "create" ? module.createCreateNoteTool : module.createUpdateNoteTool
-        )({ spaceIds: [team.id] });
+        )({ spaceIds: [team.id], askApproval: true });
+        // A teamspace write waits on its card; the user approves it, and the write that
+        // follows must still be refused across the change.
+        const approvals = await vite.ssrLoadModule("/stores/noteApprovalStore.ts");
+        t.after(
+          approvals.useNoteApprovalStore.subscribe((state) => {
+            for (const entry of Object.values(state.entries))
+              if (entry.state === "pending") void approvals.saveNoteApproval(entry.key);
+          })
+        );
         const { executeTool } = await vite.ssrLoadModule("/services/tools/ToolRegistry.ts");
         const result = await executeTool(
           tool,
@@ -1717,9 +1737,10 @@ for (const operation of ["create", "update"]) {
             space: team.name,
             ...(pauseAt === "folder" ? { folder: "PRIVATE_FOLDER_CANARY" } : {}),
           },
-          { signal: new AbortController().signal }
+          noteTurnContext(new AbortController().signal)
         );
-        assert.equal(result.success, false);
+        assert.notEqual(result.data?.status, "saved");
+        assert.equal(result.data?.id, undefined);
         assert.equal(
           db.db.prepare("SELECT COUNT(*) AS count FROM notes").get().count,
           initialNotes

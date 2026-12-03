@@ -406,6 +406,7 @@ export function startChatSend(input: StartChatSendInput): boolean {
           sourceNoteId: input.sourceNoteId,
           allowConnectors: true,
           allowInteractions: true,
+          allowNoteApprovals: true,
           skillsEnabled: true,
           isOwnerCurrent: ownerCurrent,
         }),

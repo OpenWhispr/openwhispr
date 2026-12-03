@@ -5688,6 +5688,39 @@
         "saved": "J'ai enregistré ma clé API {{provider}}.",
         "done": "J'ai terminé dans les réglages."
       }
+    },
+    "noteApproval": {
+      "createHeader": "Créer « {{title}} » dans {{space}} ?",
+      "updateHeader": "Enregistrer les modifications de « {{title}} » ?",
+      "audienceTeam": "Tous les membres de {{space}} peuvent lire cette note.",
+      "audienceShared": "Cette note est partagée avec d'autres personnes.",
+      "audienceUnknown": "D'autres personnes pourraient lire cette note.",
+      "folder": "Dossier : {{folder}}",
+      "newFolder": "Nouveau dossier : {{folder}}",
+      "createsFolder": "L'enregistrement crée aussi ce dossier.",
+      "fields": {
+        "title": "Titre",
+        "content": "Notes",
+        "summary": "Résumé IA",
+        "folder": "Dossier"
+      },
+      "empty": "(vide)",
+      "cleared": "Ce champ sera vidé.",
+      "noChanges": "Aucun changement visible.",
+      "added": "Ajouté :",
+      "removed": "Supprimé :",
+      "unchangedLines_one": "⋯ {{count}} ligne inchangée",
+      "unchangedLines_other": "⋯ {{count}} lignes inchangées",
+      "create": "Créer",
+      "save": "Enregistrer",
+      "saving": "Enregistrement…",
+      "created": "Créée dans {{space}}.",
+      "saved": "Enregistré.",
+      "declinedCreate": "Annulé. La note n'a pas été créée.",
+      "declinedUpdate": "Annulé. La note n'a pas été modifiée.",
+      "outdated": "Non enregistré. La note a changé après la création de cette carte.",
+      "failed": "Impossible d'enregistrer la note.",
+      "notSaved": "Rien n'a été enregistré."
     }
   },
   "agentWindow": {

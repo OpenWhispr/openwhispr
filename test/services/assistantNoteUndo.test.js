@@ -33,6 +33,7 @@ test("safe assistant edits and atomic Undo", async (t) => {
     window: {
       electronAPI: {
         getNote: async (id) => database.getNote(id),
+        getSpaces: async () => database.getSpaces(),
         updateNote: async (id, updates, options) => database.updateNote(id, updates, options),
         getFolders: async (spaceId) => database.getFolders(spaceId),
         createFolder: async (name, spaceId) => database.createFolder(name, spaceId),

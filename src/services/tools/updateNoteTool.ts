@@ -1,7 +1,23 @@
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "./ToolRegistry";
-import { resolveFolderId } from "./utils";
+import { planFolder, resolveFolderId } from "./utils";
 import { captureNoteWriteGuard, noteScopeCheck, type NoteScope } from "./noteScope";
 import { syncService } from "../SyncService.js";
+import { noteAudience, othersCanRead } from "./noteAudience";
+import {
+  MAX_NOTE_CARDS_PER_ANSWER,
+  NOTE_CARD_SLOT,
+  approvalAudience,
+  approvalUnavailableResult,
+  noteCardResult,
+} from "./noteApproval";
+import {
+  requestNoteApproval,
+  type NoteApprovalAudience,
+  type NoteCommitResult,
+  type NoteFieldChange,
+} from "../../stores/noteApprovalStore";
+import { joinFolderPath } from "../../components/notes/shared";
+import type { NoteItem, NoteWriteGuard } from "../../types/electron";
 
 // The AI SDK runs a step's tool calls concurrently. Edits of one note take
 // turns, so the second reads the first's write instead of failing main's check
@@ -39,7 +55,7 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
   return {
     name: "update_note",
     description:
-      "Updates a note's title, personal content, AI summary, or folder. Read get_note first to identify the field that contains the text being edited; content and summary are separate documents. Supply only the changed field, never the combined note context or transcript. Before moving to a folder, call list_folders and reuse an existing folder when its topic fits; only pass a new name when nothing existing fits. Use the note ID from context if provided; otherwise search_notes first.",
+      "Updates a note's title, personal content, AI summary, or folder. Read get_note first to identify the field that contains the text being edited; content and summary are separate documents. Supply only the changed field, never the combined note context or transcript. Before moving to a folder, call list_folders and reuse an existing folder when its topic fits; only pass a new name when nothing existing fits. Use the note ID from context if provided; otherwise search_notes first. An edit of a note other people read (in a teamspace, or shared) is saved only after the user approves it on a card that shows the change: the card is the confirmation, so call update_note with the complete change right away and never first ask whether to make it.",
     parameters: {
       type: "object",
       properties: {
@@ -140,7 +156,7 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
           displayText: "Note write account could not be verified",
         };
       if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
-      const unlock = await lockNote(id);
+      const unlock = once(await lockNote(id));
       try {
         const note = await window.electronAPI.getNote(id);
         if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
@@ -153,6 +169,28 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
 
         await scope.protectNotes?.([note]);
         if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
+
+        // A note other people read (a teamspace's, or a shared one) changes only after the
+        // user approves it on a card; sync would take the edit to them.
+        const spaces = (await window.electronAPI.getSpaces?.()) ?? [];
+        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
+        const audience = noteAudience(
+          spaces.find((space) => space.id === note.space_id),
+          note
+        );
+        if (othersCanRead(audience)) {
+          return await updateWithApproval(note, approvalAudience(audience), {
+            updates,
+            clearFields,
+            folderName,
+            ignoredFields,
+            writeGuard,
+            scope,
+            context,
+            inScope,
+            unlock,
+          });
+        }
 
         let folderCreated = false;
         if (folderName) {
@@ -224,4 +262,202 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
       }
     },
   };
+}
+
+function once(release: () => void): () => void {
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    release();
+  };
+}
+
+// What makes a note the one the card showed: main's undo journal guards the same fields, and
+// a share or unshare changes who reads it. A pull stores an empty field as NULL.
+const CARD_FIELDS = [
+  "title",
+  "content",
+  "enhanced_content",
+  "enhancement_prompt",
+  "enhancement_template_id",
+  "enhanced_at_content_hash",
+  "folder_id",
+  "space_id",
+  "transcript",
+  "participants",
+  "calendar_event_id",
+  "deleted_at",
+  "client_note_id",
+  "account_id",
+  "owner_user_id",
+  "note_type",
+  "created_at",
+  "is_shared",
+  "share_token",
+];
+const fieldText = (note: NoteItem, field: string): string =>
+  String((note as unknown as Record<string, unknown>)[field] ?? "");
+const sameNote = (a: NoteItem, b: NoteItem): boolean =>
+  CARD_FIELDS.every((field) => fieldText(a, field) === fieldText(b, field));
+
+type NoteUpdates = Parameters<typeof window.electronAPI.updateNote>[1];
+
+async function folderLabel(note: NoteItem): Promise<string> {
+  if (note.folder_id == null) return "";
+  const folders = (await window.electronAPI.getFolders(note.space_id).catch(() => [])) ?? [];
+  const folder = folders.find((candidate) => candidate.id === note.folder_id);
+  const parent =
+    folder?.parent_folder_id != null
+      ? folders.find((candidate) => candidate.id === folder.parent_folder_id)
+      : undefined;
+  if (!folder) return "";
+  return parent ? joinFolderPath(parent.name, folder.name) : folder.name;
+}
+
+interface ApprovalArgs {
+  updates: NoteUpdates;
+  clearFields: Array<"content" | "summary">;
+  folderName: string | undefined;
+  ignoredFields: string[];
+  writeGuard: NoteWriteGuard | undefined;
+  scope: NoteScope;
+  context: ToolExecutionContext | undefined;
+  inScope: (note: Pick<NoteItem, "id" | "space_id">) => boolean;
+  unlock: () => void;
+}
+
+/**
+ * An edit of a note other people read: the card shows each changed field before and after,
+ * and only Save writes it, through the same guarded write as any assistant edit. The note's
+ * lock is let go while the card waits, and Save checks the note is still as the card showed it.
+ */
+async function updateWithApproval(
+  note: NoteItem,
+  audience: NoteApprovalAudience,
+  {
+    updates,
+    clearFields,
+    folderName,
+    ignoredFields,
+    writeGuard,
+    scope,
+    context,
+    inScope,
+    unlock,
+  }: ApprovalArgs
+): Promise<ToolResult> {
+  if (!context || !scope.askApproval) return approvalUnavailableResult("update", audience);
+  const folder = folderName ? await planFolder(folderName, note.space_id) : null;
+  if (folder?.error) return { success: false, data: null, displayText: folder.error };
+
+  const changes: NoteFieldChange[] = [];
+  if (updates.title !== undefined && updates.title !== note.title) {
+    changes.push({ field: "title", before: note.title ?? "", after: updates.title });
+  }
+  if (updates.content !== undefined) {
+    changes.push({ field: "content", before: note.content ?? "", after: updates.content ?? "" });
+  }
+  if (updates.enhanced_content !== undefined) {
+    changes.push({
+      field: "summary",
+      before: note.enhanced_content ?? "",
+      after: updates.enhanced_content ?? "",
+    });
+  }
+  if (folder && folder.folderId !== note.folder_id) {
+    changes.push({ field: "folder", before: await folderLabel(note), after: folder.label ?? "" });
+  }
+  if (context.signal.aborted) return { success: false, data: null, displayText: "" };
+  if (!context.claimTurnSlot(NOTE_CARD_SLOT, MAX_NOTE_CARDS_PER_ANSWER)) {
+    return {
+      success: false,
+      data: null,
+      displayText: "Only three note cards per answer. Nothing was written.",
+    };
+  }
+  const title = updates.title || note.title;
+  // Other edits of this note go on while the user decides; Save checks it is unchanged.
+  unlock();
+
+  let folderCreated = false;
+  const commit = async (): Promise<NoteCommitResult> => {
+    const release = once(await lockNote(note.id));
+    try {
+      const current = await window.electronAPI.getNote(note.id);
+      if (!current || current.deleted_at || !inScope(current) || !sameNote(current, note)) {
+        return { ok: false, error: "changed" };
+      }
+      const write: NoteUpdates = { ...updates };
+      if (folderName && folder) {
+        const resolved = await resolveFolderId(
+          folderName,
+          { createIfMissing: true, writeGuard },
+          note.space_id
+        );
+        if (resolved.error) return { ok: false, error: "failed" };
+        // The card named an existing folder: a different one now means it changed meanwhile.
+        if (folder.folderId != null && resolved.folderId !== folder.folderId) {
+          return { ok: false, error: "changed" };
+        }
+        write.folder_id = resolved.folderId;
+        folderCreated = resolved.created;
+      }
+      const result = await window.electronAPI.updateNote(
+        note.id,
+        {
+          ...write,
+          ...(clearFields.length && {
+            clear_fields: clearFields.map((field) =>
+              field === "summary" ? "enhanced_content" : "content"
+            ),
+          }),
+        },
+        {
+          undoable: true,
+          expected: note,
+          turn: context.messageId,
+          ...(writeGuard ? { writeGuard } : {}),
+        }
+      );
+      if (!result.success) {
+        // Main refuses a note changed since it was read, or a folder gone from its space.
+        const changed = /changed|no longer available|deleted|not found/i.test(result.error ?? "");
+        return { ok: false, error: changed ? "changed" : "failed" };
+      }
+      syncService.debouncedPush("note", note.id);
+      return { ok: true };
+    } finally {
+      release();
+    }
+  };
+
+  const outcome = await requestNoteApproval(
+    context,
+    {
+      kind: "update",
+      audience,
+      title,
+      noteId: note.id,
+      changes,
+      ...(folder && folder.folderId == null ? { newFolder: true } : {}),
+    },
+    commit
+  );
+  const card = { kind: "update" as const, title, audience };
+  if (outcome.state !== "saved") return noteCardResult(outcome, card);
+  const suffix = folderCreated ? ` (moved to new folder "${folderName}")` : "";
+  return noteCardResult(outcome, card, {
+    id: note.id,
+    data: {
+      id: note.id,
+      title,
+      ignoredFields,
+      updatedFields: Object.keys(updates).map((field) =>
+        field === "enhanced_content" ? "summary" : field
+      ),
+      ...(ignoredFields.length > 0 && { guidance: ignoredFieldsGuidance(ignoredFields) }),
+    },
+    displayText: `Updated note: "${title}"${suffix}`,
+  });
 }

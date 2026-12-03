@@ -5328,6 +5328,39 @@
         "saved": "Salvei minha chave de API do {{provider}}.",
         "done": "Terminei nas configurações."
       }
+    },
+    "noteApproval": {
+      "createHeader": "Criar “{{title}}” em {{space}}?",
+      "updateHeader": "Salvar as alterações em “{{title}}”?",
+      "audienceTeam": "Todos em {{space}} podem ler esta nota.",
+      "audienceShared": "Esta nota está compartilhada com outras pessoas.",
+      "audienceUnknown": "Outras pessoas talvez possam ler esta nota.",
+      "folder": "Pasta: {{folder}}",
+      "newFolder": "Nova pasta: {{folder}}",
+      "createsFolder": "Salvar também cria esta pasta.",
+      "fields": {
+        "title": "Título",
+        "content": "Notas",
+        "summary": "Resumo de IA",
+        "folder": "Pasta"
+      },
+      "empty": "(vazio)",
+      "cleared": "Este campo será esvaziado.",
+      "noChanges": "Nada visível muda.",
+      "added": "Adicionado:",
+      "removed": "Removido:",
+      "unchangedLines_one": "⋯ {{count}} linha sem alterações",
+      "unchangedLines_other": "⋯ {{count}} linhas sem alterações",
+      "create": "Criar",
+      "save": "Salvar",
+      "saving": "Salvando…",
+      "created": "Criada em {{space}}.",
+      "saved": "Salvo.",
+      "declinedCreate": "Cancelado. A nota não foi criada.",
+      "declinedUpdate": "Cancelado. A nota não foi alterada.",
+      "outdated": "Não salvo. A nota mudou depois que este cartão foi criado.",
+      "failed": "Não foi possível salvar a nota.",
+      "notSaved": "Nada foi salvo."
     }
   },
   "agentWindow": {

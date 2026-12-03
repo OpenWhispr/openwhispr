@@ -5660,6 +5660,39 @@
         "saved": "Ich habe meinen {{provider}}-API-Schlüssel gespeichert.",
         "done": "Ich bin in den Einstellungen fertig."
       }
+    },
+    "noteApproval": {
+      "createHeader": "„{{title}}“ in {{space}} erstellen?",
+      "updateHeader": "Änderungen an „{{title}}“ speichern?",
+      "audienceTeam": "Alle in {{space}} können diese Notiz lesen.",
+      "audienceShared": "Diese Notiz ist mit anderen Personen geteilt.",
+      "audienceUnknown": "Möglicherweise können andere Personen diese Notiz lesen.",
+      "folder": "Ordner: {{folder}}",
+      "newFolder": "Neuer Ordner: {{folder}}",
+      "createsFolder": "Beim Speichern wird auch dieser Ordner erstellt.",
+      "fields": {
+        "title": "Titel",
+        "content": "Notizen",
+        "summary": "KI-Zusammenfassung",
+        "folder": "Ordner"
+      },
+      "empty": "(leer)",
+      "cleared": "Dieses Feld wird geleert.",
+      "noChanges": "Keine sichtbaren Änderungen.",
+      "added": "Hinzugefügt:",
+      "removed": "Entfernt:",
+      "unchangedLines_one": "⋯ {{count}} unveränderte Zeile",
+      "unchangedLines_other": "⋯ {{count}} unveränderte Zeilen",
+      "create": "Erstellen",
+      "save": "Speichern",
+      "saving": "Wird gespeichert…",
+      "created": "In {{space}} erstellt.",
+      "saved": "Gespeichert.",
+      "declinedCreate": "Abgebrochen. Die Notiz wurde nicht erstellt.",
+      "declinedUpdate": "Abgebrochen. Die Notiz wurde nicht geändert.",
+      "outdated": "Nicht gespeichert. Die Notiz hat sich geändert, nachdem diese Karte erstellt wurde.",
+      "failed": "Die Notiz konnte nicht gespeichert werden.",
+      "notSaved": "Es wurde nichts gespeichert."
     }
   },
   "agentWindow": {

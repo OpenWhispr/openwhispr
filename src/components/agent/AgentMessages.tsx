@@ -33,6 +33,8 @@ import { approvalKey, useConnectorApprovalStore } from "../../stores/connectorAp
 import { useAgentInteractionStore } from "../../stores/agentInteractionStore";
 import { useSkillApprovalStore } from "../../stores/skillApprovalStore";
 import { readSkillCardRecord } from "../chat/skillCardRecord";
+import { readNoteCardRecord } from "../chat/noteCardRecord";
+import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
 import { openProviderSettings } from "../../utils/describeProviderError";
 import { getSelectionInside } from "../../utils/assistantSelection";
 import { AgentProgressRow } from "./AgentProgressRow";
@@ -154,7 +156,8 @@ function useStepsWithCards(messageId: string, steps: ToolCallInfo[]): Set<string
   const approvals = useConnectorApprovalStore((state) => withCards(state.entries));
   const interactions = useAgentInteractionStore((state) => withCards(state.entries));
   const skills = useSkillApprovalStore((state) => withCards(state.entries));
-  return new Set(`${approvals}\n${interactions}\n${skills}`.split("\n").filter(Boolean));
+  const notes = useNoteApprovalStore((state) => withCards(state.entries));
+  return new Set(`${approvals}\n${interactions}\n${skills}\n${notes}`.split("\n").filter(Boolean));
 }
 
 type AnswerPart = { step: ToolCallInfo } | { text: string; start: number };
@@ -191,7 +194,9 @@ const AssistantMessage = memo(function AssistantMessage(props: AssistantMessageP
   const withCards = useStepsWithCards(message.id, steps);
   const parts = answerParts(
     message,
-    steps.filter((step) => withCards.has(step.id) || readSkillCardRecord(step))
+    steps.filter(
+      (step) => withCards.has(step.id) || readSkillCardRecord(step) || readNoteCardRecord(step)
+    )
   );
   return (
     <div data-agent-message={message.id} className="flex flex-col gap-2">

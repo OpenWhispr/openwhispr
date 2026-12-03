@@ -64,6 +64,9 @@ const ACTION_OUTCOME: Record<string, string> = {
   skipped: "skipped by the user",
   changed: "not saved, the skill had changed",
   not_saved: "not saved",
+  // A note card's outcomes (create_note and update_note writing a note others read).
+  declined: "declined by the user",
+  outdated: "not saved, the note had changed",
 };
 const OUTCOME_URL_MAX_CHARS = 200;
 

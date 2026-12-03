@@ -55,7 +55,11 @@ const KINDS: Record<
       "github_comment",
       "salesforce_export_conversation",
     ],
-    did: (call) => (call.name === "create_note" ? call.status === "completed" : wentOut(call)),
+    // A note card the user declined (or that saved nothing) created no note.
+    did: (call) =>
+      call.name === "create_note"
+        ? call.status === "completed" && (resultStatus(call) ?? "saved") === "saved"
+        : wentOut(call),
   },
   connect: {
     verbs: "connected",

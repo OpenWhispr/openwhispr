@@ -5660,6 +5660,39 @@
         "saved": "I saved my {{provider}} API key.",
         "done": "I'm done in Settings."
       }
+    },
+    "noteApproval": {
+      "createHeader": "Create “{{title}}” in {{space}}?",
+      "updateHeader": "Save changes to “{{title}}”?",
+      "audienceTeam": "Everyone in {{space}} can read this note.",
+      "audienceShared": "This note is shared with other people.",
+      "audienceUnknown": "Other people may be able to read this note.",
+      "folder": "Folder: {{folder}}",
+      "newFolder": "New folder: {{folder}}",
+      "createsFolder": "Saving also creates this folder.",
+      "fields": {
+        "title": "Title",
+        "content": "Notes",
+        "summary": "AI summary",
+        "folder": "Folder"
+      },
+      "empty": "(empty)",
+      "cleared": "This field will be emptied.",
+      "noChanges": "Nothing visible changes.",
+      "added": "Added:",
+      "removed": "Removed:",
+      "unchangedLines_one": "⋯ {{count}} unchanged line",
+      "unchangedLines_other": "⋯ {{count}} unchanged lines",
+      "create": "Create",
+      "save": "Save",
+      "saving": "Saving…",
+      "created": "Created in {{space}}.",
+      "saved": "Saved.",
+      "declinedCreate": "Cancelled. The note wasn't created.",
+      "declinedUpdate": "Cancelled. The note wasn't changed.",
+      "outdated": "Not saved. The note changed after this card was made.",
+      "failed": "Couldn't save the note.",
+      "notSaved": "Nothing was saved."
     }
   },
   "agentWindow": {
