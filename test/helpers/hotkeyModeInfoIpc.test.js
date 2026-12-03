@@ -47,7 +47,8 @@ Module._load = function loadWithMocks(request, parent, isMain) {
   if (request === "electron") return electronStub;
   if (
     parent?.filename === handlersModulePath &&
-    (request.startsWith("./") || request.startsWith("../"))
+    (request.startsWith("./") || request.startsWith("../")) &&
+    request !== "./hotkeyList"
   ) {
     return anything();
   }
@@ -240,3 +241,90 @@ test("a usable standalone media device does not prompt for keyboard access", asy
   assert.equal(info.supportsPushToTalk, true);
   assert.equal(info.linuxInputAccessDenied, false);
 });
+
+// Mutter sends no Deactivated when a modifier is released before the hotkey's
+// own key. The evdev listener kept on the dictation hotkey in Hold reports that
+// release, so the hint and the input setup appear only when it can't run.
+const GNOME = DESKTOP_BACKENDS.GNOME;
+
+test("GNOME Hold names the key to release first when the listener can't read the keyboard", async () => {
+  const info = await hotkeyModeInfo(GNOME, "linux", "Control+Shift+D");
+
+  assert.equal(info.supportsPushToTalk, true);
+  assert.equal(info.gnomeHoldReleaseKey, "D");
+  assert.equal(info.gnomeHoldInputAccessDenied, true);
+  assert.equal(info.linuxInputAccessDenied, false, "Hold works, so not the blocking setup box");
+});
+
+test("GNOME Hold needs no hint while the listener can read the keyboard", async () => {
+  const info = await hotkeyModeInfo(
+    { ...GNOME, nativeListenerProbe: () => ({ available: true }) },
+    "linux",
+    "Control+Shift+D"
+  );
+
+  assert.equal(info.gnomeHoldReleaseKey, null);
+  assert.equal(info.gnomeHoldInputAccessDenied, false);
+});
+
+// The input group can't help when the listener binary is missing.
+test("GNOME Hold keeps the hint but offers no input setup without the listener binary", async () => {
+  const info = await hotkeyModeInfo(
+    { ...GNOME, nativeListenerProbe: () => ({ available: false, reason: "binary_missing" }) },
+    "linux",
+    "Control+Shift+D"
+  );
+
+  assert.equal(info.gnomeHoldReleaseKey, "D");
+  assert.equal(info.gnomeHoldInputAccessDenied, false);
+});
+
+test("GNOME Hold shows the release hint without input setup when the listener doesn't recognize the key", async () => {
+  const info = await hotkeyModeInfo(
+    {
+      ...GNOME,
+      nativeListenerProbe: (key) =>
+        key === "Control+Plus"
+          ? { available: false, reason: "unrecognized_key" }
+          : { available: true },
+    },
+    "linux",
+    "Control+Plus"
+  );
+
+  assert.equal(info.supportsPushToTalk, true);
+  assert.equal(info.gnomeHoldReleaseKey, "Plus");
+  assert.equal(info.gnomeHoldInputAccessDenied, false);
+});
+
+test("the GNOME Hold hint answers for the first of several requested hotkeys", async () => {
+  const info = await hotkeyModeInfo(GNOME, "linux", "Alt+Space, F9");
+
+  assert.equal(info.gnomeHoldReleaseKey, "Space");
+});
+
+// The comma key is a valid hotkey, so a plain split on "," would ask about "Control+".
+test("the comma key survives the requested hotkey list", async () => {
+  const info = await hotkeyModeInfo(GNOME, "linux", "Control+,");
+
+  assert.equal(info.gnomeHoldReleaseKey, ",");
+  assert.equal(info.gnomeHoldInputAccessDenied, true);
+});
+
+for (const [label, backend, hotkey] of [
+  ["a single key, which has no release order", GNOME, "F8"],
+  ["a modifier-only hotkey, which GNOME can't hold", GNOME, "Control+Super"],
+  [
+    "GNOME without the shortcuts portal",
+    { useGnome: true, gnomeManager: { supportsPushToTalk: () => false } },
+    "Control+Shift+D",
+  ],
+  ["KDE, which reports the release itself", DESKTOP_BACKENDS.KDE, "Control+Shift+D"],
+]) {
+  test(`no GNOME Hold hint for ${label}`, async () => {
+    const info = await hotkeyModeInfo(backend, "linux", hotkey);
+
+    assert.equal(info.gnomeHoldReleaseKey, null);
+    assert.equal(info.gnomeHoldInputAccessDenied, false);
+  });
+}

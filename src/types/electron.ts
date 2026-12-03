@@ -1283,6 +1283,7 @@ export interface WhisperModelResult {
   success: boolean;
   model: string;
   downloaded: boolean;
+  filesPresent?: boolean;
   size_mb?: number;
   error?: string;
   code?: string;
@@ -1473,6 +1474,7 @@ export interface LocalModelDownloadStatus {
 }
 
 export interface ParakeetCheckResult {
+  runtimes?: { offline: boolean; online: boolean };
   installed: boolean;
   working: boolean;
   supported?: boolean;
@@ -1486,6 +1488,7 @@ export interface ParakeetModelResult {
   success: boolean;
   model: string;
   downloaded: boolean;
+  filesPresent?: boolean;
   path?: string;
   size_bytes?: number;
   size_mb?: number;
@@ -2621,16 +2624,21 @@ declare global {
 
       // Whisper operations (whisper.cpp)
       transcribeLocalWhisper: (audioBlob: Blob | ArrayBuffer, options?: any) => Promise<any>;
-      checkWhisperInstallation: () => Promise<WhisperCheckResult>;
+      checkWhisperInstallation: (verifyExecutable?: boolean) => Promise<WhisperCheckResult>;
       downloadWhisperModel: (modelName: string) => Promise<WhisperModelResult>;
       onWhisperDownloadProgress: (
         callback: (event: any, data: WhisperDownloadProgressData) => void
       ) => () => void;
       checkModelStatus: (modelName: string) => Promise<WhisperModelResult>;
       listWhisperModels: () => Promise<WhisperModelsListResult>;
+      isMeetingSpeechModelInUse: (
+        family: "whisper" | "parakeet",
+        model: string
+      ) => Promise<boolean>;
       deleteWhisperModel: (modelName: string) => Promise<WhisperModelDeleteResult>;
       deleteAllWhisperModels: () => Promise<{
         success: boolean;
+        code?: string;
         deleted_count?: number;
         freed_bytes?: number;
         freed_mb?: number;
@@ -2699,7 +2707,9 @@ declare global {
         audioBlob: ArrayBuffer,
         options?: { model?: string; language?: string }
       ) => Promise<ParakeetTranscriptionResult>;
-      checkParakeetInstallation: () => Promise<ParakeetCheckResult>;
+      checkParakeetInstallation: (
+        verifyRuntime?: "offline" | "online"
+      ) => Promise<ParakeetCheckResult>;
       downloadParakeetModel: (modelName: string) => Promise<ParakeetModelResult>;
       onParakeetDownloadProgress: (
         callback: (event: any, data: ParakeetDownloadProgressData) => void
@@ -2709,6 +2719,7 @@ declare global {
       deleteParakeetModel: (modelName: string) => Promise<ParakeetModelDeleteResult>;
       deleteAllParakeetModels: () => Promise<{
         success: boolean;
+        code?: string;
         deleted_count?: number;
         freed_bytes?: number;
         freed_mb?: number;
@@ -2741,7 +2752,7 @@ declare global {
         code?: string;
         details?: string;
       }>;
-      modelDeleteAll: () => Promise<{
+      modelDeleteAll: (options?: { includeSpeech: boolean }) => Promise<{
         success: boolean;
         error?: string;
         code?: string;
@@ -2948,6 +2959,8 @@ declare global {
       setHotkeyListeningMode?: (enabled: boolean) => Promise<{ success: boolean }>;
       getHotkeyModeInfo?: (hotkey?: string) => Promise<{
         isUsingGnome: boolean;
+        gnomeHoldReleaseKey?: string | null;
+        gnomeHoldInputAccessDenied?: boolean;
         isUsingHyprland: boolean;
         isUsingKDE: boolean;
         isUsingNativeShortcut: boolean;

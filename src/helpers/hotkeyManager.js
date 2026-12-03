@@ -582,6 +582,27 @@ class HotkeyManager extends EventEmitter {
     return (process.platform === "win32" && this.isInitialized) || this.reliesOnLinuxKeyListener();
   }
 
+  // GNOME's portal ends a Hold only when the hotkey's own key comes up while its
+  // modifiers are still down: Mutter sends no Deactivated when a modifier is
+  // released first. The evdev listener kept on the dictation hotkey in Hold
+  // reports that release too, but only when it can read the keyboard and
+  // recognize the hotkey. Without it, Settings asks the user to release the
+  // main key first (releaseKey), and offers the input group when access is
+  // what's missing.
+  getGnomeHoldReleaseHelp(hotkey = this.currentHotkey) {
+    const none = { releaseKey: null, inputAccessDenied: false };
+    // supportsPushToTalk already refuses modifier-only hotkeys on GNOME.
+    if (!this.isUsingGnome() || !hotkey?.includes("+") || !this.supportsPushToTalk(hotkey)) {
+      return none;
+    }
+    const probe = this.nativeListenerProbe?.(hotkey);
+    if (!probe || probe.available) return none;
+    return {
+      releaseKey: hotkey.split("+").pop(),
+      inputAccessDenied: probe.reason === "input_access_denied",
+    };
+  }
+
   _getHotkeyHoldFailure(hotkey) {
     if (process.platform === "darwin" && hotkey && lacksMacReleaseSignal(hotkey)) {
       return { hotkey, error: i18nMain.t("hotkey.errors.holdNeedsReleaseKey", { hotkey }) };
