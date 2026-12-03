@@ -24,6 +24,12 @@ const {
 const { validateModelArchive, extractModelArchive } = require("./modelArchiveIntegrity");
 const ParakeetServerManager = require("./parakeetServer");
 const {
+  isAppleSiliconMac,
+  getCoreMlModelSpec,
+  getCoreMlModelDir,
+} = require("./parakeetCoreMlCatalog");
+const { downloadCoreMlModel } = require("./parakeetCoreMlDownloader");
+const {
   rememberInstalledModel,
   forgetInstalledModels,
   pruneInstalledModels,
@@ -97,8 +103,20 @@ class ParakeetManager {
     return this.serverManager.isModelDownloaded(modelName, isModelFileReadable);
   }
 
+  _getDirectorySize(dirPath) {
+    let total = 0;
+    try {
+      for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+        const full = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) total += this._getDirectorySize(full);
+        else if (entry.isFile()) total += fs.statSync(full).size;
+      }
+    } catch {}
+    return total;
+  }
+
   // Cohere models keep their weights in encoder.int8.onnx.data; transducers in
-  // encoder.int8.onnx. Used as the reported on-disk size of a model.
+  // encoder.int8.onnx; Apple Silicon CoreML bundles live in coreml/.
   _getModelWeightsSize(modelDir) {
     const name = path.basename(modelDir);
     if (getModelType(name) === "qwen3-asr") {
@@ -112,6 +130,10 @@ class ParakeetManager {
       try {
         return fs.statSync(path.join(modelDir, file)).size;
       } catch {}
+    }
+    const coreMlDir = getCoreMlModelDir(modelDir);
+    if (fs.existsSync(coreMlDir)) {
+      return this._getDirectorySize(coreMlDir);
     }
     return 0;
   }
@@ -200,11 +222,16 @@ class ParakeetManager {
   }
 
   async logDependencyStatus() {
+    const coreMlPath = this.serverManager?.coreMlServer?.getBinaryPath() || null;
     const status = {
       sherpaOnnx: {
         available: this.serverManager.hasAnyWsBinary(),
         path:
           this.serverManager.getBinaryPath("offline") || this.serverManager.getBinaryPath("online"),
+      },
+      coreMl: {
+        available: Boolean(coreMlPath),
+        path: coreMlPath,
       },
       models: [],
     };
@@ -467,6 +494,16 @@ class ParakeetManager {
       throw createDownloadInProgressError(modelName, this.currentDownloadProcess.model);
     }
 
+    // On macOS Apple Silicon, prefer native CoreML/ANE bundles when the sidecar
+    // binary and CoreML catalog entry exist; all other platforms use ONNX.
+    const coreMlSpec =
+      isAppleSiliconMac() && this.serverManager?.coreMlServer?.isAvailable()
+        ? getCoreMlModelSpec(modelName)
+        : null;
+    if (coreMlSpec) {
+      return this._downloadCoreMlParakeetModel(modelName, modelPath, coreMlSpec, progressCallback);
+    }
+
     const archivePath = path.join(modelsDir, `${modelName}.tar.bz2`);
     const { signal, abort } = createDownloadSignal();
     const unbindPolicy = bindLocalModelDownload(this, abort);
@@ -664,6 +701,107 @@ class ParakeetManager {
       // A bad archive is never reused (extraction drops its own); one that never got that far,
       // such as after a disk-space refusal, is kept for the next attempt.
       if (archiveRejected) await fsPromises.unlink(archivePath).catch(() => {});
+      throw error;
+    } finally {
+      unbindPolicy();
+      if (this.currentDownloadProcess === downloadProcess) {
+        this.currentDownloadProcess = null;
+      }
+    }
+  }
+
+  async _downloadCoreMlParakeetModel(modelName, modelPath, spec, progressCallback = null) {
+    const modelsDir = this.getModelsDir();
+    const { signal, abort } = createDownloadSignal();
+    const unbindPolicy = bindLocalModelDownload(this, abort);
+    const downloadProcess = {
+      abort,
+      model: modelName,
+      phase: "progress",
+      percentage: 0,
+      downloadedBytes: 0,
+      totalBytes: spec.expectedSizeBytes || 0,
+    };
+    this.currentDownloadProcess = downloadProcess;
+
+    try {
+      await fsPromises.mkdir(modelsDir, { recursive: true });
+      const spaceCheck = await checkDiskSpace(
+        modelsDir,
+        (spec.expectedSizeBytes || 600_000_000) * PARAKEET_DISK_SPACE_FACTOR
+      );
+      if (!spaceCheck.ok) {
+        throw new Error(
+          `Not enough disk space to download and install CoreML model. Need ~${Math.round(((spec.expectedSizeBytes || 600_000_000) * PARAKEET_DISK_SPACE_FACTOR) / 1_000_000)}MB, ` +
+            `only ${Math.round(spaceCheck.availableBytes / 1_000_000)}MB available.`
+        );
+      }
+
+      await downloadCoreMlModel({
+        modelName,
+        modelDir: modelPath,
+        spec,
+        signal,
+        onProgress: (downloadedBytes, totalBytes) => {
+          const pct =
+            totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
+          downloadProcess.percentage = pct;
+          downloadProcess.downloadedBytes = downloadedBytes;
+          downloadProcess.totalBytes = totalBytes;
+          if (progressCallback) {
+            progressCallback({
+              type: "progress",
+              model: modelName,
+              downloaded_bytes: downloadedBytes,
+              total_bytes: totalBytes,
+              percentage: pct,
+            });
+          }
+        },
+      });
+
+      if (progressCallback) {
+        assertLocalModelOperation(this);
+        progressCallback({ type: "complete", model: modelName, percentage: 100 });
+      }
+
+      const serverStatus = this.serverManager.getServerStatus();
+      if (
+        this.serverManager.isAvailable(getModelRuntime(modelName)) &&
+        !serverStatus.running &&
+        !serverStatus.starting
+      ) {
+        this.serverManager.startServer(modelName).catch((err) => {
+          debugLogger.warn("Post-download CoreML server pre-warm failed (non-fatal)", {
+            error: err.message,
+            model: modelName,
+          });
+        });
+      }
+
+      rememberInstalledModel("parakeetModels", "", modelName);
+      return {
+        model: modelName,
+        downloaded: true,
+        path: modelPath,
+        success: true,
+        backend: "coreml-ane",
+      };
+    } catch (caught) {
+      let error = caught;
+      if (error.isAbort || signal.aborted) {
+        try {
+          assertLocalModelOperation(this);
+        } catch (policyRefusal) {
+          if (isLocalModelPolicyRefusal(policyRefusal)) error = policyRefusal;
+        }
+      }
+      if (isLocalModelPolicyRefusal(error)) throw error;
+      if (error.isAbort || signal.aborted) {
+        throw Object.assign(new Error("Download interrupted by user"), {
+          code: "DOWNLOAD_CANCELLED",
+        });
+      }
       throw error;
     } finally {
       unbindPolicy();
@@ -904,12 +1042,14 @@ class ParakeetManager {
   }
 
   async getDiagnostics() {
+    const coreMlPath = this.serverManager?.coreMlServer?.getBinaryPath() || null;
     const diagnostics = {
       platform: process.platform,
       arch: process.arch,
       resourcesPath: process.resourcesPath || null,
       isPackaged: !!process.resourcesPath && !process.resourcesPath.includes("node_modules"),
       sherpaOnnx: { available: false, path: null },
+      coreMl: { available: Boolean(coreMlPath), path: coreMlPath },
       modelsDir: this.getModelsDir(),
       models: [],
     };
