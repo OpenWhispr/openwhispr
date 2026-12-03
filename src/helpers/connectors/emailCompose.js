@@ -114,8 +114,22 @@ export function isValidEmailAddress(value) {
   // josh1@\u05F3acme.com, and a dir="auto" row reads
   // \u05F3acme.com\u05F3@billing.team from the right, as
   // billing.team@\u05F3acme.com\u05F3. So a local part may have one only in
-  // an address that is right-to-left throughout.
-  return !RIGHT_TO_LEFT.test(local) || isRightToLeftThroughout(value);
+  // an address that is right-to-left throughout. Even then, a digit or
+  // punctuation mark at either end sits at the edge of a left-to-right row,
+  // where it reads as part of the other end: 1\u05D3\u05E0\u05D9@x.\u05D9\u05DC
+  // and \u05D3\u05E0\u05D9@x.\u05D9\u05DC1 look the same. So such an address
+  // starts and ends with a right-to-left letter.
+  if (!RIGHT_TO_LEFT.test(local)) return true;
+  const characters = [...value];
+  return (
+    isRightToLeftThroughout(value) &&
+    isRightToLeftLetter(characters[0]) &&
+    isRightToLeftLetter(characters[characters.length - 1])
+  );
+}
+
+function isRightToLeftLetter(character) {
+  return RIGHT_TO_LEFT.test(character) && /\p{L}/u.test(character);
 }
 
 // How a recipient is shown to the user and the model: a non-ASCII domain also

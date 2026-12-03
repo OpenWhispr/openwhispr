@@ -286,6 +286,8 @@ test("a right-to-left local part needs an address that is right-to-left througho
     "\u05DE\u05E9\u05EA\u05DE\u05E9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC",
     "\u05D3\u05E0\u05D9.\u05DB\u05D4\u05DF+1@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05E7\u05D5\u05DD",
     "\u0645\u0650\u062B\u0627\u0644_\u0661@\u0628\u0631\u064A\u062F.\u0645\u062B\u0627\u0644.\u0645\u0635\u0631",
+    // Digits and punctuation inside, between right-to-left letters.
+    "\u05D3\u05E0\u05D9-12.\u05DB\u05D4\u05DF@\u05D3\u05D5\u05D2\u05DE\u05D4-2.\u05D9\u05E9\u05E8\u05D0\u05DC",
     // A left-to-right local part stays valid on a right-to-left label.
     "josh.1@\u05D3\u05D5\u05D2\u05DE\u05D4.com",
   ]) {
@@ -311,6 +313,18 @@ test("a right-to-left local part needs an address that is right-to-left througho
     "\u05D2\u05D3@\u05D0\u05D1.com",
     "\u05E9\u05DC\u05D5\u05DD@example.com",
     "\u05E9\u05DC\u05D5\u05DD@xn--4dbrk0ce.xn--9dbq2a",
+    // A digit or punctuation mark at either end of a right-to-left address
+    // sits at the edge of a left-to-right row and reads as part of the other
+    // end: these two look the same, and so would the genuine address with a
+    // stray 1.
+    "1\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC",
+    "\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC1",
+    "12-\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC",
+    "!\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC",
+    "\u05D3\u05E0\u05D9_@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC1",
+    // An ornate parenthesis is in the Arabic block but isn't a letter.
+    "\uFD3E\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC",
+    "\u0661\u0645\u062B\u0627\u0644@\u0628\u0631\u064A\u062F.\u0645\u0635\u0631", // an Arabic digit first
   ]) {
     assert.equal(isValidEmailAddress(bad), false, JSON.stringify(bad));
   }
