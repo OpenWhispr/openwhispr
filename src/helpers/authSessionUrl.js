@@ -17,15 +17,13 @@ function getSessionUrl(authUrl) {
 // production reads it there (a VITE_AUTH_URL in the user's .env never reached the
 // renderer). The dev server reads it the way Vite's loadEnv does: the shell's
 // environment first, then .env.development.local, .env.development, .env.local and
-// .env. AUTH_URL is never read: the renderer doesn't use it, and a shell can export
-// it for another app.
+// .env, where the first one that sets it wins even when it sets it empty. An empty
+// value falls back to the default, as the renderer's own `|| default` does. AUTH_URL
+// is never read: the renderer doesn't use it, and a shell can export it for another app.
 function resolveRendererAuthUrl({ isDevelopment, env = {}, runtimeEnv = {}, devEnvFiles = [] }) {
   if (!isDevelopment) return runtimeEnv.VITE_AUTH_URL || DEFAULT_AUTH_URL;
-  if (env.VITE_AUTH_URL) return env.VITE_AUTH_URL;
-  for (const values of devEnvFiles) {
-    if (values?.VITE_AUTH_URL) return values.VITE_AUTH_URL;
-  }
-  return DEFAULT_AUTH_URL;
+  const source = [env, ...devEnvFiles].find((values) => values?.VITE_AUTH_URL !== undefined);
+  return source?.VITE_AUTH_URL || DEFAULT_AUTH_URL;
 }
 
 // main.js loads .env files into process.env before anything asks for the auth URL,
@@ -53,16 +51,20 @@ function readDotenv(file) {
   }
 }
 
-// Files are read once per app root: Vite reads them only when the dev server starts.
-const filesByRoot = new Map();
+// Main reads the files once per launch (Vite restarts its dev server when one changes,
+// so an edit made while the app runs reaches main only at its next launch).
+let envFiles = null;
 function rendererEnvFiles(appRoot, isDevelopment) {
-  if (!filesByRoot.has(appRoot)) {
-    filesByRoot.set(appRoot, {
-      runtimeEnv: readJson(path.join(appRoot, "src", "dist", "runtime-env.json")),
-      devEnvFiles: isDevelopment ? DEV_ENV_FILES.map((n) => readDotenv(path.join(appRoot, n))) : [],
-    });
-  }
-  return filesByRoot.get(appRoot);
+  envFiles ??= {
+    runtimeEnv: readJson(path.join(appRoot, "src", "dist", "runtime-env.json")),
+    devEnvFiles: isDevelopment ? DEV_ENV_FILES.map((n) => readDotenv(path.join(appRoot, n))) : [],
+  };
+  return envFiles;
+}
+
+// Tests only: read the files again on the next call.
+function forgetRendererEnvFiles() {
+  envFiles = null;
 }
 
 // The auth server for main-process requests: the one the renderer signs in with.
@@ -79,6 +81,7 @@ function getRendererAuthUrl({ appRoot }) {
 module.exports = {
   DEFAULT_AUTH_URL,
   captureShellEnv,
+  forgetRendererEnvFiles,
   getRendererAuthUrl,
   getSessionUrl,
   resolveRendererAuthUrl,

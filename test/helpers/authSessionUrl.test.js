@@ -7,6 +7,7 @@ const path = require("node:path");
 const {
   DEFAULT_AUTH_URL,
   captureShellEnv,
+  forgetRendererEnvFiles,
   getRendererAuthUrl,
   getSessionUrl,
   resolveRendererAuthUrl,
@@ -17,7 +18,11 @@ const repoRoot = path.join(__dirname, "..", "..");
 // An app root with the given files, e.g. { ".env": "VITE_AUTH_URL=…" }.
 function appRootWith(t, files) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "auth-url-root-"));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  forgetRendererEnvFiles();
+  t.after(() => {
+    forgetRendererEnvFiles();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
   for (const [name, content] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     fs.writeFileSync(path.join(root, name), content);
@@ -112,6 +117,23 @@ test("the dev server's auth URL follows Vite's env precedence and never AUTH_URL
       isDevelopment: true,
       env: { AUTH_URL: "https://other-app.example" },
       runtimeEnv: stale,
+    }),
+    DEFAULT_AUTH_URL
+  );
+  // An empty value set earlier still wins, as in Vite's loadEnv, and reads as the default.
+  assert.equal(
+    resolveRendererAuthUrl({
+      isDevelopment: true,
+      env: { VITE_AUTH_URL: "" },
+      devEnvFiles: files,
+    }),
+    DEFAULT_AUTH_URL
+  );
+  assert.equal(
+    resolveRendererAuthUrl({
+      isDevelopment: true,
+      env: {},
+      devEnvFiles: [{ VITE_AUTH_URL: "" }, ...files],
     }),
     DEFAULT_AUTH_URL
   );
