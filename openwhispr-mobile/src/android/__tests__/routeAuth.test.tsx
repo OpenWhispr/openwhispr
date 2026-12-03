@@ -131,4 +131,21 @@ describe('Android /auth route', () => {
     expect(mockReplace).toHaveBeenCalledTimes(1);
     expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)');
   });
+
+  it('goes to the recorder once, though the user changes again as its plan arrives', () => {
+    mockAuthState = { user: null, isGuest: false };
+    mockParams = { reason: 'meeting', returnTo: 'meeting' };
+    const view = render(<AndroidAuthRoute />);
+    mockAuthState = {
+      user: { id: 'real-user', email: 'alex@example.com', isAnonymous: false, emailVerified: true },
+      isGuest: false,
+    };
+    view.rerender(<AndroidAuthRoute />);
+    mockAuthState = {
+      user: { id: 'real-user', email: 'alex@example.com', isAnonymous: false, emailVerified: true },
+      isGuest: false,
+    };
+    view.rerender(<AndroidAuthRoute />);
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+  });
 });

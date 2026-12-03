@@ -213,6 +213,32 @@ jest.mock('@/hooks/useMeetingLiveActivity', () => ({ useMeetingLiveActivity: jes
 jest.mock('@/android/shared/hooks/useMeetingLiveActivity', () =>
   jest.requireMock('@/hooks/useMeetingLiveActivity'),
 );
+let mockUsage: { isSubscribed: boolean } | null = null;
+let mockUsageOvertaken = false;
+let mockUsageListener: ((state: unknown) => void) | undefined;
+jest.mock('@/android/store/useUsageStore', () => {
+  const state = () => ({
+    usage: null,
+    ownerKey: null,
+    isLoading: mockUsageOvertaken,
+    load: async () =>
+      mockUsageOvertaken
+        ? { status: 'stale', usage: null }
+        : { status: 'loaded', usage: mockUsage },
+  });
+  return {
+    getUsageOwnerKey: () => 'owner:cookie',
+    useUsageStore: {
+      getState: state,
+      subscribe: (listener: (value: unknown) => void) => {
+        mockUsageListener = listener;
+        return () => {
+          mockUsageListener = undefined;
+        };
+      },
+    },
+  };
+});
 jest.mock('@/hooks/useSuperwallGate', () => ({
   useSuperwallGate: () => ({
     register: async ({ feature }: { feature: () => void }) => {
@@ -735,4 +761,47 @@ it('starts a meeting on a saved key without the paywall gate', async () => {
   expect(mockFeature).toBeUndefined();
   expect(mockCreateNote).toHaveBeenCalledTimes(1);
   expect(view.getByTestId('stop')).toBeTruthy();
+});
+
+it('starts a paid plan without the paywall, reading the plan of an account that just signed in', async () => {
+  mockUsage = { isSubscribed: true };
+  try {
+    const view = render(<MeetingRecordScreen />);
+    await act(async () => fireEvent.press(view.getByTestId('begin')));
+    expect(mockFeature).toBeUndefined();
+    expect(mockCreateNote).toHaveBeenCalledTimes(1);
+  } finally {
+    mockUsage = null;
+  }
+});
+
+it('still asks Superwall about a free plan on Cloud', async () => {
+  mockUsage = { isSubscribed: false };
+  try {
+    const view = render(<MeetingRecordScreen />);
+    await act(async () => fireEvent.press(view.getByTestId('begin')));
+    expect(mockFeature).toEqual(expect.any(Function));
+  } finally {
+    mockUsage = null;
+  }
+});
+
+it('waits for the plan load a sign-in started when it overtakes the start', async () => {
+  mockUsageOvertaken = true;
+  try {
+    const view = render(<MeetingRecordScreen />);
+    await act(async () => fireEvent.press(view.getByTestId('begin')));
+    expect(mockCreateNote).not.toHaveBeenCalled();
+    await act(async () =>
+      mockUsageListener?.({
+        usage: { isSubscribed: true },
+        ownerKey: 'owner:cookie',
+        isLoading: false,
+      }),
+    );
+    expect(mockFeature).toBeUndefined();
+    expect(mockCreateNote).toHaveBeenCalledTimes(1);
+  } finally {
+    mockUsageOvertaken = false;
+  }
 });
