@@ -82,7 +82,7 @@ export const SOURCE_GROUPS: {
   title: 'groupSpeechText' | 'groupSpeech' | 'groupText' | 'groupOwn';
   ids: Source[];
 }[] = [
-  { title: 'groupSpeechText', ids: ['openai', 'groq'] },
+  { title: 'groupSpeechText', ids: ['openai', 'groq', 'gemini'] },
   { title: 'groupSpeech', ids: ['deepgram', 'assemblyai'] },
   { title: 'groupText', ids: ['openrouter'] },
   { title: 'groupOwn', ids: ['custom'] },

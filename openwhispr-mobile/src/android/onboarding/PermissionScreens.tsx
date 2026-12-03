@@ -16,6 +16,7 @@ import {
   PillButton,
   Halo,
   Screen,
+  keepLastWordsTogether,
   onboardingColorsFor,
   useOnboardingColors,
   useOnboardingStyles,
@@ -26,6 +27,7 @@ import { BottomSheet, Group, ListRow, PillAction, TextAction } from '../settings
 import { CloseButton } from '../style/kit';
 import { appIcon } from './AppsScreen';
 import { makeStyles } from '../ThemeProvider';
+import { requestMicrophone } from './microphoneAccess';
 
 const EMPTY: BubbleStatus = {
   overlay: false,
@@ -92,6 +94,124 @@ function SettingCard({ header, label, on }: { header?: string; label: string; on
         <Toggle on={on} />
       </View>
     </View>
+  );
+}
+
+// Returning phones skip the practices, where the microphone is normally first asked for (Figma
+// 5648:7667). Allow opens Android's own dialog; once Android stops asking, Settings is the way.
+export function MicrophoneScreen({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
+  const t = useOnboardingT();
+  const s = useOnboardingStyles();
+  const p = useStyles();
+  const colors = useOnboardingColors();
+  const [access, setAccess] = useState<'ask' | 'denied' | 'blocked'>('ask');
+  const asking = useRef(false);
+  // Granting fires twice (the app returning to the front, then the request
+  // resolving); a second onNext would skip the step after this one.
+  const advanced = useRef(false);
+  const advance = useCallback(() => {
+    if (advanced.current) return;
+    advanced.current = true;
+    onNext();
+  }, [onNext]);
+  const status = useDictationStatus((next) => {
+    if (next.microphone) advance();
+  });
+  const allow = useCallback(async () => {
+    if (status.microphone) return advance();
+    if (asking.current) return;
+    asking.current = true;
+    try {
+      // Android reports a dismissed dialog, and a return from Settings with "Ask every time",
+      // the same as a permanent refusal, so the Settings state asks Android before sending
+      // anyone to Settings. A refusal from there, with or without a dialog, opens Settings.
+      const result = await requestMicrophone();
+      if (result === 'granted') return advance();
+      if (access === 'blocked' && result === 'blocked')
+        return AndroidDictation?.openSettings('app');
+      setAccess(result);
+    } catch {
+      // No activity to ask from (the app went to the background): leave the screen as it is.
+    } finally {
+      asking.current = false;
+    }
+  }, [access, advance, status.microphone]);
+  const steps = [
+    [t('microphoneBlockedStep1'), t('microphoneBlockedStep1Row'), t('microphoneBlockedStep1Value')],
+    [t('microphoneBlockedStep2'), t('microphoneBlockedStep2Row'), t('microphoneBlockedStep2Value')],
+  ];
+  return (
+    <Screen
+      onBack={onBack}
+      right={<PillButton label={t('skip')} onPress={advance} />}
+      footer={
+        <GlassButton
+          label={t(access === 'blocked' ? 'openSettings' : 'allowMicrophone')}
+          onPress={() => void allow()}
+        />
+      }
+    >
+      <AccentText center text={t('microphoneTitle')} />
+      <Text textBreakStrategy="balanced" style={[s.body, { textAlign: 'center' }]}>
+        {keepLastWordsTogether(
+          t(access === 'blocked' ? 'microphoneBlockedBody' : 'microphoneBody'),
+        )}
+      </Text>
+      {access === 'blocked' ? (
+        <View style={{ gap: 14 }}>
+          {steps.map(([title, row, value], index) => (
+            <View key={title} style={{ gap: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={p.number}>
+                  <Text
+                    style={{ color: colors.accent, fontSize: 13, fontFamily: AppFont.semibold }}
+                  >
+                    {index + 1}
+                  </Text>
+                </View>
+                <Text
+                  style={{ flex: 1, fontSize: 17, color: colors.ink, fontFamily: AppFont.medium }}
+                >
+                  {title}
+                </Text>
+              </View>
+              <View
+                style={{ paddingHorizontal: 16 }}
+                importantForAccessibility="no-hide-descendants"
+              >
+                <View style={p.settingCard}>
+                  <View style={p.settingRow}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={{ fontSize: 16, color: colors.ink }}>{row}</Text>
+                      <Text style={{ fontSize: 13, color: colors.tertiary }}>{value}</Text>
+                    </View>
+                    <Text style={{ fontSize: 18, color: colors.tertiary }}>›</Text>
+                  </View>
+                </View>
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : (
+        <>
+          <View
+            style={[s.center, { height: 118, marginTop: 8 }]}
+            importantForAccessibility="no-hide-descendants"
+          >
+            <Halo size={117.6} color="rgba(51,102,227,0.08)" />
+            <Halo size={89.6} color="rgba(51,102,227,0.16)" />
+            <BubbleIcon size={56} />
+          </View>
+          {access === 'denied' ? (
+            <View style={p.warning}>
+              <Text style={{ color: colors.amberInk, fontSize: 15, lineHeight: 21 }}>
+                {t('microphoneDenied')}
+              </Text>
+            </View>
+          ) : null}
+        </>
+      )}
+    </Screen>
   );
 }
 

@@ -4,7 +4,7 @@ import { Text } from '@/components/ui/Text';
 import { useHome } from '../home/kit';
 import { BottomSheet, TextAction, showToast, useSettings } from '../settings/kit';
 import { useKeyCheck, type KeyCheckResult, type KeyProviderId } from '../settings/keyCheck';
-import { KEY_PROVIDERS, maskKey, type SheetTask } from '../settings/ownKey';
+import { KEY_PROVIDERS, SHEET_TASKS, maskKey, type SheetTask } from '../settings/ownKey';
 import { isLiveProvider } from '../providers/liveMeeting';
 import {
   SOURCE_GROUPS,
@@ -34,6 +34,8 @@ import {
 const CAPABILITY: Record<Source, { row: FableKey; line?: FableKey }> = {
   openai: { row: 'capOpenai', line: 'lineOpenai' },
   groq: { row: 'capGroq', line: 'lineGroq' },
+  // Gemini runs what Groq runs: everything but meetings.
+  gemini: { row: 'capGroq', line: 'lineGroq' },
   deepgram: { row: 'capSpeech', line: 'lineSpeech' },
   assemblyai: { row: 'capSpeech', line: 'lineSpeech' },
   openrouter: { row: 'capText', line: 'lineText' },
@@ -60,17 +62,19 @@ function Capability({ t, tasks, line }: { t: FableT; tasks: SheetTask[]; line: s
   );
 }
 
-/** The button names the result: "Use for all 5 tasks", "Use for 3 tasks". */
+/** The button names the result: "Use for all 6 tasks", "Use for 3 tasks". */
 function buttonLabel(t: FableT, count: number) {
-  return count === 5 ? t('useForAll', { count }) : t('useForTasks', { count });
+  return count === SHEET_TASKS.length ? t('useForAll', { count }) : t('useForTasks', { count });
 }
 
-/** "OpenAI key added. It runs all 5 tasks." */
+/** "OpenAI key added. It runs all 6 tasks." */
 function addedMessage(t: FableT, source: Source, count: number): string {
   const provider = sourceName(source);
   if (source === 'custom') return count ? t('serverAddedRuns', { count }) : t('serverAdded');
   if (!count) return t('keyAdded', { provider });
-  return count === 5 ? t('keyAddedAll', { provider }) : t('keyAddedRuns', { provider, count });
+  return count === SHEET_TASKS.length
+    ? t('keyAddedAll', { provider })
+    : t('keyAddedRuns', { provider, count });
 }
 
 /** The grouped provider list that slides into the sheet (6C2): a card per group. */

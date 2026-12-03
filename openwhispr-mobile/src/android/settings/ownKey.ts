@@ -14,7 +14,7 @@ import {
 } from '@/services/providers/ProviderCredentials';
 import { dlog } from '@/android/lib/debugLog';
 import { LIVE_MODEL, isLiveProvider } from '../providers/liveMeeting';
-import { OPENROUTER_MODELS, RETIRING, TEXT_DEFAULT } from './androidModels';
+import { OPENROUTER_MODELS, RETIRING, textDefault } from './androidModels';
 import type { KeyProviderId } from './keyCheck';
 import { keySelection, setTask } from './processingDefault';
 
@@ -28,6 +28,7 @@ export type SheetTask = (typeof SHEET_TASKS)[number];
 export const KEY_PROVIDERS: { id: KeyProviderId; name: string; keyUrl: string }[] = [
   { id: 'openai', name: 'OpenAI', keyUrl: 'https://platform.openai.com/api-keys' },
   { id: 'groq', name: 'Groq', keyUrl: 'https://console.groq.com/keys' },
+  { id: 'gemini', name: 'Gemini', keyUrl: 'https://aistudio.google.com/apikey' },
   { id: 'deepgram', name: 'Deepgram', keyUrl: 'https://console.deepgram.com' },
   { id: 'assemblyai', name: 'AssemblyAI', keyUrl: 'https://www.assemblyai.com/dashboard' },
   { id: 'openrouter', name: 'OpenRouter', keyUrl: 'https://openrouter.ai/keys' },
@@ -44,7 +45,7 @@ export function providerModels(provider: string, task: MobileInferenceScope): st
   const models = definition.models
     .filter((model) => !model.legacy && !RETIRING.has(model.id))
     .map((model) => model.id);
-  const first = isTranscriptionScope(task) ? undefined : TEXT_DEFAULT[provider];
+  const first = isTranscriptionScope(task) ? undefined : textDefault(provider, task);
   return first && models.includes(first)
     ? [first, ...models.filter((model) => model !== first)]
     : models;

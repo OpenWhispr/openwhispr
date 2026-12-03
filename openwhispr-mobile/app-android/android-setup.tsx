@@ -1,13 +1,13 @@
 import { router } from 'expo-router';
 import { Onboarding } from '@/android/Onboarding';
-import { reportAndroidOnboardingDone } from '@/android/onboarding/accountOnboarding';
+import { rememberTourSeen } from '@/android/onboarding/onboardingMemory';
 export default function AndroidSetup() {
   return (
     <Onboarding
       onFinish={() => {
         localStorage.setItem('android-onboarding-done', 'true');
-        // The account remembers it, so a new phone or a reinstall skips the tour (F2).
-        void reportAndroidOnboardingDone();
+        // Auto Backup carries this, so a reinstall or a new phone skips the tour (F2).
+        rememberTourSeen();
         router.replace('/(tabs)/(record)');
       }}
     />

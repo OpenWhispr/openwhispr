@@ -13,6 +13,7 @@ import modelCatalog from '@/config/providerCatalog.json';
 import {
   isMobileProviderId,
   isTranscriptionScope,
+  platformTextProvider,
   platformTranscriptionProvider,
   providerDisplayName,
   type InferenceRoute,
@@ -185,16 +186,20 @@ function audioTooLargeError(limit = PROVIDER_AUDIO_LIMIT_BYTES): ProviderExecuti
   );
 }
 
+function missingCredential(route: ProviderRoute): ProviderExecutionError {
+  return new ProviderExecutionError(
+    'CREDENTIAL_MISSING',
+    `Configure credentials for ${providerDisplayName(route.providerId)}.`,
+  );
+}
+
 async function apiKeyForRoute(
   route: ProviderRoute,
   getCredential: ProviderExecutionDependencies['getCredential'],
 ): Promise<string | null> {
   if (!route.credentialRef) {
     if (route.providerId === 'custom') return null;
-    throw new ProviderExecutionError(
-      'CREDENTIAL_MISSING',
-      `Configure credentials for ${providerDisplayName(route.providerId)}.`,
-    );
+    throw missingCredential(route);
   }
   const expectedReference = await getProviderCredentialReference(route.providerId, route.endpoint);
   if (route.credentialRef !== expectedReference) {
@@ -205,10 +210,7 @@ async function apiKeyForRoute(
   }
   const credential = await getCredential(route.credentialRef);
   if (!credential) {
-    throw new ProviderExecutionError(
-      'CREDENTIAL_MISSING',
-      `Configure credentials for ${providerDisplayName(route.providerId)}.`,
-    );
+    throw missingCredential(route);
   }
   return credential.apiKey;
 }
@@ -424,8 +426,21 @@ async function requestChat(
   apiKey: string | null,
 ): Promise<string> {
   const { route } = input;
-  const modelConfig = catalogModelConfig(route.providerId, route.modelId);
   const conversation = [...(input.messages ?? []), { role: 'user' as const, content: input.text }];
+  // A provider with its own client (registered by the platform) takes the conversation itself.
+  const platform = platformTextProvider(route.providerId);
+  if (platform) {
+    if (!apiKey) throw missingCredential(route);
+    return platform.complete({
+      apiKey,
+      modelId: route.modelId,
+      scope: route.scope,
+      systemPrompt: input.systemPrompt,
+      messages: conversation,
+      signal: input.signal,
+    });
+  }
+  const modelConfig = catalogModelConfig(route.providerId, route.modelId);
   const response = await safeRequest(
     dependencies,
     route,
@@ -454,17 +469,13 @@ async function transcribe(
 ): Promise<{ text: string; duration: number }> {
   const { route } = input;
   const { endpoint, apiKey } = await prepareRoute(route, dependencies.getCredential);
-  const size = await dependencies.fileSize(input.audioUri);
-  const limit = providerAudioLimitBytes(route.providerId);
-  if (size !== undefined && size > limit) throw audioTooLargeError(limit);
   // A provider with its own client (registered by the platform) takes the file itself.
   const platform = platformTranscriptionProvider(route.providerId);
+  const limit = providerAudioLimitBytes(route.providerId);
+  const size = await dependencies.fileSize(input.audioUri);
+  if (size !== undefined && size > limit) throw audioTooLargeError(limit);
   if (platform) {
-    if (!apiKey)
-      throw new ProviderExecutionError(
-        'CREDENTIAL_MISSING',
-        `Configure credentials for ${providerDisplayName(route.providerId)}.`,
-      );
+    if (!apiKey) throw missingCredential(route);
     return platform.transcribe({
       apiKey,
       modelId: route.modelId,

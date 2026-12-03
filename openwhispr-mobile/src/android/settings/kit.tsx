@@ -24,6 +24,7 @@ import type { Scheme } from '../theme';
 import { useNavigationBar, useNavigationBarCanvas } from '../navigationBar';
 import { themeFor, useTheme, type AndroidTheme } from '../ThemeProvider';
 import { useKeyboardHeight } from '@/android/shared/hooks/useKeyboardHeight';
+import { AppFont } from '@/android/shared/lib/fonts';
 import { TAB_BAR_HEIGHT } from '../tabBar';
 
 /** Figma "Android · Settings" tokens on top of the shared Home tokens, for a theme. */
@@ -555,7 +556,7 @@ export function PillAction({
           <Text
             style={
               primary
-                ? { color, fontSize: 17, lineHeight: 22, fontWeight: '700' }
+                ? { color, fontSize: 17, lineHeight: 22, fontFamily: AppFont.medium }
                 : [type.subhead, { color, lineHeight: 22, fontWeight: '500' }]
             }
           >

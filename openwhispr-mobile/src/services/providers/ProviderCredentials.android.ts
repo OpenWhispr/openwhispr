@@ -60,9 +60,10 @@ const BUILT_IN_REFERENCES: readonly string[] = [
     ...modelCatalog.cloudProviders.map((provider) => provider.id),
     ...modelCatalog.transcriptionProviders.map((provider) => provider.id),
     'openrouter',
-    // Android's own transcription clients (registerTranscriptionProvider).
+    // Android's own clients (registerTranscriptionProvider, registerTextProvider).
     'deepgram',
     'assemblyai',
+    'gemini',
   ]),
 ].map((providerId) => `provider.${providerId}`);
 const changeListeners = new Set<CredentialChangeListener>();

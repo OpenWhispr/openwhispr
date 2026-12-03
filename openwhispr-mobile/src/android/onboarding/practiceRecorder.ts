@@ -1,4 +1,3 @@
-import { PermissionsAndroid } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { AndroidDictation } from '../../../modules/android-dictation/src';
 import { ReasoningService } from '@/android/reasoning/ReasoningService';
@@ -83,16 +82,7 @@ export function practiceFailure(
   return t(hold ? 'practiceFailedHold' : 'practiceFailed');
 }
 
-export type MicAccess = 'granted' | 'denied' | 'blocked';
-
-// Android's own dialog ("While using the app / Only this time / Don't allow").
-export async function requestMicrophone(): Promise<MicAccess> {
-  const permission = PermissionsAndroid.PERMISSIONS.RECORD_AUDIO;
-  if (await PermissionsAndroid.check(permission)) return 'granted';
-  const result = await PermissionsAndroid.request(permission);
-  if (result === PermissionsAndroid.RESULTS.GRANTED) return 'granted';
-  return result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN ? 'blocked' : 'denied';
-}
+export { requestMicrophone, type MicAccess } from './microphoneAccess';
 
 // The native module keeps one in-app recording. "Already active" there means a recording nothing
 // here owns any more: a practice screen that unmounted, or was rebuilt by a sign-in, while its start
