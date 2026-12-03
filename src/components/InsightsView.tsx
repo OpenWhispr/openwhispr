@@ -295,7 +295,6 @@ function UsageDashboard({ summary }: { summary: AnalyticsSummary | null }) {
           {t("controlPanel.loading")}
         </p>
       )}
-      {/* The two totals lead; the rates and counts behind them sit in the row below. */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
         <MetricCard
           icon={Mic2}
