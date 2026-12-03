@@ -1278,6 +1278,7 @@ describe('NoteEditorScreen body tabs', () => {
               onPhone: true,
               retrying: false,
               speakerModel: false,
+              summary: true,
               part: { done: 3, total: 8 },
             },
           },

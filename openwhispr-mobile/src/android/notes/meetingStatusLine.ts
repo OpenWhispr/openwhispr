@@ -16,7 +16,11 @@ export function meetingStatusLine(
     const step =
       work.stage === 'transcribing'
         ? t(work.onPhone ? 'rowTranscribingOnPhone' : 'rowTranscribing')
-        : t(work.stage === 'speakers' ? 'rowSeparatingSpeakers' : 'rowWritingSummary');
+        : t(
+            work.stage === 'summary' && work.summary
+              ? 'rowWritingSummary'
+              : 'rowSeparatingSpeakers',
+          );
     const part =
       work.stage === 'transcribing' && work.part
         ? t('partOf', { done: Math.max(1, work.part.done), total: work.part.total })

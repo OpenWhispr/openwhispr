@@ -101,6 +101,7 @@ describe('meetingStatusLine (Figma R3·4)', () => {
           onPhone: true,
           retrying: false,
           speakerModel: false,
+          summary: true,
           part: { done: 3, total: 8 },
         },
         t,
@@ -117,5 +118,28 @@ describe('meetingStatusLine (Figma R3·4)', () => {
       accent: false,
     });
     expect(meetingStatusLine(meeting('done'), null, t)).toBeNull();
+  });
+});
+
+it('shows the summary step only when a summary will be written', async () => {
+  let finish!: () => void;
+  const done = runMeetingWork(9, () => new Promise<void>((resolve) => (finish = resolve)), {
+    onPhone: true,
+    willSummarize: async () => false,
+  });
+  await act(async () => undefined);
+  expect(useMeetingWork.getState().jobs[9].summary).toBe(false);
+  mockStatus = 'done';
+  act(() => jest.advanceTimersByTime(400));
+  expect(
+    meetingStatusLine(
+      { id: 9, noteType: 'meeting', sourceFile: 'f', transcriptionStatus: 'done' } as Note,
+      useMeetingWork.getState().jobs[9],
+      t,
+    ),
+  ).toEqual({ text: 'rowSeparatingSpeakers', accent: true });
+  await act(async () => {
+    finish();
+    await done;
   });
 });

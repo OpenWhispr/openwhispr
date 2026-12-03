@@ -218,6 +218,8 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
     const getNoteSegments = useNotesStore((s) => s.getNoteSegments);
     const getNoteSpeakers = useNotesStore((s) => s.getNoteSpeakers);
     const retryMeetingTranscription = useNotesStore((s) => s.retryMeetingTranscription);
+    const willSummarizeMeeting = useNotesStore((s) => s.willSummarizeMeeting);
+    const isDiarizerModelDownloading = useNotesStore((s) => s.isDiarizerModelDownloading);
     const renameSpeaker = useNotesStore((s) => s.renameSpeaker);
     const mergeSpeakers = useNotesStore((s) => s.mergeSpeakers);
     const confirmSpeakerSuggestion = useNotesStore((s) => s.confirmSpeakerSuggestion);
@@ -1154,12 +1156,19 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
         runMeetingWork(note.id, () => retryMeetingTranscription(note.id), {
           retrying,
           onPhone: meetingOnPhone,
-          speakerModelLoading: () => useNotesStore.getState().isDiarizerModelDownloading(),
+          speakerModelLoading: isDiarizerModelDownloading,
+          willSummarize: willSummarizeMeeting ? () => willSummarizeMeeting(note.id) : undefined,
         }).catch(() => {
           // The note is `failed` now, and its card offers Try again.
         });
       },
-      [meetingOnPhone, note, retryMeetingTranscription],
+      [
+        isDiarizerModelDownloading,
+        meetingOnPhone,
+        note,
+        retryMeetingTranscription,
+        willSummarizeMeeting,
+      ],
     );
 
     const handleRetryTranscript = useCallback(async () => {

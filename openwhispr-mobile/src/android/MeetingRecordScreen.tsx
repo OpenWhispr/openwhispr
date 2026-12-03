@@ -483,6 +483,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     runMeetingWork(run.noteId, () => runMeetingPipeline(run.noteId, uri, run.expected), {
       onPhone: true,
       speakerModelLoading: () => useNotesStore.getState().isDiarizerModelDownloading(),
+      willSummarize: () => useNotesStore.getState().willSummarizeMeeting(run.noteId),
     })
       .then(() => {
         run.context.checkpoint();

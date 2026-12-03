@@ -229,6 +229,7 @@ export function startMeetingRecoveryOnce(): void {
               retrying: true,
               onPhone: note?.isPrivate === 1 || meetingOnDevice(),
               speakerModelLoading: () => useNotesStore.getState().isDiarizerModelDownloading(),
+              willSummarize: () => useNotesStore.getState().willSummarizeMeeting(noteId),
             },
           );
         },

@@ -129,6 +129,8 @@ export interface NotesStore {
   resolveConflictUseServer: (noteId: number) => void;
   createMeetingNote: (context?: number | CreateMeetingNoteContext) => Note;
   transitionStatus: (noteId: number, to: TranscriptionStatus) => void;
+  /** Whether finishing this meeting will write its summary (Cloud or a text model on the phone). */
+  willSummarizeMeeting: (noteId: number) => Promise<boolean>;
   runMeetingPipeline: (
     noteId: number,
     wavUri: string,
@@ -365,6 +367,20 @@ export function createNotesStore(
     return !!note && !note.deletedAt && note.noteType === 'meeting' && note.isPrivate !== 1;
   };
 
+  /** Where a meeting's summary can be written now: Cloud, this phone, or neither (none is written). */
+  const meetingSummaryRoute = async (note: Note) => {
+    const routing = { isPrivateNote: note.isPrivate === 1 };
+    const canUseCloud = canUseCloudForMeetingNote(note);
+    const notesMode = useConfigStore.getState().config?.inference?.notes?.mode;
+    // On-Device notes take the chunked local path: a whole meeting rarely fits
+    // the on-device context in one request.
+    const canUseLocal =
+      notesMode === 'local'
+        ? (await getLocalReasoningReadiness()).status === 'ready'
+        : (notesMode !== 'providers' || !canUseCloud) && (await shouldUseLocalReasoning(routing));
+    return { canUseCloud, canUseLocal, notesMode };
+  };
+
   const autoGenerateMeetingNotes = async (
     noteId: number,
     checkpoint: () => void = () => {},
@@ -402,14 +418,7 @@ export function createNotesStore(
     if (!generationInput.trim() || note.enhancedAtContentHash === contentHash) return;
 
     const routing = { isPrivateNote: note.isPrivate === 1 };
-    const canUseCloud = canUseCloudForMeetingNote(note);
-    const notesMode = useConfigStore.getState().config?.inference?.notes?.mode;
-    // On-Device notes take the chunked local path: a whole meeting rarely fits
-    // the on-device context in one request.
-    const canUseLocal =
-      notesMode === 'local'
-        ? (await getLocalReasoningReadiness()).status === 'ready'
-        : (notesMode !== 'providers' || !canUseCloud) && (await shouldUseLocalReasoning(routing));
+    const { canUseCloud, canUseLocal, notesMode } = await meetingSummaryRoute(note);
     checkpoint();
     const systemPrompt = buildActionSystemPrompt({
       actionPrompt: action.prompt,
@@ -826,6 +835,15 @@ export function createNotesStore(
       assertTransition(from, to); // throws on an illegal jump
       notesRepository.setTranscriptionStatus(noteId, to);
       get().loadNotes();
+    },
+
+    willSummarizeMeeting: async (noteId) => {
+      const note = notesRepository.getNoteById(noteId);
+      if (!note || note.deletedAt || note.noteType !== 'meeting' || note.enhancedContent?.trim())
+        return false;
+      if (!notesRepository.getActions().find(isDefaultGenerateNotesAction)) return false;
+      const { canUseCloud, canUseLocal } = await meetingSummaryRoute(note);
+      return canUseCloud || canUseLocal;
     },
 
     runMeetingPipeline: async (noteId, wavUri, expectedSpeakerCount, options) => {

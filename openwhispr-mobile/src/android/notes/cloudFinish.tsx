@@ -231,10 +231,12 @@ export function MeetingWorkCard({ work }: { work: MeetingWork }) {
               : t('separatingSpeakers')
         }
       />
-      <Step
-        state={summary}
-        label={summary === 'active' ? t('writingSummaryNow') : t('writingSummary')}
-      />
+      {work.summary ? (
+        <Step
+          state={summary}
+          label={summary === 'active' ? t('writingSummaryNow') : t('writingSummary')}
+        />
+      ) : null}
       <Shimmer lines={5} />
     </View>
   );

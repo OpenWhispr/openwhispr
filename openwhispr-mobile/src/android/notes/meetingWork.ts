@@ -17,6 +17,8 @@ export type MeetingWork = {
   onPhone: boolean;
   /** Separating speakers is waiting for the speaker model to finish downloading. */
   speakerModel: boolean;
+  /** A summary will be written at the end; without one the card shows no summary step. */
+  summary: boolean;
 };
 
 export const useMeetingWork = create<{ jobs: Record<number, MeetingWork> }>(() => ({ jobs: {} }));
@@ -55,7 +57,13 @@ export function isMeetingWorkRunning(noteId: number): boolean {
 export function runMeetingWork(
   noteId: number,
   work: () => Promise<void>,
-  options: { retrying?: boolean; onPhone: boolean; speakerModelLoading?: () => boolean },
+  options: {
+    retrying?: boolean;
+    onPhone: boolean;
+    speakerModelLoading?: () => boolean;
+    /** Whether the summary will be written (Cloud or a text model on the phone). */
+    willSummarize?: () => Promise<boolean>;
+  },
 ): Promise<void> {
   const existing = running.get(noteId);
   if (existing) return existing;
@@ -67,9 +75,14 @@ export function runMeetingWork(
         retrying: options.retrying ?? false,
         onPhone: options.onPhone,
         speakerModel: false,
+        summary: false,
       },
     },
   }));
+  options
+    .willSummarize?.()
+    .then((summary) => update(noteId, { summary }))
+    .catch(() => undefined);
   // The phone decodes one recording at a time, so its progress belongs to the job transcribing.
   const { dictationEvents } =
     require('../../../modules/android-dictation/src') as typeof import('../../../modules/android-dictation/src');
