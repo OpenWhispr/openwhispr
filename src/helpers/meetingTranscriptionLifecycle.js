@@ -53,6 +53,7 @@ function createMeetingTranscriptionLifecycle({
     if (session.stopPromise) return session.stopPromise;
 
     session.stopRequested = true;
+    session.startController.abort();
     session.state = "stopping";
     session.stopPromise = enqueue(async () => {
       try {
@@ -65,7 +66,8 @@ function createMeetingTranscriptionLifecycle({
     return session.stopPromise;
   };
 
-  const startSession = ({ sessionId, ownerWebContents, options }) => {
+  // `onQueued` runs once the session is registered, from when a stop can find it.
+  const startSession = ({ sessionId, ownerWebContents, options, onQueued }) => {
     // A renderer that reloads mid-recording forgets its session while this side
     // keeps capturing. The same owner asking to start again can only mean that,
     // so retire its stale sessions instead of refusing every start until restart.
@@ -91,6 +93,7 @@ function createMeetingTranscriptionLifecycle({
       sessionId,
       ownerWebContents,
       state: "queued",
+      startController: new AbortController(),
       startSucceeded: false,
       stopRequested: false,
       stopPromise: null,
@@ -107,7 +110,12 @@ function createMeetingTranscriptionLifecycle({
 
       session.state = "starting";
       try {
-        const result = await start({ sessionId, ownerWebContents, options });
+        const result = await start({
+          sessionId,
+          ownerWebContents,
+          options,
+          signal: session.startController.signal,
+        });
         session.startSucceeded = result?.success === true;
         if (!session.startSucceeded) {
           removeSession(session);
@@ -141,11 +149,26 @@ function createMeetingTranscriptionLifecycle({
     if (ownerWebContents?.isDestroyed?.()) {
       handleOwnerLoss();
     }
+    onQueued?.();
 
     return startPromise;
   };
 
-  return { startSession, stopSession, runModelFileOperation: enqueue };
+  // Quitting ends a start still connecting (or retrying), so it can't go live
+  // after the quit has closed out the audit log.
+  const stopStartingSessions = (reason) =>
+    Promise.allSettled(
+      [...sessions.values()]
+        .filter((session) => session.state === "queued" || session.state === "starting")
+        .map((session) => stopSession(session.sessionId, reason))
+    );
+
+  return {
+    startSession,
+    stopSession,
+    stopStartingSessions,
+    runModelFileOperation: enqueue,
+  };
 }
 
 module.exports = createMeetingTranscriptionLifecycle;

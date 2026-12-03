@@ -331,6 +331,8 @@ export interface ActiveAccountScope {
 export interface NoteWriteGuard {
   accountId: string | null;
   authGeneration: number;
+  /** Allows same-account bearer token renewal while still rejecting sign-out or account change. */
+  allowTokenRotation?: boolean;
 }
 
 // What main's database is scoped to: the signed-in account (null signed out),
@@ -1789,6 +1791,10 @@ export type AgentVoiceState = "idle" | "recording" | "transcribing";
 /** A conversational wake-word command, sent from the dictation window to the agent window. */
 export interface AgentWindowCommand {
   text: string;
+  /** Where the command's text inference was routed when it was spoken (`inferenceRoutingKey`). */
+  inferenceRoute?: string;
+  /** The originating workspace when the command was spoken, checked again before dispatch. */
+  workspaceId?: string | null;
   /** Base64 screenshot without a data-URL prefix. */
   attachment: { image: string; mediaType: string } | null;
   /** Text selected in another app when the command was spoken. */
@@ -2236,7 +2242,9 @@ declare global {
           updated_by_user_id?: string | null;
           left_team?: number;
         },
-        options?: { undoable: true; expected: NoteItem; turn?: string; writeGuard?: NoteWriteGuard }
+        options?:
+          | { undoable: true; expected: NoteItem; turn?: string; writeGuard?: NoteWriteGuard }
+          | { undoable?: false; writeGuard: NoteWriteGuard }
       ) => Promise<NoteMutationResult>;
       getNoteUndos: () => Promise<Array<{ token: string; noteId: number; title: string }>>;
       claimNoteUndo: (token: string) => Promise<boolean>;
@@ -2809,7 +2817,7 @@ declare global {
         config: any
       ) => Promise<{ success: boolean; text?: string } & Partial<IpcErrorFields>>;
 
-      // Enterprise reasoning (Bedrock, Azure, Vertex)
+      // Enterprise reasoning (Bedrock, Azure, Vertex, Managed Anthropic)
       processEnterpriseReasoning: (
         text: string,
         modelId: string,
@@ -2819,6 +2827,7 @@ declare global {
         success: boolean;
         text?: string;
         error?: string;
+        code?: string;
         messageKey?: string;
         messageParams?: Record<string, string | number>;
         action?: string;
@@ -2832,14 +2841,21 @@ declare global {
           underlyingError?: string;
         };
       }>;
-      cancelEnterpriseReasoning?: () => void;
+      cancelEnterpriseReasoning?: (requestId?: string) => void;
       enterpriseStreamStart?: (payload: {
         streamId: string;
         provider: string;
         modelId: string;
         config: Record<string, unknown>;
         options: Record<string, unknown>;
-      }) => Promise<{ success: boolean; error?: string }>;
+      }) => Promise<{
+        success: boolean;
+        error?: string;
+        code?: string;
+        messageKey?: string;
+        messageParams?: Record<string, string>;
+        retryable?: boolean;
+      }>;
       enterpriseStreamCancel?: (streamId: string) => Promise<void>;
       onEnterpriseStreamPart?: (
         callback: (payload: {
@@ -2847,6 +2863,10 @@ declare global {
           part?: unknown;
           done?: boolean;
           error?: string;
+          code?: string;
+          messageKey?: string;
+          messageParams?: Record<string, string>;
+          retryable?: boolean;
         }) => void
       ) => () => void;
       listBedrockModels?: (config: Record<string, unknown>) => Promise<{
@@ -4099,6 +4119,10 @@ declare global {
           speakerIndexBase?: number;
         } & PolicyFailureMetadata
       >;
+      /** "accepted": main registered the start, so a stop can cancel it; "retrying": a fresh connection attempt follows. */
+      onMeetingTranscriptionStartProgress?: (
+        callback: (sessionId: string, phase: "accepted" | "retrying") => void
+      ) => () => void;
       checkMeetingRecordingStart?: (options: {
         noteId: number | null;
         sessionId: string;

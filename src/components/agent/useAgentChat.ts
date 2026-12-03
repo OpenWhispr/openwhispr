@@ -72,6 +72,7 @@ export function useAgentChat({
     persistence,
     streaming,
     createConversation,
+    inferenceScope: "dictationAgent",
     onSendingChange: setSubmissionInFlight,
   });
   // An answer to a card left from an earlier turn goes on as a message of the app's.

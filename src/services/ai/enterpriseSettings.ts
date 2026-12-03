@@ -1,30 +1,33 @@
 import i18n from "../../i18n";
 import { getSettings, LLM_ENTERPRISE_POLICY_PROVIDER_IDS } from "../../stores/settingsStore";
 import { usePolicyStore } from "../../stores/policyStore";
-import type { EnterpriseProvider } from "../../models/ModelRegistry";
+import type { EnterpriseTextProvider } from "../../models/ModelRegistry";
 import type { InferenceScope } from "../../config/inferenceScopes";
 import type { ManagedEnterpriseRequestContext } from "../../types/enterpriseIdentity";
 import {
+  effectiveSetupMode,
   getManagedScopeResolution,
   useEnterpriseIdentityStore,
 } from "../../stores/enterpriseIdentityStore";
 
-export type EnterpriseCallSettings = {
-  apiKey: string;
-  bedrockRegion: string;
-  bedrockProfile: string;
-  bedrockAccessKeyId: string;
-  bedrockSecretAccessKey: string;
-  bedrockSessionToken: string;
-  azureEndpoint: string;
-  azureApiVersion: string;
-  vertexProject: string;
-  vertexLocation: string;
-  managedContext?: ManagedEnterpriseRequestContext;
-};
+export type EnterpriseCallSettings =
+  | { managedContext: ManagedEnterpriseRequestContext }
+  | {
+      apiKey: string;
+      bedrockRegion: string;
+      bedrockProfile: string;
+      bedrockAccessKeyId: string;
+      bedrockSecretAccessKey: string;
+      bedrockSessionToken: string;
+      azureEndpoint: string;
+      azureApiVersion: string;
+      vertexProject: string;
+      vertexLocation: string;
+      managedContext?: ManagedEnterpriseRequestContext;
+    };
 
 export function getEnterpriseCallSettings(
-  provider: EnterpriseProvider,
+  provider: EnterpriseTextProvider,
   inferenceScope: InferenceScope
 ): EnterpriseCallSettings {
   const s = getSettings();
@@ -57,13 +60,22 @@ export function getEnterpriseCallSettings(
           accountId: managedState.accountId,
           workspaceId: managedState.workspaceId,
           authGeneration: managedState.authGeneration,
-          setupMode: s.enterpriseSetupMode,
+          setupMode: effectiveSetupMode(s.enterpriseSetupMode, inferenceScope),
           inferenceScope,
           provider: resolution.provider,
           generation: managedState.config.generation,
           providerVersion: resolution.record.version,
         }
       : undefined;
+  if (provider === "anthropic") {
+    if (managedContext?.provider !== "anthropic") {
+      throw Object.assign(new Error(i18n.t("common.policyAiProcessingRestricted")), {
+        code: "POLICY_RESTRICTED",
+        messageKey: "common.policyAiProcessingRestricted",
+      });
+    }
+    return { managedContext };
+  }
   return {
     apiKey: provider === "azure" ? s.azureApiKey : provider === "vertex" ? s.vertexApiKey : "",
     bedrockRegion: s.bedrockRegion,

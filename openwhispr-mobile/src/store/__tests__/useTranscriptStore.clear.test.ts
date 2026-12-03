@@ -5,8 +5,19 @@ jest.mock('@/lib/keyboardInferenceRoute', () => ({
   clearKeyboardProviderRecovery: mockClearKeyboardProviderRecovery,
 }));
 const mockAppGroupGetItem = jest.fn((_key: string): string | null => null);
+const mockAppGroupRemoveItem = jest.fn();
 jest.mock('../../../modules/app-group-storage/src', () => ({
-  AppGroupStorage: { getItem: mockAppGroupGetItem },
+  AppGroupStorage: { getItem: mockAppGroupGetItem, removeItem: mockAppGroupRemoveItem },
+  APP_GROUP_KEYS: {
+    KEYBOARD_RECORDING_JOB_ID: 'keyboard_recording_job_id',
+    KEYBOARD_RECORDING_ACTIVE: 'keyboard_recording_active',
+    KEYBOARD_ORPHANED_RAW_TRANSCRIPT: 'keyboard_orphaned_raw_transcript',
+    KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID: 'keyboard_orphaned_raw_transcript_job_id',
+    KEYBOARD_ORPHANED_TRANSCRIPT_CLEANED_JOB_ID: 'keyboard_orphaned_transcript_cleaned_job_id',
+  },
+}));
+jest.mock('@/lib/keyboardDirectOutbox', () => ({
+  clearKeyboardDirectOutbox: jest.fn(async () => undefined),
 }));
 const mockGetTranscripts = jest.fn();
 const mockSaveTranscripts = jest.fn();
@@ -125,7 +136,11 @@ describe('useTranscriptStore.clearTranscripts', () => {
 
   it('drops interrupted provider jobs, leaving running and keyboard-owned ones', async () => {
     mockAppGroupGetItem.mockImplementation((key: string) =>
-      key === 'keyboard_recording_job_id' ? 'keyboard-job' : null,
+      key === 'keyboard_recording_job_id'
+        ? 'keyboard-job'
+        : key === 'keyboard_recording_active'
+          ? '1'
+          : null,
     );
     mockListPendingProviderRecoveryJobs.mockReturnValue([
       { jobId: 'interrupted', audioUri: 'file://docs/transcript-audio/interrupted.wav' },

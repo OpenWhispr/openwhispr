@@ -1,4 +1,5 @@
 import {
+  clearKeyboardDirectOutbox,
   drainKeyboardDirectOutbox,
   startKeyboardDirectOutbox,
   type OutboxDeps,
@@ -598,5 +599,53 @@ describe('drainKeyboardDirectOutbox', () => {
       failed: 0,
       dropped: 0,
     });
+  });
+});
+
+describe('clearKeyboardDirectOutbox', () => {
+  it('removes completed, failed, and pending dictations with their audio while keeping model logs', async () => {
+    const h = harness({
+      'local-model.log': 'model log\n',
+      'job-completed.json': JSON.stringify(record({ jobId: 'job-completed', status: 'completed' })),
+      'job-failed.json': JSON.stringify(record({ jobId: 'job-failed', status: 'failed' })),
+      'job-failed.m4a': 'audio',
+      'job-pending.json': JSON.stringify(
+        record({ jobId: 'job-pending', status: 'pending', startedAtMs: NOW - 2 * MINUTE }),
+      ),
+      'job-pending.pcm': 'raw',
+      'job-pending.wav': 'wav',
+      'job-pending.partial.m4a': 'partial',
+    });
+
+    await clearKeyboardDirectOutbox(h.deps.files);
+
+    expect(h.disk).toEqual({ 'local-model.log': 'model log\n' });
+  });
+
+  it('cancels an in-flight startKeyboardDirectOutbox drain so cleared dictations are not written back', async () => {
+    mockList.mockReset();
+    mockRead.mockReset();
+    mockSave.mockReset();
+    let finishListing!: (names: string[]) => void;
+    mockList
+      .mockImplementationOnce(
+        () =>
+          new Promise<string[]>((resolve) => {
+            finishListing = resolve;
+          }),
+      )
+      .mockResolvedValueOnce([]);
+    mockRead.mockResolvedValueOnce(JSON.stringify(record({ jobId: 'job-1', userId: 'u1' })));
+    mockActiveUserId = 'u1';
+
+    const stop = startKeyboardDirectOutbox();
+    try {
+      await clearKeyboardDirectOutbox();
+      finishListing(['job-1.json']);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(mockSave).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
   });
 });

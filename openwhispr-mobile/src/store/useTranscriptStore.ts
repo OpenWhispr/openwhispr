@@ -1,5 +1,5 @@
 import { isProviderJobActive } from '@/lib/providerJobActivity';
-import { AppGroupStorage } from '../../modules/app-group-storage/src';
+import { APP_GROUP_KEYS, AppGroupStorage } from '../../modules/app-group-storage/src';
 import { create } from 'zustand';
 import {
   listPendingProviderRecoveryJobs,
@@ -18,9 +18,11 @@ import {
   RETAINED_AUDIO_MAX_AGE_MS,
   transcriptAudioExists,
 } from '@/lib/transcriptAudio';
+import { useHandoffStore } from '@/store/useHandoffStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { snapshotTextInference, snapshotTranscriptionJob } from '@/lib/inferenceRouting';
 import { logTranscriptionCompleted } from '@/lib/appsflyer';
+import { getErrorMessage } from '@/lib/utils';
 import type { KeyboardTone, Transcript, TranscriptionProvider } from '../types';
 import { StorageService } from '../services/storage/StorageService';
 
@@ -92,6 +94,35 @@ function keyboardTranslationTargetFor(jobId: string): string | undefined {
   return readKeyboardTranslationSnapshot(jobId) ?? undefined;
 }
 
+// Lazy: keyboardDirectOutbox imports useTranscriptStore at module load time.
+function clearDirectOutbox(): Promise<void> {
+  const { clearKeyboardDirectOutbox } =
+    require('@/lib/keyboardDirectOutbox') as typeof import('@/lib/keyboardDirectOutbox');
+  return clearKeyboardDirectOutbox();
+}
+
+function deleteAudioBestEffort(uri: string | undefined, message: string): Promise<void> {
+  return deleteManagedTranscriptAudio(uri).catch((cleanupError) => {
+    if (__DEV__) {
+      console.warn(`[transcripts] ${message}:`, cleanupError);
+    }
+  });
+}
+
+// Audio files actively being transcoded or uploaded by retryTranscript(), so
+// clearTranscripts() doesn't unlink them mid-flight; the retry cleans up when it settles.
+const activeRetryAudioUris = new Map<string, number>();
+
+function retainActiveRetryAudio(uri: string): void {
+  activeRetryAudioUris.set(uri, (activeRetryAudioUris.get(uri) ?? 0) + 1);
+}
+
+function releaseActiveRetryAudio(uri: string): void {
+  const next = (activeRetryAudioUris.get(uri) ?? 0) - 1;
+  if (next > 0) activeRetryAudioUris.set(uri, next);
+  else activeRetryAudioUris.delete(uri);
+}
+
 // A raw transcript recovered after an interruption skips the steps that ran after it, translation
 // included, so the row says the text wasn't translated either.
 function recoveredRawWarning(translationTarget: string | undefined): string {
@@ -124,7 +155,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       const now = Date.now();
       const loaded = (await StorageService.getTranscripts()).map(normalizeTranscript);
       const pendingJobs = listPendingProviderRecoveryJobs();
-      const activeKeyboardJobId = AppGroupStorage.getItem('keyboard_recording_job_id');
+      const activeKeyboardJobId = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID);
       const recoveredJobIds: string[] = [];
       for (const job of pendingJobs) {
         // The keyboard handoff owns insertion and cleanup for its active job.
@@ -409,6 +440,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       let mimeType = current.audioMimeType;
 
       set({ isLoading: true, error: null });
+      retainActiveRetryAudio(current.audioUrl);
       try {
         if (provider === 'local' && !isWavAudioFile(current) && AudioTools.isAvailable()) {
           const transcoded = await AudioTools.transcodeToWav(current.audioUrl);
@@ -467,7 +499,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           updatedAt: Date.now(),
         };
         await exclusive(async () => {
-          const transcripts = get().transcripts.map((t) => (t.id === id ? updated : t));
+          const existing = get().transcripts;
+          if (!existing.some((t) => t.id === id)) {
+            set({ isLoading: false });
+            return;
+          }
+          const transcripts = existing.map((t) => (t.id === id ? updated : t));
           await StorageService.saveTranscripts(transcripts);
           set({ transcripts, isLoading: false });
         });
@@ -479,11 +516,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
         }
         // Release the retained audio once the completed state is persisted, the
         // same way a first-pass success does.
-        await deleteManagedTranscriptAudio(current.audioUrl).catch((cleanupError) => {
-          if (__DEV__) {
-            console.warn('[transcripts] failed to release retained audio:', cleanupError);
-          }
-        });
+        await deleteAudioBestEffort(current.audioUrl, 'failed to release retained audio');
         return updated;
       } catch (error) {
         const updated: Transcript = {
@@ -503,13 +536,26 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           retryCount,
           updatedAt: Date.now(),
         };
+        let rowStillExists = false;
         await exclusive(async () => {
-          const transcripts = get().transcripts.map((t) => (t.id === id ? updated : t));
+          const existing = get().transcripts;
+          rowStillExists = existing.some((t) => t.id === id);
+          if (!rowStillExists) {
+            set({ isLoading: false });
+            return;
+          }
+          const transcripts = existing.map((t) => (t.id === id ? updated : t));
           await StorageService.saveTranscripts(transcripts);
           set({ transcripts, isLoading: false });
         });
+        // If history was cleared while this retry ran, clearTranscripts() spared our audio
+        // so the in-flight read wouldn't break; now that the retry has settled, delete it.
+        if (!rowStillExists) {
+          await deleteAudioBestEffort(current.audioUrl, 'failed to release cleared retry audio');
+        }
         throw error;
       } finally {
+        releaseActiveRetryAudio(current.audioUrl);
         // The row keeps its own audio and result, so the retry's recovery entry is
         // never needed once the retry settles.
         clearKeyboardProviderRecovery(retryJobId);
@@ -557,33 +603,89 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       set({ currentTranscript: transcript });
     },
 
-    // Erases the whole history, used when another account signs in on this device. Storage is
-    // read inside the queue rather than loaded into the store first, so a cold store never shows
-    // the rows it is erasing. Interrupted provider jobs go too, since the next load would turn them
-    // into history rows; jobs still running, or the keyboard's own job, are left to their owners.
+    // Erases the whole history: Privacy & Data's Clear history, and when another account signs in
+    // on this device. Storage is read inside the queue rather than loaded into the store first, so
+    // a cold store never shows the rows it is erasing. Interrupted provider jobs go too, since the
+    // next load would turn them into history rows; jobs still running, the keyboard's own job and
+    // audio a retry is using are left to their owners.
     clearTranscripts: async () => {
-      set({ transcripts: [], currentTranscript: null, isLoading: true, error: null });
       try {
         await exclusive(async () => {
-          const stored = await StorageService.getTranscripts().catch((): Transcript[] => []);
-          const audioUris = [...stored, ...get().transcripts].map((row) => row.audioUrl);
-          set({ transcripts: [], currentTranscript: null });
+          set({ isLoading: true, error: null });
+          // Stored rows are read best-effort, so corrupted storage can still be cleared; rows only
+          // in memory count too, so none of their audio is left behind.
+          const fromStorage = await StorageService.getTranscripts().catch((): Transcript[] => []);
+          const stored = [...fromStorage, ...get().transcripts];
           await StorageService.clearTranscripts();
-          const activeKeyboardJobId = AppGroupStorage.getItem('keyboard_recording_job_id');
-          for (const job of listPendingProviderRecoveryJobs()) {
-            if (job.jobId === activeKeyboardJobId || isProviderJobActive(job.jobId)) continue;
-            clearKeyboardProviderRecovery(job.jobId);
-            audioUris.push(job.audioUri);
+          set({ transcripts: [], currentTranscript: null, isLoaded: true });
+
+          try {
+            const audioToDelete = new Set<string>();
+            for (const row of stored) {
+              if (row.audioUrl && !activeRetryAudioUris.has(row.audioUrl)) {
+                audioToDelete.add(row.audioUrl);
+              }
+            }
+
+            // Only treat keyboard_recording_job_id as live while a handoff or capture is active;
+            // a finished handoff leaves the id behind until the keyboard consumes or relaunches.
+            const handoffActive =
+              useHandoffStore.getState().isActive ||
+              AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_ACTIVE) === '1';
+            const activeKeyboardJobId = handoffActive
+              ? AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID)
+              : null;
+
+            // Drop idle provider recovery entries so an interrupted dictation isn't restored on next load.
+            try {
+              for (const job of listPendingProviderRecoveryJobs()) {
+                if (job.jobId === activeKeyboardJobId || isProviderJobActive(job.jobId)) continue;
+                clearKeyboardProviderRecovery(job.jobId);
+                if (job.audioUri && !activeRetryAudioUris.has(job.audioUri)) {
+                  audioToDelete.add(job.audioUri);
+                }
+              }
+            } catch (cleanupError) {
+              if (__DEV__) {
+                console.warn('[transcripts] failed to clear provider recovery:', cleanupError);
+              }
+            }
+
+            // Drop any idle orphaned Cloud raw transcript so orphanPoll won't re-insert it.
+            const orphanJobId = AppGroupStorage.getItem(
+              APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID,
+            );
+            if (!activeKeyboardJobId || orphanJobId !== activeKeyboardJobId) {
+              AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT);
+              AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID);
+              AppGroupStorage.removeItem(
+                APP_GROUP_KEYS.KEYBOARD_ORPHANED_TRANSCRIPT_CLEANED_JOB_ID,
+              );
+            }
+
+            // Drop queued keyboard direct-dictation outbox records and cancel any in-flight drain.
+            await clearDirectOutbox().catch((cleanupError) => {
+              if (__DEV__) {
+                console.warn('[transcripts] failed to clear keyboard direct outbox:', cleanupError);
+              }
+            });
+
+            // Best effort: a file left behind is collected by the next startup load.
+            await Promise.all(
+              [...audioToDelete].map((uri) =>
+                deleteAudioBestEffort(uri, 'failed to release cleared audio'),
+              ),
+            );
+          } finally {
+            set({ isLoading: false });
           }
-          await Promise.all(
-            [...new Set(audioUris)].map((uri) =>
-              deleteManagedTranscriptAudio(uri).catch(() => undefined),
-            ),
-          );
-          set({ isLoading: false, isLoaded: true });
         });
       } catch (error) {
-        set({ error: (error as Error).message, isLoading: false });
+        set({
+          error: getErrorMessage(error, 'Failed to clear transcription history'),
+          isLoading: false,
+        });
+        throw error;
       }
     },
   };

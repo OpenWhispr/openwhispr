@@ -8,6 +8,9 @@ async function setup(t, { electronAPI, initialStorage, options } = {}) {
   const vite = await createRendererServer(t);
   const { createChatTurnEngine } = await vite.ssrLoadModule("/components/chat/chatTurnEngine.ts");
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
   (await vite.ssrLoadModule("/stores/policyStore.ts")).usePolicyStore.setState({
     status: "unmanaged",
     policy: null,
@@ -46,6 +49,8 @@ async function setup(t, { electronAPI, initialStorage, options } = {}) {
   return {
     engine,
     service,
+    vite,
+    identity: useEnterpriseIdentityStore,
     writes,
     messages: () => messages,
     state: () => state,
@@ -114,6 +119,177 @@ test("a replaced account prevents a late response from persisting or reaching th
     fixture.messages().some((message) => message.content.includes("Old account")),
     false
   );
+});
+
+test("a managed route change during a conversation claim releases it before inference", async (t) => {
+  let completeClaim;
+  let released = 0;
+  const fixture = await setup(t, {
+    options: {
+      claimConversation: () =>
+        new Promise((resolve) => {
+          completeClaim = resolve;
+        }),
+    },
+  });
+  fixture.identity.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    managedScopes: ["chatIntelligence"],
+  });
+  const inference = t.mock.method(fixture.service, "processTextStreamingAI", async function* () {});
+
+  const pending = fixture.engine.send("Workspace A text", [], { conversationId: 17 });
+  fixture.identity.setState({ workspaceId: "workspace-b" });
+  fixture.identity.setState({ workspaceId: "workspace-a" });
+  completeClaim({
+    release: async () => {
+      released++;
+    },
+  });
+  await pending;
+
+  assert.equal(inference.mock.callCount(), 0);
+  assert.equal(released, 1);
+  assert.deepEqual(fixture.writes, []);
+  assert.deepEqual(fixture.messages(), []);
+});
+
+// A stream that sends part of an answer, then waits until it is aborted or let go.
+function holdingStream(fixture, t) {
+  let finish;
+  const finished = new Promise((resolve) => (finish = resolve));
+  t.mock.method(
+    fixture.service,
+    "processTextStreamingAI",
+    async function* (_messages, _model, _provider, _config, _tools, signal) {
+      yield { type: "content", text: "Partial answer" };
+      await Promise.race([
+        finished,
+        new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true })),
+      ]);
+      if (signal.aborted) return;
+      yield { type: "content", text: ", finished" };
+      yield { type: "done", finishReason: "stop" };
+    }
+  );
+  return finish;
+}
+
+test("a managed route change mid-answer stops it and saves the partial reply as stopped", async (t) => {
+  const saved = [];
+  const fixture = await setup(t, {
+    options: {
+      allowInteractions: true,
+      onStreamComplete: (_id, content, _toolCalls, details) =>
+        saved.push({ content, status: details.turn?.status }),
+    },
+  });
+  fixture.identity.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    managedScopes: ["chatIntelligence"],
+  });
+  const finish = holdingStream(fixture, t);
+  const send = fixture.engine.send("hello", []);
+  for (let count = 0; count < 20 && fixture.state() !== "streaming"; count++) await flush();
+  await flush();
+
+  fixture.identity.setState({ workspaceId: "workspace-b" });
+  finish();
+  await send;
+
+  assert.deepEqual(saved, [{ content: "Partial answer", status: "stopped" }]);
+  const reply = fixture.messages().at(-1);
+  assert.equal(reply.content, "Partial answer");
+  assert.equal(reply.isStreaming, false);
+  assert.equal(fixture.state(), "idle");
+});
+
+test("a route-fenced stop followed by explicit cancel still keeps the partial reply on non-interactive chat", async (t) => {
+  const saved = [];
+  const fixture = await setup(t, {
+    options: {
+      allowInteractions: false,
+      onStreamComplete: (_id, content, _toolCalls, details) =>
+        saved.push({ content, status: details.turn?.status }),
+    },
+  });
+  fixture.identity.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    managedScopes: ["chatIntelligence"],
+  });
+  const finish = holdingStream(fixture, t);
+  const send = fixture.engine.send("hello", []);
+  for (let count = 0; count < 20 && fixture.state() !== "streaming"; count++) await flush();
+  await flush();
+
+  fixture.identity.setState({ workspaceId: "workspace-b" });
+  // Simulates Note Chat's noteId-change cleanup firing right after the route fence.
+  fixture.engine.cancel({ explicit: true });
+  finish();
+  await send;
+
+  assert.deepEqual(
+    saved.map((entry) => entry.content),
+    ["Partial answer"]
+  );
+});
+
+test("held managed Anthropic chat surfaces common.managedConfigUnavailable instead of generic policy restriction", async (t) => {
+  const { managedPolicy } = require("./harness/policyFixtures");
+  const fixture = await setup(t);
+  const { usePolicyStore } = await fixture.vite.ssrLoadModule("/stores/policyStore.ts");
+  usePolicyStore.setState({
+    status: "managed",
+    appVersion: "1.12.3",
+    policy: {
+      ...managedPolicy({
+        llm: { allowedModes: ["enterprise"], allowedEnterpriseProviders: ["anthropic"] },
+      }),
+      features: { agentEnabled: true, webSearchEnabled: false },
+    },
+  });
+  fixture.identity.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "ready",
+    config: { workspaceId: "workspace-a", generation: 1, providers: [] },
+    managedScopes: [],
+    enforcedScopes: [],
+  });
+  const inference = t.mock.method(fixture.service, "processTextStreamingAI", async function* () {});
+
+  await fixture.engine.send("hello", []);
+
+  assert.equal(inference.mock.callCount(), 0);
+  const reply = fixture.messages().at(-1);
+  assert.equal(reply.role, "assistant");
+  assert.match(reply.content, /Managed enterprise access is unavailable/i);
+});
+
+test("a personal workspace switch or token rotation leaves the answer running", async (t) => {
+  const fixture = await setup(t);
+  const auth = await fixture.vite.ssrLoadModule("/lib/authRequestContext.ts");
+  fixture.identity.setState({ accountId: "member", workspaceId: "workspace-a", authGeneration: 1 });
+  const finish = holdingStream(fixture, t);
+  const send = fixture.engine.send("hello", []);
+  for (let count = 0; count < 20 && fixture.state() !== "streaming"; count++) await flush();
+  await flush();
+
+  fixture.identity.setState({ workspaceId: "workspace-b" });
+  auth.observeAuthTokenStateEvent({ generation: 2, hasToken: true });
+  fixture.identity.setState({ authGeneration: 2 });
+  assert.equal(fixture.state(), "streaming");
+  finish();
+  await send;
+
+  assert.deepEqual(fixture.writes, ["Partial answer, finished"]);
 });
 
 test("a superseded send cannot set its replacement idle", async (t) => {

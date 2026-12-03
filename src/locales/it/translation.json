@@ -1041,6 +1041,16 @@
         "description": "L'account è cambiato prima che finisse. La trascrizione si trova nella cronologia dell'account con cui l'hai pronunciato.",
         "descriptionNotSaved": "L'account è cambiato prima che finisse. Ripetilo per chiedere ora."
       },
+      "commandWorkspaceChanged": {
+        "title": "Comando senza risposta",
+        "description": "Il tuo account o workspace è cambiato prima che l'assistente potesse rispondere. Ripetilo per chiedere ora."
+      },
+      "workspaceChanged": {
+        "title": "Dettatura interrotta",
+        "description": "Il tuo account o workspace è cambiato mentre dettavi.",
+        "descriptionSaved": "Il tuo account o workspace è cambiato mentre dettavi. La trascrizione si trova nella tua cronologia.",
+        "descriptionAudioSaved": "Il tuo account o workspace è cambiato mentre dettavi. La tua registrazione è salvata nella cronologia per riprovare."
+      },
       "micDisconnected": {
         "title": "Microfono disconnesso",
         "description": "La registrazione è ancora attiva e riprenderà quando sarà disponibile un microfono.",
@@ -3954,6 +3964,9 @@
       "transcriptEmptyTitle": "Ancora nessuna trascrizione",
       "transcriptEmptyDescription": "Avvia una registrazione e tutto ciò che viene detto apparirà qui.",
       "startRecording": "Avvia registrazione",
+      "retryingConnection": "Riconnessione in corso per avviare la trascrizione…",
+      "connectionStartFailed": "La trascrizione non è partita. Controlla la connessione e riprova.",
+      "retryConnection": "Riprova la connessione",
       "generateSummary": "Genera riepilogo AI",
       "generateWithTemplate": "Genera con {{template}}",
       "startWriting": "Inizia a scrivere...",

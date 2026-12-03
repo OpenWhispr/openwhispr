@@ -62,6 +62,8 @@ const MEETING_ERROR_KEYS: Record<string, string> = {
   unsupportedSelfHosted: "notes.meeting.unsupportedSelfHosted",
   unsupportedProvider: "notes.meeting.unsupportedProvider",
   noProviderSelected: "notes.meeting.noProviderSelected",
+  // The connection retries ran out while the note wasn't open to say so in place.
+  connectionStartFailed: "notes.editor.connectionStartFailed",
   signInRequired: "notes.meeting.signInRequired",
   // Mid-recording, so no Sign in action: signing in reloads this window and the recording with it.
   signInExpired: "notes.meeting.signInExpired",
