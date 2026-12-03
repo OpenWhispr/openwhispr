@@ -1235,6 +1235,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   ),
   getPendingWindowsListenerBlocked: () =>
     ipcRenderer.invoke("get-pending-windows-listener-blocked"),
+  onLinuxHotkeyUnrecognized: registerListener(
+    "linux-hotkey-unrecognized",
+    (callback) => (_event, hotkey) => callback(hotkey)
+  ),
+  takeLinuxHotkeyRefusals: () => ipcRenderer.invoke("take-linux-hotkey-refusals"),
   onLinuxPttPermissionDenied: registerListener(
     "linux-ptt-permission-denied",
     (callback) => () => callback()

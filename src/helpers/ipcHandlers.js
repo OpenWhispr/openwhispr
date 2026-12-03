@@ -6790,12 +6790,13 @@ class IPCHandlers {
 
     ipcMain.handle("get-hotkey-mode-info", async (_event, requestedHotkey) => {
       const hotkeyManager = this.windowManager.hotkeyManager;
-      const hotkey =
-        (typeof requestedHotkey === "string" && parseHotkeyList(requestedHotkey)[0]) ||
-        hotkeyManager.getCurrentHotkey();
+      const requestedList =
+        typeof requestedHotkey === "string" && requestedHotkey.trim() ? requestedHotkey : undefined;
+      const primaryHotkey =
+        (requestedList && parseHotkeyList(requestedList)[0]) || hotkeyManager.getCurrentHotkey();
+      const holdFailure = hotkeyManager.getHoldFailure(requestedList);
       const isUsingNativeShortcut = this.windowManager.isUsingNativeShortcutHotkeys();
-      const supportsPushToTalk = hotkeyManager.supportsPushToTalk(hotkey);
-      const gnomeHoldRelease = hotkeyManager.getGnomeHoldReleaseHelp(hotkey);
+      const gnomeHoldRelease = hotkeyManager.getGnomeHoldReleaseHelp(primaryHotkey);
 
       return {
         isUsingGnome: this.windowManager.isUsingGnomeHotkeys(),
@@ -6804,16 +6805,13 @@ class IPCHandlers {
         isUsingHyprland: this.windowManager.isUsingHyprlandHotkeys(),
         isUsingKDE: this.windowManager.isUsingKDEHotkeys(),
         isUsingNativeShortcut,
-        supportsPushToTalk,
-        pushToTalkUnavailableReason: supportsPushToTalk
-          ? null
-          : hotkeyManager.getPushToTalkUnavailableReason(hotkey),
+        supportsPushToTalk: !holdFailure,
+        pushToTalkUnavailableReason: holdFailure?.error ?? null,
         // Lets the renderer show the setup box outside push mode, where the
         // disabled-Hold tooltip is the only other place this surfaces. Desktop
         // backends see their own hotkeys, so access matters only without one.
         linuxInputAccessDenied:
-          hotkeyManager.reliesOnLinuxKeyListener() &&
-          hotkeyManager.nativeListenerProbe().reason === "input_access_denied",
+          hotkeyManager.reliesOnLinuxKeyListener() && holdFailure?.reason === "input_access_denied",
       };
     });
 

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Linux Hold works with arrow keys, Enter, Backspace, Delete, Print Screen, numpad and media keys.** OpenWhispr's key listener didn't recognize them and watched only the hotkey's modifiers, so with Hold on Ctrl+Shift+Up, any Ctrl+Shift shortcut started dictation. Without a desktop shortcut backend, a hotkey with a key the listener still doesn't know now turns Hold off for that hotkey and says so.
 - **GNOME Hold explains how to stop when a modifier comes up first.** GNOME doesn't report a Hold's release when you let go of Ctrl or Shift before the hotkey's own key, so recording kept going. OpenWhispr already stops it in that case when it can read your keyboard. Without that access, Settings and onboarding now name the key to release first and show the command that grants access. (#3201, thanks @meisolated)
 
 ## [1.12.2] - 2026-11-25
