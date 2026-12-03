@@ -35,6 +35,10 @@ export interface LiveDictationStats {
   audioMs: number;
   turns: number;
   ready: boolean;
+  interims: number;
+  /** Speech sent since the last transcript event. */
+  speechMs: number;
+  turnEnded: boolean;
 }
 
 export interface GeminiLiveDictation {
@@ -95,6 +99,7 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): GeminiLiveD
   let audioMs = 0;
   const finals: string[] = [];
   let partial = '';
+  let interims = 0;
   let wake: (() => void) | null = null;
   const notify = () => wake?.();
 
@@ -162,6 +167,7 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): GeminiLiveD
     // A partial revises the open turn rather than adding to it.
     const interim = content.interimInputTranscription?.text;
     if (interim) {
+      interims++;
       partial = interim;
       turnEnded = false;
       untranscribedSpeechMs = 0;
@@ -246,6 +252,13 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): GeminiLiveD
       fail('lost');
       close();
     },
-    stats: () => ({ audioMs: Math.round(audioMs), turns: finals.length, ready }),
+    stats: () => ({
+      audioMs: Math.round(audioMs),
+      turns: finals.length,
+      ready,
+      interims,
+      speechMs: Math.round(untranscribedSpeechMs),
+      turnEnded,
+    }),
   };
 }

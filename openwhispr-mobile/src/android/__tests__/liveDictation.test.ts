@@ -42,7 +42,14 @@ const mockSession = {
     async (): Promise<LiveDictationResult> => ({ ok: true, text: 'Live.', partialKept: false }),
   ),
   cancel: jest.fn(),
-  stats: () => ({ audioMs: 1200, turns: 1, ready: true }),
+  stats: () => ({
+    audioMs: 1200,
+    turns: 1,
+    ready: true,
+    interims: 2,
+    speechMs: 0,
+    turnEnded: true,
+  }),
 };
 jest.mock('../providers/geminiLive', () => ({
   openGeminiLiveDictation: jest.fn(() => mockSession),
@@ -92,7 +99,10 @@ it("streams a Gemini take's audio to its session and returns the live transcript
     wait_ms: 5,
     audio_ms: 1200,
     turns: 1,
-    path: 'live',
+    interims: 2,
+    speech_ms: 0,
+    ended: true,
+    mode: 'live',
     partial_kept: undefined,
     chars: 5,
     words: 1,
@@ -111,7 +121,7 @@ it.each(['refused', 'not_ready', 'lost', 'stalled', 'empty'] as const)(
     expect(dlog.warn).toHaveBeenLastCalledWith(
       'dict',
       'live.result',
-      expect.objectContaining({ path: 'batch', why }),
+      expect.objectContaining({ mode: 'batch', why }),
     );
   },
 );

@@ -117,7 +117,7 @@ it('joins the finals and waits for the last one after audioStreamEnd', async () 
     partialKept: false,
   });
   expect(socket.closed).toBe(true);
-  expect(live.stats()).toEqual({ audioMs: 200, turns: 2, ready: true });
+  expect(live.stats()).toMatchObject({ audioMs: 200, turns: 2, ready: true, interims: 1 });
 });
 
 it("keeps an open turn's partial when no final comes within 3 s", async () => {

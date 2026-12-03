@@ -1,3 +1,5 @@
+// The headless task never loads Root, which registers the Deepgram, AssemblyAI and Gemini clients.
+import './providers/register';
 import { observeFieldLearning } from './dictionary/fieldLearning';
 import { observeTranscriptScope } from '@/lib/transcriptScope';
 import i18n from './strings';

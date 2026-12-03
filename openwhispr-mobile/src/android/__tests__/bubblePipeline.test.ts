@@ -7,6 +7,7 @@ import { useAccountData } from '../accountData';
 import { runHeadlessStartup } from '../headlessStartup';
 import { bubblePipelineTask, startBubblePipeline } from '../bubblePipeline';
 import { cancelLiveDictation, startLiveDictation } from '../dictation/liveDictation';
+import { isMobileProviderId } from '../providers/mobileProviders';
 
 type Listener = (event?: any) => unknown;
 const mockListeners: Record<string, Listener> = {};
@@ -193,6 +194,11 @@ it('a retried take runs in the mode it was recorded in', async () => {
     'com.Slack',
     undefined,
   );
+});
+
+it("registers the key providers' own clients, which the headless task has no Root to load", () => {
+  for (const provider of ['gemini', 'deepgram', 'assemblyai'])
+    expect(isMobileProviderId(provider)).toBe(true);
 });
 
 describe('live Gemini dictation', () => {

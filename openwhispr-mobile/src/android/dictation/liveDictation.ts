@@ -108,21 +108,29 @@ export async function takeLiveTranscript(
   const elapsed = startTimer();
   const session = await take.opening;
   if (!session) {
-    dlog.info('dict', 'live.result', { run: take.run, path: 'batch', why: 'not_started' });
+    dlog.info('dict', 'live.result', { run: take.run, mode: 'batch', why: 'not_started' });
     return null;
   }
   const cancel = () => session.cancel();
   signal?.addEventListener('abort', cancel, { once: true });
   const result = await session.finish().finally(() => signal?.removeEventListener('abort', cancel));
   const stats = session.stats();
-  const fields = { run: take.run, wait_ms: elapsed(), audio_ms: stats.audioMs, turns: stats.turns };
+  const fields = {
+    run: take.run,
+    wait_ms: elapsed(),
+    audio_ms: stats.audioMs,
+    turns: stats.turns,
+    interims: stats.interims,
+    speech_ms: stats.speechMs,
+    ended: stats.turnEnded,
+  };
   if (!result.ok) {
-    dlog.warn('dict', 'live.result', { ...fields, path: 'batch', why: result.why });
+    dlog.warn('dict', 'live.result', { ...fields, mode: 'batch', why: result.why });
     return null;
   }
   dlog.info('dict', 'live.result', {
     ...fields,
-    path: 'live',
+    mode: 'live',
     partial_kept: result.partialKept || undefined,
     chars: result.text.length,
     words: wordCount(result.text),
