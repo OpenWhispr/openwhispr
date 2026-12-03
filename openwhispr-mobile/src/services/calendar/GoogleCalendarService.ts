@@ -54,6 +54,25 @@ export async function refreshGoogleCalendarAccount(
   await syncSelectedGoogleCalendarEventWindow(accountId, { repo });
 }
 
+// Account switch: the connections belong to the previous OpenWhispr user. Their cached rows go
+// before the first await, so nothing the next user opens can read them; then their tokens are
+// erased from the Keychain. The grants are not revoked at Google: that would also disconnect the
+// previous user's calendar on their other devices.
+export async function forgetAllGoogleCalendarAccounts(
+  deps: GoogleCalendarServiceDeps = {},
+): Promise<void> {
+  const repo = deps.repo ?? calendarRepository;
+  const accounts = repo.getAccounts();
+  for (const account of accounts) repo.deleteAccountData(account.id);
+  const results = await Promise.allSettled(
+    accounts.map((account) => deleteGoogleCalendarTokens(account.googleSubject)),
+  );
+  const failure = results.find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected',
+  );
+  if (failure) throw failure.reason;
+}
+
 export async function disconnectGoogleCalendarAccount(
   accountId: number,
   deps: GoogleCalendarServiceDeps = {},

@@ -22,6 +22,7 @@ interface CustomPromptsState {
   updatedAt: UpdatedAtMap;
   setCustomPrompt: (kind: PromptKind, value: string, options?: { updatedAt?: number }) => void;
   resetCustomPrompt: (kind: PromptKind) => void;
+  reset: () => void;
   hydrate: () => void;
 }
 
@@ -75,6 +76,20 @@ export const useCustomPromptsStore = create<CustomPromptsState>((set, get) => ({
     }));
   },
   resetCustomPrompt: (kind) => get().setCustomPrompt(kind, ''),
+  // Another account signed in: the overrides are the previous user's own text and their keys
+  // aren't per account, so the stored keys go along with the in-memory copy.
+  reset: () => {
+    const storage = getStorage();
+    for (const kind of PROMPT_KIND_LIST) {
+      try {
+        storage?.removeItem(customPromptStorageKey(kind));
+        storage?.removeItem(customPromptUpdatedAtKey(kind));
+      } catch (error) {
+        console.warn(`[customPrompts] failed to clear ${kind}`, error);
+      }
+    }
+    set({ customPrompts: emptyPrompts(), updatedAt: {} });
+  },
 }));
 
 // localStorage is synchronous, so hydrate at load: keyboard orphan recovery

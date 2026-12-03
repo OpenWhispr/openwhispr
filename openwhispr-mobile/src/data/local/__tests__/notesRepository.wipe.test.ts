@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { folders, notes, spaces, syncState } from '@/db/schema';
+import { actions, folders, notes, spaces, syncState } from '@/db/schema';
 import { randomUUID } from '@/lib/uuid';
 import { createMemoryRepository, type TestDb } from './testDb';
 
@@ -121,5 +121,18 @@ describe('LocalNotesRepository.wipeAllSyncableData', () => {
 
     expect(db.select().from(folders).all()).toEqual([]);
     expect(db.select().from(notes).all()).toEqual([]);
+  });
+
+  it("deletes the previous user's custom AI actions and keeps the built-in ones", () => {
+    const { repo, db } = createMemoryRepository();
+    db.insert(actions)
+      .values({ id: 1, name: 'Generate Notes', prompt: 'Built-in prompt', isDefault: 1 })
+      .run();
+    repo.createAction('Client recap', 'For Acme', 'Summarize for the Acme account team');
+    db.insert(actions).values({ name: 'Legacy row', prompt: 'No flag', isDefault: null }).run();
+
+    repo.wipeAllSyncableData();
+
+    expect(repo.getActions().map((action) => action.name)).toEqual(['Generate Notes']);
   });
 });

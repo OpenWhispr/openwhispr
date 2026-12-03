@@ -557,15 +557,30 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       set({ currentTranscript: transcript });
     },
 
+    // Erases the whole history, used when another account signs in on this device. Storage is
+    // read inside the queue rather than loaded into the store first, so a cold store never shows
+    // the rows it is erasing. Interrupted provider jobs go too, since the next load would turn them
+    // into history rows; jobs still running, or the keyboard's own job, are left to their owners.
     clearTranscripts: async () => {
-      set({ isLoading: true, error: null });
+      set({ transcripts: [], currentTranscript: null, isLoading: true, error: null });
       try {
-        await ensureLoaded();
         await exclusive(async () => {
-          const current = get().transcripts;
+          const stored = await StorageService.getTranscripts().catch((): Transcript[] => []);
+          const audioUris = [...stored, ...get().transcripts].map((row) => row.audioUrl);
+          set({ transcripts: [], currentTranscript: null });
           await StorageService.clearTranscripts();
-          await Promise.all(current.map((t) => deleteManagedTranscriptAudio(t.audioUrl)));
-          set({ transcripts: [], isLoading: false });
+          const activeKeyboardJobId = AppGroupStorage.getItem('keyboard_recording_job_id');
+          for (const job of listPendingProviderRecoveryJobs()) {
+            if (job.jobId === activeKeyboardJobId || isProviderJobActive(job.jobId)) continue;
+            clearKeyboardProviderRecovery(job.jobId);
+            audioUris.push(job.audioUri);
+          }
+          await Promise.all(
+            [...new Set(audioUris)].map((uri) =>
+              deleteManagedTranscriptAudio(uri).catch(() => undefined),
+            ),
+          );
+          set({ isLoading: false, isLoaded: true });
         });
       } catch (error) {
         set({ error: (error as Error).message, isLoading: false });

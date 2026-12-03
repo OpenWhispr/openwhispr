@@ -1674,6 +1674,12 @@ export class LocalNotesRepository implements NotesRepository {
     this.database.delete(spaces).where(eq(spaces.kind, 'team')).run();
     this.database.delete(dictionaryEntries).run();
     this.database.delete(snippets).run();
+    // Custom AI actions never sync, but their prompts are the previous user's
+    // own text. The built-in ones are seeded by migrate.ts and stay.
+    this.database
+      .delete(actions)
+      .where(or(eq(actions.isDefault, 0), isNull(actions.isDefault)))
+      .run();
     // Wholesale, not per-key: also clears the team cursors/capability flag/park
     // keys (teamCursors.ts, teamSpacesCapability.ts, pullParkTracker.ts) and
     // the shared dictionary state and cursors (`shared_dictionary.*`) —

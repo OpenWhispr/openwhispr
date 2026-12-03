@@ -122,6 +122,17 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       updated_at TEXT DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE actions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      prompt TEXT NOT NULL,
+      is_default INTEGER DEFAULT 0,
+      sort_order INTEGER DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE sync_state (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
