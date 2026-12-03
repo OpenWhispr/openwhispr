@@ -865,6 +865,77 @@ test("an old server exiting late does not take the new server's handle with it",
   manager.stopHealthCheck();
 });
 
+test(
+  "another process answering on the port before the server binds it is never taken for it",
+  { skip: process.platform !== "linux" && "reads the Linux socket tables" },
+  async (t) => {
+    // The port was only probed free; the server binds it once it is up, and
+    // whoever listens there first answers /health in its place
+    const port = await new Promise((resolve) => {
+      const probe = http.createServer();
+      probe.listen(0, "127.0.0.1", () => {
+        const { port: free } = probe.address();
+        probe.close(() => resolve(free));
+      });
+    });
+    const received = [];
+    const intruder = http.createServer((req, res) => {
+      received.push(req.url);
+      res.end("ok");
+    });
+    await new Promise((resolve) => intruder.listen(port, "127.0.0.1", resolve));
+    t.after(() => intruder.close());
+
+    const manager = new LlamaServerManager();
+    manager.port = port;
+    const started = manager._startWithBinary(
+      process.execPath,
+      [
+        "-e",
+        `setTimeout(()=>require("http").createServer((q,s)=>s.end("ok")).listen(${port},"127.0.0.1"),300)`,
+      ],
+      process.env,
+      10000
+    );
+    t.after(() => manager.process?.kill("SIGKILL"));
+
+    // The real server can't bind the port and exits
+    await assert.rejects(started, /llama-server process died during startup/);
+    assert.equal(manager.ready, false);
+    assert.ok(received.length > 0, "the other process was polled");
+  }
+);
+
+test("a llama-server port whose listener the OS can't name is not used", async (t) => {
+  const manager = new LlamaServerManager();
+  manager._buildEnv = () => ({});
+  manager.findAvailablePort = async () => 8221;
+  manager.checkHealth = async () => true;
+  manager.checkPortOwner = async () => "unknown";
+  const spawned = [];
+  manager._startWithBinary = (function wrap(original) {
+    return function startWithBinary(binary, ...rest) {
+      spawned.push(binary);
+      return original.call(
+        this,
+        process.execPath,
+        ["-e", "setTimeout(()=>{},5000)"],
+        ...rest.slice(1)
+      );
+    };
+  })(manager._startWithBinary);
+  t.after(() => manager.process?.kill("SIGKILL"));
+  const baseArgs = manager._buildBaseArgs("/models/main.gguf", 8221, {});
+
+  await assert.rejects(manager._startWithGpuFallback(BINARIES, baseArgs, {}), {
+    portOwnerUnverified: true,
+  });
+  // No other backend is tried, and the server is not left running
+  assert.deepEqual(spawned, [BINARIES.vulkan]);
+  assert.equal(manager.process, null);
+  assert.equal(manager.ready, false);
+});
+
 test("usableContextSize reports the window the server actually has", async () => {
   await withStubServer({
     "/props": () => ({ payload: { default_generation_settings: { n_ctx: 32768 } } }),
@@ -1124,6 +1195,8 @@ test("#3511: a launch error in _startWithBinary skips sibling Vulkan rungs and j
       };
       manager.findAvailablePort = async () => 8221;
       manager.checkHealth = async () => spawns.at(-1)?.binary === "/bin/cpu";
+      // The fake process has no socket: whoever answers is taken to be the child
+      manager.checkPortOwner = async () => "child";
       manager.draftModelPath = "/models/draft.gguf";
       const baseArgs = manager._buildBaseArgs("/models/main.gguf", 8221, { contextSize: 32768 });
 

@@ -129,6 +129,8 @@ function createManager(t) {
   manager.findAvailablePort = async () => 8199;
   manager.getFFmpegPath = () => null;
   manager.checkHealth = async () => Boolean(manager.process?.healthy);
+  // The fake process has no socket: whoever answers is taken to be the child
+  manager.checkPortOwner = async () => (manager.process ? "child" : "none");
   t.after(() => manager.stop());
   return manager;
 }

@@ -10,6 +10,10 @@ const http = require("http");
 const debugLogger = require("./debugLogger");
 const { killProcess } = require("../utils/process");
 const { isPortAvailable } = require("../utils/serverUtils");
+const {
+  getPortListenerOwnership,
+  portOwnerUnverifiedError,
+} = require("../utils/portListenerOwner");
 const { app } = require("electron");
 const sidecarPidFile = require("./sidecarPidFile");
 const { BIN_SUBDIR: LLAMA_VULKAN_BIN_SUBDIR } = require("./llamaVulkanManager");
@@ -520,6 +524,10 @@ class LlamaServerManager {
           options.startupSignal
         );
       } catch (err) {
+        if (err?.portOwnerUnverified) {
+          await this._killCurrentProcess();
+          throw err;
+        }
         options.startupSignal?.throwIfAborted();
         if (!usedSpec) throw err;
         debugLogger.warn("Metal llama-server failed with speculative flags, retrying plain", {
@@ -532,13 +540,18 @@ class LlamaServerManager {
           "--n-gpu-layers",
           String(options.gpuLayers ?? 99),
         ];
-        await this._startWithBinary(
-          binaryPaths.default,
-          plainArgs,
-          this._buildEnv(binaryPaths.default),
-          STARTUP_TIMEOUT_MS,
-          options.startupSignal
-        );
+        try {
+          await this._startWithBinary(
+            binaryPaths.default,
+            plainArgs,
+            this._buildEnv(binaryPaths.default),
+            STARTUP_TIMEOUT_MS,
+            options.startupSignal
+          );
+        } catch (retryErr) {
+          if (retryErr?.portOwnerUnverified) await this._killCurrentProcess();
+          throw retryErr;
+        }
         usedSpec = false;
       }
       this.activeBackend = "metal";
@@ -654,6 +667,11 @@ class LlamaServerManager {
         return;
       } catch (err) {
         options.startupSignal?.throwIfAborted();
+        // No other backend changes a port whose listener the OS couldn't name
+        if (err?.portOwnerUnverified) {
+          await this._killCurrentProcess();
+          throw err;
+        }
         lastError = err;
         // A binary the OS refuses to launch (e.g. Smart App Control blocking
         // an unsigned Vulkan pack) fails the same way for every arg variant;
@@ -803,8 +821,20 @@ class LlamaServerManager {
         }
 
         pollCount++;
-        const healthy = await this.checkHealth();
+        let healthy = await this.checkHealth();
         if (settled) return;
+        // The port was only probed free: until the server binds it, any process
+        // can listen there and answer. The answer is the server's only once its
+        // listener is this child.
+        if (healthy) {
+          const owner = await this.checkPortOwner(child);
+          if (settled) return;
+          if (owner === "unknown") {
+            settle(() => reject(portOwnerUnverifiedError("llama-server")));
+            return;
+          }
+          healthy = owner === "child";
+        }
         if (healthy) {
           this.ready = true;
           debugLogger.debug("llama-server ready", {
@@ -858,6 +888,12 @@ class LlamaServerManager {
     this.ready = false;
   }
 
+  // Who listens on the server's port (see getPortListenerOwnership)
+  checkPortOwner(child) {
+    if (!child || this.process !== child) return Promise.resolve("none");
+    return getPortListenerOwnership(this.port, child.pid);
+  }
+
   checkHealth() {
     return new Promise((resolve) => {
       const req = http.request(
@@ -867,6 +903,9 @@ class LlamaServerManager {
           path: "/health",
           method: "GET",
           timeout: HEALTH_CHECK_TIMEOUT_MS,
+          // Never pooled: a kept-alive connection to whoever answered before the
+          // server bound its port could otherwise carry a later request
+          agent: false,
         },
         (res) => {
           resolve(res.statusCode === 200);

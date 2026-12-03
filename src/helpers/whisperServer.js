@@ -17,6 +17,10 @@ const {
   isExecutableFile,
   resolveBinaryPath,
 } = require("../utils/serverUtils");
+const {
+  getPortListenerOwnership,
+  portOwnerUnverifiedError,
+} = require("../utils/portListenerOwner");
 const { getSafeTempDir } = require("./safeTempDir");
 const { convertToWav, isPcm16Mono16kWav } = require("./ffmpegUtils");
 const { createAbortError } = require("./abortError");
@@ -770,6 +774,12 @@ class WhisperServerManager extends EventEmitter {
     } catch (err) {
       // An intentional stop() during startup is not a GPU/thread failure
       if (err.isStopped) throw err;
+      // Nor is a port whose listener the OS couldn't name: no other backend or
+      // thread count changes that, so the server is not used at all
+      if (err.portOwnerUnverified) {
+        await this.stop();
+        throw err;
+      }
       if (usingCuda || usingVulkan) {
         // A GPU server can exit early, die during model load, hang, or come up
         // without its GPU. stop() reaps it before trying the next available
@@ -901,6 +911,7 @@ class WhisperServerManager extends EventEmitter {
     // Poll every 100ms during startup (faster than ongoing health checks at 5000ms)
     // This saves 0-400ms average vs 500ms polling
     const STARTUP_POLL_INTERVAL_MS = 100;
+    let foreignListenerLogged = false;
 
     while (Date.now() - startTime < timeoutMs) {
       if (this._stopRequested) {
@@ -919,18 +930,38 @@ class WhisperServerManager extends EventEmitter {
 
       pollCount++;
       if (await this.checkHealth()) {
-        this.ready = true;
-        debugLogger.debug("whisper-server ready", {
-          startupTimeMs: Date.now() - startTime,
-          pollCount,
-        });
-        return;
+        // The port was only probed free, and the model loads before the server
+        // binds it: until then any process can listen there and answer. The
+        // answer is the server's only once its listener is our child.
+        const owner = await this.checkPortOwner();
+        if (owner === "unknown") throw portOwnerUnverifiedError("whisper-server");
+        if (owner === "child") {
+          this.ready = true;
+          debugLogger.debug("whisper-server ready", {
+            startupTimeMs: Date.now() - startTime,
+            pollCount,
+          });
+          return;
+        }
+        if (!foreignListenerLogged) {
+          foreignListenerLogged = true;
+          debugLogger.warn("whisper-server port answered by another process", {
+            port: this.port,
+          });
+        }
       }
 
       await new Promise((resolve) => setTimeout(resolve, STARTUP_POLL_INTERVAL_MS));
     }
 
     throw new Error(`whisper-server failed to start within ${timeoutMs}ms`);
+  }
+
+  // Who listens on the local server's port (see getPortListenerOwnership)
+  checkPortOwner() {
+    const child = this.process;
+    if (!child) return Promise.resolve("none");
+    return getPortListenerOwnership(this.port, child.pid);
   }
 
   checkHealth() {
@@ -942,6 +973,9 @@ class WhisperServerManager extends EventEmitter {
           path: "/",
           method: "GET",
           timeout: HEALTH_CHECK_TIMEOUT_MS,
+          // Never pooled: a kept-alive connection to whoever answered before the
+          // server bound its port could otherwise carry a later request
+          agent: false,
         },
         (res) => {
           resolve(true);

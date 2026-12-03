@@ -42,6 +42,9 @@ function loadManager({ gracefulStop } = {}) {
     nextPid: 1001,
     failNextFindPort: false,
     portGate: null,
+    // Who the OS says listens on the port (see portListenerOwner)
+    portOwner: "child",
+    ownerChecks: [],
   };
 
   const defaultGracefulStop = async (proc) => {
@@ -99,6 +102,15 @@ function loadManager({ gracefulStop } = {}) {
         gracefulStopProcess: (proc) => (gracefulStop || defaultGracefulStop)(proc),
       };
     }
+    if (request === "../utils/portListenerOwner") {
+      return {
+        ...originalLoad(request, parent, isMain),
+        getPortListenerOwnership: async (port, pid) => {
+          state.ownerChecks.push({ port, pid });
+          return state.portOwner;
+        },
+      };
+    }
     if (request === "./sidecarPidFile") {
       return {
         write: (name, pid) => state.pidFileOps.push(["write", name, pid]),
@@ -154,6 +166,37 @@ test("start spawns qdrant, writes the pid entry, and stop clears it", async () =
   assert.equal(manager.isReady(), false);
   assert.equal(manager.getStatus().running, false);
   assert.deepEqual(state.pidFileOps[state.pidFileOps.length - 1], ["clear", "qdrant"]);
+});
+
+test("an answer from a port another process listens on is never taken for qdrant", async (t) => {
+  const { manager, state } = loadManager();
+  t.after(() => manager.stop());
+  // Something answers /healthz, but the listener there is not the child
+  state.portOwner = "other";
+
+  const started = manager.start();
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(manager.isReady(), false);
+  assert.deepEqual(state.ownerChecks[0], { port: 6333, pid: 1001 });
+
+  // qdrant itself then can't bind the port and exits
+  state.spawnCalls[0].emit("close", 1);
+  await assert.rejects(started, /qdrant process died during startup/);
+  assert.equal(manager.isReady(), false);
+});
+
+test("a qdrant port whose listener the OS can't name is not used", async (t) => {
+  const { manager, state } = loadManager();
+  t.after(() => manager.stop());
+  state.portOwner = "unknown";
+
+  await assert.rejects(manager.start(), { portOwnerUnverified: true });
+  assert.equal(manager.isReady(), false);
+  assert.equal(manager.getStatus().running, false);
+  assert.deepEqual(state.pidFileOps, [
+    ["write", "qdrant", 1001],
+    ["clear", "qdrant"],
+  ]);
 });
 
 test("restarts the sidecar after sustained health-check failures", async (t) => {

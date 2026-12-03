@@ -10,6 +10,10 @@ const {
   resolveBinaryPath,
   gracefulStopProcess,
 } = require("../utils/serverUtils");
+const {
+  getPortListenerOwnership,
+  portOwnerUnverifiedError,
+} = require("../utils/portListenerOwner");
 const sidecarPidFile = require("./sidecarPidFile");
 const { waitForExit } = require("./sidecarReaper");
 
@@ -171,7 +175,12 @@ class QdrantManager extends EventEmitter {
       sidecarPidFile.clear("qdrant");
     });
 
-    await this._waitForReady(() => ({ stderr: stderrBuffer, lastErrorLine, exitCode }));
+    try {
+      await this._waitForReady(() => ({ stderr: stderrBuffer, lastErrorLine, exitCode }));
+    } catch (error) {
+      if (error.portOwnerUnverified) await this._stopProcess();
+      throw error;
+    }
     this._startHealthCheck();
 
     debugLogger.info("qdrant started successfully", { port: this.port });
@@ -194,19 +203,33 @@ class QdrantManager extends EventEmitter {
       }
 
       pollCount++;
+      // The port was only probed free: until qdrant binds it, any process can
+      // listen there and answer. The answer is qdrant's only once its listener
+      // is our child.
       if (await this._checkHealth()) {
-        this.ready = true;
-        debugLogger.debug("qdrant ready", {
-          startupTimeMs: Date.now() - startTime,
-          pollCount,
-        });
-        return;
+        const owner = await this._checkPortOwner();
+        if (owner === "unknown") throw portOwnerUnverifiedError("qdrant");
+        if (owner === "child") {
+          this.ready = true;
+          debugLogger.debug("qdrant ready", {
+            startupTimeMs: Date.now() - startTime,
+            pollCount,
+          });
+          return;
+        }
       }
 
       await new Promise((resolve) => setTimeout(resolve, STARTUP_POLL_INTERVAL_MS));
     }
 
     throw new Error(`qdrant failed to start within ${STARTUP_TIMEOUT_MS}ms`);
+  }
+
+  // Who listens on qdrant's port (see getPortListenerOwnership)
+  _checkPortOwner() {
+    const child = this.process;
+    if (!child) return Promise.resolve("none");
+    return getPortListenerOwnership(this.port, child.pid);
   }
 
   _checkHealth() {
@@ -218,6 +241,7 @@ class QdrantManager extends EventEmitter {
           path: "/healthz",
           method: "GET",
           timeout: HEALTH_CHECK_TIMEOUT_MS,
+          agent: false,
         },
         (res) => {
           resolve(true);
