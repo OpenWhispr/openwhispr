@@ -71,6 +71,7 @@ test("localized dates, percentages and amounts retain their reading order on eve
   for (const value of [
     "3\u{200F}/12\u{200F}/2026", // ar-AE date
     "\u{200E}-5%", // he percent
+    "\u{200E}-5K\u{200F} – 8K\u{200F}", // he compact range
     "\u{200E}-5\u{200E}%\u{200E}", // ar-AE percent
     "\u{200F}\u{200E}-5.00\u{00A0}\u{200F}$", // he currency
     "\u{061C}-\u{200F}٥٫٠٠\u{00A0}US$", // ar-EG currency
@@ -79,6 +80,8 @@ test("localized dates, percentages and amounts retain their reading order on eve
     "\u{200E}-\u{200E}CA$500.00", // ur-IN qualified symbol
     "\u{200E}-F\u{202F}CFA\u{00A0}500", // narrow space in the abbreviation
     "\u{200E}+\u{200E}$CA\u{00A0}۸۰۰٫۰۰", // fa
+    "\u{200E}+\u{200E}Fr.\u{200E}\u{00A0}۸۰۰٫۰۰ – \u{200E}−\u{200E}Fr.\u{200E}\u{00A0}۵۰۰٫۰۰", // fa CHF range
+    "(۵۰۰٫۰۰\u{00A0}Fr.\u{200E})", // fa CHF accounting suffix
     "\u{200E}(AED\u{00A0}۵۰۰٫۰۰)", // fa accounting negative
     "\u{200E}+\u{061C}800.00\u{00A0}د.إ.\u{200F}", // ar-AE accounting positive
     "\u{200F}\u{200E}-500.00\u{00A0}د.إ.\u{200F}", // ar-AE currency suffix

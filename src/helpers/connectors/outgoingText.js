@@ -36,13 +36,25 @@ const PERCENT_MARKS = /(?<=\d)\u{200E}%\u{200E}/u;
 const NUMBER_MARK = /(?<![\p{L}\p{N}])(?:\u{200F}\u{200E}(?=[+-])|[\u{200E}\u{200F}\u{061C}])/u;
 const SIGN = /[+(\u{2212}-][\u{200E}\u{200F}\u{061C}]?/u;
 const CURRENCY_PREFIX =
-  /\p{L}{0,3}\p{Sc}\p{Zs}?|\p{Sc}?\p{L}[\p{L}.]{0,4}(?:\u{202F}\p{L}{1,3})?[\u{00A0}\u{202F}]/u;
+  /\p{L}{0,3}\p{Sc}\p{Zs}?|\p{Sc}?\p{L}[\p{L}.]{0,4}(?:\u{202F}\p{L}{1,3})?\u{200E}?[\u{00A0}\u{202F}]/u;
 const NUMBER_PREFIX = `${NUMBER_MARK.source}(?=(?:${SIGN.source})?(?:${CURRENCY_PREFIX.source})?\\p{Nd})`;
 // Arabic abbreviations end in a dot and RLM. Hebrew can wrap a
 // qualified currency symbol in LRMs after the amount's RLM.
 const CURRENCY_MARKS =
   /(?<=\p{Script=Arabic}\.\p{Script=Arabic}\.)\u{200F}|(?<=\p{Nd}\p{Zs})\u{200F}\u{200E}\p{L}{1,3}\p{Sc}\u{200E}/u;
-const LOCALIZED = [DATE_MARK.source, PERCENT_MARKS.source, NUMBER_PREFIX, CURRENCY_MARKS.source];
+// A dotted Latin abbreviation (Fr. in Persian) ends with LRM on
+// either side of the amount, including inside accounting parentheses.
+const ABBREVIATION_SUFFIX = /(?<=\p{Nd}[\u{00A0}\u{202F}]\p{Script=Latin}{1,4}\.)\u{200E}/u;
+// Hebrew compact amounts use RLM after the magnitude to order ranges.
+const COMPACT_SUFFIX = /(?<=\d[KMBT])\u{200F}/u;
+const LOCALIZED = [
+  DATE_MARK.source,
+  PERCENT_MARKS.source,
+  NUMBER_PREFIX,
+  CURRENCY_MARKS.source,
+  ABBREVIATION_SUFFIX.source,
+  COMPACT_SUFFIX.source,
+];
 const SHAPING_RUN = new RegExp(`(${LOCALIZED.join("|")})(?![${SHAPING}])|[${SHAPING}]+`, "gu");
 const EMOJI_JOIN = "\u{FE0F}\u{200D}";
 const LINE_BREAKS = /\r\n?|[\u{2028}\u{2029}]/gu;
