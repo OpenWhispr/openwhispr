@@ -167,6 +167,31 @@ it('discards a native result when cancellation arrives during inference', async 
   expect(AndroidDictation!.cancelParakeet).toHaveBeenCalled();
 });
 
+it('a dictation cancel never stops a meeting decoding in the background', async () => {
+  let finish!: () => void;
+  jest.mocked(AndroidDictation!.transcribeParakeet).mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        finish = () =>
+          done({
+            text: 'Meeting.',
+            duration: 1,
+            processingMs: 10,
+            tokenTimings: [{ token: ' Meeting.', startTime: 0, endTime: 0.5 }],
+          });
+      }),
+  );
+  const meeting = LocalSpeechModel.transcribe('file:///meeting.wav', { wordTimestamps: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const dictation = LocalSpeechModel.transcribe('file:///take.wav', {});
+  LocalSpeechModel.cancel();
+  expect(AndroidDictation!.cancelParakeet).not.toHaveBeenCalled();
+  finish();
+  await expect(meeting).resolves.toMatchObject({ text: 'Meeting.' });
+  await expect(dictation).rejects.toThrow('cancelled');
+  expect(AndroidDictation!.transcribeParakeet).toHaveBeenCalledTimes(1);
+});
+
 it('uses the explicitly pinned speech model without changing the saved selection', async () => {
   jest.mocked(selectedSpeechModel).mockReturnValue('parakeet-v3');
   await LocalSpeechModel.transcribe('file:///sample.wav', {
