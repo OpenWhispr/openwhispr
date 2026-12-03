@@ -83,8 +83,11 @@ function ProviderList({
   current: Source;
   onChoose: (source: Source) => void;
 }) {
-  const { height } = useWindowDimensions();
-  const { top } = useSafeAreaInsets();
+  const { height, fontScale } = useWindowDimensions();
+  const { top, bottom } = useSafeAreaInsets();
+  // What the sheet keeps around the list: its handle, title (it grows with the font) and padding,
+  // the navigation bar, and a strip of the screen above the sheet.
+  const reserved = top + bottom + 64 + 26 * fontScale + 48;
   const row = (id: Source) => (
     <RadioRow
       key={id}
@@ -100,11 +103,10 @@ function ProviderList({
     />
   );
   return (
-    // Room above for the status bar, the sheet's handle and title, and a strip of the screen.
     // It reaches the sheet's edges, and pads back in, so the cards' shadows aren't clipped.
     <ScrollView
       style={{
-        maxHeight: Math.max(240, height - top - 160),
+        maxHeight: Math.max(240, height - reserved),
         marginHorizontal: -16,
         marginVertical: -8,
       }}
