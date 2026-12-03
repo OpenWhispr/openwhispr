@@ -4,6 +4,7 @@ const net = require("net");
 const os = require("os");
 const path = require("path");
 const { killProcessGroup } = require("./process");
+const { getPortListenerOwnership } = require("./portListenerOwner");
 
 const GRACEFUL_STOP_TIMEOUT_MS = 5000;
 
@@ -18,14 +19,17 @@ function tryBind(port, host) {
 }
 
 async function isPortAvailable(port) {
-  // On macOS a wildcard bind can succeed beside a loopback listener.
-  // Check both loopbacks so the ownership gate won't reject the same port on every start.
-  return (
-    (await tryBind(port, "0.0.0.0")) &&
-    (await tryBind(port, "::")) &&
-    (await tryBind(port, "127.0.0.1")) &&
-    (await tryBind(port, "::1"))
-  );
+  for (const host of ["0.0.0.0", "::", "127.0.0.1", "::1"]) {
+    if (!(await tryBind(port, host))) return false;
+  }
+  if (process.platform !== "darwin") return true;
+
+  // On macOS a wildcard bind can succeed beside a listener on a specific
+  // interface. Skip any visible listener, including one in this process.
+  // This scan only chooses a candidate. Sidecar startup still requires a
+  // successful ownership check after the child binds.
+  const owner = await getPortListenerOwnership(port, process.pid);
+  return owner === "none" || owner === "unknown";
 }
 
 async function findAvailablePort(rangeStart, rangeEnd) {

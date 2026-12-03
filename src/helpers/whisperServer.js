@@ -352,6 +352,12 @@ function shouldRetryAfterServerReplaced({
   return !!isConnectionError && !isRemote && !stopRequested && !!ready && !!sameModel;
 }
 
+function startupStoppedError() {
+  return Object.assign(new Error("whisper-server startup interrupted by stop"), {
+    isStopped: true,
+  });
+}
+
 class WhisperServerManager extends EventEmitter {
   constructor() {
     super();
@@ -632,7 +638,9 @@ class WhisperServerManager extends EventEmitter {
     if (!serverBinary) throw new Error("whisper-server binary not found");
     if (!fs.existsSync(modelPath)) throw new Error(`Model file not found: ${modelPath}`);
 
-    this.port = await this.findAvailablePort();
+    const port = await this.findAvailablePort();
+    if (this._stopRequested) throw startupStoppedError();
+    this.port = port;
     this.modelPath = modelPath;
     this.useCuda = usingCuda;
     this.useVulkan = usingVulkan;
@@ -920,9 +928,7 @@ class WhisperServerManager extends EventEmitter {
 
     const assertStarting = () => {
       if (this._stopRequested || this.port !== port || (this.process && this.process !== child)) {
-        throw Object.assign(new Error("whisper-server startup interrupted by stop"), {
-          isStopped: true,
-        });
+        throw startupStoppedError();
       }
       if (!isLiveChild(this.process)) {
         const info = getProcessInfo ? getProcessInfo() : {};

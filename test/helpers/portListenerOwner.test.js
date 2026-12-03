@@ -52,26 +52,36 @@ test("a port the process listens on is that process's", supported, async () => {
   }
 });
 
-test("port selection skips an existing IPv6 loopback listener", supported, async (t) => {
+async function checkBusyLoopback(t, host) {
   let busy;
   try {
-    busy = await listen("::1");
+    busy = await listen(host);
   } catch (error) {
-    if (["EAFNOSUPPORT", "EADDRNOTAVAIL"].includes(error.code)) {
-      return t.skip("IPv6 loopback is unavailable");
+    if (["EAFNOSUPPORT", "EADDRNOTAVAIL", "ENODEV"].includes(error.code)) {
+      return t.skip(`${host} is unavailable`);
     }
     throw error;
   }
   t.after(() => close(busy));
   const { port } = busy.address();
   assert.equal(await isPortAvailable(port), false);
-  if (port > 65515) return t.skip("no room for a candidate range above this port");
-  const selected = await findAvailablePort(port, port + 20);
+  if (port === 65535) return t.skip("no room for a candidate above this port");
+  const selected = await findAvailablePort(port, Math.min(65535, port + 20));
   assert.ok(selected > port);
   const server = await listen("127.0.0.1", selected);
   t.after(() => close(server));
   assert.equal(await getPortListenerOwnership(selected, process.pid), "child");
-});
+}
+
+test("port selection skips an existing IPv6 loopback listener", supported, (t) =>
+  checkBusyLoopback(t, "::1")
+);
+
+test(
+  "port selection skips a secondary macOS loopback address",
+  { skip: process.platform !== "darwin" },
+  (t) => checkBusyLoopback(t, "fe80::1%lo0")
+);
 
 test("a port another process listens on is not the child's", supported, async (t) => {
   const server = await listen();

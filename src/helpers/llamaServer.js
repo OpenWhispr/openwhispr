@@ -157,6 +157,8 @@ class LlamaServerManager {
     // joining it would serve another caller's request.
     this.startingRequest = null;
     this.stopPromise = null;
+    // A stop can finish while a port scan is pending and there is no child yet.
+    this.stopGeneration = 0;
     this.deferredStop = null;
     this.handoffUntil = 0;
     // Counts handoffs, so a /slots read can tell one happened while it was out.
@@ -486,7 +488,10 @@ class LlamaServerManager {
     if (Object.keys(binaryPaths).length === 0) throw new Error("llama-server binary not found");
     if (!fs.existsSync(modelPath)) throw new Error(`Model file not found: ${modelPath}`);
 
-    this.port = await this.findAvailablePort();
+    const generation = this.stopGeneration;
+    const port = await this.findAvailablePort();
+    if (this.stopGeneration !== generation) throw cancelledError();
+    this.port = port;
     this.modelPath = modelPath;
     // Store the REQUESTED drafter so start() compares against a stable value across
     // identical requests; activeDraftModelPath tracks what actually loaded (see ctor).
@@ -565,6 +570,7 @@ class LlamaServerManager {
   }
 
   async _startWithGpuFallback(binaryPaths, baseArgs, options, draftArgs = []) {
+    const generation = this.stopGeneration;
     const gpuArgs = [...baseArgs, "--n-gpu-layers", String(options.gpuLayers ?? 99)];
     const cpuArgs = baseArgs;
     const hasDraft = draftArgs.length > 0;
@@ -660,6 +666,7 @@ class LlamaServerManager {
         return;
       } catch (err) {
         options.startupSignal?.throwIfAborted();
+        if (this.stopGeneration !== generation) throw cancelledError();
         if (err?.code === "LOCAL_MODEL_CANCELLED") throw err;
         // No other backend changes a port whose listener the OS couldn't name
         if (err?.portOwnerUnverified) throw err;
@@ -677,7 +684,9 @@ class LlamaServerManager {
           debugLogger.warn(`${rung.name} backend failed, falling back to ${next.name}`, {
             error: err.message,
           });
-          this.port = await this.findAvailablePort();
+          const port = await this.findAvailablePort();
+          if (this.stopGeneration !== generation) throw cancelledError();
+          this.port = port;
         }
       }
     }
@@ -1268,6 +1277,7 @@ class LlamaServerManager {
   }
 
   async stop() {
+    this.stopGeneration++;
     if (this.stopPromise) return this.stopPromise;
     this.stopPromise = this._stop();
     try {

@@ -921,6 +921,27 @@ test("a late owner check cannot revive an exited llama-server", async () => {
   assert.equal(manager.process, null);
 });
 
+test("stop during the port scan prevents llama from spawning after shutdown", async (t) => {
+  const manager = new LlamaServerManager();
+  t.after(() => manager.stop());
+  manager.getServerBinaryPaths = () => ({ default: process.execPath, cpu: process.execPath });
+  const scan = Promise.withResolvers();
+  manager.findAvailablePort = () => scan.promise;
+  let launches = 0;
+  manager._startWithBinary = async () => {
+    launches++;
+    manager.ready = true;
+  };
+  const starting = manager.start(__filename);
+  await manager.stop();
+  scan.resolve(8221);
+  await assert.rejects(starting, { code: "LOCAL_MODEL_CANCELLED" });
+  assert.equal(launches, 0);
+  assert.equal(manager.port, null);
+  await manager.start(__filename);
+  assert.equal(launches, 1);
+});
+
 test("stopping during the owner check cancels startup without a backend retry", async (t) => {
   const manager = new LlamaServerManager();
   t.after(() => manager.stop());
@@ -1151,6 +1172,18 @@ function makeLadder(shouldFail, { contextSize = 32768 } = {}) {
 }
 
 const BINARIES = { vulkan: "/bin/vulkan", cpu: "/bin/cpu" };
+
+test("stop during a retry port scan prevents another backend launch", async () => {
+  const { manager, attempts, baseArgs, options } = makeLadder(() => true);
+  manager.findAvailablePort = async () => {
+    await manager.stop();
+    return 8222;
+  };
+  await assert.rejects(manager._startWithGpuFallback(BINARIES, baseArgs, options), {
+    code: "LOCAL_MODEL_CANCELLED",
+  });
+  assert.equal(attempts.length, 1);
+});
 
 test("each retry binds the newly selected health-check port", async () => {
   const ports = [];

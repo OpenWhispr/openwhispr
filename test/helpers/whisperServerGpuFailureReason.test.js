@@ -167,6 +167,20 @@ test("a child closing during ownership verification can restart on the next dict
   assert.equal(manager.getStatus().running, true);
 });
 
+test("stop during the port scan prevents Whisper from spawning after shutdown", async (t) => {
+  const manager = createManager(t);
+  const scan = Promise.withResolvers();
+  manager.findAvailablePort = () => scan.promise;
+  const starting = manager.start(modelPath, { useCuda: true });
+  await manager.stop();
+  scan.resolve(8199);
+  await assert.rejects(starting, { isStopped: true });
+  assert.equal(spawns.length, 0);
+  assert.equal(manager.port, null);
+  await manager.start(modelPath);
+  assert.equal(manager.getStatus().running, true);
+});
+
 test("stop during ownership verification cancels startup without a GPU fallback", async (t) => {
   const manager = createManager(t);
   behaviours.set(BINARY.cuda, { healthy: true });
