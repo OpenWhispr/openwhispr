@@ -1041,6 +1041,16 @@
         "description": "Das Konto hat gewechselt, bevor er fertig war. Seine Transkription steht im Verlauf des Kontos, unter dem du ihn gesprochen hast.",
         "descriptionNotSaved": "Das Konto hat gewechselt, bevor er fertig war. Sprich ihn erneut, um jetzt zu fragen."
       },
+      "commandWorkspaceChanged": {
+        "title": "Befehl nicht beantwortet",
+        "description": "Dein Konto oder Workspace hat gewechselt, bevor der Assistent antworten konnte. Sprich ihn erneut, um jetzt zu fragen."
+      },
+      "workspaceChanged": {
+        "title": "Diktat beendet",
+        "description": "Dein Konto oder Workspace hat gewechselt, während du diktiert hast.",
+        "descriptionSaved": "Dein Konto oder Workspace hat gewechselt, während du diktiert hast. Die Transkription steht in deinem Verlauf.",
+        "descriptionAudioSaved": "Dein Konto oder Workspace hat gewechselt, während du diktiert hast. Deine Aufnahme wurde im Verlauf gespeichert, damit du es erneut versuchen kannst."
+      },
       "micDisconnected": {
         "title": "Mikrofon getrennt",
         "description": "Die Aufnahme ist weiterhin aktiv und wird fortgesetzt, sobald ein Mikrofon verfügbar ist.",
@@ -3145,6 +3155,7 @@
         "modelsReady": "Modelle bereit",
         "deleteModels": "Modelle löschen"
       },
+      "fourierEnglishPilot": "Transkribiert nach dem Ende der Aufnahme, wenn Englisch ausgewählt und das Wörterbuch leer ist.",
       "transcriptionPreview": "Live-Transkriptionsvorschau",
       "transcriptionPreviewDescription": "Transkription vor der Bereinigung in einem Fenster anzeigen",
       "aec": {
@@ -3785,6 +3796,8 @@
     "currentStreak": "Aktuelle Serie",
     "wordsPerMinute": "Wörter pro Minute",
     "dictations": "Diktate",
+    "timeSaved": "Gesparte Zeit",
+    "timeSavedDetail": "ggü. Tippen mit {{wpm}} WPM",
     "allTime": "Gesamt",
     "days_one": "{{count}} Tag",
     "days_other": "{{count}} Tage",
@@ -3866,8 +3879,16 @@
       "disabled": "Bestenliste ist deaktiviert",
       "leave": "Bestenlisten verlassen",
       "leavePending": "Sobald Sie wieder online sind, schließen wir den Austritt aus den Bestenlisten ab.",
-      "allTime": "Gesamt",
-      "thisWeek": "Diese Woche",
+      "choosePeriod": "Zeitraum wählen",
+      "ranges": {
+        "today": "Heute",
+        "last_7_days": "Letzte 7 Tage",
+        "last_4_weeks": "Letzte 4 Wochen",
+        "last_6_months": "Letzte 6 Monate",
+        "month_to_date": "Monat bis heute",
+        "quarter_to_date": "Quartal bis heute",
+        "all": "Gesamt"
+      },
       "wpmValue": "{{count}} WPM",
       "dayValue_one": "{{count}} Tag",
       "dayValue_other": "{{count}} Tage",
@@ -4513,6 +4534,9 @@
       "transcriptEmptyTitle": "Noch kein Transkript",
       "transcriptEmptyDescription": "Starte eine Aufnahme, und alles Gesagte erscheint hier.",
       "startRecording": "Aufnahme starten",
+      "retryingConnection": "Verbindung wird erneut aufgebaut, um die Transkription zu starten…",
+      "connectionStartFailed": "Die Transkription konnte nicht starten. Prüfe deine Verbindung und versuche es erneut.",
+      "retryConnection": "Erneut verbinden",
       "generateSummary": "KI-Zusammenfassung erstellen",
       "generateWithTemplate": "Mit {{template}} erstellen",
       "startWriting": "Schreibe los...",

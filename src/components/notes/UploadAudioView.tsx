@@ -35,6 +35,7 @@ import {
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "../ui/dialog";
 import { Input } from "../ui/input";
 import type { FolderItem } from "../../types/electron";
+import { captureInferenceOwner } from "../../stores/enterpriseIdentityStore";
 import {
   findDefaultFolder,
   findVideosFolder,
@@ -811,6 +812,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     const currentFile = file;
     const currentTempPath = downloadedTempPath;
     const runId = ++runIdRef.current;
+    const sameTitleOwner = captureInferenceOwner("noteFormatting");
     const requestId = crypto.randomUUID();
     activeRequestIdRef.current = requestId;
     setState("transcribing");
@@ -881,7 +883,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
         if (currentFile.fromUrl) {
           title = currentFile.name;
         } else {
-          const aiTitle = await generateTitle(res.text);
+          const aiTitle = sameTitleOwner() ? await generateTitle(res.text) : "";
           if (runId !== runIdRef.current) return;
           title = aiTitle || uploadTitleFallback(res.text, currentFile.name);
         }
@@ -1073,11 +1075,13 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     }
     setSkippedNotice(null);
 
+    const sameTitleOwner = captureInferenceOwner("noteFormatting");
     const transcribeOpts: TranscribeOptions = {
       transcription: buildTranscriptionConfig(),
       folderId: batchFolderId ? Number(batchFolderId) : null,
       validateSize: getBatchSizeErrorKey,
       generateTitle: async (text) => (await generateTitle(text)) || null,
+      sameTitleOwner,
     };
 
     batch.processQueue(transcribeOpts, await buildDiarizationSettings());

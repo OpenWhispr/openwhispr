@@ -1504,9 +1504,10 @@ for (const mode of ["normal", "update", "held delete"]) {
     });
     assert.match(fs.readFileSync(fileOf(100), "utf8"), /body at quit$/);
     assert.match(fs.readFileSync(fileOf(101), "utf8"), /local body at quit$/);
-    assert.equal(auditCloses, 1);
+    if (updating) assert.equal(auditCloses, 1);
     const recordsAtQuit = records;
     await settle();
+    assert.equal(auditCloses, 1);
     assert.equal(
       records,
       recordsAtQuit + (mode === "held delete" ? 1 : 0),
@@ -1517,6 +1518,84 @@ for (const mode of ["normal", "update", "held delete"]) {
     if (mode === "held delete") assert.match(bodyAtExit, /body from held delete$/);
   });
 }
+
+test("before-quit stops in-flight meeting starts before closing the meeting audit log", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+  const listener = source.slice(
+    source.indexOf("  let isShuttingDown = false;"),
+    source.indexOf("\n}\n\nfunction performSyncTeardown")
+  );
+  const teardown = source.slice(source.indexOf("function performSyncTeardown()"));
+  const callbacks = new Map();
+  const order = [];
+  let releaseStop;
+  const stopPending = new Promise((resolve) => {
+    releaseStop = resolve;
+  });
+  let exited = false;
+  const context = {
+    app: {
+      on: (event, callback) => callbacks.set(event, callback),
+      exit: () => {
+        exited = true;
+      },
+    },
+    ipcHandlers: {
+      _noteFilesSync: { flushSync: () => {} },
+      _cleanupTextEditMonitor: () => {},
+      stopMeetingStartsForQuit: async () => {
+        order.push("stopStarts:begin");
+        await stopPending;
+        order.push("stopStarts:end");
+      },
+    },
+    sidecarRegistry: { shutdownAll: async () => {} },
+    meetingAuditLog: {
+      closeOpenSession: async () => {
+        order.push("audit:close");
+      },
+    },
+    updateManager: { isQuittingForUpdate: false, cleanup: () => {} },
+    windowManager: null,
+    isLiveWindow: () => false,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    globalShortcut: { unregisterAll: () => {} },
+    clearPendingNoteDeepLink: () => {},
+  };
+  for (const name of [
+    "registryLoader",
+    "disposeRegistryIpc",
+    "wakeRewarmTimer",
+    "whisperManager",
+    "authBridgeServer",
+    "cliBridge",
+    "hotkeyManager",
+    "globeKeyManager",
+    "windowsKeyManager",
+    "linuxKeyManager",
+    "meetingDetectionEngine",
+    "googleCalendarManager",
+    "microsoftCalendarManager",
+    "appleCalendarManager",
+    "calendarReminderScheduler",
+    "audioTapManager",
+    "linuxPortalAudioManager",
+    "windowsLoopbackAudioManager",
+    "meetingAecManager",
+    "textEditMonitor",
+    "managedDevicePolicy",
+  ])
+    context[name] = null;
+  require("node:vm").runInNewContext(`${listener}\n${teardown}`, context);
+  callbacks.get("before-quit")({ preventDefault: () => {} });
+  await Promise.resolve();
+  assert.deepEqual(order, ["stopStarts:begin"]);
+  releaseStop();
+  await settle();
+  assert.deepEqual(order, ["stopStarts:begin", "stopStarts:end", "audit:close"]);
+  assert.equal(exited, true);
+});
 
 test("real local folder deletion cleans unmigrated tombstones omitted from live result IDs", async (t) => {
   const db = useRealDatabase(t);

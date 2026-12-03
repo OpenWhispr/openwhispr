@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, Cloud, CloudUpload, Flame, Gauge, Mic2, Trophy } from "./icons";
+import { BarChart3, Clock3, Cloud, CloudUpload, Flame, Gauge, Mic2, Trophy } from "./icons";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../hooks/useAuth";
 import { useHotkey } from "../hooks/useHotkey";
@@ -22,7 +22,11 @@ import {
   type AccountSummaryCache,
 } from "../services/AnalyticsService";
 import { syncService } from "../services/SyncService";
-import { buildAnalyticsActivityDays } from "../helpers/analytics";
+import {
+  buildAnalyticsActivityDays,
+  estimateMinutesSaved,
+  TYPING_WORDS_PER_MINUTE,
+} from "../helpers/analytics";
 import { canOfferAnalyticsClaim } from "../services/syncPassPolicy";
 import { effectiveLocalHistoryEnabled } from "../stores/policyRules";
 import { useLeaderboardParticipationStore } from "../stores/leaderboardParticipationStore";
@@ -208,12 +212,31 @@ function Heatmap({ daily }: { daily: AnalyticsDailyBucket[] | null }) {
   );
 }
 
+// Under an hour in minutes, under ten as hours and minutes, then whole hours.
+function formatDuration(minutes: number, language: string): string {
+  const unit = (name: "hour" | "minute", value: number) =>
+    new Intl.NumberFormat(language, {
+      style: "unit",
+      unit: name,
+      unitDisplay: "narrow",
+      maximumFractionDigits: 0,
+    }).format(value);
+  const total = Math.round(minutes);
+  if (total < 60) return unit("minute", total);
+  if (total >= 600 || total % 60 === 0) return unit("hour", Math.round(total / 60));
+  return new Intl.ListFormat(language, { type: "unit", style: "narrow" }).format([
+    unit("hour", Math.floor(total / 60)),
+    unit("minute", total % 60),
+  ]);
+}
+
 function MetricCard({
   icon: Icon,
   label,
   value,
   detail,
   largeValue = false,
+  className,
 }: {
   icon: typeof BarChart3;
   label: string;
@@ -221,9 +244,15 @@ function MetricCard({
   value: string | null;
   detail: string | null;
   largeValue?: boolean;
+  className?: string;
 }) {
   return (
-    <div className="rounded-xl border border-border/70 dark:border-white/10 bg-card/70 p-4">
+    <div
+      className={cn(
+        "rounded-xl border border-border/70 dark:border-white/10 bg-card/70 p-4",
+        className
+      )}
+    >
       <div className="flex items-center gap-2 text-muted-foreground">
         <Icon size={14} />
         <span className="text-xs">{label}</span>
@@ -257,6 +286,8 @@ function UsageDashboard({ summary }: { summary: AnalyticsSummary | null }) {
     [i18n.language]
   );
 
+  const minutesSaved = summary && estimateMinutesSaved(summary.totalWords, summary.averageWpm);
+
   return (
     <>
       {!summary && (
@@ -264,33 +295,45 @@ function UsageDashboard({ summary }: { summary: AnalyticsSummary | null }) {
           {t("controlPanel.loading")}
         </p>
       )}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
         <MetricCard
           icon={Mic2}
           label={t("insights.wordsSpoken")}
           value={summary && number.format(summary.totalWords)}
           detail={t("insights.allTime")}
           largeValue
+          className="lg:col-span-3"
+        />
+        <MetricCard
+          icon={Clock3}
+          label={t("insights.timeSaved")}
+          value={
+            summary && (minutesSaved == null ? "—" : formatDuration(minutesSaved, i18n.language))
+          }
+          detail={t("insights.timeSavedDetail", { wpm: TYPING_WORDS_PER_MINUTE })}
+          largeValue
+          className="lg:col-span-3"
         />
         <MetricCard
           icon={Gauge}
           label={t("insights.wordsPerMinute")}
           value={summary && (summary.averageWpm == null ? "—" : number.format(summary.averageWpm))}
           detail={summary && t("insights.wpmCoverage", { count: summary.wpmCoveragePercent })}
-          largeValue
+          className="lg:col-span-2"
         />
         <MetricCard
           icon={BarChart3}
           label={t("insights.dictations")}
           value={summary && number.format(summary.totalDictations)}
           detail={t("insights.allTime")}
-          largeValue
+          className="lg:col-span-2"
         />
         <MetricCard
           icon={Flame}
           label={t("insights.currentStreak")}
           value={summary && t("insights.days", { count: summary.currentStreakDays })}
           detail={summary && t("insights.longestStreak", { count: summary.longestStreakDays })}
+          className="col-span-2"
         />
       </div>
 

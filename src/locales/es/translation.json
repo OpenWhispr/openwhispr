@@ -1041,6 +1041,16 @@
         "description": "La cuenta cambió antes de que terminara. Su transcripción está en el historial de la cuenta con la que lo dijiste.",
         "descriptionNotSaved": "La cuenta cambió antes de que terminara. Dilo de nuevo para preguntar ahora."
       },
+      "commandWorkspaceChanged": {
+        "title": "Comando sin responder",
+        "description": "Tu cuenta o espacio de trabajo cambió antes de que el asistente pudiera responder. Dilo de nuevo para preguntar ahora."
+      },
+      "workspaceChanged": {
+        "title": "Dictado detenido",
+        "description": "Tu cuenta o espacio de trabajo cambió mientras dictabas.",
+        "descriptionSaved": "Tu cuenta o espacio de trabajo cambió mientras dictabas. Su transcripción está en tu historial.",
+        "descriptionAudioSaved": "Tu cuenta o espacio de trabajo cambió mientras dictabas. Tu grabación se guardó en tu historial para volver a intentarlo."
+      },
       "micDisconnected": {
         "title": "Micrófono desconectado",
         "description": "La grabación sigue activa y se reanudará cuando haya un micrófono disponible.",
@@ -2441,6 +2451,7 @@
         "modelsReady": "Modelos listos",
         "deleteModels": "Eliminar modelos"
       },
+      "fourierEnglishPilot": "Transcribe al terminar la grabación si el idioma seleccionado es inglés y el diccionario está vacío.",
       "transcriptionPreview": "Vista previa en vivo",
       "transcriptionPreviewDescription": "Mostrar transcripción en una ventana flotante antes de la corrección",
       "aec": {
@@ -4006,6 +4017,9 @@
       "transcriptEmptyTitle": "Aún no hay transcripción",
       "transcriptEmptyDescription": "Inicia una grabación y todo lo que se diga aparecerá aquí.",
       "startRecording": "Empezar a grabar",
+      "retryingConnection": "Reconectando para iniciar la transcripción…",
+      "connectionStartFailed": "No se pudo iniciar la transcripción. Comprueba la conexión e inténtalo de nuevo.",
+      "retryConnection": "Volver a conectar",
       "generateSummary": "Generar resumen con IA",
       "generateWithTemplate": "Generar con {{template}}",
       "startWriting": "Comienza a escribir...",
@@ -4884,6 +4898,8 @@
     "currentStreak": "Racha actual",
     "wordsPerMinute": "Palabras por minuto",
     "dictations": "Dictados",
+    "timeSaved": "Tiempo ahorrado",
+    "timeSavedDetail": "frente a escribir a {{wpm}} PPM",
     "allTime": "Histórico",
     "days_one": "{{count}} día",
     "days_other": "{{count}} días",
@@ -4965,8 +4981,16 @@
       "disabled": "La clasificación está desactivada",
       "leave": "Salir de las clasificaciones",
       "leavePending": "Terminaremos de sacarte de las clasificaciones cuando vuelvas a conectarte.",
-      "allTime": "Todo el tiempo",
-      "thisWeek": "Esta semana",
+      "choosePeriod": "Elige un periodo",
+      "ranges": {
+        "today": "Hoy",
+        "last_7_days": "Últimos 7 días",
+        "last_4_weeks": "Últimas 4 semanas",
+        "last_6_months": "Últimos 6 meses",
+        "month_to_date": "Mes hasta la fecha",
+        "quarter_to_date": "Trimestre hasta la fecha",
+        "all": "Todo el tiempo"
+      },
       "wpmValue": "{{count}} PPM",
       "dayValue_one": "{{count}} día",
       "dayValue_other": "{{count}} días",

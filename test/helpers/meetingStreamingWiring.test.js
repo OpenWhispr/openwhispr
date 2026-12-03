@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { isTransientMeetingConnectionError } = require("../../src/helpers/meetingConnectionStartup");
 
 // The meeting dispatch/start/teardown paths live inside the IPCHandlers
 // registration closure, so — like ipcPolicyHeaderCoverage.test.js — this pins
@@ -558,12 +559,14 @@ for (const when of ["before token lookup", "during token lookup", "during handsh
         attachMeetingStreamingHandlers() {},
         withMeetingSourceConnectOpts: (options) => options,
         assertMeetingAllowed() {},
+        assertMeetingProductAllowed() {},
+        isTransientMeetingConnectionError,
       }
     );
     const ready = connect(
       { sender: {} },
       { provider: "sarvam-realtime", mode: "byok" },
-      undefined,
+      new AbortController().signal,
       key
     );
     await new Promise(setImmediate);

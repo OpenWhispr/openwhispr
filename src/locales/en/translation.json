@@ -1041,6 +1041,16 @@
         "description": "The account changed before it finished. Its transcript is in the history of the account you spoke it under.",
         "descriptionNotSaved": "The account changed before it finished. Say it again to ask now."
       },
+      "commandWorkspaceChanged": {
+        "title": "Command not answered",
+        "description": "Your account or workspace changed before the assistant could answer. Say it again to ask now."
+      },
+      "workspaceChanged": {
+        "title": "Dictation stopped",
+        "description": "Your account or workspace changed while you were dictating.",
+        "descriptionSaved": "Your account or workspace changed while you were dictating. Its transcript is in your history.",
+        "descriptionAudioSaved": "Your account or workspace changed while you were dictating. Your recording is saved in your history to retry."
+      },
       "micDisconnected": {
         "title": "Microphone disconnected",
         "description": "Recording is still active and will resume when a microphone is available.",
@@ -3145,6 +3155,7 @@
         "modelsReady": "Models Ready",
         "deleteModels": "Delete Models"
       },
+      "fourierEnglishPilot": "Transcribe after release when English is selected and the dictionary is empty.",
       "transcriptionPreview": "Live Transcription Preview",
       "transcriptionPreviewDescription": "Show transcription in a floating window before cleanup",
       "aec": {
@@ -3810,6 +3821,8 @@
     "currentStreak": "Current streak",
     "wordsPerMinute": "Words per minute",
     "dictations": "Dictations",
+    "timeSaved": "Time saved",
+    "timeSavedDetail": "vs. typing at {{wpm}} WPM",
     "allTime": "All time",
     "days_one": "{{count}} day",
     "days_other": "{{count}} days",
@@ -3891,8 +3904,16 @@
       "disabled": "Leaderboard is disabled",
       "leave": "Leave leaderboards",
       "leavePending": "We'll finish leaving the leaderboards when you're online.",
-      "allTime": "All time",
-      "thisWeek": "This week",
+      "choosePeriod": "Choose a period",
+      "ranges": {
+        "today": "Today",
+        "last_7_days": "Last 7 days",
+        "last_4_weeks": "Last 4 weeks",
+        "last_6_months": "Last 6 months",
+        "month_to_date": "Month to date",
+        "quarter_to_date": "Quarter to date",
+        "all": "All time"
+      },
       "wpmValue": "{{count}} WPM",
       "dayValue_one": "{{count}} day",
       "dayValue_other": "{{count}} days",
@@ -4513,6 +4534,9 @@
       "transcriptEmptyTitle": "No transcript yet",
       "transcriptEmptyDescription": "Start a recording and everything said will appear here.",
       "startRecording": "Start recording",
+      "retryingConnection": "Reconnecting to start transcription…",
+      "connectionStartFailed": "Transcription didn’t start. Check your connection and try again.",
+      "retryConnection": "Retry connection",
       "generateSummary": "Generate AI Summary",
       "generateWithTemplate": "Generate with {{template}}",
       "startWriting": "Start writing...",

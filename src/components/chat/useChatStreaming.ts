@@ -20,7 +20,7 @@ export interface ChatStreaming {
   toolStatus: string;
   activeToolName: string;
   sendToAI: (userText: string, messages: Message[], options?: SendToAIOptions) => Promise<void>;
-  cancelStream: () => void;
+  cancelStream: (options?: { explicit?: boolean }) => void;
 }
 
 export function useChatStreaming(options: UseChatStreamingOptions): ChatStreaming {
@@ -75,6 +75,10 @@ export function useChatStreaming(options: UseChatStreamingOptions): ChatStreamin
     (userText, messages, sendOptions) => engineRef.current!.send(userText, messages, sendOptions),
     []
   );
-  const cancelStream = useCallback((): void => engineRef.current?.cancel({ explicit: true }), []);
+  const cancelStream = useCallback(
+    (cancelOptions?: { explicit?: boolean }): void =>
+      engineRef.current?.cancel({ explicit: cancelOptions?.explicit ?? true }),
+    []
+  );
   return { agentState, toolStatus, activeToolName, sendToAI, cancelStream };
 }

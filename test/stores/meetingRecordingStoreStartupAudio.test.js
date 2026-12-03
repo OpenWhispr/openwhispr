@@ -95,6 +95,8 @@ async function pendingStartup(
     admission = false,
     settings = {},
     onAddModule,
+    noteArgs,
+    micUnavailable = false,
   } = {}
 ) {
   const ready = Promise.withResolvers();
@@ -110,6 +112,9 @@ async function pendingStartup(
   let closedContexts = 0;
   let mainStarts = 0;
   let mainStops = 0;
+  let sessionId;
+  let progressListener;
+  const releasedNotes = [];
   const noop = () => () => {};
   const api = {
     checkSystemAudioAccess: async () =>
@@ -120,10 +125,20 @@ async function pendingStartup(
       requested.resolve();
       return ready.promise;
     },
-    meetingTranscriptionStart: () => {
+    meetingTranscriptionStart: (options) => {
       mainStarts += 1;
+      sessionId = options.sessionId;
       requested.resolve();
       return prewarm ? Promise.resolve(CONNECTED) : ready.promise;
+    },
+    onMeetingTranscriptionStartProgress: (listener) => {
+      progressListener = listener;
+      return () => {
+        progressListener = undefined;
+      };
+    },
+    meetingNoteOpenedWithoutRecording: async (id) => {
+      releasedNotes.push(id);
     },
     meetingTranscriptionStop: async () => {
       mainStops += 1;
@@ -156,6 +171,10 @@ async function pendingStartup(
   const acquire = navigator.mediaDevices.getUserMedia;
   const micTracks = [];
   navigator.mediaDevices.getUserMedia = async (...args) => {
+    if (micUnavailable) {
+      captured.resolve();
+      throw Object.assign(new Error("Requested device not found"), { name: "NotFoundError" });
+    }
     const stream = await acquire(...args);
     for (const track of stream.getTracks()) {
       track.stop = () => (stoppedTracks += 1);
@@ -230,7 +249,7 @@ async function pendingStartup(
   const store = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   const preparing = prewarm ? store.prepareTranscription() : Promise.resolve();
-  const starting = store.startRecording({ ...START_ARGS, noteId, canAutoStart });
+  const starting = store.startRecording({ ...START_ARGS, noteId, ...noteArgs, canAutoStart });
   t.after(async () => {
     ready.resolve(CONNECTED);
     availability.resolve({ success: true });
@@ -248,6 +267,9 @@ async function pendingStartup(
     capturedAt,
     starting,
     ready,
+    accepted: (id = sessionId) => progressListener?.(id, "accepted"),
+    retrying: (id = sessionId) => progressListener?.(id, "retrying"),
+    releasedNotes,
     availabilityRequested: availabilityRequested.promise,
     availability,
     finish: async (result = CONNECTED) => {
@@ -364,6 +386,122 @@ test("stopRecording clears awaitingMeetingAdmission so an explicit Record on tha
   assert.equal(await explicit, true);
   assert.equal(session.store.useMeetingRecordingStore.getState().recordingNoteId, 11);
   await session.store.stopRecording();
+});
+
+const EXHAUSTED = {
+  success: false,
+  code: "MEETING_CONNECTION_RETRIES_EXHAUSTED",
+  error: "OpenAI Realtime connection timeout",
+};
+
+test("retry progress belongs to the starting note, and the open note shows exhaustion in place", async (t) => {
+  const session = await pendingStartup(t, {
+    noteArgs: { noteId: 23, noteSessionId: "reminder-23" },
+  });
+  const state = session.store.useMeetingRecordingStore.getState;
+  const leaveNote = session.store.watchConnectionStartStatus(23);
+  session.retrying("previous-start");
+  assert.equal(state().connectionStartStatus, null);
+  session.retrying();
+  assert.equal(state().connectionStartStatus, "retrying");
+  await session.finish(EXHAUSTED);
+  assert.equal(state().isRecording, false);
+  assert.equal(state().recordingStartedAt, null);
+  assert.equal(state().connectionStartStatus, "failed");
+  assert.equal(state().recordingNoteId, 23);
+  assert.equal(state().error, null, "the note says it with Retry; a toast would say it twice");
+  assert.deepEqual(session.releasedNotes, ["reminder-23"]);
+  assert.equal(session.resources().stoppedTracks, 1);
+  leaveNote();
+  await Promise.resolve();
+  assert.equal(state().connectionStartStatus, null, "leaving the note ends its notice");
+});
+
+test("watchConnectionStartStatus survives a StrictMode mount/unmount/remount and is idempotent", async (t) => {
+  const session = await pendingStartup(t, { noteArgs: { noteId: 26 } });
+  const state = session.store.useMeetingRecordingStore.getState;
+  await session.finish(EXHAUSTED);
+  assert.equal(state().connectionStartStatus, "failed");
+
+  // StrictMode runs mount -> cleanup -> mount synchronously before microtasks.
+  const firstMount = session.store.watchConnectionStartStatus(26);
+  firstMount();
+  firstMount(); // Idempotent: a second call must not decrement a later viewer.
+  const secondMount = session.store.watchConnectionStartStatus(26);
+  await Promise.resolve();
+  assert.equal(
+    state().connectionStartStatus,
+    "failed",
+    "opening a failed note later survives StrictMode double-mount"
+  );
+
+  // Real navigation unmounts without remounting, clearing the banner on the microtask.
+  secondMount();
+  await Promise.resolve();
+  assert.equal(state().connectionStartStatus, null);
+});
+
+test("a retry that succeeds clears the reconnecting notice without releasing the reminder", async (t) => {
+  const session = await pendingStartup(t, {
+    noteArgs: { noteId: 27, noteSessionId: "reminder-27" },
+  });
+  const state = session.store.useMeetingRecordingStore.getState;
+  session.retrying();
+  assert.equal(state().connectionStartStatus, "retrying");
+  await session.finish(CONNECTED);
+  assert.equal(state().isRecording, true);
+  assert.equal(state().connectionStartStatus, null);
+  assert.deepEqual(session.releasedNotes, []);
+});
+
+test("startup mic audio buffer caps at 30 seconds across long retries, keeping the newest speech", async (t) => {
+  const session = await pendingStartup(t, { noteArgs: { noteId: 28 } });
+  // Push 16 chunks of 100 KB (1.6 MB total > 1.44 MB cap); oldest chunks must be dropped.
+  const chunkSamples = new Array(50_000).fill(0);
+  for (let i = 1; i <= 16; i++) {
+    chunkSamples[0] = i;
+    session.speak(chunkSamples);
+  }
+  await session.finish(CONNECTED);
+  const micSent = session.sent.filter((_, index) => session.sources[index] === "mic");
+  const totalBytes = micSent.reduce((sum, samples) => sum + samples.length * 2, 0);
+  assert.ok(
+    totalBytes <= 30 * 24_000 * 2,
+    `buffered bytes (${totalBytes}) must stay under 30s cap`
+  );
+  assert.equal(micSent[micSent.length - 1][0], 16, "most recent chunk is retained");
+  assert.ok(micSent[0][0] > 1, "oldest chunks were evicted");
+});
+
+for (const [label, result, expectedError] of [
+  ["a generic failure", EXHAUSTED, "connectionStartFailed"],
+  [
+    "a classified network failure",
+    { ...EXHAUSTED, messageKey: "streaming.errors.cloudUnreachable.timeout" },
+    "managedConfig:streaming.errors.cloudUnreachable.timeout",
+  ],
+]) {
+  test(`exhaustion while the note isn't open is toasted, worded for ${label}`, async (t) => {
+    const session = await pendingStartup(t, { noteArgs: { noteId: 24 } });
+    const state = session.store.useMeetingRecordingStore.getState;
+    session.retrying();
+    await session.finish(result);
+    assert.equal(state().error, expectedError);
+    assert.equal(state().connectionStartStatus, "failed", "opening the note later shows Retry");
+    session.store.dismissConnectionStartFailure();
+    assert.equal(state().connectionStartStatus, null);
+  });
+}
+
+test("a start that finds no audio source after a retry clears the reconnecting notice", async (t) => {
+  const session = await pendingStartup(t, { micUnavailable: true, noteArgs: { noteId: 25 } });
+  const state = session.store.useMeetingRecordingStore.getState;
+  session.retrying();
+  assert.equal(state().connectionStartStatus, "retrying");
+  await session.finish(CONNECTED);
+  assert.equal(state().isRecording, false);
+  assert.match(state().error, /No microphone is available/);
+  assert.equal(state().connectionStartStatus, null);
 });
 
 for (const prewarm of [false, true]) {
@@ -811,6 +949,19 @@ test("stopping during a slow connect releases the microphone before main settles
   const stopping = session.store.stopRecording();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(session.resources().stoppedTracks, 1, "the mic is off while main still connects");
+  assert.equal(
+    session.resources().mainStops,
+    0,
+    "main hasn't confirmed the session, so a stop now would be discarded as stale"
+  );
+  session.accepted();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(
+    session.resources().mainStops,
+    1,
+    "once main has the session, the stop cancels its first connect attempt"
+  );
+  session.retrying();
   await session.finish();
   await stopping;
   assert.deepEqual(session.resources(), {

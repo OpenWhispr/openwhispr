@@ -480,12 +480,162 @@ function mapVertexError(error, config = {}) {
 
 /**
  * Maps a provider-specific error to an actionable user message.
- * @param {"bedrock"|"azure"|"vertex"} provider
+ * @param {"bedrock"|"azure"|"vertex"|"anthropic"} provider
  * @param {Error} error
  * @param {Record<string,string>} config - provider config for contextual messages
- * @returns {{ message: string, action?: string, copyCommand?: string, retryable?: boolean }}
+ * @returns {{ message: string, messageKey?: string, messageParams?: Record<string, string>, code?: string, action?: string, copyCommand?: string, retryable?: boolean }}
  */
 function mapEnterpriseError(provider, error, config = {}) {
+  // SDK errors can contain request bodies, headers and upstream error details.
+  if (provider === "anthropic") {
+    const unwrapped = unwrapRetryError(error);
+    const cause = unwrapped?.cause;
+    const code =
+      typeof unwrapped?.code === "string"
+        ? unwrapped.code
+        : typeof cause?.code === "string"
+          ? cause.code
+          : undefined;
+    const status = Number.isInteger(unwrapped?.status) ? unwrapped.status : undefined;
+    const name =
+      unwrapped?.name === "TimeoutError" || cause?.name === "TimeoutError"
+        ? "TimeoutError"
+        : unwrapped?.name;
+    if (code === "MANAGED_CONFIG_CHANGED" || status === 409) {
+      return {
+        message: "Checking your organization's managed setup. Try again in a moment.",
+        messageKey: "common.managedConfigLoading",
+        code: code || "MANAGED_CONFIG_CHANGED",
+        retryable: true,
+      };
+    }
+    if (code === "SSO_REQUIRED") {
+      return {
+        message: "Your organization requires company SSO. Sign in with SSO and try again.",
+        messageKey: "enterprise.audio.errors.ssoRequired",
+        code,
+      };
+    }
+    if (
+      code === "AUTH_EXPIRED" ||
+      code === "AUTH_CONTEXT_CHANGED" ||
+      code === "AUTH_CONTEXT_UNVALIDATED" ||
+      status === 401
+    ) {
+      return {
+        message: "Your session expired. Sign in again and retry.",
+        messageKey: "enterprise.audio.errors.signInRequired",
+        code: code || "AUTH_EXPIRED",
+      };
+    }
+    if (
+      code === "UPDATE_REQUIRED" ||
+      code === "CLIENT_VERSION_UNSUPPORTED" ||
+      code === "APP_VERSION_UNSUPPORTED" ||
+      status === 426
+    ) {
+      return {
+        message: "Update OpenWhispr to use your organization's approved models.",
+        messageKey: "models.policy.versionBlocked",
+        code: code || "UPDATE_REQUIRED",
+      };
+    }
+    if (code === "MODEL_NOT_ALLOWED") {
+      return {
+        message: "AI processing is restricted by your organization.",
+        messageKey: "common.policyAiProcessingRestricted",
+        code,
+      };
+    }
+    if (code === "DIRECTORY_ASSIGNMENT_REQUIRED") {
+      return {
+        message:
+          "Your account can't use this workspace. Check that you're a member and signed in to the right workspace.",
+        messageKey: "enterprise.audio.errors.accessDenied",
+        code,
+      };
+    }
+    if (code === "RATE_LIMITED" || code === "rate_limit_error" || status === 429) {
+      return {
+        message: "Anthropic rate-limited the request. Wait a moment and try again.",
+        messageKey: "providerErrors.rateLimited",
+        messageParams: { provider: "Anthropic" },
+        code: code || "RATE_LIMITED",
+        retryable: true,
+      };
+    }
+    if (
+      code === "PROMPT_TOO_LONG" ||
+      code === "CONTEXT_LENGTH_EXCEEDED" ||
+      code === "REQUEST_TOO_LARGE" ||
+      status === 413
+    ) {
+      return {
+        message: "This request is too large for Anthropic.",
+        messageKey: "providerErrors.requestTooLarge",
+        messageParams: { provider: "Anthropic" },
+        code: code || "REQUEST_TOO_LARGE",
+      };
+    }
+    if (code === "INVALID_REQUEST" || code === "invalid_request_error" || status === 400) {
+      return {
+        message: "Anthropic couldn't process this request.",
+        messageKey: "providerErrors.badRequest",
+        messageParams: { provider: "Anthropic" },
+        code: code || "INVALID_REQUEST",
+      };
+    }
+    if (
+      code === "OVERLOADED" ||
+      code === "overloaded_error" ||
+      status === 529 ||
+      (status !== undefined && status >= 500)
+    ) {
+      return {
+        message: "Anthropic is having problems right now. Try again shortly.",
+        messageKey: "providerErrors.unavailable",
+        messageParams: { provider: "Anthropic" },
+        code: code || "UPSTREAM_UNAVAILABLE",
+        retryable: true,
+      };
+    }
+    if (
+      name === "TimeoutError" ||
+      status === 408 ||
+      code === "ETIMEDOUT" ||
+      code === "UND_ERR_CONNECT_TIMEOUT" ||
+      code === "UND_ERR_HEADERS_TIMEOUT" ||
+      code === "UND_ERR_BODY_TIMEOUT"
+    ) {
+      return {
+        message: "Anthropic took too long to respond.",
+        messageKey: "providerErrors.timeout",
+        messageParams: { provider: "Anthropic" },
+        code: code || "TIMEOUT",
+        retryable: true,
+      };
+    }
+    if (name === "AbortError" && status === undefined) {
+      return {
+        message: "Request cancelled",
+        code: code || "TRANSCRIPTION_CANCELLED",
+      };
+    }
+    if (status === undefined && classifyNetworkError(unwrapped).isNetworkError) {
+      return {
+        message: "Couldn't reach Anthropic. Check your connection.",
+        messageKey: "providerErrors.unreachable",
+        messageParams: { provider: "Anthropic" },
+        code: code || "NETWORK_ERROR",
+        retryable: true,
+      };
+    }
+    return {
+      message: "Managed Anthropic access is unavailable. Retry or contact your administrator.",
+      messageKey: "common.managedConfigUnavailable",
+      code,
+    };
+  }
   const managed = mapManagedIdentityError(error, provider);
   if (managed) return managed;
   switch (provider) {
@@ -500,7 +650,7 @@ function mapEnterpriseError(provider, error, config = {}) {
   }
 }
 
-const ENTERPRISE_PROVIDERS = ["bedrock", "azure", "vertex"];
+const ENTERPRISE_PROVIDERS = ["bedrock", "azure", "vertex", "anthropic"];
 
 function isEnterpriseProvider(value) {
   return typeof value === "string" && ENTERPRISE_PROVIDERS.includes(value);

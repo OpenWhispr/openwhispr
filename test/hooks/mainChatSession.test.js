@@ -872,3 +872,75 @@ test("a new main chat creates its persisted identity before private RAG and chec
     await until(() => !fixture.state().entries["conversation:88"]?.running);
   });
 });
+
+for (const pauseAt of [1, 2]) {
+  test(`existing chat blocks send and keeps draft when workspace switches during claim ${pauseAt}`, async (t) => {
+    let interceptClaims = false;
+    let claimCount = 0;
+    const pendingClaim = deferred();
+    const fixture = await setupChatTurns(t, {
+      claimAgentConversation: async () =>
+        interceptClaims && ++claimCount === pauseAt
+          ? pendingClaim.promise
+          : { owned: true, conversation: { id: 2, messages: [], note_id: null } },
+    });
+    const { useEnterpriseIdentityStore } = await fixture.vite.ssrLoadModule(
+      "/stores/enterpriseIdentityStore.ts"
+    );
+    const selectWorkspace = (workspaceId) =>
+      useEnterpriseIdentityStore.setState({
+        accountId: "member",
+        workspaceId,
+        authGeneration: 1,
+        status: "ready",
+        managedScopes: ["chatIntelligence"],
+        config: {
+          workspaceId,
+          version: 1,
+          generation: 1,
+          providers: [
+            {
+              provider: "anthropic",
+              version: 1,
+              mode: "managed_required",
+              allowManualSetup: false,
+              config: {
+                allowedModels: ["claude-sonnet-4-6"],
+                scopeDefaults: { chatIntelligence: "claude-sonnet-4-6" },
+              },
+            },
+          ],
+        },
+      });
+    selectWorkspace("workspace-a");
+    const mounted = await mountSession(t, fixture);
+    await React.act(async () => mounted.session().openConversation(2, "sidebar"));
+    interceptClaims = true;
+    let accepted;
+    await React.act(async () => {
+      const sending = mounted.session().send("Private A question");
+      await until(() => claimCount === pauseAt);
+      if (pauseAt === 2)
+        fixture.store.setChatDraft({ kind: "conversation", conversationId: 2 }, "Newer text");
+      selectWorkspace("workspace-b");
+      pendingClaim.resolve({ owned: true });
+      accepted = await sending;
+      await until(() => !fixture.state().entries["conversation:2"]?.running);
+    });
+    assert.equal(fixture.streams.length, 0, "question from workspace A must not dispatch in B");
+    assert.equal(
+      fixture.writes.some((row) => row.role === "user"),
+      false
+    );
+    if (pauseAt === 1) {
+      assert.equal(accepted, false);
+    } else {
+      assert.equal(accepted, true);
+      assert.equal(
+        fixture.state().drafts[2],
+        "Newer text\n\nPrivate A question",
+        "unsent accepted question is restored without overwriting newer draft text"
+      );
+    }
+  });
+}

@@ -1020,6 +1020,16 @@
         "description": "A conta mudou antes que ele terminasse. A transcrição está no histórico da conta em que você o falou.",
         "descriptionNotSaved": "A conta mudou antes que ele terminasse. Fale de novo para perguntar agora."
       },
+      "commandWorkspaceChanged": {
+        "title": "Comando não respondido",
+        "description": "Sua conta ou espaço de trabalho mudou antes que o assistente pudesse responder. Fale de novo para perguntar agora."
+      },
+      "workspaceChanged": {
+        "title": "Ditado interrompido",
+        "description": "Sua conta ou espaço de trabalho mudou enquanto você ditava.",
+        "descriptionSaved": "Sua conta ou espaço de trabalho mudou enquanto você ditava. A transcrição está no seu histórico.",
+        "descriptionAudioSaved": "Sua conta ou espaço de trabalho mudou enquanto você ditava. Sua gravação foi salva no histórico para tentar novamente."
+      },
       "micDisconnected": {
         "title": "Microfone desconectado",
         "description": "A gravação continua ativa e será retomada quando um microfone estiver disponível.",
@@ -2368,6 +2378,7 @@
         "modelsReady": "Modelos prontos",
         "deleteModels": "Excluir modelos"
       },
+      "fourierEnglishPilot": "Transcreve ao terminar a gravação se o idioma selecionado for inglês e o dicionário estiver vazio.",
       "transcriptionPreview": "Pré-visualização ao vivo",
       "transcriptionPreviewDescription": "Mostrar transcrição em janela flutuante antes da limpeza",
       "aec": {
@@ -3960,6 +3971,9 @@
       "transcriptEmptyTitle": "Nenhuma transcrição ainda",
       "transcriptEmptyDescription": "Inicie uma gravação e tudo o que for dito aparecerá aqui.",
       "startRecording": "Começar a gravar",
+      "retryingConnection": "Reconectando para iniciar a transcrição…",
+      "connectionStartFailed": "A transcrição não foi iniciada. Verifique sua conexão e tente novamente.",
+      "retryConnection": "Tentar reconectar",
       "generateSummary": "Gerar resumo com IA",
       "generateWithTemplate": "Gerar com {{template}}",
       "startWriting": "Comece a escrever...",
@@ -4838,6 +4852,8 @@
     "currentStreak": "Sequência atual",
     "wordsPerMinute": "Palavras por minuto",
     "dictations": "Ditados",
+    "timeSaved": "Tempo economizado",
+    "timeSavedDetail": "vs. digitar a {{wpm}} PPM",
     "allTime": "Desde o início",
     "days_one": "{{count}} dia",
     "days_other": "{{count}} dias",
@@ -4919,8 +4935,16 @@
       "disabled": "A classificação está desativada",
       "leave": "Sair das classificações",
       "leavePending": "Concluiremos sua saída das classificações quando você voltar a ficar online.",
-      "allTime": "Todo o período",
-      "thisWeek": "Esta semana",
+      "choosePeriod": "Escolher um período",
+      "ranges": {
+        "today": "Hoje",
+        "last_7_days": "Últimos 7 dias",
+        "last_4_weeks": "Últimas 4 semanas",
+        "last_6_months": "Últimos 6 meses",
+        "month_to_date": "Mês até hoje",
+        "quarter_to_date": "Trimestre até hoje",
+        "all": "Todo o período"
+      },
       "wpmValue": "{{count}} PPM",
       "dayValue_one": "{{count}} dia",
       "dayValue_other": "{{count}} dias",

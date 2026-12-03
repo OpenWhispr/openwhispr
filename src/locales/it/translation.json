@@ -1041,6 +1041,16 @@
         "description": "L'account è cambiato prima che finisse. La trascrizione si trova nella cronologia dell'account con cui l'hai pronunciato.",
         "descriptionNotSaved": "L'account è cambiato prima che finisse. Ripetilo per chiedere ora."
       },
+      "commandWorkspaceChanged": {
+        "title": "Comando senza risposta",
+        "description": "Il tuo account o workspace è cambiato prima che l'assistente potesse rispondere. Ripetilo per chiedere ora."
+      },
+      "workspaceChanged": {
+        "title": "Dettatura interrotta",
+        "description": "Il tuo account o workspace è cambiato mentre dettavi.",
+        "descriptionSaved": "Il tuo account o workspace è cambiato mentre dettavi. La trascrizione si trova nella tua cronologia.",
+        "descriptionAudioSaved": "Il tuo account o workspace è cambiato mentre dettavi. La tua registrazione è salvata nella cronologia per riprovare."
+      },
       "micDisconnected": {
         "title": "Microfono disconnesso",
         "description": "La registrazione è ancora attiva e riprenderà quando sarà disponibile un microfono.",
@@ -2389,6 +2399,7 @@
         "modelsReady": "Modelli pronti",
         "deleteModels": "Elimina modelli"
       },
+      "fourierEnglishPilot": "Trascrive al termine della registrazione se la lingua selezionata è l’inglese e il dizionario è vuoto.",
       "transcriptionPreview": "Anteprima dal vivo",
       "transcriptionPreviewDescription": "Mostra la trascrizione in una finestra flottante prima della correzione",
       "aec": {
@@ -3954,6 +3965,9 @@
       "transcriptEmptyTitle": "Ancora nessuna trascrizione",
       "transcriptEmptyDescription": "Avvia una registrazione e tutto ciò che viene detto apparirà qui.",
       "startRecording": "Avvia registrazione",
+      "retryingConnection": "Riconnessione in corso per avviare la trascrizione…",
+      "connectionStartFailed": "La trascrizione non è partita. Controlla la connessione e riprova.",
+      "retryConnection": "Riprova la connessione",
       "generateSummary": "Genera riepilogo AI",
       "generateWithTemplate": "Genera con {{template}}",
       "startWriting": "Inizia a scrivere...",
@@ -4832,6 +4846,8 @@
     "currentStreak": "Serie attuale",
     "wordsPerMinute": "Parole al minuto",
     "dictations": "Dettature",
+    "timeSaved": "Tempo risparmiato",
+    "timeSavedDetail": "rispetto alla digitazione a {{wpm}} PPM",
     "allTime": "Da sempre",
     "days_one": "{{count}} giorno",
     "days_other": "{{count}} giorni",
@@ -4913,8 +4929,16 @@
       "disabled": "La classifica è disattivata",
       "leave": "Esci dalle classifiche",
       "leavePending": "Completeremo l'uscita dalle classifiche quando tornerai online.",
-      "allTime": "Da sempre",
-      "thisWeek": "Questa settimana",
+      "choosePeriod": "Scegli un periodo",
+      "ranges": {
+        "today": "Oggi",
+        "last_7_days": "Ultimi 7 giorni",
+        "last_4_weeks": "Ultime 4 settimane",
+        "last_6_months": "Ultimi 6 mesi",
+        "month_to_date": "Mese corrente",
+        "quarter_to_date": "Trimestre corrente",
+        "all": "Da sempre"
+      },
       "wpmValue": "{{count}} PPM",
       "dayValue_one": "{{count}} giorno",
       "dayValue_other": "{{count}} giorni",

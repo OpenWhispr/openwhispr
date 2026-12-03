@@ -1,5 +1,11 @@
 import { ReactNode, forwardRef } from 'react';
-import { View, TextInput, PlatformColor, type TextInputProps } from 'react-native';
+import {
+  View,
+  TextInput,
+  PlatformColor,
+  type TextInputProps,
+  type TextInputInstance,
+} from 'react-native';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { AppFont } from '@/lib/fonts';
 
@@ -18,7 +24,7 @@ type SearchFieldProps = {
   autoFocus?: boolean;
 };
 
-export const SearchField = forwardRef<TextInput, SearchFieldProps>(function SearchField(
+export const SearchField = forwardRef<TextInputInstance, SearchFieldProps>(function SearchField(
   {
     value,
     onChangeText,

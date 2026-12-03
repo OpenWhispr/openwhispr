@@ -55,6 +55,7 @@ import { Transcript } from '@/types';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { buildUsageGateParams, SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { ProAccessConfirmation } from '@/components/billing/ProAccessConfirmation';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 function HandoffPhoneIllustration({ transcribing }: { transcribing: boolean }) {
   const pulse = useSharedValue(0);
@@ -467,7 +468,7 @@ export default function HomeScreen() {
 
     return (
       <View className="flex-1 bg-systemBackground" style={{ paddingTop: insets.top + 8 }}>
-        <View className="flex-row justify-end px-5">
+        <View className="flex-row justify-end px-5" style={readableColumn}>
           <Pressable
             onPress={handleCancelHandoffRecording}
             disabled={transcribing}
@@ -525,7 +526,7 @@ export default function HomeScreen() {
         onClose={closeTranscriptModal}
       />
 
-      <View className="px-4" style={{ paddingTop: insets.top + 8 }}>
+      <View className="px-4" style={[readableColumn, { paddingTop: insets.top + 8 }]}>
         <View className="min-h-[44px] flex-row items-center justify-between">
           {/* Private mode is a setting, not a quick switch: Home only shows it's on. */}
           {isPrivateMode ? (
@@ -556,7 +557,7 @@ export default function HomeScreen() {
         ) : null}
       </View>
 
-      <View className="items-center justify-center" style={{ flex: 0.52 }}>
+      <View className="items-center justify-center" style={{ flex: 0.52, minHeight: 216 }}>
         <Pressable
           testID="home-record-button"
           onPress={handleRecordPress}
@@ -594,13 +595,16 @@ export default function HomeScreen() {
 
       <View className="flex-1">
         {recentTranscripts.length > 0 && (
-          <Text className="mb-1.5 px-8 text-xs font-semibold text-secondaryLabel uppercase tracking-wider">
+          <Text
+            style={readableColumn}
+            className="mb-1.5 px-8 text-xs font-semibold text-secondaryLabel uppercase tracking-wider"
+          >
             Recent
           </Text>
         )}
 
         {recentTranscripts.length === 0 ? (
-          <View className="items-center mt-8 gap-2">
+          <View className="items-center mt-8 gap-2" style={readableColumn}>
             <SystemIcon
               name="text.bubble"
               mdName="MessageSquare"
@@ -614,7 +618,7 @@ export default function HomeScreen() {
         ) : (
           <ScrollView
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
+            contentContainerStyle={[readableColumn, { paddingBottom: insets.bottom + 16 }]}
           >
             <View
               className="mx-4 bg-secondarySystemGroupedBackground"

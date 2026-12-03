@@ -39,6 +39,21 @@ const DEFAULT_CONTEXT_SIZE = 4096;
 const PREFLIGHT_TIMEOUT_MS = 10000;
 const SLOT_POLL_INTERVAL_MS = 1000;
 
+// Self-speculative prompt-lookup decoding for copy-heavy workloads (dictation
+// cleanup copies ~80-90% of input tokens verbatim). Uses no extra weights or
+// RAM, produces identical greedy outputs, and falls back cleanly if an older
+// llama-server binary rejects --spec-type.
+const PROMPT_LOOKUP_ARGS = [
+  "--spec-type",
+  "ngram-simple",
+  "--spec-ngram-simple-size-n",
+  "2",
+  "--spec-ngram-simple-size-m",
+  "16",
+  "--spec-ngram-simple-min-hits",
+  "1",
+];
+
 /**
  * llama-server reports a prompt that overflows the context as a 400 whose body
  * is a JSON blob. Surfacing that verbatim is how customers ended up reading
@@ -61,6 +76,7 @@ function servesRequest(server, request) {
   return (
     server.modelPath === request.modelPath &&
     server.draftModelPath === request.draftModelPath &&
+    Boolean(server.speculativePromptLookup) === Boolean(request.speculativePromptLookup) &&
     request.contextSize <= (server.contextSize || 0)
   );
 }
@@ -123,6 +139,8 @@ class LlamaServerManager {
     // the start() restart check); activeDraftModelPath is the one that actually loaded.
     this.draftModelPath = null;
     this.activeDraftModelPath = null;
+    this.speculativePromptLookup = false;
+    this.activeSpeculativePromptLookup = false;
     // The context that actually loaded, which the GPU ladder may step down
     // below the requested one.
     this.activeContextSize = null;
@@ -287,9 +305,10 @@ class LlamaServerManager {
 
     const request = {
       modelPath,
-      // A change in drafter presence for the same model must still restart the
-      // server so the new speculative-decoding flags take effect.
+      // A change in drafter or prompt-lookup mode for the same model must still
+      // restart the server so the new speculative-decoding flags take effect.
       draftModelPath: options.draftModelPath || null,
+      speculativePromptLookup: Boolean(options.speculativePromptLookup && !options.draftModelPath),
       contextSize: options.contextSize || DEFAULT_CONTEXT_SIZE,
     };
 
@@ -377,6 +396,8 @@ class LlamaServerManager {
         // The ladder may have stepped the context down to get a GPU rung to
         // start; record what loaded, not what was asked for.
         this.contextSize = this.activeContextSize ?? request.contextSize;
+        this.draftModelPath = request.draftModelPath;
+        this.speculativePromptLookup = request.speculativePromptLookup;
         if (!request.preemption) this._handOff();
       } catch (error) {
         if (startupSignal?.aborted) await this.stop();
@@ -467,13 +488,15 @@ class LlamaServerManager {
     // identical requests; activeDraftModelPath tracks what actually loaded (see ctor).
     this.draftModelPath = options.draftModelPath || null;
     this.activeDraftModelPath = null;
+    this.speculativePromptLookup = Boolean(options.speculativePromptLookup && !this.draftModelPath);
+    this.activeSpeculativePromptLookup = false;
 
     this.activeContextSize = options.contextSize || DEFAULT_CONTEXT_SIZE;
     const baseArgs = this._buildBaseArgs(modelPath, this.port, options);
 
-    // Draft flags stay separate from baseArgs so the fallback ladder can retry without
-    // them when a stale (pre-b9763) binary rejects the MTP args at parse time.
-    const draftArgs = options.draftModelPath
+    // Speculative flags stay separate from baseArgs so the fallback path can
+    // retry without them when an older binary rejects --spec-type at parse time.
+    const specArgs = options.draftModelPath
       ? [
           "--model-draft",
           options.draftModelPath,
@@ -482,22 +505,48 @@ class LlamaServerManager {
           "--spec-draft-n-max",
           "3",
         ]
-      : [];
+      : this.speculativePromptLookup
+        ? PROMPT_LOOKUP_ARGS
+        : [];
 
     if (process.platform === "darwin") {
-      // The metal binary is always the bundled pin, so it never rejects the draft flags.
-      const args = [...baseArgs, "--n-gpu-layers", String(options.gpuLayers ?? 99), ...draftArgs];
-      await this._startWithBinary(
-        binaryPaths.default,
-        args,
-        this._buildEnv(binaryPaths.default),
-        STARTUP_TIMEOUT_MS,
-        options.startupSignal
-      );
+      const gpuArgs = [...baseArgs, "--n-gpu-layers", String(options.gpuLayers ?? 99)];
+      let usedSpec = specArgs.length > 0;
+      try {
+        await this._startWithBinary(
+          binaryPaths.default,
+          [...gpuArgs, ...specArgs],
+          this._buildEnv(binaryPaths.default),
+          STARTUP_TIMEOUT_MS,
+          options.startupSignal
+        );
+      } catch (err) {
+        options.startupSignal?.throwIfAborted();
+        if (!usedSpec) throw err;
+        debugLogger.warn("Metal llama-server failed with speculative flags, retrying plain", {
+          error: err.message,
+        });
+        await this._killCurrentProcess();
+        this.port = await this.findAvailablePort();
+        const plainArgs = [
+          ...this._buildBaseArgs(modelPath, this.port, options),
+          "--n-gpu-layers",
+          String(options.gpuLayers ?? 99),
+        ];
+        await this._startWithBinary(
+          binaryPaths.default,
+          plainArgs,
+          this._buildEnv(binaryPaths.default),
+          STARTUP_TIMEOUT_MS,
+          options.startupSignal
+        );
+        usedSpec = false;
+      }
       this.activeBackend = "metal";
-      this.activeDraftModelPath = this.draftModelPath;
+      this.activeDraftModelPath = usedSpec ? this.draftModelPath : null;
+      this.activeSpeculativePromptLookup = usedSpec && this.speculativePromptLookup;
     } else {
-      await this._startWithGpuFallback(binaryPaths, baseArgs, options, draftArgs);
+      await this._startWithGpuFallback(binaryPaths, baseArgs, options, specArgs);
     }
 
     this.startHealthCheck();
@@ -507,6 +556,7 @@ class LlamaServerManager {
       model: path.basename(modelPath),
       backend: this.activeBackend,
       mtp: this.activeDraftModelPath !== null,
+      promptLookup: this.activeSpeculativePromptLookup,
     });
   }
 
@@ -597,6 +647,7 @@ class LlamaServerManager {
         );
         this.activeBackend = rung.backend;
         this.activeDraftModelPath = rung.mtp ? this.draftModelPath : null;
+        this.activeSpeculativePromptLookup = Boolean(rung.mtp && this.speculativePromptLookup);
         // Without this the preflight would believe the full context is
         // available and send a prompt the server cannot take.
         this.activeContextSize = rung.contextSize ?? requestedContext;
@@ -1232,6 +1283,8 @@ class LlamaServerManager {
     this.modelPath = null;
     this.draftModelPath = null;
     this.activeDraftModelPath = null;
+    this.speculativePromptLookup = false;
+    this.activeSpeculativePromptLookup = false;
     this.activeBackend = null;
     this.contextSize = null;
     this.activeContextSize = null;

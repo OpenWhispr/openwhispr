@@ -34,6 +34,16 @@
         "description": "تغيّر الحساب قبل اكتمال الأمر. نصه المفرَّغ موجود في سجل الحساب الذي نطقته به.",
         "descriptionNotSaved": "تغيّر الحساب قبل اكتمال الأمر. قله مرة أخرى لتسأل الآن."
       },
+      "commandWorkspaceChanged": {
+        "title": "لم تتم الإجابة عن الأمر",
+        "description": "تغيّر حسابك أو مساحة عملك قبل أن يتمكن المساعد من الإجابة. قله مرة أخرى لتسأل الآن."
+      },
+      "workspaceChanged": {
+        "title": "توقف الإملاء",
+        "description": "تغيّر حسابك أو مساحة عملك أثناء الإملاء.",
+        "descriptionSaved": "تغيّر حسابك أو مساحة عملك أثناء الإملاء. نصه المفرَّغ موجود في سجلك.",
+        "descriptionAudioSaved": "تغيّر حسابك أو مساحة عملك أثناء الإملاء. تم حفظ تسجيلك في سجلك لإعادة المحاولة."
+      },
       "micDisconnected": {
         "title": "تم فصل الميكروفون",
         "description": "التسجيل لا يزال نشطًا وسيتم استئنافه عند توفر ميكروفون.",
@@ -3442,6 +3452,9 @@
       "transcriptEmptyTitle": "لا يوجد نص مفرَّغ بعد",
       "transcriptEmptyDescription": "ابدأ التسجيل وسيظهر هنا كل ما يُقال.",
       "startRecording": "بدء التسجيل",
+      "retryingConnection": "جارٍ إعادة الاتصال لبدء التفريغ النصي…",
+      "connectionStartFailed": "لم يبدأ التفريغ النصي. تحقّق من اتصالك وحاول مرة أخرى.",
+      "retryConnection": "إعادة محاولة الاتصال",
       "generateSummary": "إنشاء ملخص بالذكاء الاصطناعي",
       "generateWithTemplate": "إنشاء باستخدام {{template}}",
       "startWriting": "ابدأ الكتابة...",
@@ -6054,6 +6067,7 @@
         "modelsReady": "النماذج جاهزة",
         "deleteModels": "حذف النماذج"
       },
+      "fourierEnglishPilot": "يبدأ النسخ عند انتهاء التسجيل إذا اخترت الإنجليزية وكان القاموس فارغًا.",
       "transcriptionPreview": "معاينة التفريغ المباشر",
       "transcriptionPreviewDescription": "إظهار التفريغ في نافذة عائمة قبل التنقيح",
       "aec": {
@@ -7068,6 +7082,8 @@
     "currentStreak": "التتابع الحالي",
     "wordsPerMinute": "الكلمات في الدقيقة",
     "dictations": "عمليات الإملاء",
+    "timeSaved": "الوقت الموفَّر",
+    "timeSavedDetail": "مقارنةً بالكتابة بسرعة {{wpm}} كلمة/دقيقة",
     "allTime": "منذ البداية",
     "days_zero": "{{count}} يوم",
     "days_one": "{{count}} يوم",
@@ -7159,8 +7175,16 @@
       "disabled": "لائحة المتصدرين معطّلة",
       "leave": "مغادرة لوائح المتصدرين",
       "leavePending": "سنُكمل مغادرة لوائح المتصدرين عندما تكون متصلًا بالإنترنت.",
-      "allTime": "كل الأوقات",
-      "thisWeek": "هذا الأسبوع",
+      "choosePeriod": "اختر فترة",
+      "ranges": {
+        "today": "اليوم",
+        "last_7_days": "آخر 7 أيام",
+        "last_4_weeks": "آخر 4 أسابيع",
+        "last_6_months": "آخر 6 أشهر",
+        "month_to_date": "الشهر حتى الآن",
+        "quarter_to_date": "الربع حتى الآن",
+        "all": "كل الأوقات"
+      },
       "wpmValue": "{{count}} كلمة/دقيقة",
       "requestJoinDescription_zero": "يضم {{workspace}} {{count}} أعضاء. اطلب من مسؤول إضافتك.",
       "requestJoinDescription_one": "يضم {{workspace}} {{count}} عضو. اطلب من مسؤول إضافتك.",

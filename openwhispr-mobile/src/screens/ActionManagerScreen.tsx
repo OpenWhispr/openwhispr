@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { View, TextInput, ScrollView, Pressable } from 'react-native';
 import { Text } from '@/components/ui/Text';
+import { readableColumn } from '@/components/ui/readableColumn';
 import { useActionsStore } from '@/store/useActionsStore';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { AppFont } from '@/lib/fonts';
@@ -46,7 +47,7 @@ export default function ActionManagerScreen() {
     <ScrollView
       className="flex-1 bg-systemBackground"
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ padding: 20, paddingBottom: 60 }}
+      contentContainerStyle={[readableColumn, { padding: 20, paddingBottom: 60 }]}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive"
     >
