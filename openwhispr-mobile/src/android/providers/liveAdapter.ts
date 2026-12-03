@@ -11,6 +11,10 @@ export interface LiveEmit {
   error(message: string): void;
   /** The provider has answered the transport's commit: everything said so far is final. */
   committed(): void;
+  /** The provider accepted the `setup` message: audio can flow now. */
+  ready(): void;
+  /** How much audio this socket has sent, in ms, for a provider that sends no timings. */
+  audioMs(): number;
 }
 
 export interface LiveAdapterOptions {
@@ -22,6 +26,14 @@ export interface LiveAdapterOptions {
   commit?: string;
   /** Sent before closing, so the provider ends the stream cleanly. */
   close?: string;
+  /** Sent first; the socket reads as connecting until `translate` calls `emit.ready()`. */
+  setup?: string;
+  /** The message for one PCM chunk, for a provider that takes JSON rather than binary frames. */
+  audio?: (base64: string) => string;
+  /** PCM rate, for `emit.audioMs()`. */
+  sampleRate?: number;
+  /** Close codes that mean the key is refused: reported as 1008, which ends the meeting. */
+  refusedCloseCodes?: number[];
   translate(message: unknown, emit: LiveEmit): void;
 }
 
@@ -35,7 +47,10 @@ type InnerSocket = {
   onclose: ((event: { code?: number }) => void) | null;
 };
 
+const CONNECTING = 0;
 const OPEN = 1;
+// The close code the meeting transport treats as final rather than reconnecting.
+const REFUSED = 1008;
 // A provider that never answers a commit (nothing left to finish) still lets the meeting stop.
 const COMMIT_ANSWER_MS = 3000;
 
@@ -62,17 +77,21 @@ export function liveAdapter(
   let turn = 0;
   let partialId: string | null = null;
   let commitTimer: ReturnType<typeof setTimeout> | null = null;
+  let ready = !options.setup;
+  let sentBytes = 0;
 
   const adapter: WebSocketLike = {
     get readyState() {
-      return inner.readyState;
+      return inner.readyState === OPEN && !ready ? CONNECTING : inner.readyState;
     },
     send(data: string) {
-      if (inner.readyState !== OPEN) return;
+      if (inner.readyState !== OPEN || !ready) return;
       const event = JSON.parse(data) as { type?: string; audio?: string; session?: unknown };
-      if (event.type === 'input_audio_buffer.append' && event.audio)
-        inner.send(base64Bytes(event.audio));
-      else if (event.type === 'input_audio_buffer.commit') {
+      if (event.type === 'input_audio_buffer.append' && event.audio) {
+        const bytes = base64Bytes(event.audio);
+        sentBytes += bytes.byteLength;
+        inner.send(options.audio ? options.audio(event.audio) : bytes);
+      } else if (event.type === 'input_audio_buffer.commit') {
         if (options.commit) inner.send(options.commit);
         // Answered when the provider's last words arrive, or after a short wait.
         if (commitTimer) clearTimeout(commitTimer);
@@ -151,15 +170,30 @@ export function liveAdapter(
       clearPartial();
       deliver({ type: 'input_audio_buffer.committed' });
     },
+    ready() {
+      if (ready) return;
+      ready = true;
+      startKeepAlive();
+      adapter.onopen?.();
+    },
+    audioMs: () => (options.sampleRate ? (sentBytes / 2 / options.sampleRate) * 1000 : 0),
+  };
+
+  const startKeepAlive = () => {
+    if (!options.keepAlive) return;
+    const { everyMs, message } = options.keepAlive;
+    keepAlive = setInterval(() => {
+      if (inner.readyState === OPEN) inner.send(message);
+    }, everyMs);
   };
 
   inner.onopen = (event) => {
-    if (options.keepAlive) {
-      const { everyMs, message } = options.keepAlive;
-      keepAlive = setInterval(() => {
-        if (inner.readyState === OPEN) inner.send(message);
-      }, everyMs);
+    // A provider with a setup message opens only once it has accepted it (emit.ready).
+    if (options.setup) {
+      inner.send(options.setup);
+      return;
     }
+    startKeepAlive();
     adapter.onopen?.(event);
   };
   inner.onmessage = (event) => {
@@ -176,7 +210,8 @@ export function liveAdapter(
   inner.onclose = (event) => {
     if (keepAlive) clearInterval(keepAlive);
     keepAlive = null;
-    adapter.onclose?.(event);
+    const refused = event.code !== undefined && options.refusedCloseCodes?.includes(event.code);
+    adapter.onclose?.(refused ? { ...event, code: REFUSED } : event);
   };
   return adapter;
 }

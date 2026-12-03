@@ -8,7 +8,7 @@ import {
 } from '@/services/providers/ProviderExecution.android';
 import '../providers/register';
 
-const mockRead = jest.fn(async () => 'QUJD');
+const mockRead = jest.fn(async (_uri: string, _options: object) => 'QUJD');
 jest.mock('expo-file-system/legacy', () => ({
   EncodingType: { Base64: 'base64' },
   readAsStringAsync: (uri: string, options: object) => mockRead(uri, options),

@@ -34,8 +34,7 @@ import {
 const CAPABILITY: Record<Source, { row: FableKey; line?: FableKey }> = {
   openai: { row: 'capOpenai', line: 'lineOpenai' },
   groq: { row: 'capGroq', line: 'lineGroq' },
-  // Gemini runs what Groq runs: everything but meetings.
-  gemini: { row: 'capGroq', line: 'lineGroq' },
+  gemini: { row: 'capOpenai', line: 'lineOpenai' },
   deepgram: { row: 'capSpeech', line: 'lineSpeech' },
   assemblyai: { row: 'capSpeech', line: 'lineSpeech' },
   openrouter: { row: 'capText', line: 'lineText' },
