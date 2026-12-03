@@ -303,7 +303,6 @@ jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text })
 jest.mock('@/android/ui', () => {
   const { View, Text, Pressable } = require('react-native');
   return {
-    Page: View,
     Card: View,
     Row: ({ title, onPress }: any) => (
       <Pressable onPress={onPress}>

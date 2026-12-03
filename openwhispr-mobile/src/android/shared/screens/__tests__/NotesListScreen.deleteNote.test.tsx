@@ -70,7 +70,6 @@ jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
 jest.mock('@/android/accountData', () => ({
   useAccountData: { getState: () => ({ owner: 'local' }) },
 }));
-jest.mock('@/android/ui', () => ({ AccountButton: () => null }));
 jest.mock('@/components/notes/NotesTopBar', () => ({ NotesTopBar: () => null }));
 jest.mock('@/components/notes/GroupedList', () => {
   const { View } = require('react-native');

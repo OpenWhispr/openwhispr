@@ -1,24 +1,12 @@
 import React from 'react';
-import {
-  View,
-  Pressable,
-  ScrollView,
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  type ViewStyle,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Pressable, ActivityIndicator, type ViewStyle } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { OpenWhisprMark } from '@/android/shared/components/ui/OpenWhisprMark';
-import { router } from 'expo-router';
-import { useTranslation } from 'react-i18next';
 import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
 import { makeStyles, useTheme, type AndroidTheme } from './ThemeProvider';
 
-/** The older Android pages' palette (Models, Permissions, Assistant, meeting setup), per scheme. */
+/** The older Android pages' palette (Models, Permissions, meeting setup), per scheme. */
 function uiPalette({ scheme, tokens: k }: AndroidTheme) {
   return {
-    background: k.canvas,
     ink: k.ink,
     muted: k.secondary,
     blue: k.accent,
@@ -44,7 +32,6 @@ export function useUiPalette() {
 export const useUiStyles = makeStyles((theme) => {
   const palette = uiPalette(theme);
   return {
-    page: { flex: 1, backgroundColor: palette.background },
     content: {
       padding: 20,
       gap: 24,
@@ -88,24 +75,6 @@ export const useUiStyles = makeStyles((theme) => {
       justifyContent: 'center',
     },
     buttonText: { color: palette.onBlue, fontWeight: '600', fontSize: 16 },
-    input: {
-      borderRadius: 18,
-      padding: 16,
-      backgroundColor: palette.white,
-      borderWidth: 1,
-      borderColor: palette.line,
-      color: palette.ink,
-      fontSize: 17,
-      minHeight: 56,
-    },
-    pill: {
-      paddingHorizontal: 16,
-      paddingVertical: 12,
-      borderRadius: 24,
-      backgroundColor: palette.white,
-      borderWidth: 1,
-      borderColor: palette.line,
-    },
   } as const;
 });
 export function Button({
@@ -144,109 +113,6 @@ export function Button({
         <Text style={[styles.buttonText, secondary && { color: palette.ink }]}>{label}</Text>
       )}
     </Pressable>
-  );
-}
-export function Page({
-  title,
-  children,
-  back = false,
-  showAccount = true,
-  footer,
-  scrollRef,
-}: {
-  title: string;
-  children: React.ReactNode;
-  back?: boolean;
-  showAccount?: boolean;
-  footer?: React.ReactNode;
-  /** A tab's first screen passes one so tapping its tab again scrolls it to the top. */
-  scrollRef?: React.Ref<ScrollView>;
-}) {
-  const { t } = useTranslation();
-  const styles = useUiStyles();
-  const palette = useUiPalette();
-  return (
-    <SafeAreaView style={styles.page} edges={['top', 'left', 'right']}>
-      <View style={[styles.row, { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 8 }]}>
-        {back ? (
-          <Pressable
-            cssInterop={false}
-            accessibilityRole="button"
-            accessibilityLabel={t('back')}
-            onPress={() =>
-              router.canGoBack() ? router.back() : router.replace('/(tabs)/(record)')
-            }
-            style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <SystemIcon name="chevron.left" mdName="ArrowLeft" size={22} color={palette.ink} />
-          </Pressable>
-        ) : (
-          <OpenWhisprMark size={30} color={palette.blue} />
-        )}
-        <Text
-          accessibilityRole="header"
-          style={{ fontSize: 18, fontWeight: '600', flex: 1, color: palette.ink }}
-        >
-          {title}
-        </Text>
-        {!back && showAccount && <AccountButton />}
-      </View>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior="height">
-        <ScrollView
-          ref={scrollRef}
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-        >
-          {children}
-        </ScrollView>
-        {footer && (
-          <SafeAreaView
-            edges={['bottom']}
-            style={{ paddingHorizontal: 24, paddingTop: 12, backgroundColor: palette.background }}
-          >
-            {footer}
-          </SafeAreaView>
-        )}
-      </KeyboardAvoidingView>
-    </SafeAreaView>
-  );
-}
-export function AccountButton() {
-  const { t } = useTranslation();
-  const palette = useUiPalette();
-  return (
-    <Pressable
-      cssInterop={false}
-      accessibilityRole="button"
-      accessibilityLabel={t('account')}
-      onPress={() => router.push('/(account)')}
-      style={({ pressed }) => ({
-        width: 48,
-        height: 48,
-        borderRadius: 24,
-        backgroundColor: palette.soft,
-        alignItems: 'center',
-        justifyContent: 'center',
-        opacity: pressed ? 0.7 : 1,
-      })}
-    >
-      <SystemIcon name="person.crop.circle" mdName="UserRound" size={21} color={palette.blue} />
-    </Pressable>
-  );
-}
-export function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  const styles = useUiStyles();
-  return (
-    <View style={{ gap: 8 }}>
-      <Text
-        accessibilityRole="header"
-        style={[styles.caption, { paddingHorizontal: 4, fontWeight: '600' }]}
-      >
-        {title}
-      </Text>
-      <Card style={{ gap: 0, paddingVertical: 4 }}>{children}</Card>
-    </View>
   );
 }
 export function Card({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {

@@ -60,7 +60,6 @@ jest.mock('../notes/strings', () => ({
   useNotesT: () => (key: string) => key,
 }));
 jest.mock('../ui', () => ({
-  Page: ({ children }: any) => children,
   Card: ({ children }: any) => children,
   Button: ({ label, onPress, disabled }: any) =>
     require('react').createElement(
