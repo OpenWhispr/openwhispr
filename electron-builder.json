@@ -114,6 +114,7 @@
         "whisper-server-*",
         "llama/**",
         "sherpa-onnx-*",
+        "parakeet-coreml-*",
         "yt-dlp-*",
         "qdrant-*",
         "macos-audio-tap",
