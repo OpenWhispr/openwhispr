@@ -800,6 +800,8 @@ test("legacy team meetings need a matching login even if a note keeps an old cop
   const bob = "bob+work@example.org";
   db.setActiveAccountId("a");
   connectGoogle(db, ALICE);
+  const archived = db.saveNote("History", "Keep historical link", "meeting").note;
+  db.updateNote(archived.id, { calendar_event_id: "historic" });
   db.setActiveAccountId("b");
   connectGoogle(db, bob);
   // B fetched the calendar list last. Some details still came from A's sync.
@@ -811,6 +813,8 @@ test("legacy team meetings need a matching login even if a note keeps an old cop
   db.upsertCalendarEvents(
     [
       linked("A detail", ALICE),
+      { ...linked("historic", ALICE), start_time: inMinutes(-12000), end_time: inMinutes(-11970) },
+      linked("disconnected", "unknown@example.org"),
       linked("B detail", bob),
       linked("wrong primary", ALICE, bob),
       meeting("google", team, "unknown", "Unattributed details", [ALICE]),
@@ -838,6 +842,15 @@ test("legacy team meetings need a matching login even if a note keeps an old cop
   assert.equal(db.getCalendarEventById(id), null);
   db.upsertCalendarEvents([meeting("google", team, id, "Busy", [])], bob);
   assert.equal(db.getCalendarEventById(id).summary, "Busy");
+  db.setActiveAccountId("a");
+  const historicId = db.getNote(archived.id).calendar_event_id;
+  assert.equal(db.getCalendarEventById(historicId), null, "A has no team calendar yet");
+  db.saveGoogleCalendars([{ id: team, summary: "Team" }], ALICE);
+  db.removeStaleCalendarEvents("google", team, [], ALICE);
+  assert.equal(db.getCalendarEventById(historicId).summary, "historic");
+  assert.equal(db.getCalendarEventById("disconnected"), null);
+  db.setActiveAccountId("b");
+  assert.equal(db.getCalendarEventById(historicId), null);
 });
 
 test("upgrading the single-copy cache preserves public IDs and invalidates old cursors once", (t) => {
@@ -889,3 +902,74 @@ test("Outlook delta cursors, occurrence backfills and removals use the exact log
   db.removeMicrosoftAccount(ALICE_MS);
   assert.equal(db.getCalendarEventById("occurrence").summary, bob);
 });
+
+for (const provider of ["google", "microsoft"]) {
+  test(`${provider} unlink cancels only that login's snapshots during another sign-in`, async (t) => {
+    const db = openDb(t);
+    if (!db) return;
+    const scheduler = { scheduleNextMeeting() {}, reset() {} };
+    const MicrosoftCalendarManager = require("../../src/helpers/microsoftCalendarManager");
+    const manager =
+      provider === "google"
+        ? new GoogleCalendarManager(db, null, scheduler)
+        : new MicrosoftCalendarManager(db, scheduler);
+    t.after(() => {
+      manager.stop();
+      db.db.close();
+    });
+    const bob = "bob@example.org";
+    const third = "third@example.org";
+    const guest = "removed@example.org";
+    const connect = provider === "google" ? connectGoogle : connectMicrosoft;
+    const selected = () =>
+      provider === "google" ? db.getSelectedCalendars() : db.getSelectedMicrosoftCalendars();
+    connect(db, ALICE);
+    connect(db, bob);
+    manager.accountChanged();
+    const response = Promise.withResolvers();
+    manager._apiGet = () => response.promise;
+    const stale = manager._syncCalendar(selected().find((row) => row.account_email === bob));
+    const consent = Promise.withResolvers();
+    manager.oauth.startOAuthFlow = () => consent.promise;
+    const adding = manager.startOAuth();
+    manager.disconnect(bob);
+    response.resolve({
+      items: [
+        {
+          id: "removed",
+          start: { dateTime: inMinutes(20) },
+          end: { dateTime: inMinutes(40) },
+          attendees: [{ email: guest }],
+        },
+      ],
+      value: [{ id: "removed", attendees: [{ emailAddress: { address: guest } }] }],
+    });
+    await assert.rejects(stale, { name: "AbortError" });
+    manager._apiGet = async (path, email) => {
+      if (path.includes("calendarList"))
+        return { items: [{ id: email, summary: email, primary: true }] };
+      if (path.startsWith("/me/calendars?"))
+        return { value: [{ id: email, name: email, isDefaultCalendar: true }] };
+      return { items: [], value: [] };
+    };
+    const save = provider === "google" ? db.saveGoogleTokens : db.saveMicrosoftTokens;
+    save.call(db, {
+      [`${provider}_email`]: third,
+      access_token: "access",
+      refresh_token: "refresh",
+      expires_at: 0,
+      scope: "calendar",
+    });
+    consent.resolve({ success: true, email: third });
+    assert.equal((await adding).success, true);
+    assert.deepEqual(
+      selected()
+        .map((row) => row.account_email)
+        .sort(),
+      [ALICE, third]
+    );
+    connect(db, bob);
+    assert.equal(db.getCalendarEventById("removed"), null);
+    assert.deepEqual(db.searchContacts(guest), []);
+  });
+}

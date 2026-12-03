@@ -1,6 +1,7 @@
 const { net } = require("electron");
 const debugLogger = require("./debugLogger");
 const MicrosoftCalendarOAuth = require("./microsoftCalendarOAuth");
+const CalendarSyncScope = require("./calendarSyncScope");
 const CalendarSyncInterval = require("./calendarSyncInterval");
 const { CALENDAR_LOOKBACK_MS } = require("./calendarCacheWindow");
 const { extractMeetingUrl } = require("./meetingJoinUrl");
@@ -60,7 +61,7 @@ class MicrosoftCalendarManager {
     this.oauth = new MicrosoftCalendarOAuth(databaseManager);
     this.accounts = new Map();
     this.primaryOnly = true;
-    this._syncAbort = new AbortController();
+    this._syncAbort = new CalendarSyncScope();
     this.syncRunner = new CalendarSyncInterval(() => this.syncEvents(), {
       intervalMs: 2 * 60 * 1000,
       maxIntervalMs: 30 * 60 * 1000,
@@ -89,13 +90,9 @@ class MicrosoftCalendarManager {
     this._haltSync();
   }
 
-  _abortSync() {
-    this._syncAbort.abort();
-    this._syncAbort = new AbortController();
-  }
-
   _haltSync() {
-    this._abortSync();
+    this._syncAbort.abort();
+    this._syncAbort = new CalendarSyncScope();
     this.syncRunner.stop();
   }
 
@@ -127,21 +124,20 @@ class MicrosoftCalendarManager {
   }
 
   removeAccount(email) {
+    this._syncAbort.retire(email);
     this.accounts.delete(email);
     this.databaseManager.removeMicrosoftAccount(email);
     this._broadcastAccountsChanged();
 
     if (this.accounts.size === 0) {
-      this._haltSync();
+      this.syncRunner.stop();
       this.reminderScheduler.reset("microsoft");
       this.reminderScheduler.scheduleNextMeeting();
-    } else {
-      this._abortSync();
     }
   }
 
   async startOAuth({ signal } = {}) {
-    let syncSignal = this._syncAbort.signal;
+    const scope = this._syncAbort;
     const result = await this.oauth.startOAuthFlow({ signal });
     signal?.throwIfAborted();
     // Saved for the account that started the connect; it must still be the
@@ -149,12 +145,8 @@ class MicrosoftCalendarManager {
     if (!this.databaseManager.getMicrosoftTokensByEmail(result.email)) {
       throw new Error("The OpenWhispr account changed before the calendar connected");
     }
-    // A reconnect can discard an unverified legacy cache. A pending
-    // snapshot from the replaced login must not restore those rows.
-    if (this.accounts.has(result.email) && !syncSignal.aborted) {
-      this._abortSync();
-      syncSignal = this._syncAbort.signal;
-    }
+    scope.retire(result.email);
+    const syncSignal = scope.forLogin(result.email);
     this.addAccount(result.email);
 
     const followupSignal = signal ? AbortSignal.any([signal, syncSignal]) : syncSignal;
@@ -168,6 +160,10 @@ class MicrosoftCalendarManager {
       this._broadcastAccountsChanged();
     } catch (error) {
       if (!followupSignal.aborted) throw error;
+      // The renderer must not add a login already removed or replaced.
+      if (syncSignal.aborted && !scope.signal.aborted) {
+        return { success: false, error: "oauth_cancelled" };
+      }
     }
 
     return result;
@@ -194,13 +190,18 @@ class MicrosoftCalendarManager {
     const emails = accountEmail ? [accountEmail] : this._getAccountEmails();
     const allCalendars = [];
 
-    for (const email of emails) {
+    const requests = emails.map((email) => ({
+      email,
+      loginSignal: this._syncAbort.forLogin(email, signal),
+    }));
+    for (const { email, loginSignal } of requests) {
       try {
+        loginSignal.throwIfAborted();
         const calendars = [];
         let url = "/me/calendars?$select=id,name,hexColor,isDefaultCalendar";
         while (url) {
-          const data = await this._apiGet(url, email, signal);
-          signal.throwIfAborted();
+          const data = await this._apiGet(url, email, loginSignal);
+          loginSignal.throwIfAborted();
           for (const item of data.value || []) {
             calendars.push({
               id: item.id,
@@ -215,9 +216,18 @@ class MicrosoftCalendarManager {
         allCalendars.push(...calendars);
       } catch (err) {
         signal.throwIfAborted();
+        if (loginSignal.aborted) {
+          if (emails.length === 1) throw err;
+          continue;
+        }
         debugLogger.error("Error fetching calendars", { email, error: err.message }, "mcal");
       }
-      await this._refreshOwnAddresses(email, signal);
+      try {
+        await this._refreshOwnAddresses(email, loginSignal);
+      } catch (err) {
+        signal.throwIfAborted();
+        if (!loginSignal.aborted || emails.length === 1) throw err;
+      }
     }
 
     signal.throwIfAborted();
@@ -231,11 +241,14 @@ class MicrosoftCalendarManager {
     const selectedCalendars = this.databaseManager.getSelectedMicrosoftCalendars();
     if (selectedCalendars.length === 0) return this.reminderScheduler.scheduleNextMeeting();
 
-    for (const calendar of selectedCalendars) {
+    const requests = this._syncAbort.calendars(selectedCalendars, signal);
+    for (const { calendar, signal: loginSignal } of requests) {
       try {
-        await this._syncCalendar(calendar, signal);
+        loginSignal.throwIfAborted();
+        await this._syncCalendar(calendar, loginSignal);
       } catch (err) {
         signal.throwIfAborted();
+        if (loginSignal.aborted) continue;
         debugLogger.error(
           "Error syncing calendar",
           { calendarId: calendar.id, error: err.message },
@@ -249,7 +262,7 @@ class MicrosoftCalendarManager {
     this.reminderScheduler.scheduleNextMeeting();
   }
 
-  async _syncCalendar(calendar, signal = this._syncAbort.signal) {
+  async _syncCalendar(calendar, signal = this._syncAbort.forLogin(calendar.account_email)) {
     const accountEmail = calendar.account_email;
 
     const items = [];

@@ -1,6 +1,7 @@
 const { net } = require("electron");
 const debugLogger = require("./debugLogger");
 const GoogleCalendarOAuth = require("./googleCalendarOAuth");
+const CalendarSyncScope = require("./calendarSyncScope");
 const CalendarSyncInterval = require("./calendarSyncInterval");
 const { CALENDAR_LOOKBACK_MS } = require("./calendarCacheWindow");
 const { extractMeetingUrl } = require("./meetingJoinUrl");
@@ -55,7 +56,7 @@ class GoogleCalendarManager {
     this.oauth = new GoogleCalendarOAuth(databaseManager);
     this.accounts = new Map();
     this.primaryOnly = true;
-    this._syncAbort = new AbortController();
+    this._syncAbort = new CalendarSyncScope();
     this.syncRunner = new CalendarSyncInterval(() => this.syncEvents(), {
       intervalMs: 2 * 60 * 1000,
       maxIntervalMs: 30 * 60 * 1000,
@@ -86,7 +87,7 @@ class GoogleCalendarManager {
 
   _haltSync() {
     this._syncAbort.abort();
-    this._syncAbort = new AbortController();
+    this._syncAbort = new CalendarSyncScope();
     this.syncRunner.stop();
   }
 
@@ -118,19 +119,20 @@ class GoogleCalendarManager {
   }
 
   removeAccount(email) {
+    this._syncAbort.retire(email);
     this.accounts.delete(email);
     this.databaseManager.removeGoogleAccount(email);
     this._broadcastAccountsChanged();
 
     if (this.accounts.size === 0) {
-      this._haltSync();
+      this.syncRunner.stop();
       this.reminderScheduler.reset("google");
       this.reminderScheduler.scheduleNextMeeting();
     }
   }
 
   async startOAuth({ signal } = {}) {
-    const syncSignal = this._syncAbort.signal;
+    const scope = this._syncAbort;
     const result = await this.oauth.startOAuthFlow({ signal });
     signal?.throwIfAborted();
     // Saved for the account that started the connect; it must still be the
@@ -138,6 +140,8 @@ class GoogleCalendarManager {
     if (!this.databaseManager.getGoogleTokensByEmail(result.email)) {
       throw new Error("The OpenWhispr account changed before the calendar connected");
     }
+    scope.retire(result.email);
+    const syncSignal = scope.forLogin(result.email);
     this.addAccount(result.email);
 
     const followupSignal = signal ? AbortSignal.any([signal, syncSignal]) : syncSignal;
@@ -151,6 +155,10 @@ class GoogleCalendarManager {
       this._broadcastAccountsChanged();
     } catch (error) {
       if (!followupSignal.aborted) throw error;
+      // The renderer must not add a login already removed or replaced.
+      if (syncSignal.aborted && !scope.signal.aborted) {
+        return { success: false, error: "oauth_cancelled" };
+      }
     }
 
     return result;
@@ -206,10 +214,15 @@ class GoogleCalendarManager {
     const emails = accountEmail ? [accountEmail] : this._getAccountEmails();
     const allCalendars = [];
 
-    for (const email of emails) {
+    const requests = emails.map((email) => ({
+      email,
+      loginSignal: this._syncAbort.forLogin(email, signal),
+    }));
+    for (const { email, loginSignal } of requests) {
       try {
-        const data = await this._apiGet("/users/me/calendarList", email, signal);
-        signal.throwIfAborted();
+        loginSignal.throwIfAborted();
+        const data = await this._apiGet("/users/me/calendarList", email, loginSignal);
+        loginSignal.throwIfAborted();
         const calendars = (data.items || []).map((item) => ({
           id: item.id,
           summary: item.summary,
@@ -221,6 +234,10 @@ class GoogleCalendarManager {
         allCalendars.push(...calendars);
       } catch (err) {
         signal.throwIfAborted();
+        if (loginSignal.aborted) {
+          if (emails.length === 1) throw err;
+          continue;
+        }
         debugLogger.error("Error fetching calendars", { email, error: err.message }, "gcal");
       }
     }
@@ -236,11 +253,14 @@ class GoogleCalendarManager {
     const selectedCalendars = this.databaseManager.getSelectedCalendars();
     if (selectedCalendars.length === 0) return this.reminderScheduler.scheduleNextMeeting();
 
-    for (const calendar of selectedCalendars) {
+    const requests = this._syncAbort.calendars(selectedCalendars, signal);
+    for (const { calendar, signal: loginSignal } of requests) {
       try {
-        await this._syncCalendar(calendar, signal);
+        loginSignal.throwIfAborted();
+        await this._syncCalendar(calendar, loginSignal);
       } catch (err) {
         signal.throwIfAborted();
+        if (loginSignal.aborted) continue;
         debugLogger.error(
           "Error syncing calendar",
           { calendarId: calendar.id, error: err.message },
@@ -254,7 +274,7 @@ class GoogleCalendarManager {
     this.reminderScheduler.scheduleNextMeeting();
   }
 
-  async _syncCalendar(calendar, signal = this._syncAbort.signal) {
+  async _syncCalendar(calendar, signal = this._syncAbort.forLogin(calendar.account_email)) {
     const accountEmail = calendar.account_email;
 
     const buildFullParams = () =>

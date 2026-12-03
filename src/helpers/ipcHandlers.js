@@ -2249,8 +2249,18 @@ class IPCHandlers {
     )
       return;
     this._remoteCalendarsStarted = true;
-    this.googleCalendarManager?.start();
-    this.microsoftCalendarManager?.start();
+    for (const manager of [this.googleCalendarManager, this.microsoftCalendarManager]) {
+      try {
+        manager?.start();
+      } catch (error) {
+        // start records that sync is allowed before reading the login list.
+        // Retry through accountChanged so an intervening policy stop wins.
+        this._pendingCalendarReloads ??= [];
+        if (!this._pendingCalendarReloads.includes(manager))
+          this._pendingCalendarReloads.push(manager);
+        debugLogger.error("Starting calendar sync failed", { error: error.message }, "calendar");
+      }
+    }
   }
 
   startPolicyCalendars() {

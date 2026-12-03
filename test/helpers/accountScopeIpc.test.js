@@ -453,6 +453,8 @@ function watchCalendarScope(t) {
     _calendarAccountsChanged: ipcPrototype._calendarAccountsChanged,
     _calendarClaimPending: false,
     _pendingCalendarReloads: [],
+    _remoteCalendarsReady: false,
+    _remoteCalendarsStarted: false,
     googleCalendarManager: null,
     microsoftCalendarManager: null,
   };
@@ -487,24 +489,10 @@ test("a failed guest calendar claim retries without rebroadcasting the account s
   assert.deepEqual(broadcasts, []);
 });
 
-test("a failed calendar switch or sign-out clears addresses and retries only the failed provider", async (t) => {
-  watchCalendarScope(t);
-  const updates = [];
-  t.mock.method(electronStub.BrowserWindow, "getAllWindows", () => [
-    {
-      isDestroyed: () => false,
-      webContents: { send: (channel, data) => updates.push([channel, data.accounts]) },
-    },
-  ]);
+function installCalendarManagers(t, read) {
   const Google = require("../../src/helpers/googleCalendarManager");
   const Microsoft = require("../../src/helpers/microsoftCalendarManager");
   const scheduler = { scheduleNextMeeting() {} };
-  let failing;
-  const read = (provider) => {
-    if (failing === provider) throw new Error("temporary read failure");
-    const email = `${databaseManager.activeAccountId ?? "guest"}@test`;
-    return provider === "google" ? [{ email }] : [{ email, tenantId: "tenant" }];
-  };
   const db = {
     getGoogleAccounts: () => read("google"),
     getMicrosoftAccounts: () => read("microsoft"),
@@ -519,6 +507,25 @@ test("a failed calendar switch or sign-out clears addresses and retries only the
     google.stop();
     microsoft.stop();
   });
+  return { google, microsoft };
+}
+
+test("a failed calendar switch or sign-out clears addresses and retries only the failed provider", async (t) => {
+  watchCalendarScope(t);
+  const updates = [];
+  t.mock.method(electronStub.BrowserWindow, "getAllWindows", () => [
+    {
+      isDestroyed: () => false,
+      webContents: { send: (channel, data) => updates.push([channel, data.accounts]) },
+    },
+  ]);
+  let failing;
+  const read = (provider) => {
+    if (failing === provider) throw new Error("temporary read failure");
+    const email = `${databaseManager.activeAccountId ?? "guest"}@test`;
+    return provider === "google" ? [{ email }] : [{ email, tenantId: "tenant" }];
+  };
+  const { google, microsoft } = installCalendarManagers(t, read);
   tokenState = { token: "calendar-switch-a", generation: 82 };
   await setScope("a", 82);
   google.start();
@@ -559,6 +566,52 @@ test("a failed calendar switch or sign-out clears addresses and retries only the
     assert.deepEqual(broadcasts, []);
     assert.equal(manager.isConnected(), true);
     assert.equal(Boolean(manager.syncRunner.timer), shouldRun);
+  }
+});
+
+test("policy starts both calendar providers independently and a retry respects a policy stop", async (t) => {
+  useProductLifecycle(t);
+  watchCalendarScope(t);
+  fakeThis.databaseManager = databaseManager;
+  t.mock.method(electronStub.net, "fetch", async () =>
+    Response.json({ data: { managed: false, policy: null, policyUpdatedAt: null } })
+  );
+  const move = async (account) => {
+    handleAuthTokenChange({ token: `policy-${account}`, generation: tokenState.generation + 1 });
+    await setScope(account, tokenState.generation);
+    await fakeThis.refreshEffectivePolicy();
+  };
+  let failRead = false;
+  const { google, microsoft } = installCalendarManagers(t, (provider) => {
+    const account = databaseManager.activeAccountId;
+    if (failRead && provider === "google" && (account === "c" || google._started))
+      throw new Error("temporary read failure");
+    return [{ email: `${account}@test` }];
+  });
+  await move("a");
+  ipcPrototype.startPolicyCalendars.call(fakeThis);
+  assert.ok(google.syncRunner.timer && microsoft.syncRunner.timer);
+
+  // B fails only on policy startup. C also fails on the initial scope reload.
+  for (const account of ["b", "c"]) {
+    failRead = true;
+    await move(account);
+    assert.equal(google.syncRunner.timer, null);
+    const healthyTimer = microsoft.syncRunner.timer;
+    assert.ok(healthyTimer);
+    assert.deepEqual(fakeThis._pendingCalendarReloads, [google]);
+    failRead = false;
+    if (account === "c") fakeThis._stopRemoteProductWork();
+    await setScope(account, tokenState.generation);
+    assert.deepEqual(fakeThis._pendingCalendarReloads, []);
+    if (account === "c") {
+      assert.equal(google.syncRunner.timer, null);
+      assert.equal(microsoft.syncRunner.timer, null);
+      fakeThis._startRemoteProductWork();
+    } else {
+      assert.equal(microsoft.syncRunner.timer, healthyTimer);
+    }
+    assert.ok(google.syncRunner.timer && microsoft.syncRunner.timer);
   }
 });
 

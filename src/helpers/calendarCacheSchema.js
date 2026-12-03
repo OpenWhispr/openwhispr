@@ -51,13 +51,14 @@ const CALENDAR_SCHEMA = {
 
 // Legacy calendar lists could change a calendar's owner without fetching
 // its events. Google links carry the syncing login (see eventWebLink).
-// Without that evidence only a primary calendar identifies its own login.
+// If that login still exists, keep its historical copy even if a different
+// login last fetched the calendar list. It stays hidden until the right
+// calendar returns. Without the link only a primary identifies its login.
 function legacyGoogleEventOwner(calendarId, email, isPrimary, webLink) {
-  if (!email) return null;
   if (webLink) {
     try {
       const login = new URL(webLink).searchParams.get("authuser");
-      if (login) return login.toLowerCase() === email.toLowerCase() ? email : null;
+      if (login) return login;
     } catch {
       // Older caches can contain a non-URL link.
     }
@@ -82,8 +83,10 @@ function migrateCalendarCache(db) {
         table === "calendar_events"
           ? `CASE provider
              WHEN 'google' THEN (
-               SELECT legacy_google_owner(cal.id, cal.account_email, cal.is_primary, old_cache.web_link)
-               FROM google_calendars cal WHERE cal.id = old_cache.calendar_id
+               SELECT login.google_email FROM google_calendars cal
+               JOIN google_calendar_tokens login ON login.google_email =
+                 legacy_google_owner(cal.id, cal.account_email, cal.is_primary, old_cache.web_link)
+               WHERE cal.id = old_cache.calendar_id
              )
              WHEN 'microsoft' THEN (SELECT account_email FROM microsoft_calendars WHERE id = old_cache.calendar_id)
            END`
