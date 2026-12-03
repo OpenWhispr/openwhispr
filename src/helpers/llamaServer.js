@@ -396,6 +396,8 @@ class LlamaServerManager {
         // The ladder may have stepped the context down to get a GPU rung to
         // start; record what loaded, not what was asked for.
         this.contextSize = this.activeContextSize ?? request.contextSize;
+        this.draftModelPath = request.draftModelPath;
+        this.speculativePromptLookup = request.speculativePromptLookup;
         if (!request.preemption) this._handOff();
       } catch (error) {
         if (startupSignal?.aborted) await this.stop();
