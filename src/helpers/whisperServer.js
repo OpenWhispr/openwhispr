@@ -20,6 +20,7 @@ const {
 const {
   getPortListenerOwnership,
   isLiveChild,
+  waitForChildClose,
   portOwnerUnverifiedError,
 } = require("../utils/portListenerOwner");
 const { getSafeTempDir } = require("./safeTempDir");
@@ -47,6 +48,8 @@ const HEALTH_CHECK_INTERVAL_MS = 5000;
 const HEALTH_CHECK_TIMEOUT_MS = 2000;
 const PROCESS_EXIT_WAIT_MS = 2000;
 const PROCESS_EXIT_POLL_INTERVAL_MS = 50;
+// How long a startup failure waits for an exited child's stdio to drain
+const CHILD_CLOSE_WAIT_MS = 1000;
 const DEFAULT_WHISPER_THREADS = 4;
 const MAX_AUTO_WHISPER_THREADS = 12;
 const MAX_MANUAL_WHISPER_THREADS = 64;
@@ -727,7 +730,13 @@ class WhisperServerManager extends EventEmitter {
     let stderrBuffer = "";
     let exitCode = null;
     let exitSignal = null;
-    const getProcessInfo = () => ({ stderr: stderrBuffer, exitCode, signal: exitSignal });
+    // The child reports its exit status at "exit", before "close" fills these in.
+    const spawned = this.process;
+    const getProcessInfo = () => ({
+      stderr: stderrBuffer,
+      exitCode: exitCode ?? spawned?.exitCode ?? null,
+      signal: exitSignal ?? spawned?.signalCode ?? null,
+    });
     this._lastProcessInfo = getProcessInfo;
 
     if (this.process) {
@@ -813,7 +822,7 @@ class WhisperServerManager extends EventEmitter {
           fallbackToVulkan
             ? "CUDA whisper-server failed, trying Vulkan"
             : `${backend} whisper-server failed, falling back to CPU`,
-          { error: err.message, exitCode, reason }
+          { error: err.message, exitCode: getProcessInfo().exitCode, reason }
         );
         const proven = this.startedGpuKeys.has(gpuProofKey) || options.cascadeProven === true;
         if (fallbackToVulkan) {
@@ -841,7 +850,9 @@ class WhisperServerManager extends EventEmitter {
       }
       // A binary that can't be launched (sync spawn throw or negative libuv
       // errno) fails the same way at any thread count
-      const isLaunchFailure = err === launchError || (typeof exitCode === "number" && exitCode < 0);
+      const launchExitCode = getProcessInfo().exitCode;
+      const isLaunchFailure =
+        err === launchError || (typeof launchExitCode === "number" && launchExitCode < 0);
       if (!isLaunchFailure && shouldFallbackToDefaultThreads(threadResolution)) {
         const defaultThreadResolution = createThreadResolution(
           null,
@@ -926,11 +937,14 @@ class WhisperServerManager extends EventEmitter {
     const child = this.process;
     const port = this.port;
 
-    const assertStarting = () => {
+    const assertStarting = async () => {
       if (this._stopRequested || this.port !== port || (this.process && this.process !== child)) {
         throw startupStoppedError();
       }
       if (!isLiveChild(this.process)) {
+        // Node marks the child exited at "exit"; its last stderr and the exit
+        // status the caller records arrive only at "close", once stdio drains.
+        if (child && this.process === child) await waitForChildClose(child, CHILD_CLOSE_WAIT_MS);
         const info = getProcessInfo ? getProcessInfo() : {};
         // The bind error can follow a long (successful) GPU initialization log.
         const bindError = info.stderr?.match(/couldn't bind to server socket[^\r\n]*/i)?.[0];
@@ -951,18 +965,20 @@ class WhisperServerManager extends EventEmitter {
     };
 
     while (Date.now() - startTime < timeoutMs) {
-      assertStarting();
+      await assertStarting();
       pollCount++;
       const portAnswered = await this.checkHealth();
-      assertStarting();
+      await assertStarting();
       lastOwner = null;
       if (portAnswered) {
         // The port was only probed free, and the model loads before the server
         // binds it: until then any process can listen there and answer. The
         // answer is the server's only once its listener is our child.
         lastOwner = await this.checkPortOwner();
-        assertStarting();
-        if (lastOwner === "unknown") throw portOwnerUnverifiedError("whisper-server");
+        await assertStarting();
+        // "unknown" (the OS could not be asked) and "other" keep polling: a
+        // slow or failed netstat/lsof call may succeed on the next poll. Only
+        // the startup deadline below fails the start closed.
         if (lastOwner === "child") {
           this.ready = true;
           debugLogger.debug("whisper-server ready", {
@@ -982,7 +998,7 @@ class WhisperServerManager extends EventEmitter {
       await new Promise((resolve) => setTimeout(resolve, STARTUP_POLL_INTERVAL_MS));
     }
 
-    assertStarting();
+    await assertStarting();
     if (lastOwner) throw portOwnerUnverifiedError("whisper-server");
     throw new Error(`whisper-server failed to start within ${timeoutMs}ms`);
   }

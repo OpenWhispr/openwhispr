@@ -148,6 +148,9 @@ test("a port whose listener the OS can't name is not used", unixOnly, async (t) 
   // Something answers, but the OS can't say who listens there
   manager.checkHealth = async () => true;
   manager.checkPortOwner = async () => "unknown";
+  // Asked again on every poll until the startup deadline, shortened here
+  const waitForReady = manager.waitForReady.bind(manager);
+  manager.waitForReady = (getProcessInfo) => waitForReady(getProcessInfo, 300);
   const spawned = [];
   const doStart = manager._doStart.bind(manager);
   manager._doStart = (path_, options) => {
@@ -166,4 +169,22 @@ test("a port whose listener the OS can't name is not used", unixOnly, async (t) 
   // Not a GPU failure: nothing is held against the GPU, and no CPU server is tried
   assert.equal(spawned.length, 1);
   assert.deepEqual(fallbacks, []);
+});
+
+test("a port-owner lookup that fails once does not fail the start", unixOnly, async (t) => {
+  const { manager, modelPath } = setUp(t);
+  const checkPortOwner = manager.checkPortOwner.bind(manager);
+  let checks = 0;
+  // A slow or failed netstat/lsof call, then a good answer
+  manager.checkPortOwner = () => (++checks === 1 ? Promise.resolve("unknown") : checkPortOwner());
+  const fallbacks = [];
+  manager.on("gpu-fallback", (payload) => fallbacks.push(payload));
+
+  await manager.start(modelPath);
+
+  assert.equal(manager.ready, true);
+  assert.ok(checks >= 2);
+  assert.deepEqual(fallbacks, []);
+  const result = await manager.transcribe(pcm16Mono16kWav());
+  assert.equal(result.text, "from the server");
 });

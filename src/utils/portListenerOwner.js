@@ -20,6 +20,22 @@ function isLiveChild(child) {
   return Boolean(child && !child.killed && child.exitCode == null && child.signalCode == null);
 }
 
+// Resolves once `child` emits "close" (its stdio drained), or after timeoutMs.
+// Node sets exitCode/signalCode at "exit"; a caller's own exit bookkeeping and
+// the last stderr lines usually land only at "close".
+function waitForChildClose(child, timeoutMs) {
+  if (!child || typeof child.once !== "function") return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      child.removeListener?.("close", done);
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    child.once("close", done);
+  });
+}
+
 function hexPort(port) {
   return port.toString(16).toUpperCase().padStart(4, "0");
 }
@@ -103,7 +119,7 @@ function runTool(deps, file, args) {
     deps.execFile(
       file,
       args,
-      { windowsHide: true, timeout: TOOL_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 },
+      { windowsHide: true, timeout: deps.timeoutMs, maxBuffer: 16 * 1024 * 1024 },
       (error, stdout, stderr) =>
         resolve({ error, stdout: String(stdout || ""), stderr: String(stderr || "") })
     );
@@ -146,6 +162,7 @@ async function getPortListenerOwnership(port, pid, overrides = {}) {
     readdirSync: fs.readdirSync,
     readlinkSync: fs.readlinkSync,
     execFile: childProcess.execFile,
+    timeoutMs: TOOL_TIMEOUT_MS,
     ...overrides,
   };
   if (!Number.isInteger(port) || port <= 0 || !Number.isInteger(pid) || pid <= 0) {
@@ -170,6 +187,7 @@ function portOwnerUnverifiedError(name) {
 
 module.exports = {
   isLiveChild,
+  waitForChildClose,
   getPortListenerOwnership,
   portOwnerUnverifiedError,
   parseProcNetTcpListeners,

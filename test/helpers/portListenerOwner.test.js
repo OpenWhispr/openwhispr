@@ -9,6 +9,7 @@ const {
   getPortListenerOwnership,
   isLiveChild,
   parseNetstatListeners,
+  waitForChildClose,
 } = require("../../src/utils/portListenerOwner");
 
 // A sidecar's port is chosen by probing and bound by the child only once it is up;
@@ -209,7 +210,7 @@ function toolDeps(platform, result) {
       platform,
       env: { SystemRoot: "C:\\Windows" },
       execFile: (file, args, options, callback) => {
-        calls.push({ file, args });
+        calls.push({ file, args, timeout: options.timeout });
         setImmediate(() =>
           callback(result.error || null, result.stdout || "", result.stderr || "")
         );
@@ -277,4 +278,28 @@ test("Windows: a second listener on the port, or no netstat, is not the child's"
 test("no child or no way to ask is never the child's", async () => {
   assert.equal(await getPortListenerOwnership(8178, undefined), "unknown");
   assert.equal(await getPortListenerOwnership(8178, 42, { platform: "freebsd" }), "unknown");
+});
+
+test("the OS tool waits 5 s by default; a caller can ask for a shorter wait", async () => {
+  const { calls, deps } = toolDeps("darwin", { stdout: "42\n" });
+  await getPortListenerOwnership(8178, 42, deps);
+  await getPortListenerOwnership(8178, 42, { ...deps, timeoutMs: 1000 });
+  assert.deepEqual(
+    calls.map((call) => call.timeout),
+    [5000, 1000]
+  );
+});
+
+test("waitForChildClose resolves at close, or after its timeout", async () => {
+  const { EventEmitter } = require("node:events");
+  const child = new EventEmitter();
+  const closing = waitForChildClose(child, 10000);
+  child.emit("close", 1, null);
+  await closing;
+  assert.equal(child.listenerCount("close"), 0);
+
+  const started = Date.now();
+  await waitForChildClose(new EventEmitter(), 30);
+  assert.ok(Date.now() - started >= 25);
+  await waitForChildClose(null, 10000);
 });

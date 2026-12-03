@@ -222,11 +222,17 @@ test("a final startup timeout stops qdrant even before an index is attached", as
 });
 
 test("a qdrant port whose listener the OS can't name is not used", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const { manager, state } = loadManager();
   t.after(() => manager.stop());
   state.portOwner = "unknown";
 
-  await assert.rejects(manager.start(), { portOwnerUnverified: true });
+  // Asked again until the startup deadline, which fails the start closed
+  const rejected = assert.rejects(manager.start(), { portOwnerUnverified: true });
+  await flushPromises();
+  t.mock.timers.tick(30000);
+  await rejected;
+  assert.ok(state.ownerChecks.length >= 1);
   assert.equal(manager.isReady(), false);
   assert.equal(manager.getStatus().running, false);
   assert.deepEqual(state.pidFileOps, [
@@ -475,4 +481,19 @@ test("restart exhaustion distinguishes an unhealthy cap from a healthy idle stop
   await manager._restartUnhealthy();
   assert.equal(manager.restartBlocked, true);
   assert.equal(manager.isReady(), false);
+});
+
+test("a port-owner lookup that fails once does not fail the qdrant start", async (t) => {
+  const { manager, state } = loadManager();
+  t.after(() => manager.stop());
+  // A slow or failed netstat/lsof call, then a good answer
+  const answers = ["unknown", "child"];
+  Object.defineProperty(state, "portOwner", {
+    configurable: true,
+    get: () => answers.shift() ?? "child",
+  });
+
+  await manager.start();
+  assert.equal(manager.isReady(), true);
+  assert.equal(state.ownerChecks.length, 2);
 });

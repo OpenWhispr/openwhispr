@@ -194,6 +194,7 @@ class QdrantManager extends EventEmitter {
       !this.stopRequested && this.process === child && this.port === port && isLiveChild(child);
     const startTime = Date.now();
     let pollCount = 0;
+    let lastOwner = null;
 
     while (Date.now() - startTime < STARTUP_TIMEOUT_MS) {
       pollCount++;
@@ -201,6 +202,7 @@ class QdrantManager extends EventEmitter {
       let owner = "none";
       if (isCurrent() && (await this._checkHealth())) {
         owner = await this._checkPortOwner(child);
+        lastOwner = owner;
       }
       // A late OS result must not undo a close or stop during either probe.
       if (!isCurrent()) {
@@ -215,7 +217,8 @@ class QdrantManager extends EventEmitter {
         );
       }
 
-      if (owner === "unknown") throw portOwnerUnverifiedError("qdrant");
+      // "unknown" keeps polling: a slow or failed netstat/lsof call may
+      // succeed next time. The deadline below fails the start closed.
       if (owner === "child") {
         this.ready = true;
         debugLogger.debug("qdrant ready", {
@@ -228,6 +231,7 @@ class QdrantManager extends EventEmitter {
       await new Promise((resolve) => setTimeout(resolve, STARTUP_POLL_INTERVAL_MS));
     }
 
+    if (lastOwner === "unknown") throw portOwnerUnverifiedError("qdrant");
     throw new Error(`qdrant failed to start within ${STARTUP_TIMEOUT_MS}ms`);
   }
 

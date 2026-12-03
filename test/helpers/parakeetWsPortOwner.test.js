@@ -103,12 +103,36 @@ test("a server sharing its port with another process is not used", linuxOnly, as
 
 test("a port whose listener the OS can't name is not used", unixOnly, async (t) => {
   const { server, modelDir, spawns } = setUp(t);
-  server._checkPortOwner = async () => "unknown";
+  // Each lookup that can't answer takes half the startup window, so the start
+  // gives up at its deadline after asking again
+  const realNow = Date.now;
+  let offset = 0;
+  t.mock.method(Date, "now", () => realNow() + offset);
+  let checks = 0;
+  server._checkPortOwner = async () => {
+    checks++;
+    offset += 30000;
+    return "unknown";
+  };
 
   await assert.rejects(server.start("orukeet-v0.1.0", modelDir, "offline"), {
     portOwnerUnverified: true,
   });
   assert.equal(server.ready, false);
   assert.equal(server.process, null);
+  assert.equal(spawns().length, 1);
+  assert.equal(checks, 2);
+});
+
+test("a port-owner lookup that fails once does not fail the start", unixOnly, async (t) => {
+  const { server, modelDir, spawns } = setUp(t);
+  const checkPortOwner = server._checkPortOwner.bind(server);
+  let checks = 0;
+  server._checkPortOwner = () => (++checks === 1 ? Promise.resolve("unknown") : checkPortOwner());
+
+  await server.start("orukeet-v0.1.0", modelDir, "offline");
+
+  assert.equal(server.ready, true);
+  assert.equal(checks, 2);
   assert.equal(spawns().length, 1);
 });

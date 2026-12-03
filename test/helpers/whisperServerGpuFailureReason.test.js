@@ -32,7 +32,15 @@ const warnings = [];
 // Every spawn's arguments and environment, newest last
 const spawns = [];
 
-function fakeWhisperServer({ stderr = "", exit = null, launchError = null, healthy = false } = {}) {
+function fakeWhisperServer({
+  stderr = "",
+  exit = null,
+  launchError = null,
+  healthy = false,
+  // Like a real crash: "exit" first, then the last stderr and "close" once stdio drains
+  closeDelayMs = 0,
+  lateStderr = "",
+} = {}) {
   const child = new EventEmitter();
   child.pid = 4242;
   child.killed = false;
@@ -64,10 +72,22 @@ function fakeWhisperServer({ stderr = "", exit = null, launchError = null, healt
     });
     return child;
   }
+  const exitThenClose = (code, signal) => {
+    closed = true;
+    child.exitCode = code;
+    child.signalCode = signal;
+    child.emit("exit", code, signal);
+    setTimeout(() => {
+      if (lateStderr) child.stderr.emit("data", Buffer.from(lateStderr));
+      child.emit("close", code, signal);
+    }, closeDelayMs);
+  };
   // Output lands after _doStart attaches its handlers; then the process ends.
   setImmediate(() => {
     if (stderr) child.stderr.emit("data", Buffer.from(stderr));
-    if (exit) setImmediate(() => close(exit.code ?? null, exit.signal ?? null));
+    if (!exit) return;
+    const end = closeDelayMs ? exitThenClose : close;
+    setImmediate(() => end(exit.code ?? null, exit.signal ?? null));
   });
   return child;
 }
@@ -552,4 +572,40 @@ test("a Vulkan server that crashes on Windows reports the status code in hex", a
   assert.deepEqual(events, [
     { reason: "exit code 0xC0000005", fallbackBackend: "cpu", proven: false },
   ]);
+});
+
+// The startup poll can see the child exited (Node's "exit") before "close" has
+// delivered its status and last stderr; the reason must not read as a timeout.
+test("a GPU crash seen before its close event is reported by its signal", async (t) => {
+  const manager = createManager(t);
+  behaviours.set(BINARY.vulkan, {
+    stderr: "ggml_vulkan: Found 1 Vulkan devices:\n",
+    exit: { signal: "SIGSEGV" },
+    closeDelayMs: 300,
+  });
+  const events = [];
+  manager.on("gpu-fallback", (payload) => events.push(payload));
+
+  await manager.start(modelPath, { useVulkan: true });
+
+  assert.deepEqual(events, [
+    { reason: "terminated by SIGSEGV", fallbackBackend: "cpu", proven: false },
+  ]);
+});
+
+test("a GPU crash keeps the cause line stderr delivers before close", async (t) => {
+  const manager = createManager(t);
+  behaviours.set(BINARY.cuda, {
+    stderr: "ggml_cuda_init: found 1 CUDA devices:\n",
+    lateStderr: CUDA_OUT_OF_MEMORY_STDERR,
+    exit: { code: 1 },
+    closeDelayMs: 300,
+  });
+  const events = [];
+  manager.on("cuda-fallback", (payload) => events.push(payload));
+
+  await manager.start(modelPath, { useCuda: true });
+
+  assert.equal(events.length, 1);
+  assert.match(events[0].reason, /out of memory/i);
 });
