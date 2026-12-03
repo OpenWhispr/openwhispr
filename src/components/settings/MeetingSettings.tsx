@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { InferenceModeSelector, SettingsRow } from "../ui/SettingsSection";
 import type { InferenceModeOption } from "../ui/SettingsSection";
 import { Toggle } from "../ui/toggle";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import TranscriptionModelPicker from "../TranscriptionModelPicker";
 import type { InferenceMode } from "../../types/electron";
 import {
@@ -53,6 +54,34 @@ function MeetingEchoCancellationRow() {
       description={t("settingsPage.transcription.aec.toggle.description")}
     >
       <Toggle checked={meetingAecEnabled} onChange={setMeetingAecEnabled} />
+    </SettingsRow>
+  );
+}
+
+// A stereo interface with the mic on its second input records silence on
+// Input 1 (#2893). A recording offers the switch once; it never makes it.
+export function MeetingMicChannelRow() {
+  const { t } = useTranslation();
+  const meetingMicChannel = useSettingsStore((s) => s.meetingMicChannel);
+  const setMeetingMicChannel = useSettingsStore((s) => s.setMeetingMicChannel);
+
+  return (
+    <SettingsRow
+      label={t("settings.meeting.micChannel.title")}
+      description={t("settings.meeting.micChannel.description")}
+    >
+      <Select
+        value={String(meetingMicChannel)}
+        onValueChange={(value) => setMeetingMicChannel(value === "1" ? 1 : 0)}
+      >
+        <SelectTrigger className="w-40" aria-label={t("settings.meeting.micChannel.title")}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="0">{t("settings.meeting.micChannel.input1")}</SelectItem>
+          <SelectItem value="1">{t("settings.meeting.micChannel.input2")}</SelectItem>
+        </SelectContent>
+      </Select>
     </SettingsRow>
   );
 }
@@ -253,6 +282,7 @@ export function MeetingTranscriptionPanel() {
         effectiveTranscriptionMode === "local" &&
         renderTranscriptionPicker("local")}
       <MeetingSpeakerDetectionRow />
+      <MeetingMicChannelRow />
       <MeetingEchoCancellationRow />
     </div>
   );

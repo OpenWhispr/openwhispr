@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "Sprecher erkennen und beschriften",
         "description": "Wenn deaktiviert, zeigen Transkripte „Du“ und „Andere“"
+      },
+      "micChannel": {
+        "title": "Mikrofonkanal",
+        "description": "Der Eingang des Audio-Interfaces, an dem Ihr Mikrofon angeschlossen ist. Wählen Sie Eingang 2, wenn die Notizaufnahme von einem Mikrofon am zweiten Eingang nichts hört.",
+        "input1": "Eingang 1",
+        "input2": "Eingang 2"
       }
     }
   },
@@ -4806,6 +4812,12 @@
       "systemAudioSilent": {
         "title": "Noch kein Meeting-Ton erkannt",
         "description": "Bisher hat nur Ihr Mikrofon Ton aufgenommen. Sie sind in einem Videoanruf? Prüfen Sie, ob der Meeting-Ton auf diesem Computer wiedergegeben wird und nicht stummgeschaltet ist. Sie nehmen vor Ort auf? Dann können Sie diesen Hinweis ignorieren – Ihr Mikrofon nimmt den Raum auf."
+      },
+      "micInput2": {
+        "title": "Ihr Mikrofon ist möglicherweise an Eingang 2",
+        "description": "Eingang 1 ist stumm, während Eingang 2 Sprache aufnimmt. Notizaufnahme auf Eingang 2 umstellen?",
+        "switch": "Eingang 2 nutzen",
+        "keep": "Eingang 1 behalten"
       },
       "systemAudioInterrupted": {
         "title": "Meeting-Ton unterbrochen",

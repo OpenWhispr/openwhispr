@@ -333,6 +333,13 @@ function snapMicWarmHold(value: number): number {
   return (MIC_WARM_HOLD_CHOICES as readonly number[]).includes(value) ? value : 0;
 }
 
+/** The microphone input Note Recording streams: 0 is Input 1, 1 is Input 2. */
+export type MeetingMicChannel = 0 | 1;
+
+function snapMeetingMicChannel(value: number): MeetingMicChannel {
+  return value === 1 ? 1 : 0;
+}
+
 const SHARED_HINTS_KEY = "sharedDictionaryHints";
 // workspaceStore's ACTIVE_WORKSPACE_KEY. Not imported, so this store stays off
 // the workspace service's import graph.
@@ -592,6 +599,7 @@ const BOOLEAN_SETTINGS = new Set([
   "noteRecordingSileroEnabled",
   "meetingSileroEnabled",
   "meetingAecEnabled",
+  "meetingMicChannelHintDismissed",
   "isSignedIn",
   "autoPasteEnabled",
   "keepTranscriptionInClipboard",
@@ -625,6 +633,7 @@ const ARRAY_SETTINGS = new Set([
 
 const NUMERIC_SETTINGS = new Set([
   "micWarmHoldSeconds",
+  "meetingMicChannel",
   "audioRetentionDays",
   "transcriptRetentionDays",
   "whisperVadThreshold",
@@ -1229,6 +1238,8 @@ export interface SettingsState
   noteRecordingSileroEnabled: boolean;
   meetingSileroEnabled: boolean;
   meetingAecEnabled: boolean;
+  meetingMicChannel: MeetingMicChannel;
+  meetingMicChannelHintDismissed: boolean;
   whisperVadThreshold: number;
   whisperVadMinSpeechDurationMs: number;
   whisperVadMinSilenceDurationMs: number;
@@ -1576,6 +1587,8 @@ export interface SettingsState
   setNoteRecordingSileroEnabled: (value: boolean) => void;
   setMeetingSileroEnabled: (value: boolean) => void;
   setMeetingAecEnabled: (value: boolean) => void;
+  setMeetingMicChannel: (value: MeetingMicChannel) => void;
+  setMeetingMicChannelHintDismissed: (value: boolean) => void;
   setWhisperVadThreshold: (value: number) => void;
   setWhisperVadMinSpeechDurationMs: (value: number) => void;
   setWhisperVadMinSilenceDurationMs: (value: number) => void;
@@ -2040,6 +2053,10 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   // Acoustic echo cancellation for meetings is opt-in: on headsets there's no
   // echo to cancel and it can suppress the mic entirely. See ipcHandlers AEC gate.
   meetingAecEnabled: readBoolean("meetingAecEnabled", false),
+  // Input 1 unless the user picked Input 2 (a stereo interface with the mic on
+  // its second input, #2893). The recording only ever suggests the switch.
+  meetingMicChannel: snapMeetingMicChannel(readNumber("meetingMicChannel", 0)),
+  meetingMicChannelHintDismissed: readBoolean("meetingMicChannelHintDismissed", false),
   whisperVadThreshold: clampVadValue("threshold", readString("whisperVadThreshold", "0.5")),
   whisperVadMinSpeechDurationMs: clampVadValue(
     "minSpeechDurationMs",
@@ -2949,6 +2966,12 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     }
   },
   setMeetingAecEnabled: createBooleanSetter("meetingAecEnabled"),
+  setMeetingMicChannel: (value: MeetingMicChannel) => {
+    const next = snapMeetingMicChannel(value);
+    if (isBrowser) localStorage.setItem("meetingMicChannel", String(next));
+    useSettingsStore.setState({ meetingMicChannel: next });
+  },
+  setMeetingMicChannelHintDismissed: createBooleanSetter("meetingMicChannelHintDismissed"),
   setWhisperVadThreshold: (value: number) => {
     const next = clampVadValue("threshold", value);
     if (isBrowser) localStorage.setItem("whisperVadThreshold", String(next));
@@ -4749,6 +4772,8 @@ export async function initializeSettings(): Promise<void> {
         // Same whitelist as the setter — a hand-edited localStorage value
         // synced from another window must not exceed the offered durations.
         value = snapMicWarmHold(parsed);
+      } else if (key === "meetingMicChannel") {
+        value = snapMeetingMicChannel(parsed);
       } else {
         value = parsed;
       }
