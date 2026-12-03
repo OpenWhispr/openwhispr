@@ -11,7 +11,7 @@ import {
   type TextInputInstance,
 } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import Svg, { Path } from 'react-native-svg';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -227,221 +227,226 @@ export default function AuthScreen({
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
-      <KeyboardAvoidingView
-        // The gradient runs edge to edge; the form stays out of the side safe areas (the Duo's
-        // outer display keeps its status cluster in a column down the right edge).
-        style={[styles.flex, { paddingLeft: insets.left, paddingRight: insets.right }]}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      <SafeAreaView
+        // The gradient runs edge to edge; SafeAreaView reads this container's own side safe areas
+        // (right inset on Duo outer, zero on a centered pageSheet modal on wide windows).
+        edges={['left', 'right']}
+        style={styles.flex}
       >
-        <ScrollView
+        <KeyboardAvoidingView
           style={styles.flex}
-          contentContainerStyle={[
-            readableColumn,
-            styles.scrollContent,
-            { paddingTop: insets.top + 20, paddingBottom: Math.max(insets.bottom, 16) },
-          ]}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          bounces={false}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
-          {/* Brand lockup, top-left */}
-          <View style={styles.brandRow}>
-            <OpenWhisprMark size={32} color="#FFFFFF" />
-            <Text style={styles.brandWord}>OpenWhispr</Text>
-          </View>
-          {onClose ? (
-            <Pressable
-              onPress={onClose}
-              style={styles.closeButton}
-              accessibilityRole="button"
-              accessibilityLabel="Close sign in"
-              hitSlop={8}
-            >
-              <SystemIcon name="xmark" mdName="X" size={16} color="#FFFFFF" />
-            </Pressable>
-          ) : null}
-
-          {authMode ? (
-            <View style={styles.authHeader}>
+          <ScrollView
+            style={styles.flex}
+            contentContainerStyle={[
+              readableColumn,
+              styles.scrollContent,
+              { paddingTop: insets.top + 20, paddingBottom: Math.max(insets.bottom, 16) },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            bounces={false}
+          >
+            {/* Brand lockup, top-left */}
+            <View style={styles.brandRow}>
+              <OpenWhisprMark size={32} color="#FFFFFF" />
+              <Text style={styles.brandWord}>OpenWhispr</Text>
+            </View>
+            {onClose ? (
               <Pressable
-                onPress={handleBack}
-                style={styles.backButton}
+                onPress={onClose}
+                style={styles.closeButton}
                 accessibilityRole="button"
-                accessibilityLabel="Go back"
+                accessibilityLabel="Close sign in"
                 hitSlop={8}
               >
-                <SystemIcon name="chevron.left" mdName="ChevronLeft" size={22} color="#FFFFFF" />
+                <SystemIcon name="xmark" mdName="X" size={16} color="#FFFFFF" />
               </Pressable>
-              <Text accessibilityRole="header" style={styles.headline}>
-                {headerTitle}
-              </Text>
-              {email.trim() ? <Text style={styles.headerSub}>{email.trim()}</Text> : null}
-            </View>
-          ) : (
-            <Text accessibilityRole="header" style={styles.headline}>
-              Privacy-first{'\n'}voice-to-text AI
-            </Text>
-          )}
-
-          {/* Spacer pushes the action stack to the bottom (collapses with keyboard) */}
-          <View style={styles.spacer} />
-
-          <View>
-            {!authMode && (
-              <View style={styles.formGroup}>
-                {isAppleAvailable ? (
-                  <ProviderButton
-                    provider="apple"
-                    label="Continue with Apple"
-                    onPress={handleApple}
-                    logo={
-                      <View style={styles.providerLogoBox}>
-                        <SystemIcon name="apple.logo" mdName="Apple" size={19} color="#000000" />
-                      </View>
-                    }
-                  />
-                ) : null}
-
-                <ProviderButton
-                  provider="google"
-                  label="Continue with Google"
-                  onPress={handleGoogle}
-                  logo={<GoogleLogo />}
-                />
-
-                <ProviderButton
-                  provider="microsoft"
-                  label="Continue with Microsoft"
-                  onPress={handleMicrosoft}
-                  logo={<MicrosoftLogo />}
-                />
-
-                <View style={styles.divider}>
-                  <View style={styles.dividerLine} />
-                  <Text style={styles.dividerText}>or</Text>
-                  <View style={styles.dividerLine} />
-                </View>
-
-                <TextInput
-                  value={email}
-                  onChangeText={setEmail}
-                  placeholder="Email address"
-                  placeholderTextColor={PLACEHOLDER_COLOR}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  autoComplete="email"
-                  returnKeyType="next"
-                  onSubmitEditing={handleEmailContinue}
-                  style={styles.input}
-                  accessibilityLabel="Email address"
-                />
-                <Pressable
-                  onPress={handleEmailContinue}
-                  disabled={!email.trim() || isCheckingEmail}
-                  style={[
-                    styles.outlineButton,
-                    (!email.trim() || isCheckingEmail) && styles.disabled,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Continue with email"
-                >
-                  {isCheckingEmail ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <Text style={styles.outlineButtonText}>Continue</Text>
-                  )}
-                </Pressable>
-
-                {!hideGuestContinue ? (
-                  <Pressable
-                    onPress={handleGuest}
-                    disabled={isLoading}
-                    style={styles.guestButton}
-                    accessibilityRole="button"
-                    accessibilityLabel="Continue without an account"
-                  >
-                    <Text style={styles.guestButtonText}>Continue without an account</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            )}
-
-            {authMode && (
-              <View style={styles.formGroup}>
-                {authMode === 'signup' && (
-                  <TextInput
-                    ref={nameRef}
-                    value={name}
-                    onChangeText={setName}
-                    placeholder="Full name (optional)"
-                    placeholderTextColor={PLACEHOLDER_COLOR}
-                    autoCapitalize="words"
-                    autoCorrect={false}
-                    autoComplete="name"
-                    returnKeyType="next"
-                    onSubmitEditing={() => passwordRef.current?.focus()}
-                    style={styles.input}
-                    accessibilityLabel="Full name"
-                  />
-                )}
-                <TextInput
-                  ref={passwordRef}
-                  value={password}
-                  onChangeText={setPassword}
-                  placeholder={authMode === 'signup' ? 'Create password (8+ chars)' : 'Password'}
-                  placeholderTextColor={PLACEHOLDER_COLOR}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
-                  returnKeyType="done"
-                  onSubmitEditing={handleSubmit}
-                  style={styles.input}
-                  accessibilityLabel="Password"
-                />
-                <Pressable
-                  onPress={handleSubmit}
-                  disabled={!password || isLoading}
-                  style={[styles.primaryButton, (!password || isLoading) && styles.disabled]}
-                  accessibilityRole="button"
-                  accessibilityLabel={authMode === 'signin' ? 'Sign in' : 'Create account'}
-                >
-                  {isLoading ? (
-                    <ActivityIndicator color={DEEP_BLUE} />
-                  ) : (
-                    <Text style={styles.primaryButtonText}>
-                      {authMode === 'signin' ? 'Sign In' : 'Create Account'}
-                    </Text>
-                  )}
-                </Pressable>
-
-                <Pressable
-                  onPress={handleToggleMode}
-                  style={styles.toggleButton}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.toggleText}>
-                    {authMode === 'signin'
-                      ? "Don't have an account? Sign up"
-                      : 'Already have an account? Sign in'}
-                  </Text>
-                </Pressable>
-              </View>
-            )}
-
-            {error ? (
-              <View style={styles.errorBanner}>
-                <Text style={styles.errorText}>{error}</Text>
-              </View>
             ) : null}
 
-            <Text style={styles.legal}>
-              By continuing, you agree to our Terms of Service and Privacy Policy
-            </Text>
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+            {authMode ? (
+              <View style={styles.authHeader}>
+                <Pressable
+                  onPress={handleBack}
+                  style={styles.backButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Go back"
+                  hitSlop={8}
+                >
+                  <SystemIcon name="chevron.left" mdName="ChevronLeft" size={22} color="#FFFFFF" />
+                </Pressable>
+                <Text accessibilityRole="header" style={styles.headline}>
+                  {headerTitle}
+                </Text>
+                {email.trim() ? <Text style={styles.headerSub}>{email.trim()}</Text> : null}
+              </View>
+            ) : (
+              <Text accessibilityRole="header" style={styles.headline}>
+                Privacy-first{'\n'}voice-to-text AI
+              </Text>
+            )}
+
+            {/* Spacer pushes the action stack to the bottom (collapses with keyboard) */}
+            <View style={styles.spacer} />
+
+            <View>
+              {!authMode && (
+                <View style={styles.formGroup}>
+                  {isAppleAvailable ? (
+                    <ProviderButton
+                      provider="apple"
+                      label="Continue with Apple"
+                      onPress={handleApple}
+                      logo={
+                        <View style={styles.providerLogoBox}>
+                          <SystemIcon name="apple.logo" mdName="Apple" size={19} color="#000000" />
+                        </View>
+                      }
+                    />
+                  ) : null}
+
+                  <ProviderButton
+                    provider="google"
+                    label="Continue with Google"
+                    onPress={handleGoogle}
+                    logo={<GoogleLogo />}
+                  />
+
+                  <ProviderButton
+                    provider="microsoft"
+                    label="Continue with Microsoft"
+                    onPress={handleMicrosoft}
+                    logo={<MicrosoftLogo />}
+                  />
+
+                  <View style={styles.divider}>
+                    <View style={styles.dividerLine} />
+                    <Text style={styles.dividerText}>or</Text>
+                    <View style={styles.dividerLine} />
+                  </View>
+
+                  <TextInput
+                    value={email}
+                    onChangeText={setEmail}
+                    placeholder="Email address"
+                    placeholderTextColor={PLACEHOLDER_COLOR}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="email"
+                    returnKeyType="next"
+                    onSubmitEditing={handleEmailContinue}
+                    style={styles.input}
+                    accessibilityLabel="Email address"
+                  />
+                  <Pressable
+                    onPress={handleEmailContinue}
+                    disabled={!email.trim() || isCheckingEmail}
+                    style={[
+                      styles.outlineButton,
+                      (!email.trim() || isCheckingEmail) && styles.disabled,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Continue with email"
+                  >
+                    {isCheckingEmail ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.outlineButtonText}>Continue</Text>
+                    )}
+                  </Pressable>
+
+                  {!hideGuestContinue ? (
+                    <Pressable
+                      onPress={handleGuest}
+                      disabled={isLoading}
+                      style={styles.guestButton}
+                      accessibilityRole="button"
+                      accessibilityLabel="Continue without an account"
+                    >
+                      <Text style={styles.guestButtonText}>Continue without an account</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              )}
+
+              {authMode && (
+                <View style={styles.formGroup}>
+                  {authMode === 'signup' && (
+                    <TextInput
+                      ref={nameRef}
+                      value={name}
+                      onChangeText={setName}
+                      placeholder="Full name (optional)"
+                      placeholderTextColor={PLACEHOLDER_COLOR}
+                      autoCapitalize="words"
+                      autoCorrect={false}
+                      autoComplete="name"
+                      returnKeyType="next"
+                      onSubmitEditing={() => passwordRef.current?.focus()}
+                      style={styles.input}
+                      accessibilityLabel="Full name"
+                    />
+                  )}
+                  <TextInput
+                    ref={passwordRef}
+                    value={password}
+                    onChangeText={setPassword}
+                    placeholder={authMode === 'signup' ? 'Create password (8+ chars)' : 'Password'}
+                    placeholderTextColor={PLACEHOLDER_COLOR}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
+                    returnKeyType="done"
+                    onSubmitEditing={handleSubmit}
+                    style={styles.input}
+                    accessibilityLabel="Password"
+                  />
+                  <Pressable
+                    onPress={handleSubmit}
+                    disabled={!password || isLoading}
+                    style={[styles.primaryButton, (!password || isLoading) && styles.disabled]}
+                    accessibilityRole="button"
+                    accessibilityLabel={authMode === 'signin' ? 'Sign in' : 'Create account'}
+                  >
+                    {isLoading ? (
+                      <ActivityIndicator color={DEEP_BLUE} />
+                    ) : (
+                      <Text style={styles.primaryButtonText}>
+                        {authMode === 'signin' ? 'Sign In' : 'Create Account'}
+                      </Text>
+                    )}
+                  </Pressable>
+
+                  <Pressable
+                    onPress={handleToggleMode}
+                    style={styles.toggleButton}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.toggleText}>
+                      {authMode === 'signin'
+                        ? "Don't have an account? Sign up"
+                        : 'Already have an account? Sign in'}
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
+
+              {error ? (
+                <View style={styles.errorBanner}>
+                  <Text style={styles.errorText}>{error}</Text>
+                </View>
+              ) : null}
+
+              <Text style={styles.legal}>
+                By continuing, you agree to our Terms of Service and Privacy Policy
+              </Text>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
     </View>
   );
 }

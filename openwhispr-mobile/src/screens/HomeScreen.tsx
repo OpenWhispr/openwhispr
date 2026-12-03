@@ -557,7 +557,7 @@ export default function HomeScreen() {
         ) : null}
       </View>
 
-      <View className="items-center justify-center" style={{ flex: 0.52 }}>
+      <View className="items-center justify-center" style={{ flex: 0.52, minHeight: 216 }}>
         <Pressable
           testID="home-record-button"
           onPress={handleRecordPress}
@@ -593,15 +593,18 @@ export default function HomeScreen() {
         </Pressable>
       </View>
 
-      <View className="flex-1" style={readableColumn}>
+      <View className="flex-1">
         {recentTranscripts.length > 0 && (
-          <Text className="mb-1.5 px-8 text-xs font-semibold text-secondaryLabel uppercase tracking-wider">
+          <Text
+            style={readableColumn}
+            className="mb-1.5 px-8 text-xs font-semibold text-secondaryLabel uppercase tracking-wider"
+          >
             Recent
           </Text>
         )}
 
         {recentTranscripts.length === 0 ? (
-          <View className="items-center mt-8 gap-2">
+          <View className="items-center mt-8 gap-2" style={readableColumn}>
             <SystemIcon
               name="text.bubble"
               mdName="MessageSquare"
@@ -615,7 +618,7 @@ export default function HomeScreen() {
         ) : (
           <ScrollView
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
+            contentContainerStyle={[readableColumn, { paddingBottom: insets.bottom + 16 }]}
           >
             <View
               className="mx-4 bg-secondarySystemGroupedBackground"

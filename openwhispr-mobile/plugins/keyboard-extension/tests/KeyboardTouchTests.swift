@@ -903,7 +903,32 @@ private enum KeyboardTouchTests {
     checks.check("iPhone Duo inner display: iPad metrics", duoInner.touchTestIsTablet && duoInner.touchTestKeyboardHeight == 309)
     TestEnvironment.regularWidth = false
     let duoOuter = KeyboardViewController.makeLaidOutKeyboard(width: 466)
-    checks.check("iPhone Duo outer display: phone metrics", !duoOuter.touchTestIsTablet)
+    checks.check(
+      "iPhone Duo outer display: phone large metrics (280pt)",
+      !duoOuter.touchTestIsTablet && duoOuter.touchTestKeyboardHeight == 280
+    )
+    // Live fold/unfold on an already-open keyboard: outer (466) -> inner upright (669) ->
+    // inner sideways (951, touch reach widens without rebuilding metrics) -> folded back (466).
+    TestEnvironment.regularWidth = true
+    layout(duoOuter, width: 669, height: duoOuter.view.bounds.height)
+    checks.check(
+      "iPhone Duo unfold (466 -> 669): switches to iPad metrics",
+      duoOuter.touchTestIsTablet && duoOuter.touchTestKeyboardHeight == 309
+    )
+    layout(duoOuter, width: 951, height: duoOuter.view.bounds.height)
+    let sidewaysKeyWidth = duoOuter.touchTestLetters[0].bounds.width
+    checks.check(
+      "iPhone Duo inner sideways (951): stays iPad and updates touch reach",
+      duoOuter.touchTestIsTablet
+        && duoOuter.touchTestKeyboardHeight == 309
+        && abs(duoOuter.touchTestLetters[0].hitTestOutsets.left - sidewaysKeyWidth) < 0.5
+    )
+    TestEnvironment.regularWidth = false
+    layout(duoOuter, width: 466, height: duoOuter.view.bounds.height)
+    checks.check(
+      "iPhone Duo fold (951 -> 466): returns to phone large metrics",
+      !duoOuter.touchTestIsTablet && duoOuter.touchTestKeyboardHeight == 280
+    )
     // A Pro Max in landscape is regular wide but compact high: still the phone landscape layout.
     TestEnvironment.regularWidth = true
     TestEnvironment.landscape = true

@@ -58,8 +58,15 @@ jest.mock('expo-router/unstable-native-tabs', () => {
   return { NativeTabs };
 });
 
+jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
+jest.mock('@/lib/utils', () => ({ safeHaptics: jest.fn() }));
+
 import ChatLayout from '../(tabs)/(chat)/_layout';
+import DictionaryLayout from '../(tabs)/(dictionary)/_layout';
+import NotesLayout from '../(tabs)/(notes)/_layout';
+import RecordLayout from '../(tabs)/(record)/_layout';
 import TabsLayout from '../(tabs)/_layout';
+import AccountLayout from '../(account)/_layout';
 
 // What a screen ends up with: the stack's defaults under its own options.
 const resolvedOptions = (name: string): NativeStackNavigationOptions => {
@@ -88,7 +95,14 @@ describe('Chat stack', () => {
   it('keeps every screen content out of the side safe areas', () => {
     render(<ChatLayout />);
 
-    for (const name of ['index', '[id]', 'history', 'note/[id]', 'note/actions']) {
+    for (const name of [
+      'index',
+      '[id]',
+      'history',
+      'note/[id]',
+      'note/actions',
+      'note/voice-enrollment',
+    ]) {
       expect(resolvedOptions(name).contentStyle).toMatchObject({
         paddingLeft: 0,
         paddingRight: 76,
@@ -126,5 +140,31 @@ describe('Tab bar on the Chat tab', () => {
     render(<TabsLayout />);
 
     expect(mockTabsHidden).toBe(hidden);
+  });
+});
+
+describe('Account and other tab stacks', () => {
+  it('pads AccountLayout screens on the inner stack so native headers keep their own layout', () => {
+    render(<AccountLayout />);
+
+    for (const name of ['index', 'profile', 'preferences', 'ai-models', 'licenses']) {
+      expect(resolvedOptions(name).contentStyle).toMatchObject({
+        paddingLeft: 0,
+        paddingRight: 76,
+      });
+    }
+  });
+
+  it.each([
+    ['NotesLayout', NotesLayout, 'index'],
+    ['RecordLayout', RecordLayout, 'index'],
+    ['DictionaryLayout', DictionaryLayout, 'index'],
+  ])('%s keeps screen content out of the side safe areas', (_label, Layout, screenName) => {
+    render(<Layout />);
+
+    expect(resolvedOptions(screenName).contentStyle).toMatchObject({
+      paddingLeft: 0,
+      paddingRight: 76,
+    });
   });
 });

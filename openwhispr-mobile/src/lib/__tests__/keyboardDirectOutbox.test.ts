@@ -15,12 +15,8 @@ jest.mock('expo-file-system/legacy', () => ({
   readAsStringAsync: (...args: string[]) => mockRead(...args),
   deleteAsync: async () => undefined,
 }));
-// jest-expo's fetch setup reads Platform.select, so a bare react-native mock needs it.
 jest.mock('react-native', () => ({
-  Platform: {
-    OS: 'ios',
-    select: (options: Record<string, unknown>) => options.ios ?? options.native ?? options.default,
-  },
+  Platform: require('./reactNativePlatformMock').mockIosPlatform,
   AppState: { addEventListener: () => ({ remove: () => {} }) },
 }));
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));

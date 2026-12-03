@@ -214,6 +214,7 @@ const styles = StyleSheet.create({
   container: {
     position: 'relative',
     marginBottom: 4,
+    overflow: 'hidden',
   },
   containerInset: {
     marginBottom: 0,

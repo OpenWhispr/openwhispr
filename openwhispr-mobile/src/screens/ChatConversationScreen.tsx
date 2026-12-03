@@ -5,7 +5,6 @@ import {
   ScrollView,
   StyleSheet,
   View,
-  type TextInput,
   type ScrollViewInstance,
   type TextInputInstance,
 } from 'react-native';

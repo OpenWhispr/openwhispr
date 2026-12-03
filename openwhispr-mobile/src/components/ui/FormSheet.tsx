@@ -1,12 +1,5 @@
 import { type ReactNode } from 'react';
-import {
-  Modal,
-  Pressable,
-  ScrollView,
-  useWindowDimensions,
-  View,
-  type ViewStyle,
-} from 'react-native';
+import { Modal, Pressable, ScrollView, View, type ViewStyle } from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,7 +7,7 @@ import { Text } from '@/components/ui/Text';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
 import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { SystemIcon } from '@/components/ui/SystemIcon';
-import { contentReadableInset } from '@/components/ui/horizontalSafeArea';
+import { useReadableInset } from '@/components/ui/horizontalSafeArea';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { useSheetDragToDismiss } from '@/hooks/useSheetDragToDismiss';
 
@@ -69,7 +62,7 @@ export function FormSheet({
   // A wide window (the iPhone Duo's inner display sideways, an iPad) gets a centred sheet rather
   // than one stretched edge to edge, and the sheet stays out of the side safe areas (the Duo's
   // outer display keeps its status cluster in a column down the right edge).
-  const columnInset = contentReadableInset(useWindowDimensions().width, insets);
+  const columnInset = useReadableInset();
   const keyboardHeight = useKeyboardHeight(visible);
   const { dragGesture, sheetStyle } = useSheetDragToDismiss(visible, onClose);
 

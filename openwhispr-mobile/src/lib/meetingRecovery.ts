@@ -587,7 +587,7 @@ export async function repairMeetingRecordings(deps: MeetingRecordingRepairDeps):
 
 interface AppStateLike {
   // React Native 0.88 types AppState.currentState as a plain string, null before it is known.
-  currentState: AppStateStatus | string | null | undefined;
+  currentState: string | null | undefined;
   addEventListener(type: 'change', listener: (state: AppStateStatus) => void): { remove(): void };
 }
 

@@ -4,6 +4,7 @@ import { Text } from '@/components/ui/Text';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { router } from 'expo-router';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { readableColumn } from '@/components/ui/readableColumn';
 import { useConfigStore } from '@/store/useConfigStore';
 import { AppFont } from '@/lib/fonts';
 import { safeHaptics } from '@/lib/utils';
@@ -80,7 +81,7 @@ export default function TranscriptionLanguageScreen() {
     <View className="flex-1 bg-systemBackground" style={{ paddingTop: headerHeight }}>
       <View className="border-b border-separator px-4 py-2">
         <View
-          style={{ borderCurve: 'continuous' }}
+          style={[readableColumn, { borderCurve: 'continuous' }]}
           className="flex-row items-center gap-2 rounded-[10px] bg-secondarySystemBackground px-3 py-2"
         >
           <SystemIcon name="magnifyingglass" mdName="Search" size={15} color="secondaryLabel" />
@@ -114,7 +115,7 @@ export default function TranscriptionLanguageScreen() {
         contentInsetAdjustmentBehavior="never"
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
-        contentContainerStyle={{ paddingBottom: 40 }}
+        contentContainerStyle={[readableColumn, { paddingBottom: 40 }]}
         getItemLayout={(_, index) => ({
           length: ROW_HEIGHT,
           offset: ROW_HEIGHT * index,

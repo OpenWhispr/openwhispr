@@ -1429,6 +1429,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     super.viewDidLoad()
     KeyboardLog.ui.info("Keyboard loaded. hasFullAccess=\(self.hasFullAccess, privacy: .public)")
     KeyboardLog.echo("Keyboard loaded. hasFullAccess=\(self.hasFullAccess)")
+    // A fold, unfold, or rotation can deliver the size-class flip after the bounds change without
+    // triggering another layout pass; request layout so refreshMetricsIfNeeded() re-evaluates.
+    registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) {
+      (self: Self, _) in
+      self.view.setNeedsLayout()
+    }
     metrics = KeyboardMetrics.current(for: layoutInputs(width: layoutWidth))
     typingSettings = loadTypingSettings()
     setupLayout()
@@ -4061,6 +4067,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func rebuildKeyboard() {
     keyPopup.hide()
+    accentPopup.hide()
+    accentKey = nil
     heldLetters.removeAll()
     for stack in [keyboardRowsStack, lettersRowsStack, numbersRowsStack, symbolsRowsStack, numberPadStack] {
       stack.arrangedSubviews.forEach { view in

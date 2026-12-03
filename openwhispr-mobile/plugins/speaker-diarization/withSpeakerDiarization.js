@@ -30,6 +30,7 @@ const FLUIDAUDIO_VERSION = '0.15.4';
 const SPM_PLUGIN_LINE = `plugin 'cocoapods-spm'`;
 const SPM_PKG_LINE = `spm_pkg "FluidAudio", :git => "${FLUIDAUDIO_GIT}", :version => "${FLUIDAUDIO_VERSION}"`;
 const MARKER = 'spm_pkg "FluidAudio"';
+const MACRO_MARKER = '#ExpoModulesMacros';
 
 // Works around cocoapods-spm corrupting Pods.xcodeproj on Xcode 26 ("project is
 // damaged / couldn't load"). cocoapods-spm injects FluidAudio's SPM refs into the
@@ -71,7 +72,8 @@ const MACRO_FLAG_FIX_BLOCK =
   '    next unless flag\n' +
   '    [build_settings.xcconfig, build_settings.generate].uniq(&:object_id).each do |xcconfig|\n' +
   '      attributes = xcconfig.attributes\n' +
-  "      swift_flags = attributes['OTHER_SWIFT_FLAGS'] || '$(inherited)'\n" +
+  "      swift_flags = attributes['OTHER_SWIFT_FLAGS']\n" +
+  "      swift_flags = '$(inherited)' if swift_flags.nil? || swift_flags.empty?\n" +
   '      attributes[\'OTHER_SWIFT_FLAGS\'] = "#{swift_flags} #{flag}" unless swift_flags.include?(flag)\n' +
   '    end\n' +
   '  end\n' +
@@ -87,8 +89,35 @@ const MACRO_FLAG_FIX_BLOCK =
   '  end\n' +
   'end\n';
 
+const MACRO_BLOCK_WITH_COMMENT =
+  '#\n' +
+  "# Keep Expo's Swift macro plugin flag through cocoapods-spm (see MACRO_FLAG_FIX_BLOCK).\n" +
+  MACRO_FLAG_FIX_BLOCK;
+
+function insertBeforeFirstTarget(contents, block) {
+  const match = contents.match(/^\s*target\s+['"]/m);
+  if (match && match.index !== undefined) {
+    return contents.slice(0, match.index) + block + '\n' + contents.slice(match.index);
+  }
+  return `${contents}\n${block}`;
+}
+
 function addSpmPkg(contents) {
-  if (contents.includes(MARKER)) return contents; // idempotent across prebuilds
+  const hasSpmPkg = contents.includes(MARKER);
+  const hasMacroFix = contents.includes(MACRO_MARKER);
+  if (hasSpmPkg && hasMacroFix) return contents; // idempotent across prebuilds
+
+  if (!hasMacroFix && /^\s*post_integrate\s+do\b/m.test(contents)) {
+    throw new Error(
+      '[speaker-diarization] Podfile already defines a post_integrate hook; CocoaPods only ' +
+        'allows one, so merge MACRO_FLAG_FIX_BLOCK into it.',
+    );
+  }
+
+  if (hasSpmPkg) {
+    // Incremental prebuild over an older Podfile that already declared FluidAudio.
+    return insertBeforeFirstTarget(contents, `\n${MACRO_BLOCK_WITH_COMMENT}`);
+  }
 
   const block =
     '\n# FluidAudio (speaker diarization) — Swift Package compiled from source via cocoapods-spm.\n' +
@@ -99,17 +128,10 @@ function addSpmPkg(contents) {
     UUID_FIX_BLOCK +
     `${SPM_PLUGIN_LINE}\n` +
     `${SPM_PKG_LINE}\n` +
-    '#\n' +
-    "# Keep Expo's Swift macro plugin flag through cocoapods-spm (see MACRO_FLAG_FIX_BLOCK).\n" +
-    MACRO_FLAG_FIX_BLOCK;
+    MACRO_BLOCK_WITH_COMMENT;
 
   // Declare the package at the Podfile top level, just before the first target block.
-  const match = contents.match(/^\s*target\s+['"]/m);
-  if (match && match.index !== undefined) {
-    return contents.slice(0, match.index) + block + '\n' + contents.slice(match.index);
-  }
-  // Fallback: append (still top level).
-  return `${contents}\n${block}`;
+  return insertBeforeFirstTarget(contents, block);
 }
 
 function withSpeakerDiarization(config) {

@@ -36,8 +36,6 @@
   "dependencies": {
     "@better-auth/expo": "1.7.14",
     "@expo-google-fonts/space-grotesk": "^0.4.1",
-    "@expo/config-plugins": "~58.0.14",
-    "@expo/plist": "^0.10.2",
     "@hookform/resolvers": "^5.2.2",
     "@react-native-async-storage/async-storage": "^2.2.0",
     "@react-native-menu/menu": "^2.0.0",
@@ -104,9 +102,10 @@
     "zustand": "^5.0.8"
   },
   "devDependencies": {
+    "@expo/plist": "^0.10.2",
     "@react-native/eslint-config": "^0.76.7",
     "@testing-library/react-native": "^13.3.3",
-    "@types/jest": "29.5.14",
+    "@types/jest": "30.0.0",
     "@types/react": "~19.3.3",
     "@typescript-eslint/eslint-plugin": "^7.18.0",
     "@typescript-eslint/parser": "^7.18.0",
@@ -121,13 +120,13 @@
     "eslint-plugin-react-hooks": "^4.6.0",
     "eslint-plugin-react-native": "^4.1.0",
     "expo-doctor": "1.20.4",
-    "jest": "~29.7.0",
+    "jest": "~30.5.2",
     "jest-expo": "~58.0.16",
     "lockfile-lint": "5.0.1",
     "patch-package": "^8.0.1",
     "prettier": "^3.3.3",
     "react-test-renderer": "19.3.0",
-    "typescript": "~5.9.2"
+    "typescript": "~6.0.3"
   },
   "overrides": {
     "@esbuild-kit/core-utils": {
@@ -141,9 +140,6 @@
     "postcss": "8.5.28",
     "xcode": {
       "uuid": "11.1.1"
-    },
-    "@expo/cli": {
-      "zod": "4.6.7"
     },
     "expo-router": {
       "@testing-library/react-native": "$@testing-library/react-native"

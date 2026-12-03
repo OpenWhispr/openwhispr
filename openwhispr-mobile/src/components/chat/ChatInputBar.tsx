@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { View, type TextInput, type TextInputInstance } from 'react-native';
+import { View, type TextInputInstance } from 'react-native';
 import type { ChatVoiceInput } from '@/hooks/useChatVoiceInput';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { NO_SPEECH_ERROR_MESSAGE } from '@/lib/permissions';

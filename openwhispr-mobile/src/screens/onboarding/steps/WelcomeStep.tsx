@@ -15,9 +15,9 @@ import { Text } from '@/components/ui/Text';
 const WELCOME_VIDEO = require('../../../../assets/onboarding/videos/welcome-setup.mp4');
 const WELCOME_VIDEO_ASPECT_RATIO = 720 / 630;
 const WELCOME_VIDEO_START_DELAY_MS = 500;
-// The video's share of the window height. Phones never reach it; the iPhone Duo's
-// inner display, upright or sideways, would otherwise push the title and the
-// trust points off the screen.
+// The video's share of the window height. Standard tall phones rarely reach it; shorter viewports
+// like iPhone SE and the iPhone Duo's inner display (upright or sideways) would otherwise push
+// the title and trust points off the screen.
 const WELCOME_VIDEO_MAX_HEIGHT_SHARE = 0.42;
 
 /** The widest the welcome video may be so its height stays within its share of the window. */

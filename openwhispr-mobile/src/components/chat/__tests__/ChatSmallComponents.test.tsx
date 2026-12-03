@@ -19,8 +19,9 @@ jest.mock('react-native-reanimated', () => ({
   withTiming: jest.fn(),
 }));
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
+let mockInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 jest.mock('react-native-safe-area-context', () => ({
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  useSafeAreaInsets: () => mockInsets,
 }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
 jest.mock('@/components/ui/OpenWhisprMark', () => ({ OpenWhisprMark: () => null }));
@@ -115,7 +116,16 @@ describe('chat components', () => {
       );
       expect(phone.queryByTestId('chat-suggestion-chips-wrapped')).toBeNull();
       expect(phone.getByText('What did I decide recently?')).toBeTruthy();
+
+      // Side insets reducing available width to <= 672pt keep the horizontal scroll layout.
+      mockInsets = { top: 0, right: 76, bottom: 0, left: 0 };
+      dimensions.mockReturnValue({ width: 700, height: 669, scale: 3, fontScale: 1 });
+      const insetConstrained = render(
+        <ChatSuggestionChips suggestions={suggestions} onPress={jest.fn()} disabled={false} />,
+      );
+      expect(insetConstrained.queryByTestId('chat-suggestion-chips-wrapped')).toBeNull();
     } finally {
+      mockInsets = { top: 0, right: 0, bottom: 0, left: 0 };
       dimensions.mockRestore();
     }
   });

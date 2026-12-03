@@ -75,7 +75,10 @@ export function NoteChatSheet({
       onRequestClose={onClose}
       statusBarTranslucent
     >
-      <View className="flex-1 justify-end">
+      <View
+        className="flex-1 justify-end"
+        style={{ paddingLeft: insets.left, paddingRight: insets.right }}
+      >
         <Pressable
           accessibilityLabel="Dismiss note chat"
           onPress={onClose}

@@ -269,7 +269,11 @@ function RootLayout() {
  * Every screen outside the tabs keeps its content out of the side safe areas. A child of the
  * root layout, so it reads the insets from the SafeAreaProvider the layout renders.
  */
-function RootStack({ colorScheme }: { colorScheme: ColorSchemeName | null }): React.JSX.Element {
+export function RootStack({
+  colorScheme,
+}: {
+  colorScheme: ColorSchemeName | null;
+}): React.JSX.Element {
   const contentStyle = useHorizontalSafeAreaStyle();
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
@@ -282,7 +286,11 @@ function RootStack({ colorScheme }: { colorScheme: ColorSchemeName | null }): Re
         <Stack.Screen name="(tabs)" options={{ animation: 'none', contentStyle: undefined }} />
         <Stack.Screen
           name="(account)"
-          options={{ animation: 'slide_from_right', gestureEnabled: true }}
+          options={{
+            contentStyle: undefined,
+            animation: 'slide_from_right',
+            gestureEnabled: true,
+          }}
         />
         {/* Sign-in keeps its gradient edge to edge and insets its own content. */}
         <Stack.Screen
@@ -295,11 +303,11 @@ function RootStack({ colorScheme }: { colorScheme: ColorSchemeName | null }): Re
           }}
         />
         {/* A self-contained recovery task with its own Close, not a drill-down —
-            same modal shape as auth. Declared rather than left to the navigator's
-            defaults so the presentation is ours and cannot drift. */}
+            same modal shape as auth. OnboardingShell handles its own side safe areas. */}
         <Stack.Screen
           name="keyboard-full-access"
           options={{
+            contentStyle: undefined,
             presentation: 'modal',
             animation: 'slide_from_bottom',
             gestureEnabled: true,

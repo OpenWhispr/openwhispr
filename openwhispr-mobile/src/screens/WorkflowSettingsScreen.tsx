@@ -9,8 +9,7 @@ import {
   View,
 } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useHeaderHeight } from 'expo-router/react-navigation';
-import { useNavigation, usePreventRemove } from 'expo-router/react-navigation';
+import { useHeaderHeight, useNavigation, usePreventRemove } from 'expo-router/react-navigation';
 import { SettingsScreen } from '@/components/ui/SettingsScreen';
 import {
   SettingsRow,

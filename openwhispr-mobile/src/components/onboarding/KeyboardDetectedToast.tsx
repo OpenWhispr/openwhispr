@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { AccessibilityInfo, StyleSheet, View } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useReadableInset } from '@/components/ui/horizontalSafeArea';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { Text } from '@/components/ui/Text';
 
@@ -17,6 +18,7 @@ interface KeyboardDetectedToastProps {
  */
 export function KeyboardDetectedToast({ message }: KeyboardDetectedToastProps) {
   const insets = useSafeAreaInsets();
+  const columnInset = useReadableInset();
 
   useEffect(() => {
     AccessibilityInfo.announceForAccessibility(message);
@@ -27,7 +29,14 @@ export function KeyboardDetectedToast({ message }: KeyboardDetectedToastProps) {
       entering={FadeInDown.duration(220)}
       exiting={FadeOutDown.duration(180)}
       pointerEvents="none"
-      style={[styles.container, { top: insets.top + 24 }]}
+      style={[
+        styles.container,
+        {
+          top: insets.top + 24,
+          left: insets.left + columnInset + 24,
+          right: insets.right + columnInset + 24,
+        },
+      ]}
     >
       <View
         accessibilityLiveRegion="polite"
@@ -47,7 +56,7 @@ export function KeyboardDetectedToast({ message }: KeyboardDetectedToastProps) {
 }
 
 const styles = StyleSheet.create({
-  container: { position: 'absolute', left: 24, right: 24 },
+  container: { position: 'absolute' },
   // Subtle elevation so the toast lifts off the page.
   shadow: {
     shadowColor: '#000000',

@@ -6,6 +6,7 @@ import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { Button } from '@/components/ui/Button';
+import { readableColumn } from '@/components/ui/readableColumn';
 import { ProcessingWaveform } from '@/components/features/WaveformVisualizer';
 import { CalendarEventPicker } from '@/components/notes/CalendarEventPicker';
 import { CloudMeetingRecording } from '@/components/notes/CloudMeetingRecording';
@@ -294,40 +295,44 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
   }
   if (phase === 'unsupported') {
     return (
-      <View className="flex-1 gap-4 bg-systemBackground px-6" style={{ paddingTop: headerHeight }}>
-        <Text accessibilityRole="header" className="text-2xl font-bold text-label">
-          Not available on this device
-        </Text>
-        <Text className="text-base text-secondaryLabel">
-          Meeting diarization runs on the Apple Neural Engine and needs iOS 17+ in a development or
-          production build (not Expo Go or other platforms).
-        </Text>
-        <Button variant="secondary" onPress={() => router.back()}>
-          Go back
-        </Button>
+      <View className="flex-1 bg-systemBackground">
+        <View className="flex-1 gap-4 px-6" style={[readableColumn, { paddingTop: headerHeight }]}>
+          <Text accessibilityRole="header" className="text-2xl font-bold text-label">
+            Not available on this device
+          </Text>
+          <Text className="text-base text-secondaryLabel">
+            Meeting diarization runs on the Apple Neural Engine and needs iOS 17+ in a development
+            or production build (not Expo Go or other platforms).
+          </Text>
+          <Button variant="secondary" onPress={() => router.back()}>
+            Go back
+          </Button>
+        </View>
       </View>
     );
   }
   if (phase === 'needs-model') {
     return (
-      <View className="flex-1 gap-4 bg-systemBackground px-6" style={{ paddingTop: headerHeight }}>
-        <Text accessibilityRole="header" className="text-2xl font-bold text-label">
-          Download diarization model
-        </Text>
-        <Text className="text-base text-secondaryLabel">
-          A one-time ~100 MB download. Runs fully on-device after that.
-        </Text>
-        <Button
-          testID="model-download"
-          onPress={() => {
-            confirmDownload().catch(Sentry.captureException);
-          }}
-        >
-          Download
-        </Button>
-        <Button testID="model-cancel" variant="secondary" onPress={() => setLocalPhase('prompt')}>
-          Cancel
-        </Button>
+      <View className="flex-1 bg-systemBackground">
+        <View className="flex-1 gap-4 px-6" style={[readableColumn, { paddingTop: headerHeight }]}>
+          <Text accessibilityRole="header" className="text-2xl font-bold text-label">
+            Download diarization model
+          </Text>
+          <Text className="text-base text-secondaryLabel">
+            A one-time ~100 MB download. Runs fully on-device after that.
+          </Text>
+          <Button
+            testID="model-download"
+            onPress={() => {
+              confirmDownload().catch(Sentry.captureException);
+            }}
+          >
+            Download
+          </Button>
+          <Button testID="model-cancel" variant="secondary" onPress={() => setLocalPhase('prompt')}>
+            Cancel
+          </Button>
+        </View>
       </View>
     );
   }
@@ -341,72 +346,74 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     const footerBottomPadding =
       keyboardHeight > 0 ? keyboardHeight + 12 : Math.max(insets.bottom + 32, 56);
     return (
-      <View className="flex-1 bg-systemBackground px-6" style={{ paddingTop: headerHeight }}>
-        <View className="items-center pb-2 pt-4">
-          <View className="mb-3 flex-row items-center gap-2">
-            <View
-              className={`h-2 w-2 rounded-full ${capturing ? 'bg-systemRed' : 'bg-tertiaryLabel'}`}
+      <View className="flex-1 bg-systemBackground">
+        <View className="flex-1 px-6" style={[readableColumn, { paddingTop: headerHeight }]}>
+          <View className="items-center pb-2 pt-4">
+            <View className="mb-3 flex-row items-center gap-2">
+              <View
+                className={`h-2 w-2 rounded-full ${capturing ? 'bg-systemRed' : 'bg-tertiaryLabel'}`}
+              />
+              <Text className="text-[14px] font-medium text-secondaryLabel">
+                {capturing ? 'Recording' : 'Not recording'}
+              </Text>
+            </View>
+            <Text
+              className="text-[60px] font-semibold leading-none tracking-tight text-label"
+              style={{ fontVariant: ['tabular-nums'] }}
+            >
+              {formatClock(capturedSeconds)}
+            </Text>
+            {capturing ? null : (
+              <Text className="mt-3 text-center text-[13px] text-systemRed">
+                The microphone was interrupted. Trying to resume…
+              </Text>
+            )}
+            <View className="mt-5 flex-row gap-2">
+              <View
+                className="rounded-full border border-separator bg-secondarySystemGroupedBackground px-3 py-1.5"
+                style={{ borderCurve: 'continuous' }}
+              >
+                <Text className="text-[12px] font-semibold text-secondaryLabel">{countLabel}</Text>
+              </View>
+              <View
+                className="rounded-full border border-separator bg-secondarySystemGroupedBackground px-3 py-1.5"
+                style={{ borderCurve: 'continuous' }}
+              >
+                <Text className="text-[12px] font-semibold text-secondaryLabel">On-device</Text>
+              </View>
+            </View>
+          </View>
+          <View
+            className="mb-4 mt-6 flex-1 rounded-[22px] border border-separator bg-secondarySystemGroupedBackground p-4 shadow-sm"
+            style={{ borderCurve: 'continuous' }}
+          >
+            <View className="mb-2 flex-row items-center justify-between">
+              <Text className="text-[15px] font-semibold text-label">Meeting notes</Text>
+              <Text className="text-[12px] font-medium text-tertiaryLabel">Draft</Text>
+            </View>
+            <TextInput
+              testID="meeting-raw-notes"
+              value={session.rawNotes}
+              onChangeText={session.setRawNotes}
+              placeholder="Jot decisions, follow-ups, or context while recording..."
+              placeholderTextColor={iosColor('tertiaryLabel')}
+              multiline
+              textAlignVertical="top"
+              className="flex-1 text-[16px] leading-6 text-label"
             />
-            <Text className="text-[14px] font-medium text-secondaryLabel">
-              {capturing ? 'Recording' : 'Not recording'}
-            </Text>
           </View>
-          <Text
-            className="text-[60px] font-semibold leading-none tracking-tight text-label"
-            style={{ fontVariant: ['tabular-nums'] }}
-          >
-            {formatClock(capturedSeconds)}
-          </Text>
-          {capturing ? null : (
-            <Text className="mt-3 text-center text-[13px] text-systemRed">
-              The microphone was interrupted. Trying to resume…
-            </Text>
-          )}
-          <View className="mt-5 flex-row gap-2">
-            <View
-              className="rounded-full border border-separator bg-secondarySystemGroupedBackground px-3 py-1.5"
-              style={{ borderCurve: 'continuous' }}
+          <View style={{ paddingBottom: footerBottomPadding }}>
+            <Button
+              testID="meeting-stop"
+              variant="destructive"
+              size="lg"
+              onPress={() => {
+                session.stop().catch(Sentry.captureException);
+              }}
             >
-              <Text className="text-[12px] font-semibold text-secondaryLabel">{countLabel}</Text>
-            </View>
-            <View
-              className="rounded-full border border-separator bg-secondarySystemGroupedBackground px-3 py-1.5"
-              style={{ borderCurve: 'continuous' }}
-            >
-              <Text className="text-[12px] font-semibold text-secondaryLabel">On-device</Text>
-            </View>
+              Stop
+            </Button>
           </View>
-        </View>
-        <View
-          className="mb-4 mt-6 flex-1 rounded-[22px] border border-separator bg-secondarySystemGroupedBackground p-4 shadow-sm"
-          style={{ borderCurve: 'continuous' }}
-        >
-          <View className="mb-2 flex-row items-center justify-between">
-            <Text className="text-[15px] font-semibold text-label">Meeting notes</Text>
-            <Text className="text-[12px] font-medium text-tertiaryLabel">Draft</Text>
-          </View>
-          <TextInput
-            testID="meeting-raw-notes"
-            value={session.rawNotes}
-            onChangeText={session.setRawNotes}
-            placeholder="Jot decisions, follow-ups, or context while recording..."
-            placeholderTextColor={iosColor('tertiaryLabel')}
-            multiline
-            textAlignVertical="top"
-            className="flex-1 text-[16px] leading-6 text-label"
-          />
-        </View>
-        <View style={{ paddingBottom: footerBottomPadding }}>
-          <Button
-            testID="meeting-stop"
-            variant="destructive"
-            size="lg"
-            onPress={() => {
-              session.stop().catch(Sentry.captureException);
-            }}
-          >
-            Stop
-          </Button>
         </View>
       </View>
     );

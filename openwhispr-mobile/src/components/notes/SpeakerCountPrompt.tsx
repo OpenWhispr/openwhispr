@@ -7,6 +7,7 @@ import { Text } from '@/components/ui/Text';
 import { Button } from '@/components/ui/Button';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 export interface SpeakerCountPromptProps {
   onSubmit: (count: number | undefined) => void;
@@ -153,114 +154,119 @@ export const SpeakerCountPrompt = ({
   };
 
   return (
-    <View
-      className="flex-1 bg-systemBackground px-6"
-      style={{ paddingTop: headerHeight + 16, paddingBottom: Math.max(insets.bottom + 16, 32) }}
-    >
-      <Text accessibilityRole="header" className="text-[28px] font-bold leading-tight text-label">
-        {hasEventList ? 'What are you recording?' : 'How many people?'}
-      </Text>
-      <Text className="mt-2 text-base leading-5 text-secondaryLabel">
-        {hasEventList
-          ? 'Pick a meeting to label speakers automatically — or just record.'
-          : "A count sharpens speaker labels — or skip and we'll auto-detect."}
-      </Text>
+    <View className="flex-1 bg-systemBackground">
+      <View
+        className="flex-1 px-6"
+        style={[
+          readableColumn,
+          { paddingTop: headerHeight + 16, paddingBottom: Math.max(insets.bottom + 16, 32) },
+        ]}
+      >
+        <Text accessibilityRole="header" className="text-[28px] font-bold leading-tight text-label">
+          {hasEventList ? 'What are you recording?' : 'How many people?'}
+        </Text>
+        <Text className="mt-2 text-base leading-5 text-secondaryLabel">
+          {hasEventList
+            ? 'Pick a meeting to label speakers automatically — or just record.'
+            : "A count sharpens speaker labels — or skip and we'll auto-detect."}
+        </Text>
 
-      {hasEventList ? <View className="mt-5">{eventSlot}</View> : null}
+        {hasEventList ? <View className="mt-5">{eventSlot}</View> : null}
 
-      <View className={hasEventList ? 'mt-6' : 'mt-8'}>
-        {hasEventList ? (
-          <Text className="mb-2 text-[13px] font-semibold uppercase tracking-wider text-secondaryLabel">
-            {showStepper ? 'How many people?' : 'People'}
-          </Text>
-        ) : null}
+        <View className={hasEventList ? 'mt-6' : 'mt-8'}>
+          {hasEventList ? (
+            <Text className="mb-2 text-[13px] font-semibold uppercase tracking-wider text-secondaryLabel">
+              {showStepper ? 'How many people?' : 'People'}
+            </Text>
+          ) : null}
 
-        {showStepper ? (
-          <>
-            <Stepper count={count} onDecrement={decrement} onIncrement={increment} />
-            {derivedCount == null ? (
-              <Pressable
-                testID="speaker-count-autodetect"
-                accessibilityRole="button"
-                onPress={() => setAutoDetect(true)}
-                className="mt-3 h-9 items-center justify-center active:opacity-70"
-              >
-                <Text className="text-[15px] font-semibold text-brand">
-                  Auto-detect speakers instead
-                </Text>
-              </Pressable>
-            ) : (
-              <View className="mt-3 h-9 flex-row items-center justify-center gap-1.5">
-                <Text className="text-[13px] font-medium text-secondaryLabel">
-                  {`Was ${derivedCount} from the event ·`}
-                </Text>
+          {showStepper ? (
+            <>
+              <Stepper count={count} onDecrement={decrement} onIncrement={increment} />
+              {derivedCount == null ? (
                 <Pressable
-                  testID="speaker-count-reset"
+                  testID="speaker-count-autodetect"
                   accessibilityRole="button"
-                  onPress={resetToDerived}
-                  className="active:opacity-70"
+                  onPress={() => setAutoDetect(true)}
+                  className="mt-3 h-9 items-center justify-center active:opacity-70"
                 >
-                  <Text className="text-[13px] font-semibold text-brand">Reset</Text>
+                  <Text className="text-[15px] font-semibold text-brand">
+                    Auto-detect speakers instead
+                  </Text>
                 </Pressable>
-              </View>
-            )}
-          </>
-        ) : showDerivedSummary ? (
-          <View
-            className="flex-row items-center gap-3 rounded-[20px] border border-separator bg-secondarySystemGroupedBackground p-3.5"
-            style={{ borderCurve: 'continuous' }}
-          >
-            <AvatarStack count={count} />
-            <View className="min-w-0 flex-1">
-              <Text className="text-[16px] font-bold text-label">
-                {`${count} ${count === 1 ? 'person' : 'people'}`}
-              </Text>
-              <Text numberOfLines={1} className="text-[12px] font-medium text-secondaryLabel">
-                {`From ${selectedEventTitle}`}
-              </Text>
-            </View>
-            <Pressable
-              testID="speaker-count-adjust"
-              accessibilityRole="button"
-              onPress={() => setAdjusting(true)}
-              className="px-1.5 py-1 active:opacity-70"
-            >
-              <Text className="text-[14px] font-semibold text-brand">Adjust</Text>
-            </Pressable>
-          </View>
-        ) : (
-          <View
-            className="flex-row items-center gap-3 rounded-[20px] border border-separator bg-secondarySystemGroupedBackground p-3.5"
-            style={{ borderCurve: 'continuous' }}
-          >
+              ) : (
+                <View className="mt-3 h-9 flex-row items-center justify-center gap-1.5">
+                  <Text className="text-[13px] font-medium text-secondaryLabel">
+                    {`Was ${derivedCount} from the event ·`}
+                  </Text>
+                  <Pressable
+                    testID="speaker-count-reset"
+                    accessibilityRole="button"
+                    onPress={resetToDerived}
+                    className="active:opacity-70"
+                  >
+                    <Text className="text-[13px] font-semibold text-brand">Reset</Text>
+                  </Pressable>
+                </View>
+              )}
+            </>
+          ) : showDerivedSummary ? (
             <View
-              className="h-[38px] w-[38px] items-center justify-center rounded-[10px] bg-brand/10"
+              className="flex-row items-center gap-3 rounded-[20px] border border-separator bg-secondarySystemGroupedBackground p-3.5"
               style={{ borderCurve: 'continuous' }}
             >
-              <SystemIcon name="sparkles" mdName="Sparkles" size={20} color="brand" />
+              <AvatarStack count={count} />
+              <View className="min-w-0 flex-1">
+                <Text className="text-[16px] font-bold text-label">
+                  {`${count} ${count === 1 ? 'person' : 'people'}`}
+                </Text>
+                <Text numberOfLines={1} className="text-[12px] font-medium text-secondaryLabel">
+                  {`From ${selectedEventTitle}`}
+                </Text>
+              </View>
+              <Pressable
+                testID="speaker-count-adjust"
+                accessibilityRole="button"
+                onPress={() => setAdjusting(true)}
+                className="px-1.5 py-1 active:opacity-70"
+              >
+                <Text className="text-[14px] font-semibold text-brand">Adjust</Text>
+              </Pressable>
             </View>
-            <View className="min-w-0 flex-1">
-              <Text className="text-[15px] font-bold text-label">Auto-detect speakers</Text>
-              <Text className="text-[12px] font-medium text-secondaryLabel">
-                We&apos;ll identify who&apos;s who
-              </Text>
-            </View>
-            <Pressable
-              testID="speaker-count-setcount"
-              accessibilityRole="button"
-              onPress={() => setAutoDetect(false)}
-              className="px-1.5 py-1 active:opacity-70"
+          ) : (
+            <View
+              className="flex-row items-center gap-3 rounded-[20px] border border-separator bg-secondarySystemGroupedBackground p-3.5"
+              style={{ borderCurve: 'continuous' }}
             >
-              <Text className="text-[14px] font-semibold text-brand">Set a number</Text>
-            </Pressable>
-          </View>
-        )}
-      </View>
+              <View
+                className="h-[38px] w-[38px] items-center justify-center rounded-[10px] bg-brand/10"
+                style={{ borderCurve: 'continuous' }}
+              >
+                <SystemIcon name="sparkles" mdName="Sparkles" size={20} color="brand" />
+              </View>
+              <View className="min-w-0 flex-1">
+                <Text className="text-[15px] font-bold text-label">Auto-detect speakers</Text>
+                <Text className="text-[12px] font-medium text-secondaryLabel">
+                  We&apos;ll identify who&apos;s who
+                </Text>
+              </View>
+              <Pressable
+                testID="speaker-count-setcount"
+                accessibilityRole="button"
+                onPress={() => setAutoDetect(false)}
+                className="px-1.5 py-1 active:opacity-70"
+              >
+                <Text className="text-[14px] font-semibold text-brand">Set a number</Text>
+              </Pressable>
+            </View>
+          )}
+        </View>
 
-      <View className="mt-auto pt-4">
-        <Button testID="speaker-count-confirm" size="lg" onPress={handleStart}>
-          Start recording
-        </Button>
+        <View className="mt-auto pt-4">
+          <Button testID="speaker-count-confirm" size="lg" onPress={handleStart}>
+            Start recording
+          </Button>
+        </View>
       </View>
     </View>
   );

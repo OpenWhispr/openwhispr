@@ -108,7 +108,7 @@ Maintainers shipping a separate fork must also replace the organization-specific
 
 `package.json` can't carry comments, so the reason for each entry under `overrides` is kept here. Remove an override once the package it patches no longer needs it.
 
-- `@expo/cli` → `zod` 4.6.7: `@expo/cli` 55 declares `zod ^3.25`, and no zod 3 release fixes GHSA-mrhx-c7xc-m3w5, which fails the Mobile CI audit. The CLI uses zod only to validate dev tools plugins, which works on zod 4. Drop this once `@expo/cli` depends on zod 4.
+- `expo-router` → `@testing-library/react-native`: `expo-router` 58 declares `@testing-library/react-native >= 14.0.0` as a peer dependency while the test suite uses `13.3.3`. Drop this once the test suite upgrades to `@testing-library/react-native` 14.
 
 ## Pull Request Checklist
 

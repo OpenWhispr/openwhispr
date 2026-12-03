@@ -38,4 +38,26 @@ describe('withSpeakerDiarization', () => {
     const once = addSpmPkg(PODFILE);
     expect(addSpmPkg(once)).toBe(once);
   });
+
+  it('still injects the macro hook on an incremental prebuild where FluidAudio is already present', () => {
+    const preSdk58Podfile = PODFILE.replace(
+      "target 'OpenWhispr'",
+      `plugin 'cocoapods-spm'\nspm_pkg "FluidAudio", :git => "https://github.com/FluidInference/FluidAudio.git", :version => "0.15.4"\n\ntarget 'OpenWhispr'`,
+    );
+
+    const result = addSpmPkg(preSdk58Podfile);
+
+    expect(result.match(/spm_pkg "FluidAudio"/g)).toHaveLength(1);
+    expect(result.match(/^post_integrate do \|installer\|$/gm)).toHaveLength(1);
+    expect(result).toContain('#ExpoModulesMacros');
+    expect(result).toContain(
+      "swift_flags = '$(inherited)' if swift_flags.nil? || swift_flags.empty?",
+    );
+    expect(addSpmPkg(result)).toBe(result);
+  });
+
+  it('throws if the Podfile already defines a different post_integrate hook', () => {
+    const withPostIntegrate = `${PODFILE}\npost_integrate do |installer|\nend\n`;
+    expect(() => addSpmPkg(withPostIntegrate)).toThrow(/post_integrate/);
+  });
 });
