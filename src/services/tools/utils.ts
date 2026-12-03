@@ -1,5 +1,6 @@
 import { joinFolderPath, splitFolderPath } from "../../components/notes/shared";
 import type { FolderItem, SpaceItem, NoteWriteGuard } from "../../types/electron";
+import type { NoteScope } from "./noteScope";
 
 type ResolveFolderResult =
   | { folderId: number; created: boolean; error?: undefined; changed?: undefined }
@@ -33,6 +34,7 @@ const availableFolders = (folders: FolderItem[]): string =>
 type FolderDestination = {
   folderId: number | null;
   parentId: number | null;
+  parentName?: string;
   name: string;
   label: string;
 };
@@ -43,12 +45,13 @@ type FolderPlan =
 function folderDestination(folders: FolderItem[], name: string): FolderDestination | null {
   const match = findFolder(folders, name);
   if (match) {
-    const label = folderLabels(folders).find(({ folder }) => folder.id === match.id)?.label;
+    const parent = folders.find((f) => f.id === match.parent_folder_id);
     return {
       folderId: match.id,
       parentId: match.parent_folder_id ?? null,
+      parentName: parent?.name,
       name: match.name,
-      label: label ?? match.name,
+      label: parent ? joinFolderPath(parent.name, match.name) : match.name,
     };
   }
 
@@ -63,8 +66,28 @@ function folderDestination(folders: FolderItem[], name: string): FolderDestinati
   return {
     folderId: null,
     parentId: parent.id,
+    parentName: parent.name,
     name: path.name,
     label: joinFolderPath(parent.name, path.name),
+  };
+}
+
+export function guardApprovedDestination(
+  guard: NoteWriteGuard | undefined,
+  teamName: string | undefined,
+  folder: FolderDestination | undefined
+): NoteWriteGuard | undefined {
+  if (!guard || (!teamName && !folder)) return guard;
+  return {
+    ...guard,
+    destination: {
+      teamName,
+      folder: folder && {
+        name: folder.name,
+        parentId: folder.parentId,
+        parentName: folder.parentName,
+      },
+    },
   };
 }
 
@@ -79,6 +102,56 @@ export async function planFolder(folderName: string, spaceId: number | null): Pr
     : {
         error: `Folder "${normalized}" not found. ${availableFolders(folders)}`,
       };
+}
+
+// Create and update share a scope for the turn. Only an approved sibling's creation
+// can supply the missing ID of a folder that was new on both cards.
+const approvedCreations = new WeakMap<NoteScope, Map<string, Promise<ResolveFolderResult>>>();
+
+export async function resolveApprovedFolder(
+  folderName: string,
+  spaceId: number | null,
+  approved: FolderDestination,
+  {
+    scope,
+    messageId,
+    writeGuard,
+  }: { scope: NoteScope; messageId: string; writeGuard?: NoteWriteGuard }
+): Promise<ResolveFolderResult> {
+  if (approved.folderId != null) return resolveFolderId(folderName, { approved }, spaceId);
+
+  let creations = approvedCreations.get(scope);
+  if (!creations) {
+    creations = new Map();
+    approvedCreations.set(scope, creations);
+  }
+  const key = JSON.stringify([messageId, spaceId, approved.parentId, approved.label]);
+  const sibling = creations.get(key);
+  if (sibling) {
+    const result = await sibling;
+    if (result.error !== undefined) return result;
+    // Re-read even after simultaneous clicks: the sibling's folder may have moved.
+    return resolveFolderId(
+      folderName,
+      { approved: { ...approved, folderId: result.folderId } },
+      spaceId
+    );
+  }
+
+  const creation = resolveFolderId(
+    folderName,
+    { approved, createIfMissing: true, writeGuard },
+    spaceId
+  );
+  creations.set(key, creation);
+  try {
+    const result = await creation;
+    if (!result.created) creations.delete(key);
+    return result;
+  } catch (error) {
+    creations.delete(key);
+    throw error;
+  }
 }
 
 export async function resolveFolderId(

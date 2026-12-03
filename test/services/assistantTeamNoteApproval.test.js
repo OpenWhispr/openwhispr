@@ -66,7 +66,8 @@ async function setup(t) {
         updateNote: async (id, updates, options) => database.updateNote(id, updates, options),
         saveNote: async (...args) => database.saveNote(...args.slice(0, 7)),
         getFolders: async (spaceId) => database.getFolders(spaceId),
-        createFolder: async (name, spaceId) => database.createFolder(name, spaceId),
+        createFolder: async (name, spaceId, _guard, parentId) =>
+          database.createFolder(name, spaceId, parentId),
       },
     },
   });
@@ -102,12 +103,14 @@ async function setup(t) {
     releaseTurnSlot() {},
   });
   // Resolves with the next card the store shows.
-  const nextCard = (messageId) =>
+  const nextCard = (messageId, toolCallId) =>
     new Promise((resolve) => {
       const unsubscribe = approvals.useNoteApprovalStore.subscribe((state) => {
         const entry = Object.values(state.entries).find(
           (candidate) =>
-            candidate.state === "pending" && (!messageId || candidate.messageId === messageId)
+            candidate.state === "pending" &&
+            (!messageId || candidate.messageId === messageId) &&
+            (!toolCallId || candidate.toolCallId === toolCallId)
         );
         if (!entry) return;
         unsubscribe();
@@ -155,10 +158,109 @@ test("a note shared on another device needs approval before the editor ever open
     ["/api/notes/cloud-note/access", "no-store"],
   ]);
   assert.equal(database.getNote(note.id).content, "Before");
+  assert.equal(database.getNote(note.id).is_shared, 0);
   assert.deepEqual(pushes, []);
   await approvals.saveNoteApproval(card.key);
   assert.equal((await running).data.status, "saved");
   assert.equal(database.getNote(note.id).content, "After");
+  assert.equal(database.getNote(note.id).is_shared, 1);
+  assert.deepEqual(
+    database.getPendingNotes("syncable").map((n) => n.id),
+    [note.id]
+  );
+  assert.deepEqual(pushes, [["note", note.id]]);
+  const undo = database.getNoteUndos().find((edit) => edit.noteId === note.id);
+  assert.equal(database.undoNoteUpdate(undo.token).success, true);
+  assert.equal(database.getNote(note.id).content, "Before");
+  assert.equal(database.getNote(note.id).is_shared, 1);
+});
+
+test("a revoked remote share never opts an unshared note into sync", async (t) => {
+  const { database, privateId, tools, context, nextCard, approvals, pushes } = await setup(t);
+  const note = database.saveNote("Plan", "Before", "personal", null, null, null, privateId).note;
+  database.updateNoteCloudId(note.id, "cloud-plan");
+  let visibility = "link";
+  globalThis.window.electronAPI.cloudApiRequest = async () => ({
+    success: true,
+    data: { share: { visibility }, access: { my_permission: "owner", grants: [] } },
+  });
+  const shown = nextCard();
+  const running = tools().get("update_note").execute({ id: note.id, content: "After" }, context());
+  const card = await shown;
+  visibility = "private";
+  await approvals.saveNoteApproval(card.key);
+  assert.equal((await running).data.status, "outdated");
+  assert.equal(database.getNote(note.id).is_shared, 0);
+  assert.equal(database.getNote(note.id).content, "Before");
+  assert.deepEqual(pushes, []);
+});
+
+for (const sharing of ["local", "remote"]) {
+  test(`a ${sharing} share during private folder creation refuses the edit and reports the folder`, async (t) => {
+    const { database, privateId, tools, context, pushes } = await setup(t);
+    const note = database.saveNote("Plan", "Before", "personal", null, null, null, privateId).note;
+    let visibility = "private";
+    if (sharing === "remote") database.updateNoteCloudId(note.id, "cloud-plan");
+    const api = globalThis.window.electronAPI;
+    api.cloudApiRequest = async () => ({
+      success: true,
+      data: { share: { visibility }, access: { my_permission: "owner", grants: [] } },
+    });
+    api.createFolder = async (name, spaceId) => {
+      if (sharing === "local") database.updateNoteShareState(note.id, { is_shared: 1 });
+      else visibility = "link";
+      return database.createFolder(name, spaceId);
+    };
+    const result = await tools()
+      .get("update_note")
+      .execute({ id: note.id, content: "After", folder: "Plans" }, context());
+    assert.equal(result.success, false);
+    assert.match(result.displayText, /folder "Plans" was created/);
+    assert.equal(database.getNote(note.id).content, "Before");
+    assert.equal(database.getNote(note.id).folder_id, note.folder_id);
+    assert.ok(database.getFolders(privateId).some((f) => f.name === "Plans"));
+    assert.deepEqual(pushes, []);
+  });
+}
+
+test("Stop releases a stalled sharing lookup so another chat can edit the same note", async (t) => {
+  const { database, privateId, pushes, tools, approvals, context } = await setup(t);
+  const note = database.saveNote("Plan", "Before", "personal", null, null, null, privateId).note;
+  database.updateNoteCloudId(note.id, "cloud-note");
+  const started = Promise.withResolvers();
+  const delayed = Promise.withResolvers();
+  const response = {
+    success: true,
+    data: { share: { visibility: "private" }, access: { my_permission: "owner", grants: [] } },
+  };
+  const lookup = t.mock.fn(async () => response);
+  lookup.mock.mockImplementationOnce(() => {
+    started.resolve();
+    return delayed.promise;
+  });
+  globalThis.window.electronAPI.cloudApiRequest = lookup;
+
+  const tool = tools().get("update_note");
+  const stop = new AbortController();
+  const first = tool.execute({ id: note.id, content: "First" }, context(stop.signal));
+  await started.promise;
+  stop.abort();
+  try {
+    const cancelled = await Promise.race([first, new Promise((resolve) => setImmediate(resolve))]);
+    assert.equal(cancelled?.success, false, "Stop must settle without waiting for the network");
+    assert.equal(database.getNote(note.id).content, "Before");
+    assert.deepEqual(pushes, []);
+    const retry = await tool.execute(
+      { id: note.id, content: "Second" },
+      { ...context(), messageId: "msg-2" }
+    );
+    assert.equal(retry.success, true);
+  } finally {
+    delayed.resolve(response);
+  }
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(database.getNote(note.id).content, "Second");
+  assert.deepEqual(Object.keys(approvals.useNoteApprovalStore.getState().entries), []);
   assert.deepEqual(pushes, [["note", note.id]]);
 });
 
@@ -499,4 +601,82 @@ test("Stop withdraws queued edits without blocking another chat's card", async (
   assert.equal((await other).data.status, "saved");
   assert.equal(database.getNote(note.id).title, "Plan");
   assert.equal(database.getNote(note.id).content, "After");
+});
+
+test("a failed private create reports the new folder without claiming a saved note", async (t) => {
+  const { tools, context, database, privateId, pushes } = await setup(t);
+  t.mock.method(window.electronAPI, "saveNote", async () => ({ success: false }));
+  const result = await tools()
+    .get("create_note")
+    .execute({ title: "Weekly", content: "Draft", folder: "Checkins" }, context());
+  assert.equal(result.success, false);
+  assert.deepEqual(result.data, { createdFolder: "Checkins" });
+  assert.match(result.displayText, /folder "Checkins" was created/);
+  assert.ok(database.getFolders(privateId).some((folder) => folder.name === "Checkins"));
+  assert.deepEqual(pushes, []);
+});
+
+async function proposeBatch({ tools, context, nextCard, team }, folder, calls) {
+  const registry = tools();
+  return Promise.all(
+    calls.map(async ({ title, id, messageId = "batch" }) => {
+      const ctx = { ...context(), messageId };
+      const shown = nextCard(messageId, ctx.toolCallId);
+      const result = id
+        ? registry.get("update_note").execute({ id, folder }, ctx)
+        : registry
+            .get("create_note")
+            .execute({ title, content: title, space: team.name, folder }, ctx);
+      const card = await Promise.race([shown, result]);
+      assert.equal(card.state, "pending");
+      return { card, result };
+    })
+  );
+}
+
+test("sibling cards share the exact new subfolder across simultaneous and later approvals", async (t) => {
+  const env = await setup(t);
+  const { team, database, approvals, notesIn, pushes } = env;
+  const parent = database.createFolder("Projects", team.id).folder;
+  const existing = database.saveNote("Annual", "Plan", "personal", null, null, null, team.id).note;
+  const createFolder = t.mock.method(globalThis.window.electronAPI, "createFolder");
+  const batch = await proposeBatch(env, "Projects / Checkins", [
+    { title: "Weekly" },
+    { title: "Monthly" },
+    { id: existing.id },
+  ]);
+  assert.equal(createFolder.mock.callCount(), 0);
+  assert.deepEqual(pushes, []);
+  await Promise.all(batch.slice(0, 2).map(({ card }) => approvals.saveNoteApproval(card.key)));
+  await approvals.saveNoteApproval(batch[2].card.key);
+  for (const call of batch) assert.equal((await call.result).data.status, "saved");
+  assert.equal(createFolder.mock.callCount(), 1);
+  const child = database.getFolders(team.id).find((row) => row.name === "Checkins");
+  assert.equal(child.parent_folder_id, parent.id);
+  assert.deepEqual(
+    notesIn(team.id).map((row) => row.folder_id),
+    [child.id, child.id, child.id]
+  );
+  assert.equal(pushes.length, 3);
+});
+
+test("a new folder from another answer or a replacement with the same name is outdated", async (t) => {
+  const env = await setup(t);
+  const { team, database, approvals, notesIn, pushes } = env;
+  const [first, sibling, other] = await proposeBatch(env, "Checkins", [
+    { title: "Weekly" },
+    { title: "Monthly" },
+    { title: "Annual", messageId: "another-answer" },
+  ]);
+  await approvals.saveNoteApproval(first.card.key);
+  const saved = (await first.result).data;
+  assert.equal(saved.status, "saved");
+  await approvals.saveNoteApproval(other.card.key);
+  assert.equal((await other.result).data.status, "outdated");
+  database.renameFolder(saved.folder_id, "Archived");
+  database.createFolder("Checkins", team.id);
+  await approvals.saveNoteApproval(sibling.card.key);
+  assert.equal((await sibling.result).data.status, "outdated");
+  assert.equal(notesIn(team.id).length, 1);
+  assert.deepEqual(pushes, [["note", saved.id]]);
 });

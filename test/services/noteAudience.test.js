@@ -50,22 +50,40 @@ test("a cloud note with other readers or unavailable sharing settings needs appr
   const { resolveNoteAudience } = await import("../../src/services/tools/noteAudience.ts");
   const space = { kind: "private", name: "Private" };
   const note = { is_shared: 0, share_token: null, cloud_id: "cloud-1" };
-  const audience = async (visibility, access) =>
-    (await resolveNoteAudience(space, note, async () => ({ share: { visibility }, access }))).kind;
+  const audience = (visibility, access) =>
+    resolveNoteAudience(space, note, async () => ({ share: { visibility }, access }));
   for (const visibility of ["link", "domain", "invited"]) {
-    assert.equal(await audience(visibility), "shared");
+    assert.deepEqual(await audience(visibility), { kind: "shared", remoteShared: true });
   }
-  assert.equal(await audience("private", { my_permission: "owner", grants: [] }), "private");
-  assert.equal(
+  assert.deepEqual(await audience("private", { my_permission: "owner", grants: [] }), {
+    kind: "private",
+  });
+  assert.deepEqual(
     await audience("private", { my_permission: "owner", grants: [{ id: "reader" }] }),
-    "shared"
+    { kind: "shared" }
   );
-  assert.equal(await audience("private", { my_permission: "editor", grants: [] }), "shared");
-  assert.equal(await audience(undefined), "unknown");
+  assert.deepEqual(await audience("private", { my_permission: "editor", grants: [] }), {
+    kind: "shared",
+  });
+  assert.deepEqual(await audience(undefined), { kind: "unknown" });
   const offline = await resolveNoteAudience(space, note, async () => {
     throw new Error("Offline");
   });
   assert.equal(offline.kind, "unknown");
+});
+
+test("a stalled cloud lookup needs approval after ten seconds, even without a turn signal", async (t) => {
+  const { resolveNoteAudience } = await import("../../src/services/tools/noteAudience.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reply = Promise.withResolvers();
+  const pending = resolveNoteAudience(
+    { kind: "private", name: "Private" },
+    { is_shared: 0, share_token: null, cloud_id: "cloud-1" },
+    () => reply.promise
+  );
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(await pending, { kind: "unknown" });
+  reply.reject(new Error("Late network failure"));
 });
 
 test("hidden and reordering characters are shown by code point; joiners and breaks stay", async () => {

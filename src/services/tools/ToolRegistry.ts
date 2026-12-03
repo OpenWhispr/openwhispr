@@ -27,6 +27,8 @@ export interface ToolExecutionContext {
   toolCallId: string;
   /** Aborts when the turn is cancelled or its conversation ends. */
   signal: AbortSignal;
+  /** A cancelled call releases the model immediately. Its actual result can still be recorded. */
+  onAborted?: (completion: Promise<ToolResult>) => void;
   onApprovalRequested: () => void;
   /**
    * Counts one use of `key` in this turn and reports whether it stays within
@@ -89,12 +91,14 @@ export function executeTool(
   if (!signal) return def.execute(args, context).then(recordResult);
   if (signal.aborted) return Promise.resolve(ABORTED_RESULT);
   return new Promise((resolve, reject) => {
-    const settleAborted = () => resolve(ABORTED_RESULT);
+    let completion: Promise<ToolResult> | undefined;
+    const settleAborted = () => {
+      resolve(ABORTED_RESULT);
+      if (completion) context?.onAborted?.(completion);
+    };
     signal.addEventListener("abort", settleAborted, { once: true });
-    def
-      .execute(args, context)
-      // A cancelled turn releases immediately, but an approved write may still commit.
-      .then(recordResult)
+    completion = def.execute(args, context).then(recordResult);
+    completion
       .then(resolve, reject)
       .finally(() => signal.removeEventListener("abort", settleAborted));
   });

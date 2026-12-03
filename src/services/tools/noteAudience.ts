@@ -9,13 +9,14 @@ import type { NoteSharingService } from "../NoteSharingService";
 export type NoteAudience =
   | { kind: "private" }
   | { kind: "team"; spaceName: string }
-  | { kind: "shared" }
+  | { kind: "shared"; remoteShared?: true }
   | { kind: "unknown" };
 
 type AudienceNote = Pick<NoteItem, "is_shared" | "share_token" | "cloud_id"> & {
   left_team?: number | boolean | null;
 };
 type AudienceSpace = Pick<SpaceItem, "kind" | "name"> | undefined;
+const SHARE_LOOKUP_TIMEOUT_MS = 10_000;
 
 /**
  * As SyncService pushes notes without the backup toggle: a teamspace's notes, a shared note
@@ -36,23 +37,48 @@ export function noteAudience(space: AudienceSpace, note?: AudienceNote): NoteAud
 export async function resolveNoteAudience(
   space: AudienceSpace,
   note: AudienceNote,
-  getShareSettings: typeof NoteSharingService.getShareSettings
+  getShareSettings: typeof NoteSharingService.getShareSettings,
+  signal?: AbortSignal
 ): Promise<NoteAudience> {
   const local = noteAudience(space, note);
   if (local.kind !== "private" || !note.cloud_id) return local;
+  return resolveCloudNoteAudience(note.cloud_id, getShareSettings, signal);
+}
 
+export async function resolveCloudNoteAudience(
+  cloudId: string,
+  getShareSettings: typeof NoteSharingService.getShareSettings,
+  signal?: AbortSignal
+): Promise<NoteAudience> {
+  if (signal?.aborted) return { kind: "unknown" };
+
+  // The read-only cloud IPC can outlive the turn. Don't hold the note lock
+  // while waiting for a stalled request after Stop or the lookup deadline.
+  let stop!: () => void;
+  const stopped = new Promise<null>((resolve) => {
+    stop = () => resolve(null);
+  });
+  const timeout = setTimeout(stop, SHARE_LOOKUP_TIMEOUT_MS);
+  signal?.addEventListener("abort", stop, { once: true });
   try {
-    const { share, access } = await getShareSettings(note.cloud_id);
-    if (!share?.visibility) return { kind: "unknown" };
-    if (
-      share.visibility !== "private" ||
-      (access && (access.my_permission !== "owner" || access.grants.length > 0))
-    ) {
+    const state = await Promise.race([getShareSettings(cloudId), stopped]);
+    const visibility = state?.share?.visibility;
+    // Only a confirmed link or invitation sets the sync flag. Access grants
+    // alone still need approval but do not opt a private note into sync.
+    if (visibility === "link" || visibility === "domain" || visibility === "invited") {
+      return { kind: "shared", remoteShared: true };
+    }
+    if (visibility !== "private") return { kind: "unknown" };
+    const access = state?.access;
+    if (access && (access.my_permission !== "owner" || access.grants.length > 0)) {
       return { kind: "shared" };
     }
-    return local;
+    return { kind: "private" };
   } catch {
     return { kind: "unknown" };
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort", stop);
   }
 }
 

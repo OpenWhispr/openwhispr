@@ -1,14 +1,21 @@
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "./ToolRegistry";
-import { planFolder, resolveFolderId, teamspaceMatches } from "./utils";
+import {
+  guardApprovedDestination,
+  planFolder,
+  resolveApprovedFolder,
+  resolveFolderId,
+  teamspaceMatches,
+} from "./utils";
 import { captureNoteWriteGuard, noteScopeCheck, type NoteScope } from "./noteScope";
 import { syncService } from "../SyncService.js";
-import { resolveNoteAudience, othersCanRead } from "./noteAudience";
+import { resolveCloudNoteAudience, resolveNoteAudience, othersCanRead } from "./noteAudience";
 import { NoteSharingService } from "../NoteSharingService";
 import {
   MAX_NOTE_CARDS_PER_ANSWER,
   NOTE_CARD_SLOT,
   approvalAudience,
   approvalUnavailableResult,
+  failedNoteWrite,
   noteCardResult,
 } from "./noteApproval";
 import {
@@ -152,6 +159,7 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
       const pendingGuard = captureNoteWriteGuard(scope).catch(() => null);
       const releaseTurn = context?.messageId ? await lockNote(id, context.messageId) : undefined;
       let unlock: (() => void) | undefined;
+      let folderCreated = false;
       try {
         const writeGuard = await pendingGuard;
         if (writeGuard === null)
@@ -182,13 +190,16 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
         const audience = await resolveNoteAudience(
           spaces.find((space) => space.id === note.space_id),
           note,
-          NoteSharingService.getShareSettings
+          NoteSharingService.getShareSettings,
+          context?.signal
         );
         if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
         if (othersCanRead(audience)) {
           unlock();
           unlock = undefined;
           return await updateWithApproval(note, approvalAudience(audience), {
+            sharedCloudId:
+              audience.kind === "shared" && audience.remoteShared ? note.cloud_id : null,
             updates,
             clearFields,
             folderName,
@@ -200,7 +211,6 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
           });
         }
 
-        let folderCreated = false;
         if (folderName) {
           // Folder resolution stays within the note's space so a move by name
           // never drags the note into another space.
@@ -214,6 +224,18 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
           }
           updates.folder_id = resolved.folderId;
           folderCreated = resolved.created;
+          // A folder lookup or create can outlast the sharing check. A remote
+          // change won't necessarily appear in main's local note snapshot.
+          if (note.cloud_id) {
+            const now = await resolveCloudNoteAudience(
+              note.cloud_id,
+              NoteSharingService.getShareSettings,
+              context?.signal
+            );
+            if (othersCanRead(now)) {
+              throw new Error("Sharing changed or could not be verified. Request approval again.");
+            }
+          }
         }
 
         if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
@@ -235,13 +257,7 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
           }
         );
 
-        if (!result.success) {
-          return {
-            success: false,
-            data: null,
-            displayText: `Failed to update note${result.error ? `: ${result.error}` : ""}`,
-          };
-        }
+        if (!result.success) throw new Error(result.error || "The note was not saved.");
 
         syncService.debouncedPush("note", id);
 
@@ -260,11 +276,7 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
           displayText: `Updated note: "${title || note.title}"${suffix}`,
         };
       } catch (error) {
-        return {
-          success: false,
-          data: null,
-          displayText: `Failed to update note: ${(error as Error).message}`,
-        };
+        return failedNoteWrite("update", error, folderCreated ? folderName : undefined);
       } finally {
         unlock?.();
         releaseTurn?.();
@@ -318,6 +330,7 @@ async function folderLabel(note: NoteItem): Promise<string> {
 }
 
 interface ApprovalArgs {
+  sharedCloudId?: string | null;
   updates: NoteUpdates;
   clearFields: Array<"content" | "summary">;
   folderName: string | undefined;
@@ -337,6 +350,7 @@ async function updateWithApproval(
   note: NoteItem,
   audience: NoteApprovalAudience,
   {
+    sharedCloudId,
     updates,
     clearFields,
     folderName,
@@ -387,6 +401,17 @@ async function updateWithApproval(
       if (!current || current.deleted_at || !inScope(current) || !sameNote(current, note)) {
         return { ok: false, error: "changed" };
       }
+      if (sharedCloudId) {
+        if (current.cloud_id !== sharedCloudId) return { ok: false, error: "changed" };
+        // Sharing may have been revoked while the card waited. Never opt a
+        // private copy into shared sync on the strength of an old lookup.
+        const now = await resolveCloudNoteAudience(
+          sharedCloudId,
+          NoteSharingService.getShareSettings
+        );
+        if (now.kind === "unknown") return { ok: false, error: "failed" };
+        if (now.kind !== "shared" || !now.remoteShared) return { ok: false, error: "changed" };
+      }
       if (
         audience.kind === "team" &&
         !(await teamspaceMatches(note.space_id, audience.spaceName))
@@ -394,11 +419,11 @@ async function updateWithApproval(
         return { ok: false, error: "changed" };
       }
       if (folderName && folder) {
-        const resolved = await resolveFolderId(
-          folderName,
-          { createIfMissing: true, writeGuard, approved: folder },
-          note.space_id
-        );
+        const resolved = await resolveApprovedFolder(folderName, note.space_id, folder, {
+          scope,
+          messageId: context.messageId,
+          writeGuard,
+        });
         if (resolved.error !== undefined) {
           return { ok: false, error: resolved.changed ? "changed" : "failed" };
         }
@@ -419,7 +444,14 @@ async function updateWithApproval(
           undoable: true,
           expected: note,
           turn: context.messageId,
-          ...(writeGuard ? { writeGuard } : {}),
+          ...(sharedCloudId && { sharedCloudId }),
+          ...(writeGuard && {
+            writeGuard: guardApprovedDestination(
+              writeGuard,
+              audience.kind === "team" ? audience.spaceName : undefined,
+              folder
+            ),
+          }),
         }
       );
       if (!result.success) {

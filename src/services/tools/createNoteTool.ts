@@ -1,5 +1,12 @@
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "./ToolRegistry";
-import { planFolder, resolveFolderId, resolveSpace, teamspaceMatches } from "./utils";
+import {
+  guardApprovedDestination,
+  planFolder,
+  resolveApprovedFolder,
+  resolveFolderId,
+  resolveSpace,
+  teamspaceMatches,
+} from "./utils";
 import { syncService } from "../SyncService.js";
 import { readActiveWorkspaceId } from "../../stores/workspaceStore";
 import { listedDefaultWorkspaceId } from "../../lib/assistantNoteScope";
@@ -12,6 +19,7 @@ import {
   NOTE_CARD_SLOT,
   approvalAudience,
   approvalUnavailableResult,
+  failedNoteWrite,
   noteCardResult,
 } from "./noteApproval";
 import type { NoteItem, NoteWriteGuard, SpaceItem } from "../../types/electron";
@@ -105,6 +113,7 @@ export function createCreateNoteTool(scope: NoteScope): ToolDefinition {
       const content = args.content as string;
       const folderName = args.folder as string | undefined;
       const spaceName = args.space as string | undefined;
+      let folderCreated = false;
 
       try {
         const writeGuard = await captureNoteWriteGuard(scope);
@@ -146,7 +155,6 @@ export function createCreateNoteTool(scope: NoteScope): ToolDefinition {
           };
 
         let folderId: number | null = null;
-        let folderCreated = false;
 
         if (folderName) {
           const resolved = await resolveFolderId(
@@ -165,7 +173,7 @@ export function createCreateNoteTool(scope: NoteScope): ToolDefinition {
         const result = await saveNoteIn(title, content, folderId, spaceId, writeGuard);
 
         if (!result.success || !result.note) {
-          return { success: false, data: null, displayText: "Failed to create note" };
+          throw new Error("The note was not saved.");
         }
 
         await scope.protectNotes?.([result.note]);
@@ -178,11 +186,7 @@ export function createCreateNoteTool(scope: NoteScope): ToolDefinition {
           displayText: `Created note: "${title}"${suffix}`,
         };
       } catch (error) {
-        return {
-          success: false,
-          data: null,
-          displayText: `Failed to create note: ${(error as Error).message}`,
-        };
+        return failedNoteWrite("create", error, folderCreated ? folderName : undefined);
       }
     },
   };
@@ -249,18 +253,24 @@ async function createInTeamspace(
     }
     let folderId: number | null = null;
     if (folderName && folder) {
-      const resolved = await resolveFolderId(
-        folderName,
-        { createIfMissing: true, writeGuard, approved: folder },
-        space.id
-      );
+      const resolved = await resolveApprovedFolder(folderName, space.id, folder, {
+        scope,
+        messageId: context.messageId,
+        writeGuard,
+      });
       if (resolved.error !== undefined) {
         return { ok: false, error: resolved.changed ? "changed" : "failed" };
       }
       folderId = resolved.folderId;
       folderCreated = resolved.created;
     }
-    const result = await saveNoteIn(title, content, folderId, space.id, writeGuard);
+    const result = await saveNoteIn(
+      title,
+      content,
+      folderId,
+      space.id,
+      guardApprovedDestination(writeGuard, space.name, folder)
+    );
     if (!result.success || !result.note) {
       return {
         ok: false,

@@ -33,7 +33,7 @@ import { approvalKey, useConnectorApprovalStore } from "../../stores/connectorAp
 import { useAgentInteractionStore } from "../../stores/agentInteractionStore";
 import { useSkillApprovalStore } from "../../stores/skillApprovalStore";
 import { readSkillCardRecord } from "../chat/skillCardRecord";
-import { readNoteCardRecord } from "../chat/noteCardRecord";
+import { isSavingNote, readNoteCardRecord } from "../chat/noteCardRecord";
 import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
 import { openProviderSettings } from "../../utils/describeProviderError";
 import { getSelectionInside } from "../../utils/assistantSelection";
@@ -73,6 +73,9 @@ function ResponseActions({
   const helpEvidence = extractHelpEvidence(message.toolCalls);
   const { copied, copyText, confirmCopied } = useCopyFeedback(message.content);
   const speaking = readAloud.speakingId === message.id;
+  const savingNote = useNoteApprovalStore(
+    (state) => latest && isSavingNote(message, state.entries)
+  );
 
   const copy = async () => {
     const text = helpAnswerPlainText(message.content, helpEvidence, t, i18n?.resolvedLanguage);
@@ -87,7 +90,7 @@ function ResponseActions({
         <button
           type="button"
           onClick={() => onRegenerate(message)}
-          disabled={busy}
+          disabled={busy || savingNote}
           aria-label={t("agentWindow.actions.regenerate")}
           title={t("agentWindow.actions.regenerate")}
           className={ACTION_BUTTON}

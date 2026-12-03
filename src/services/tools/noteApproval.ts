@@ -6,6 +6,22 @@ import type { NoteAudience } from "./noteAudience";
 export const NOTE_CARD_SLOT = "note_card";
 export const MAX_NOTE_CARDS_PER_ANSWER = 3;
 
+/** Automatic writes have no card, but a folder created before a failed write still exists. */
+export function failedNoteWrite(
+  kind: "create" | "update",
+  error: unknown,
+  createdFolder?: string
+): ToolResult {
+  const reason = error instanceof Error ? error.message : String(error);
+  return {
+    success: false,
+    data: createdFolder ? { createdFolder } : null,
+    displayText:
+      `Failed to ${kind} note: ${reason}` +
+      (createdFolder ? ` The folder "${createdFolder}" was created.` : ""),
+  };
+}
+
 /**
  * A note card's outcome, saved with the chat as the call's metadata: a reopened chat rebuilds
  * the card from it, and later turns read whether the note was written. It holds the title and

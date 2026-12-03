@@ -75,14 +75,15 @@ function setUpJournal(db) {
   db.prepare("DELETE FROM assistant_note_undo WHERE created_at < ?").run(Date.now() - UNDO_TTL_MS);
 }
 
-function updateNoteWithUndo(manager, id, updates, expected, turn) {
+function updateNoteWithUndo(manager, id, updates, { expected, turn, sharedCloudId, writeGuard }) {
   return manager.db.transaction(() => {
     const before = manager.getNote(id);
     if (!before || before.deleted_at) return { success: false, error: "Note not found" };
     if (
       !expected ||
       EXPECTED_FIELDS.some((key) => !sameValue(before[key], expected[key])) ||
-      (before.left_team && !sameValue(before.cloud_id, expected.cloud_id))
+      (before.left_team && !sameValue(before.cloud_id, expected.cloud_id)) ||
+      (sharedCloudId && (sharedCloudId !== expected.cloud_id || sharedCloudId !== before.cloud_id))
     ) {
       return { success: false, error: "Note changed. Read it again before editing." };
     }
@@ -91,8 +92,15 @@ function updateNoteWithUndo(manager, id, updates, expected, turn) {
     ) {
       return { success: false, error: "Unsupported assistant note field" };
     }
+    const folder =
+      updates.folder_id == null ? null : manager._getFolderInAccountScope(updates.folder_id);
+    if (
+      writeGuard?.destination &&
+      !manager.matchesNoteDestination(before.space_id, folder, writeGuard.destination)
+    ) {
+      return { success: false, error: "Note destination changed" };
+    }
     if (updates.folder_id != null) {
-      const folder = manager._getFolderInAccountScope(updates.folder_id);
       if (!folder || folder.deleted_at || folder.space_id !== before.space_id) {
         return { success: false, error: "Folder is no longer available in this space" };
       }
@@ -104,12 +112,14 @@ function updateNoteWithUndo(manager, id, updates, expected, turn) {
         .map((key) => [key, before[key]])
     );
     if (!Object.keys(previous).length) return { success: true, note: before };
-    // Keep the same write checks if the recovery journal couldn't be initialized.
-    if (!manager.noteUndoReady) return manager.updateNote(id, updates);
     // Read before the write: the update trigger retires the live recovery.
-    const live = liveUndo(manager, "note_id", id);
+    const live = manager.noteUndoReady ? liveUndo(manager, "note_id", id) : null;
     const result = manager.updateNote(id, updates);
     if (!result.success) return result;
+    // A confirmed remote link or invitation must sync even with Personal Backup off.
+    // This is server bookkeeping. Undo restores the edit, never the old share flag.
+    if (sharedCloudId) result.note = manager.updateNoteShareState(id, { is_shared: 1 });
+    if (!manager.noteUndoReady) return result;
     // A summary clear also resets its prompt and hash; Undo restores them too.
     for (const key of SUMMARY_CLEARED_METADATA) {
       if (!(key in previous) && before[key] !== result.note[key]) previous[key] = before[key];

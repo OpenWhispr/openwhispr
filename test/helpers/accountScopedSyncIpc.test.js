@@ -1817,6 +1817,45 @@ test("an approved create refuses a folder moved to another team before the IPC w
   assert.equal(manual.note.space_id, other.id);
 });
 
+test("renaming a destination between approval and IPC refuses the old label", async (t) => {
+  const db = setup(t);
+  if (!db) return;
+  const { TEAM_SPACE, joinTeamSpace } = require("./harness/teamSpace");
+  const team = joinTeamSpace(db, null);
+  const folder = db.createFolder("Projects", team.id).folder;
+  const note = db.saveNote("Plan", "Before", "personal", null, null, null, team.id).note;
+  const guard = await invoke("get-note-write-guard");
+  const writeGuard = {
+    ...guard,
+    destination: { teamName: team.name, folder: { name: folder.name, parentId: null } },
+  };
+  db.renameFolder(folder.id, "Archive");
+  const create = await invoke(
+    "db-save-note",
+    "New",
+    "",
+    "personal",
+    null,
+    null,
+    folder.id,
+    team.id,
+    null,
+    writeGuard
+  );
+  assert.equal(create.error, "Note destination changed");
+  db.renameFolder(folder.id, folder.name);
+  db.upsertSpaceFromCloud({ ...TEAM_SPACE, name: "Design" });
+  const edit = await invoke(
+    "db-update-note",
+    note.id,
+    { content: "After", folder_id: folder.id },
+    { undoable: true, expected: note, writeGuard }
+  );
+  assert.equal(edit.error, "Note destination changed");
+  assert.equal(db.getNote(note.id).content, "Before");
+  assert.equal(db.getNote(note.id).folder_id, null);
+});
+
 test("a share confirmed after the assistant read a private note prevents an automatic edit", async (t) => {
   const db = setup(t);
   if (!db) return;

@@ -5588,6 +5588,21 @@ class DatabaseManager {
     }
   }
 
+  matchesNoteDestination(spaceId, folder, destination) {
+    if (destination.teamName != null) {
+      const space = this.getSpace(spaceId);
+      if (space?.kind !== "team" || space.name !== destination.teamName) return false;
+    }
+    const expected = destination.folder;
+    if (!expected) return true;
+    if (!folder || folder.name !== expected.name || folder.parent_folder_id !== expected.parentId)
+      return false;
+    return (
+      expected.parentId == null ||
+      this._getFolderInAccountScope(expected.parentId)?.name === expected.parentName
+    );
+  }
+
   saveNote(
     title,
     content,
@@ -5597,13 +5612,20 @@ class DatabaseManager {
     folderId = null,
     spaceId = null,
     transcript = null,
-    pinDestination = false
+    writeGuard
   ) {
+    const pinDestination = writeGuard && spaceId != null;
     const insert = () => {
       let folderFallback = null;
+      const folder = folderId ? this._getFolderInAccountScope(folderId) : null;
+      if (
+        writeGuard?.destination &&
+        !this.matchesNoteDestination(spaceId, folder, writeGuard.destination)
+      ) {
+        return { success: false, error: "Note destination changed" };
+      }
       if (folderId) {
         // D2: a note's space always follows its folder's space.
-        const folder = this._getFolderInAccountScope(folderId);
         if (pinDestination && folder?.space_id !== spaceId) {
           return { success: false, error: "Note destination changed" };
         }
@@ -5977,7 +5999,7 @@ class DatabaseManager {
 
   updateNote(id, updates, options) {
     if (options?.undoable) {
-      return noteUndo.updateNoteWithUndo(this, id, updates, options.expected, options.turn);
+      return noteUndo.updateNoteWithUndo(this, id, updates, options);
     }
     try {
       if (!this.db) throw new Error("Database not initialized");

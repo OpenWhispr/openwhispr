@@ -1,5 +1,7 @@
 import type { NoteCardRecord } from "../../services/tools/noteApproval";
-import type { ToolCallInfo } from "./types";
+import { approvalKey } from "../../stores/connectorApprovalStore";
+import type { NoteApprovalEntry } from "../../stores/noteApprovalStore";
+import type { Message, ToolCallInfo } from "./types";
 
 /** The note tools that show a card before writing a note other people read. */
 export const NOTE_CARD_TOOLS = new Set(["create_note", "update_note"]);
@@ -40,4 +42,31 @@ export function noteCardRecordFrom(name: string, data: unknown): NoteCardRecord 
 /** A call's note card outcome, or null for a call that showed no card. */
 export function readNoteCardRecord(call: ToolCallInfo): NoteCardRecord | null {
   return noteCardRecordFrom(call.name, call.metadata);
+}
+
+export function createdNoteFolder(name: string, data: unknown): boolean {
+  return (
+    NOTE_CARD_TOOLS.has(name) &&
+    typeof (data as { createdFolder?: unknown } | null)?.createdFolder === "string"
+  );
+}
+
+/** Regeneration replaces the answer, but can't undo a note write or a folder creation. */
+export function wroteNoteOrFolder(call: ToolCallInfo): boolean {
+  if (!NOTE_CARD_TOOLS.has(call.name)) return false;
+  const card = readNoteCardRecord(call);
+  if (card) return card.status === "saved" || Boolean(card.createdFolder);
+  if (createdNoteFolder(call.name, call.metadata)) return true;
+  // A private write returns the note ID without a card.
+  const id = Array.isArray(call.metadata) ? undefined : call.metadata?.id;
+  return call.status === "completed" && !call.failed && typeof id === "number" && id > 0;
+}
+
+export function isSavingNote(
+  message: Message,
+  entries: Record<string, NoteApprovalEntry>
+): boolean {
+  return Boolean(
+    message.toolCalls?.some((call) => entries[approvalKey(message.id, call.id)]?.state === "saving")
+  );
 }

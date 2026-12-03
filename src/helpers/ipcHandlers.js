@@ -3589,7 +3589,7 @@ class IPCHandlers {
           folderId,
           spaceId,
           transcript,
-          writeGuard !== undefined && spaceId != null && folderId != null
+          writeGuard
         );
         if (result?.success && result?.note) {
           setImmediate(() => broadcastToWindows("note-added", result.note));

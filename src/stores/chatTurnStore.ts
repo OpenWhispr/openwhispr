@@ -319,6 +319,7 @@ export function startChatSend(input: StartChatSendInput): boolean {
     }));
   const run = async (): Promise<void> => {
     const writes: Promise<void>[] = [];
+    const noteReceipts: Promise<unknown>[] = [];
     // One save at a time per reply, so a reply saved while it waited is
     // completed in place rather than added twice.
     const savedRows = new Map<string, Promise<number | null>>();
@@ -407,6 +408,7 @@ export function startChatSend(input: StartChatSendInput): boolean {
           allowConnectors: true,
           allowInteractions: true,
           allowNoteApprovals: true,
+          holdForNoteReceipt: (completion) => noteReceipts.push(completion),
           skillsEnabled: true,
           isOwnerCurrent: ownerCurrent,
         }),
@@ -455,6 +457,8 @@ export function startChatSend(input: StartChatSendInput): boolean {
           writes.push(write);
         },
       });
+      // A save finishing after Stop queues another reply write before we release the chat.
+      if (noteReceipts.length) await Promise.allSettled(noteReceipts);
       await Promise.all(writes);
     } catch {
       if (!active()) return;
