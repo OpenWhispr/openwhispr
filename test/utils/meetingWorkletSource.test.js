@@ -86,9 +86,10 @@ const assertIdentical = (out, ref, label, from = 0, to = out.length) => {
 const ROOM = 0.0003; // about -70 dBFS
 const room = (secs, seed) => noise(secs, ROOM, seed);
 
-// The point of the selector: whatever is on the other inputs, a voice on
-// channel 0 comes out exactly as it did when the worklet read only channel 0.
-test("a voice on channel 0 comes out bit-identical, whatever the other input does", async () => {
+// The point of the selector: once the user is talking into channel 0, it comes
+// out exactly as it did when the worklet read only channel 0, whatever is on
+// the other inputs. (Before then, see the characterization tests at the end.)
+test("a user talking into channel 0 comes out bit-identical, whatever the other input carries", async () => {
   const secs = 40;
   const voice = add(speech(secs, 0.05, 1), room(secs, 2));
   const quiet = add(speech(secs, 0.004, 1), noise(secs, 0.0001, 2));
@@ -192,8 +193,9 @@ test("a voice in a noisy room keeps channel 0 beside a line-level source", async
   assertIdentical(out, ch0, "noisy-room voice on input 1");
 });
 
-test("two people on two mics: the user's mic keeps channel 0 whoever talks first", async () => {
+test("two people on two mics 25 dB apart: the user's mic keeps channel 0 whoever talks first", async () => {
   // A two-input interface in one room, crosstalk 25 dB down between the mics.
+  // Fainter crosstalk with the guest first is a known cost (characterization).
   const secs = 80;
   for (const [label, userSpans, guestSpans] of [
     [
@@ -249,10 +251,14 @@ test("a voice on input 2 with input 1 dead is picked up after about 4 s", async 
   for (const [label, dead] of [
     ["preamp noise", noise(20, 0.00003, 71)],
     ["digital silence", new Float32Array(samples(20))],
-    ["the voice leaking in 60 dB down", null],
+    ["the voice leaking in 60 dB down", -60],
+    // 50 dB down it still varies more than 6 dB over input 1's quiet floor, so
+    // only the 40 dB rule keeps input 1 from counting as live.
+    ["the voice leaking in 50 dB down", -50],
   ]) {
     const voice = add(speech(20, 0.05, 72), room(20, 73));
-    const ch0 = dead ?? add(scale(voice, dB(-60)), noise(20, 0.00003, 74));
+    const ch0 =
+      typeof dead === "number" ? add(scale(voice, dB(dead)), noise(20, 0.00001, 74)) : dead;
     const out = run(await load(), [ch0, voice]);
     // 3 s before leaving channel 0 is judged, a second of hold, the crossfade.
     assertIdentical(out, voice, `${label} on input 1, from 4.2 s`, at(4.2));
@@ -342,6 +348,20 @@ test("more than two channels: the one carrying the voice is found", async () => 
   const dead = (seed) => noise(12, 0.00003, seed);
   const out = run(await load(), [dead(1), dead(2), voice, dead(3)]);
   assertIdentical(out, voice, "voice on channel 2", at(4.2));
+});
+
+test("more than two channels: a chosen channel that goes quiet hands over to one that speaks", async () => {
+  // Channel 0 dead; a guest on channel 1 talks first, then goes quiet while the
+  // user on channel 2 talks for a while (25 dB of crosstalk between them).
+  const secs = 40;
+  const guest = keep(speech(secs, 0.05, 125), [[0, 12]]);
+  const user = keep(speech(secs, 0.05, 126), [[12, secs]]);
+  const ch1 = add(guest, scale(user, dB(-25)), room(secs, 127));
+  const ch2 = add(user, scale(guest, dB(-25)), room(secs, 128));
+  const out = run(await load(), [noise(secs, 0.00003, 129), ch1, ch2]);
+  assertIdentical(out, ch1, "the guest's channel while the guest talks", at(4.2), at(12));
+  // Channel 1's last 10 s must fall quiet, plus the hold.
+  assertIdentical(out, ch2, "the user's channel once the guest has been quiet", at(24));
 });
 
 test("a switch fades in: no step at the moment the choice changes", async () => {
@@ -490,4 +510,42 @@ test('the worklet starts over on "reset", converts mono and flushes on stop', as
   processor.port.onmessage({ data: "stop" });
   assert.equal(posted.length, count + 1, "stop flushes the partial chunk");
   assert.equal(processor.process([[mono]]), false);
+});
+
+// Known costs of switching at all, accepted for the fix (#2893). Flip these
+// deliberately if the policy changes.
+test("characterization: a silent user loses their first words to speech on input 2", async () => {
+  // Input 1 (the user's mic) doesn't hear the voice on input 2. The user stays
+  // silent until 8 s: the stream follows input 2 from about 4 s and comes back
+  // to channel 0 within 3 s of the user starting.
+  const secs = 20;
+  const user = add(keep(speech(secs, 0.05, 201), [[8, secs]]), room(secs, 202));
+  const other = add(speech(secs, 0.05, 203), room(secs, 204));
+  const out = run(await load(), [user, other]);
+  assertIdentical(out, user, "channel 0 before the switch", 0, at(3.8));
+  assert.notEqual(
+    firstDifference(out, user, at(3.8), at(8)),
+    -1,
+    "input 2 while the user is silent"
+  );
+  assertIdentical(out, user, "channel 0 again", at(11));
+});
+
+test("characterization: about a second of sound on a dead input 1 takes the stream back for good", async () => {
+  // Voice on input 2; at 10 s, a guitar left plugged into input 1 is strummed
+  // for about a second. Input 1 turns live and keeps the stream.
+  const secs = 24;
+  const voice = add(speech(secs, 0.05, 211), room(secs, 212));
+  const dead = noise(secs, 0.00003, 213);
+  for (let i = at(10); i < at(11.2); i++) {
+    const decay = Math.exp(-(i - at(10)) / at(0.5));
+    dead[i] +=
+      0.2 *
+      decay *
+      Math.sin((2 * Math.PI * 110 * i) / SR) *
+      (1 + Math.sin((2 * Math.PI * 7 * i) / SR));
+  }
+  const out = run(await load(), [dead, voice]);
+  assertIdentical(out, voice, "input 2 before the strum", at(4.2), at(10));
+  assertIdentical(out, dead, "input 1 after it", at(13.5));
 });

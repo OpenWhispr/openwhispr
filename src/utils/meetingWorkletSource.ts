@@ -25,22 +25,42 @@
  * - A channel "carries speech" when its 90th percentile is at least 12 dB over
  *   its own floor (its 10th percentile): steady hiss, buzz or a line hum, whose
  *   loudness barely varies, never does.
- * - Channel 0 is "live" once its 90th percentile, counting unfilled slots as
- *   silence (so a pop when the device opens never counts), is 6 dB over its
- *   floor (more than any steady sound varies) and within 40 dB of the loudest
- *   channel: a
- *   second mic in the room hears the other at -10 to -30 dB, while an
- *   interface's own crosstalk into an unused input is far lower. Once
- *   live, it is kept until the device changes: no pause, listen or sound on
- *   another input moves the output off it.
+ * - Channel 0 is "live" once about a second of its segments (its 90th
+ *   percentile, counting unfilled slots as silence, so a pop when the device
+ *   opens never counts) is 6 dB over its floor and within 40 dB of the loudest
+ *   channel. Once live, it is kept until the device changes: no pause, listen
+ *   or sound on another input moves the output off it. The 40 dB keeps an
+ *   unused input 1 that picks up input 2's voice faintly from counting; one
+ *   that hears it louder than about 40 dB down does count, and then input 2 is
+ *   never taken.
  * - Until then, after at least 3 s of audio, a channel that carries speech and
- *   is at least 20 dB louder than channel 0 takes over once that has held for a
- *   second. Its loudness counts unfilled slots as silence, so a burst under a
- *   second never qualifies.
+ *   is at least 20 dB over everything the chosen channel carried in the last
+ *   10 s takes over once that has held for a second. Its loudness counts
+ *   unfilled slots as silence, so a burst under a second never qualifies. With
+ *   more than two channels, a chosen channel other than 0 hands over the same
+ *   way, once it has been quiet for about 10 s.
  * - If channel 0 turns live after that (the user starts talking into it), it is
  *   taken back after a second.
  * - The state starts over when the channel count changes or on `reset()` (mic
  *   recovery: a new device behind the same node).
+ *
+ * Known costs, accepted for the fix (and pinned by the "characterization"
+ * tests):
+ * - Until channel 0 turns live (the first seconds of a recording, and again
+ *   after a reset), speech on another input that channel 0 barely hears takes
+ *   the stream: a user who stays silent that long has their first second or so
+ *   of words lost when they start, before channel 0 is taken back. A guest's mic
+ *   on input 2, or a line input playing speech, can do this.
+ * - A voice whose loudness varies less than 6 dB over its room (a voice barely
+ *   over a fan) or sits more than 40 dB under a loud speech source on another
+ *   input never turns channel 0 live, so it can lose the stream for good.
+ * - A dead input 1 that carries about a second of varying sound (a guitar
+ *   strum, cable crackle, a hum that swells when touched) turns live and takes
+ *   the stream back from input 2 until the device changes.
+ * - Input 2 is picked up about 4 s in (again after a reset), and a voice under
+ *   12 dB over its room there isn't picked up.
+ * - A mic moved from input 1 to input 2 of the same interface mid-call is
+ *   followed only at the next device change.
  *
  * Every window is counted in samples, so it holds at any sample rate and block
  * size, and nothing allocates once the channel count is known. Kept as source
@@ -136,6 +156,8 @@ function createChannelSelector(sampleRate) {
   };
   const at = (n, p) => Math.max(MIN_LEVEL, scratch[Math.min(n - 1, Math.floor(p * n))]);
 
+  const speaks = (c) => high[c] >= SPEECH_RATIO * low[c];
+
   const choose = (target) => {
     if (target === selected) return;
     previous = selected;
@@ -154,8 +176,6 @@ function createChannelSelector(sampleRate) {
       padded[c] = at(WINDOW_SEGMENTS, HIGH_PERCENTILE);
       if (padded[c] > loudest) loudest = padded[c];
     }
-    const speaks = (c) => high[c] >= SPEECH_RATIO * low[c];
-
     if (
       !channel0Live &&
       ringFilled >= LIVE_MIN_SEGMENTS &&
@@ -168,12 +188,15 @@ function createChannelSelector(sampleRate) {
     let target = -1;
     if (channel0Live) {
       if (selected !== 0) target = 0;
-    } else if (selected === 0 && ringFilled >= LEAVE_MIN_SEGMENTS) {
+    } else if (ringFilled >= LEAVE_MIN_SEGMENTS) {
+      // Leaving the chosen channel (channel 0, or with more channels another
+      // one that went quiet) takes a channel that carries speech and is 20 dB
+      // over everything the chosen one carried in the last 10 s.
       let best = -1;
       for (let c = 1; c < channelCount; c++) {
-        if (best < 0 || padded[c] > padded[best]) best = c;
+        if (c !== selected && (best < 0 || padded[c] > padded[best])) best = c;
       }
-      if (best > 0 && speaks(best) && padded[best] >= SWITCH_RATIO * high[0]) target = best;
+      if (best > 0 && speaks(best) && padded[best] >= SWITCH_RATIO * high[selected]) target = best;
     }
 
     if (target < 0) {
