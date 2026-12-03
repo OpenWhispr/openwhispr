@@ -523,6 +523,19 @@ describe('Gemini live meetings', () => {
     });
   });
 
+  it('reads Gemini’s replies from binary frames, as Google sends them', () => {
+    const adapter = geminiLiveSocket('k', 24000);
+    const opened = jest.fn();
+    adapter.onopen = opened;
+    socket.open();
+    const bytes = new TextEncoder().encode(JSON.stringify({ setupComplete: {} }));
+    socket.onmessage?.({
+      data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    });
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(adapter.readyState).toBe(1);
+  });
+
   it('auto-detects the language when none was picked', () => {
     geminiLiveSocket('k', 24000, undefined, 'auto');
     socket.open();

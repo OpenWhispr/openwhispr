@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer';
 import type { WebSocketLike } from '@/android/transcription/createRealtimeMeetingWs';
 
 export interface LiveEmit {
@@ -39,6 +40,7 @@ export interface LiveAdapterOptions {
 
 type InnerSocket = {
   readyState: number;
+  binaryType?: string;
   send(data: string | ArrayBuffer): void;
   close(code?: number, reason?: string): void;
   onopen: ((event?: unknown) => void) | null;
@@ -73,6 +75,8 @@ export function liveAdapter(
     new WebSocket(url, protocols) as unknown as InnerSocket,
 ): WebSocketLike {
   const inner = createSocket(options.url, options.protocols);
+  // Gemini sends its JSON in binary frames; read them as bytes rather than a Blob.
+  inner.binaryType = 'arraybuffer';
   let keepAlive: ReturnType<typeof setInterval> | null = null;
   let turn = 0;
   let partialId: string | null = null;
@@ -197,10 +201,16 @@ export function liveAdapter(
     adapter.onopen?.(event);
   };
   inner.onmessage = (event) => {
-    if (typeof event.data !== 'string') return;
+    const text =
+      typeof event.data === 'string'
+        ? event.data
+        : event.data instanceof ArrayBuffer
+          ? Buffer.from(event.data).toString('utf8')
+          : null;
+    if (text === null) return;
     let message: unknown;
     try {
-      message = JSON.parse(event.data);
+      message = JSON.parse(text);
     } catch {
       return;
     }
