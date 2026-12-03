@@ -8,7 +8,13 @@ import {
 } from "./utils";
 import { captureNoteWriteGuard, noteScopeCheck, type NoteScope } from "./noteScope";
 import { syncService } from "../SyncService.js";
-import { resolveCloudNoteAudience, resolveNoteAudience, othersCanRead } from "./noteAudience";
+import {
+  noteAudience,
+  othersCanRead,
+  resolveCloudNoteAudience,
+  resolveNoteAudience,
+  type NoteAudience,
+} from "./noteAudience";
 import { NoteSharingService } from "../NoteSharingService";
 import {
   MAX_NOTE_CARDS_PER_ANSWER,
@@ -169,33 +175,69 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
             displayText: "Note write account could not be verified",
           };
         if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
-        unlock = await lockNote(id);
-        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
-        const note = await window.electronAPI.getNote(id);
-        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
-        if (!note || !inScope(note)) {
-          return { success: false, data: null, displayText: `Note with ID ${id} not found` };
-        }
-        if (note.deleted_at) {
-          return { success: false, data: null, displayText: `Note with ID ${id} is in the trash` };
-        }
+        let note: NoteItem | undefined;
+        let audience: NoteAudience | undefined;
+        let checked: { note: NoteItem; audience: NoteAudience } | undefined;
+        for (let attempt = 0; ; attempt++) {
+          unlock = await lockNote(id);
+          if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
+          const current = await window.electronAPI.getNote(id);
+          if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
+          if (!current || !inScope(current)) {
+            return { success: false, data: null, displayText: `Note with ID ${id} not found` };
+          }
+          if (current.deleted_at) {
+            return {
+              success: false,
+              data: null,
+              displayText: `Note with ID ${id} is in the trash`,
+            };
+          }
 
-        await scope.protectNotes?.([note]);
-        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
+          await scope.protectNotes?.([current]);
+          if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
 
-        // A note other people read (a teamspace's, or a shared one) changes only after the
-        // user approves it on a card; sync would take the edit to them.
-        const spaces = (await window.electronAPI.getSpaces?.()) ?? [];
-        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
-        const audience = await resolveNoteAudience(
-          spaces.find((space) => space.id === note.space_id),
-          note,
-          NoteSharingService.getShareSettings,
-          context?.signal
-        );
-        if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
-        if (othersCanRead(audience)) {
+          // A note other people read (a teamspace's, or a shared one) changes only after the
+          // user approves it on a card; sync would take the edit to them.
+          const spaces = (await window.electronAPI.getSpaces?.()) ?? [];
+          if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
+          const space = spaces.find((candidate) => candidate.id === current.space_id);
+          const local = noteAudience(space, current);
+          if (local.kind !== "private" || !current.cloud_id) {
+            note = current;
+            audience = local;
+            break;
+          }
+          // A backed-up Private note may be shared from another device. The check is a
+          // network request, so it runs without the note lock, and its answer stands only
+          // while the note's sharing state is still the one it was asked about.
+          if (checked && sameSharing(checked.note, current)) {
+            note = current;
+            audience = checked.audience;
+            break;
+          }
+          if (attempt >= 2) {
+            return {
+              success: false,
+              data: null,
+              displayText: "The note's sharing changed while it was being checked. Try again.",
+            };
+          }
           unlock();
+          unlock = undefined;
+          checked = {
+            note: current,
+            audience: await resolveNoteAudience(
+              space,
+              current,
+              NoteSharingService.getShareSettings,
+              context?.signal
+            ),
+          };
+          if (context?.signal.aborted) return { success: false, data: null, displayText: "" };
+        }
+        if (othersCanRead(audience)) {
+          unlock?.();
           unlock = undefined;
           return await updateWithApproval(note, approvalAudience(audience), {
             sharedCloudId:
@@ -231,14 +273,24 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
           folderCreated = resolved.created;
           // A folder lookup or create can outlast the sharing check. A remote
           // change won't necessarily appear in main's local note snapshot.
+          // As above, only a confirmed share asks (a failed check leaves the note Private),
+          // and the lookup runs without the note lock.
           if (note.cloud_id && !context?.signal.aborted) {
+            unlock?.();
+            unlock = undefined;
             const now = await resolveCloudNoteAudience(
               note.cloud_id,
               NoteSharingService.getShareSettings,
               context?.signal
             );
-            if (othersCanRead(now)) {
-              throw new Error("Sharing changed or could not be verified. Request approval again.");
+            if (now.kind === "shared") {
+              throw new Error("Sharing changed. Request approval again.");
+            }
+            if (context?.signal.aborted) throw new Error("Note operation cancelled.");
+            unlock = await lockNote(id);
+            const current = await window.electronAPI.getNote(id);
+            if (!current || !sameSharing(note, current)) {
+              throw new Error("Sharing changed. Request approval again.");
             }
           }
         }
@@ -320,6 +372,12 @@ const fieldText = (note: NoteItem, field: string): string =>
 const sameNote = (a: NoteItem, b: NoteItem): boolean =>
   (!a.left_team || fieldText(a, "cloud_id") === fieldText(b, "cloud_id")) &&
   CARD_FIELDS.every((field) => fieldText(a, field) === fieldText(b, field));
+
+// The fields that decide who reads a note, as noteAudience reads them.
+const sameSharing = (a: NoteItem, b: NoteItem): boolean =>
+  (["space_id", "cloud_id", "is_shared", "share_token", "left_team"] as const).every(
+    (field) => fieldText(a, field) === fieldText(b, field)
+  );
 
 type NoteUpdates = Parameters<typeof window.electronAPI.updateNote>[1];
 

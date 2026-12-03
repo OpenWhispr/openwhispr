@@ -33,7 +33,9 @@ export function noteAudience(space: AudienceSpace, note?: AudienceNote): NoteAud
 }
 
 // A note pull omits sharing state. A link or access grant from another device
-// can therefore be missing locally even after a successful sync.
+// can therefore be missing locally even after a successful sync. Only a share the
+// server confirms counts: a lookup that fails (offline, signed out, a cloud copy
+// that's gone, a timeout) leaves a Private note private, as it reads locally.
 export async function resolveNoteAudience(
   space: AudienceSpace,
   note: AudienceNote,
@@ -42,7 +44,8 @@ export async function resolveNoteAudience(
 ): Promise<NoteAudience> {
   const local = noteAudience(space, note);
   if (local.kind !== "private" || !note.cloud_id) return local;
-  return resolveCloudNoteAudience(note.cloud_id, getShareSettings, signal);
+  const cloud = await resolveCloudNoteAudience(note.cloud_id, getShareSettings, signal);
+  return cloud.kind === "unknown" ? local : cloud;
 }
 
 export async function resolveCloudNoteAudience(

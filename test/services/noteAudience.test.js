@@ -46,7 +46,7 @@ test("only a locally private cloud note needs a sharing lookup", async (t) => {
   assert.deepEqual(lookup.mock.calls[0].arguments, ["cloud-1"]);
 });
 
-test("a cloud note with other readers or unavailable sharing settings needs approval", async () => {
+test("a cloud note with other readers needs approval; an unavailable lookup leaves it private", async () => {
   const { resolveNoteAudience } = await import("../../src/services/tools/noteAudience.ts");
   const space = { kind: "private", name: "Private" };
   const note = { is_shared: 0, share_token: null, cloud_id: "cloud-1" };
@@ -65,14 +65,22 @@ test("a cloud note with other readers or unavailable sharing settings needs appr
   assert.deepEqual(await audience("private", { my_permission: "editor", grants: [] }), {
     kind: "shared",
   });
-  assert.deepEqual(await audience(undefined), { kind: "unknown" });
+  // Only a confirmed share asks: an answer it can't read, or none at all, reads as local.
+  assert.deepEqual(await audience(undefined), { kind: "private" });
+  assert.deepEqual(await audience("public-ish"), { kind: "private" });
   const offline = await resolveNoteAudience(space, note, async () => {
     throw new Error("Offline");
   });
-  assert.equal(offline.kind, "unknown");
+  assert.equal(offline.kind, "private");
+  // The cloud lookup on its own still says it couldn't tell.
+  const { resolveCloudNoteAudience } = await import("../../src/services/tools/noteAudience.ts");
+  const failed = await resolveCloudNoteAudience("cloud-1", async () => {
+    throw new Error("Offline");
+  });
+  assert.equal(failed.kind, "unknown");
 });
 
-test("a stalled cloud lookup needs approval after ten seconds, even without a turn signal", async (t) => {
+test("a stalled cloud lookup gives up after ten seconds, even without a turn signal", async (t) => {
   const { resolveNoteAudience } = await import("../../src/services/tools/noteAudience.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const reply = Promise.withResolvers();
@@ -82,7 +90,7 @@ test("a stalled cloud lookup needs approval after ten seconds, even without a tu
     () => reply.promise
   );
   t.mock.timers.tick(10_000);
-  assert.deepEqual(await pending, { kind: "unknown" });
+  assert.deepEqual(await pending, { kind: "private" });
   reply.reject(new Error("Late network failure"));
 });
 
