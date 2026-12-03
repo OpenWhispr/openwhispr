@@ -51,6 +51,12 @@ jest.mock('@react-native-menu/menu', () =>
 );
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('@/components/notes/SyncStatusLabel', () => ({ SyncStatusLabel: () => null }));
+jest.mock('@/hooks/useCalendarConnectCard', () => ({
+  useCalendarConnectCard: () => ({ visible: false, dismiss: jest.fn() }),
+}));
+jest.mock('@/components/notes/GoogleCalendarConnectSheet', () => ({
+  GoogleCalendarConnectSheet: () => null,
+}));
 jest.mock('@/components/ui/Fab', () => {
   const { Pressable, Text } = require('react-native');
   return {
