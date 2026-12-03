@@ -89,7 +89,13 @@ export async function uploadFile(
   }
 }
 
-export async function requestJson(name: string, url: string, init: RequestInit): Promise<unknown> {
+/** `refuse` may name a failure the status alone can't, from the error body. */
+export async function requestJson(
+  name: string,
+  url: string,
+  init: RequestInit,
+  refuse?: (status: number, body: string) => ProviderExecutionError | undefined,
+): Promise<unknown> {
   const elapsed = startTimer();
   const response = await fetch(url, init).catch((error: unknown) => {
     logCall(
@@ -103,7 +109,10 @@ export async function requestJson(name: string, url: string, init: RequestInit):
     throw networkError(name);
   });
   logCall(name, url, elapsed(), response.status);
-  if (!response.ok) throw statusError(name, response.status);
+  if (!response.ok) {
+    const body = refuse ? await response.text().catch(() => '') : '';
+    throw refuse?.(response.status, body) ?? statusError(name, response.status);
+  }
   return (await response.json()) as unknown;
 }
 

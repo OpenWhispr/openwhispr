@@ -27,7 +27,15 @@ export const OPENROUTER_MODELS = [
 ];
 
 /** The model a provider's text tasks start on, when the catalog's first one is a flagship. */
-export const TEXT_DEFAULT: Partial<Record<string, string>> = { openai: 'gpt-6-luna' };
+const TEXT_DEFAULT: Partial<Record<string, string>> = { openai: 'gpt-6-luna' };
+/** Where one task starts elsewhere: cleanup waits on the reply, so it takes the fastest model. */
+const TASK_DEFAULT: Partial<Record<string, Partial<Record<string, string>>>> = {
+  gemini: { cleanup: 'gemini-3.5-flash-lite' },
+};
+
+export function textDefault(provider: string, task: string): string | undefined {
+  return TASK_DEFAULT[provider]?.[task] ?? TEXT_DEFAULT[provider];
+}
 
 /**
  * Models OpenAI has announced it will shut down (Feb 26, 2027). Hidden on Android, so nobody

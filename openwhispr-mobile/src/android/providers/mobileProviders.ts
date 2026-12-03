@@ -80,13 +80,41 @@ export interface PlatformTranscriptionInput {
 
 /**
  * A transcription provider with its own client rather than the OpenAI-compatible one (Android
- * adds Deepgram and AssemblyAI). Nothing is registered on iOS, so its providers are unchanged.
+ * adds Deepgram, AssemblyAI and Gemini). Nothing is registered on iOS, so its providers are unchanged.
  */
 export interface PlatformTranscriptionProvider extends ProviderDefinition {
+  /** A lower size limit than the usual 25 MB, for a provider that takes the audio inline. */
+  maxAudioBytes?: number;
   transcribe(input: PlatformTranscriptionInput): Promise<{ text: string; duration: number }>;
 }
 
+/** What a platform text client gets for one request: the conversation ends with the user's text. */
+export interface PlatformTextInput {
+  apiKey: string;
+  modelId: string;
+  scope: InferenceScope;
+  systemPrompt: string;
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  signal?: AbortSignal;
+}
+
+/** A text provider with its own client rather than the OpenAI-compatible one (Android adds Gemini). */
+export interface PlatformTextProvider extends ProviderDefinition {
+  complete(input: PlatformTextInput): Promise<string>;
+}
+
 const platformTranscription = new Map<string, PlatformTranscriptionProvider>();
+const platformText = new Map<string, PlatformTextProvider>();
+
+export function registerTextProvider(provider: PlatformTextProvider): void {
+  platformText.set(provider.id, provider);
+}
+
+export function platformTextProvider(
+  providerId: string | undefined,
+): PlatformTextProvider | undefined {
+  return providerId ? platformText.get(providerId) : undefined;
+}
 
 export function registerTranscriptionProvider(provider: PlatformTranscriptionProvider): void {
   platformTranscription.set(provider.id, provider);
@@ -100,7 +128,9 @@ export function platformTranscriptionProvider(
 
 export function isMobileProviderId(providerId: string | undefined): boolean {
   return (
-    MOBILE_PROVIDER_IDS.includes(providerId ?? '') || platformTranscription.has(providerId ?? '')
+    MOBILE_PROVIDER_IDS.includes(providerId ?? '') ||
+    platformTranscription.has(providerId ?? '') ||
+    platformText.has(providerId ?? '')
   );
 }
 
@@ -128,6 +158,7 @@ export function getMobileProvidersForScope(scope: InferenceScope): ProviderDefin
         ...provider,
         endpoint: TEXT_ENDPOINTS[provider.id],
       })),
+      ...platformText.values(),
       {
         id: 'openrouter',
         name: 'OpenRouter',
