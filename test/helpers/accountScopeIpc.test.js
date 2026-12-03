@@ -1809,6 +1809,83 @@ test("account deletion updates deleted and relocated note mirrors when the enter
   assert.equal(result.success, true);
   assert.deepEqual(mirrored, [11, 12]);
   assert.deepEqual(rewritten, [relocatedNote]);
+  // Other accounts' rows are for the mirror only, never the renderer.
+  assert.equal("relocatedNotes" in result, false);
+  assert.deepEqual(result.deletedNoteIds, [11, 12]);
+});
+
+test("folder handlers mirror other accounts' released notes without returning them", async (t) => {
+  const originals = {
+    _mirrorRemovedFolder: fakeThis._mirrorRemovedFolder,
+    _asyncMirrorWrite: fakeThis._asyncMirrorWrite,
+  };
+  t.after(() => {
+    Object.assign(fakeThis, originals);
+    delete databaseManager.deleteFolder;
+    delete databaseManager.hardDeleteFolder;
+    delete databaseManager.relocateRevokedFolder;
+  });
+  const released = [
+    { id: 21, title: "Salary review", account_id: "other-account", deleted_at: null },
+  ];
+  const mirroredResults = [];
+  const rewritten = [];
+  fakeThis._mirrorRemovedFolder = (result) => mirroredResults.push(result);
+  fakeThis._asyncMirrorWrite = (note) => rewritten.push(note.id);
+  databaseManager.deleteFolder = (id) => ({
+    success: true,
+    id,
+    folderIds: [id],
+    noteIds: [3],
+    relocatedNotes: released,
+  });
+  const unfiled = { id: 4, title: "Mine", account_id: "active-account" };
+  databaseManager.hardDeleteFolder = (id) => ({
+    success: true,
+    id,
+    noteIds: [3],
+    relocatedNotes: [...released, unfiled],
+    preservedNotes: [],
+    unfiledNotes: [unfiled],
+  });
+  const fork = { id: 30, title: "Draft (fork)" };
+  databaseManager.relocateRevokedFolder = () => ({
+    success: true,
+    folder: null,
+    relocatedNotes: [fork],
+    unfiledNotes: [],
+    deletedNoteIds: [],
+    releasedNotes: released,
+  });
+
+  const deleted = await handlers.get("db-delete-folder")({}, 7);
+  assert.deepEqual(deleted, { success: true, id: 7, folderIds: [7], noteIds: [3] });
+  const hardDeleted = await handlers.get("db-hard-delete-folder")({}, 7);
+  assert.deepEqual(hardDeleted, {
+    success: true,
+    id: 7,
+    noteIds: [3],
+    preservedNotes: [],
+    unfiledNotes: [unfiled],
+  });
+  // Main still rewrote the released notes' mirror files.
+  assert.deepEqual(
+    mirroredResults.map((result) => result.relocatedNotes.map((note) => note.id)),
+    [[21], [21, 4]]
+  );
+
+  const relocated = await handlers.get("db-relocate-revoked-folder")({}, 7, 1, false);
+  assert.deepEqual(relocated, {
+    success: true,
+    folder: null,
+    relocatedNotes: [fork],
+    unfiledNotes: [],
+    deletedNoteIds: [],
+  });
+  assert.deepEqual(rewritten.sort(), [21, 30]);
+  // Let the handlers' deferred broadcasts land here, not in a later test.
+  await new Promise((resolve) => setImmediate(resolve));
+  broadcasts.length = 0;
 });
 
 test("device erasure revokes the deleted account's Google logins, by refresh token, before removing its rows", async (t) => {

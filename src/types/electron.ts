@@ -4703,7 +4703,6 @@ declare global {
             success: boolean;
             id: number;
             noteIds?: number[];
-            relocatedNotes?: NoteItem[];
             preservedNotes?: NoteItem[];
             unfiledNotes?: NoteItem[];
             error?: string;
