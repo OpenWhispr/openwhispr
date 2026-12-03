@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "Sprecher erkennen und beschriften",
         "description": "Wenn deaktiviert, zeigen Transkripte „Du“ und „Andere“"
+      },
+      "micChannel": {
+        "title": "Mikrofonkanal",
+        "description": "Der Eingang des Audio-Interfaces, an dem Ihr Mikrofon angeschlossen ist. Wählen Sie Eingang 2, wenn die Notizaufnahme von einem Mikrofon am zweiten Eingang nichts hört.",
+        "input1": "Eingang 1",
+        "input2": "Eingang 2"
       }
     }
   },
@@ -127,6 +133,7 @@
       "holdNeedsReleaseKey": "Halten zum Sprechen braucht eine Taste, deren Loslassen macOS erkennt: Globe, eine rechte Taste wie Rechte Option oder ein Kürzel mit Modifikator. Tippen funktioniert mit jeder Taste.",
       "holdNeedsRegularKey": "Um Halten zu nutzen, fügen Sie dem Kürzel eine normale Taste hinzu, z. B. Control+Alt+Space. Ihr Desktop kann das Halten reiner Modifikatortasten nicht melden.",
       "holdNeedsGnomePortal": "Um Halten zu nutzen, braucht GNOME das Portal für globale Tastenkürzel, das ab GNOME 48 enthalten ist. Tippen funktioniert auch ohne.",
+      "holdKeyNotRecognized": "Um Halten zu nutzen, wählen Sie ein anderes Tastenkürzel: Der Tasten-Listener von OpenWhispr erkennt eine Taste in \"{{hotkey}}\" nicht. Tippen funktioniert damit.",
       "registrationFailed": "\"{{hotkey}}\" konnte nicht registriert werden. Möglicherweise wird es von einer anderen Anwendung verwendet.",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" benötigt den Windows-Tasten-Listener, der in dieser Installation fehlt. Wählen Sie ein Tastenkürzel mit einer normalen Taste.",
       "updateFailedCheckFormat": "Hotkey konnte nicht auf \"{{hotkey}}\" aktualisiert werden. Prüfen Sie, ob das Format gültig ist.",
@@ -952,7 +959,9 @@
     "modelCard": "Modellkarte",
     "deleteModel": {
       "title": "Modell löschen",
-      "description": "Möchten Sie dieses Modell wirklich löschen? Sie müssen es erneut herunterladen, wenn Sie es wieder verwenden möchten."
+      "description": "Möchten Sie dieses Modell wirklich löschen? Sie müssen es erneut herunterladen, wenn Sie es wieder verwenden möchten.",
+      "recordingInProgress": "Beende die Aufnahme, bevor du das verwendete Modell löschst.",
+      "usedByNoteRecording": "Die Notizaufnahme verwendet {{model}}. Wenn Sie das Modell löschen, wählen Sie vor Ihrer nächsten Aufnahme eine andere Transkriptionsoption."
     },
     "parakeet": {
       "multilingual": "25 Sprachen",
@@ -1031,6 +1040,16 @@
         "title": "Befehl nicht beantwortet",
         "description": "Das Konto hat gewechselt, bevor er fertig war. Seine Transkription steht im Verlauf des Kontos, unter dem du ihn gesprochen hast.",
         "descriptionNotSaved": "Das Konto hat gewechselt, bevor er fertig war. Sprich ihn erneut, um jetzt zu fragen."
+      },
+      "commandWorkspaceChanged": {
+        "title": "Befehl nicht beantwortet",
+        "description": "Dein Konto oder Workspace hat gewechselt, bevor der Assistent antworten konnte. Sprich ihn erneut, um jetzt zu fragen."
+      },
+      "workspaceChanged": {
+        "title": "Diktat beendet",
+        "description": "Dein Konto oder Workspace hat gewechselt, während du diktiert hast.",
+        "descriptionSaved": "Dein Konto oder Workspace hat gewechselt, während du diktiert hast. Die Transkription steht in deinem Verlauf.",
+        "descriptionAudioSaved": "Dein Konto oder Workspace hat gewechselt, während du diktiert hast. Deine Aufnahme wurde im Verlauf gespeichert, damit du es erneut versuchen kannst."
       },
       "micDisconnected": {
         "title": "Mikrofon getrennt",
@@ -2774,6 +2793,9 @@
       },
       "hotkey": {
         "activationMode": "Aktivierungsmodus",
+        "gnomeHoldReleaseHint": "Wenn die Aufnahme beim Loslassen nicht stoppt, lassen Sie {{key}} vor den anderen Tasten los.",
+        "gnomeHoldSetupTitle": "Die Aufnahme kann in jeder Tastenreihenfolge enden",
+        "gnomeHoldSetupDescription": "Mit Zugriff auf die Tastatureingabegeräte stoppt die Aufnahme, egal welche Taste Sie zuerst loslassen.",
         "description": "Die Tastenkombination, die das Sprachdiktat startet und stoppt",
         "resetToDefault": "Auf {{hotkey}} zurücksetzen",
         "title": "Diktat-Hotkey",
@@ -3132,6 +3154,7 @@
         "modelsReady": "Modelle bereit",
         "deleteModels": "Modelle löschen"
       },
+      "fourierEnglishPilot": "Transkribiert nach dem Ende der Aufnahme, wenn Englisch ausgewählt und das Wörterbuch leer ist.",
       "transcriptionPreview": "Live-Transkriptionsvorschau",
       "transcriptionPreviewDescription": "Transkription vor der Bereinigung in einem Fenster anzeigen",
       "aec": {
@@ -3773,6 +3796,8 @@
     "currentStreak": "Aktuelle Serie",
     "wordsPerMinute": "Wörter pro Minute",
     "dictations": "Diktate",
+    "timeSaved": "Gesparte Zeit",
+    "timeSavedDetail": "ggü. Tippen mit {{wpm}} WPM",
     "allTime": "Gesamt",
     "days_one": "{{count}} Tag",
     "days_other": "{{count}} Tage",
@@ -3854,8 +3879,16 @@
       "disabled": "Bestenliste ist deaktiviert",
       "leave": "Bestenlisten verlassen",
       "leavePending": "Sobald Sie wieder online sind, schließen wir den Austritt aus den Bestenlisten ab.",
-      "allTime": "Gesamt",
-      "thisWeek": "Diese Woche",
+      "choosePeriod": "Zeitraum wählen",
+      "ranges": {
+        "today": "Heute",
+        "last_7_days": "Letzte 7 Tage",
+        "last_4_weeks": "Letzte 4 Wochen",
+        "last_6_months": "Letzte 6 Monate",
+        "month_to_date": "Monat bis heute",
+        "quarter_to_date": "Quartal bis heute",
+        "all": "Gesamt"
+      },
       "wpmValue": "{{count}} WPM",
       "dayValue_one": "{{count}} Tag",
       "dayValue_other": "{{count}} Tage",
@@ -4501,6 +4534,9 @@
       "transcriptEmptyTitle": "Noch kein Transkript",
       "transcriptEmptyDescription": "Starte eine Aufnahme, und alles Gesagte erscheint hier.",
       "startRecording": "Aufnahme starten",
+      "retryingConnection": "Verbindung wird erneut aufgebaut, um die Transkription zu starten…",
+      "connectionStartFailed": "Die Transkription konnte nicht starten. Prüfe deine Verbindung und versuche es erneut.",
+      "retryConnection": "Erneut verbinden",
       "generateSummary": "KI-Zusammenfassung erstellen",
       "generateWithTemplate": "Mit {{template}} erstellen",
       "startWriting": "Schreibe los...",
@@ -4773,6 +4809,21 @@
       "disabledByOrg": "Das Hochladen von Audiodateien wurde von Ihrer Organisation deaktiviert."
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "Transkription für diese Notiz auswählen",
+        "missing": "{{model}} ist nicht mehr installiert. Die Aufnahme wurde noch nicht gestartet.",
+        "availableAgain": "{{model}} ist wieder verfügbar. Die Aufnahme wurde noch nicht gestartet.",
+        "inventoryError": "Die installierten Modelle konnten nicht überprüft werden. Die Aufnahme wurde noch nicht gestartet.",
+        "installedModels": "Installierte Modelle",
+        "languages": "Unterstützte Sprachen: {{total}}",
+        "recordWith": "Mit {{model}} aufnehmen",
+        "dictation": "Bereits installiert und für das Diktat im Einsatz. Dieses Modell wird für Ihre Notizaufnahmen verwendet.",
+        "local": "Bereits installiert. Dieses Modell wird für Ihre Notizaufnahmen verwendet.",
+        "cloud": "Cloud für diese Aufnahme verwenden",
+        "cloudDisclosure": "Das Audio dieser Aufnahme wird zur Transkription an OpenWhispr gesendet.",
+        "download": "Lokales Modell herunterladen",
+        "choose": "Transkription auswählen"
+      },
       "title": "Besprechungsnotizen",
       "description": "Transkriptionen und strukturierte Zusammenfassungen",
       "back": "Zurück",
@@ -4785,6 +4836,12 @@
       "systemAudioSilent": {
         "title": "Noch kein Meeting-Ton erkannt",
         "description": "Bisher hat nur Ihr Mikrofon Ton aufgenommen. Sie sind in einem Videoanruf? Prüfen Sie, ob der Meeting-Ton auf diesem Computer wiedergegeben wird und nicht stummgeschaltet ist. Sie nehmen vor Ort auf? Dann können Sie diesen Hinweis ignorieren – Ihr Mikrofon nimmt den Raum auf."
+      },
+      "micInput2": {
+        "title": "Ihr Mikrofon ist möglicherweise an Eingang 2",
+        "description": "Eingang 1 ist stumm, während Eingang 2 Sprache aufnimmt. Notizaufnahme auf Eingang 2 umstellen?",
+        "switch": "Eingang 2 nutzen",
+        "keep": "Eingang 1 behalten"
       },
       "systemAudioInterrupted": {
         "title": "Meeting-Ton unterbrochen",
@@ -5371,6 +5428,8 @@
     "redownloadNeededDescription": "Diese Version von OpenWhispr kann dein installiertes GPU-Paket nicht verwenden. Lade es erneut herunter, um die GPU-Beschleunigung wieder einzuschalten.",
     "redownloadButton": "GPU-Paket erneut herunterladen",
     "downloadFailed": "Das GPU-Paket konnte nicht heruntergeladen werden.",
+    "removeFailed": "Nicht alle {{backend}}-Dateien konnten entfernt werden, daher ist die {{backend}}-Beschleunigung jetzt aus. Um den Speicherplatz freizugeben, beende OpenWhispr und lösche diesen Ordner:",
+    "blockedByWindows": "Windows hat diese Datei blockiert. Die intelligente App-Steuerung, eine Richtlinie zur Anwendungssteuerung oder Antivirensoftware kann heruntergeladene GPU-Pakete blockieren.",
     "remove": "Entfernen",
     "dismiss": "Nicht jetzt",
     "cancel": "Abbrechen"

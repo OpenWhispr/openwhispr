@@ -249,7 +249,11 @@ class ModelManager {
   async serverStartOptions(modelInfo, overrides = {}) {
     const options = { ...this.serverOptions(modelInfo), ...overrides };
     const draftPath = await this.resolveDraftPath(modelInfo.model);
-    if (draftPath) options.draftModelPath = draftPath;
+    if (draftPath) {
+      options.draftModelPath = draftPath;
+    } else if (options.speculativePromptLookup === undefined) {
+      options.speculativePromptLookup = true;
+    }
     return options;
   }
 

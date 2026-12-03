@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "話者を識別してラベル付け",
         "description": "オフにすると、文字起こしには「あなた」と「他の人」と表示されます"
+      },
+      "micChannel": {
+        "title": "マイクのチャンネル",
+        "description": "オーディオインターフェースでマイクを接続している入力です。2番目の入力に接続したマイクの音をノート録音が拾わない場合は、入力 2 を選んでください。",
+        "input1": "入力 1",
+        "input2": "入力 2"
       }
     }
   },
@@ -127,6 +133,7 @@
       "holdNeedsReleaseKey": "ホールドして話すには、macOS が離したことを検知できるキーが必要です。Globe、右 Option のような右側のキー、または修飾キー付きのショートカットです。タップならどのキーでも使えます。",
       "holdNeedsRegularKey": "ホールドを使うには、Control+Alt+Space のようにショートカットに通常のキーを追加してください。デスクトップは修飾キーだけを押し続けていることを検知できません。",
       "holdNeedsGnomePortal": "ホールドを使うには、GNOME 48 以降に含まれるグローバルショートカットポータルが必要です。タップはポータルがなくても使えます。",
+      "holdKeyNotRecognized": "ホールドを使うには、別のショートカットを選んでください。OpenWhispr のキーリスナーは \"{{hotkey}}\" のキーの一つを認識できません。タップならこのショートカットでも使えます。",
       "registrationFailed": "\"{{hotkey}}\" を登録できませんでした。別のアプリケーションで使用されている可能性があります。",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" には Windows のキーリスナーが必要ですが、このインストールにはありません。通常のキーを使うショートカットを選んでください。",
       "updateFailedCheckFormat": "「{{hotkey}}」へのホットキーの更新に失敗しました。形式が正しいか確認してください。",
@@ -952,7 +959,9 @@
     "modelCard": "モデルカード",
     "deleteModel": {
       "title": "モデルを削除",
-      "description": "このモデルを削除してもよろしいですか？再度使用するにはダウンロードし直す必要があります。"
+      "description": "このモデルを削除してもよろしいですか？再度使用するにはダウンロードし直す必要があります。",
+      "recordingInProgress": "使用中のモデルを削除するには、先に録音を停止してください。",
+      "usedByNoteRecording": "ノート録音には {{model}} が使われています。削除すると、次回の録音前に別の文字起こし方法を選ぶ必要があります。"
     },
     "parakeet": {
       "multilingual": "25 言語対応",
@@ -1031,6 +1040,16 @@
         "title": "コマンドに応答できませんでした",
         "description": "処理が終わる前にアカウントが切り替わりました。文字起こしは、話したときのアカウントの履歴にあります。",
         "descriptionNotSaved": "処理が終わる前にアカウントが切り替わりました。今すぐ尋ねるには、もう一度話しかけてください。"
+      },
+      "commandWorkspaceChanged": {
+        "title": "コマンドに応答できませんでした",
+        "description": "アシスタントが応答する前にアカウントまたはワークスペースが切り替わりました。今すぐ尋ねるには、もう一度話しかけてください。"
+      },
+      "workspaceChanged": {
+        "title": "ディクテーションを停止しました",
+        "description": "ディクテーション中にアカウントまたはワークスペースが切り替わりました。",
+        "descriptionSaved": "ディクテーション中にアカウントまたはワークスペースが切り替わりました。文字起こしは履歴にあります。",
+        "descriptionAudioSaved": "ディクテーション中にアカウントまたはワークスペースが切り替わりました。再試行できるよう録音が履歴に保存されました。"
       },
       "micDisconnected": {
         "title": "マイクが切断されました",
@@ -2019,6 +2038,9 @@
       },
       "hotkey": {
         "activationMode": "起動モード",
+        "gnomeHoldReleaseHint": "キーを離しても録音が止まらない場合は、ほかのキーより先に {{key}} を離してください。",
+        "gnomeHoldSetupTitle": "どの順番でキーを離しても止まるようにする",
+        "gnomeHoldSetupDescription": "キーボード入力デバイスへのアクセス権があれば、どのキーを先に離しても録音が止まります。",
         "description": "音声ディクテーションの開始/停止に使用するキーの組み合わせ",
         "resetToDefault": "{{hotkey}}にリセット",
         "title": "ディクテーションホットキー",
@@ -2377,6 +2399,7 @@
         "modelsReady": "モデル準備完了",
         "deleteModels": "モデルを削除"
       },
+      "fourierEnglishPilot": "英語が選択され、辞書が空の場合に、録音の終了後に文字起こしします。",
       "transcriptionPreview": "リアルタイム文字起こしプレビュー",
       "transcriptionPreviewDescription": "クリーンアップ前にフローティングウィンドウで文字起こしを表示",
       "aec": {
@@ -3840,6 +3863,9 @@
       "transcriptEmptyTitle": "文字起こしはまだありません",
       "transcriptEmptyDescription": "録音を始めると、話した内容がここに表示されます。",
       "startRecording": "録音を開始",
+      "retryingConnection": "文字起こしを開始するため再接続しています…",
+      "connectionStartFailed": "文字起こしを開始できませんでした。接続を確認して、もう一度お試しください。",
+      "retryConnection": "再接続",
       "generateSummary": "AI要約を生成",
       "generateWithTemplate": "{{template}}で生成",
       "startWriting": "書き始める...",
@@ -4298,6 +4324,21 @@
       "disabledByOrg": "組織によって音声のアップロードが無効にされています。"
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "このノートの文字起こし方法を選択",
+        "missing": "{{model}} はインストールされていません。録音はまだ始まっていません。",
+        "availableAgain": "{{model}} が再び使用できるようになりました。録音はまだ始まっていません。",
+        "inventoryError": "インストール済みのモデルを確認できませんでした。録音はまだ始まっていません。",
+        "installedModels": "インストール済みのモデル",
+        "languages": "対応言語数：{{total}}",
+        "recordWith": "{{model}} で録音",
+        "dictation": "インストール済みで、ディクテーションに使用中です。今後はノート録音にもこのモデルを使用します。",
+        "local": "インストール済みです。今後はノート録音にこのモデルを使用します。",
+        "cloud": "今回の録音にクラウドを使用",
+        "cloudDisclosure": "今回の録音の音声は、文字起こしのために OpenWhispr に送信されます。",
+        "download": "ローカルモデルをダウンロード",
+        "choose": "文字起こし方法を選択"
+      },
       "title": "議事録",
       "description": "文字起こしと構造化されたサマリー",
       "back": "戻る",
@@ -4310,6 +4351,12 @@
       "systemAudioSilent": {
         "title": "会議の音声がまだ検出されていません",
         "description": "これまでのところ、音声を拾っているのはマイクのみです。ビデオ会議中の場合は、会議の音声がこのコンピューターで再生されており、ミュートになっていないことを確認してください。対面で録音している場合は、この通知は無視してかまいません。マイクが室内の音を拾います。"
+      },
+      "micInput2": {
+        "title": "マイクが入力 2 に接続されている可能性があります",
+        "description": "入力 1 は無音ですが、入力 2 で音声を検出しています。ノート録音を入力 2 に切り替えますか？",
+        "switch": "入力 2 に切り替える",
+        "keep": "入力 1 のままにする"
       },
       "systemAudioInterrupted": {
         "title": "会議の音声が中断されました",
@@ -4777,6 +4824,8 @@
     "currentStreak": "現在の連続日数",
     "wordsPerMinute": "1分あたりの単語数",
     "dictations": "ディクテーション数",
+    "timeSaved": "節約した時間",
+    "timeSavedDetail": "{{wpm}} WPMでのタイピングと比較",
     "allTime": "全期間",
     "days_one": "{{count}} 日",
     "days_other": "{{count}} 日",
@@ -4858,8 +4907,16 @@
       "disabled": "リーダーボードは無効です",
       "leave": "リーダーボードから退出",
       "leavePending": "オンラインに戻り次第、リーダーボードからの退出を完了します。",
-      "allTime": "全期間",
-      "thisWeek": "今週",
+      "choosePeriod": "期間を選択",
+      "ranges": {
+        "today": "今日",
+        "last_7_days": "過去7日間",
+        "last_4_weeks": "過去4週間",
+        "last_6_months": "過去6か月",
+        "month_to_date": "今月",
+        "quarter_to_date": "今四半期",
+        "all": "全期間"
+      },
       "wpmValue": "{{count}} WPM",
       "dayValue_one": "{{count}}日",
       "dayValue_other": "{{count}}日",
@@ -5011,6 +5068,8 @@
     "redownloadNeededDescription": "このバージョンの OpenWhispr はインストール済みの GPU パックを使用できません。再ダウンロードすると GPU アクセラレーションが再び有効になります。",
     "redownloadButton": "GPU パックを再ダウンロード",
     "downloadFailed": "GPU パックをダウンロードできませんでした。",
+    "removeFailed": "{{backend}} のファイルをすべて削除できなかったため、{{backend}} アクセラレーションをオフにしました。空き容量を確保するには、OpenWhispr を終了してこのフォルダーを削除してください:",
+    "blockedByWindows": "Windows がこのファイルをブロックしました。スマート アプリ コントロール、アプリケーション制御ポリシー、またはウイルス対策ソフトウェアが、ダウンロードした GPU パックをブロックすることがあります。",
     "remove": "削除",
     "dismiss": "後で",
     "cancel": "キャンセル"

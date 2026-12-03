@@ -1085,6 +1085,54 @@ function startingOrukeetProvider(overrides = {}) {
   };
 }
 
+test("a stream drops audio, final text and fallback when its managed route changes", async (t) => {
+  const { AudioManager, vite } = await loadAudioManager(t, {
+    cachePrefix: "openwhispr-stream-owner-",
+    settingsKey: "__streamingOwnerSettings",
+    settings: { transcriptionMode: "providers", cloudTranscriptionMode: "byok" },
+  });
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  installCapture(t);
+  useEnterpriseIdentityStore.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    managedScopes: ["dictationCleanup"],
+  });
+  let final;
+  const provider = startingOrukeetProvider({
+    finalizeAcknowledged: false,
+    onFinal: (listener) => {
+      final = listener;
+      return () => {};
+    },
+  });
+  const { manager, completions, uploads } = createStartingManager(AudioManager, {
+    providerName: "openai",
+    provider,
+  });
+  assert.equal(await manager.startStreamingRecording(), true);
+  const port = manager.streamingProcessor.port;
+  port.onmessage({ data: speechPcm() });
+  assert.equal(provider.sent.length, 1);
+  // A token rotation keeps the managed route, so the stream keeps sending.
+  useEnterpriseIdentityStore.setState({ authGeneration: 2 });
+  port.onmessage({ data: speechPcm() });
+  assert.equal(provider.sent.length, 2);
+  // Another workspace's managed route ends this one.
+  useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
+  port.onmessage({ data: speechPcm() });
+  final("old session transcript");
+  assert.equal(provider.sent.length, 2);
+  assert.equal(manager.streamingFinalText, "");
+  await manager.stopStreamingRecording();
+  assert.deepEqual(completions, []);
+  assert.deepEqual(uploads, []);
+  assert.equal(manager.isProcessing, false);
+});
+
 // One 50 ms worklet chunk (800 PCM16 samples at 16 kHz).
 const speechPcm = () => new Int16Array(800).fill(8000).buffer;
 const silentPcm = () => new Int16Array(800).buffer;
@@ -2955,7 +3003,7 @@ function useOnlineNavigator(t) {
 
 function countingReasoningModel(localCalls) {
   // Reports every reply accepted, as ReasoningService does for a script-instructed one.
-  return async (text, model, _agentName, _config, onScriptHandled) => {
+  return async (text, model, _agentName, _config, { onScriptHandled } = {}) => {
     localCalls.push([text, model]);
     onScriptHandled?.();
     return `${text} (local)`;

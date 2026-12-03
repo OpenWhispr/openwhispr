@@ -391,6 +391,94 @@ test("delete: removes only the pack's own directory; other packs untouched", asy
   assert.deepEqual(llamaResult, { success: true, deletedCount: 2 });
 });
 
+test("#3511: delete reports a pack Windows wouldn't let go of instead of calling it removed", async (t) => {
+  const cudaDir = seedPack("whisper-cuda", ["whisper-server-linux-x64-cuda", "libggml-cuda.so"]);
+  const rmCalls = [];
+  t.mock.method(fs.promises, "rm", async (target, options) => {
+    rmCalls.push({ target, options });
+    throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${target}'`), {
+      code: "EBUSY",
+    });
+  });
+  const manager = new WhisperCudaManager();
+
+  const result = await manager.delete();
+
+  assert.equal(result.success, false);
+  assert.equal(result.deleted_count, 0, "no files were actually deleted");
+  assert.equal(result.freed_bytes, 0);
+  assert.match(result.error, /EBUSY/);
+  assert.equal(result.path, cudaDir);
+  assert.ok(fs.existsSync(path.join(cudaDir, "whisper-server-linux-x64-cuda")), "still on disk");
+  // A file antivirus or Smart App Control is scanning is retried, not given up on
+  assert.equal(rmCalls.length, 1);
+  assert.equal(rmCalls[0].options.recursive, true);
+  assert.equal(rmCalls[0].options.force, true);
+  assert.ok(rmCalls[0].options.maxRetries > 0);
+  assert.ok(rmCalls[0].options.retryDelay > 0);
+});
+
+test("#3511: delete counts a pack removed once its binary is gone, leftover libs aside", async (t) => {
+  const cudaDir = seedPack("whisper-cuda", ["whisper-server-linux-x64-cuda", "libggml-cuda.so"]);
+  fs.writeFileSync(path.join(cudaDir, "whisper-server-linux-x64-cuda"), "ab");
+  fs.writeFileSync(path.join(cudaDir, "libggml-cuda.so"), "0123456789");
+  const eperm = () => Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+  // The binary went, a locked companion library stayed
+  const rm = t.mock.method(fs.promises, "rm", async () => {
+    fs.unlinkSync(path.join(cudaDir, "whisper-server-linux-x64-cuda"));
+    throw eperm();
+  });
+
+  const result = await new WhisperCudaManager().delete();
+
+  assert.equal(result.success, true);
+  assert.equal(result.error, undefined);
+  assert.equal(result.deleted_count, 1, "only the deleted binary is counted");
+  assert.equal(result.freed_bytes, 2, "surviving companion lib bytes are not counted as freed");
+
+  // The Vulkan pack's wrapper passes the error through as it is
+  const vulkanDir = seedPack("whisper-vulkan", ["whisper-server-linux-x64-vulkan"]);
+  rm.mock.mockImplementation(async () => {
+    throw eperm();
+  });
+  const vulkanResult = await new WhisperVulkanManager().delete();
+  assert.match(vulkanResult.error, /EPERM/);
+  assert.equal(vulkanResult.deletedCount, 0);
+  assert.ok(fs.existsSync(vulkanDir));
+});
+
+test("delete succeeds cleanly when the pack folder is already absent", async () => {
+  const result = await new WhisperCudaManager().delete();
+
+  assert.equal(result.success, true);
+  assert.equal(result.deleted_count, 0);
+  assert.equal(result.freed_bytes, 0);
+  assert.equal(result.error, undefined);
+});
+
+test("#3511: download retries a locked pack folder when replacing it", async (t) => {
+  const cudaDir = seedPack("whisper-cuda", ["whisper-server-linux-x64-cuda"]);
+  state.release = makeRelease("whisper-server-linux-x64-cuda.zip");
+  state.extractedFiles = {
+    "whisper-server-linux-x64-cuda": "new-bin",
+    "libcudart.so.12": "cudart",
+    "libcublas.so.12": "cublas",
+    "libcublasLt.so.12": "cublasLt",
+  };
+  const realRm = fs.promises.rm.bind(fs.promises);
+  const binDirRmCalls = [];
+  t.mock.method(fs.promises, "rm", async (target, options) => {
+    if (target === cudaDir) binDirRmCalls.push(options);
+    return realRm(target, options);
+  });
+
+  await cudaManagerWithoutDigestPin().download();
+
+  assert.equal(binDirRmCalls.length, 1);
+  assert.ok(binDirRmCalls[0].maxRetries > 0);
+  assert.ok(binDirRmCalls[0].retryDelay > 0);
+});
+
 test("install isolation: packs sharing lib names cannot clobber each other", async () => {
   state.release = makeRelease("whisper-server-linux-x64-cuda.zip");
   state.extractedFiles = {
@@ -730,6 +818,18 @@ test("outdated detection: an outdated pack beside a working one for the same eng
     fs.writeFileSync(path.join(vulkan.binDir, library), "x");
   }
   assert.deepEqual(detectOutdatedGpuPacks(grouped), []);
+
+  // A sibling pack opted out with WHISPER_*_ENABLED=false does not hide an outdated pack
+  try {
+    process.env.WHISPER_CUDA_ENABLED = "false";
+    fs.rmSync(path.join(vulkan.binDir, "vcruntime140.dll"));
+    for (const library of WINDOWS_MSVC_RUNTIME_LIBRARIES) {
+      fs.writeFileSync(path.join(cuda.binDir, library), "x");
+    }
+    assert.deepEqual(detectOutdatedGpuPacks(grouped), ["Vulkan whisper"]);
+  } finally {
+    delete process.env.WHISPER_CUDA_ENABLED;
+  }
 });
 
 test("getStatus reflects supported/downloaded/downloading", async () => {

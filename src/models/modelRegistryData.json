@@ -267,11 +267,34 @@
         "name": "Oruk"
       }
     },
+    "oruk-fourier-2b": {
+      "name": "Fourier 2B",
+      "description": "Experimental on-device English dictation. Noncommercial use under CC BY-NC 4.0.",
+      "minAppVersion": "1.12.3",
+      "size": "2.41 GB",
+      "sizeMb": 2410,
+      "expectedSizeBytes": 2409908809,
+      "language": "en",
+      "supportedLanguages": [
+        "en"
+      ],
+      "downloadUrl": "https://huggingface.co/oruk/oruk-fourier-2b/resolve/3fda023e157ce7986f137f76fcf326ed6e08fa73/onnx/sherpa-int8/SHA256SUMS",
+      "extractDir": "oruk-fourier-2b",
+      "runtime": "offline",
+      "modelType": "qwen3-asr",
+      "sha256": "f327beacfa4f04f2f08667b302b5853f9de89005f5f4a9f8d54c426794d43cad",
+      "license": "CC-BY-NC-4.0",
+      "modelCardUrl": "https://huggingface.co/oruk/oruk-fourier-2b",
+      "organization": {
+        "id": "oruk",
+        "name": "Oruk"
+      }
+    },
     "gigaam-v4-ctc": {
       "name": "GigaAM v4 CTC",
       "description": "English and Russian speech recognition with punctuation",
       "descriptionKey": "models.descriptions.parakeet.gigaam_v4_ctc",
-      "minAppVersion": "1.12.3",
+      "minAppVersion": "1.12.4",
       "size": "242MB",
       "sizeMb": 242.08178,
       "expectedSizeBytes": 242080937,

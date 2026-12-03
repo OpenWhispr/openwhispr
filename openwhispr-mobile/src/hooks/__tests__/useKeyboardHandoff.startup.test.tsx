@@ -264,7 +264,7 @@ jest.mock('../../../global.css', () => ({}));
 jest.mock('react-native-css-interop', () => ({
   createInteropElement: jest.requireActual('react').createElement,
 }));
-jest.mock('@react-navigation/native', () => ({}));
+jest.mock('expo-router/react-navigation', () => ({}));
 jest.mock('expo-router', () => ({ useSegments: () => [], router: { replace: jest.fn() } }));
 jest.mock('expo-font', () => ({ useFonts: () => [false] }));
 jest.mock('@expo-google-fonts/space-grotesk', () => ({}));

@@ -93,6 +93,22 @@ function stripMarkdownPreview(text: string): string {
   return (
     text
       .replace(/#{1,6}\s+/g, "")
+      // Unescape CommonMark "\$" outside code spans before stripping backticks,
+      // preserving raw Windows drive paths like "C:\$Recycle.Bin".
+      .replace(
+        /`[^`]*`|(\\+)\$/g,
+        (match, slashes: string | undefined, offset: number, src: string) => {
+          if (!slashes) return match;
+          if (
+            slashes.length === 1 &&
+            offset >= 2 &&
+            /[a-zA-Z]:/.test(src.slice(offset - 2, offset))
+          ) {
+            return match;
+          }
+          return "\\".repeat(Math.floor(slashes.length / 2)) + "$";
+        }
+      )
       .replace(/[*_~`]+/g, "")
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
       // Table delimiter rows, then the pipes between cells.

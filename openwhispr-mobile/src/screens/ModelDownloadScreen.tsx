@@ -9,6 +9,7 @@ import { LocalTranscriptionService } from '@/services/transcription/LocalTranscr
 import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
 import { getLocalModelCatalog, type LocalModelCatalogEntry } from '@/lib/localModelCatalog';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { readableColumn } from '@/components/ui/readableColumn';
 import { useModelDownloadStore, type LocalModelKey } from '@/store/useModelDownloadStore';
 import { confirmDestructive } from '@/lib/alerts';
 import { safeHaptics } from '@/lib/utils';
@@ -131,7 +132,7 @@ export default function ModelDownloadScreen() {
     return (
       <View className="flex-1 items-center justify-center bg-systemBackground px-6">
         <View
-          style={{ borderCurve: 'continuous' }}
+          style={[readableColumn, { borderCurve: 'continuous' }]}
           className="w-full rounded-[10px] bg-secondarySystemGroupedBackground p-5"
         >
           <Text className="mb-2 text-center text-base font-semibold text-label">
@@ -149,7 +150,7 @@ export default function ModelDownloadScreen() {
     <ScrollView
       className="flex-1 bg-systemBackground"
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
+      contentContainerStyle={[readableColumn, { padding: 16, paddingBottom: 32 }]}
     >
       <Text className="mb-4 px-1 text-sm text-secondaryLabel">
         Download models for offline transcription. The recommended model matches your dictation

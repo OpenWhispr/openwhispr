@@ -18,6 +18,7 @@ import {
 } from "./policyRules";
 import { usePolicyStore } from "./policyStore";
 import { isManagedTranscriptionActive } from "../services/managedTranscription";
+import { captureInferenceOwner } from "./enterpriseIdentityStore";
 import { describeProviderError } from "../utils/describeProviderError";
 
 export type QueueItemStatus = "queued" | "downloading" | "transcribing" | "done" | "error";
@@ -49,6 +50,7 @@ export interface TranscribeOptions {
   // mode-aware size limit, null when acceptable.
   validateSize?: (sizeBytes: number) => string | null;
   generateTitle?: (text: string) => Promise<string | null>;
+  sameTitleOwner?: () => boolean;
 }
 
 interface BatchQueueStoreState {
@@ -151,6 +153,9 @@ export function processBatchQueue(
   if (personalSettings && !isTranscriptionContextAllowed(policy, personalSettings, "upload"))
     return;
   const run = ++runId;
+  // Fence AI title generation for the whole batch to the workspace/route active
+  // when the user started the batch, so queued files never adopt another workspace.
+  const sameTitleOwner = transcribeOpts.sameTitleOwner ?? captureInferenceOwner("noteFormatting");
   useBatchQueueStore.setState((s) => ({
     isProcessing: true,
     queue: s.queue.map((item) =>
@@ -295,13 +300,12 @@ export function processBatchQueue(
       const finalText = transcriptionResult.text;
 
       // URL notes keep the video title; file notes get the same generated
-      // titles as the single-file flow.
+      // titles as the single-file flow unless the managed note-formatting route changed.
       let noteTitle = noteName;
       if (item.source === "file") {
-        noteTitle =
-          (await transcribeOpts.generateTitle?.(finalText)) ||
-          uploadTitleFallback(finalText, noteName);
+        const aiTitle = sameTitleOwner() ? await transcribeOpts.generateTitle?.(finalText) : null;
         if (run !== runId) return;
+        noteTitle = aiTitle || uploadTitleFallback(finalText, noteName);
       }
 
       const noteRes = await saveUploadNote({

@@ -1,4 +1,7 @@
 const { getRunnableSpeechModel } = require("../models/registryData.js");
+const { resolveSherpaModelLanguage } = require("./sherpaModelLanguage.js");
+
+const { files: qwenFiles } = require("./qwen3AsrBundle");
 
 const TRANSDUCER_MODEL_FILES = [
   "encoder.int8.onnx",
@@ -17,6 +20,7 @@ const COHERE_TRANSCRIBE_MODEL_FILES = [
 const MODEL_FILES = {
   "cohere-transcribe": COHERE_TRANSCRIBE_MODEL_FILES,
   "gigaam-ctc": ["model.int8.onnx", "tokens.txt"],
+  "qwen3-asr": qwenFiles,
   transducer: TRANSDUCER_MODEL_FILES,
 };
 
@@ -47,24 +51,13 @@ function getRequiredModelFiles(modelName) {
   return MODEL_FILES[getModelType(modelName)];
 }
 
-// Both providers route to the parakeet/sherpa-onnx stack; only whisper differs.
+// NVIDIA and Cohere selections share the Parakeet manager.
 function isSherpaLocalProvider(provider) {
   return provider === "nvidia" || provider === "cohere";
 }
 
-// Cohere Transcribe has no auto language detection — the WS server is started
-// for exactly one language. Maps the app language (e.g. "auto", "zh-CN") to a
-// supported code, falling back to English. Self-detecting models get null.
 function resolveModelLanguage(modelName, language) {
-  if (getModelType(modelName) !== "cohere-transcribe") return null;
-  const base =
-    typeof language === "string"
-      ? language.trim().replace(/_/g, "-").split("-")[0].toLowerCase()
-      : "";
-  const supported = getModelInfo(modelName)?.supportedLanguages || [];
-  if (supported.includes(base)) return base;
-  // English when the model offers it, otherwise a language the model can actually run.
-  return supported.length === 0 || supported.includes("en") ? "en" : supported[0];
+  return resolveSherpaModelLanguage(getModelInfo(modelName), language);
 }
 
 module.exports = {

@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "Identifier et étiqueter les intervenants",
         "description": "Lorsque désactivé, les transcriptions affichent « Vous » et « Autres »"
+      },
+      "micChannel": {
+        "title": "Canal du microphone",
+        "description": "L’entrée de l’interface audio sur laquelle votre microphone est branché. Choisissez Entrée 2 si l’enregistrement de notes n’entend rien d’un microphone branché sur la deuxième entrée.",
+        "input1": "Entrée 1",
+        "input2": "Entrée 2"
       }
     }
   },
@@ -127,6 +133,7 @@
       "holdNeedsReleaseKey": "Maintenir pour parler nécessite une touche dont macOS détecte le relâchement : Globe, une touche droite comme Option droite, ou un raccourci avec modificateur. Appuyer fonctionne avec n’importe quelle touche.",
       "holdNeedsRegularKey": "Pour utiliser le mode Maintenir, ajoutez une touche normale au raccourci, par exemple Control+Alt+Space. Votre bureau ne peut pas signaler le maintien de touches de modification seules.",
       "holdNeedsGnomePortal": "Pour utiliser le mode Maintenir, GNOME a besoin de son portail de raccourcis globaux, inclus à partir de GNOME 48. Le mode Appui fonctionne sans lui.",
+      "holdKeyNotRecognized": "Pour utiliser le mode Maintenir, choisissez un autre raccourci : l'écouteur de touches d'OpenWhispr ne reconnaît pas une touche de \"{{hotkey}}\". Le mode Appui fonctionne avec lui.",
       "registrationFailed": "Impossible d'enregistrer \"{{hotkey}}\". Il est peut-être utilisé par une autre application.",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" nécessite l'écouteur de touches Windows, absent de cette installation. Choisissez un raccourci avec une touche classique.",
       "updateFailedCheckFormat": "Impossible de mettre à jour le raccourci vers \"{{hotkey}}\". Vérifiez que le format est valide.",
@@ -952,7 +959,9 @@
     "modelCard": "Fiche du modèle",
     "deleteModel": {
       "title": "Supprimer le modèle",
-      "description": "Voulez-vous vraiment supprimer ce modèle ? Vous devrez le retélécharger pour le réutiliser."
+      "description": "Voulez-vous vraiment supprimer ce modèle ? Vous devrez le retélécharger pour le réutiliser.",
+      "recordingInProgress": "Arrêtez l’enregistrement avant de supprimer le modèle qu’il utilise.",
+      "usedByNoteRecording": "L’enregistrement de notes utilise {{model}}. Si vous le supprimez, vous devrez choisir une autre option de transcription avant votre prochain enregistrement."
     },
     "parakeet": {
       "multilingual": "25 langues",
@@ -1031,6 +1040,16 @@
         "title": "Commande sans réponse",
         "description": "Le compte a changé avant la fin. Sa transcription se trouve dans l'historique du compte sous lequel vous l'avez dictée.",
         "descriptionNotSaved": "Le compte a changé avant la fin. Redites-la pour poser la question maintenant."
+      },
+      "commandWorkspaceChanged": {
+        "title": "Commande sans réponse",
+        "description": "Votre compte ou espace de travail a changé avant que l'assistant ait pu répondre. Redites-la pour poser la question maintenant."
+      },
+      "workspaceChanged": {
+        "title": "Dictée arrêtée",
+        "description": "Votre compte ou espace de travail a changé pendant que vous dictiez.",
+        "descriptionSaved": "Votre compte ou espace de travail a changé pendant que vous dictiez. Sa transcription se trouve dans votre historique.",
+        "descriptionAudioSaved": "Votre compte ou espace de travail a changé pendant que vous dictiez. Votre enregistrement a été sauvegardé dans votre historique pour réessayer."
       },
       "micDisconnected": {
         "title": "Microphone déconnecté",
@@ -2780,6 +2799,9 @@
       },
       "hotkey": {
         "activationMode": "Mode d'activation",
+        "gnomeHoldReleaseHint": "Si l'enregistrement ne s'arrête pas quand vous relâchez les touches, relâchez d'abord {{key}}.",
+        "gnomeHoldSetupTitle": "L'enregistrement peut s'arrêter quel que soit l'ordre des touches",
+        "gnomeHoldSetupDescription": "Avec l'accès aux périphériques de saisie clavier, l'enregistrement s'arrête quelle que soit la touche relâchée en premier.",
         "description": "La combinaison de touches qui démarre et arrête la dictée vocale",
         "resetToDefault": "Réinitialiser à {{hotkey}}",
         "title": "Raccourci de dictée",
@@ -3138,6 +3160,7 @@
         "modelsReady": "Modèles prêts",
         "deleteModels": "Supprimer les modèles"
       },
+      "fourierEnglishPilot": "Transcrit à la fin de l’enregistrement si l’anglais est sélectionné et que le dictionnaire est vide.",
       "transcriptionPreview": "Aperçu en direct",
       "transcriptionPreviewDescription": "Afficher la transcription dans une fenêtre flottante avant correction",
       "aec": {
@@ -3780,6 +3803,8 @@
     "currentStreak": "Série en cours",
     "wordsPerMinute": "Mots par minute",
     "dictations": "Dictées",
+    "timeSaved": "Temps gagné",
+    "timeSavedDetail": "par rapport à une frappe à {{wpm}} MPM",
     "allTime": "Depuis le début",
     "days_one": "{{count}} jour",
     "days_other": "{{count}} jours",
@@ -3861,8 +3886,16 @@
       "disabled": "Le classement est désactivé",
       "leave": "Quitter les classements",
       "leavePending": "Vous quitterez les classements dès votre retour en ligne.",
-      "allTime": "Depuis toujours",
-      "thisWeek": "Cette semaine",
+      "choosePeriod": "Choisir une période",
+      "ranges": {
+        "today": "Aujourd'hui",
+        "last_7_days": "7 derniers jours",
+        "last_4_weeks": "4 dernières semaines",
+        "last_6_months": "6 derniers mois",
+        "month_to_date": "Mois en cours",
+        "quarter_to_date": "Trimestre en cours",
+        "all": "Depuis toujours"
+      },
       "wpmValue": "{{count}} MPM",
       "dayValue_one": "{{count}} jour",
       "dayValue_other": "{{count}} jours",
@@ -4508,6 +4541,9 @@
       "transcriptEmptyTitle": "Pas encore de transcription",
       "transcriptEmptyDescription": "Lancez un enregistrement et tout ce qui est dit apparaîtra ici.",
       "startRecording": "Démarrer l'enregistrement",
+      "retryingConnection": "Reconnexion en cours pour démarrer la transcription…",
+      "connectionStartFailed": "La transcription n’a pas démarré. Vérifiez votre connexion et réessayez.",
+      "retryConnection": "Se reconnecter",
       "generateSummary": "Générer un résumé IA",
       "generateWithTemplate": "Générer avec {{template}}",
       "startWriting": "Commencez à écrire...",
@@ -4780,6 +4816,21 @@
       "disabledByOrg": "L’importation de fichiers audio est désactivée par votre organisation."
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "Choisissez comment transcrire cette note",
+        "missing": "{{model}} n’est plus installé. L’enregistrement n’a pas démarré.",
+        "availableAgain": "{{model}} est de nouveau disponible. L’enregistrement n’a pas démarré.",
+        "inventoryError": "Impossible de vérifier les modèles installés. L’enregistrement n’a pas démarré.",
+        "installedModels": "Modèles installés",
+        "languages": "Langues prises en charge : {{total}}",
+        "recordWith": "Enregistrer avec {{model}}",
+        "dictation": "Déjà installé et utilisé pour la dictée. Ce modèle sera utilisé pour l’enregistrement de notes.",
+        "local": "Déjà installé. Ce modèle sera utilisé pour l’enregistrement de notes.",
+        "cloud": "Utiliser le cloud pour cet enregistrement",
+        "cloudDisclosure": "L’audio de cet enregistrement sera envoyé à OpenWhispr pour transcription.",
+        "download": "Télécharger un modèle local",
+        "choose": "Choisir la transcription"
+      },
       "title": "Notes de réunion",
       "description": "Transcriptions et résumés structurés",
       "back": "Retour",
@@ -4792,6 +4843,12 @@
       "systemAudioSilent": {
         "title": "Aucun son de réunion détecté pour le moment",
         "description": "Seul votre microphone a capté du son jusqu'à présent. Vous êtes en visioconférence ? Vérifiez que le son de la réunion est diffusé sur cet ordinateur et qu'il n'est pas coupé. Vous enregistrez en présentiel ? Vous pouvez ignorer ce message : votre microphone capte la salle."
+      },
+      "micInput2": {
+        "title": "Votre microphone est peut-être sur l’entrée 2",
+        "description": "L’entrée 1 est silencieuse alors que l’entrée 2 capte de la voix. Passer l’enregistrement de notes sur l’entrée 2 ?",
+        "switch": "Passer à l’entrée 2",
+        "keep": "Garder l’entrée 1"
       },
       "systemAudioInterrupted": {
         "title": "Son de la réunion interrompu",
@@ -5399,6 +5456,8 @@
     "redownloadNeededDescription": "Cette version d'OpenWhispr ne peut pas utiliser votre pack GPU installé. Retéléchargez-le pour réactiver l'accélération GPU.",
     "redownloadButton": "Retélécharger le pack GPU",
     "downloadFailed": "Impossible de télécharger le pack GPU.",
+    "removeFailed": "Impossible de supprimer tous les fichiers {{backend}} : l'accélération {{backend}} est donc désactivée. Pour libérer l'espace, quittez OpenWhispr et supprimez ce dossier :",
+    "blockedByWindows": "Windows a bloqué ce fichier. Le Contrôle intelligent des applications, une stratégie de contrôle des applications ou un antivirus peuvent bloquer les packs GPU téléchargés.",
     "remove": "Supprimer",
     "dismiss": "Pas maintenant",
     "cancel": "Annuler"

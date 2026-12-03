@@ -2,21 +2,9 @@
 // The app checks again because a stolen signing key skips CI, and the signature would then
 // be all that stands between a catalog and every install. The registry's reader already
 // limits downloads to huggingface.co and three GitHub owners, so publishers are checked here
-// for Hugging Face. Copied from registry/trusted-publishers.json: a model from a newer
-// publisher reaches installs from the app release that lists it.
-const TRUSTED_HF_PUBLISHERS = new Set([
-  "LiquidAI",
-  "Qwen",
-  "ai-babai",
-  "bartowski",
-  "ggerganov",
-  "ggml-org",
-  "google",
-  "mistralai",
-  "mradermacher",
-  "oruk",
-  "unsloth",
-]);
+// for Hugging Face. The app ships the publisher list approved for its own release.
+const { huggingFace } = require("../../model-registry/registry/trusted-publishers.json");
+const TRUSTED_HF_PUBLISHERS = new Set(huggingFace);
 
 const LOCATION_FIELDS = [
   "hfRepo",

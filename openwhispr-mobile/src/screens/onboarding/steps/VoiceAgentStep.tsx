@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Keyboard, PlatformColor, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import {
+  Keyboard,
+  PlatformColor,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+  type TextInputInstance,
+} from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -65,7 +73,7 @@ export function VoiceAgentStep(): ReactElement {
   const isGuest = useAuthStore((state) => state.isGuest);
   // As on the dictation step: a guest, or a device with account history, never gets a session here.
   const [noHistory] = useState(() => !hasRealAccountHistory());
-  const input = useRef<TextInput>(null);
+  const input = useRef<TextInputInstance>(null);
   const draftsReady = useRef(0);
   const lastDraftAt = useRef<string | undefined>(undefined);
   // Once a draft is inserted the step is finished, so a later agent error (another regenerate, a

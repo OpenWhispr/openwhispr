@@ -58,6 +58,9 @@ test("Prompt Studio preserves agent policy and default versus edited cleanup sem
           if (source.endsWith("/utils/logger")) return "\0prompt-studio-logger";
           if (source.endsWith("/config/prompts")) return "\0prompt-studio-prompts";
           if (source.endsWith("/stores/settingsStore")) return "\0prompt-studio-settings";
+          if (source.endsWith("/stores/enterpriseIdentityStore")) {
+            return "\0prompt-studio-enterprise-identity";
+          }
           if (source.endsWith("/utils/languageSupport")) return "\0prompt-studio-language";
           if (source.endsWith("/utils/snippets")) return "\0prompt-studio-snippets";
           if (source.endsWith("/helpers/dictationAgentInference")) {
@@ -187,6 +190,9 @@ test("Prompt Studio preserves agent policy and default versus edited cleanup sem
               export const selectIsCloudDictationAgentMode = () => true;
               export const selectIsCloudTranslationMode = () => true;
             `;
+          }
+          if (id === "\0prompt-studio-enterprise-identity") {
+            return `export function useManagedScopeResolution() { return { kind: "manual" }; }`;
           }
           if (id === "\0prompt-studio-language") {
             return `export function getLanguageLabel(value) { return value; }`;

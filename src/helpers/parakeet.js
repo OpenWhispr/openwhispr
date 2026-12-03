@@ -1,3 +1,4 @@
+const { canLaunchSpeechDecoder } = require("../utils/serverUtils");
 const {
   runLocalModelOperation,
   isLocalModelPolicyRefusal,
@@ -9,6 +10,7 @@ const fs = require("fs");
 const fsPromises = require("fs").promises;
 const path = require("path");
 const debugLogger = require("./debugLogger");
+const { listSpeechModelInventory } = require("./localTranscriptionModels");
 const { runSystemTar } = require("./systemTar");
 const {
   downloadFile,
@@ -22,12 +24,19 @@ const {
 const { validateModelArchive, extractModelArchive } = require("./modelArchiveIntegrity");
 const ParakeetServerManager = require("./parakeetServer");
 const {
+  isAppleSiliconMac,
+  getCoreMlModelSpec,
+  getCoreMlModelDir,
+} = require("./parakeetCoreMlCatalog");
+const { downloadCoreMlModel } = require("./parakeetCoreMlDownloader");
+const {
   rememberInstalledModel,
   forgetInstalledModels,
   pruneInstalledModels,
 } = require("./installedModels");
-const { getModelsDirForService } = require("./modelDirUtils");
+const { getModelsDirForService, isModelFileReadable } = require("./modelDirUtils");
 const { assertParakeetSupported, getParakeetCapability } = require("./parakeetCapability");
+const { parakeetDownloadSpace } = require("../models/parakeetDownload.ts");
 
 const {
   registryData: modelRegistryData,
@@ -36,8 +45,10 @@ const {
 const {
   getModelRuntime,
   getRequiredModelFiles,
+  getModelType,
   isSherpaLocalProvider,
 } = require("./parakeetModelInfo");
+const { installBundle, discardStaging, stagedBytes } = require("./qwen3AsrBundle");
 
 // Room a download reserves: the archive plus its unpacked model while both exist.
 const PARAKEET_DISK_SPACE_FACTOR = 2.5;
@@ -96,17 +107,20 @@ function createParakeetDownload(model, report) {
   return download;
 }
 
-async function prepareDownloadDirectory(modelsDir, modelConfig) {
+async function prepareDownloadDirectory(modelPath, modelConfig, modelType) {
+  const modelsDir = path.dirname(modelPath);
   await fsPromises.mkdir(modelsDir, { recursive: true });
-  // Raw files move into place on the same volume; archives also need extraction space.
-  const rawModelBytes = Math.ceil(modelConfig.sizeMb * 1_000_000);
-  const space = modelConfig.tokensSha256
-    ? await checkDiskSpace(modelsDir, rawModelBytes)
-    : await checkDiskSpace(modelsDir, modelConfig.size * PARAKEET_DISK_SPACE_FACTOR);
+  const alreadyStaged = modelType === "qwen3-asr" ? await stagedBytes(modelPath) : 0;
+  // CTC files move into place on the same volume; its model and tokens are separate files.
+  const requiredBytes = modelConfig.tokensSha256
+    ? Math.ceil(modelConfig.sizeMb * 1_000_000)
+    : Math.max(
+        0,
+        parakeetDownloadSpace(modelConfig.size, modelType, PARAKEET_DISK_SPACE_FACTOR) -
+          alreadyStaged
+      );
+  const space = await checkDiskSpace(modelsDir, requiredBytes);
   if (!space.ok) {
-    const requiredBytes = modelConfig.tokensSha256
-      ? rawModelBytes
-      : modelConfig.size * PARAKEET_DISK_SPACE_FACTOR;
     throw new Error(
       `Not enough disk space to install model. Need ~${Math.round(requiredBytes / 1_000_000)}MB, ` +
         `only ${Math.round(space.availableBytes / 1_000_000)}MB available.`
@@ -193,16 +207,41 @@ class ParakeetManager {
   }
 
   isModelDownloaded(modelName) {
-    return this.serverManager.isModelDownloaded(modelName);
+    this.validateModelName(modelName);
+    return this.serverManager.isModelDownloaded(modelName, isModelFileReadable);
+  }
+
+  _getDirectorySize(dirPath) {
+    let total = 0;
+    try {
+      for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+        const full = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) total += this._getDirectorySize(full);
+        else if (entry.isFile()) total += fs.statSync(full).size;
+      }
+    } catch {}
+    return total;
   }
 
   // Cohere models keep their weights in encoder.int8.onnx.data; transducers in
-  // encoder.int8.onnx and GigaAM in model.int8.onnx. Used as the reported on-disk size of a model.
+  // encoder.int8.onnx, GigaAM in model.int8.onnx, and CoreML bundles in coreml/.
   _getModelWeightsSize(modelDir) {
+    const modelName = path.basename(modelDir);
+    if (getModelType(modelName) === "qwen3-asr") {
+      return getRequiredModelFiles(modelName).reduce(
+        (bytes, file) =>
+          bytes + (fs.statSync(path.join(modelDir, file), { throwIfNoEntry: false })?.size || 0),
+        0
+      );
+    }
     for (const file of ["encoder.int8.onnx.data", "encoder.int8.onnx", "model.int8.onnx"]) {
       try {
         return fs.statSync(path.join(modelDir, file)).size;
       } catch {}
+    }
+    const coreMlDir = getCoreMlModelDir(modelDir);
+    if (fs.existsSync(coreMlDir)) {
+      return this._getDirectorySize(coreMlDir);
     }
     return 0;
   }
@@ -216,7 +255,7 @@ class ParakeetManager {
       isSherpaLocalProvider(localTranscriptionProvider) &&
       parakeetModel &&
       getRunnableSpeechModel("parakeetModels", parakeetModel) &&
-      this.serverManager.isAvailable(getModelRuntime(parakeetModel))
+      this.serverManager.isAvailable(getModelRuntime(parakeetModel), parakeetModel)
     ) {
       if (this.serverManager.isModelDownloaded(parakeetModel)) {
         debugLogger.info("Pre-warming parakeet server", { model: parakeetModel });
@@ -291,11 +330,16 @@ class ParakeetManager {
   }
 
   async logDependencyStatus() {
+    const coreMlPath = this.serverManager?.coreMlServer?.getBinaryPath() || null;
     const status = {
       sherpaOnnx: {
         available: this.serverManager.hasAnyWsBinary(),
         path:
           this.serverManager.getBinaryPath("offline") || this.serverManager.getBinaryPath("online"),
+      },
+      coreMl: {
+        available: Boolean(coreMlPath),
+        path: coreMlPath,
       },
       models: [],
     };
@@ -324,9 +368,10 @@ class ParakeetManager {
     debugLogger.info(`[Parakeet] Models: ${modelsStatus}`);
   }
 
-  async checkInstallation() {
-    const binaryPath =
-      this.serverManager.getBinaryPath("offline") || this.serverManager.getBinaryPath("online");
+  async checkInstallation(verifyRuntime) {
+    const offlinePath = this.serverManager.getBinaryPath("offline");
+    const onlinePath = this.serverManager.getBinaryPath("online");
+    const binaryPath = offlinePath || onlinePath;
     const capability = getParakeetCapability();
 
     if (!capability.supported) {
@@ -341,7 +386,19 @@ class ParakeetManager {
       return { installed: false, working: false, supported: true };
     }
 
-    return { installed: true, working: true, supported: true, path: binaryPath };
+    const runtimes = { offline: Boolean(offlinePath), online: Boolean(onlinePath) };
+    if (verifyRuntime === "offline" || verifyRuntime === "online") {
+      runtimes[verifyRuntime] = await canLaunchSpeechDecoder(
+        verifyRuntime === "offline" ? offlinePath : onlinePath
+      );
+    }
+    return {
+      installed: true,
+      working: runtimes.offline || runtimes.online,
+      supported: true,
+      runtimes,
+      path: binaryPath,
+    };
   }
 
   async startServer(modelName, language) {
@@ -431,7 +488,7 @@ class ParakeetManager {
     assertParakeetSupported();
     // An unknown model has no engine metadata; guessing one could run the wrong decoder.
     this.validateModelName(model);
-    const serverAvailable = this.serverManager.isAvailable(getModelRuntime(model));
+    const serverAvailable = this.serverManager.isAvailable(getModelRuntime(model), model);
 
     debugLogger.logSTTPipeline("transcribeLocalParakeet - start", {
       options,
@@ -536,7 +593,7 @@ class ParakeetManager {
     const modelPath = this.getModelPath(modelName);
     const modelsDir = this.getModelsDir();
 
-    if (this.serverManager.isModelDownloaded(modelName)) {
+    if (this.serverManager.isModelDownloaded(modelName, isModelFileReadable)) {
       rememberInstalledModel("parakeetModels", "", modelName);
       return { model: modelName, downloaded: true, path: modelPath, success: true };
     }
@@ -545,31 +602,54 @@ class ParakeetManager {
       throw createDownloadInProgressError(modelName, this.currentDownloadProcess.model);
     }
 
+    const coreMlSpec =
+      isAppleSiliconMac() && this.serverManager.coreMlServer?.isAvailable()
+        ? getCoreMlModelSpec(modelName)
+        : null;
+    if (coreMlSpec) {
+      return this._downloadCoreMlParakeetModel(modelName, modelPath, coreMlSpec, progressCallback);
+    }
+
     const download = createParakeetDownload(modelName, progressCallback);
     const unbindPolicy = bindLocalModelDownload(this, download.abort);
     this.currentDownloadProcess = download;
     const archivePath = path.join(modelsDir, `${modelName}.tar.bz2`);
+    const modelType = getModelType(modelName);
     try {
-      await prepareDownloadDirectory(modelsDir, modelConfig);
+      await prepareDownloadDirectory(modelPath, modelConfig, modelType);
       let fresh = true;
       if (modelConfig.tokensSha256) {
         await this._downloadCtcFiles(modelPath, modelConfig, download);
+      } else if (modelType === "qwen3-asr") {
+        await installBundle(modelConfig, modelPath, {
+          download: downloadFile,
+          signal: download.signal,
+          onProgress: download.onProgress,
+          beforePublish: () => {
+            assertLocalModelOperation(this);
+            download.startInstalling();
+          },
+        });
       } else {
         fresh = await this._installModelArchive(archivePath, modelConfig, download);
       }
       const manifestConfig = fresh && !download.signal.aborted ? modelConfig : null;
       return this._finishModelInstall(modelName, modelPath, progressCallback, manifestConfig);
     } catch (error) {
-      await this._handleDownloadFailure(error, download, archivePath);
+      const discard =
+        modelType === "qwen3-asr"
+          ? () => discardStaging(modelPath)
+          : () => fsPromises.unlink(archivePath);
+      await this._handleDownloadFailure(error, download.signal, discard);
     } finally {
       unbindPolicy();
       if (this.currentDownloadProcess === download) this.currentDownloadProcess = null;
     }
   }
 
-  async _handleDownloadFailure(error, download, archivePath) {
+  async _handleDownloadFailure(error, signal, discard = null) {
     // A revocation reaches the transfer and the archive check as an abort.
-    if (error.isAbort || download.signal.aborted) {
+    if (error.isAbort || signal.aborted) {
       try {
         assertLocalModelOperation(this);
       } catch (policyRefusal) {
@@ -578,8 +658,8 @@ class ParakeetManager {
     }
     // A policy revocation says nothing about the archive, and it may be allowed again.
     if (isLocalModelPolicyRefusal(error)) throw error;
-    if (error.isAbort || download.signal.aborted) {
-      await fsPromises.unlink(archivePath).catch(() => {});
+    if (error.isAbort || signal.aborted) {
+      await discard?.().catch(() => {});
       throw Object.assign(new Error("Download interrupted by user"), {
         code: "DOWNLOAD_CANCELLED",
       });
@@ -662,7 +742,7 @@ class ParakeetManager {
     // serving (or starting) another model — e.g. mid-dictation.
     const serverStatus = this.serverManager.getServerStatus();
     if (
-      this.serverManager.isAvailable(getModelRuntime(modelName)) &&
+      this.serverManager.isAvailable(getModelRuntime(modelName), modelName) &&
       !serverStatus.running &&
       !serverStatus.starting
     ) {
@@ -687,6 +767,68 @@ class ParakeetManager {
 
     rememberInstalledModel("parakeetModels", "", modelName);
     return { model: modelName, downloaded: true, path: modelPath, success: true };
+  }
+
+  async _downloadCoreMlParakeetModel(modelName, modelPath, spec, progressCallback = null) {
+    const modelsDir = this.getModelsDir();
+    const { signal, abort } = createDownloadSignal();
+    const unbindPolicy = bindLocalModelDownload(this, abort);
+    const downloadProcess = {
+      abort,
+      model: modelName,
+      phase: "progress",
+      percentage: 0,
+      downloadedBytes: 0,
+      totalBytes: spec.expectedSizeBytes || 0,
+    };
+    this.currentDownloadProcess = downloadProcess;
+
+    try {
+      await fsPromises.mkdir(modelsDir, { recursive: true });
+      const spaceCheck = await checkDiskSpace(
+        modelsDir,
+        (spec.expectedSizeBytes || 600_000_000) * PARAKEET_DISK_SPACE_FACTOR
+      );
+      if (!spaceCheck.ok) {
+        throw new Error(
+          `Not enough disk space to download and install CoreML model. Need ~${Math.round(((spec.expectedSizeBytes || 600_000_000) * PARAKEET_DISK_SPACE_FACTOR) / 1_000_000)}MB, ` +
+            `only ${Math.round(spaceCheck.availableBytes / 1_000_000)}MB available.`
+        );
+      }
+
+      await downloadCoreMlModel({
+        modelName,
+        modelDir: modelPath,
+        spec,
+        signal,
+        onProgress: (downloadedBytes, totalBytes) => {
+          const pct =
+            totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
+          downloadProcess.percentage = pct;
+          downloadProcess.downloadedBytes = downloadedBytes;
+          downloadProcess.totalBytes = totalBytes;
+          if (progressCallback) {
+            progressCallback({
+              type: "progress",
+              model: modelName,
+              downloaded_bytes: downloadedBytes,
+              total_bytes: totalBytes,
+              percentage: pct,
+            });
+          }
+        },
+      });
+
+      const installed = this._finishModelInstall(modelName, modelPath, progressCallback);
+      return { ...installed, backend: "coreml-ane" };
+    } catch (error) {
+      await this._handleDownloadFailure(error, signal);
+    } finally {
+      unbindPolicy();
+      if (this.currentDownloadProcess === downloadProcess) {
+        this.currentDownloadProcess = null;
+      }
+    }
   }
 
   async _saveModelManifest(modelConfig, modelPath) {
@@ -839,7 +981,7 @@ class ParakeetManager {
       totalBytes: activeDownload ? this.currentDownloadProcess.totalBytes : 0,
     };
 
-    if (this.serverManager.isModelDownloaded(modelName)) {
+    if (this.serverManager.isModelDownloaded(modelName, isModelFileReadable)) {
       const sizeBytes = this._getModelWeightsSize(modelPath);
       return {
         model: modelName,
@@ -856,19 +998,7 @@ class ParakeetManager {
   }
 
   async listParakeetModels() {
-    const models = getValidModelNames();
-    const modelInfo = [];
-
-    for (const model of models) {
-      const status = await this.checkModelStatus(model);
-      modelInfo.push(status);
-    }
-
-    return {
-      models: modelInfo,
-      cache_dir: this.getModelsDir(),
-      success: true,
-    };
+    return listSpeechModelInventory(this, getValidModelNames());
   }
 
   async deleteParakeetModel(modelName) {
@@ -932,12 +1062,14 @@ class ParakeetManager {
   }
 
   async getDiagnostics() {
+    const coreMlPath = this.serverManager?.coreMlServer?.getBinaryPath() || null;
     const diagnostics = {
       platform: process.platform,
       arch: process.arch,
       resourcesPath: process.resourcesPath || null,
       isPackaged: !!process.resourcesPath && !process.resourcesPath.includes("node_modules"),
       sherpaOnnx: { available: false, path: null },
+      coreMl: { available: Boolean(coreMlPath), path: coreMlPath },
       modelsDir: this.getModelsDir(),
       models: [],
     };

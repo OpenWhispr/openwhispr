@@ -183,6 +183,29 @@
     },
     "modelCardUrl": "https://huggingface.co/oruk/orukeet"
   },
+  "oruk-fourier-2b": {
+    "name": "Fourier 2B",
+    "description": "Experimental on-device English dictation. Noncommercial use under CC BY-NC 4.0.",
+    "size": "2.41 GB",
+    "sizeMb": 2410,
+    "expectedSizeBytes": 2409908809,
+    "language": "en",
+    "supportedLanguages": [
+      "en"
+    ],
+    "runtime": "offline",
+    "modelType": "qwen3-asr",
+    "downloadUrl": "https://huggingface.co/oruk/oruk-fourier-2b/resolve/3fda023e157ce7986f137f76fcf326ed6e08fa73/onnx/sherpa-int8/SHA256SUMS",
+    "sha256": "f327beacfa4f04f2f08667b302b5853f9de89005f5f4a9f8d54c426794d43cad",
+    "extractDir": "oruk-fourier-2b",
+    "organization": {
+      "id": "oruk",
+      "name": "Oruk"
+    },
+    "modelCardUrl": "https://huggingface.co/oruk/oruk-fourier-2b",
+    "license": "CC-BY-NC-4.0",
+    "minAppVersion": "1.12.3"
+  },
   "gigaam-v4-ctc": {
     "name": "GigaAM v4 CTC",
     "description": "English and Russian speech recognition with punctuation",
@@ -197,7 +220,7 @@
     ],
     "runtime": "offline",
     "modelType": "gigaam-ctc",
-    "minAppVersion": "1.12.3",
+    "minAppVersion": "1.12.4",
     "extractDir": "gigaam-v4-ctc-int8",
     "downloadUrl": "https://huggingface.co/ai-babai/gigaam-v4-onnx/resolve/b383b237364db47ff2e0682cde51be5396c97b7b/ctc-e2e/model.int8.onnx",
     "sha256": "0f61ec8ca69517cb68e24531c5000053b80ab84cf7071cc294571edfae493462",

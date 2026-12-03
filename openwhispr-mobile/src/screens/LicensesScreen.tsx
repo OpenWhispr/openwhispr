@@ -1,6 +1,7 @@
 import React from 'react';
 import { ScrollView, View, Pressable, Linking } from 'react-native';
 import { Text } from '@/components/ui/Text';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 interface LicenseEntry {
   name: string;
@@ -74,7 +75,7 @@ export default function LicensesScreen() {
     <ScrollView
       className="flex-1 bg-systemBackground"
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
+      contentContainerStyle={[readableColumn, { padding: 16, paddingBottom: 32 }]}
     >
       <Text className="mb-4 px-1 text-sm text-secondaryLabel">
         OpenWhispr's on-device intelligence is built on these open models, libraries and language
