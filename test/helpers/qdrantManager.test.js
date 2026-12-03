@@ -221,24 +221,19 @@ test("a final startup timeout stops qdrant even before an index is attached", as
   assert.deepEqual(state.pidFileOps.at(-1), ["clear", "qdrant"]);
 });
 
-test("a qdrant port whose listener the OS can't name is not used", async (t) => {
+test("a qdrant port whose listener the OS still can't name at the deadline is trusted", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const { manager, state } = loadManager();
   t.after(() => manager.stop());
   state.portOwner = "unknown";
 
-  // Asked again until the startup deadline, which fails the start closed
-  const rejected = assert.rejects(manager.start(), { portOwnerUnverified: true });
+  // Asked again until the startup deadline, which then trusts the health answer
+  const started = manager.start();
   await flushPromises();
   t.mock.timers.tick(30000);
-  await rejected;
+  await started;
   assert.ok(state.ownerChecks.length >= 1);
-  assert.equal(manager.isReady(), false);
-  assert.equal(manager.getStatus().running, false);
-  assert.deepEqual(state.pidFileOps, [
-    ["write", "qdrant", 1001],
-    ["clear", "qdrant"],
-  ]);
+  assert.equal(manager.isReady(), true);
 });
 
 test("restarts the sidecar after sustained health-check failures", async (t) => {
@@ -498,19 +493,15 @@ test("a port-owner lookup that fails once does not fail the qdrant start", async
   assert.equal(state.ownerChecks.length, 2);
 });
 
-test("a qdrant port-owner lookup tool that can't run fails the start at once", async (t) => {
+test("a qdrant port-owner lookup tool that can't run trusts the health answer at once", async (t) => {
   const { manager, state } = loadManager();
   t.after(() => manager.stop());
   // netstat blocked by policy, or lsof missing: asking again won't help
   state.portOwner = "unavailable";
 
-  await assert.rejects(manager.start(), {
-    portOwnerUnverified: true,
-    portOwnerToolUnavailable: true,
-  });
+  await manager.start();
   assert.equal(state.ownerChecks.length, 1);
-  assert.equal(manager.isReady(), false);
-  assert.equal(manager.getStatus().running, false);
+  assert.equal(manager.isReady(), true);
 });
 
 // An "unknown" from a poll where the port answered must not outlive that answer
@@ -537,5 +528,4 @@ test("an early unknown port owner doesn't decide a later qdrant timeout", async 
   const error = await failure;
   assert.ok(healthChecks >= 2);
   assert.match(error?.message ?? "", /qdrant failed to start within/);
-  assert.equal(error.portOwnerUnverified, undefined);
 });

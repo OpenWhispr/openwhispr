@@ -110,8 +110,8 @@ test(
     const intruder = await listenInTheWay(port);
     t.after(() => intruder.server.close());
 
-    // The real server then can't bind the port and exits
-    await assert.rejects(started, /whisper-server process died during startup: couldn't bind/);
+    // Either the ownership check sees the intruder, or the real server can't bind
+    await assert.rejects(started, { portConflict: true });
     assert.equal(manager.ready, false);
     await assert.rejects(manager.transcribe(pcm16Mono16kWav()), /not running/);
     assert.equal(
@@ -143,33 +143,29 @@ test(
   }
 );
 
-test("a port whose listener the OS can't name is not used", unixOnly, async (t) => {
-  const { manager, modelPath } = setUp(t);
-  // Something answers, but the OS can't say who listens there
-  manager.checkHealth = async () => true;
-  manager.checkPortOwner = async () => "unknown";
-  // Asked again on every poll until the startup deadline, shortened here
-  const waitForReady = manager.waitForReady.bind(manager);
-  manager.waitForReady = (getProcessInfo) => waitForReady(getProcessInfo, 300);
-  const spawned = [];
-  const doStart = manager._doStart.bind(manager);
-  manager._doStart = (path_, options) => {
-    spawned.push(options);
-    return doStart(path_, options);
-  };
-  const fallbacks = [];
-  manager.on("gpu-fallback", (payload) => fallbacks.push(payload));
-  manager.on("cuda-fallback", (payload) => fallbacks.push(payload));
+test(
+  "a port whose listener the OS still can't name at the deadline is trusted",
+  unixOnly,
+  async (t) => {
+    const { manager, modelPath } = setUp(t);
+    // Something answers, but the OS can't say who listens there
+    manager.checkHealth = async () => true;
+    manager.checkPortOwner = async () => "unknown";
+    // Asked again on every poll until the startup deadline, shortened here
+    const waitForReady = manager.waitForReady.bind(manager);
+    manager.waitForReady = (getProcessInfo) => waitForReady(getProcessInfo, 300);
+    const spawned = [];
+    const doStart = manager._doStart.bind(manager);
+    manager._doStart = (path_, options) => {
+      spawned.push(options);
+      return doStart(path_, options);
+    };
 
-  await assert.rejects(manager.start(modelPath, { useVulkan: true }), {
-    portOwnerUnverified: true,
-  });
-  assert.equal(manager.ready, false);
-  assert.equal(manager.process, null);
-  // Not a GPU failure: nothing is held against the GPU, and no CPU server is tried
-  assert.equal(spawned.length, 1);
-  assert.deepEqual(fallbacks, []);
-});
+    await manager.start(modelPath);
+    assert.equal(manager.ready, true);
+    assert.equal(spawned.length, 1);
+  }
+);
 
 test("a port-owner lookup that fails once does not fail the start", unixOnly, async (t) => {
   const { manager, modelPath } = setUp(t);
@@ -189,22 +185,19 @@ test("a port-owner lookup that fails once does not fail the start", unixOnly, as
   assert.equal(result.text, "from the server");
 });
 
-test("a port-owner lookup tool that can't run fails the start at once", unixOnly, async (t) => {
-  const { manager, modelPath } = setUp(t);
-  manager.checkHealth = async () => true;
-  // netstat blocked by policy, or lsof missing: asking again won't help
-  manager.checkPortOwner = async () => "unavailable";
-  const fallbacks = [];
-  manager.on("gpu-fallback", (payload) => fallbacks.push(payload));
-  const startedAt = Date.now();
+test(
+  "a port-owner lookup tool that can't run trusts the health answer at once",
+  unixOnly,
+  async (t) => {
+    const { manager, modelPath } = setUp(t);
+    manager.checkHealth = async () => true;
+    // netstat blocked by policy, or lsof missing: asking again won't help
+    manager.checkPortOwner = async () => "unavailable";
+    const startedAt = Date.now();
 
-  // The Vulkan startup deadline is 120 s; this fails long before it
-  await assert.rejects(manager.start(modelPath, { useVulkan: true }), {
-    portOwnerUnverified: true,
-    portOwnerToolUnavailable: true,
-  });
-  assert.ok(Date.now() - startedAt < 10000);
-  assert.equal(manager.ready, false);
-  assert.equal(manager.process, null);
-  assert.deepEqual(fallbacks, []);
-});
+    // Ready at once rather than at the startup deadline
+    await manager.start(modelPath);
+    assert.ok(Date.now() - startedAt < 10000);
+    assert.equal(manager.ready, true);
+  }
+);

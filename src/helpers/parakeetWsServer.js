@@ -18,7 +18,7 @@ const {
 const {
   getPortListenerOwnership,
   isLiveChild,
-  portOwnerUnverifiedError,
+  warnPortOwnerUnchecked,
 } = require("../utils/portListenerOwner");
 const { getSafeTempDir } = require("./safeTempDir");
 const { createAbortError } = require("./abortError");
@@ -257,7 +257,7 @@ class ParakeetWsServer {
           stopSignal.throwIfAborted();
           if (!hotwords || isLocalModelPolicyRefusal(error)) throw error;
           // The dictionary has nothing to do with who listens on the port
-          if (error.portOwnerUnverified || error.portShared) throw error;
+          if (error.portShared) throw error;
           // A dictionary sherpa cannot read must not cost local transcription.
           debugLogger.warn("parakeet-ws failed to start with hotwords, starting without them", {
             error: error.message,
@@ -486,7 +486,7 @@ class ParakeetWsServer {
     let owner = ready ? await this._checkPortOwner() : "none";
     stopSignal.throwIfAborted();
     // A slow or failed netstat/lsof call may succeed next time: ask again
-    // until the startup deadline, which then fails the start closed.
+    // until the startup deadline, then fall back to the ready line.
     while (
       owner === "unknown" &&
       this.process === child &&
@@ -511,9 +511,10 @@ class ParakeetWsServer {
     // wildcard listener), that process would get our loopback connections, so
     // the port must have no listener but this child.
     if (owner === "unknown" || owner === "unavailable") {
-      throw portOwnerUnverifiedError("parakeet-ws", owner);
-    }
-    if (owner !== "child") {
+      warnPortOwnerUnchecked(debugLogger, "parakeet-ws", port, owner);
+    } else if (owner === "none") {
+      throw new Error(`parakeet-ws reported ready but nothing listens on port ${port}`);
+    } else if (owner === "other") {
       debugLogger.warn("parakeet-ws port is shared with another process", { port: this.port });
       throw Object.assign(new Error("parakeet-ws shares its port with another process"), {
         portShared: true,

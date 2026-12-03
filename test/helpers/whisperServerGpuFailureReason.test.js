@@ -249,7 +249,7 @@ test("a CUDA bind failure after another listener answered does not disable the G
   const events = [];
   manager.on("cuda-fallback", (payload) => events.push(payload));
 
-  await assert.rejects(manager.start(modelPath, { useCuda: true }), /couldn't bind/);
+  await assert.rejects(manager.start(modelPath, { useCuda: true }), { portConflict: true });
   assert.equal(manager.ready, false);
   assert.equal(spawns.length, 1);
   assert.deepEqual(events, []);
@@ -263,20 +263,10 @@ test("a silent CUDA exit after a confirmed port conflict does not disable the GP
   assert.equal(spawns.length, 1);
 });
 
-test("a competing listener does not hide an explicit GPU failure", async (t) => {
-  const manager = cudaPortConflict(t, { stderr: CUDA_OUT_OF_MEMORY_STDERR, exit: { code: 1 } });
-
-  await manager.start(modelPath, { useCuda: true });
-  assert.equal(manager.useCuda, false);
-  assert.match(fallbackWarning().meta.reason, /out of memory/i);
-});
-
-test("a port still answered by another process at timeout is not a GPU failure", async (t) => {
+test("a port answered by another process fails at once, not as a GPU failure", async (t) => {
   const manager = cudaPortConflict(t);
-  const waitForReady = manager.waitForReady.bind(manager);
-  manager.waitForReady = (getProcessInfo) => waitForReady(getProcessInfo, 50);
 
-  await assert.rejects(manager.start(modelPath, { useCuda: true }), { portOwnerUnverified: true });
+  await assert.rejects(manager.start(modelPath, { useCuda: true }), { portConflict: true });
   assert.equal(manager.process, null);
   assert.equal(spawns.length, 1);
 });

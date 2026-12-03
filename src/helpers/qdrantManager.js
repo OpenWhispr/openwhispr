@@ -13,7 +13,7 @@ const {
 const {
   getPortListenerOwnership,
   isLiveChild,
-  portOwnerUnverifiedError,
+  warnPortOwnerUnchecked,
 } = require("../utils/portListenerOwner");
 const sidecarPidFile = require("./sidecarPidFile");
 const { waitForExit } = require("./sidecarReaper");
@@ -219,11 +219,10 @@ class QdrantManager extends EventEmitter {
         );
       }
 
-      // A lookup tool that can't run at all won't run on the next poll either.
-      if (owner === "unavailable") throw portOwnerUnverifiedError("qdrant", owner);
       // "unknown" keeps polling: a slow or failed netstat/lsof call may
-      // succeed next time. The deadline below fails the start closed.
-      if (owner === "child") {
+      // succeed next time. A lookup that can't run falls back to the health answer.
+      if (owner === "unavailable") warnPortOwnerUnchecked(debugLogger, "qdrant", port, owner);
+      if (owner === "child" || owner === "unavailable") {
         this.ready = true;
         debugLogger.debug("qdrant ready", {
           startupTimeMs: Date.now() - startTime,
@@ -235,7 +234,12 @@ class QdrantManager extends EventEmitter {
       await new Promise((resolve) => setTimeout(resolve, STARTUP_POLL_INTERVAL_MS));
     }
 
-    if (lastOwner === "unknown") throw portOwnerUnverifiedError("qdrant");
+    // Still unanswered at the deadline: fall back to the health answer.
+    if (lastOwner === "unknown") {
+      warnPortOwnerUnchecked(debugLogger, "qdrant", port, lastOwner);
+      this.ready = true;
+      return;
+    }
     throw new Error(`qdrant failed to start within ${STARTUP_TIMEOUT_MS}ms`);
   }
 

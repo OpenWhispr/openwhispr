@@ -94,12 +94,6 @@ test("port selection skips an existing IPv6 loopback listener", supported, (t) =
   checkBusyLoopback(t, "::1")
 );
 
-test(
-  "port selection skips a secondary macOS loopback address",
-  { skip: process.platform !== "darwin" },
-  (t) => checkBusyLoopback(t, "fe80::1%lo0")
-);
-
 test("a port another process listens on is not the child's", supported, async (t) => {
   const server = await listen();
   const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], {
@@ -223,7 +217,7 @@ test("macOS: every visible listener on the port must belong to the child", async
   const { calls, deps } = toolDeps("darwin", { stdout: "42\n" });
   assert.equal(await getPortListenerOwnership(8178, 42, deps), "child");
   assert.equal(calls[0].file, "/usr/sbin/lsof");
-  assert.deepEqual(calls[0].args, ["-nP", "-iTCP:8178", "-sTCP:LISTEN", "-t"]);
+  assert.deepEqual(calls[0].args, ["-nP", "-b", "-w", "-iTCP:8178", "-sTCP:LISTEN", "-t"]);
   assert.equal(await getPortListenerOwnership(8178, 43, deps), "other");
   const shared = toolDeps("darwin", { stdout: "42\n43\n" });
   assert.equal(await getPortListenerOwnership(8178, 42, shared.deps), "other");
@@ -313,29 +307,15 @@ test("a lookup tool that can't be run is unavailable; a slow or failing one is u
   }
 });
 
-test("the startup error says when the lookup tool itself can't run", async () => {
-  const { portOwnerUnverifiedError } = require("../../src/utils/portListenerOwner");
-  const error = portOwnerUnverifiedError("qdrant", "unavailable");
-  assert.equal(error.portOwnerUnverified, true);
-  assert.equal(error.portOwnerToolUnavailable, true);
-  assert.match(error.message, /can't be run/);
-  assert.equal(portOwnerUnverifiedError("qdrant", "unknown").portOwnerToolUnavailable, undefined);
-});
-
 test("no child or no way to ask is never the child's", async () => {
   assert.equal(await getPortListenerOwnership(8178, undefined), "unknown");
   assert.equal(await getPortListenerOwnership(8178, 42, { platform: "freebsd" }), "unknown");
 });
 
-test("the OS tool waits 5 s by default; a caller can ask for a shorter wait", async () => {
+test("the OS tool waits 5 s", async () => {
   const { calls, deps } = toolDeps("darwin", { stdout: "42\n" });
   await getPortListenerOwnership(8178, 42, deps);
-  await getPortListenerOwnership(8178, 42, { ...deps, timeoutMs: 1000 });
-  await getPortListenerOwnership(8178, 42, { ...deps, timeoutMs: undefined });
-  assert.deepEqual(
-    calls.map((call) => call.timeout),
-    [5000, 1000, 5000]
-  );
+  assert.equal(calls[0].timeout, 5000);
 });
 
 test("waitForChildClose resolves at close, or after its timeout", async () => {

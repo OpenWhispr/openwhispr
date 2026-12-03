@@ -14,10 +14,11 @@ const path = require("node:path");
 //   "other"   - something other than `pid` listens on the port
 //   "none"    - nothing listens on the port (or `pid` is gone)
 //   "unknown" - the OS could not be asked this time (a slow, failed or unreadable
-//               lookup); callers must not use the port, but may ask again
+//               lookup); callers may ask again
 //   "unavailable" - the lookup tool can't be run at all (missing, or blocked by
 //               permissions or an application-control policy); asking again
-//               won't help, so callers fail at once
+//               won't help
+// Callers that can't get an answer accept the health check, with a warning.
 const TOOL_TIMEOUT_MS = 5000;
 
 // Launch failures that persist: the tool is missing or not allowed to run.
@@ -134,7 +135,7 @@ function runTool(deps, file, args) {
         args,
         {
           windowsHide: true,
-          timeout: deps.timeoutMs ?? TOOL_TIMEOUT_MS,
+          timeout: TOOL_TIMEOUT_MS,
           maxBuffer: 16 * 1024 * 1024,
         },
         (error, stdout, stderr) =>
@@ -143,13 +144,9 @@ function runTool(deps, file, args) {
     } catch (error) {
       // spawn() throws, rather than reporting, launch errors it doesn't map
       // (Windows reports a blocked executable as UNKNOWN this way)
-      resolve({ error, stdout: "", stderr: "", launchThrew: true });
+      resolve({ error, stdout: "", stderr: "" });
     }
   });
-}
-
-function unrunnable(result) {
-  return Boolean(result.launchThrew || toolUnrunnable(result.error));
 }
 
 // Ask for every visible listener, including on other addresses and families.
@@ -157,11 +154,14 @@ function unrunnable(result) {
 async function macOwnership(port, pid, deps) {
   const result = await runTool(deps, "/usr/sbin/lsof", [
     "-nP",
+    // Don't block on a stale network mount; -w drops the warnings -b prints
+    "-b",
+    "-w",
     `-iTCP:${port}`,
     "-sTCP:LISTEN",
     "-t",
   ]);
-  if (unrunnable(result)) return "unavailable";
+  if (toolUnrunnable(result.error)) return "unavailable";
   const { error, stdout, stderr } = result;
   // lsof exits 1 without output when nothing matched. Terse output is one PID per line.
   if (error) return error.code === 1 && !stdout.trim() && !stderr.trim() ? "none" : "unknown";
@@ -176,7 +176,7 @@ async function windowsOwnership(port, pid, deps) {
   const result = await runTool(deps, path.win32.join(systemRoot, "System32", "NETSTAT.EXE"), [
     "-ano",
   ]);
-  if (unrunnable(result)) return "unavailable";
+  if (toolUnrunnable(result.error)) return "unavailable";
   const { error, stdout } = result;
   if (error) return "unknown";
   return ownershipOf(parseNetstatListeners(stdout, port), (owner) => owner === pid);
@@ -190,7 +190,6 @@ async function getPortListenerOwnership(port, pid, overrides = {}) {
     readdirSync: fs.readdirSync,
     readlinkSync: fs.readlinkSync,
     execFile: childProcess.execFile,
-    timeoutMs: TOOL_TIMEOUT_MS,
     ...overrides,
   };
   if (!Number.isInteger(port) || port <= 0 || !Number.isInteger(pid) || pid <= 0) {
@@ -206,26 +205,19 @@ async function getPortListenerOwnership(port, pid, overrides = {}) {
   return "unknown";
 }
 
-// Thrown when a sidecar answers but the OS can't say who listens on its port.
-// `owner` "unavailable" means the lookup tool itself can't be run.
-function portOwnerUnverifiedError(name, owner) {
-  const reason =
-    owner === "unavailable"
-      ? ": the system tool that lists listening ports (netstat or lsof) can't be run"
-      : "";
-  const error = new Error(
-    `could not confirm that ${name} is the process listening on its port${reason}`
-  );
-  error.portOwnerUnverified = true;
-  if (owner === "unavailable") error.portOwnerToolUnavailable = true;
-  return error;
+// The port answered but its listener couldn't be named: accept it as main did.
+function warnPortOwnerUnchecked(logger, name, port, owner) {
+  logger.warn(`could not check which process listens on ${name}'s port; trusting its answer`, {
+    port,
+    owner,
+  });
 }
 
 module.exports = {
   isLiveChild,
   waitForChildClose,
   getPortListenerOwnership,
-  portOwnerUnverifiedError,
+  warnPortOwnerUnchecked,
   parseProcNetTcpListeners,
   parseNetstatListeners,
 };

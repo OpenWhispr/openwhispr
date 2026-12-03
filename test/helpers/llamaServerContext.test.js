@@ -989,7 +989,7 @@ test("a final startup timeout stops the live llama child before a retry", async 
   assert.equal(manager.ready, true);
 });
 
-test("a llama-server port whose listener the OS can't name is not used", async (t) => {
+test("a llama-server port whose listener the OS still can't name at the deadline is trusted", async (t) => {
   const manager = new LlamaServerManager();
   manager._buildEnv = () => ({});
   manager.findAvailablePort = async () => 8221;
@@ -1014,13 +1014,10 @@ test("a llama-server port whose listener the OS can't name is not used", async (
   t.after(() => manager.process?.kill("SIGKILL"));
   const baseArgs = manager._buildBaseArgs("/models/main.gguf", 8221, {});
 
-  await assert.rejects(manager._startWithGpuFallback(BINARIES, baseArgs, {}), {
-    portOwnerUnverified: true,
-  });
-  // No other backend is tried, and the server is not left running
+  // The health answer stands once the deadline runs out, as before the check
+  await manager._startWithGpuFallback(BINARIES, baseArgs, {});
   assert.deepEqual(spawned, [BINARIES.vulkan]);
-  assert.equal(manager.process, null);
-  assert.equal(manager.ready, false);
+  assert.equal(manager.ready, true);
 });
 
 test("usableContextSize reports the window the server actually has", async () => {
@@ -1355,48 +1352,24 @@ test("a port-owner lookup that fails once does not fail the llama start", async 
   assert.deepEqual(answers, []);
 });
 
-function portTakenLadder(takenAttempts) {
+test("a llama port another process holds fails the start without blaming the GPU", async () => {
   const { manager, attempts, baseArgs, options } = makeLadder(() => false);
-  const ports = [];
-  manager._startWithBinary = async (binary, args) => {
-    const port = Number(args[args.indexOf("--port") + 1]);
-    attempts.push({ binary, port });
-    ports.push(port);
-    if (attempts.length <= takenAttempts) {
-      throw Object.assign(new Error(`another process is listening on port ${port}`), {
-        portTaken: true,
-      });
-    }
+  manager._startWithBinary = async (binary) => {
+    attempts.push({ binary });
+    throw Object.assign(new Error("another process is listening on port 8221"), {
+      portTaken: true,
+    });
   };
-  manager.port = 8221;
-  manager.findAvailablePort = async () => manager.port + 1;
-  return { manager, attempts, baseArgs, options, ports };
-}
-
-test("a llama port another process holds is retried on a new port, same backend", async () => {
-  const { manager, attempts, baseArgs, options, ports } = portTakenLadder(1);
-  await manager._startWithGpuFallback(BINARIES, baseArgs, options);
-  assert.deepEqual(
-    attempts.map((attempt) => attempt.binary),
-    [BINARIES.vulkan, BINARIES.vulkan]
-  );
-  assert.deepEqual(ports, [8221, 8222]);
-  assert.equal(manager.activeBackend, "vulkan");
-});
-
-test("a llama port that stays taken gives up without blaming the GPU", async () => {
-  const { manager, attempts, baseArgs, options } = portTakenLadder(Infinity);
   await assert.rejects(manager._startWithGpuFallback(BINARIES, baseArgs, options), {
     portTaken: true,
   });
-  // The first attempt plus two retries, all on Vulkan; no CPU fallback
   assert.deepEqual(
     attempts.map((attempt) => attempt.binary),
-    [BINARIES.vulkan, BINARIES.vulkan, BINARIES.vulkan]
+    [BINARIES.vulkan]
   );
 });
 
-test("a llama port-owner lookup tool that can't run fails the start at once", async (t) => {
+test("a llama port-owner lookup tool that can't run trusts the health answer at once", async (t) => {
   const manager = new LlamaServerManager();
   t.after(() => manager.stop());
   manager.port = 8221;
@@ -1404,18 +1377,14 @@ test("a llama port-owner lookup tool that can't run fails the start at once", as
   manager.checkPortOwner = async () => "unavailable";
   const startedAt = Date.now();
 
-  await assert.rejects(
-    manager._startWithBinary(
-      process.execPath,
-      ["-e", "setInterval(() => {}, 1000)"],
-      process.env,
-      120000
-    ),
-    { portOwnerUnverified: true, portOwnerToolUnavailable: true }
+  await manager._startWithBinary(
+    process.execPath,
+    ["-e", "setInterval(() => {}, 1000)"],
+    process.env,
+    120000
   );
   assert.ok(Date.now() - startedAt < 10000);
-  assert.equal(manager.process, null);
-  assert.equal(manager.ready, false);
+  assert.equal(manager.ready, true);
 });
 
 // An "unknown" from a poll where the port answered must not outlive that
@@ -1436,7 +1405,6 @@ test("an early unknown port owner doesn't decide a later llama timeout", async (
       (err) => err
     );
   assert.match(error?.message ?? "", /llama-server failed to start within 300ms/);
-  assert.equal(error.portOwnerUnverified, undefined);
   assert.ok(healthChecks >= 2);
   assert.equal(manager.process, null);
 });

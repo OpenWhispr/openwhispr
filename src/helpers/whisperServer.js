@@ -21,7 +21,7 @@ const {
   getPortListenerOwnership,
   isLiveChild,
   waitForChildClose,
-  portOwnerUnverifiedError,
+  warnPortOwnerUnchecked,
 } = require("../utils/portListenerOwner");
 const { getSafeTempDir } = require("./safeTempDir");
 const { convertToWav, isPcm16Mono16kWav } = require("./ffmpegUtils");
@@ -793,7 +793,7 @@ class WhisperServerManager extends EventEmitter {
       // An intentional stop() during startup is not a GPU/thread failure
       if (err.isStopped) throw err;
       // Changing backends or thread counts cannot resolve a port failure.
-      if (err.portOwnerUnverified || err.portConflict) {
+      if (err.portConflict) {
         await this.stop();
         throw err;
       }
@@ -932,7 +932,6 @@ class WhisperServerManager extends EventEmitter {
     // Poll every 100ms during startup (faster than ongoing health checks at 5000ms)
     // This saves 0-400ms average vs 500ms polling
     const STARTUP_POLL_INTERVAL_MS = 100;
-    let foreignListenerLogged = false;
     let lastOwner = null;
     const child = this.process;
     const port = this.port;
@@ -951,20 +950,24 @@ class WhisperServerManager extends EventEmitter {
         const info = getProcessInfo ? getProcessInfo() : {};
         // The bind error can follow a long (successful) GPU initialization log.
         const bindError = info.stderr?.match(/couldn't bind to server socket[^\r\n]*/i)?.[0];
-        const conflict =
-          lastOwner === "other" && !extractWhisperGpuFailureReason({ stderr: info.stderr });
         const exitCode = info.exitCode ?? child?.exitCode;
         const details =
           bindError ||
-          (conflict && `another process is listening on port ${port}`) ||
           info.stderr?.trim().slice(0, 200) ||
           (exitCode != null ? `exit code: ${exitCode}` : "");
         const error = new Error(
           `whisper-server process died during startup${details ? `: ${details}` : ""}`
         );
-        if (bindError || conflict) error.portConflict = true;
+        if (bindError) error.portConflict = true;
         throw error;
       }
+    };
+    const markReady = () => {
+      this.ready = true;
+      debugLogger.debug("whisper-server ready", {
+        startupTimeMs: Date.now() - startTime,
+        pollCount,
+      });
     };
 
     while (Date.now() - startTime < timeoutMs) {
@@ -979,34 +982,26 @@ class WhisperServerManager extends EventEmitter {
         // answer is the server's only once its listener is our child.
         lastOwner = await this.checkPortOwner();
         await assertStarting();
-        // A lookup tool that can't run at all won't run on the next poll either.
-        if (lastOwner === "unavailable") {
-          throw portOwnerUnverifiedError("whisper-server", lastOwner);
+        if (lastOwner === "other") {
+          throw Object.assign(
+            new Error(`another process is listening on whisper-server's port ${port}`),
+            { portConflict: true }
+          );
         }
-        // "unknown" (the OS could not be asked) and "other" keep polling: a
-        // slow or failed netstat/lsof call may succeed on the next poll. Only
-        // the startup deadline below fails the start closed.
-        if (lastOwner === "child") {
-          this.ready = true;
-          debugLogger.debug("whisper-server ready", {
-            startupTimeMs: Date.now() - startTime,
-            pollCount,
-          });
-          return;
-        }
-        if (!foreignListenerLogged) {
-          foreignListenerLogged = true;
-          debugLogger.warn("whisper-server port answered by another process", {
-            port: this.port,
-          });
-        }
+        if (lastOwner === "unavailable")
+          warnPortOwnerUnchecked(debugLogger, "whisper-server", port, lastOwner);
+        if (lastOwner === "child" || lastOwner === "unavailable") return markReady();
+        // "unknown" keeps polling: a slow or failed netstat/lsof call may succeed next time.
       }
 
       await new Promise((resolve) => setTimeout(resolve, STARTUP_POLL_INTERVAL_MS));
     }
 
     await assertStarting();
-    if (lastOwner) throw portOwnerUnverifiedError("whisper-server");
+    if (lastOwner === "unknown") {
+      warnPortOwnerUnchecked(debugLogger, "whisper-server", port, lastOwner);
+      return markReady();
+    }
     throw new Error(`whisper-server failed to start within ${timeoutMs}ms`);
   }
 
