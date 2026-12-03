@@ -28,6 +28,7 @@ function harness({ native = true, local = false } = {}) {
   const observed = [];
   const echo = [];
   const aec = [];
+  const spools = [];
   const capture = {
     start: async (callbacks) => {
       onChunk = callbacks.onChunk;
@@ -83,7 +84,13 @@ function harness({ native = true, local = false } = {}) {
     meetingDiarizationStream: null,
     meetingDiarizationStartedAt: null,
     meetingDiarizationPath: null,
-    fs: { createWriteStream: () => ({ write: (buffer) => pcm.push(buffer) }) },
+    getUserTempDir: () => "/private-temp",
+    fs: {
+      createWriteStream: (spoolPath, options) => {
+        spools.push({ spoolPath, options });
+        return { write: (buffer) => pcm.push(buffer) };
+      },
+    },
     meetingSystemAudioHeard: false,
     dropMeetingMicDiarizationCapture() {},
     ...micGate,
@@ -130,6 +137,7 @@ function harness({ native = true, local = false } = {}) {
     observed,
     echo,
     aec,
+    spools,
     at: (value) => {
       now = value;
     },
@@ -145,6 +153,19 @@ function harness({ native = true, local = false } = {}) {
   };
 }
 const bytes = (buffers) => buffers.reduce((total, buffer) => total + buffer.length, 0);
+
+// The spool holds the remote side of every recorded meeting; on Linux the system
+// temp dir is shared with every other account.
+test("the raw system audio spool is written to the private temp dir, readable by the user only", async () => {
+  const run = harness();
+  await run.start();
+  run.at(1000);
+  run.chunk(100);
+  assert.equal(run.spools.length, 1);
+  assert.equal(path.dirname(run.spools[0].spoolPath), "/private-temp");
+  assert.match(path.basename(run.spools[0].spoolPath), /^ow-diarize-raw-\d+\.pcm$/);
+  assert.equal(run.spools[0].options?.mode, 0o600);
+});
 
 test("a backlog of separate PCM reads preserves the sample timeline and an actual preceding gap", () => {
   const {

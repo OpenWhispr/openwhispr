@@ -1183,3 +1183,83 @@ test("looksLikeYouTubeBlock matches bot checks, 403s, and login walls but not or
   assert.equal(block("This video is private"), false);
   assert.equal(block(""), false);
 });
+
+// Builds before the private temp dir staged in the shared system temp dir; the sweep
+// still clears this user's leftovers there, and only this user's.
+test(
+  "sweepStaleTempArtifacts clears the private temp dir and the user's own files in the system temp dir",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const previous = process.env.TMPDIR;
+    const systemTemp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sweep-test-"));
+    fs.chmodSync(systemTemp, 0o1777);
+    process.env.TMPDIR = systemTemp;
+    t.after(() => {
+      if (previous === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = previous;
+      fs.rmSync(systemTemp, { recursive: true, force: true });
+    });
+    const { getSafeTempDir } = require("../../src/helpers/safeTempDir");
+    const privateTemp = getSafeTempDir();
+    assert.notEqual(privateTemp, systemTemp);
+
+    const old = (Date.now() - 3 * 24 * 60 * 60 * 1000) / 1000;
+    const make = (dir, name, stale = true) => {
+      const file = path.join(dir, name);
+      fs.writeFileSync(file, "audio");
+      if (stale) fs.utimesSync(file, old, old);
+      return file;
+    };
+    const stalePrivate = make(privateTemp, "ow-diarize-raw-1.pcm");
+    const freshPrivate = make(privateTemp, "ow-url-2.mp3", false);
+    const staleLegacy = make(systemTemp, "ow-diarize-raw-3.pcm");
+    const unrelated = make(systemTemp, "something-else.pcm");
+    const staleLink = path.join(systemTemp, "ow-url-4.mp3");
+    fs.symlinkSync(make(systemTemp, "link-target"), staleLink);
+
+    downloader.sweepStaleTempArtifacts();
+
+    assert.equal(fs.existsSync(stalePrivate), false);
+    assert.equal(fs.existsSync(freshPrivate), true);
+    assert.equal(fs.existsSync(staleLegacy), false);
+    assert.equal(fs.existsSync(unrelated), true);
+    assert.equal(fs.lstatSync(staleLink).isSymbolicLink(), true, "a link is not ours to remove");
+  }
+);
+
+test(
+  "downloadDirect writes the download readable by the user only",
+  {
+    skip: process.platform === "win32",
+  },
+  async () => {
+    const body = "audiodata";
+    let tempPath;
+    try {
+      await withFakeHttps(
+        (_parsed, options) => ({
+          response: makeDirectResponse({
+            headers: { "content-type": "audio/mpeg", "content-length": String(body.length) },
+            body: options.method === "HEAD" ? undefined : body,
+          }),
+        }),
+        async () => {
+          const result = await downloader.download(
+            "https://93.184.216.34/interview.mp3",
+            null,
+            null
+          );
+          tempPath = result.tempPath;
+          assert.equal(fs.statSync(tempPath).mode & 0o777, 0o600);
+          assert.equal(fs.statSync(path.dirname(tempPath)).mode & 0o077, 0);
+        }
+      );
+    } finally {
+      if (tempPath) {
+        try {
+          fs.unlinkSync(tempPath);
+        } catch {}
+      }
+    }
+  }
+);

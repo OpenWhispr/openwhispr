@@ -23,6 +23,7 @@ const fs = require("fs");
 const os = require("os");
 const { isRestorablePasteTarget } = require("./windowsPasteTarget");
 const crypto = require("crypto");
+const { getSafeTempDir, getUserTempDir } = require("./safeTempDir");
 const { AsyncLocalStorage } = require("node:async_hooks");
 const debugLogger = require("./debugLogger");
 const { ANALYTICS_HISTORY_BACKFILL_VERSION } = require("./analytics");
@@ -477,7 +478,6 @@ const { listLocalTranscriptionModels } = require("./localTranscriptionModels");
 // approvedAudioPaths, so a compromised renderer can't read arbitrary files.
 function getCanonicalAllowedAudioDirs() {
   const os = require("os");
-  const { getSafeTempDir } = require("./safeTempDir");
   const dirs = [os.tmpdir(), getSafeTempDir(), app.getPath("userData")];
   return dirs.map((d) => {
     try {
@@ -641,17 +641,18 @@ async function chunkedCloudTranscribe({
   if (signal?.aborted) abortJob();
 
   const jobId = `${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
-  const chunkDir = path.join(os.tmpdir(), `ow-chunks-${jobId}`);
+  const tempDir = getUserTempDir();
+  const chunkDir = path.join(tempDir, `ow-chunks-${jobId}`);
   let tmpInputPath = null;
 
   let inputPath = filePath;
   if (!inputPath && buffer) {
-    tmpInputPath = path.join(os.tmpdir(), `ow-audio-${jobId}.webm`);
-    fs.writeFileSync(tmpInputPath, buffer);
+    tmpInputPath = path.join(tempDir, `ow-audio-${jobId}.webm`);
+    fs.writeFileSync(tmpInputPath, buffer, { flag: "wx", mode: 0o600 });
     inputPath = tmpInputPath;
   }
 
-  fs.mkdirSync(chunkDir, { recursive: true });
+  fs.mkdirSync(chunkDir, { mode: 0o700 });
 
   try {
     onProgress?.({ stage: "splitting", chunksTotal: 0, chunksCompleted: 0 });
@@ -5369,7 +5370,6 @@ class IPCHandlers {
         if (typeof filePath !== "string") {
           return { success: false, error: "Invalid file path" };
         }
-        const { getSafeTempDir } = require("./safeTempDir");
         const resolved = path.resolve(filePath);
         const basename = path.basename(resolved);
         if (!basename.startsWith("ow-url-") && !basename.startsWith("ow-diarize-")) {
@@ -5632,10 +5632,10 @@ class IPCHandlers {
     // transcription pipeline (all providers) can consume it, then delete it.
     ipcMain.handle("save-temp-audio", async (_event, buffer) => {
       const tempPath = path.join(
-        os.tmpdir(),
+        getUserTempDir(),
         `ow-voice-draft-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.webm`
       );
-      fs.writeFileSync(tempPath, Buffer.from(buffer));
+      fs.writeFileSync(tempPath, Buffer.from(buffer), { flag: "wx", mode: 0o600 });
       voiceDraftAudioPaths.add(tempPath);
       return { success: true, path: tempPath };
     });
@@ -5643,7 +5643,7 @@ class IPCHandlers {
     ipcMain.handle("delete-temp-audio", async (_event, tempPath) => {
       // Only files this handler family created are deletable.
       const resolved = path.resolve(tempPath);
-      const validPrefix = path.join(os.tmpdir(), "ow-voice-draft-");
+      const validPrefix = path.join(getUserTempDir(), "ow-voice-draft-");
       if (!resolved.startsWith(validPrefix)) {
         return { success: false, error: "Invalid temp path" };
       }
@@ -6333,7 +6333,6 @@ class IPCHandlers {
           const maxSpeakers = normalizeStoredSpeakerCount(options.numSpeakers) ?? MAX_SPEAKER_COUNT;
 
           const { convertToWav } = require("./ffmpegUtils");
-          const { getSafeTempDir } = require("./safeTempDir");
           const {
             resolveClusterThreshold,
             dropNegligibleClusters,
@@ -13898,9 +13897,8 @@ class IPCHandlers {
         }
 
         if (!meetingDiarizationStream) {
-          const os = require("os");
-          meetingDiarizationPath = path.join(os.tmpdir(), `ow-diarize-raw-${Date.now()}.pcm`);
-          meetingDiarizationStream = fs.createWriteStream(meetingDiarizationPath);
+          meetingDiarizationPath = path.join(getUserTempDir(), `ow-diarize-raw-${Date.now()}.pcm`);
+          meetingDiarizationStream = fs.createWriteStream(meetingDiarizationPath, { mode: 0o600 });
           meetingDiarizationStartedAt = chunkCapturedAt;
         }
         if (sarvam) trackMeetingPcm(meetingDiarizationStream, outboundBuffer, capturedAt);
@@ -13931,10 +13929,12 @@ class IPCHandlers {
           if (!meetingMicDiarizationStream) {
             const receivedAt = Date.now();
             meetingMicDiarizationPath = path.join(
-              os.tmpdir(),
+              getUserTempDir(),
               `ow-diarize-raw-mic-${receivedAt}.pcm`
             );
-            meetingMicDiarizationStream = fs.createWriteStream(meetingMicDiarizationPath);
+            meetingMicDiarizationStream = fs.createWriteStream(meetingMicDiarizationPath, {
+              mode: 0o600,
+            });
             // Startup audio the renderer held through the connect arrives in a
             // burst; its capture time, not its arrival, starts the timeline.
             meetingMicDiarizationStartedAt = capturedAt ?? receivedAt;

@@ -178,7 +178,7 @@ class ParakeetServerManager {
     const tempInputPath = path.join(tempDir, `parakeet-input-${timestamp}.webm`);
     const tempWavPath = path.join(tempDir, `parakeet-${timestamp}.wav`);
 
-    fs.writeFileSync(tempInputPath, audioBuffer);
+    fs.writeFileSync(tempInputPath, audioBuffer, { mode: 0o600 });
 
     const inputStats = fs.statSync(tempInputPath);
     debugLogger.debug("Converting audio to WAV", { inputSize: inputStats.size });

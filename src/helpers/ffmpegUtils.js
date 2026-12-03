@@ -276,7 +276,7 @@ async function convertBufferToWav(audioBuffer, options = {}) {
   const outputPath = path.join(tempDir, `ow-reencode-${stamp}.wav`);
 
   try {
-    fs.writeFileSync(inputPath, audioBuffer);
+    fs.writeFileSync(inputPath, audioBuffer, { mode: 0o600 });
     await convertToWav(inputPath, outputPath, { sampleRate: 16000, channels: 1, ...options });
     return fs.readFileSync(outputPath);
   } finally {

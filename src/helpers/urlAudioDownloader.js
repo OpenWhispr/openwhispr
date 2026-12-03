@@ -736,17 +736,27 @@ async function runYtDlpWithSelfHeal(binary, args, abortSignal, timeoutMs, onBefo
 // Startup sweep for orphans left by crashes or windows closed mid-download;
 // live downloads are protected by the age cutoff.
 function sweepStaleTempArtifacts(maxAgeMs = 24 * 60 * 60 * 1000) {
-  try {
-    const tempDir = getSafeTempDir();
-    const cutoff = Date.now() - maxAgeMs;
-    for (const f of fs.readdirSync(tempDir)) {
-      if (!f.startsWith("ow-url-") && !f.startsWith("ow-diarize-")) continue;
-      const p = path.join(tempDir, f);
-      try {
-        if (fs.statSync(p).mtimeMs < cutoff) fs.unlinkSync(p);
-      } catch {}
-    }
-  } catch {}
+  const cutoff = Date.now() - maxAgeMs;
+  const tempDir = getSafeTempDir();
+  // On macOS and Linux, builds before the private temp dir left their files in the
+  // system temp dir; there only this user's own files are touched.
+  const systemTemp = os.tmpdir();
+  const dirs =
+    process.platform === "win32" || tempDir === systemTemp ? [tempDir] : [tempDir, systemTemp];
+  for (const dir of dirs) {
+    const ownOnly = dir !== tempDir;
+    try {
+      for (const f of fs.readdirSync(dir)) {
+        if (!f.startsWith("ow-url-") && !f.startsWith("ow-diarize-")) continue;
+        const p = path.join(dir, f);
+        try {
+          const stat = fs.lstatSync(p);
+          if (ownOnly && (!stat.isFile() || stat.uid !== process.getuid())) continue;
+          if (stat.mtimeMs < cutoff) fs.unlinkSync(p);
+        } catch {}
+      }
+    } catch {}
+  }
 }
 
 // Remove any temp artifacts produced for a given base path. Best-effort.
@@ -1052,7 +1062,7 @@ function streamToFile(
       reject(Object.assign(new Error("Download cancelled"), { code: "DOWNLOAD_CANCELLED" }));
       return;
     }
-    const fileStream = fs.createWriteStream(tempPath);
+    const fileStream = fs.createWriteStream(tempPath, { mode: 0o600 });
     let downloaded = 0;
     let settled = false;
 

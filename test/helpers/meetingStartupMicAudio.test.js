@@ -24,6 +24,7 @@ const CHUNK = Buffer.alloc(480);
 function harness() {
   const events = [];
   const handlers = {};
+  const spools = [];
   const context = {
     effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
     app: { getVersion: () => "1.11.1" },
@@ -32,8 +33,13 @@ function harness() {
     Buffer,
     Date,
     path,
-    os: { tmpdir: () => "/tmp" },
-    fs: { createWriteStream: () => ({ write() {} }) },
+    getUserTempDir: () => "/private-temp",
+    fs: {
+      createWriteStream: (spoolPath, options) => {
+        spools.push({ spoolPath, options });
+        return { write() {} };
+      },
+    },
     MEETING_STARTUP_AUDIO_MAX_AGE_MS: maxAgeMs,
     MEETING_MIC_REFERENCE_ALIGNMENT_MS: { native: 400 },
     meetingSystemAudioStrategy: "native",
@@ -69,6 +75,7 @@ function harness() {
   return {
     context,
     events,
+    spools,
     send: (capturedAt) => handlers["meeting-transcription-send"]({}, CHUNK, "mic", capturedAt),
   };
 }
@@ -105,4 +112,15 @@ test("a renderer's capture time is clamped to the connect window", () => {
   const before = Date.now();
   send("not a time");
   assert.ok(context.meetingMicDiarizationStartedAt >= before);
+});
+
+// The spool holds the microphone for the whole meeting; on Linux the system temp
+// dir is shared with every other account.
+test("the raw mic spool is written to the private temp dir, readable by the user only", () => {
+  const { spools, send } = harness();
+  send(Date.now());
+  assert.equal(spools.length, 1);
+  assert.equal(path.dirname(spools[0].spoolPath), "/private-temp");
+  assert.match(path.basename(spools[0].spoolPath), /^ow-diarize-raw-mic-\d+\.pcm$/);
+  assert.equal(spools[0].options?.mode, 0o600);
 });

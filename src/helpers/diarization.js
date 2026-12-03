@@ -572,7 +572,7 @@ class DiarizationManager {
     // Stream: write 44-byte WAV header, then pipe raw PCM — avoids loading entire file into memory
     const header = this._createWavHeader(stat.size, inputSampleRate, 1);
     await new Promise((resolve, reject) => {
-      const out = fs.createWriteStream(inputWavPath);
+      const out = fs.createWriteStream(inputWavPath, { mode: 0o600 });
       out.write(header);
       const pcmStream = fs.createReadStream(rawPcmPath);
       pcmStream.pipe(out);

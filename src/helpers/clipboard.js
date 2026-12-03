@@ -6,6 +6,7 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const debugLogger = require("./debugLogger");
+const { getUserTempDir } = require("./safeTempDir");
 const { getLinuxSessionInfo } = require("./linuxSession");
 const { getCosmicActiveAppId } = require("./cosmicToplevel");
 const { PRIVACY_SETTINGS_URL, usesAppControlPicker } = require("./macAppControl");
@@ -690,10 +691,12 @@ class ClipboardManager {
       const journalMarker = `OW_CLASS_${process.pid}`;
       try {
         if (!this._kwinScriptPath) {
-          this._kwinScriptPath = path.join(os.tmpdir(), `kwin-active-class-${process.pid}.js`);
+          // KWin runs whatever this file holds, so it lives in the private temp dir.
+          this._kwinScriptPath = path.join(getUserTempDir(), `kwin-active-class-${process.pid}.js`);
           fs.writeFileSync(
             this._kwinScriptPath,
-            `print("${journalMarker}:" + (workspace.activeWindow ? workspace.activeWindow.resourceClass : ""))`
+            `print("${journalMarker}:" + (workspace.activeWindow ? workspace.activeWindow.resourceClass : ""))`,
+            { mode: 0o600 }
           );
         }
         const loadResult = spawnSync(
