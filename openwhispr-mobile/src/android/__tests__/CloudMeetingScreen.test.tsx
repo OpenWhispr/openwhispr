@@ -20,6 +20,7 @@ const mockNotes = {
   finalizeCloudMeeting: mockFinalize,
   updateNote: jest.fn(),
   transitionStatus: jest.fn(),
+  deleteNote: jest.fn(),
   runMeetingPipeline: jest.fn(),
   isDiarizerAvailable: jest.fn(async () => true),
   isLocalAsrModelReady: jest.fn(async () => true),
@@ -443,6 +444,25 @@ it.each(['blur', 'unmount', 'account', 'mode', 'destination'] as const)(
   },
 );
 
+it('removes the note of a start that failed before recording, as Couldn’t start says', async () => {
+  const { notesRepository } = require('@/data') as {
+    notesRepository: { updateNoteMeta: jest.Mock };
+  };
+  notesRepository.updateNoteMeta.mockImplementationOnce(() => {
+    throw new Error('database busy');
+  });
+  const view = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  await act(async () => mockFeature?.());
+  expect(mockNotes.deleteNote).toHaveBeenCalledWith(7);
+  expect(mockNotes.transitionStatus).not.toHaveBeenCalled();
+  expect(mockRequestSheet).toHaveBeenCalledWith('failed', {
+    folderId: 2,
+    spaceId: undefined,
+    eventId: undefined,
+  });
+});
+
 it('goes back to the Record a meeting sheet when the paywall closes without a purchase', async () => {
   mockGateAllows = false;
   const view = render(<MeetingRecordScreen />);
@@ -680,8 +700,11 @@ it('waits for native Stop before Cancel marks the note retryable or navigates', 
   expect(mockReplace).not.toHaveBeenCalled();
   expect(view.queryByTestId('begin')).toBeNull();
   await act(async () => stopped());
-  // Saved for later (Figma R3·2), not failed.
+  // Saved for later (Figma R3·2), not failed, with the recording's length for its card.
   expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'idle');
+  expect(require('@/data').notesRepository.updateNoteMeta).toHaveBeenCalledWith(7, {
+    audioDurationSeconds: 2,
+  });
   expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
 });
 it('ignores a retained Cancel alert after the active account changes', async () => {

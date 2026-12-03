@@ -8,8 +8,15 @@ let mockSegments: { text: string }[] = [];
 let mockProgress: ((event: { done: number; total: number }) => void) | undefined;
 const mockRemove = jest.fn();
 jest.mock('@/android/shared/data', () => ({
-  notesRepository: { getTranscriptionStatus: () => mockStatus, getSegments: () => mockSegments },
+  notesRepository: {
+    getTranscriptionStatus: () => mockStatus,
+    getSegments: () => mockSegments,
+    getNoteById: (id: number) => ({ id, sourceFile: `file://meeting-${id}.wav` }),
+  },
 }));
+// The recording the phone decodes now; this note's unless a test says otherwise.
+let mockSpeechJob: string | null = 'file://meeting-7.wav';
+jest.mock('../../speechJob', () => ({ speechJobUri: () => mockSpeechJob }));
 jest.mock('../../../../modules/android-dictation/src', () => ({
   dictationEvents: {
     addListener: (_name: string, listener: (event: { done: number; total: number }) => void) => {
@@ -29,6 +36,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   mockStatus = 'transcribing';
   mockSegments = [];
+  mockSpeechJob = 'file://meeting-7.wav';
   mockProgress = undefined;
   mockRemove.mockClear();
   useMeetingWork.setState({ jobs: {} });
@@ -75,6 +83,35 @@ describe('runMeetingWork', () => {
     await act(async () => {
       finish();
       await first;
+    });
+  });
+
+  it('takes no progress from a recording that isn’t this note’s', async () => {
+    let finish!: () => void;
+    const done = runMeetingWork(7, () => new Promise<void>((resolve) => (finish = resolve)), {
+      onPhone: true,
+    });
+    mockSpeechJob = 'file://meeting-8.wav';
+    act(() => mockProgress?.({ done: 3, total: 8 }));
+    expect(useMeetingWork.getState().jobs[7].part).toBeUndefined();
+    await act(async () => {
+      finish();
+      await done;
+    });
+  });
+
+  it('keeps the same job while the poll finds nothing new, so nothing re-renders', async () => {
+    let finish!: () => void;
+    const done = runMeetingWork(7, () => new Promise<void>((resolve) => (finish = resolve)), {
+      onPhone: true,
+    });
+    act(() => jest.advanceTimersByTime(400));
+    const job = useMeetingWork.getState().jobs[7];
+    act(() => jest.advanceTimersByTime(2000));
+    expect(useMeetingWork.getState().jobs[7]).toBe(job);
+    await act(async () => {
+      finish();
+      await done;
     });
   });
 

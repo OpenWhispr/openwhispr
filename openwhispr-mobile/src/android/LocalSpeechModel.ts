@@ -16,6 +16,7 @@ import { speechModelCoversRecording, speechModelSupportsLanguages } from './spee
 import { getPreferredTranscriptionLanguages } from '@/android/shared/lib/transcriptionLanguage';
 import { dlog, startTimer } from '@/android/lib/debugLog';
 import { meetingDebugRun } from './meetingModels';
+import { setSpeechJobUri } from './speechJob';
 
 const diagnostics = __DEV__ || Constants.expoConfig?.extra?.openWhispr?.isDevelopment === true;
 
@@ -80,6 +81,7 @@ export const LocalSpeechModel = {
       options.signal?.addEventListener('abort', cancel, { once: true });
       const current = { meeting, cancel };
       running = current;
+      setSpeechJobUri(uri);
       const elapsed = startTimer();
       const result = await (async () =>
         model === 'parakeet-v3'
@@ -87,7 +89,10 @@ export const LocalSpeechModel = {
           : await AndroidDictation!.transcribeMoonshine(uri, modelPath(model), model))().finally(
         () => {
           options.signal?.removeEventListener('abort', cancel);
-          if (running === current) running = null;
+          if (running === current) {
+            running = null;
+            setSpeechJobUri(null);
+          }
         },
       );
       if (cancelled()) throw new Error(i18n.t('cancelled'));

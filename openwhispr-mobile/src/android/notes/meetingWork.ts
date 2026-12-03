@@ -34,24 +34,25 @@ const POLL_MS = 400;
 function update(noteId: number, change: Partial<MeetingWork>) {
   useMeetingWork.setState((state) => {
     const job = state.jobs[noteId];
-    return job ? { jobs: { ...state.jobs, [noteId]: { ...job, ...change } } } : state;
+    // The poll runs every 400 ms: an unchanged job keeps its object, so nothing re-renders.
+    const changed = (Object.keys(change) as (keyof MeetingWork)[]).some(
+      (key) => JSON.stringify(job?.[key]) !== JSON.stringify(change[key]),
+    );
+    return job && changed ? { jobs: { ...state.jobs, [noteId]: { ...job, ...change } } } : state;
   });
 }
 
+// Loaded on use, so a list row reading a job doesn't load the notes database.
+const notes = () =>
+  (require('@/android/shared/data') as typeof import('@/android/shared/data')).notesRepository;
+
 function stageOf(noteId: number): MeetingWorkStage {
-  // Loaded on use, so a list row reading a job doesn't load the notes database.
-  const { notesRepository } =
-    require('@/android/shared/data') as typeof import('@/android/shared/data');
-  const status = notesRepository.getTranscriptionStatus(noteId);
+  const status = notes().getTranscriptionStatus(noteId);
   return status === 'diarizing' ? 'speakers' : status === 'done' ? 'summary' : 'transcribing';
 }
 
 export function useMeetingWorkJob(noteId: number | null | undefined): MeetingWork | null {
   return useMeetingWork((state) => (noteId != null ? (state.jobs[noteId] ?? null) : null));
-}
-
-export function isMeetingWorkRunning(noteId: number): boolean {
-  return running.has(noteId);
 }
 
 /**
@@ -88,12 +89,16 @@ export function runMeetingWork(
     .willSummarize?.()
     .then((summary) => update(noteId, { summary }))
     .catch(() => undefined);
-  // The phone decodes one recording at a time, so its progress belongs to the job transcribing.
+  // The phone decodes one recording at a time; its progress is this job's only while the
+  // recording it decodes is this note's (not a meeting queued behind it, or a dictation).
   const { dictationEvents } =
     require('../../../modules/android-dictation/src') as typeof import('../../../modules/android-dictation/src');
+  const { speechJobUri } = require('../speechJob') as typeof import('../speechJob');
+  const audio = notes().getNoteById(noteId)?.sourceFile ?? null;
   const progress = dictationEvents?.addListener('onSpeechProgress', ({ done, total }) => {
     const job = useMeetingWork.getState().jobs[noteId];
-    if (job?.stage === 'transcribing' && total > 1) update(noteId, { part: { done, total } });
+    if (job?.stage === 'transcribing' && total > 1 && audio != null && speechJobUri() === audio)
+      update(noteId, { part: { done, total } });
   });
   const poll = setInterval(() => {
     const stage = stageOf(noteId);

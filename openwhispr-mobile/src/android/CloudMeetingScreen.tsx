@@ -120,6 +120,8 @@ export function CloudMeetingScreen(): React.JSX.Element {
     language: getPreferredTranscriptionLanguage(),
     noteId,
   });
+  const elapsedRef = useRef(0);
+  elapsedRef.current = cloud.elapsedSeconds;
   const {
     cancel: cancelCloud,
     stop: stopCloud,
@@ -153,6 +155,8 @@ export function CloudMeetingScreen(): React.JSX.Element {
       if (!run || capture.current !== run) return;
       if (why === 'keep_audio') run.keepAudio = true;
       const settle = run.keepAudio ? markSavedForLater : markFailed;
+      // Read before cancelling, which stops the clock.
+      const seconds = elapsedRef.current;
       dlog.info('meet', 'stop', { run: run.run, reason: why, cloud: true });
       let draftError: unknown;
       try {
@@ -167,6 +171,9 @@ export function CloudMeetingScreen(): React.JSX.Element {
         await cancelCloud();
         if (draftError) throw draftError;
         const ownsSaved = run.context.ownsSavedNote();
+        // Saved for later says how long the recording is (Figma R3·2).
+        if (ownsSaved && run.keepAudio && seconds > 0)
+          notesRepository.updateNoteMeta(run.noteId, { audioDurationSeconds: seconds });
         if (ownsSaved) settle(run.noteId);
         else
           run.context.recoverInterruptedNoteWhenOwnerReturns(run.sourceFile, () =>
@@ -301,7 +308,8 @@ export function CloudMeetingScreen(): React.JSX.Element {
           setPhase('recording');
         } catch (error) {
           dlog.failure('meet', 'start_failed', error, { cloud: true });
-          if (created != null && current()) markFailed(created);
+          // Nothing was recorded (Figma R5·4), so the note made for it goes too.
+          if (created != null && current()) useNotesStore.getState().deleteNote(created);
           Sentry.captureException(error);
           if (current()) back('failed');
         }

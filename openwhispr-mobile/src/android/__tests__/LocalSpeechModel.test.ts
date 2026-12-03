@@ -246,3 +246,15 @@ it.each(['moonshine-tiny', 'moonshine-small'] as const)(
     expect(AndroidDictation!.transcribeMoonshine).not.toHaveBeenCalled();
   },
 );
+
+it('names the recording it decodes while the native engine runs, then clears it', async () => {
+  const { speechJobUri } = jest.requireActual('../speechJob') as typeof import('../speechJob');
+  let during: string | null = null;
+  jest.mocked(AndroidDictation!.transcribeParakeet).mockImplementationOnce(async () => {
+    during = speechJobUri();
+    return { text: 'Hi.', duration: 1, processingMs: 5, tokenTimings: [] };
+  });
+  await LocalSpeechModel.transcribe('file:///meeting-7.wav', { wordTimestamps: true });
+  expect(during).toBe('file:///meeting-7.wav');
+  expect(speechJobUri()).toBeNull();
+});

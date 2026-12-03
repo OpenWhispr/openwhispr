@@ -45,6 +45,16 @@ import { dlog, newRunId } from '@/android/lib/debugLog';
 import { setMeetingDebugRun } from '@/android/meetingModels';
 import { AndroidDictation } from '../../modules/android-dictation/src';
 
+/** Whether a meeting recording holds any audio past its WAV header. Unknown counts as yes. */
+async function hasAudio(uri: string): Promise<boolean> {
+  try {
+    const info = await FileSystem.getInfoAsync(uri);
+    return info.exists && !info.isDirectory && info.size > 44;
+  } catch {
+    return true;
+  }
+}
+
 /** Names the meeting for the debug log, here and in the native capture service. */
 function startMeetingRun(): string {
   const run = newRunId('m');
@@ -56,6 +66,8 @@ function startMeetingRun(): string {
   }
   return run;
 }
+/** How long Stop waits for the recorder to close its file before the note opens anyway. */
+const STOP_TIMEOUT_MS = 15_000;
 type Phase =
   | 'prompt'
   | 'recording'
@@ -74,6 +86,8 @@ type LocalCapture = {
   finishing: boolean;
   /** Debug-log run id; native capture lines carry it too (setMeetingRun). */
   run: string;
+  /** When the microphone went live; the note keeps the recording's length from it. */
+  startedAt?: number;
 };
 export const MeetingRecordScreen = (): React.JSX.Element => {
   const { t } = useTranslation('android');
@@ -88,7 +102,10 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
   const requestBusy = useRef(false);
   const preparingLocalRecording = useRef(false);
   const localCapture = useRef<LocalCapture | null>(null);
-  const cancelLocalCapture = useRef<(why?: string) => void>(() => undefined);
+  // Returns the recorder's stop, settled, for a caller that needs the file closed.
+  const cancelLocalCapture = useRef<(why?: string) => Promise<unknown> | undefined>(
+    () => undefined,
+  );
   const finishLocalCapture = useRef<(error?: Error, why?: string) => Promise<void>>(
     async () => undefined,
   );
@@ -224,6 +241,13 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     },
     [markNoteFailed, transitionStatus],
   );
+  // Saved for later says how long the recording is (Figma R3·2).
+  const saveRecordingLength = (run: LocalCapture) => {
+    if (run.startedAt == null || !run.context.ownsSavedNote()) return;
+    notesRepository.updateNoteMeta(run.noteId, {
+      audioDurationSeconds: Math.round((Date.now() - run.startedAt) / 1000),
+    });
+  };
   cancelLocalCapture.current = (why = 'cancel') => {
     const run = localCapture.current;
     if (!run) return;
@@ -237,6 +261,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     run.controller.abort();
     const stopped = run.recorder.stop().catch(Sentry.captureException);
     try {
+      if (why === 'keep_audio') saveRecordingLength(run);
       if (run.context.ownsSavedNote())
         (why === 'keep_audio' ? markNoteSavedForLater : markNoteFailed)(run.noteId);
       else
@@ -262,6 +287,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
         }
       })
       .catch(Sentry.captureException);
+    return stopped;
   };
   const startAndroidLocalRecording = async (
     expected: number | undefined,
@@ -329,18 +355,38 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
       lastSavedRawNotesRef.current = note.content;
       setNoteId(note.id);
       const startedAt = Date.now();
+      run.startedAt = startedAt;
       recordingStartedAtRef.current = startedAt;
       setMeetingStartedAt(startedAt);
       setPhase('recording');
     } catch (error) {
       dlog.failure('meet', 'start_failed', error, { run: run?.run, local: true });
-      if (run && localCapture.current === run) cancelLocalCapture.current('start_failed');
-      if (!run && createdNoteId != null && isCurrent()) markNoteFailed(createdNoteId);
+      Sentry.captureException(error);
+      const failed = run;
+      const stopped =
+        failed && localCapture.current === failed
+          ? cancelLocalCapture.current('start_failed')
+          : undefined;
+      // Couldn't start says nothing was recorded (Figma R5·4), so a note with no audio goes. One
+      // that caught some opens on its Couldn't transcribe card instead, with Try again.
+      const recorded = failed ? await stopped?.then(() => hasAudio(failed.recorder.uri)) : false;
+      if (createdNoteId != null && isCurrent()) {
+        if (recorded) {
+          markNoteFailed(createdNoteId);
+          setPhase('prompt');
+          setExitToNote(createdNoteId);
+          return;
+        }
+        useNotesStore.getState().deleteNote(createdNoteId);
+        if (failed)
+          FileSystem.deleteAsync(failed.recorder.uri, { idempotent: true }).catch(
+            Sentry.captureException,
+          );
+      }
       if (isCurrent()) {
         setPhase('prompt');
         backToSheet('failed');
       }
-      Sentry.captureException(error);
     } finally {
       preparingLocalRecording.current = false;
       if (isCurrent()) setStarting(false);
@@ -501,7 +547,19 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     };
     let uri: string;
     try {
-      uri = await run.recorder.stop();
+      // Back is held while saving, so a recorder that never answers can't hold it for good:
+      // the note opens on Couldn't transcribe with Try again, and its audio stays on the phone.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      uri = await Promise.race([
+        run.recorder.stop(),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('The recorder took too long to stop.')),
+            STOP_TIMEOUT_MS,
+          );
+        }),
+      ]).finally(() => clearTimeout(timer));
+      saveRecordingLength(run);
       run.context.checkpoint();
       saveRawNotesNow();
       if (interrupted) throw interrupted;

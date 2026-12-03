@@ -27,6 +27,7 @@ const mockNotes = {
   finalizeCloudMeeting: mockFinalize,
   updateNote: jest.fn(),
   transitionStatus: jest.fn(),
+  deleteNote: jest.fn(),
   runMeetingPipeline: jest.fn(),
   isDiarizerAvailable: jest.fn(async () => true),
   isLocalAsrModelReady: jest.fn(async () => true),
@@ -140,9 +141,13 @@ jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) =>
 jest.mock('@react-navigation/native', () => ({ usePreventRemove: jest.fn() }));
 jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+// How much a recording that failed to start caught, WAV header included.
+let mockRecordedBytes = 44;
 jest.mock('expo-file-system/legacy', () => ({
   documentDirectory: 'file:///app/documents/',
   copyAsync: (options: { from: string; to: string }) => mockCopy(options),
+  getInfoAsync: async () => ({ exists: true, isDirectory: false, size: mockRecordedBytes }),
+  deleteAsync: jest.fn(async () => undefined),
 }));
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/Button', () => ({ Button: require('react-native').Pressable }));
@@ -396,6 +401,7 @@ beforeEach(() => {
   mockNotes.isDiarizerAvailable.mockReset().mockResolvedValue(true);
   mockNotes.isLocalAsrModelReady.mockReset().mockResolvedValue(true);
   mockUseRealLocalContext = false;
+  mockRecordedBytes = 44;
   mockAuthListeners.clear();
   mockNotes.transitionStatus.mockReset();
   mockNotes.updateNote.mockReset();
@@ -750,6 +756,22 @@ it('marks the note failed, not Transcribing for good, when a mode change stops i
   expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'failed');
 });
 
+it('opens the note on Try again when the recorder never finishes stopping', async () => {
+  const view = await startPrivateMeeting();
+  jest.useFakeTimers();
+  try {
+    mockDurableStop.mockImplementationOnce(() => new Promise(() => undefined));
+    await act(async () => fireEvent.press(view.getByTestId('meeting-stop')));
+    expect(mockReplace).not.toHaveBeenCalled();
+    await act(async () => jest.advanceTimersByTime(15_000));
+    expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'failed');
+    expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
+    expect(mockNotes.runMeetingPipeline).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it('goes back to the Record a meeting sheet when the paywall closes without a purchase', async () => {
   mockGateAllows = false;
   const view = render(<MeetingRecordScreen />);
@@ -834,12 +856,24 @@ it('records at once while the speaker model downloads (Figma R4)', async () => {
   expect(view.queryByTestId('model-download')).toBeNull();
 });
 
-it('preserves a failed native start as a retryable note with its durable source', async () => {
+it('removes the note of a native start that recorded nothing, as Couldn’t start says', async () => {
   mockDurableStart.mockRejectedValueOnce(new Error('Microphone busy'));
   const view = await startPrivateMeeting();
   expect(mockDurableStop).toHaveBeenCalled();
-  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'failed');
+  expect(mockNotes.deleteNote).toHaveBeenCalledWith(7);
+  expect(mockRequestSheet).toHaveBeenCalledWith('failed', { folderId: 2, spaceId: undefined });
+  expect(mockReplace).not.toHaveBeenCalled();
   expect(view.getByTestId('begin')).toBeTruthy();
+});
+
+it('keeps a failed native start that caught audio as a retryable note, and opens it', async () => {
+  mockRecordedBytes = 32_044;
+  mockDurableStart.mockRejectedValueOnce(new Error('Microphone busy'));
+  await startPrivateMeeting();
+  expect(mockNotes.deleteNote).not.toHaveBeenCalled();
+  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'failed');
+  expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
+  expect(mockRequestSheet).not.toHaveBeenCalled();
 });
 
 it('stops pending native startup on leave and never revives the recording screen', async () => {
@@ -877,6 +911,10 @@ it('keeps only the audio and opens the note as Saved for later (Figma R3·2)', a
   expect(mockDurableStop).toHaveBeenCalledTimes(1);
   expect(mockNotes.runMeetingPipeline).not.toHaveBeenCalled();
   expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'idle');
+  // The card says how long the recording is.
+  expect(require('@/data').notesRepository.updateNoteMeta).toHaveBeenCalledWith(7, {
+    audioDurationSeconds: expect.any(Number),
+  });
   expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
 });
 
