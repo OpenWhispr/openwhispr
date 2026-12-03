@@ -4069,6 +4069,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     keyPopup.hide()
     accentPopup.hide()
     accentKey = nil
+    stopDeleteRepeating()
+    trackpadHoldTimer?.invalidate()
+    trackpadHoldTimer = nil
+    applyTrackpad(trackpadGesture.cancelled())
+    swipeTrail.show([], color: Palette.accent)
     heldLetters.removeAll()
     for stack in [keyboardRowsStack, lettersRowsStack, numbersRowsStack, symbolsRowsStack, numberPadStack] {
       stack.arrangedSubviews.forEach { view in

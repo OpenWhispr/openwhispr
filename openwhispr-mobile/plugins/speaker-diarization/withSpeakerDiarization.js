@@ -73,7 +73,7 @@ const MACRO_FLAG_FIX_BLOCK =
   '    [build_settings.xcconfig, build_settings.generate].uniq(&:object_id).each do |xcconfig|\n' +
   '      attributes = xcconfig.attributes\n' +
   "      swift_flags = attributes['OTHER_SWIFT_FLAGS']\n" +
-  "      swift_flags = '$(inherited)' if swift_flags.nil? || swift_flags.empty?\n" +
+  "      swift_flags = '$(inherited)' if swift_flags.to_s.strip.empty?\n" +
   '      attributes[\'OTHER_SWIFT_FLAGS\'] = "#{swift_flags} #{flag}" unless swift_flags.include?(flag)\n' +
   '    end\n' +
   '  end\n' +
@@ -107,7 +107,7 @@ function addSpmPkg(contents) {
   const hasMacroFix = contents.includes(MACRO_MARKER);
   if (hasSpmPkg && hasMacroFix) return contents; // idempotent across prebuilds
 
-  if (!hasMacroFix && /^\s*post_integrate\s+do\b/m.test(contents)) {
+  if (!hasMacroFix && /^\s*post_integrate\b\s*(?:do\b|\{)/m.test(contents)) {
     throw new Error(
       '[speaker-diarization] Podfile already defines a post_integrate hook; CocoaPods only ' +
         'allows one, so merge MACRO_FLAG_FIX_BLOCK into it.',

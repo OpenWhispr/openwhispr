@@ -11,6 +11,7 @@ import { READABLE_CONTENT_MAX_WIDTH } from '@/components/ui/readableColumn';
 let mockInsets = { top: 20, right: 0, bottom: 0, left: 0 };
 
 jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: require('react-native').View,
   useSafeAreaInsets: () => mockInsets,
 }));
 jest.mock('expo-router/react-navigation', () => ({
@@ -195,13 +196,23 @@ describe('iPhone Duo wide-window and outer-display controls', () => {
     });
   });
 
-  it('offsets KeyboardDetectedToast past side safe areas and into the readable column', () => {
-    mockInsets = { top: 20, right: 76, bottom: 0, left: 0 };
-    dimensionsSpy.mockReturnValue({ width: 466, height: 852, scale: 3, fontScale: 1 });
-
+  it('anchors KeyboardDetectedToast in a SafeAreaView and readableColumn so fullscreen and pageSheet modals both fit', () => {
     const { toJSON } = render(<KeyboardDetectedToast message="Keyboard enabled" />);
     const root = toJSON() as JsonNode;
-    const flat = StyleSheet.flatten(root.props?.style as never) as Record<string, unknown>;
-    expect(flat).toMatchObject({ left: 24, right: 100 });
+    expect(root.props?.edges).toEqual(['top', 'left', 'right']);
+    expect(StyleSheet.flatten(root.props?.style as never)).toMatchObject({
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+    });
+
+    const readable = findNodes(root, (node) => {
+      const flat = StyleSheet.flatten(node.props?.style as never) as
+        | Record<string, unknown>
+        | undefined;
+      return flat?.maxWidth === READABLE_CONTENT_MAX_WIDTH && flat?.alignSelf === 'center';
+    });
+    expect(readable.length).toBeGreaterThan(0);
   });
 });

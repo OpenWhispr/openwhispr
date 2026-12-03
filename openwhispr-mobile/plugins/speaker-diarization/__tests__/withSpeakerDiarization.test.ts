@@ -50,9 +50,7 @@ describe('withSpeakerDiarization', () => {
     expect(result.match(/spm_pkg "FluidAudio"/g)).toHaveLength(1);
     expect(result.match(/^post_integrate do \|installer\|$/gm)).toHaveLength(1);
     expect(result).toContain('#ExpoModulesMacros');
-    expect(result).toContain(
-      "swift_flags = '$(inherited)' if swift_flags.nil? || swift_flags.empty?",
-    );
+    expect(result).toContain("swift_flags = '$(inherited)' if swift_flags.to_s.strip.empty?");
     expect(addSpmPkg(result)).toBe(result);
   });
 

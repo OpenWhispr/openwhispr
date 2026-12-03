@@ -468,7 +468,7 @@ export default function HomeScreen() {
 
     return (
       <View className="flex-1 bg-systemBackground" style={{ paddingTop: insets.top + 8 }}>
-        <View className="flex-row justify-end px-5">
+        <View className="flex-row justify-end px-5" style={readableColumn}>
           <Pressable
             onPress={handleCancelHandoffRecording}
             disabled={transcribing}
