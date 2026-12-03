@@ -3936,6 +3936,46 @@ test("a note saved into a folder whose delete is pending lands at the top of its
   assert.equal(db.saveNote("Plain", "x", "personal").folderFallback, undefined);
 });
 
+test("a guarded Private create keeps the pending-delete fallback; an approved one refuses", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const privateSpaceId = db.getPrivateSpaceId();
+  const folder = db.createFolder("Client").folder;
+  db.markFolderSynced(folder.id, "cloud-client");
+  assert.equal(db.deleteFolder(folder.id).success, true);
+
+  // The assistant's Private create_note passes a write guard without a destination.
+  const guarded = db.saveNote(
+    "Assistant",
+    "text",
+    "personal",
+    null,
+    null,
+    folder.id,
+    privateSpaceId,
+    null,
+    {}
+  );
+  assert.equal(guarded.success, true);
+  assert.deepEqual(guarded.folderFallback, { reason: "folder_deleted", folderId: folder.id });
+  assert.equal(guarded.note.folder_id, null);
+  assert.equal(guarded.note.space_id, privateSpaceId);
+
+  // A create approved on a card for that folder doesn't land elsewhere.
+  const approved = db.saveNote(
+    "Approved",
+    "text",
+    "personal",
+    null,
+    null,
+    folder.id,
+    privateSpaceId,
+    null,
+    { destination: { folder: { name: "Client", parentId: null } } }
+  );
+  assert.deepEqual(approved, { success: false, error: "Note destination changed" });
+});
+
 test("a note can't be moved into a folder whose delete is pending", (t) => {
   const db = createDb(t);
   if (!db) return;

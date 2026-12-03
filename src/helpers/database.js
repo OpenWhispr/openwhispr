@@ -5638,8 +5638,12 @@ class DatabaseManager {
         // A folder whose delete is pending would take the note with it when the
         // delete lands, so a recording or upload finishing there goes to the top
         // of the folder's space instead.
+        // An approved teamspace create refuses instead, since the card named the folder;
+        // an unapproved guarded create (the assistant's Private notes) keeps the fallback.
         if (this._folderDeletePending(folder)) {
-          if (pinDestination) return { success: false, error: "Note destination changed" };
+          if (writeGuard?.destination) {
+            return { success: false, error: "Note destination changed" };
+          }
           folderFallback = { reason: "folder_deleted", folderId };
           folderId = null;
         }
