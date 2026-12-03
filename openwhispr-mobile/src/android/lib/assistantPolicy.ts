@@ -31,7 +31,9 @@ export function assistantOffByWorkspace(): boolean {
 
 /**
  * Asks the server for the current policy, waiting at most [waitMs]; after that (or offline) the
- * policy last saved on this phone decides. The fetch keeps going and saves what it gets.
+ * policy last saved on this phone decides. The fetch keeps going and saves what it gets. The API
+ * lets clients reuse its answer for 5 minutes (`Cache-Control: private, max-age=300`), as desktop
+ * does, so an admin's change reaches the phone within about 5 minutes of its last read.
  */
 export async function refreshAssistantPolicy(waitMs = 1500): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;

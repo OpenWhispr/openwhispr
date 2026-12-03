@@ -287,7 +287,8 @@ export function startBubblePipeline(): void {
   useBubbleAssistant.subscribe(syncBubbleMenu);
   subscribeAssistantPolicy(syncBubbleMenu);
   // The menu reads the policy saved on the phone; fetch it now, on every sign-in change and when the
-  // app comes back, so an admin's switch reaches the bubble without an Assistant take first.
+  // app comes back, so an admin's switch reaches the bubble without an Assistant take first (within
+  // the 5 minutes the API lets a policy answer be reused).
   void refreshAssistantPolicy();
   useAuthStore.subscribe((state, previous) => {
     if (state?.user !== previous?.user || state?.sessionCookie !== previous?.sessionCookie)
