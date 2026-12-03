@@ -53,9 +53,14 @@ test("a port the process listens on is that process's", supported, async () => {
 });
 
 async function checkBusyLoopback(t, host) {
+  // Adjacent ephemeral ports can be assigned to another worker's IPv6
+  // listener even after we bind IPv4. Spread workers across 32-port ranges
+  // below the default ephemeral range, leaving room for the candidate scan.
+  const start = 16384 + (process.pid % 512) * 32;
+  const busyPort = await findAvailablePort(start, start + 10);
   let busy;
   try {
-    busy = await listen(host);
+    busy = await listen(host, busyPort);
   } catch (error) {
     if (["EAFNOSUPPORT", "EADDRNOTAVAIL", "ENODEV"].includes(error.code)) {
       return t.skip(`${host} is unavailable`);
@@ -65,12 +70,23 @@ async function checkBusyLoopback(t, host) {
   t.after(() => close(busy));
   const { port } = busy.address();
   assert.equal(await isPortAvailable(port), false);
-  if (port === 65535) return t.skip("no room for a candidate above this port");
-  const selected = await findAvailablePort(port, Math.min(65535, port + 20));
-  assert.ok(selected > port);
-  const server = await listen("127.0.0.1", selected);
-  t.after(() => close(server));
-  assert.equal(await getPortListenerOwnership(selected, process.pid), "child");
+  // Selection releases its probe socket. Another test can bind the candidate
+  // before we do, so rescan from the same busy port only on that bind error.
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const selected = await findAvailablePort(port, port + 20);
+    assert.ok(selected > port);
+    let server;
+    try {
+      server = await listen("127.0.0.1", selected);
+    } catch (error) {
+      if (error.code === "EADDRINUSE" && attempt < maxAttempts) continue;
+      throw error;
+    }
+    t.after(() => close(server));
+    assert.equal(await getPortListenerOwnership(selected, process.pid), "child");
+    return;
+  }
 }
 
 test("port selection skips an existing IPv6 loopback listener", supported, (t) =>
