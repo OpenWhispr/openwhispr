@@ -140,8 +140,8 @@ export function createInferenceRouting(routingPolicy?: InferenceRoutingPolicy) {
     return result.route;
   }
 
-  // Dictation and uploads take only the cleanup route. A keyboard recording also takes the voice
-  // assistant's, since the same snapshot serves a wand job.
+  // Dictation and uploads take only the cleanup route. A bubble or keyboard recording also takes the
+  // Assistant's, since the same snapshot serves an Assistant, Translate, Edit or wand job.
   function snapshotTextInference(
     provider: TranscriptionProvider,
     scopes: readonly TextScope[] = ['cleanup'],
