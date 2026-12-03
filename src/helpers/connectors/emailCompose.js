@@ -1,6 +1,7 @@
 // ESM like meetingJoinUrl.js: shared with the renderer (the email_draft tool
 // checks addresses) and loaded by the main-process email connector through
 // require(esm).
+import { withoutHiddenCharacters } from "./outgoingText.js";
 
 export const COMPOSE_TARGETS = /** @type {const} */ ([
   "gmail",
@@ -211,9 +212,12 @@ function buildUrl(target, { to, cc, subject, body }) {
 // body first, then subject; recipients that alone don't fit are refused.
 export function buildComposeRequest({ target, to, cc = [], subject = "", body = "", platform }) {
   if (!COMPOSE_TARGETS.includes(target)) throw new Error(`Unknown compose target: ${target}`);
-  // A lone surrogate (half an emoji from a model) would make encodeURIComponent throw.
-  subject = subject.toWellFormed();
-  body = body.toWellFormed();
+  // A lone surrogate (half an emoji from a model) would make encodeURIComponent
+  // throw. What the compose window would show as nothing (tag characters,
+  // zero-width spaces) is dropped here, where main and the renderer's preview
+  // both build the request, so they agree on whether it fits the link.
+  subject = withoutHiddenCharacters(subject.toWellFormed());
+  body = withoutHiddenCharacters(body.toWellFormed());
   const maxLength = maxComposeUrlLength(target, platform);
   const fits = (url) => url.length <= maxLength;
 

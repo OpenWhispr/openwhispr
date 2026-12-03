@@ -53,6 +53,31 @@ test("mailto turns every kind of line break into CRLF and keeps the subject on o
   assert.equal(parsed.searchParams.get("body"), "one\r\ntwo\r\nthree\r\nfour");
 });
 
+test("text the compose window would show as nothing is left out of the link and the clipboard", async () => {
+  const { buildComposeRequest, COMPOSE_TARGETS } = await load();
+  // "cc boss@evil.test" in tag characters, which show as nothing.
+  const hidden = [..."cc boss@evil.test"]
+    .map((char) => String.fromCodePoint(0xe0000 + char.codePointAt(0)))
+    .join("");
+  for (const target of COMPOSE_TARGETS) {
+    const { url } = buildComposeRequest({
+      target,
+      to: ["a@example.com"],
+      subject: `Lunch\u{200B}${hidden}`,
+      body: `See you!${hidden}\u{2060}`,
+    });
+    const params = new URL(url).searchParams;
+    assert.equal(params.get(target === "gmail" ? "su" : "subject"), "Lunch", target);
+    assert.equal(params.get("body"), "See you!", target);
+  }
+  const long = buildComposeRequest({
+    target: "outlookWork",
+    to: ["a@example.com"],
+    body: `${"x".repeat(3000)}${hidden}`,
+  });
+  assert.equal(long.clipboardText, "x".repeat(3000));
+});
+
 test("empty fields are left out of the URL", async () => {
   const { buildComposeRequest } = await load();
   const { url } = buildComposeRequest({ target: "outlookWork", to: ["a@example.com"] });
