@@ -31,7 +31,7 @@ const availableFolders = (folders: FolderItem[]): string =>
     .map(({ label }) => label)
     .join(", ")}`;
 
-type FolderDestination = {
+export type FolderDestination = {
   folderId: number | null;
   parentId: number | null;
   parentName?: string;

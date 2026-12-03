@@ -46,8 +46,9 @@ test("only a locally private cloud note needs a sharing lookup", async (t) => {
   assert.deepEqual(lookup.mock.calls[0].arguments, ["cloud-1"]);
 });
 
-test("a cloud note with other readers needs approval; an unavailable lookup leaves it private", async () => {
-  const { resolveNoteAudience } = await import("../../src/services/tools/noteAudience.ts");
+test("a cloud note with other readers needs approval; an unreachable server leaves it private", async () => {
+  const { resolveNoteAudience, resolveCloudNoteAudience } =
+    await import("../../src/services/tools/noteAudience.ts");
   const space = { kind: "private", name: "Private" };
   const note = { is_shared: 0, share_token: null, cloud_id: "cloud-1" };
   const audience = (visibility, access) =>
@@ -65,19 +66,49 @@ test("a cloud note with other readers needs approval; an unavailable lookup leav
   assert.deepEqual(await audience("private", { my_permission: "editor", grants: [] }), {
     kind: "shared",
   });
-  // Only a confirmed share asks: an answer it can't read, or none at all, reads as local.
-  assert.deepEqual(await audience(undefined), { kind: "private" });
-  assert.deepEqual(await audience("public-ish"), { kind: "private" });
-  const offline = await resolveNoteAudience(space, note, async () => {
-    throw new Error("Offline");
-  });
-  assert.equal(offline.kind, "private");
-  // The cloud lookup on its own still says it couldn't tell.
-  const { resolveCloudNoteAudience } = await import("../../src/services/tools/noteAudience.ts");
+  // An answer that isn't a clean "private" asks.
+  assert.deepEqual(await audience(undefined), { kind: "unknown" });
+  assert.deepEqual(await audience("public-ish"), { kind: "unknown" });
+
+  const failing = (error) =>
+    resolveNoteAudience(space, note, async () => {
+      throw error;
+    });
+  const apiError = (status, code) => Object.assign(new Error("refused"), { status, code });
+  // Nothing learned: offline, signed out, a 5xx, a timeout, no cloud copy.
+  for (const error of [
+    new Error("Offline"),
+    apiError(0),
+    apiError(0, "AUTH_CONTEXT_UNVALIDATED"),
+    apiError(401, "AUTH_EXPIRED"),
+    apiError(404),
+    apiError(400, "not_found"),
+    apiError(408),
+    apiError(429),
+    apiError(500),
+    apiError(503, "SERVER_ERROR"),
+  ]) {
+    assert.deepEqual(await failing(error), { kind: "private" }, `${error.status} ${error.code}`);
+  }
+  // The server answered with a refusal: ask.
+  for (const error of [apiError(403, "SSO_REQUIRED"), apiError(403), apiError(400)]) {
+    assert.deepEqual(await failing(error), { kind: "unknown" }, `${error.status} ${error.code}`);
+  }
+  // The share read succeeded but its access list failed, however it failed: ask.
+  for (const error of [apiError(503), apiError(0), new Error("Offline")]) {
+    Object.defineProperty(error, Symbol.for("openwhispr.shareAccessReadFailed"), { value: true });
+    assert.deepEqual(await failing(error), { kind: "unknown" });
+  }
+
+  // The cloud lookup on its own tells "unreachable" from "answered, but unclear".
   const failed = await resolveCloudNoteAudience("cloud-1", async () => {
     throw new Error("Offline");
   });
-  assert.equal(failed.kind, "unknown");
+  assert.equal(failed.kind, "unreachable");
+  const refused = await resolveCloudNoteAudience("cloud-1", async () => {
+    throw apiError(403, "SSO_REQUIRED");
+  });
+  assert.equal(refused.kind, "unknown");
 });
 
 test("a stalled cloud lookup gives up after ten seconds, even without a turn signal", async (t) => {

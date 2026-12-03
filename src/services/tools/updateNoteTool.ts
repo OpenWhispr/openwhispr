@@ -2,6 +2,7 @@ import type { ToolDefinition, ToolExecutionContext, ToolResult } from "./ToolReg
 import {
   guardApprovedDestination,
   planFolder,
+  type FolderDestination,
   resolveApprovedFolder,
   resolveFolderId,
   teamspaceMatches,
@@ -13,6 +14,7 @@ import {
   othersCanRead,
   resolveCloudNoteAudience,
   resolveNoteAudience,
+  staysPrivate,
   type NoteAudience,
 } from "./noteAudience";
 import { NoteSharingService } from "../NoteSharingService";
@@ -256,6 +258,34 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
         if (folderName) {
           // Folder resolution stays within the note's space so a move by name
           // never drags the note into another space.
+          let approved: FolderDestination | undefined;
+          if (note.cloud_id) {
+            // A folder lookup can outlast the sharing check, and a remote change won't
+            // necessarily appear in main's local note snapshot. Look the folder up, check
+            // again without the note lock, and create a missing folder only once the note
+            // is still the one read, so a refused move leaves no folder behind.
+            const plan = await planFolder(folderName, note.space_id);
+            if (plan.error) return { success: false, data: null, displayText: plan.error };
+            approved = plan.folder;
+            unlock?.();
+            unlock = undefined;
+            const now = await resolveCloudNoteAudience(
+              note.cloud_id,
+              NoteSharingService.getShareSettings,
+              context?.signal
+            );
+            if (context?.signal.aborted) throw new Error("Note operation cancelled.");
+            if (!staysPrivate(now)) throw new Error("Sharing changed. Request approval again.");
+            unlock = await lockNote(id);
+            const current = await window.electronAPI.getNote(id);
+            if (!current || current.deleted_at || !inScope(current)) {
+              throw new Error(`Note with ID ${id} was deleted.`);
+            }
+            if (!sameNote(current, note)) {
+              throw new Error("Note changed. Read it again before editing.");
+            }
+            note = current;
+          }
           const resolved = await resolveFolderId(
             folderName,
             {
@@ -263,6 +293,7 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
               writeGuard,
               signal: context?.signal,
               onNoteWrite: context?.onNoteWrite,
+              ...(approved && { approved }),
             },
             note.space_id
           );
@@ -271,28 +302,6 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
           }
           updates.folder_id = resolved.folderId;
           folderCreated = resolved.created;
-          // A folder lookup or create can outlast the sharing check. A remote
-          // change won't necessarily appear in main's local note snapshot.
-          // As above, only a confirmed share asks (a failed check leaves the note Private),
-          // and the lookup runs without the note lock.
-          if (note.cloud_id && !context?.signal.aborted) {
-            unlock?.();
-            unlock = undefined;
-            const now = await resolveCloudNoteAudience(
-              note.cloud_id,
-              NoteSharingService.getShareSettings,
-              context?.signal
-            );
-            if (now.kind === "shared") {
-              throw new Error("Sharing changed. Request approval again.");
-            }
-            if (context?.signal.aborted) throw new Error("Note operation cancelled.");
-            unlock = await lockNote(id);
-            const current = await window.electronAPI.getNote(id);
-            if (!current || !sameSharing(note, current)) {
-              throw new Error("Sharing changed. Request approval again.");
-            }
-          }
         }
 
         if (context?.signal.aborted) throw new Error("Note operation cancelled.");
@@ -383,7 +392,7 @@ type NoteUpdates = Parameters<typeof window.electronAPI.updateNote>[1];
 
 async function confirmRemoteShare(cloudId: string): Promise<NoteCommitResult> {
   const now = await resolveCloudNoteAudience(cloudId, NoteSharingService.getShareSettings);
-  if (now.kind === "unknown") return { ok: false, error: "failed" };
+  if (now.kind === "unreachable" || now.kind === "unknown") return { ok: false, error: "failed" };
   if (now.kind !== "shared" || !now.remoteShared) return { ok: false, error: "changed" };
   return { ok: true };
 }

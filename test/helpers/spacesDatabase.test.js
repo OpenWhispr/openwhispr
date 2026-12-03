@@ -3976,6 +3976,34 @@ test("a guarded Private create keeps the pending-delete fallback; an approved on
   assert.deepEqual(approved, { success: false, error: "Note destination changed" });
 });
 
+test("an approved teamspace create refuses its folder once that folder's delete is pending", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const team = createTestTeamSpace(db, { name: "Growth" }).space;
+  const folder = db.createFolder("Plans", team.id).folder;
+  db.markFolderSynced(folder.id, "cloud-plans");
+  // The shape guardApprovedDestination gives a team card: the teamspace and its folder.
+  const destination = { teamName: "Growth", folder: { name: "Plans", parentId: null } };
+  const create = (title) =>
+    db.saveNote(title, "text", "personal", null, null, folder.id, team.id, null, {
+      destination,
+    });
+
+  const before = create("Before the delete");
+  assert.equal(before.success, true);
+  assert.equal(before.note.folder_id, folder.id);
+
+  assert.equal(db.deleteFolder(folder.id).success, true);
+  assert.deepEqual(create("After the delete"), {
+    success: false,
+    error: "Note destination changed",
+  });
+  assert.equal(
+    db.db.prepare("SELECT COUNT(*) AS n FROM notes WHERE title = 'After the delete'").get().n,
+    0
+  );
+});
+
 test("a note can't be moved into a folder whose delete is pending", (t) => {
   const db = createDb(t);
   if (!db) return;

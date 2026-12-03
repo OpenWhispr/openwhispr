@@ -448,43 +448,46 @@ test("safe assistant edits and atomic Undo", async (t) => {
     assert.equal(tokenFor(note.id), undefined);
   });
 
-  await t.test("a backed-up Private note: only a confirmed share asks first", async (tt) => {
-    const { NoteSharingService } = await vite.ssrLoadModule("/services/NoteSharingService.ts");
-    const backedUp = () => {
-      const note = fresh();
-      database.db
-        .prepare("UPDATE notes SET cloud_id = ? WHERE id = ?")
-        .run(`cloud-${note.id}`, note.id);
-      return database.getNote(note.id);
-    };
-    const lookup = tt.mock.method(NoteSharingService, "getShareSettings", async () => {
-      throw new Error("Offline");
-    });
+  await t.test(
+    "a backed-up Private note: only an unreachable server or a clean private answer skips the card",
+    async (tt) => {
+      const { NoteSharingService } = await vite.ssrLoadModule("/services/NoteSharingService.ts");
+      const backedUp = () => {
+        const note = fresh();
+        database.db
+          .prepare("UPDATE notes SET cloud_id = ? WHERE id = ?")
+          .run(`cloud-${note.id}`, note.id);
+        return database.getNote(note.id);
+      };
+      const lookup = tt.mock.method(NoteSharingService, "getShareSettings", async () => {
+        throw new Error("Offline");
+      });
 
-    // Offline, signed out, a 404 or a 5xx: the note stays Private and the edit saves.
-    const offline = backedUp();
-    const saved = await edit(offline, { title: "Fixed offline" });
-    assert.equal(saved.success, true);
-    assert.equal(database.getNote(offline.id).title, "Fixed offline");
-    assert.equal(lookup.mock.callCount(), 1);
-    // A move by folder name checks again after the folder lookup, with the same rule.
-    const moved = backedUp();
-    const target = database.createFolder(`Offline ${moved.id}`, moved.space_id).folder;
-    assert.equal((await edit(moved, { folder: target.name })).success, true);
-    assert.equal(database.getNote(moved.id).folder_id, target.id);
+      // Offline, signed out, a 404 or a 5xx: the note stays Private and the edit saves.
+      const offline = backedUp();
+      const saved = await edit(offline, { title: "Fixed offline" });
+      assert.equal(saved.success, true);
+      assert.equal(database.getNote(offline.id).title, "Fixed offline");
+      assert.equal(lookup.mock.callCount(), 1);
+      // A move by folder name checks again after the folder lookup, with the same rule.
+      const moved = backedUp();
+      const target = database.createFolder(`Offline ${moved.id}`, moved.space_id).folder;
+      assert.equal((await edit(moved, { folder: target.name })).success, true);
+      assert.equal(database.getNote(moved.id).folder_id, target.id);
 
-    // An unexpected answer is no confirmed share either.
-    lookup.mock.mockImplementation(async () => ({ share: { visibility: "public-ish" } }));
-    const odd = backedUp();
-    assert.equal((await edit(odd, { title: "Fixed odd" })).success, true);
-    assert.equal(database.getNote(odd.id).title, "Fixed odd");
+      // An answer this build can't read could hide a share: it asks, which this call can't show.
+      lookup.mock.mockImplementation(async () => ({ share: { visibility: "public-ish" } }));
+      const odd = backedUp();
+      assert.equal((await edit(odd, { title: "Not without a card" })).success, false);
+      assert.equal(database.getNote(odd.id).title, odd.title);
 
-    // A share the server confirms still needs a card, which this call can't show.
-    lookup.mock.mockImplementation(async () => ({ share: { visibility: "link" } }));
-    const shared = backedUp();
-    assert.equal((await edit(shared, { title: "Not without a card" })).success, false);
-    assert.equal(database.getNote(shared.id).title, shared.title);
-  });
+      // A share the server confirms still needs a card, which this call can't show.
+      lookup.mock.mockImplementation(async () => ({ share: { visibility: "link" } }));
+      const shared = backedUp();
+      assert.equal((await edit(shared, { title: "Not without a card" })).success, false);
+      assert.equal(database.getNote(shared.id).title, shared.title);
+    }
+  );
 
   await t.test("the sharing lookup runs without the note lock", async (tt) => {
     const { NoteSharingService } = await vite.ssrLoadModule("/services/NoteSharingService.ts");

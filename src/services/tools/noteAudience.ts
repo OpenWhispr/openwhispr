@@ -32,10 +32,41 @@ export function noteAudience(space: AudienceSpace, note?: AudienceNote): NoteAud
   return { kind: "unknown" };
 }
 
+// What the server said about a backed-up note's sharing. `unreachable`: nothing could be
+// learned (offline, a network error or timeout, signed out, a 5xx, no cloud copy). `unknown`:
+// the server answered, but not with a clean "private" (a refusal such as SSO_REQUIRED, a
+// visibility this build doesn't know, or an access list that failed after the share read).
+export type CloudNoteAudience =
+  | { kind: "private" }
+  | { kind: "shared"; remoteShared?: true }
+  | { kind: "unknown" }
+  | { kind: "unreachable" };
+
+// Same key as NoteSharingService's SHARE_ACCESS_READ_FAILED.
+const SHARE_ACCESS_READ_FAILED = Symbol.for("openwhispr.shareAccessReadFailed");
+
+// A failure that says nothing about who reads the note. Any other answer from the
+// server could hide a share, so it asks.
+function learnedNothing(error: unknown): boolean {
+  if (!error || typeof error !== "object") return true;
+  if ((error as Record<symbol, unknown>)[SHARE_ACCESS_READ_FAILED]) return false;
+  const { status, code } = error as { status?: unknown; code?: unknown };
+  if (code === "not_found") return true;
+  if (typeof status !== "number") return true;
+  return (
+    status === 0 ||
+    status === 401 ||
+    status === 404 ||
+    status === 408 ||
+    status === 410 ||
+    status === 429 ||
+    status >= 500
+  );
+}
+
 // A note pull omits sharing state. A link or access grant from another device
-// can therefore be missing locally even after a successful sync. Only a share the
-// server confirms counts: a lookup that fails (offline, signed out, a cloud copy
-// that's gone, a timeout) leaves a Private note private, as it reads locally.
+// can therefore be missing locally even after a successful sync. A Private note stays
+// private only when the server confirms it or can't be asked at all; any other answer asks.
 export async function resolveNoteAudience(
   space: AudienceSpace,
   note: AudienceNote,
@@ -45,15 +76,19 @@ export async function resolveNoteAudience(
   const local = noteAudience(space, note);
   if (local.kind !== "private" || !note.cloud_id) return local;
   const cloud = await resolveCloudNoteAudience(note.cloud_id, getShareSettings, signal);
-  return cloud.kind === "unknown" ? local : cloud;
+  return cloud.kind === "unreachable" ? local : cloud;
 }
+
+/** Whether a cloud answer leaves a locally Private note private. */
+export const staysPrivate = (cloud: CloudNoteAudience): boolean =>
+  cloud.kind === "private" || cloud.kind === "unreachable";
 
 export async function resolveCloudNoteAudience(
   cloudId: string,
   getShareSettings: typeof NoteSharingService.getShareSettings,
   signal?: AbortSignal
-): Promise<NoteAudience> {
-  if (signal?.aborted) return { kind: "unknown" };
+): Promise<CloudNoteAudience> {
+  if (signal?.aborted) return { kind: "unreachable" };
 
   // The read-only cloud IPC can outlive the turn. Don't hold the note lock
   // while waiting for a stalled request after Stop or the lookup deadline.
@@ -65,6 +100,7 @@ export async function resolveCloudNoteAudience(
   signal?.addEventListener("abort", stop, { once: true });
   try {
     const state = await Promise.race([getShareSettings(cloudId), stopped]);
+    if (state === null) return { kind: "unreachable" };
     const visibility = state?.share?.visibility;
     // Only a confirmed link or invitation sets the sync flag. Access grants
     // alone still need approval but do not opt a private note into sync.
@@ -77,8 +113,8 @@ export async function resolveCloudNoteAudience(
       return { kind: "shared" };
     }
     return { kind: "private" };
-  } catch {
-    return { kind: "unknown" };
+  } catch (error) {
+    return learnedNothing(error) ? { kind: "unreachable" } : { kind: "unknown" };
   } finally {
     clearTimeout(timeout);
     signal?.removeEventListener("abort", stop);
