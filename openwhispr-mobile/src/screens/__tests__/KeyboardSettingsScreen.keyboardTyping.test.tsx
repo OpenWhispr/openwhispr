@@ -33,6 +33,7 @@ jest.mock('../../../modules/live-activity/src', () => ({
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
     getItem: (key: string) => mockAppGroup[key] ?? null,
+    getDeviceModelIdentifier: () => null,
     setItem: (key: string, value: string) => {
       mockAppGroup[key] = value;
       return true;

@@ -33,6 +33,7 @@ import {
   setKeyboardTypingLanguage,
   setKeyboardTypingLayout,
 } from '@/lib/keyboardTypingSync';
+import { deviceHasActionButton } from '@/lib/actionButton';
 import { safeHaptics } from '@/lib/utils';
 import { LiveActivity } from '../../modules/live-activity/src';
 
@@ -129,6 +130,7 @@ export default function KeyboardSettingsScreen() {
   const directDictation = keyboardDirectDictationEnabled(config);
   const handleToggleDirectDictation = useConfigToggle('keyboardDirectDictation');
   const [dictationMode, setDictationMode] = useState(() => LiveActivity.isDictationModeEnabled());
+  const [hasActionButton] = useState(deviceHasActionButton);
 
   return (
     <SettingsScreen>
@@ -146,6 +148,16 @@ export default function KeyboardSettingsScreen() {
           description="Required for keyboard dictation. Tap for setup steps."
           onPress={() => router.push('/keyboard-full-access')}
         />
+        {hasActionButton ? (
+          <SettingsRow
+            iconStyle="line"
+            icon="button.programmable"
+            mdIcon="Smartphone"
+            title="Action Button"
+            description="Press and hold to dictate in any app, even with the keyboard closed"
+            onPress={() => router.push('/(account)/action-button')}
+          />
+        ) : null}
         {Platform.OS === 'ios' ? (
           <SettingsRow
             iconStyle="line"

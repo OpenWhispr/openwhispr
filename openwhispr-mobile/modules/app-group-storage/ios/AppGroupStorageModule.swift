@@ -245,6 +245,23 @@ public class AppGroupStorageModule: Module {
       return GCKeyboard.coalesced != nil
     }
 
+    // The hardware model ("iPhone16,1"), which decides whether the device has an
+    // Action Button to run Quick Dictation (plugins/hotkey-dictation). The simulator
+    // reports its host's CPU, so it reads the model it simulates instead.
+    Function("getDeviceModelIdentifier") { () -> String? in
+      if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"],
+        !simulated.isEmpty
+      {
+        return simulated
+      }
+      var systemInfo = utsname()
+      uname(&systemInfo)
+      let machine = withUnsafeBytes(of: &systemInfo.machine) { buffer in
+        String(decoding: buffer.prefix(while: { $0 != 0 }), as: UTF8.self)
+      }
+      return machine.isEmpty ? nil : machine
+    }
+
     Function("getActiveInputModes") { () -> [String] in
       // Reads the user's currently installed iOS keyboards. Each returned
       // tag looks like "en-US", "he-IL", "emoji", etc. Used by the

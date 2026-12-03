@@ -74,6 +74,10 @@ export default function AccountLayout() {
         options={{ title: 'Hardware Keyboard', headerLargeTitle: false }}
       />
       <Stack.Screen
+        name="action-button"
+        options={{ title: 'Action Button', headerLargeTitle: false }}
+      />
+      <Stack.Screen
         name="cleanup-prompt"
         options={{ title: 'Cleanup Prompt', headerLargeTitle: false }}
       />

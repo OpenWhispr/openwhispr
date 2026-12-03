@@ -68,12 +68,25 @@ struct BannerGenerations {
   func isCurrent(_ generation: Int) -> Bool { generation == current }
 }
 
+/// Which action ran the press. The recording path is the same for both; only the
+/// paste hint differs, since an iPhone has no ⌘V.
+enum DictationTrigger: Equatable {
+  /// Toggle OpenWhispr Dictation, bound to a hardware-keyboard combo.
+  case hardwareKeyboard
+  /// Quick Dictation, run from the Action Button, Siri or Shortcuts.
+  case quickDictation
+}
+
 enum HotkeyBanner: Equatable {
   case copied, stillTranscribing, openApp, noSpeech, failed
 
-  var body: String {
+  func body(for trigger: DictationTrigger) -> String {
     switch self {
-    case .copied: return "Copied — press ⌘V to paste"
+    case .copied:
+      switch trigger {
+      case .hardwareKeyboard: return "Copied — press ⌘V to paste"
+      case .quickDictation: return "Copied — touch and hold a text field to paste"
+      }
     case .stillTranscribing: return "Still transcribing…"
     case .openApp: return "Open OpenWhispr to turn on dictation mode"
     case .noSpeech: return "No speech detected"

@@ -2,9 +2,10 @@ import AudioToolbox
 import Foundation
 import UserNotifications
 
-/// Status for a dictation started from a hardware-keyboard shortcut. iPad has no
-/// Dynamic Island, so the Live Activity is invisible while typing: chimes carry
-/// start/stop, and a banner reports the result without taking focus.
+/// Status for a dictation started from a hardware-keyboard shortcut or Quick
+/// Dictation. iPad has no Dynamic Island, and the Action Button is pressed with
+/// another app in front, so chimes carry start/stop and a banner reports the
+/// result without taking focus.
 enum HotkeyFeedback {
   private static let bannerId = "hotkey-dictation-status"
   private static let bannerLifetime: TimeInterval = 4
@@ -17,7 +18,7 @@ enum HotkeyFeedback {
 
   /// Replaces the previous banner, then clears it from Notification Center.
   /// Skipped without notification permission; the chimes still play.
-  static func show(_ banner: HotkeyBanner) {
+  static func show(_ banner: HotkeyBanner, trigger: DictationTrigger) {
     let center = UNUserNotificationCenter.current()
     center.getNotificationSettings { settings in
       let allowed: Set<UNAuthorizationStatus> = [.authorized, .provisional, .ephemeral]
@@ -29,7 +30,7 @@ enum HotkeyFeedback {
         let generation = generations.next()
         let content = UNMutableNotificationContent()
         content.title = "OpenWhispr"
-        content.body = banner.body
+        content.body = banner.body(for: trigger)
         content.threadIdentifier = bannerId
         content.interruptionLevel = .active
         center.removeDeliveredNotifications(withIdentifiers: [bannerId])

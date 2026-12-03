@@ -12,6 +12,8 @@ final class HotkeyDeliveryWatcher {
 
   private var jobId: String?
   private var session: HotkeyDictationSession?
+  /// The action that started the recording; its banner wording is used whatever stops it.
+  private var trigger: DictationTrigger = .hardwareKeyboard
   private var deadlineMs: Int?
   private var timer: Timer?
   private var isObserving = false
@@ -20,9 +22,10 @@ final class HotkeyDeliveryWatcher {
 
   var isWatching: Bool { jobId != nil }
 
-  func watch(jobId: String, session: HotkeyDictationSession) {
+  func watch(jobId: String, session: HotkeyDictationSession, trigger: DictationTrigger) {
     self.jobId = jobId
     self.session = session
+    self.trigger = trigger
     deadlineMs = nil
     startObserving(bundleId: session.bundleId)
     timer?.invalidate()
@@ -59,7 +62,7 @@ final class HotkeyDeliveryWatcher {
     jobId = nil
     session = nil
     deadlineMs = nil
-    if let banner { HotkeyFeedback.show(banner) }
+    if let banner { HotkeyFeedback.show(banner, trigger: trigger) }
   }
 
   private func startObserving(bundleId: String) {

@@ -117,11 +117,20 @@ struct HotkeyDictationLogicTests {
     precondition(HotkeyDecision.banner(for: .failed) == .failed)
     precondition(HotkeyDecision.banner(for: .pending) == nil)
     precondition(HotkeyDecision.banner(for: .recording) == nil)
-    precondition(HotkeyBanner.copied.body == "Copied — press ⌘V to paste")
-    precondition(HotkeyBanner.stillTranscribing.body == "Still transcribing…")
-    precondition(HotkeyBanner.openApp.body == "Open OpenWhispr to turn on dictation mode")
-    precondition(HotkeyBanner.noSpeech.body == "No speech detected")
-    precondition(HotkeyBanner.failed.body == "Couldn't transcribe — open OpenWhispr")
+    precondition(HotkeyBanner.copied.body(for: .hardwareKeyboard) == "Copied — press ⌘V to paste")
+    // An iPhone has no ⌘V, so Quick Dictation names the touch paste instead.
+    precondition(
+      HotkeyBanner.copied.body(for: .quickDictation)
+        == "Copied — touch and hold a text field to paste")
+    // Every other banner reads the same whichever action ran the press.
+    for trigger in [DictationTrigger.hardwareKeyboard, .quickDictation] {
+      precondition(HotkeyBanner.stillTranscribing.body(for: trigger) == "Still transcribing…")
+      precondition(
+        HotkeyBanner.openApp.body(for: trigger) == "Open OpenWhispr to turn on dictation mode")
+      precondition(HotkeyBanner.noSpeech.body(for: trigger) == "No speech detected")
+      precondition(
+        HotkeyBanner.failed.body(for: trigger) == "Couldn't transcribe — open OpenWhispr")
+    }
 
     // Only the newest banner's timer may clear it.
     do {

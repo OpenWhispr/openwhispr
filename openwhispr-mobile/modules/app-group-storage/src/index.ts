@@ -29,6 +29,7 @@ interface AppGroupStorageModule {
   markHotkeyJsReady(): void;
   setKeyboardSessionCredential?(cookie: string | null): boolean;
   getAppGroupContainerPath?(): string | null;
+  getDeviceModelIdentifier?(): string | null;
   wrapPcmAsWav?(pcmPath: string, wavPath: string): boolean;
 }
 
@@ -114,6 +115,18 @@ export const AppGroupStorage = {
   /** The App Group container's path, where the keyboard leaves its own dictations. */
   getAppGroupContainerPath(): string | null {
     return NativeModule?.getAppGroupContainerPath?.() ?? null;
+  },
+
+  /**
+   * The hardware model identifier, such as "iPhone16,1". Null off iOS and on a
+   * native build older than this function (an OTA update can run ahead of it).
+   */
+  getDeviceModelIdentifier(): string | null {
+    try {
+      return NativeModule?.getDeviceModelIdentifier?.() ?? null;
+    } catch {
+      return null;
+    }
   },
 
   /** Wraps a raw 16 kHz mono 16-bit take the keyboard left behind in a WAV file. */

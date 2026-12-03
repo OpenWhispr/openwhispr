@@ -26,6 +26,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     setItem: jest.fn(),
     removeItem: jest.fn(),
     supportsKeyboardDirectDictation: true,
+    getDeviceModelIdentifier: () => null,
   },
 }));
 jest.mock('../../../modules/live-activity/src', () => ({
