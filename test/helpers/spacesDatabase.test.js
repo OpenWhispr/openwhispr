@@ -533,7 +533,7 @@ test("migration 6 gives each account its own pending private space", (t) => {
 
   const migrated = relaunchFromVersion5(t, db);
   const after = migrated.db;
-  assert.equal(after.pragma("user_version", { simple: true }), 6);
+  assert.equal(after.pragma("user_version", { simple: true }), 7);
 
   const rows = privateRows(after);
   assert.equal(rows.length, 3);
@@ -977,7 +977,7 @@ test("migration 6 cut short completes on the next launch", (t) => {
   interrupted.db.close();
 
   const completed = relaunch(t);
-  assert.equal(completed.db.pragma("user_version", { simple: true }), 6);
+  assert.equal(completed.db.pragma("user_version", { simple: true }), 7);
   assert.equal(privateRows(completed.db).length, 3);
   assert.equal(noteRow(completed.db, aNote).space_id, pendingRowId(completed.db, "a"));
   assert.equal(noteRow(completed.db, bNote).space_id, pendingRowId(completed.db, "b"));
@@ -1010,7 +1010,7 @@ test("migration 6 reuses an account's pending row a stopped run already made", (
 
   const completed = relaunch(t);
   const after = completed.db;
-  assert.equal(after.pragma("user_version", { simple: true }), 6);
+  assert.equal(after.pragma("user_version", { simple: true }), 7);
   assert.equal(privateRows(after).length, 3);
   assert.equal(pendingRowId(after, "a"), aRow);
   assert.equal(noteRow(after, aMoved).space_id, aRow);

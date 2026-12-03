@@ -34,12 +34,35 @@ function isNativeBindingUnavailable(error) {
   );
 }
 
+// Calendars only show through a login of the signed-in account (or, signed
+// out, one connected signed out), so the calendars these tests save come with
+// one, as a connect would store it.
+function withCalendarLogins(db) {
+  for (const provider of ["google", "microsoft"]) {
+    const name = provider === "google" ? "Google" : "Microsoft";
+    const saveCalendars = db[`save${name}Calendars`].bind(db);
+    db[`save${name}Calendars`] = (calendars, accountEmail) => {
+      if (accountEmail) {
+        db.db
+          .prepare(
+            `INSERT OR IGNORE INTO ${provider}_calendar_tokens
+               (${provider}_email, access_token, refresh_token, expires_at, scope, account_id)
+             VALUES (?, 'access', 'refresh', 0, 'scope', ?)`
+          )
+          .run(accountEmail, db.activeAccountId);
+      }
+      return saveCalendars(calendars, accountEmail);
+    };
+  }
+  return db;
+}
+
 function createDb(t) {
   userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-connector-actions-db-"));
   try {
     const db = new DatabaseManager();
     db.setActiveAccountId("account-a");
-    return db;
+    return withCalendarLogins(db);
   } catch (error) {
     if (isNativeBindingUnavailable(error)) {
       t.skip("better-sqlite3 native binding is not available for this Node runtime");
@@ -434,7 +457,7 @@ test("contact lookup only sees hand-added contacts and connected accounts' conta
     "hand@example.com",
     "m@example.com",
   ]);
-  // Note-participant autocomplete still offers the legacy row.
+  // Note-participant autocomplete still offers the legacy row to the device's only account.
   assert.equal(db.searchContacts("lincoln").length, 1);
 
   const stored = () => storedContactEmails(db);
@@ -604,9 +627,9 @@ test("a Microsoft account keeps its tenant and aliases until it's disconnected",
     expires_at: Date.now() + 60_000,
     scope: "scope",
   };
-  db.saveMicrosoftTokens({ ...tokens, tenant_id: "tenant-1" });
+  db.saveMicrosoftTokens({ ...tokens, tenant_id: "tenant-1", account_id: "account-a" });
   // A refresh without an id_token carries no tenant.
-  db.saveMicrosoftTokens(tokens);
+  db.updateMicrosoftTokens(tokens.microsoft_email, tokens);
   db.saveMicrosoftOwnAddresses("cpiha@corp.test", ["chad.piha@corp.test"]);
   db.saveMicrosoftCalendars([{ id: "m-cal", summary: "Calendar" }], "cpiha@corp.test");
 
@@ -657,6 +680,6 @@ test("upgrading to user_version 3 forces a full calendar re-sync", (t) => {
     .all();
   assert.deepEqual(tokens, [{ sync_token: null }, { sync_token: null }]);
   // Reopening also applies subsequent migrations.
-  assert.equal(reopened.db.pragma("user_version", { simple: true }), 6);
+  assert.equal(reopened.db.pragma("user_version", { simple: true }), 7);
   reopened.db.close();
 });

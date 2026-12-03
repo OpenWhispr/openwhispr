@@ -364,6 +364,7 @@ const CALENDARS_TABLE_BY_PROVIDER = {
   google: "google_calendars",
   microsoft: "microsoft_calendars",
 };
+const CALENDAR_TOKEN_TABLES = ["google_calendar_tokens", "microsoft_calendar_tokens"];
 
 const AVAILABILITY_PROVIDERS = new Set(["google", "microsoft", "apple"]);
 const SELECTED_CALENDAR_EVENT_FILTER = `(
@@ -704,6 +705,148 @@ class DatabaseManager {
   // rows a sole account keeps in view wait for its next sign-in.
   _syncRowScope(tableName, alias = tableName) {
     return this._ownedRowScope(tableName, alias, this.activeAccountId);
+  }
+
+  // A Google or Microsoft calendar login is the signed-in account's alone, as
+  // connector logins are: another account on this device neither syncs with
+  // it nor reads what it synced, and signed out shows only logins connected
+  // signed out. Unlike history, a sole account's logins don't stay in view
+  // after it signs out, since they keep syncing with its tokens. A legacy
+  // login whose owner can't be told (see _attributeLegacyCalendarLogins)
+  // shows to nobody until it is connected again.
+  _calendarLoginScope(alias) {
+    return {
+      sql: `(${alias}.legacy_unattributed = 0 AND ${alias}.account_id IS ?)`,
+      params: [this.activeAccountId],
+    };
+  }
+
+  // The REST calendars a login in scope synced. A calendar row with no login
+  // (or none recorded) is in nobody's scope.
+  _calendarScope(provider, alias = CALENDARS_TABLE_BY_PROVIDER[provider]) {
+    if (!CALENDARS_TABLE_BY_PROVIDER[provider]) {
+      throw new Error(`Unknown calendar provider: ${provider}`);
+    }
+    const login = this._calendarLoginScope("login");
+    return {
+      sql: `${alias}.account_email IN (
+        SELECT login.${provider}_email FROM ${provider}_calendar_tokens login WHERE ${login.sql}
+      )`,
+      params: login.params,
+    };
+  }
+
+  // Stored events on those calendars. Apple Calendar reads the operating
+  // system's own store, which has no OpenWhispr login to own, so its events
+  // stay device-wide.
+  _calendarEventScope(alias = "calendar_events") {
+    const google = this._calendarScope("google", "cal");
+    const microsoft = this._calendarScope("microsoft", "cal");
+    return {
+      sql: `(${alias}.provider = 'apple'
+        OR (${alias}.provider = 'google' AND ${alias}.calendar_id IN (
+          SELECT cal.id FROM google_calendars cal WHERE ${google.sql}))
+        OR (${alias}.provider = 'microsoft' AND ${alias}.calendar_id IN (
+          SELECT cal.id FROM microsoft_calendars cal WHERE ${microsoft.sql})))`,
+      params: [...google.params, ...microsoft.params],
+    };
+  }
+
+  // The REST logins in scope, as contact sources name them.
+  _calendarAccountsInScope() {
+    const google = this._calendarLoginScope("login");
+    const microsoft = this._calendarLoginScope("login");
+    return this.db
+      .prepare(
+        `SELECT 'google' AS provider, login.google_email AS account_email
+           FROM google_calendar_tokens login WHERE ${google.sql}
+         UNION
+         SELECT 'microsoft', login.microsoft_email
+           FROM microsoft_calendar_tokens login WHERE ${microsoft.sql}`
+      )
+      .all(...google.params, ...microsoft.params);
+  }
+
+  // The contact sources the active account may read: hand-added contacts and
+  // Apple Calendar's attendees (both device-wide), and the attendees its own
+  // calendar logins synced.
+  _contactSourcesInScope(accounts = this._calendarAccountsInScope()) {
+    const appleConnected = Boolean(this.db.prepare("SELECT 1 FROM apple_calendars").get());
+    return [
+      contactSource("manual"),
+      ...(appleConnected ? [contactSource("apple")] : []),
+      ...accounts.map((row) => contactSource(row.provider, row.account_email)),
+    ];
+  }
+
+  // A login connected signed out joins the account that signs in next, but
+  // only on a device nobody else has used: on a shared one it may be anyone's,
+  // and stays with the signed-out view. Legacy logins are never claimed here.
+  claimSignedOutCalendarLogins() {
+    if (!this.db || !this.activeAccountId || this.hasOtherAccountRows()) return 0;
+    let claimed = 0;
+    this.db.transaction(() => {
+      for (const table of CALENDAR_TOKEN_TABLES) {
+        claimed += this.db
+          .prepare(
+            `UPDATE ${table} SET account_id = ?
+             WHERE account_id IS NULL AND legacy_unattributed = 0`
+          )
+          .run(this.activeAccountId).changes;
+      }
+    })();
+    return claimed;
+  }
+
+  // Account deletion: the account's calendar logins go with it, with the
+  // calendars, events and contact sources they synced. Only the local copy:
+  // the provider's grant stays until the user removes it there.
+  _deleteCalendarLoginsOf(accountId) {
+    for (const provider of Object.keys(CALENDARS_TABLE_BY_PROVIDER)) {
+      const tokensTable = `${provider}_calendar_tokens`;
+      const calendarsTable = CALENDARS_TABLE_BY_PROVIDER[provider];
+      const emails = this.db
+        .prepare(`SELECT ${provider}_email AS email FROM ${tokensTable} WHERE account_id = ?`)
+        .all(accountId)
+        .map((row) => row.email);
+      for (const email of emails) {
+        this.db
+          .prepare(
+            `DELETE FROM calendar_events WHERE provider = ? AND calendar_id IN (
+               SELECT id FROM ${calendarsTable} WHERE account_email = ?)`
+          )
+          .run(provider, email);
+        this.db.prepare(`DELETE FROM ${calendarsTable} WHERE account_email = ?`).run(email);
+        this.db.prepare(`DELETE FROM ${tokensTable} WHERE ${provider}_email = ?`).run(email);
+        this._removeContactSources("source = ?", contactSource(provider, email));
+      }
+    }
+  }
+
+  // One-time attribution (user_version 7) of the logins stored before logins
+  // recorded their account. With one account ever recorded here they are its;
+  // with none they were connected by the signed-out user; with several they
+  // could be anyone's and stay hidden until the user connects them again.
+  _attributeLegacyCalendarLogins() {
+    this.db.transaction(() => {
+      const accounts = this.db.prepare("SELECT account_id FROM device_accounts LIMIT 2").all();
+      for (const table of CALENDAR_TOKEN_TABLES) {
+        if (accounts.length === 1) {
+          this.db
+            .prepare(
+              `UPDATE ${table} SET account_id = ?, legacy_unattributed = 0
+               WHERE legacy_unattributed != 0`
+            )
+            .run(accounts[0].account_id);
+        } else if (accounts.length === 0) {
+          this.db.exec(
+            `UPDATE ${table} SET account_id = NULL, legacy_unattributed = 0
+             WHERE legacy_unattributed != 0`
+          );
+        }
+      }
+      this.db.pragma("user_version = 7");
+    })();
   }
 
   // Uncorrelated, so SQLite folds the account's keys once per statement rather
@@ -1821,6 +1964,27 @@ class DatabaseManager {
         if (!err.message.includes("duplicate column")) throw err;
       }
 
+      // A calendar login belongs to the OpenWhispr account that connected it
+      // (account_id; NULL when it was connected signed out). Logins stored
+      // before that was recorded are marked legacy here and shown to nobody
+      // until the user_version 7 step attributes them (see
+      // _attributeLegacyCalendarLogins), so a device whose v6 split keeps
+      // failing never shows them to the wrong account.
+      this.db.transaction(() => {
+        for (const table of CALENDAR_TOKEN_TABLES) {
+          const columns = this.db.pragma(`table_info(${table})`);
+          if (!columns.some((column) => column.name === "account_id")) {
+            this.db.exec(`ALTER TABLE ${table} ADD COLUMN account_id TEXT`);
+          }
+          if (!columns.some((column) => column.name === "legacy_unattributed")) {
+            this.db.exec(
+              `ALTER TABLE ${table} ADD COLUMN legacy_unattributed INTEGER NOT NULL DEFAULT 0`
+            );
+            this.db.exec(`UPDATE ${table} SET legacy_unattributed = 1`);
+          }
+        }
+      })();
+
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS microsoft_calendars (
           id TEXT PRIMARY KEY,
@@ -2728,6 +2892,20 @@ class DatabaseManager {
       this._initDeviceAccounts();
       this._initWorkspaceScopes();
       this._initStandInOwnershipChecks();
+
+      // After device_accounts is known, and only past the v6 split (see the
+      // rule there). A failure leaves the legacy logins hidden and the next
+      // launch tries again; it must never keep the database from opening.
+      try {
+        const userVersion = this.db.pragma("user_version", { simple: true });
+        if (userVersion >= 6 && userVersion < 7) this._attributeLegacyCalendarLogins();
+      } catch (error) {
+        debugLogger.error(
+          "Attributing legacy calendar logins failed",
+          { error: error.message },
+          "database"
+        );
+      }
 
       // Cloud-backed rows that just LEFT a team must keep pushing their scope
       // retraction (D6) even in the backup-off team-only pass, where the
@@ -6450,6 +6628,7 @@ class DatabaseManager {
         .prepare("DELETE FROM analytics_account_clear_state WHERE account_scope = ?")
         .run(accountId);
       this.db.prepare("DELETE FROM connector_actions WHERE account_id = ?").run(accountId);
+      this._deleteCalendarLoginsOf(accountId);
       if (
         this.db
           .prepare(
@@ -8973,17 +9152,24 @@ class DatabaseManager {
     }
   }
 
+  // A connect: the login belongs to tokens.account_id, the account that was
+  // signed in when the connect started (null signed out). Connecting an
+  // address another account connected moves the login to this one: the
+  // Google user just proved it is theirs.
   saveGoogleTokens(tokens) {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const stmt = this.db.prepare(
-        `INSERT INTO google_calendar_tokens (google_email, access_token, refresh_token, expires_at, scope)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO google_calendar_tokens
+           (google_email, access_token, refresh_token, expires_at, scope, account_id, legacy_unattributed)
+         VALUES (?, ?, ?, ?, ?, ?, 0)
          ON CONFLICT(google_email) DO UPDATE SET
            access_token = excluded.access_token,
            refresh_token = excluded.refresh_token,
            expires_at = excluded.expires_at,
            scope = excluded.scope,
+           account_id = excluded.account_id,
+           legacy_unattributed = 0,
            updated_at = CURRENT_TIMESTAMP`
       );
       stmt.run(
@@ -8991,7 +9177,8 @@ class DatabaseManager {
         tokens.access_token,
         tokens.refresh_token,
         tokens.expires_at,
-        tokens.scope
+        tokens.scope,
+        tokens.account_id ?? null
       );
       return { success: true };
     } catch (error) {
@@ -9000,10 +9187,37 @@ class DatabaseManager {
     }
   }
 
+  // A refresh keeps the login's owner, and never brings back a login that
+  // was disconnected while it ran.
+  updateGoogleTokens(email, { access_token, refresh_token, expires_at, scope }) {
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      this.db
+        .prepare(
+          `UPDATE google_calendar_tokens
+              SET access_token = ?, refresh_token = ?, expires_at = ?, scope = ?,
+                  updated_at = CURRENT_TIMESTAMP
+            WHERE google_email = ?`
+        )
+        .run(access_token, refresh_token, expires_at, scope, email);
+      return { success: true };
+    } catch (error) {
+      debugLogger.error("Error updating Google tokens", { error: error.message }, "gcal");
+      throw error;
+    }
+  }
+
   getGoogleTokens() {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      return this.db.prepare("SELECT * FROM google_calendar_tokens LIMIT 1").get() || null;
+      const login = this._calendarLoginScope("login");
+      return (
+        this.db
+          .prepare(
+            `SELECT * FROM google_calendar_tokens login WHERE ${login.sql} ORDER BY created_at ASC LIMIT 1`
+          )
+          .get(...login.params) || null
+      );
     } catch (error) {
       debugLogger.error("Error getting Google tokens", { error: error.message }, "gcal");
       throw error;
@@ -9013,9 +9227,13 @@ class DatabaseManager {
   getGoogleTokensByEmail(email) {
     try {
       if (!this.db) throw new Error("Database not initialized");
+      const login = this._calendarLoginScope("login");
       return (
-        this.db.prepare("SELECT * FROM google_calendar_tokens WHERE google_email = ?").get(email) ||
-        null
+        this.db
+          .prepare(
+            `SELECT * FROM google_calendar_tokens login WHERE google_email = ? AND ${login.sql}`
+          )
+          .get(email, ...login.params) || null
       );
     } catch (error) {
       debugLogger.error("Error getting Google tokens by email", { error: error.message }, "gcal");
@@ -9142,6 +9360,8 @@ class DatabaseManager {
     }
   }
 
+  // Every account's logins: only Reset app data (which revokes them all) and
+  // Gmail's shared-grant check read these, since a grant is the Google user's.
   getAllGoogleTokens() {
     try {
       if (!this.db) throw new Error("Database not initialized");
@@ -9155,18 +9375,25 @@ class DatabaseManager {
   getGoogleAccounts() {
     try {
       if (!this.db) throw new Error("Database not initialized");
+      const login = this._calendarLoginScope("login");
       return this.db
-        .prepare("SELECT google_email AS email FROM google_calendar_tokens ORDER BY created_at ASC")
-        .all();
+        .prepare(
+          `SELECT google_email AS email FROM google_calendar_tokens login
+            WHERE ${login.sql} ORDER BY created_at ASC`
+        )
+        .all(...login.params);
     } catch (error) {
       debugLogger.error("Error getting Google accounts", { error: error.message }, "gcal");
       throw error;
     }
   }
 
+  // Only a login in the active account's scope: another account's can't be
+  // disconnected by naming its address.
   removeGoogleAccount(email) {
     try {
       if (!this.db) throw new Error("Database not initialized");
+      if (!this.getGoogleTokensByEmail(email)) return { success: false, error: "not_found" };
       const transaction = this.db.transaction(() => {
         const calendarIds = this.db
           .prepare("SELECT id FROM google_calendars WHERE account_email = ?")
@@ -9237,11 +9464,13 @@ class DatabaseManager {
   applyPrimaryOnlyToSelection(primaryOnly) {
     try {
       if (!this.db) throw new Error("Database not initialized");
+      const scope = this._calendarScope("google");
       this.db
         .prepare(
-          "UPDATE google_calendars SET is_selected = CASE WHEN ? = 1 THEN is_primary ELSE 1 END"
+          `UPDATE google_calendars SET is_selected = CASE WHEN ? = 1 THEN is_primary ELSE 1 END
+            WHERE ${scope.sql}`
         )
-        .run(primaryOnly ? 1 : 0);
+        .run(primaryOnly ? 1 : 0, ...scope.params);
       return { success: true };
     } catch (error) {
       debugLogger.error("Error applying primary-only selection", { error: error.message }, "gcal");
@@ -9252,12 +9481,15 @@ class DatabaseManager {
   getGoogleCalendars(accountEmail = null) {
     try {
       if (!this.db) throw new Error("Database not initialized");
+      const scope = this._calendarScope("google");
       if (accountEmail) {
         return this.db
-          .prepare("SELECT * FROM google_calendars WHERE account_email = ?")
-          .all(accountEmail);
+          .prepare(`SELECT * FROM google_calendars WHERE account_email = ? AND ${scope.sql}`)
+          .all(accountEmail, ...scope.params);
       }
-      return this.db.prepare("SELECT * FROM google_calendars").all();
+      return this.db
+        .prepare(`SELECT * FROM google_calendars WHERE ${scope.sql}`)
+        .all(...scope.params);
     } catch (error) {
       debugLogger.error("Error getting Google calendars", { error: error.message }, "gcal");
       throw error;
@@ -9267,9 +9499,10 @@ class DatabaseManager {
   updateCalendarSelection(calendarId, isSelected) {
     try {
       if (!this.db) throw new Error("Database not initialized");
+      const scope = this._calendarScope("google");
       this.db
-        .prepare("UPDATE google_calendars SET is_selected = ? WHERE id = ?")
-        .run(isSelected ? 1 : 0, calendarId);
+        .prepare(`UPDATE google_calendars SET is_selected = ? WHERE id = ? AND ${scope.sql}`)
+        .run(isSelected ? 1 : 0, calendarId, ...scope.params);
       return { success: true };
     } catch (error) {
       debugLogger.error("Error updating calendar selection", { error: error.message }, "gcal");
@@ -9299,12 +9532,17 @@ class DatabaseManager {
   getSelectedCalendars(accountEmail = null) {
     try {
       if (!this.db) throw new Error("Database not initialized");
+      const scope = this._calendarScope("google");
       if (accountEmail) {
         return this.db
-          .prepare("SELECT * FROM google_calendars WHERE is_selected = 1 AND account_email = ?")
-          .all(accountEmail);
+          .prepare(
+            `SELECT * FROM google_calendars WHERE is_selected = 1 AND account_email = ? AND ${scope.sql}`
+          )
+          .all(accountEmail, ...scope.params);
       }
-      return this.db.prepare("SELECT * FROM google_calendars WHERE is_selected = 1").all();
+      return this.db
+        .prepare(`SELECT * FROM google_calendars WHERE is_selected = 1 AND ${scope.sql}`)
+        .all(...scope.params);
     } catch (error) {
       debugLogger.error("Error getting selected calendars", { error: error.message }, "gcal");
       throw error;
@@ -9354,13 +9592,14 @@ class DatabaseManager {
   getActiveEvents() {
     try {
       if (!this.db) throw new Error("Database not initialized");
+      const scope = this._calendarEventScope();
       return this.db
         .prepare(
           dedupedEventsQuery(
-            "datetime(start_time) <= datetime('now') AND datetime(end_time) > datetime('now') AND is_all_day = 0 AND status IN ('confirmed', 'tentative')"
+            `datetime(start_time) <= datetime('now') AND datetime(end_time) > datetime('now') AND is_all_day = 0 AND status IN ('confirmed', 'tentative') AND ${scope.sql}`
           )
         )
-        .all()
+        .all(...scope.params)
         .filter((event) => event.self_response_status !== "declined")
         .map(stripDedupeColumn);
     } catch (error) {
@@ -9419,13 +9658,14 @@ class DatabaseManager {
       const timed =
         "((datetime(start_time) > datetime('now') AND datetime(start_time) <= datetime('now', '+' || ? || ' minutes')) OR (datetime(start_time) <= datetime('now') AND datetime(end_time) > datetime('now'))) AND is_all_day = 0";
       const allDay = `is_all_day = 1 AND ${ALL_DAY_FIRST_DAY} < date('now', '+' || ? || ' minutes', 'localtime') AND ${ALL_DAY_END_DAY} > date('now', 'localtime')`;
+      const scope = this._calendarEventScope();
       return this.db
         .prepare(
           dedupedEventsQuery(
-            `(${includeAllDay ? `(${timed}) OR (${allDay})` : timed}) AND status IN ('confirmed', 'tentative')`
+            `(${includeAllDay ? `(${timed}) OR (${allDay})` : timed}) AND status IN ('confirmed', 'tentative') AND ${scope.sql}`
           )
         )
-        .all(...(includeAllDay ? [windowMinutes, windowMinutes] : [windowMinutes]))
+        .all(...(includeAllDay ? [windowMinutes, windowMinutes] : [windowMinutes]), ...scope.params)
         .filter((event) => event.self_response_status !== "declined")
         .map(stripDedupeColumn);
     } catch (error) {
@@ -9448,13 +9688,14 @@ class DatabaseManager {
       );
       if (selectedProviders.length === 0) return [];
       const placeholders = selectedProviders.map(() => "?").join(", ");
+      const scope = this._calendarEventScope();
       const events = this.db
         .prepare(
           dedupedEventsQuery(
-            `provider IN (${placeholders}) AND status IN ('confirmed', 'tentative') AND ${SELECTED_CALENDAR_EVENT_FILTER}`
+            `provider IN (${placeholders}) AND status IN ('confirmed', 'tentative') AND ${SELECTED_CALENDAR_EVENT_FILTER} AND ${scope.sql}`
           )
         )
-        .all(...selectedProviders)
+        .all(...selectedProviders, ...scope.params)
         .map(stripDedupeColumn);
 
       return events.filter((event) => {
@@ -9497,14 +9738,15 @@ class DatabaseManager {
           .all()
           .map((row) => [`${row.provider}:${row.id}`, row.color])
       );
+      const scope = this._calendarEventScope();
       return this.db
         .prepare(
           dedupedEventsQuery(
             `status IN ('confirmed', 'tentative') AND ${SELECTED_CALENDAR_EVENT_FILTER}
-             AND (? IS NULL OR datetime(end_time) > datetime(?))`
+             AND (? IS NULL OR datetime(end_time) > datetime(?)) AND ${scope.sql}`
           )
         )
-        .all(endsAfter, endsAfter)
+        .all(endsAfter, endsAfter, ...scope.params)
         .filter((event) => event.self_response_status !== "declined")
         .map((row) => {
           const event = stripDedupeColumn(row);
@@ -9527,7 +9769,12 @@ class DatabaseManager {
   getCalendarEventById(eventId) {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      return this.db.prepare("SELECT * FROM calendar_events WHERE id = ?").get(eventId) || null;
+      const scope = this._calendarEventScope();
+      return (
+        this.db
+          .prepare(`SELECT * FROM calendar_events WHERE id = ? AND ${scope.sql}`)
+          .get(eventId, ...scope.params) || null
+      );
     } catch (error) {
       debugLogger.error("Error getting calendar event by id", { error: error.message }, "gcal");
       return null;
@@ -9642,6 +9889,7 @@ class DatabaseManager {
   getContactLookupSources(meetingLimit = 1000) {
     try {
       if (!this.db) throw new Error("Database not initialized");
+      const eventScope = this._calendarEventScope();
       const meetings = this.db
         .prepare(
           `SELECT start_time, is_all_day, organizer_email, attendees
@@ -9650,6 +9898,7 @@ class DatabaseManager {
               AND status IN ('confirmed', 'tentative')
               AND self_response_status != 'declined'
               AND ${SELECTED_CALENDAR_EVENT_FILTER}
+              AND ${eventScope.sql}
               AND (provider != 'google' OR EXISTS (
                 SELECT 1 FROM google_calendars
                  WHERE google_calendars.id = calendar_events.calendar_id
@@ -9659,22 +9908,9 @@ class DatabaseManager {
                      ABS(julianday(start_time) - julianday('now'))
             LIMIT ?`
         )
-        .all(meetingLimit);
-      const accounts = this.db
-        .prepare(
-          `SELECT 'google' AS provider, account_email FROM google_calendars
-            WHERE account_email IS NOT NULL
-           UNION
-           SELECT 'microsoft', account_email FROM microsoft_calendars
-            WHERE account_email IS NOT NULL`
-        )
-        .all();
-      const appleConnected = Boolean(this.db.prepare("SELECT 1 FROM apple_calendars").get());
-      const sources = [
-        contactSource("manual"),
-        ...(appleConnected ? [contactSource("apple")] : []),
-        ...accounts.map((row) => contactSource(row.provider, row.account_email)),
-      ];
+        .all(...eventScope.params, meetingLimit);
+      const accounts = this._calendarAccountsInScope();
+      const sources = this._contactSourcesInScope(accounts);
       const contacts = this.db
         .prepare(
           `SELECT email, display_name FROM contacts
@@ -9685,11 +9921,13 @@ class DatabaseManager {
             ORDER BY updated_at DESC`
         )
         .all(...sources);
+      const microsoftLogin = this._calendarLoginScope("login");
       const microsoftAliases = this.db
         .prepare(
-          "SELECT own_addresses FROM microsoft_calendar_tokens WHERE own_addresses IS NOT NULL"
+          `SELECT own_addresses FROM microsoft_calendar_tokens login
+            WHERE own_addresses IS NOT NULL AND ${microsoftLogin.sql}`
         )
-        .all()
+        .all(...microsoftLogin.params)
         .flatMap((row) => JSON.parse(row.own_addresses));
       const excludedCalendarAddresses = this.db
         .prepare(
@@ -9849,11 +10087,29 @@ class DatabaseManager {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const pattern = `%${query || ""}%`;
+      // Only people a source in the active account's scope has seen. Rows
+      // older builds stored without a source may be any account's calendar
+      // attendees, so they're offered only where nobody else could have
+      // synced them: to the device's only account, or signed out on a device
+      // no account has used.
+      const sources = this._contactSourcesInScope();
+      const legacyRowsAreOwned = this.activeAccountId
+        ? !this.hasOtherAccountRows()
+        : !this.db.prepare("SELECT 1 FROM device_accounts LIMIT 1").get();
+      const legacy = legacyRowsAreOwned
+        ? "OR email NOT IN (SELECT email FROM contact_sources)"
+        : "";
       return this.db
         .prepare(
-          "SELECT email, display_name, created_at, updated_at FROM contacts WHERE email LIKE ? OR display_name LIKE ? ORDER BY display_name ASC, email ASC LIMIT 20"
+          `SELECT email, display_name, created_at, updated_at FROM contacts
+            WHERE (email LIKE ? OR display_name LIKE ?)
+              AND (email IN (
+                SELECT email FROM contact_sources
+                 WHERE source IN (${sources.map(() => "?").join(", ")})
+              ) ${legacy})
+            ORDER BY display_name ASC, email ASC LIMIT 20`
         )
-        .all(pattern, pattern);
+        .all(pattern, pattern, ...sources);
     } catch (error) {
       debugLogger.error("Error searching contacts", { error: error.message }, "database");
       throw error;
@@ -9976,14 +10232,17 @@ class DatabaseManager {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const stmt = this.db.prepare(
-        `INSERT INTO microsoft_calendar_tokens (microsoft_email, access_token, refresh_token, expires_at, scope, tenant_id)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO microsoft_calendar_tokens
+           (microsoft_email, access_token, refresh_token, expires_at, scope, tenant_id, account_id, legacy_unattributed)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0)
          ON CONFLICT(microsoft_email) DO UPDATE SET
            access_token = excluded.access_token,
            refresh_token = excluded.refresh_token,
            expires_at = excluded.expires_at,
            scope = excluded.scope,
            tenant_id = COALESCE(excluded.tenant_id, tenant_id),
+           account_id = excluded.account_id,
+           legacy_unattributed = 0,
            updated_at = CURRENT_TIMESTAMP`
       );
       stmt.run(
@@ -9992,7 +10251,8 @@ class DatabaseManager {
         tokens.refresh_token,
         tokens.expires_at,
         tokens.scope,
-        tokens.tenant_id ?? null
+        tokens.tenant_id ?? null,
+        tokens.account_id ?? null
       );
       return { success: true };
     } catch (error) {
@@ -10001,13 +10261,36 @@ class DatabaseManager {
     }
   }
 
+  // A refresh keeps the login's owner, and never brings back a login that
+  // was disconnected while it ran.
+  updateMicrosoftTokens(email, { access_token, refresh_token, expires_at, scope, tenant_id }) {
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      this.db
+        .prepare(
+          `UPDATE microsoft_calendar_tokens
+              SET access_token = ?, refresh_token = ?, expires_at = ?, scope = ?,
+                  tenant_id = COALESCE(?, tenant_id), updated_at = CURRENT_TIMESTAMP
+            WHERE microsoft_email = ?`
+        )
+        .run(access_token, refresh_token, expires_at, scope, tenant_id ?? null, email);
+      return { success: true };
+    } catch (error) {
+      debugLogger.error("Error updating Microsoft tokens", { error: error.message }, "mcal");
+      throw error;
+    }
+  }
+
   getMicrosoftTokensByEmail(email) {
     try {
       if (!this.db) throw new Error("Database not initialized");
+      const login = this._calendarLoginScope("login");
       return (
         this.db
-          .prepare("SELECT * FROM microsoft_calendar_tokens WHERE microsoft_email = ?")
-          .get(email) || null
+          .prepare(
+            `SELECT * FROM microsoft_calendar_tokens login WHERE microsoft_email = ? AND ${login.sql}`
+          )
+          .get(email, ...login.params) || null
       );
     } catch (error) {
       debugLogger.error(
@@ -10022,11 +10305,13 @@ class DatabaseManager {
   getMicrosoftAccounts() {
     try {
       if (!this.db) throw new Error("Database not initialized");
+      const login = this._calendarLoginScope("login");
       return this.db
         .prepare(
-          "SELECT microsoft_email AS email, tenant_id AS tenantId FROM microsoft_calendar_tokens ORDER BY created_at ASC"
+          `SELECT microsoft_email AS email, tenant_id AS tenantId FROM microsoft_calendar_tokens login
+            WHERE ${login.sql} ORDER BY created_at ASC`
         )
-        .all();
+        .all(...login.params);
     } catch (error) {
       debugLogger.error("Error getting Microsoft accounts", { error: error.message }, "mcal");
       throw error;
@@ -10053,9 +10338,11 @@ class DatabaseManager {
     return row?.own_addresses ? JSON.parse(row.own_addresses) : [];
   }
 
+  // Only a login in the active account's scope, as for Google.
   removeMicrosoftAccount(email) {
     try {
       if (!this.db) throw new Error("Database not initialized");
+      if (!this.getMicrosoftTokensByEmail(email)) return { success: false, error: "not_found" };
       const transaction = this.db.transaction(() => {
         const calendarIds = this.db
           .prepare("SELECT id FROM microsoft_calendars WHERE account_email = ?")
@@ -10115,11 +10402,13 @@ class DatabaseManager {
   applyMicrosoftPrimaryOnlyToSelection(primaryOnly) {
     try {
       if (!this.db) throw new Error("Database not initialized");
+      const scope = this._calendarScope("microsoft");
       this.db
         .prepare(
-          "UPDATE microsoft_calendars SET is_selected = CASE WHEN ? = 1 THEN is_primary ELSE 1 END"
+          `UPDATE microsoft_calendars SET is_selected = CASE WHEN ? = 1 THEN is_primary ELSE 1 END
+            WHERE ${scope.sql}`
         )
-        .run(primaryOnly ? 1 : 0);
+        .run(primaryOnly ? 1 : 0, ...scope.params);
       return { success: true };
     } catch (error) {
       debugLogger.error("Error applying primary-only selection", { error: error.message }, "mcal");
@@ -10130,7 +10419,10 @@ class DatabaseManager {
   getSelectedMicrosoftCalendars() {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      return this.db.prepare("SELECT * FROM microsoft_calendars WHERE is_selected = 1").all();
+      const scope = this._calendarScope("microsoft");
+      return this.db
+        .prepare(`SELECT * FROM microsoft_calendars WHERE is_selected = 1 AND ${scope.sql}`)
+        .all(...scope.params);
     } catch (error) {
       debugLogger.error(
         "Error getting selected Microsoft calendars",
