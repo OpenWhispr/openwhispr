@@ -4,7 +4,10 @@ const { createRendererServer, installBrowserGlobals } = require("../lib/renderer
 
 const SAVED_ACCOUNTS = [{ email: "a@corp.com" }];
 
-async function startSettings(t, { mcalGetConnectionStatus, storageListeners = [] }) {
+async function startSettings(
+  t,
+  { mcalGetConnectionStatus, storageListeners = [], electronAPI = {} }
+) {
   const { storage } = installBrowserGlobals(t, {
     initialStorage: {
       mcalAccounts: JSON.stringify(SAVED_ACCOUNTS),
@@ -20,6 +23,7 @@ async function startSettings(t, { mcalGetConnectionStatus, storageListeners = []
         getOpenAIKey: async () => "",
         setDictionary: async () => {},
         mcalGetConnectionStatus,
+        ...electronAPI,
       },
     },
   });
@@ -51,12 +55,54 @@ test("startup replaces the saved Microsoft accounts with main's, tenant ids incl
   assert.deepEqual(JSON.parse(storage.getItem("mcalAccounts")), accounts);
 });
 
-test("an empty answer leaves the saved Microsoft accounts alone", async (t) => {
+// Logins belong to the signed-in OpenWhispr account, so the saved list may be
+// another account's.
+test("an empty answer clears the saved Microsoft accounts", async (t) => {
   const { storage, useSettingsStore } = await startSettings(t, {
     mcalGetConnectionStatus: async () => ({ connected: false, accounts: [] }),
   });
+  assert.deepEqual(useSettingsStore.getState().mcalAccounts, []);
+  assert.equal(useSettingsStore.getState().mcalConnected, false);
+  assert.deepEqual(JSON.parse(storage.getItem("mcalAccounts")), []);
+});
+
+test("an answer main couldn't read leaves the saved Microsoft accounts alone", async (t) => {
+  const { storage, useSettingsStore } = await startSettings(t, {
+    mcalGetConnectionStatus: async () => ({ connected: false, accounts: [], failed: true }),
+  });
   assert.deepEqual(useSettingsStore.getState().mcalAccounts, SAVED_ACCOUNTS);
   assert.deepEqual(JSON.parse(storage.getItem("mcalAccounts")), SAVED_ACCOUNTS);
+});
+
+test("an account change main broadcasts replaces the saved calendar accounts", async (t) => {
+  const listeners = {};
+  const { storage, useSettingsStore } = await startSettings(t, {
+    mcalGetConnectionStatus: async () => ({ connected: true, accounts: SAVED_ACCOUNTS }),
+    electronAPI: {
+      gcalGetConnectionStatus: async () => ({
+        connected: true,
+        accounts: [{ email: "a@gmail.com" }],
+        email: "a@gmail.com",
+      }),
+      onGcalConnectionChanged: (callback) => {
+        listeners.gcal = callback;
+        return () => {};
+      },
+      onMcalConnectionChanged: (callback) => {
+        listeners.mcal = callback;
+        return () => {};
+      },
+    },
+  });
+  assert.deepEqual(useSettingsStore.getState().gcalAccounts, [{ email: "a@gmail.com" }]);
+
+  listeners.gcal({ accounts: [] });
+  listeners.mcal({ accounts: [] });
+  assert.deepEqual(useSettingsStore.getState().gcalAccounts, []);
+  assert.equal(useSettingsStore.getState().gcalConnected, false);
+  assert.deepEqual(useSettingsStore.getState().mcalAccounts, []);
+  assert.deepEqual(JSON.parse(storage.getItem("gcalAccounts")), []);
+  assert.deepEqual(JSON.parse(storage.getItem("mcalAccounts")), []);
 });
 
 test("a failed read leaves the saved Microsoft accounts alone", async (t) => {
