@@ -19,7 +19,10 @@ class GoogleCalendarOAuth {
     return process.env.GOOGLE_CALENDAR_CLIENT_SECRET;
   }
 
+  // The login belongs to the account signed in when the connect started; one
+  // that finishes after a sign-out or account switch is dropped unsaved.
   startOAuthFlow({ signal } = {}) {
+    const accountId = this.databaseManager.activeAccountId ?? null;
     return runOAuthLoopbackFlow({
       signal,
       errorParam: "gcal_error",
@@ -65,12 +68,19 @@ class GoogleCalendarOAuth {
           );
         }
 
+        if ((this.databaseManager.activeAccountId ?? null) !== accountId) {
+          throw new OAuthFlowError(
+            "account_changed",
+            "The OpenWhispr account changed before the calendar connected"
+          );
+        }
         this.databaseManager.saveGoogleTokens({
           google_email: email,
           access_token: tokenData.access_token,
           refresh_token: tokenData.refresh_token,
           expires_at: Date.now() + tokenData.expires_in * 1000,
           scope: tokenData.scope || CALENDAR_SCOPE,
+          account_id: accountId,
         });
 
         return { success: true, email };
@@ -117,8 +127,7 @@ class GoogleCalendarOAuth {
       }
 
       const newExpiresAt = Date.now() + refreshed.expires_in * 1000;
-      this.databaseManager.saveGoogleTokens({
-        google_email: tokens.google_email,
+      this.databaseManager.updateGoogleTokens(tokens.google_email, {
         access_token: refreshed.access_token,
         refresh_token: tokens.refresh_token,
         expires_at: newExpiresAt,

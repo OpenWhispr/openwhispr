@@ -4613,11 +4613,25 @@ export async function initializeSettings(): Promise<void> {
       );
     }
 
-    // Picks up tenant ids stored after the accounts were first saved here; an
-    // empty answer (including a failed read) leaves the saved list alone.
+    // Calendar logins belong to the signed-in OpenWhispr account, so the saved
+    // lists follow main's, empty ones included; this also picks up Microsoft
+    // tenant ids stored after the accounts were first saved here. A failed
+    // read leaves the saved list alone.
+    try {
+      const status = await window.electronAPI.gcalGetConnectionStatus?.();
+      if (status && !status.failed && Array.isArray(status.accounts)) {
+        useSettingsStore.getState().setGcalAccounts(status.accounts);
+      }
+    } catch (err) {
+      logger.warn(
+        "Failed to hydrate Google Calendar accounts",
+        { error: (err as Error).message },
+        "settings"
+      );
+    }
     try {
       const status = await window.electronAPI.mcalGetConnectionStatus?.();
-      if (status?.accounts.length) {
+      if (status && !status.failed && Array.isArray(status.accounts)) {
         useSettingsStore.getState().setMcalAccounts(status.accounts);
       }
     } catch (err) {
@@ -4823,6 +4837,18 @@ export async function initializeSettings(): Promise<void> {
     listsAccountId = scope.accountId;
     noteListsVisibleAccount(scope.visibleAccountId);
   });
+
+  // Main sends the signed-in account's calendar logins whenever they change,
+  // including on a sign-out or account switch, so every window drops the
+  // previous account's addresses even with Integrations closed.
+  window.electronAPI?.onGcalConnectionChanged?.((data: { accounts?: CalendarAccount[] }) => {
+    if (Array.isArray(data?.accounts)) useSettingsStore.getState().setGcalAccounts(data.accounts);
+  });
+  window.electronAPI?.onMcalConnectionChanged?.(
+    (data: { accounts?: MicrosoftCalendarAccount[] }) => {
+      if (Array.isArray(data?.accounts)) useSettingsStore.getState().setMcalAccounts(data.accounts);
+    }
+  );
 
   // Active hotkey updates from backend — display state, never persisted.
   window.electronAPI?.onDictationKeyActive?.((key: string) => {

@@ -35,7 +35,10 @@ class MicrosoftCalendarOAuth {
     return process.env.MICROSOFT_CALENDAR_CLIENT_ID;
   }
 
+  // The login belongs to the account signed in when the connect started; one
+  // that finishes after a sign-out or account switch is dropped unsaved.
   startOAuthFlow({ signal } = {}) {
+    const accountId = this.databaseManager.activeAccountId ?? null;
     if (!this.getClientId()) {
       // Fail fast instead of opening the browser on a client_id=undefined URL
       // and hanging until the loopback flow times out.
@@ -79,7 +82,17 @@ class MicrosoftCalendarOAuth {
           );
         }
 
-        this._saveTokens(email, tokenData);
+        if ((this.databaseManager.activeAccountId ?? null) !== accountId) {
+          throw new OAuthFlowError(
+            "account_changed",
+            "The OpenWhispr account changed before the calendar connected"
+          );
+        }
+        this.databaseManager.saveMicrosoftTokens({
+          ...this._tokenFields(tokenData),
+          microsoft_email: email,
+          account_id: accountId,
+        });
         return { success: true, email, tenantId: tenantIdOf(tokenData) };
       },
     });
@@ -137,24 +150,28 @@ class MicrosoftCalendarOAuth {
     }
 
     // Persist the rotated refresh token or the old one stops working within 24h.
-    this._saveTokens(tokens.microsoft_email, {
-      ...refreshed,
-      refresh_token: refreshed.refresh_token || tokens.refresh_token,
-      scope: refreshed.scope || tokens.scope,
-    });
+    // The login keeps its owner, and a refresh never brings back one that was
+    // disconnected while it ran.
+    this.databaseManager.updateMicrosoftTokens(
+      tokens.microsoft_email,
+      this._tokenFields({
+        ...refreshed,
+        refresh_token: refreshed.refresh_token || tokens.refresh_token,
+        scope: refreshed.scope || tokens.scope,
+      })
+    );
 
     return refreshed.access_token;
   }
 
-  _saveTokens(email, tokenData) {
-    this.databaseManager.saveMicrosoftTokens({
-      microsoft_email: email,
+  _tokenFields(tokenData) {
+    return {
       access_token: tokenData.access_token,
       refresh_token: tokenData.refresh_token,
       expires_at: Date.now() + tokenData.expires_in * 1000,
       scope: tokenData.scope || CALENDAR_SCOPE,
       tenant_id: tenantIdOf(tokenData),
-    });
+    };
   }
 
   // Work accounts often omit the id_token "email" claim; fall back to

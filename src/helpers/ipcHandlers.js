@@ -1248,6 +1248,7 @@ class IPCHandlers {
       if (scopeChanged) this._broadcastAccountScopedSettings();
       // As set-active-account-scope does: a connect can't outlive its account.
       this.connectorManager?.accountChanged();
+      if (scopeChanged) this._calendarAccountsChanged();
     }
     this.updateManager?.invalidatePolicy();
     const effectivePolicy = this.effectivePolicyManager?.invalidate();
@@ -1279,6 +1280,38 @@ class IPCHandlers {
         "Claiming signed-out private notes at sign-in failed",
         { error: error.message },
         "database"
+      );
+      return false;
+    }
+  }
+
+  // Google and Microsoft calendar logins are per account: the previous
+  // account's stop syncing and leave every window, and this one's take over.
+  // Apple Calendar is the device's and carries on.
+  _calendarAccountsChanged() {
+    for (const manager of [this.googleCalendarManager, this.microsoftCalendarManager]) {
+      try {
+        manager?.accountChanged?.();
+      } catch (error) {
+        debugLogger.error(
+          "Switching calendar logins to the new account failed",
+          { error: error.message },
+          "calendar"
+        );
+      }
+    }
+  }
+
+  // A failed claim leaves the logins with the signed-out view and must not
+  // stop the sign-in that runs it.
+  _claimSignedOutCalendarLogins() {
+    try {
+      return this.databaseManager.claimSignedOutCalendarLogins() > 0;
+    } catch (error) {
+      debugLogger.error(
+        "Claiming signed-out calendar logins at sign-in failed",
+        { error: error.message },
+        "calendar"
       );
       return false;
     }
@@ -4070,6 +4103,7 @@ class IPCHandlers {
       // After those two: they give the account the signed-out chats this moves
       // out of the stand-in along with the notes.
       const privateNotesClaimed = this._claimSignedOutPrivateNotes();
+      const calendarLoginsClaimed = this._claimSignedOutCalendarLogins();
       this.databaseManager.ensureAccountDefaultFolders();
       this._flushAccountRepairMirrors();
       // After the claims, so the new account's notes include the ones it took over.
@@ -4106,6 +4140,7 @@ class IPCHandlers {
       this._broadcastDatabaseAccountScope();
       if (accountChanged) this._broadcastAccountScopedSettings();
       this.connectorManager?.accountChanged();
+      if (accountChanged || calendarLoginsClaimed) this._calendarAccountsChanged();
       void this.connectorManager?.notifyStatusChanged();
       void this.metaActivation?.flush();
       void this.productEvents?.flush();
@@ -4156,6 +4191,8 @@ class IPCHandlers {
           });
           const snapshots = this._captureMirrorDeletionNotes({ account_id: accountId });
           const result = this.databaseManager.deleteAccountData(accountId);
+          // Its calendar logins went with it.
+          this._calendarAccountsChanged();
           let productEventsFailure;
           try {
             this.productEvents?.purge(accountId);
@@ -16762,7 +16799,7 @@ class IPCHandlers {
       try {
         return this.googleCalendarManager.getConnectionStatus();
       } catch (error) {
-        return { connected: false, email: null };
+        return { connected: false, accounts: [], email: null, failed: true };
       }
     });
 
@@ -16870,7 +16907,7 @@ class IPCHandlers {
           { error: error.message },
           "calendar"
         );
-        return { connected: false, accounts: [] };
+        return { connected: false, accounts: [], failed: true };
       }
     });
 

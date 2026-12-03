@@ -563,9 +563,13 @@ function initializeCoreManagers() {
       env: process.env,
       openExternal: (url) => require("./src/helpers/externalUrlOpener").openExternalUrl(url),
       writeClipboard: (text, webContents) => clipboardManager.writeClipboard(text, webContents),
-      // Read only when revoking a Gmail login on the calendar's Google project;
-      // the calendar manager is created below.
-      getGoogleCalendarAccounts: () => googleCalendarManager?.getAccounts() ?? [],
+      // Read only when revoking a Gmail login on the calendar's Google project.
+      // Every OpenWhispr account's calendar logins count, not just the signed-in
+      // one's: the grant is the Google user's.
+      getGoogleCalendarAccounts: () =>
+        (databaseManager?.getAllGoogleTokens() ?? []).map((login) => ({
+          email: login.google_email,
+        })),
       broadcast: broadcastToWindows,
       notifyStatusChanged: () => void connectorManager?.notifyStatusChanged(),
     }),

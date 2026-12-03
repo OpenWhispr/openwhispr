@@ -64,6 +64,7 @@ class GoogleCalendarManager {
   }
 
   start() {
+    this._started = true;
     const signal = this._syncAbort.signal;
     this._loadAccounts();
     if (this.accounts.size === 0) return;
@@ -79,9 +80,29 @@ class GoogleCalendarManager {
   }
 
   stop() {
+    this._started = false;
+    this._haltSync();
+  }
+
+  _haltSync() {
     this._syncAbort.abort();
     this._syncAbort = new AbortController();
     this.syncRunner.stop();
+  }
+
+  // Logins belong to the OpenWhispr account that connected them (see
+  // database.js _calendarLoginScope). On a sign-out or account switch the
+  // previous account's sync stops mid-request and this account's logins, if
+  // any, take over; nothing syncs again unless the manager was started.
+  accountChanged() {
+    const wasStarted = this._started;
+    this._haltSync();
+    this.accounts.clear();
+    if (wasStarted) this.start();
+    else this._loadAccounts();
+    this.reminderScheduler.scheduleNextMeeting();
+    this._broadcastAccountsChanged();
+    broadcastToWindows("gcal-events-synced", {});
   }
 
   isConnected() {
@@ -98,7 +119,7 @@ class GoogleCalendarManager {
     this._broadcastAccountsChanged();
 
     if (this.accounts.size === 0) {
-      this.stop();
+      this._haltSync();
       this.reminderScheduler.reset("google");
       this.reminderScheduler.scheduleNextMeeting();
     }
@@ -108,6 +129,11 @@ class GoogleCalendarManager {
     const syncSignal = this._syncAbort.signal;
     const result = await this.oauth.startOAuthFlow({ signal });
     signal?.throwIfAborted();
+    // Saved for the account that started the connect; it must still be the
+    // signed-in one.
+    if (!this.databaseManager.getGoogleTokensByEmail(result.email)) {
+      throw new Error("The OpenWhispr account changed before the calendar connected");
+    }
     this.addAccount(result.email);
 
     const followupSignal = signal ? AbortSignal.any([signal, syncSignal]) : syncSignal;
@@ -133,20 +159,23 @@ class GoogleCalendarManager {
     } catch (err) {
       debugLogger.error("Error revoking Google tokens", { error: err.message }, "gcal");
     }
-    this.disconnect();
+    this._clearAll();
   }
 
+  // Reset app data only: every account's logins and what they synced.
+  _clearAll() {
+    this._haltSync();
+    this.accounts.clear();
+    this.databaseManager.clearGoogleCalendarData();
+    this.reminderScheduler.reset("google");
+    this.reminderScheduler.scheduleNextMeeting();
+    this._broadcastAccountsChanged();
+  }
+
+  // Without an address, every login the signed-in account sees.
   disconnect(email) {
-    if (email) {
-      this.removeAccount(email);
-    } else {
-      this.stop();
-      this.accounts.clear();
-      this.databaseManager.clearGoogleCalendarData();
-      this.reminderScheduler.reset("google");
-      this.reminderScheduler.scheduleNextMeeting();
-      this._broadcastAccountsChanged();
-    }
+    const emails = email ? [email] : this.getAccounts().map((account) => account.email);
+    for (const address of emails) this.removeAccount(address);
   }
 
   getConnectionStatus() {

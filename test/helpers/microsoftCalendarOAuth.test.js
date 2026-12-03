@@ -33,7 +33,12 @@ const idToken = (claims) =>
 
 function createOAuth(saved) {
   const MicrosoftCalendarOAuth = loadOAuth();
-  return new MicrosoftCalendarOAuth({ saveMicrosoftTokens: (tokens) => saved.push(tokens) });
+  // A connect saves a login; a refresh updates the stored one in place.
+  return new MicrosoftCalendarOAuth({
+    activeAccountId: null,
+    saveMicrosoftTokens: (tokens) => saved.push(tokens),
+    updateMicrosoftTokens: (email, tokens) => saved.push({ microsoft_email: email, ...tokens }),
+  });
 }
 
 test("signing in stores and returns the id_token's tenant", async () => {

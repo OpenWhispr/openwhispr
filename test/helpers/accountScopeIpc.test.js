@@ -2773,7 +2773,13 @@ for (const provider of ["google", "microsoft"]) {
         new (require("../../src/helpers/agentStreamRequestRegistry"))();
       const entered = deferred(),
         finish = deferred();
-      const manager = provider === "google" ? new Manager({}, {}, {}) : new Manager({}, {});
+      // The connect saved its login for the account still signed in.
+      const savedLogin = {
+        getGoogleTokensByEmail: () => ({}),
+        getMicrosoftTokensByEmail: () => ({}),
+      };
+      const manager =
+        provider === "google" ? new Manager(savedLogin, {}, {}) : new Manager(savedLogin, {});
       let pending,
         signal,
         syncs = 0;
@@ -2858,6 +2864,8 @@ test("calendar product retirement blocks focus and wake until policy resumes aut
       getGoogleAccounts: () => accounts,
       getMicrosoftAccounts: () => accounts,
       getMicrosoftOwnAddresses: () => [],
+      getGoogleTokensByEmail: () => ({}),
+      getMicrosoftTokensByEmail: () => ({}),
     },
     { get: (value, key) => (key in value ? value[key] : () => {}) }
   );
