@@ -5,6 +5,7 @@ import { MeetingRecordScreen } from '@/screens/MeetingRecordScreen.android';
 type MockUser = { id: string; isAnonymous: boolean } | null;
 let mockUser: MockUser = null;
 let mockMode: 'private' | 'cloud' = 'private';
+let mockMeetingMode: string | undefined;
 const mockLocalUnmount = jest.fn();
 const mockCloudUnmount = jest.fn();
 
@@ -19,6 +20,11 @@ jest.mock('@/store/useProcessingModeStore', () => ({
 jest.mock('@/android/shared/store/useProcessingModeStore', () =>
   jest.requireMock('@/store/useProcessingModeStore'),
 );
+jest.mock('@/android/store/useConfigStore', () => ({
+  useConfigStore: (
+    select: (state: { config: { inference: { meeting?: { mode?: string } } } }) => unknown,
+  ) => select({ config: { inference: { meeting: { mode: mockMeetingMode } } } }),
+}));
 jest.mock('expo-router', () => ({ router: {} }));
 jest.mock('@/android/shared/lib/androidCopy', () => ({
   androidCopy: (_key: string, fallback: string) => fallback,
@@ -52,6 +58,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockUser = null;
   mockMode = 'private';
+  mockMeetingMode = undefined;
 });
 
 it.each([
@@ -90,4 +97,32 @@ it('unmounts each active screen when its account or mode no longer selects it', 
   expect(view.getByTestId('android-local')).toBeTruthy();
   expect(mockCloudUnmount).toHaveBeenCalledTimes(1);
   expect(view.queryByTestId('ios-default')).toBeNull();
+});
+
+it('keeps a signed-in Cloud account on the phone when Meeting recording is On device', () => {
+  mockUser = { id: 'owner', isAnonymous: false };
+  mockMode = 'cloud';
+  mockMeetingMode = 'local';
+  const view = render(<MeetingRecordScreen />);
+  expect(view.getByTestId('android-local')).toBeTruthy();
+  expect(view.queryByTestId('cloud')).toBeNull();
+});
+
+it('uses the Cloud screen when Meeting recording is set to Cloud', () => {
+  mockUser = { id: 'owner', isAnonymous: false };
+  mockMode = 'cloud';
+  mockMeetingMode = 'openwhispr';
+  const view = render(<MeetingRecordScreen />);
+  expect(view.getByTestId('cloud')).toBeTruthy();
+});
+
+it('leaves the Cloud screen when Meeting recording changes to On device', () => {
+  mockUser = { id: 'owner', isAnonymous: false };
+  mockMode = 'cloud';
+  const view = render(<MeetingRecordScreen />);
+  expect(view.getByTestId('cloud')).toBeTruthy();
+  mockMeetingMode = 'local';
+  view.rerender(<MeetingRecordScreen />);
+  expect(view.getByTestId('android-local')).toBeTruthy();
+  expect(mockCloudUnmount).toHaveBeenCalledTimes(1);
 });
