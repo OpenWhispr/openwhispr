@@ -4,7 +4,6 @@ import type {
   PlatformTranscriptionProvider,
 } from '@/android/providers/mobileProviders';
 import { ProviderExecutionError } from '@/android/providers/ProviderExecutionError';
-import { liveAdapter } from './liveAdapter';
 import { noSpeech, promptTerms, requestJson, statusError } from './http';
 
 const NAME = 'Gemini';
@@ -155,88 +154,3 @@ export const geminiTranscriptionProvider: PlatformTranscriptionProvider = {
     return { text, duration: 0 };
   },
 };
-
-const LIVE_URL =
-  'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
-export const GEMINI_LIVE_MODEL = 'gemini-3.5-transcribe-live';
-/** Google ends a Live connection after about 10 minutes, so a meeting moves to a new one first. */
-export const GEMINI_LIVE_ROTATION_MS = 9 * 60 * 1000;
-// Gemini sends no timings: a line starts a little before its first caption arrived and ends
-// about one pause (plus the reply's trip) before its final text did.
-const CAPTION_LAG_MS = 700;
-const END_TAIL_MS = 800;
-
-type GeminiLiveMessage = {
-  setupComplete?: unknown;
-  serverContent?: {
-    interimInputTranscription?: { text?: string };
-    inputTranscription?: { text?: string };
-    generationComplete?: boolean;
-  };
-};
-
-/**
- * A live Gemini 3.5 Transcribe Live socket that speaks the OpenAI Realtime events the meeting
- * transport uses. The key goes in the address, the only way Google takes a plain API key here;
- * Google reports a refused key by closing with 1007 or 1008. Speakers come from the phone.
- */
-export function geminiLiveSocket(
-  apiKey: string,
-  sampleRate: number,
-  model = GEMINI_LIVE_MODEL,
-  language?: string,
-) {
-  // A language only when one was picked: languageCodes on its own also turns off punctuation.
-  const transcription = language && language !== 'auto' ? { languageCodes: [language] } : {};
-  let turnStartMs: number | null = null;
-  let lastEndMs = 0;
-  let finals: string[] = [];
-  return liveAdapter({
-    url: `${LIVE_URL}?key=${encodeURIComponent(apiKey)}`,
-    sampleRate,
-    refusedCloseCodes: [1007, 1008],
-    setup: JSON.stringify({
-      setup: {
-        model: `models/${model}`,
-        generationConfig: { responseModalities: ['TEXT'] },
-        inputAudioTranscription: transcription,
-      },
-    }),
-    audio: (data) =>
-      JSON.stringify({
-        realtimeInput: { audio: { data, mimeType: `audio/pcm;rate=${sampleRate}` } },
-      }),
-    // Gemini has no "finish this line": the end of the stream finishes it.
-    commit: JSON.stringify({ realtimeInput: { audioStreamEnd: true } }),
-    translate(raw, emit) {
-      const message = raw as GeminiLiveMessage;
-      if (message.setupComplete) emit.ready();
-      const content = message.serverContent;
-      if (!content) return;
-      const partial = content.interimInputTranscription?.text;
-      if (partial) {
-        turnStartMs ??= Math.max(lastEndMs, emit.audioMs() - CAPTION_LAG_MS);
-        emit.partial(newText(partial, finals));
-      }
-      const final = content.inputTranscription?.text?.trim();
-      if (final) {
-        const endMs = Math.max(lastEndMs + 1, emit.audioMs() - END_TAIL_MS);
-        const startMs = Math.min(turnStartMs ?? lastEndMs, endMs - 1);
-        emit.final(final, startMs, endMs);
-        finals = [...finals.slice(-4), final];
-        lastEndMs = endMs;
-        turnStartMs = null;
-      }
-      if (content.generationComplete) emit.committed();
-    },
-  });
-}
-
-/** A caption sometimes restates the lines already finished, run together; only the rest is new. */
-function newText(partial: string, finals: string[]): string {
-  let text = partial.trimStart();
-  for (const line of finals) {
-    if (text.startsWith(line)) text = text.slice(line.length).trimStart();
-  }
-  return text;
-}

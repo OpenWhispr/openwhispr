@@ -80,8 +80,6 @@ export interface RealtimeMeetingDeps {
    * endpoint's is: no session.update is sent.
    */
   fetchClientSecret?: () => Promise<string>;
-  /** A provider whose sessions end sooner than OpenAI's moves each meeting to a new one this often. */
-  rotationMs?: number;
 }
 
 export interface RealtimeTransportOptions {
@@ -424,7 +422,7 @@ export function createRealtimeMeetingWs(
       if (transport.rotationTimer) clearTimeout(transport.rotationTimer);
       transport.rotationTimer = setTimeout(() => {
         void rollLeg();
-      }, deps.rotationMs ?? ROTATION_MS);
+      }, ROTATION_MS);
     };
 
     // The default transport commits and closes the retiring leg immediately. A

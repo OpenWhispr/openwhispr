@@ -10,11 +10,10 @@ import type {
 } from '@/android/transcription/createRealtimeMeetingWs';
 import { assemblyAiLiveSocket, assemblyAiStreamingToken } from './assemblyai';
 import { deepgramLiveSocket } from './deepgram';
-import { GEMINI_LIVE_MODEL, GEMINI_LIVE_ROTATION_MS, geminiLiveSocket } from './gemini';
 import { requestJson } from './http';
 
 /** The providers whose keys can transcribe a meeting while people talk. */
-export const LIVE_PROVIDERS = ['openai', 'deepgram', 'assemblyai', 'gemini'] as const;
+export const LIVE_PROVIDERS = ['openai', 'deepgram', 'assemblyai'] as const;
 export type LiveProviderId = (typeof LIVE_PROVIDERS)[number];
 
 /** The model a key runs live meetings on. */
@@ -22,7 +21,6 @@ export const LIVE_MODEL: Record<LiveProviderId, string> = {
   openai: 'gpt-4o-transcribe',
   deepgram: 'nova-3',
   assemblyai: 'assemblyai-stt-3-7-realtime',
-  gemini: GEMINI_LIVE_MODEL,
 };
 
 // The meeting transport streams 24 kHz PCM (live-pcm-streaming's default).
@@ -83,8 +81,8 @@ const secretFrom = (protocols: string[]) =>
 
 /**
  * How a live meeting connects: with no key saved for meetings, OpenWhispr Cloud as before
- * (no deps). With one, every leg gets its secret from the user's key, and Deepgram, AssemblyAI
- * or Gemini sockets stand in for OpenAI's.
+ * (no deps). With one, every leg gets its secret from the user's key, and Deepgram or
+ * AssemblyAI sockets stand in for OpenAI's.
  */
 export function liveMeetingDeps(language?: string): RealtimeMeetingDeps {
   const selection = meetingKey();
@@ -100,13 +98,6 @@ export function liveMeetingDeps(language?: string): RealtimeMeetingDeps {
       fetchClientSecret: () => keyFor('deepgram'),
       wsFactory: (_url, protocols): WebSocketLike =>
         deepgramLiveSocket(secretFrom(protocols), SAMPLE_RATE, language),
-    };
-  if (providerId === 'gemini')
-    return {
-      fetchClientSecret: () => keyFor('gemini'),
-      wsFactory: (_url, protocols): WebSocketLike =>
-        geminiLiveSocket(secretFrom(protocols), SAMPLE_RATE, model, language),
-      rotationMs: GEMINI_LIVE_ROTATION_MS,
     };
   return {
     fetchClientSecret: async () => assemblyAiStreamingToken(await keyFor('assemblyai')),
