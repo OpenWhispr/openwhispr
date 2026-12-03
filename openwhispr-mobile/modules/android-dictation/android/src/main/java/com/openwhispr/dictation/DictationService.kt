@@ -18,6 +18,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.*
 import android.provider.Settings
+import android.util.Base64
 import android.util.TypedValue
 import android.view.*
 import android.widget.FrameLayout
@@ -92,6 +93,8 @@ class DictationService : Service() {
   private var state = BubbleState.READY
   private var mode = BubbleMode.DICTATE
   private var recorder: WavRecorder? = null
+  /** The take's audio for a live transcription, once JS asks for it ([streamPcm]). */
+  private var pcm: DictationPcmTap? = null
   private var stopping = false
   private var dragging = false
   private var retryKept = false
@@ -962,8 +965,14 @@ class DictationService : Service() {
       foreground(true)
       // 20 ms reads, so the bars follow every syllable; the meter keeps them still for room noise.
       val meter = VoiceMeter(windowMs = LEVEL_WINDOW_MS)
-      recorder = WavRecorder(this, readMillis = LEVEL_WINDOW_MS, measure = meter::level, owner = "bubble", run = run).also { recording ->
-        recording.onLevel = { voice -> handler.post { face?.setLevel(voice) } }
+      val take = run.orEmpty()
+      val tap = DictationPcmTap(16000) { bytes, voiced ->
+        emit?.invoke("dictation-pcm", mapOf("run" to take, "audio" to Base64.encodeToString(bytes, Base64.NO_WRAP), "voiced" to voiced))
+      }
+      pcm = tap
+      recorder = WavRecorder(this, readMillis = LEVEL_WINDOW_MS, measure = meter::level, onFrame = { bytes, _ -> tap.frame(bytes) },
+        owner = "bubble", run = run).also { recording ->
+        recording.onLevel = { voice -> tap.level(voice); handler.post { face?.setLevel(voice) } }
         recording.start()
       }
       why = "begin"
@@ -971,7 +980,7 @@ class DictationService : Service() {
       deliver("onStart", mapOf("selection" to selected, "mode" to next.wire, "app" to targetApp(), "run" to (run ?: "")))
       handler.postDelayed(maximumRecording, 300000)
     } catch (error: Exception) {
-      recorder?.close(); recorder = null; foreground(false)
+      recorder?.close(); recorder = null; pcm = null; foreground(false)
       val owner = (error as? WavRecorder.MicrophoneBusyException)?.holder?.owner
       DebugLog.event('E', "bubble", "begin.error", "run" to run, "error" to DebugLogFormat.error(error), "owner" to owner)
       if (error is WavRecorder.MicrophoneBusyException) DebugLog.report("mic_lock_refused", "requester" to "bubble",
@@ -989,12 +998,13 @@ class DictationService : Service() {
     handler.removeCallbacks(maximumRecording)
     if (why == "other") why = if (cancel) "cancel" else "stop"
     val active = recorder; recorder = null
+    val tap = pcm; pcm = null
     stopping = true
     if (cancel) mode = BubbleMode.DICTATE
     setState(if (cancel) BubbleState.READY else BubbleState.PROCESSING)
     Thread {
       try {
-        val result = active?.stop(cancel)
+        val result = try { active?.stop(cancel) } finally { tap?.end() }
         handler.post {
           stopping = false; foreground(false)
           if (cancel || result == null) { InsertionService.instance?.clearTarget(); deliver("onCancel") }
@@ -1027,6 +1037,8 @@ class DictationService : Service() {
       deliver("onRetry", mapOf("selection" to selected, "app" to targetApp()))
     } else { val again = mode; setState(BubbleState.READY); begin(again) }
   }
+  /** Streams take [take]'s audio as `dictation-pcm` events from its first word; false when it can't. */
+  fun streamPcm(take: String): Boolean = take == run && pcm?.stream() == true
   /** The package of the app whose field was captured last, for Tone & Style. */
   private fun targetApp(): String = InsertionService.instance?.targetApp.orEmpty()
   private fun dismiss() {
