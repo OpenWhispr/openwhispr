@@ -3389,6 +3389,7 @@ declare global {
         token: string,
         expectedGeneration: number
       ) => Promise<AuthTokenMutationResult>;
+      authBeginBrowserSignIn?: () => Promise<{ state: string; codeChallenge: string }>;
       onAuthTokenStateChanged?: (
         callback: (state: { generation: number; hasToken: boolean }) => void
       ) => () => void;

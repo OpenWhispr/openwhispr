@@ -37,6 +37,7 @@ const { WHISPER_GPU_FAILURE_REASON_KEYS } = require("./whisperGpuFailureReason")
 const { BYOK_API_KEYS } = require("../config/secretKeys");
 const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
 const tokenStore = require("./tokenStore");
+const browserSignIn = require("./browserSignIn");
 const accountScopeBinding = require("./accountScopeBinding");
 const affiliateLinks = require("./affiliateLinks");
 const { createNoteFilesSync } = require("./noteFilesSync");
@@ -8908,6 +8909,9 @@ class IPCHandlers {
       }
       return tokenStore.setIfGeneration(token, expectedGeneration);
     });
+    // The renderer gets only what the sign-in URL carries; the verifier stays
+    // in this process (see browserSignIn.js).
+    ipcMain.handle("auth-begin-browser-sign-in", () => browserSignIn.begin());
 
     // In production, VITE_* env vars aren't available in the main process because
     // Vite only inlines them into the renderer bundle at build time. Load the
