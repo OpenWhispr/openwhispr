@@ -4,6 +4,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { usePreventRemove } from '@react-navigation/native';
 import { useTranslation } from 'react-i18next';
 import { MeetingSetup } from './MeetingSetup';
+import { meetingRoute } from './meetingRouting';
 import { useMeetingCalendar } from '@/android/shared/hooks/useMeetingCalendar';
 import { createCloudMeetingContext } from './cloudMeetingContext';
 import { useCloudMeeting, CloudMeetingFinishError } from './useCloudMeeting';
@@ -52,14 +53,7 @@ function startMeetingRun(): string {
   return run;
 }
 
-/** Android Cloud lifecycle only; the default screen continues to own Local and iOS. */
-
-/** Whether this meeting records on a key saved for meetings (loaded on use, as useCloudMeeting does). */
-function hasMeetingKey(): boolean {
-  const { meetingKey } =
-    require('./providers/liveMeeting') as typeof import('./providers/liveMeeting');
-  return !!meetingKey();
-}
+/** Android live meetings (OpenWhispr Cloud or a key); the local screen owns the phone's own. */
 export function CloudMeetingScreen(): React.JSX.Element {
   const { t } = useTranslation('android');
   // Colours read at render, so a light/dark switch repaints in place (no remount).
@@ -278,8 +272,8 @@ export function CloudMeetingScreen(): React.JSX.Element {
           if (current()) Alert.alert(t('errorTitle'), t('meetingInterrupted'));
         }
       };
-      // A meeting on the user's own key spends no OpenWhispr words, so no paywall stands before it.
-      if (hasMeetingKey()) feature();
+      // Only OpenWhispr Cloud spends the account's words; a key meeting meets no paywall.
+      if (meetingRoute() !== 'cloud') feature();
       else
         await register({
           placement: SUPERWALL_PLACEMENTS.meetingRecordStart,

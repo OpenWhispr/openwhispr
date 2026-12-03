@@ -17,7 +17,17 @@ jest.mock('@/android/store/useAuthStore', () => ({
 jest.mock('@/android/lib/accountAccess', () => ({
   requiresRealAccount: (user: { isAnonymous: boolean } | null) => !user || user.isAnonymous,
 }));
-jest.mock('../../meetingRouting', () => ({ meetingOnDevice: () => mockOnDevice }));
+jest.mock('../../meetingRouting', () => ({
+  meetingOnDevice: () => mockOnDevice,
+  meetingRoute: () =>
+    mockOnDevice
+      ? 'on_device'
+      : mockKey
+        ? 'own_key'
+        : !mockUser || mockUser.isAnonymous
+          ? 'needs_account'
+          : 'cloud',
+}));
 jest.mock('../../providers/liveMeeting', () => ({ meetingKey: () => mockKey }));
 jest.mock('../../settings/ownKey', () => ({
   KEY_PROVIDERS: [

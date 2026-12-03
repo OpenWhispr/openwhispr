@@ -23,9 +23,7 @@ import { getPreferredTranscriptionLanguage } from '@/android/shared/lib/transcri
 import { useSuperwallGate } from '@/android/shared/hooks/useSuperwallGate';
 import { useNotesStore } from '@/android/store/useNotesStore';
 import { useAuthStore } from '@/android/store/useAuthStore';
-import { canRunCloudMeeting } from '@/android/lib/accountAccess';
-import { meetingKey } from './providers/liveMeeting';
-import { meetingOnDevice } from './meetingRouting';
+import { meetingRecordsLive, meetingRoute } from './meetingRouting';
 import { useProcessingModeStore } from '@/android/shared/store/useProcessingModeStore';
 import { CloudMeetingFinishError, useCloudMeeting } from '@/hooks/useCloudMeeting.android';
 import {
@@ -353,17 +351,9 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
       ownerId === useAuthStore.getState().user?.id &&
       mode === useProcessingModeStore.getState().activeMode &&
       context === latestStartContext.current;
-    const cloud = isCloudMeeting();
-    dlog.info('meet', 'route', {
-      mode: cloud ? 'cloud' : 'local',
-      why: meetingKey()
-        ? 'own_key'
-        : cloud
-          ? 'cloud_allowed'
-          : meetingOnDevice()
-            ? 'on_device'
-            : 'no_account',
-    });
+    const route = meetingRoute();
+    const cloud = meetingRecordsLive(route);
+    dlog.info('meet', 'route', { mode: cloud ? 'cloud' : 'local', why: route });
     let launched = false;
     const authorize = async () => {
       if (!isCurrent()) return;
@@ -375,7 +365,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
       };
       // Only OpenWhispr Cloud spends the account's cloud words: a meeting on this phone or on the
       // user's own key never meets a paywall.
-      if (!cloud || meetingKey()) {
+      if (route !== 'cloud') {
         feature();
         return;
       }
@@ -502,13 +492,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
   };
   const finish = async (): Promise<void> => finishLocalCapture.current();
   // Live with a key saved for meetings, or on OpenWhispr Cloud for an account that can use it.
-  const isCloudMeeting = (): boolean =>
-    !!meetingKey() ||
-    (!meetingOnDevice() &&
-      canRunCloudMeeting(
-        useAuthStore.getState().user,
-        useProcessingModeStore.getState().activeMode,
-      ));
+  const isCloudMeeting = (): boolean => meetingRecordsLive(meetingRoute());
 
   // Android checks microphone access before authorization so denial leaves setup intact.
   // The realtime session checks again when capture starts. Once permitted, create the note

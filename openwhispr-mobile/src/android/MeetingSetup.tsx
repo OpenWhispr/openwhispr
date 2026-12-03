@@ -1,10 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { ActivityIndicator, ScrollView, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '@/android/store/useAuthStore';
-import { meetingOnDevice } from './meetingRouting';
-import { requiresRealAccount } from '@/android/lib/accountAccess';
+import { meetingRoute } from './meetingRouting';
+import { signInThenStartMeeting } from './notes/start';
 import { Text } from '@/components/ui/Text';
 import { Button, Card, useUiStyles } from './ui';
 
@@ -26,10 +26,13 @@ export function MeetingSetup({
 }) {
   const styles = useUiStyles();
   const { t } = useTranslation('android');
-  const user = useAuthStore((state) => state.user);
-  // Meetings set to run on the phone record locally; the others connect live.
-  const privateMode = meetingOnDevice();
-  const canStart = privateMode || !requiresRealAccount(user);
+  const params = useLocalSearchParams<{ folderId?: string; spaceId?: string; eventId?: string }>();
+  // Subscribed so signing in re-renders; meetingRoute reads the same store.
+  useAuthStore((state) => state.user);
+  const route = meetingRoute();
+  // Meetings on the phone record locally; the others connect live (a key needs no account).
+  const privateMode = route === 'on_device' || route === 'private_mode';
+  const canStart = route !== 'needs_account';
   const started = useRef(false);
   const startRef = useRef(onStart);
   startRef.current = onStart;
@@ -67,10 +70,16 @@ export function MeetingSetup({
               onPress={() => router.push('/(account)/ai-models')}
             />
           </>
-        ) : requiresRealAccount(user) ? (
+        ) : !canStart ? (
           <Button
             label={t('signIn')}
-            onPress={() => router.push('/auth?reason=meeting&returnTo=meeting')}
+            onPress={() =>
+              signInThenStartMeeting({
+                folderId: params.folderId ? Number(params.folderId) : undefined,
+                spaceId: params.spaceId ? Number(params.spaceId) : undefined,
+                eventId: params.eventId ? Number(params.eventId) : undefined,
+              })
+            }
           />
         ) : (
           <Button label={t('meetingStart')} busy={busy} onPress={onStart} />

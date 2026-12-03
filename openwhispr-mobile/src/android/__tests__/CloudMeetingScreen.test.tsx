@@ -267,6 +267,12 @@ jest.mock('@/lib/accountAccess', () => ({
   canRunCloudMeeting: (_user: unknown, mode: string) => mode === 'cloud',
 }));
 jest.mock('@/android/lib/accountAccess', () => jest.requireMock('@/lib/accountAccess'));
+jest.mock('@/android/meetingRouting', () => ({
+  meetingOnDevice: () => false,
+  meetingRoute: () =>
+    mockMeetingKey ? 'own_key' : mockMode === 'cloud' ? 'cloud' : 'private_mode',
+  meetingRecordsLive: (route: string) => route === 'cloud' || route === 'own_key',
+}));
 jest.mock('@/lib/sentry', () => ({ Sentry: { captureException: jest.fn() } }));
 jest.mock('@/android/lib/sentry', () => jest.requireMock('@/lib/sentry'));
 jest.mock('@/lib/superwall', () => ({ SUPERWALL_PLACEMENTS: { meetingRecordStart: 'meeting' } }));
