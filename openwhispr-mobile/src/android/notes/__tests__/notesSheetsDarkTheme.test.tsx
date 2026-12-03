@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { StyleSheet, useColorScheme } from 'react-native';
+import { Linking, StyleSheet, useColorScheme } from 'react-native';
 
 const mockPrepare = jest.fn(async () => true);
 jest.mock('../../../../modules/android-dictation/src/themeFade', () => ({
@@ -83,7 +83,7 @@ import { darkTheme, lightTheme } from '../../theme';
 import { EventSheet, PeopleSheet } from '../chipSheets';
 import { MoveToFolderSheet } from '../moveSheet';
 import { NoteMenuSheet, TemplateSheet } from '../noteSheets';
-import { FolderNameSheet, NewSheet } from '../sheets';
+import { FolderNameSheet, NewSheet, StartSheet } from '../sheets';
 import type { Note } from '@/data/types';
 import type { CalendarParticipant } from '@/data/calendarTypes';
 
@@ -276,4 +276,41 @@ it('switches an open sheet in place: typed text and picks kept, new colours', as
   expect(field.props.value).toBe('sam@exa');
   expect(flat(field.props.style).color).toBe(darkTheme.ink);
   expect(field.props.placeholderTextColor).toBe(darkTheme.tertiary);
+});
+
+describe('Record a meeting sheet notices (Figma R5·3, R5·4)', () => {
+  const startSheet = (notice: 'mic' | 'failed') =>
+    render(
+      <ThemeProvider>
+        <StartSheet
+          visible
+          onClose={jest.fn()}
+          events={[]}
+          event={null}
+          onPickEvent={jest.fn()}
+          onDevice
+          needsModel={false}
+          now={0}
+          onChange={jest.fn()}
+          onStart={jest.fn()}
+          notice={notice}
+        />
+      </ThemeProvider>,
+    );
+
+  it('Microphone is off opens Android settings for the app', () => {
+    const open = jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
+    startSheet('mic');
+    expect(screen.getByTestId('start-notice-mic')).toBeTruthy();
+    fireEvent.press(screen.getByText('openSettings'));
+    expect(open).toHaveBeenCalledTimes(1);
+    open.mockRestore();
+  });
+
+  it('Couldn’t start offers no settings, only Try again on the sheet', () => {
+    startSheet('failed');
+    expect(screen.getByText('couldntStart')).toBeTruthy();
+    expect(screen.queryByText('openSettings')).toBeNull();
+    expect(screen.getByText('tryAgain')).toBeTruthy();
+  });
 });

@@ -29,7 +29,9 @@ class AndroidDictationModule : Module() {
   private val sampleDecodes = ConcurrentHashMap<String, AtomicBoolean>()
   private val cloudAudioJobs = ConcurrentHashMap<String, AtomicBoolean>()
   private val providerRuntime = lazy { ProviderTransport(context) }
-  private val speechRuntime = lazy { ParakeetEngine(context) }
+  private val speechRuntime = lazy {
+    ParakeetEngine(context) { done, total -> sendEvent("onSpeechProgress", mapOf("done" to done, "total" to total)) }
+  }
   private val moonshineRuntime = lazy { MoonshineEngine(context) }
   private val diarizationRuntime = lazy { DiarizationEngine(context) }
   private val liveSpeakers = lazy { LiveSpeakerEmbedder() }
@@ -73,7 +75,7 @@ class AndroidDictationModule : Module() {
   private val themeFade = ThemeFade()
   override fun definition() = ModuleDefinition {
     Name("AndroidDictation")
-    Events("onStart", "onRecording", "onRetry", "onDismiss", "onError", "onCancel", "onOpenResult", "onOpenPlans", "onOpenSignIn", "onOpenModels", "onOpenApp", "onErrorReport", "onStatusChange", "pcm-frame", "pcm-error", "pcm-stopped", "local-meeting-stopped", "local-meeting-error", "onNavigationBarChange", "onFieldEdited", "onLearnedUndo", "onLearnedRedo", "onOpenDictionary")
+    Events("onStart", "onRecording", "onRetry", "onDismiss", "onError", "onCancel", "onOpenResult", "onOpenPlans", "onOpenSignIn", "onOpenModels", "onOpenApp", "onErrorReport", "onStatusChange", "pcm-frame", "pcm-error", "pcm-stopped", "local-meeting-stopped", "local-meeting-error", "onNavigationBarChange", "onFieldEdited", "onLearnedUndo", "onLearnedRedo", "onOpenDictionary", "onSpeechProgress")
     OnCreate {
       appContext.reactContext?.let { DebugLog.init(it) }
       DebugLog.event('I', "app", "module.created", "module" to "m$instanceNumber", "since_ms" to DebugLog.processAgeMs())

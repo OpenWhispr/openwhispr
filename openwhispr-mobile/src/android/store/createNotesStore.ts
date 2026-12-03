@@ -129,6 +129,8 @@ export interface NotesStore {
   resolveConflictUseServer: (noteId: number) => void;
   createMeetingNote: (context?: number | CreateMeetingNoteContext) => Note;
   transitionStatus: (noteId: number, to: TranscriptionStatus) => void;
+  /** Whether finishing this meeting will write its summary (Cloud or a text model on the phone). */
+  willSummarizeMeeting: (noteId: number) => Promise<boolean>;
   runMeetingPipeline: (
     noteId: number,
     wavUri: string,
@@ -185,6 +187,7 @@ export type MeetingLifecycle = {
     checkpoint(): void;
     ownsNote(): boolean;
     ownsSavedNote(): boolean;
+    recoverInterruptedNoteWhenOwnerReturns(sourceFile: string, recover: () => void): void;
     dispose(): void;
   };
   canUseCloud?: () => boolean;
@@ -288,16 +291,27 @@ export function createNotesStore(
   };
 
   let diarizerModelDownload: Promise<void> | null = null;
+  // Shared, so a second caller can't start another download into the same model folder.
+  const downloadDiarizer = (): Promise<void> => {
+    diarizerModelDownload ??= loadDiarizer()
+      .downloadModel()
+      .finally(() => {
+        diarizerModelDownload = null;
+      });
+    return diarizerModelDownload;
+  };
 
-  // Diarizing with the model missing downloads it natively, into the folder a download
-  // already running is writing, so it waits for that download first.
+  // A meeting can start before the speaker model lands (Figma R4): separating speakers waits for
+  // the download running, or starts it (a retry, or one that failed while recording). Without the
+  // model the transcript is still kept, without speakers (processMeeting).
   const diarizerAfterModelDownload = (
     diarizer: Diarizer,
     checkpoint: () => void = () => {},
   ): Diarizer => ({
     ...diarizer,
     diarize: async (wavUri, numberOfSpeakers) => {
-      await diarizerModelDownload?.catch(() => undefined);
+      if (diarizerModelDownload || !(await diarizer.isModelDownloaded()))
+        await downloadDiarizer().catch(() => undefined);
       checkpoint();
       return diarizer.diarize(wavUri, numberOfSpeakers);
     },
@@ -365,6 +379,20 @@ export function createNotesStore(
     return !!note && !note.deletedAt && note.noteType === 'meeting' && note.isPrivate !== 1;
   };
 
+  /** Where a meeting's summary can be written now: Cloud, this phone, or neither (none is written). */
+  const meetingSummaryRoute = async (note: Note) => {
+    const routing = { isPrivateNote: note.isPrivate === 1 };
+    const canUseCloud = canUseCloudForMeetingNote(note);
+    const notesMode = useConfigStore.getState().config?.inference?.notes?.mode;
+    // On-Device notes take the chunked local path: a whole meeting rarely fits
+    // the on-device context in one request.
+    const canUseLocal =
+      notesMode === 'local'
+        ? (await getLocalReasoningReadiness()).status === 'ready'
+        : (notesMode !== 'providers' || !canUseCloud) && (await shouldUseLocalReasoning(routing));
+    return { canUseCloud, canUseLocal, notesMode };
+  };
+
   const autoGenerateMeetingNotes = async (
     noteId: number,
     checkpoint: () => void = () => {},
@@ -402,14 +430,7 @@ export function createNotesStore(
     if (!generationInput.trim() || note.enhancedAtContentHash === contentHash) return;
 
     const routing = { isPrivateNote: note.isPrivate === 1 };
-    const canUseCloud = canUseCloudForMeetingNote(note);
-    const notesMode = useConfigStore.getState().config?.inference?.notes?.mode;
-    // On-Device notes take the chunked local path: a whole meeting rarely fits
-    // the on-device context in one request.
-    const canUseLocal =
-      notesMode === 'local'
-        ? (await getLocalReasoningReadiness()).status === 'ready'
-        : (notesMode !== 'providers' || !canUseCloud) && (await shouldUseLocalReasoning(routing));
+    const { canUseCloud, canUseLocal, notesMode } = await meetingSummaryRoute(note);
     checkpoint();
     const systemPrompt = buildActionSystemPrompt({
       actionPrompt: action.prompt,
@@ -828,6 +849,15 @@ export function createNotesStore(
       get().loadNotes();
     },
 
+    willSummarizeMeeting: async (noteId) => {
+      const note = notesRepository.getNoteById(noteId);
+      if (!note || note.deletedAt || note.noteType !== 'meeting' || note.enhancedContent?.trim())
+        return false;
+      if (!notesRepository.getActions().find(isDefaultGenerateNotesAction)) return false;
+      const { canUseCloud, canUseLocal } = await meetingSummaryRoute(note);
+      return canUseCloud || canUseLocal;
+    },
+
     runMeetingPipeline: async (noteId, wavUri, expectedSpeakerCount, options) => {
       const { processMeeting, getDiarizer, LocalTranscriptionService } = loadMeetingPipelineDeps();
       const context = createMeetingContext(noteId, options?.signal);
@@ -868,14 +898,18 @@ export function createNotesStore(
         await finalizeMeetingNoteContent(noteId, checkpoint);
         checkpoint();
       } catch (error) {
-        if (
-          context?.ownsNote() &&
-          ['recording', 'transcribing', 'diarizing'].includes(
-            notesRepository.getTranscriptionStatus(noteId),
+        const markFailed = () => {
+          if (
+            ['recording', 'transcribing', 'diarizing'].includes(
+              notesRepository.getTranscriptionStatus(noteId),
+            )
           )
-        ) {
-          notesRepository.setTranscriptionStatus(noteId, 'failed');
-        }
+            notesRepository.setTranscriptionStatus(noteId, 'failed');
+        };
+        // A mode change stops the work but leaves the note its owner's: it shows Try again rather
+        // than Transcribing for good. A note of an account that left gets it when that account returns.
+        if (context?.ownsSavedNote()) markFailed();
+        else context?.recoverInterruptedNoteWhenOwnerReturns(wavUri, markFailed);
         throw error;
       } finally {
         context?.dispose();
@@ -944,15 +978,7 @@ export function createNotesStore(
       return LocalTranscriptionService.isReadyForLanguage();
     },
 
-    // Shared, so a second caller can't start another download into the same model folder.
-    downloadDiarizerModel: () => {
-      diarizerModelDownload ??= loadDiarizer()
-        .downloadModel()
-        .finally(() => {
-          diarizerModelDownload = null;
-        });
-      return diarizerModelDownload;
-    },
+    downloadDiarizerModel: downloadDiarizer,
     isDiarizerModelDownloading: () => diarizerModelDownload !== null,
 
     deleteDiarizerModel: async () => {

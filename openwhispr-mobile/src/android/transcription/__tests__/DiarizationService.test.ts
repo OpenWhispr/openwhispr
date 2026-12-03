@@ -218,6 +218,65 @@ describe('processMeeting', () => {
   });
 });
 
+describe("a meeting whose speakers can't be separated", () => {
+  it('keeps the transcript without speakers when the speaker model is missing', async () => {
+    const { deps, calls } = makeDeps();
+    deps.diarizer.diarize = async () => {
+      throw new Error('meetingModelNeeded');
+    };
+    const result = await processMeeting({ noteId: 1, wavUri: 'file://m.wav' }, deps);
+    expect(result.speakerEmbeddingsByLabel).toEqual({});
+    expect(calls.status).toEqual(['transcribing', 'diarizing', 'done']);
+    expect(calls.speakers).toBeUndefined();
+    // "hello there" runs on; "hi" follows a 500 ms gap, so all three words stay one line.
+    expect(calls.segments).toEqual([
+      { noteId: 1, text: 'hello there hi', startMs: 0, endMs: 4200, speakerLabel: null },
+    ]);
+  });
+
+  it('breaks the lines at a sentence end or a long pause', async () => {
+    const { deps, calls } = makeDeps({
+      transcribe: async () => ({
+        text: '',
+        duration: 9,
+        provider: 'local',
+        segments: [
+          { text: 'Hello.', t0: 0, t1: 50 },
+          { text: 'Next', t0: 60, t1: 100 },
+          { text: 'line', t0: 110, t1: 150 },
+          { text: 'later', t0: 400, t1: 450 },
+        ],
+      }),
+    });
+    deps.diarizer.diarize = async () => {
+      throw new TypeError('AndroidDictation.diarize is not a function');
+    };
+    await processMeeting({ noteId: 1, wavUri: 'file://m.wav' }, deps);
+    expect((calls.segments as { text: string }[]).map((segment) => segment.text)).toEqual([
+      'Hello.',
+      'Next line',
+      'later',
+    ]);
+  });
+
+  it('still fails a job cancelled while separating speakers', async () => {
+    let current = true;
+    const { deps, calls } = makeDeps({
+      checkpoint: () => {
+        if (!current) throw new Error('Meeting job cancelled');
+      },
+    });
+    deps.diarizer.diarize = async () => {
+      current = false;
+      throw new Error('cancelled');
+    };
+    await expect(processMeeting({ noteId: 1, wavUri: 'file://m.wav' }, deps)).rejects.toThrow(
+      'Meeting job cancelled',
+    );
+    expect(calls.segments).toBeUndefined();
+  });
+});
+
 describe('meeting job ownership', () => {
   it.each(['transcribe', 'diarize'] as const)(
     'does not persist after ownership changes during %s',

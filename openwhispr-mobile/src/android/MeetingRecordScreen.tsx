@@ -5,16 +5,12 @@ import { LocalMeetingRecording } from '@/components/notes/LocalMeetingRecording.
 import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { Alert, View, PermissionsAndroid } from 'react-native';
+import { Alert, PermissionsAndroid } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { usePreventRemove } from '@react-navigation/native';
 import { useHeaderHeight } from '@react-navigation/elements';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as FileSystem from 'expo-file-system/legacy';
-import { Text } from '@/components/ui/Text';
-import { useTheme } from './ThemeProvider';
-import { GlassButton, OutlineButton } from './processingFable/look';
-import { ProcessingWaveform } from '@/android/shared/components/features/WaveformVisualizer';
 import { notesRepository } from '@/android/shared/data';
 import type { Note } from '@/data/types';
 import { useAudioRecording } from '@/android/hooks/useAudioRecording';
@@ -23,9 +19,7 @@ import { getPreferredTranscriptionLanguage } from '@/android/shared/lib/transcri
 import { useSuperwallGate } from '@/android/shared/hooks/useSuperwallGate';
 import { useNotesStore } from '@/android/store/useNotesStore';
 import { useAuthStore } from '@/android/store/useAuthStore';
-import { canRunCloudMeeting } from '@/android/lib/accountAccess';
-import { meetingKey } from './providers/liveMeeting';
-import { meetingOnDevice } from './meetingRouting';
+import { meetingRecordsLive, meetingRoute } from './meetingRouting';
 import { useProcessingModeStore } from '@/android/shared/store/useProcessingModeStore';
 import { CloudMeetingFinishError, useCloudMeeting } from '@/hooks/useCloudMeeting.android';
 import {
@@ -34,7 +28,10 @@ import {
 } from '@/android/shared/hooks/useMeetingLiveActivity';
 import { CloudMeetingRecording } from '@/components/notes/CloudMeetingRecording.android';
 import { canTransition } from '@/android/shared/lib/diarization/transcriptionStatus';
-import { MeetingSetup } from '@/android/MeetingSetup';
+import { MeetingSetup, StartingView } from '@/android/MeetingSetup';
+import { LeaveRecordingSheet } from '@/android/notes/LeaveRecordingSheet';
+import { requestMeetingSheet, type MeetingStartNotice } from '@/android/notes/meetingSheetRequest';
+import { runMeetingWork } from '@/android/notes/meetingWork';
 import { runSpeakerPass, saveLiveSpeakers } from '@/android/liveSpeakers/session';
 import { forgetLinesSaved, whenLinesSaved } from '@/android/liveSpeakers/whenSaved';
 import { LocalMeetingRecorder } from '@/android/LocalMeetingRecorder';
@@ -45,6 +42,16 @@ import type { TranscriptionStatus } from '@/android/types';
 import { dlog, newRunId } from '@/android/lib/debugLog';
 import { setMeetingDebugRun } from '@/android/meetingModels';
 import { AndroidDictation } from '../../modules/android-dictation/src';
+
+/** Whether a meeting recording holds any audio past its WAV header. Unknown counts as yes. */
+async function hasAudio(uri: string): Promise<boolean> {
+  try {
+    const info = await FileSystem.getInfoAsync(uri);
+    return info.exists && !info.isDirectory && info.size > 44;
+  } catch {
+    return true;
+  }
+}
 
 /** Names the meeting for the debug log, here and in the native capture service. */
 function startMeetingRun(): string {
@@ -57,17 +64,17 @@ function startMeetingRun(): string {
   }
   return run;
 }
+/** How long Stop waits for the recorder to close its file before the note opens anyway. */
+const STOP_TIMEOUT_MS = 15_000;
 type Phase =
   | 'prompt'
-  | 'unsupported'
-  | 'needs-model'
-  | 'downloading'
   | 'recording'
   | 'cloud-finalizing'
   | 'cloud-recording'
   | 'cloud-save-failed'
   | 'cancelling'
-  | 'processing';
+  /** Stop and save: the recorder is closing its file, then the note opens (R2c). */
+  | 'saving';
 type LocalCapture = {
   recorder: LocalMeetingRecorder;
   context: ReturnType<typeof createLocalMeetingContext>;
@@ -77,11 +84,11 @@ type LocalCapture = {
   finishing: boolean;
   /** Debug-log run id; native capture lines carry it too (setMeetingRun). */
   run: string;
+  /** When the microphone went live; the note keeps the recording's length from it. */
+  startedAt?: number;
 };
 export const MeetingRecordScreen = (): React.JSX.Element => {
   const { t } = useTranslation('android');
-  // Colours read at render, so a light/dark switch repaints in place (no remount).
-  const k = useTheme().tokens;
   const [cloudSaveError, setCloudSaveError] = useState<string | null>(null);
   const [exitToNote, setExitToNote] = useState<number | null>(null);
   const finishingRef = useRef(false);
@@ -93,12 +100,23 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
   const requestBusy = useRef(false);
   const preparingLocalRecording = useRef(false);
   const localCapture = useRef<LocalCapture | null>(null);
-  const cancelLocalCapture = useRef<(why?: string) => void>(() => undefined);
+  // Returns the recorder's stop, settled, for a caller that needs the file closed.
+  const cancelLocalCapture = useRef<(why?: string) => Promise<unknown> | undefined>(
+    () => undefined,
+  );
   const finishLocalCapture = useRef<(error?: Error, why?: string) => Promise<void>>(
     async () => undefined,
   );
-  const resumeAfterDownload = useRef<(() => Promise<void>) | null>(null);
+  const [leaveVisible, setLeaveVisible] = useState(false);
+  /** The capture being cancelled had started recording (Saving…), not only starting. */
+  const [cancelledRecording, setCancelledRecording] = useState(false);
   const [phase, setPhase] = useState<Phase>('prompt');
+  // A sheet left open by an earlier run must never act on the next one.
+  useEffect(() => {
+    if (phase !== 'recording' && phase !== 'cloud-recording') setLeaveVisible(false);
+  }, [phase]);
+  /** Set when this start already sent the user back to the Record a meeting sheet. */
+  const sentBack = useRef(false);
   const [noteId, setNoteId] = useState<number | null>(null);
   const [count, setCount] = useState<number | undefined>(undefined);
   // Wall-clock start of the current meeting (local or cloud), for the Live Activity timer.
@@ -112,7 +130,6 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
   const transitionStatus = useNotesStore((s) => s.transitionStatus);
   const runMeetingPipeline = useNotesStore((s) => s.runMeetingPipeline);
   const finalizeCloudMeeting = useNotesStore((s) => s.finalizeCloudMeeting);
-  const isDiarizerAvailable = useNotesStore((s) => s.isDiarizerAvailable);
   const isDiarizerModelReady = useNotesStore((s) => s.isDiarizerModelReady);
   const isLocalAsrModelReady = useNotesStore((s) => s.isLocalAsrModelReady);
   const downloadDiarizerModel = useNotesStore((s) => s.downloadDiarizerModel);
@@ -143,6 +160,12 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     if (pickedEventId != null && calendarEvents.some((event) => event.id === pickedEventId))
       setSelectedCalendarEventId(pickedEventId);
   }, [pickedEventId, calendarEvents, setSelectedCalendarEventId]);
+  // Figma R5: a start that ends without recording goes back to the Record a meeting sheet, with
+  // the folder and calendar event it was started with.
+  const backToSheet = (notice: MeetingStartNotice | null) => {
+    sentBack.current = true;
+    requestMeetingSheet(notice, { ...startedIn, eventId: pickedEventId ?? undefined });
+  };
   const startContext = JSON.stringify({
     ...startedIn,
     meeting: selectedMeetingContext,
@@ -152,7 +175,6 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
   const invalidateStart = useCallback((why = 'screen_left') => {
     requestGeneration.current += 1;
     requestBusy.current = false;
-    resumeAfterDownload.current = null;
     cancelLocalCapture.current(why);
     if (focused.current) setStarting(false);
   }, []);
@@ -188,7 +210,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
   const { elapsedSeconds, recordingStartedAtRef } = useMeetingElapsedTime(phase);
   const canWriteDraft = useCallback(
     (draftPhase: string) =>
-      (draftPhase !== 'recording' && draftPhase !== 'processing') ||
+      (draftPhase !== 'recording' && draftPhase !== 'saving') ||
       !!localCapture.current?.context.ownsNote(),
     [],
   );
@@ -209,6 +231,23 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     },
     [transitionStatus],
   );
+  // Keep only the audio (Figma R3·2): the note opens as Saved for later, not failed.
+  const markNoteSavedForLater = useCallback(
+    (id: number): void => {
+      const status = notesRepository.getNoteById(id)?.transcriptionStatus;
+      if (status != null && canTransition(status as TranscriptionStatus, 'idle'))
+        transitionStatus(id, 'idle');
+      else markNoteFailed(id);
+    },
+    [markNoteFailed, transitionStatus],
+  );
+  // Saved for later says how long the recording is (Figma R3·2).
+  const saveRecordingLength = (run: LocalCapture) => {
+    if (run.startedAt == null || !run.context.ownsSavedNote()) return;
+    notesRepository.updateNoteMeta(run.noteId, {
+      audioDurationSeconds: Math.round((Date.now() - run.startedAt) / 1000),
+    });
+  };
   cancelLocalCapture.current = (why = 'cancel') => {
     const run = localCapture.current;
     if (!run) return;
@@ -222,7 +261,9 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     run.controller.abort();
     const stopped = run.recorder.stop().catch(Sentry.captureException);
     try {
-      if (run.context.ownsSavedNote()) markNoteFailed(run.noteId);
+      if (why === 'keep_audio') saveRecordingLength(run);
+      if (run.context.ownsSavedNote())
+        (why === 'keep_audio' ? markNoteSavedForLater : markNoteFailed)(run.noteId);
       else
         stopped
           .then(() =>
@@ -236,15 +277,20 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     } finally {
       run.context.dispose();
     }
-    if (mounted.current) setPhase('cancelling');
+    if (mounted.current) {
+      setCancelledRecording(run.startedAt != null);
+      setPhase('cancelling');
+    }
     stopped
       .then(() => {
         if (mounted.current && !localCapture.current) {
           setStarting(false);
           setPhase('prompt');
+          if (why === 'keep_audio') setExitToNote(run.noteId);
         }
       })
       .catch(Sentry.captureException);
+    return stopped;
   };
   const startAndroidLocalRecording = async (
     expected: number | undefined,
@@ -261,7 +307,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
       );
       if (!isCurrent()) return;
       if (permission !== PermissionsAndroid.RESULTS.GRANTED) {
-        Alert.alert(t('errorTitle'), t('permissionDenied'));
+        backToSheet('mic');
         return;
       }
       // Native capture needs the durable note ID, but denial must not create a note.
@@ -312,21 +358,38 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
       lastSavedRawNotesRef.current = note.content;
       setNoteId(note.id);
       const startedAt = Date.now();
+      run.startedAt = startedAt;
       recordingStartedAtRef.current = startedAt;
       setMeetingStartedAt(startedAt);
       setPhase('recording');
     } catch (error) {
       dlog.failure('meet', 'start_failed', error, { run: run?.run, local: true });
-      if (run && localCapture.current === run) cancelLocalCapture.current('start_failed');
-      if (!run && createdNoteId != null && isCurrent()) markNoteFailed(createdNoteId);
+      Sentry.captureException(error);
+      const failed = run;
+      const stopped =
+        failed && localCapture.current === failed
+          ? cancelLocalCapture.current('start_failed')
+          : undefined;
+      // Couldn't start says nothing was recorded (Figma R5·4), so a note with no audio goes. One
+      // that caught some opens on its Couldn't transcribe card instead, with Try again.
+      const recorded = failed ? await stopped?.then(() => hasAudio(failed.recorder.uri)) : false;
+      if (createdNoteId != null && isCurrent()) {
+        if (recorded) {
+          markNoteFailed(createdNoteId);
+          setPhase('prompt');
+          setExitToNote(createdNoteId);
+          return;
+        }
+        useNotesStore.getState().deleteNote(createdNoteId);
+        if (failed)
+          FileSystem.deleteAsync(failed.recorder.uri, { idempotent: true }).catch(
+            Sentry.captureException,
+          );
+      }
       if (isCurrent()) {
         setPhase('prompt');
-        Alert.alert(
-          t('errorTitle'),
-          error instanceof Error ? error.message : t('meetingInterrupted'),
-        );
+        backToSheet('failed');
       }
-      Sentry.captureException(error);
     } finally {
       preparingLocalRecording.current = false;
       if (isCurrent()) setStarting(false);
@@ -353,21 +416,30 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
       ownerId === useAuthStore.getState().user?.id &&
       mode === useProcessingModeStore.getState().activeMode &&
       context === latestStartContext.current;
-    const cloud = isCloudMeeting();
-    dlog.info('meet', 'route', {
-      mode: cloud ? 'cloud' : 'local',
-      why: meetingKey()
-        ? 'own_key'
-        : cloud
-          ? 'cloud_allowed'
-          : meetingOnDevice()
-            ? 'on_device'
-            : 'no_account',
-    });
+    const route = meetingRoute();
+    const cloud = meetingRecordsLive(route);
+    dlog.info('meet', 'route', { mode: cloud ? 'live' : 'local', why: route });
     let launched = false;
+    let recording: Promise<void> | undefined;
+    sentBack.current = false;
     const authorize = async () => {
       if (!isCurrent()) return;
-      await registerSuperwallGate({
+      const feature = () => {
+        if (!isCurrent() || launched) return;
+        launched = true;
+        if (cloud) startCloudMeeting(expected);
+        else
+          recording = startRecording(expected, isCurrent).catch((error: unknown) => {
+            Sentry.captureException(error);
+          });
+      };
+      // Only OpenWhispr Cloud spends the account's cloud words: a meeting on this phone or on the
+      // user's own key never meets a paywall.
+      if (route !== 'cloud') {
+        feature();
+        return;
+      }
+      const allowed = await registerSuperwallGate({
         placement: SUPERWALL_PLACEMENTS.meetingRecordStart,
         params: {
           expectedSpeakerCount: expected ?? 0,
@@ -375,13 +447,10 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
           cloud,
         },
         requiresAccount: false,
-        feature: () => {
-          if (!isCurrent() || launched) return;
-          launched = true;
-          if (cloud) startCloudMeeting(expected);
-          else void startRecording(expected, isCurrent).catch(Sentry.captureException);
-        },
+        feature,
       });
+      // The paywall closed without a purchase.
+      if (!allowed && !launched && isCurrent()) backToSheet(null);
     };
     requestBusy.current = true;
     setStarting(true);
@@ -398,54 +467,44 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
         }
         if (!isCurrent()) return;
         if (!granted) {
-          Alert.alert(t('errorTitle'), t('permissionDenied'));
+          backToSheet('mic');
           return;
         }
         await authorize();
         return;
       }
-      const supported = await isDiarizerAvailable();
-      if (!isCurrent()) return;
-      if (!supported) {
-        dlog.warn('meet', 'unsupported', { why: 'no_diarizer' });
-        setPhase('unsupported');
-        return;
-      }
+      // Figma R4: with no meeting model on the phone, back to the Record a meeting sheet, which
+      // offers one (Start stays off until it lands).
       const speechReady = await isLocalAsrModelReady();
       if (!isCurrent()) return;
       if (!speechReady) {
         dlog.warn('meet', 'model', { kind: 'speech', ready: false });
-        Alert.alert(t('speechModels'), t('meetingSpeechNeeded'));
-        setPhase('prompt');
+        backToSheet(null);
         return;
       }
+      // The speaker model downloads while the meeting records; separating speakers waits for it.
       const diarizerReady = await isDiarizerModelReady();
       if (!isCurrent()) return;
       if (!diarizerReady) {
         dlog.info('meet', 'model', { kind: 'diarization', ready: false });
-        resumeAfterDownload.current = authorize;
-        setPhase('needs-model');
-        return;
+        downloadDiarizerModel().catch(Sentry.captureException);
       }
       await authorize();
+      await recording;
     } finally {
       if (requestId === requestGeneration.current) {
         requestBusy.current = false;
         if (focused.current && !preparingLocalRecording.current) setStarting(false);
       }
-    }
-  };
-  const confirmDownload = async (): Promise<void> => {
-    const resume = resumeAfterDownload.current;
-    const requestId = requestGeneration.current;
-    if (!resume || !focused.current) return;
-    setPhase('downloading');
-    try {
-      await downloadDiarizerModel();
-      await resume();
-    } catch (error) {
-      Sentry.captureException(error);
-      if (focused.current && requestId === requestGeneration.current) setPhase('prompt');
+      // The account, the mode or the destination changed while starting; leaving says nothing.
+      if (
+        !sentBack.current &&
+        !isCurrent() &&
+        focused.current &&
+        !localCapture.current &&
+        !(cloud && launched)
+      )
+        backToSheet(null);
     }
   };
   finishLocalCapture.current = async (interrupted?: Error, why?: string) => {
@@ -458,50 +517,72 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
       reason: why ?? (interrupted ? 'native_stop' : 'user_stop'),
       local: true,
     });
-    setPhase('processing');
-    try {
-      const uri = await run.recorder.stop();
-      run.context.checkpoint();
-      saveRawNotesNow();
-      if (interrupted) throw interrupted;
-      await runMeetingPipeline(run.noteId, uri, run.expected, {
-        signal: run.controller.signal,
-      });
-      run.context.checkpoint();
-      dlog.info('meet', 'save', { run: run.run, ok: true, local: true, ms: Date.now() - timer });
-      if (localCapture.current === run && focused.current) {
+    setPhase('saving');
+    const openNote = () => {
+      if (localCapture.current === run) localCapture.current = null;
+      if (focused.current) {
         setPhase('prompt');
         setExitToNote(run.noteId);
       }
-    } catch (error) {
+    };
+    const failed = (error: unknown) => {
       dlog.failure('meet', 'save', error, {
         run: run.run,
         ok: false,
         local: true,
         ms: Date.now() - timer,
       });
-      if (run.context.ownsNote()) markNoteFailed(run.noteId);
-      if (localCapture.current === run && focused.current) {
-        setPhase('prompt');
-        setExitToNote(run.noteId);
-        if (error instanceof Error && error.name !== 'AbortError')
-          Alert.alert(t('meetingInterrupted'), error.message);
-      }
+      // A mode change stops the work, but the note stays its owner's: Try again, not Transcribing.
+      if (run.context.ownsSavedNote()) markNoteFailed(run.noteId);
+      else
+        run.context.recoverInterruptedNoteWhenOwnerReturns(run.recorder.uri, () =>
+          markNoteFailed(run.noteId),
+        );
       if (!(error instanceof Error && error.name === 'AbortError')) Sentry.captureException(error);
-    } finally {
-      if (localCapture.current === run) localCapture.current = null;
+    };
+    let uri: string;
+    try {
+      // Back is held while saving, so a recorder that never answers can't hold it for good:
+      // the note opens on Couldn't transcribe with Try again, and its audio stays on the phone.
+      let stopTimer: ReturnType<typeof setTimeout> | undefined;
+      uri = await Promise.race([
+        run.recorder.stop(),
+        new Promise<never>((_resolve, reject) => {
+          stopTimer = setTimeout(
+            () => reject(new Error('The recorder took too long to stop.')),
+            STOP_TIMEOUT_MS,
+          );
+        }),
+      ]).finally(() => clearTimeout(stopTimer));
+      saveRecordingLength(run);
+      run.context.checkpoint();
+      saveRawNotesNow();
+      if (interrupted) throw interrupted;
+    } catch (error) {
+      // The note opens on its Couldn't transcribe card (R2c·4), with Try again.
+      failed(error);
+      openNote();
       run.context.dispose();
+      return;
     }
+    // Figma R2c: the note opens at once, and its card follows the transcription on this phone.
+    openNote();
+    runMeetingWork(run.noteId, () => runMeetingPipeline(run.noteId, uri, run.expected), {
+      onPhone: true,
+      audioUri: uri,
+      speakerModelLoading: () => useNotesStore.getState().isDiarizerModelDownloading(),
+      willSummarize: () => useNotesStore.getState().willSummarizeMeeting(run.noteId),
+    })
+      .then(() => {
+        run.context.checkpoint();
+        dlog.info('meet', 'save', { run: run.run, ok: true, local: true, ms: Date.now() - timer });
+      })
+      .catch(failed)
+      .finally(() => run.context.dispose());
   };
   const finish = async (): Promise<void> => finishLocalCapture.current();
   // Live with a key saved for meetings, or on OpenWhispr Cloud for an account that can use it.
-  const isCloudMeeting = (): boolean =>
-    !!meetingKey() ||
-    (!meetingOnDevice() &&
-      canRunCloudMeeting(
-        useAuthStore.getState().user,
-        useProcessingModeStore.getState().activeMode,
-      ));
+  const isCloudMeeting = (): boolean => meetingRecordsLive(meetingRoute());
 
   // Android checks microphone access before authorization so denial leaves setup intact.
   // The realtime session checks again when capture starts. Once permitted, create the note
@@ -612,7 +693,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
           },
         ).catch(Sentry.captureException);
       }
-      if (interrupted) Alert.alert(t('meetingInterrupted'), interrupted.message);
+      // An interrupted meeting opens as Transcript incomplete, with Try again.
       setPhase('prompt');
       setExitToNote(noteId);
     },
@@ -639,40 +720,14 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
       phase === 'cloud-recording' ||
       phase === 'cloud-finalizing' ||
       phase === 'recording' ||
-      phase === 'processing',
+      phase === 'saving',
     () => {
-      if (phase === 'processing') {
-        Alert.alert(t('meetingInterrupted'), t('meetingCancelProcessingBody'), [
-          {
-            text: t('cancel'),
-            style: 'cancel',
-          },
-          {
-            text: t('meetingSaveForLater'),
-            onPress: () => {
-              const id = localCapture.current?.noteId;
-              cancelLocalCapture.current('save_for_later');
-              if (id != null) setExitToNote(id);
-            },
-          },
-        ]);
+      // Figma R5·1 / R3·1: the in-app sheet, not a system dialog.
+      if (phase === 'recording' || phase === 'cloud-recording') {
+        setLeaveVisible(true);
         return;
       }
-      if (phase === 'recording') {
-        Alert.alert(t('meetingLeaveTitle'), t('meetingLeaveBody'), [
-          {
-            text: t('meetingKeepRecording'),
-            style: 'cancel',
-          },
-          {
-            text: t('meetingStopSave'),
-            onPress: () => {
-              finishLocalCapture.current().catch(Sentry.captureException);
-            },
-          },
-        ]);
-        return;
-      }
+      if (phase === 'saving') return;
       if (phase === 'cloud-finalizing') return;
       if (phase === 'cloud-save-failed') {
         Alert.alert(t('meetingSaveFailedTitle'), t('meetingSaveFailedBody'), [
@@ -697,39 +752,12 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
         ]);
         return;
       }
-      Alert.alert(t('meetingLeaveTitle'), t('meetingLeaveBody'), [
-        {
-          text: t('meetingKeepRecording'),
-          style: 'cancel',
-        },
-        {
-          text: t('meetingStopSave'),
-          onPress: () => {
-            void finishCloud();
-          },
-        },
-        {
-          text: t('cancel'),
-          onPress: () => {
-            dlog.info('meet', 'stop', {
-              run: cloudRun.current ?? undefined,
-              reason: 'cancel',
-              cloud: true,
-            });
-            cloudMeeting.cancel();
-            saveRawNotesNow();
-            if (noteId != null) markNoteFailed(noteId);
-            setPhase('prompt');
-            setExitToNote(noteId);
-          },
-        },
-      ]);
     },
   );
   const meetingActivityPhase: MeetingActivityPhase =
     phase === 'recording' || phase === 'cloud-recording'
       ? 'recording'
-      : phase === 'processing' || phase === 'cloud-finalizing'
+      : phase === 'saving' || phase === 'cloud-finalizing'
         ? 'processing'
         : 'idle';
   useMeetingLiveActivity({
@@ -745,101 +773,60 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
       stop().catch(Sentry.captureException);
     },
   });
+  if (phase === 'prompt' && exitToNote != null)
+    return <StartingView status="saving" place={startedIn} />;
   if (phase === 'prompt') {
     return (
       <MeetingSetup
+        title={selectedMeetingContext?.title}
+        place={startedIn}
         busy={starting}
         autoStart={params.autostart === '1'}
         ready={pickedEventId == null || selectedMeetingContext != null}
         onStart={() => {
           if (starting) return;
           void begin(undefined).catch((error) => {
-            if (focused.current) Alert.alert('Meeting', error.message);
+            dlog.failure('meet', 'start_failed', error, { local: true });
+            Sentry.captureException(error);
+            if (focused.current) backToSheet('failed');
           });
         }}
       />
     );
   }
-  if (phase === 'unsupported') {
-    return (
-      <View
-        style={{
-          flex: 1,
-          gap: 16,
-          paddingHorizontal: 24,
-          paddingTop: headerHeight,
-          backgroundColor: k.canvas,
-        }}
-      >
-        <Text
-          accessibilityRole="header"
-          style={{ fontSize: 24, lineHeight: 32, fontWeight: '700', color: k.ink }}
-        >
-          Not available on this device
-        </Text>
-        <Text style={{ fontSize: 16, lineHeight: 24, color: k.secondary }}>
-          {t('meetingPrivateBody')}
-        </Text>
-        <OutlineButton label="Go back" onPress={() => router.back()} />
-      </View>
-    );
-  }
-  if (phase === 'needs-model') {
-    return (
-      <View
-        style={{
-          flex: 1,
-          gap: 16,
-          paddingHorizontal: 24,
-          paddingTop: headerHeight,
-          backgroundColor: k.canvas,
-        }}
-      >
-        <Text
-          accessibilityRole="header"
-          style={{ fontSize: 24, lineHeight: 32, fontWeight: '700', color: k.ink }}
-        >
-          {t('meetingSpeakerModels')}
-        </Text>
-        <Text style={{ fontSize: 16, lineHeight: 24, color: k.secondary }}>
-          {t('meetingDownloadBody')}
-        </Text>
-        <GlassButton
-          testID="model-download"
-          label="Download"
-          onPress={() => {
-            confirmDownload().catch(Sentry.captureException);
-          }}
-        />
-        <OutlineButton
-          testID="model-cancel"
-          label="Cancel"
-          onPress={() => {
-            invalidateStart('cancel');
-            setPhase('prompt');
-          }}
-        />
-      </View>
-    );
-  }
   if (phase === 'recording') {
     return (
-      <LocalMeetingRecording
-        count={count}
-        elapsedSeconds={elapsedSeconds}
-        keyboardHeight={keyboardHeight}
-        bottomInset={insets.bottom}
-        headerHeight={headerHeight}
-        rawNotes={rawNotes}
-        setRawNotes={setRawNotes}
-        onStop={finish}
-        title={selectedMeetingContext?.title}
-        noteId={noteId}
-      />
+      <>
+        <LocalMeetingRecording
+          count={count}
+          elapsedSeconds={elapsedSeconds}
+          keyboardHeight={keyboardHeight}
+          bottomInset={insets.bottom}
+          headerHeight={headerHeight}
+          rawNotes={rawNotes}
+          setRawNotes={setRawNotes}
+          onStop={finish}
+          title={selectedMeetingContext?.title}
+          noteId={noteId}
+        />
+        <LeaveRecordingSheet
+          visible={leaveVisible}
+          onPhone
+          onStopAndSave={() => {
+            setLeaveVisible(false);
+            finishLocalCapture.current().catch(Sentry.captureException);
+          }}
+          onKeepRecording={() => setLeaveVisible(false)}
+          onKeepOnlyAudio={() => {
+            setLeaveVisible(false);
+            cancelLocalCapture.current('keep_audio');
+          }}
+        />
+      </>
     );
   }
   if (phase === 'cloud-recording' || phase === 'cloud-save-failed') {
-    return (
+    const recording = (
       <CloudMeetingRecording
         status={cloudSaveError ? 'error' : cloudMeeting.status}
         error={cloudSaveError ?? cloudMeeting.error}
@@ -858,53 +845,44 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
         }}
       />
     );
-  }
-
-  return (
-    <View
-      style={{
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 28,
-        paddingHorizontal: 24,
-        backgroundColor: k.canvas,
-      }}
-    >
-      <ProcessingWaveform color={k.accent} size={48} />
-      <View style={{ alignItems: 'center', gap: 6 }}>
-        <Text style={{ fontSize: 18, lineHeight: 28, fontWeight: '600', color: k.ink }}>
-          {phase === 'cancelling'
-            ? t('meetingSaveForLater')
-            : phase === 'cloud-finalizing'
-              ? t('meetingFinishing')
-              : phase === 'downloading'
-                ? 'Downloading model…'
-                : 'Preparing meeting notes…'}
-        </Text>
-        {phase !== 'cancelling' && (
-          <Text style={{ fontSize: 13, lineHeight: 18, color: k.tertiary }}>
-            {phase === 'cloud-finalizing'
-              ? t('meetingFinishingBody')
-              : phase === 'downloading'
-                ? t('meetingDownloadBody')
-                : 'Transcribing · separating voices · finalizing note'}
-          </Text>
-        )}
-      </View>
-      {phase === 'downloading' && (
-        <OutlineButton
-          testID="model-download-cancel"
-          label={t('cancel')}
-          onPress={() => {
-            invalidateStart('cancel');
+    return phase === 'cloud-recording' ? (
+      <>
+        {recording}
+        <LeaveRecordingSheet
+          visible={leaveVisible}
+          onPhone={false}
+          onStopAndSave={() => {
+            setLeaveVisible(false);
+            finishCloud().catch(Sentry.captureException);
+          }}
+          onKeepRecording={() => setLeaveVisible(false)}
+          onKeepOnlyAudio={() => {
+            setLeaveVisible(false);
+            dlog.info('meet', 'stop', {
+              run: cloudRun.current ?? undefined,
+              reason: 'keep_audio',
+              cloud: true,
+            });
+            cloudMeeting.cancel();
+            saveRawNotesNow();
+            if (noteId != null) markNoteSavedForLater(noteId);
             setPhase('prompt');
-            const { cancelAndroidDownload } =
-              require('@/android/models') as typeof import('@/android/models');
-            cancelAndroidDownload('meeting-speakers').catch(Sentry.captureException);
+            setExitToNote(noteId);
           }}
         />
-      )}
-    </View>
+      </>
+    ) : (
+      recording
+    );
+  }
+
+  // Stopping, saving or cancelling: the recording view, held, until the note opens. A start that
+  // never recorded still reads Starting while it stops.
+  return (
+    <StartingView
+      status={phase === 'cancelling' && !cancelledRecording ? 'starting' : 'saving'}
+      title={selectedMeetingContext?.title}
+      place={startedIn}
+    />
   );
 };
