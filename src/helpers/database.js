@@ -1,3 +1,4 @@
+const { CALENDAR_LOOKBACK_MS } = require("./calendarCacheWindow");
 const { CALENDAR_SCHEMA, migrateCalendarCache } = require("./calendarCacheSchema");
 const Database = require("better-sqlite3");
 const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
@@ -10223,6 +10224,12 @@ class DatabaseManager {
       const freshFilter = freshEventIds.length > 0 ? `AND id NOT IN (${placeholders})` : "";
       const stale = `provider = ? AND calendar_id = ? AND account_email = ? ${freshFilter}`;
       const notes = this._accountScopeCondition("notes");
+      // A verified login can move between OpenWhispr accounts. Outside
+      // the provider window a linked copy cannot be fetched again when
+      // the login returns. Inside it, only this account can pin a copy.
+      const oldest = new Date(Date.now() - CALENDAR_LOOKBACK_MS).toISOString();
+      const linked = `SELECT calendar_event_id FROM notes
+        WHERE calendar_event_id IS NOT NULL AND deleted_at IS NULL`;
       const params = [
         provider,
         calendarId,
@@ -10234,13 +10241,12 @@ class DatabaseManager {
           .prepare(
             `DELETE FROM calendar_events
            WHERE ${stale}
-             AND id NOT IN (
-               SELECT calendar_event_id
-               FROM notes
-               WHERE calendar_event_id IS NOT NULL AND deleted_at IS NULL AND ${notes.sql}
-             )`
+             AND CASE WHEN datetime(end_time) < datetime(?)
+               THEN id NOT IN (${linked})
+               ELSE id NOT IN (${linked} AND ${notes.sql})
+             END`
           )
-          .run(...params, ...notes.params);
+          .run(...params, oldest, ...notes.params);
         // A note still needs the old event title, but the provider no longer
         // vouches for its attendee list.
         this.db

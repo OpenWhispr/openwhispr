@@ -918,6 +918,57 @@ for (const provider of ["google", "microsoft"]) {
     return manager;
   }
 
+  test(`${provider} transferring a login back retains linked history outside the sync window`, async (t) => {
+    const db = openDb(t);
+    if (!db) return;
+    const manager = managerFor(t, db);
+    const google = provider === "google";
+    const save = google ? db.saveGoogleTokens : db.saveMicrosoftTokens;
+    const transfer = (owner) => {
+      db.setActiveAccountId(owner);
+      save.call(db, {
+        [`${provider}_email`]: ALICE,
+        account_id: owner,
+        tenant_id: "work",
+        object_id: "employee",
+        access_token: "access",
+        refresh_token: "refresh",
+        expires_at: 0,
+        scope: "calendar",
+      });
+      manager.accountChanged();
+    };
+    transfer("a");
+    const calendars = [{ id: ALICE, summary: "Primary", is_primary: true }];
+    if (google) db.saveGoogleCalendars(calendars, ALICE);
+    else db.saveMicrosoftCalendars(calendars, ALICE);
+    const past = {
+      ...meeting(provider, ALICE, "archive", "Quarterly", [ALICE]),
+      start_time: inMinutes(-14400),
+      end_time: inMinutes(-14340),
+    };
+    const future = meeting(provider, ALICE, "upcoming", "Planning", [ALICE]);
+    db.upsertCalendarEvents([past, future, { ...past, id: "unlinked" }], ALICE);
+    const notes = [past, future].map((event) => {
+      const { note } = db.saveNote(event.summary, "Body", "meeting");
+      db.updateNote(note.id, { calendar_event_id: event.id });
+      return note.id;
+    });
+
+    manager._apiGet = async () => ({ items: [], value: [] });
+    transfer("b");
+    await manager.syncEvents();
+    assert.deepEqual(db.getUpcomingEvents(60), []);
+    assert.equal(db.getCalendarEventById("unlinked"), null);
+    transfer("a");
+    await manager.syncEvents();
+    assert.equal(
+      db.getCalendarEventById(db.getNote(notes[0]).calendar_event_id).summary,
+      "Quarterly"
+    );
+    assert.equal(db.getCalendarEventById(db.getNote(notes[1]).calendar_event_id), null);
+  });
+
   test(`${provider} startup preserves secondary history until settings arrive`, async (t) => {
     const db = openDb(t);
     if (!db) return;
