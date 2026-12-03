@@ -2,7 +2,6 @@ import type { ToolDefinition, ToolExecutionContext, ToolResult } from "./ToolReg
 import {
   guardApprovedDestination,
   planFolder,
-  type FolderDestination,
   resolveApprovedFolder,
   resolveFolderId,
   teamspaceMatches,
@@ -258,15 +257,26 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
         if (folderName) {
           // Folder resolution stays within the note's space so a move by name
           // never drags the note into another space.
-          let approved: FolderDestination | undefined;
-          if (note.cloud_id) {
-            // A folder lookup can outlast the sharing check, and a remote change won't
-            // necessarily appear in main's local note snapshot. Look the folder up, check
-            // again without the note lock, and create a missing folder only once the note
-            // is still the one read, so a refused move leaves no folder behind.
-            const plan = await planFolder(folderName, note.space_id);
-            if (plan.error) return { success: false, data: null, displayText: plan.error };
-            approved = plan.folder;
+          const resolved = await resolveFolderId(
+            folderName,
+            {
+              createIfMissing: true,
+              writeGuard,
+              signal: context?.signal,
+              onNoteWrite: context?.onNoteWrite,
+            },
+            note.space_id
+          );
+          if (resolved.error) {
+            return { success: false, data: null, displayText: resolved.error };
+          }
+          updates.folder_id = resolved.folderId;
+          folderCreated = resolved.created;
+          // A folder lookup or create can outlast the sharing check. A remote
+          // change won't necessarily appear in main's local note snapshot.
+          // As above, only a lookup that learned nothing leaves the note Private,
+          // and the lookup runs without the note lock.
+          if (note.cloud_id && !context?.signal.aborted) {
             unlock?.();
             unlock = undefined;
             const now = await resolveCloudNoteAudience(
@@ -274,8 +284,10 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
               NoteSharingService.getShareSettings,
               context?.signal
             );
+            if (!staysPrivate(now)) {
+              throw new Error("Sharing changed. Request approval again.");
+            }
             if (context?.signal.aborted) throw new Error("Note operation cancelled.");
-            if (!staysPrivate(now)) throw new Error("Sharing changed. Request approval again.");
             unlock = await lockNote(id);
             const current = await window.electronAPI.getNote(id);
             if (!current || current.deleted_at || !inScope(current)) {
@@ -286,22 +298,6 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
             }
             note = current;
           }
-          const resolved = await resolveFolderId(
-            folderName,
-            {
-              createIfMissing: true,
-              writeGuard,
-              signal: context?.signal,
-              onNoteWrite: context?.onNoteWrite,
-              ...(approved && { approved }),
-            },
-            note.space_id
-          );
-          if (resolved.error) {
-            return { success: false, data: null, displayText: resolved.error };
-          }
-          updates.folder_id = resolved.folderId;
-          folderCreated = resolved.created;
         }
 
         if (context?.signal.aborted) throw new Error("Note operation cancelled.");
