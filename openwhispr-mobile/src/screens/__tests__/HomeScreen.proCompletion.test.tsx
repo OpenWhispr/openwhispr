@@ -53,22 +53,14 @@ jest.mock('react-native-reanimated', () => {
     cancelAnimation: jest.fn(),
   };
 });
-jest.mock('@/hooks/useAudioRecording', () => ({
-  useAudioRecording: () => ({
-    isRecording: false,
-    isProcessing: false,
-    isSupported: true,
-    startRecording: jest.fn(),
-    stopRecording: jest.fn(),
-    cancelRecording: jest.fn(),
-    audioRecorder: null,
-  }),
-}));
-jest.mock('@/hooks/useAudioWaveform', () => ({
-  useAudioWaveform: () => ({ currentAmplitude: 0, waveformData: [] }),
-}));
+jest.mock('@/lib/inferenceRouting', () => ({ getTranscriptionProvider: () => 'private' }));
+let mockFileProcessing = false;
+const mockPickAndTranscribeFile = jest.fn();
 jest.mock('@/hooks/useFileUpload', () => ({
-  useFileUpload: () => ({ isProcessing: false, pickAndTranscribeFile: jest.fn() }),
+  useFileUpload: () => ({
+    isProcessing: mockFileProcessing,
+    pickAndTranscribeFile: mockPickAndTranscribeFile,
+  }),
 }));
 jest.mock('@/hooks/useUsageLimitRecovery', () => ({
   useUsageLimitRecovery: () => ({
@@ -126,18 +118,10 @@ jest.mock('@/lib/accountAccess', () => ({
   cloudModeRequiresAccount: jest.fn(() => false),
   showAccountRequiredAlert: jest.fn(),
 }));
-jest.mock('@/lib/permissions', () => ({
-  isMicPermissionError: jest.fn(() => false),
-  isNoSpeechError: jest.fn(() => false),
-  showMicPermissionAlert: jest.fn(),
-}));
 const mockSafeHaptics = jest.fn();
 jest.mock('@/lib/utils', () => ({
-  formatRelativeTime: jest.fn(),
   safeHaptics: (...args: unknown[]) => mockSafeHaptics(...args),
 }));
-let mockLeaseHeld = false;
-jest.mock('@/lib/captureLease', () => ({ isCaptureLeaseHeld: () => mockLeaseHeld }));
 jest.mock('@/config/colors', () => ({ BRAND: '#000000', iosColor: jest.fn(() => '#000000') }));
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: { getItem: jest.fn(), setItem: jest.fn() },
@@ -146,7 +130,14 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/features/WaveformVisualizer', () => ({ ProcessingWaveform: () => null }));
 jest.mock('@/components/features/TranscriptModal', () => ({ TranscriptModal: () => null }));
-jest.mock('@/components/features/RecordingOverlay', () => ({ RecordingOverlay: () => null }));
+let mockKeyboardInstalled = true;
+jest.mock('@/components/features/KeyboardSetupCard', () => ({
+  useKeyboardInstalled: () => mockKeyboardInstalled,
+  KeyboardSetupCard: () => {
+    const { View } = require('react-native');
+    return <View testID="keyboard-setup-card" />;
+  },
+}));
 jest.mock('@/components/features/ParakeetNudgeBanner', () => ({ ParakeetNudgeBanner: () => null }));
 jest.mock('@/components/features/KeyboardFullAccessBanner', () => ({
   KeyboardFullAccessBanner: () => null,
@@ -226,26 +217,78 @@ describe('HomeScreen Pro completion', () => {
   });
 });
 
-describe('HomeScreen dictation during a meeting', () => {
+describe('HomeScreen Dictation tab', () => {
   afterEach(() => {
-    mockLeaseHeld = false;
+    mockKeyboardInstalled = true;
+    mockFileProcessing = false;
+    mockTranscriptStoreState.transcripts = [];
   });
 
-  it('refuses the record button before the haptic or the paywall', async () => {
-    mockLeaseHeld = true;
-    jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  it('has no record button: dictation happens in the keyboard', () => {
     render(<HomeScreen />);
+    expect(screen.queryByTestId('home-record-button')).toBeNull();
+    expect(screen.getByLabelText('Upload audio')).toBeTruthy();
+  });
 
+  it('uploads a file from the upload button', async () => {
+    render(<HomeScreen />);
     await act(async () => {
-      fireEvent.press(screen.getByTestId('home-record-button'));
+      fireEvent.press(screen.getByTestId('home-upload-button'));
     });
+    expect(mockPickAndTranscribeFile).toHaveBeenCalledTimes(1);
+  });
 
-    expect(Alert.alert).toHaveBeenCalledWith(
-      'Error',
-      'A meeting is being recorded. End it to dictate.',
-    );
-    expect(mockSafeHaptics).not.toHaveBeenCalled();
-    expect(mockRegisterSuperwallGate).not.toHaveBeenCalled();
+  it('says it is transcribing while a file uploads', () => {
+    mockFileProcessing = true;
+    render(<HomeScreen />);
+    expect(screen.getByText('Transcribing…')).toBeTruthy();
+    expect(screen.getByTestId('home-upload-button').props.accessibilityState).toMatchObject({
+      disabled: true,
+      busy: true,
+    });
+  });
+
+  it('shows the keyboard setup card only until the keyboard is added', () => {
+    mockKeyboardInstalled = false;
+    const view = render(<HomeScreen />);
+    expect(screen.getByTestId('keyboard-setup-card')).toBeTruthy();
+
+    mockKeyboardInstalled = true;
+    view.rerender(<HomeScreen />);
+    expect(screen.queryByTestId('keyboard-setup-card')).toBeNull();
+  });
+
+  it('says where dictations will show while there are none', () => {
+    render(<HomeScreen />);
+    expect(screen.getByText('Your dictations will show up here.')).toBeTruthy();
+  });
+
+  it('groups history by day with where each came from', () => {
+    const now = Date.now();
+    mockTranscriptStoreState.transcripts = [
+      {
+        id: 'a',
+        text: 'From the keyboard',
+        createdAt: now - 2 * 60_000,
+        updatedAt: now,
+        provider: 'cloud',
+        requestContext: 'keyboard',
+      },
+      {
+        id: 'b',
+        text: 'From a file',
+        createdAt: now - 26 * 3_600_000,
+        updatedAt: now,
+        provider: 'cloud',
+        requestContext: 'file',
+        duration: 180,
+      },
+    ];
+    render(<HomeScreen />);
+    expect(screen.getByText('Today')).toBeTruthy();
+    expect(screen.getByText('2 min ago · Keyboard')).toBeTruthy();
+    expect(screen.getByText(/· Upload · 3 min$/)).toBeTruthy();
+    expect(screen.queryByText('Your dictations will show up here.')).toBeNull();
   });
 });
 

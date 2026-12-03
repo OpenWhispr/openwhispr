@@ -16,8 +16,6 @@ import Animated, {
 } from 'react-native-reanimated';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { useAudioRecording } from '@/hooks/useAudioRecording';
-import { useAudioWaveform } from '@/hooks/useAudioWaveform';
 import { useFileUpload } from '@/hooks/useFileUpload';
 import { useUsageLimitRecovery } from '@/hooks/useUsageLimitRecovery';
 import { useTranscriptStore } from '@/store/useTranscriptStore';
@@ -31,15 +29,14 @@ import { TranscriptionService } from '@/services/transcription/TranscriptionServ
 import { getPrivateModeReadiness, promptLocalModelFallback } from '@/lib/privateMode';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
 import { accountRequiredForCloud, showAccountRequiredAlert } from '@/lib/accountAccess';
-import { isMicPermissionError, isNoSpeechError, showMicPermissionAlert } from '@/lib/permissions';
-import { formatRelativeTime, safeHaptics } from '@/lib/utils';
-import { isCaptureLeaseHeld } from '@/lib/captureLease';
-import { MEETING_RECORDING_REFUSAL } from '@/lib/meetingRecordingRefusal';
-import { BRAND, iosColor } from '@/config/colors';
+import { safeHaptics } from '@/lib/utils';
+import { groupByDay } from '@/lib/groupByDay';
+import { transcriptMeta } from '@/lib/transcriptMeta';
+import { iosColor } from '@/config/colors';
 import { ProcessingWaveform } from '@/components/features/WaveformVisualizer';
 import { AppGroupStorage, APP_GROUP_KEYS } from '../../modules/app-group-storage/src';
 import { TranscriptModal } from '@/components/features/TranscriptModal';
-import { RecordingOverlay } from '@/components/features/RecordingOverlay';
+import { KeyboardSetupCard, useKeyboardInstalled } from '@/components/features/KeyboardSetupCard';
 import { ParakeetNudgeBanner } from '@/components/features/ParakeetNudgeBanner';
 import { KeyboardFullAccessBanner } from '@/components/features/KeyboardFullAccessBanner';
 import { KeyboardHandoffReturnView } from '@/components/features/KeyboardHandoffReturnView';
@@ -50,7 +47,6 @@ import { Glass } from '@/components/ui/Glass';
 import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
 import { DictationModeControl } from '@/components/ui/DictationModeControl';
 import { UsageLimitBanner } from '@/components/ui/UsageMeter';
-import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { Transcript } from '@/types';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { buildUsageGateParams, SUPERWALL_PLACEMENTS } from '@/lib/superwall';
@@ -114,9 +110,7 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const [selectedTranscript, setSelectedTranscript] = useState<Transcript | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
-  const [recordingDuration, setRecordingDuration] = useState(0);
   const [showCopiedToast, setShowCopiedToast] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [modeToast, setModeToast] = useState<ModeToast | null>(null);
   const modeToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -126,7 +120,6 @@ export default function HomeScreen() {
   const handoffTranscribing = useHandoffStore((s) => s.isTranscribing);
   const handoffReturnState = useHandoffStore((s) => s.returnState);
   const handoffReturnHostName = useHandoffStore((s) => s.returnHostName);
-  const [showNoSpeechToast, setShowNoSpeechToast] = useState(false);
   const { register: registerSuperwallGate } = useSuperwallGate();
   const transcripts = useTranscriptStore((state) => state.transcripts);
   const deleteTranscript = useTranscriptStore((state) => state.deleteTranscript);
@@ -141,6 +134,7 @@ export default function HomeScreen() {
   >('checking');
   const [retryingTranscriptIds, setRetryingTranscriptIds] = useState<Record<string, boolean>>({});
   const isPrivateMode = activeMode === 'private';
+  const keyboardInstalled = useKeyboardInstalled();
   const { handleUsageLimitReached, isRecoveringUsageLimit } = useUsageLimitRecovery();
 
   const showCopied = useCallback(() => {
@@ -160,48 +154,6 @@ export default function HomeScreen() {
     };
   }, []);
 
-  const {
-    isRecording,
-    isProcessing,
-    isSupported,
-    startRecording,
-    stopRecording,
-    cancelRecording,
-    audioRecorder,
-  } = useAudioRecording({
-    onComplete: (text) => {
-      Clipboard.setStringAsync(text);
-      showCopied();
-      if (useProcessingModeStore.getState().activeMode === 'cloud') {
-        useUsageStore.getState().load(true);
-      }
-    },
-    onError: (error) => {
-      if (isMicPermissionError(error)) {
-        // Only redirect to Settings when iOS couldn't show its own prompt.
-        // If the native dialog just appeared, the user's tap on Deny is
-        // feedback enough — showing our own alert on top of it reads as
-        // steering users to Settings instead of the system permission flow.
-        if (!error.nativePromptShown) {
-          showMicPermissionAlert();
-        }
-        return;
-      }
-      if (isNoSpeechError(error)) {
-        setShowNoSpeechToast(true);
-        setTimeout(() => setShowNoSpeechToast(false), 2500);
-        return;
-      }
-      Alert.alert('Error', error.message);
-    },
-    // A declined cloud retry keeps the recording, which the failed history row holds for a retry.
-    onLocalModelMissing: (retryWithCloud) => promptLocalModelFallback(retryWithCloud),
-    onUsageLimitReached: handleUsageLimitReached,
-    recordsDictation: true,
-  });
-
-  const { currentAmplitude, waveformData } = useAudioWaveform(audioRecorder, isRecording);
-
   const { isProcessing: isFileProcessing, pickAndTranscribeFile } = useFileUpload({
     onComplete: (text) => {
       Clipboard.setStringAsync(text);
@@ -214,20 +166,6 @@ export default function HomeScreen() {
     onLocalModelMissing: (retryWithCloud) => promptLocalModelFallback(retryWithCloud),
     onUsageLimitReached: handleUsageLimitReached,
   });
-
-  useEffect(() => {
-    if (isRecording) {
-      setRecordingDuration(0);
-      timerRef.current = setInterval(() => {
-        setRecordingDuration((prev) => prev + 1);
-      }, 1000);
-    } else if (timerRef.current) {
-      clearInterval(timerRef.current);
-    }
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [isRecording]);
 
   const refreshLocalModelStatus = useCallback(async () => {
     try {
@@ -273,54 +211,6 @@ export default function HomeScreen() {
   const handleBackToHost = () => {
     safeHaptics('light');
     void returnToHost(() => AppGroupStorage.openHostApp());
-  };
-
-  const handleRecordPress = async () => {
-    // First, so a refused press never reaches the account alert or the paywall.
-    if (!isRecording && isCaptureLeaseHeld()) {
-      Alert.alert('Error', MEETING_RECORDING_REFUSAL);
-      return;
-    }
-    const recordingProvider = getTranscriptionProvider('dictation');
-    if (!isRecording && recordingProvider === 'cloud' && accountRequiredForCloud(user)) {
-      showAccountRequiredAlert('recording');
-      return;
-    }
-
-    if (!isSupported) {
-      Alert.alert(
-        'Recording Unavailable',
-        'Audio recording is not supported in Expo Go. Please build and run a development client to test recording features.',
-      );
-      return;
-    }
-
-    try {
-      if (isRecording) {
-        await stopRecording();
-      } else {
-        const beginRecording = async () => {
-          safeHaptics('heavy');
-          await startRecording();
-        };
-
-        if (recordingProvider === 'cloud' && user) {
-          await registerSuperwallGate({
-            placement: SUPERWALL_PLACEMENTS.cloudTranscriptionStart,
-            params: usage ? buildUsageGateParams(usage) : undefined,
-            requiresAccount: false,
-            feature: () => {
-              beginRecording().catch(() => {});
-            },
-          });
-          return;
-        }
-
-        await beginRecording();
-      }
-    } catch {
-      // Hook's onError already surfaced this to the user.
-    }
   };
 
   const handleFileUpload = async () => {
@@ -422,7 +312,9 @@ export default function HomeScreen() {
     }
   };
 
+  const uploadDisabled = isFileProcessing || isRecoveringUsageLimit;
   const recentTranscripts = [...transcripts].sort((a, b) => b.createdAt - a.createdAt).slice(0, 30);
+  const historyGroups = groupByDay(recentTranscripts, (transcript) => transcript.createdAt);
 
   if (isCheckingInitialUrl) {
     return <View className="flex-1 bg-systemBackground" />;
@@ -557,186 +449,110 @@ export default function HomeScreen() {
         ) : null}
       </View>
 
-      <View className="items-center justify-center" style={{ flex: 0.52, minHeight: 216 }}>
-        <Pressable
-          testID="home-record-button"
-          onPress={handleRecordPress}
-          disabled={!isSupported || (!isRecording && (isProcessing || isRecoveringUsageLimit))}
-          className="w-28 h-28 rounded-full items-center justify-center active:opacity-85"
-          style={[styles.recordButton, !isSupported && styles.recordButtonDisabled]}
-        >
-          {isSupported ? <GradientGlassSurface shape="circle" /> : null}
-          {isProcessing ? (
-            <ProcessingWaveform color="#fff" size={32} />
-          ) : (
-            <SystemIcon name="mic.fill" mdName="Mic" size={36} color="#FFFFFF" />
-          )}
-        </Pressable>
-
-        <Text className="mt-5 text-sm text-secondaryLabel">
-          {isProcessing ? 'Processing...' : 'Tap to record'}
-        </Text>
-
-        <Pressable
-          onPress={handleFileUpload}
-          disabled={isProcessing || isFileProcessing || isRecording || isRecoveringUsageLimit}
-          className="mt-4 flex-row items-center gap-2 px-4 py-2.5 rounded-lg bg-tertiarySystemFill active:opacity-70"
-        >
-          {isFileProcessing ? (
-            <ActivityIndicator size="small" color={iosColor('tertiaryLabel')} />
-          ) : (
-            <SystemIcon name="arrow.up.doc" mdName="Upload" size={15} color="tertiaryLabel" />
-          )}
-          <Text className="text-xs font-medium text-secondaryLabel">
-            {isFileProcessing ? 'Transcribing' : 'Upload audio'}
-          </Text>
-        </Pressable>
-      </View>
-
-      <View className="flex-1">
-        {recentTranscripts.length > 0 && (
-          <Text
-            style={readableColumn}
-            className="mb-1.5 px-8 text-xs font-semibold text-secondaryLabel uppercase tracking-wider"
-          >
-            Recent
-          </Text>
-        )}
-
-        {recentTranscripts.length === 0 ? (
-          <View className="items-center mt-8 gap-2" style={readableColumn}>
-            <SystemIcon
-              name="text.bubble"
-              mdName="MessageSquare"
-              size={28}
-              color="quaternaryLabel"
-            />
-            <Text className="text-sm text-tertiaryLabel">
-              Tap the mic to start your first transcription
+      <ScrollView
+        className="flex-1"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[readableColumn, { paddingBottom: insets.bottom + 16 }]}
+      >
+        {keyboardInstalled ? (
+          <View className="mt-3 items-center gap-2">
+            <Pressable
+              testID="home-upload-button"
+              onPress={handleFileUpload}
+              disabled={uploadDisabled}
+              accessibilityRole="button"
+              accessibilityLabel={isFileProcessing ? 'Transcribing audio' : 'Upload audio'}
+              accessibilityState={{ disabled: uploadDisabled, busy: isFileProcessing }}
+              style={({ pressed }) => [styles.uploadCircle, { opacity: pressed ? 0.7 : 1 }]}
+              className="h-14 w-14 items-center justify-center rounded-full border border-separator/40 bg-secondarySystemGroupedBackground"
+            >
+              {isFileProcessing ? (
+                <ActivityIndicator size="small" color={iosColor('secondaryLabel')} />
+              ) : (
+                <SystemIcon name="tray.and.arrow.up" mdName="Upload" size={20} color="label" />
+              )}
+            </Pressable>
+            <Text className="text-[13px] font-medium text-secondaryLabel">
+              {isFileProcessing ? 'Transcribing…' : 'Upload audio'}
             </Text>
           </View>
         ) : (
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={[readableColumn, { paddingBottom: insets.bottom + 16 }]}
-          >
-            <View
-              className="mx-4 bg-secondarySystemGroupedBackground"
-              style={styles.transcriptsCardShadow}
+          <View className="mx-4 mt-4 gap-3">
+            <KeyboardSetupCard />
+            <Pressable
+              testID="home-upload-button"
+              onPress={handleFileUpload}
+              disabled={uploadDisabled}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: uploadDisabled, busy: isFileProcessing }}
+              style={({ pressed }) => ({ borderCurve: 'continuous', opacity: pressed ? 0.7 : 1 })}
+              className="flex-row items-center gap-3 rounded-2xl border border-separator/40 bg-secondarySystemGroupedBackground px-3.5 py-3"
             >
               <View
                 style={{ borderCurve: 'continuous' }}
-                className="overflow-hidden rounded-[14px] border border-separator"
+                className="h-9 w-9 items-center justify-center rounded-[10px] bg-link/10"
               >
-                {recentTranscripts.map((transcript, i) => {
-                  const isFailed = transcript.status === 'failed';
-                  const isRetrying = !!retryingTranscriptIds[transcript.id];
-                  return (
+                {isFileProcessing ? (
+                  <ActivityIndicator size="small" color={iosColor('link')} />
+                ) : (
+                  <SystemIcon name="tray.and.arrow.up" mdName="Upload" size={17} color="brand" />
+                )}
+              </View>
+              <View className="min-w-0 flex-1 gap-px">
+                <Text className="text-[15px] font-semibold text-label">
+                  {isFileProcessing ? 'Transcribing…' : 'Upload audio'}
+                </Text>
+                <Text className="text-[13px] text-secondaryLabel">
+                  Transcribe a voice memo or recording
+                </Text>
+              </View>
+            </Pressable>
+          </View>
+        )}
+
+        {historyGroups.length === 0 ? (
+          <Text
+            testID="home-history-empty"
+            className="mt-6 px-8 text-center text-[13px] text-tertiaryLabel"
+          >
+            Your dictations will show up here.
+          </Text>
+        ) : (
+          historyGroups.map((group, groupIndex) => (
+            <View key={group.key} testID={`home-history-${group.key}`}>
+              <Text
+                accessibilityRole="header"
+                className={`${groupIndex === 0 ? 'mt-6' : 'mt-5'} mb-2 px-8 text-xs font-semibold uppercase tracking-wider text-secondaryLabel`}
+              >
+                {group.label}
+              </Text>
+              <View
+                className="mx-4 bg-secondarySystemGroupedBackground"
+                style={styles.transcriptsCardShadow}
+              >
+                <View
+                  style={{ borderCurve: 'continuous' }}
+                  className="overflow-hidden rounded-[16px] border border-separator/40"
+                >
+                  {group.items.map((transcript, i) => (
                     <React.Fragment key={transcript.id}>
                       {i > 0 ? <View className="ml-4 h-px bg-separator" /> : null}
-                      <SwipeableCard inset onDelete={() => handleDeleteTranscript(transcript.id)}>
-                        <Pressable
-                          onPress={() => {
-                            if (!isFailed) openTranscriptModal(transcript);
-                          }}
-                          className={
-                            'flex-row items-start justify-between px-4 py-3 ' +
-                            (isFailed ? 'bg-systemRed/10' : 'active:bg-tertiarySystemFill')
-                          }
-                        >
-                          <View className="mr-3 flex-1">
-                            <Text className="mb-1 text-xs text-secondaryLabel">
-                              {formatRelativeTime(transcript.createdAt, 'long')}
-                            </Text>
-                            {isFailed ? (
-                              <View>
-                                <View className="flex-row items-center gap-1.5">
-                                  <SystemIcon
-                                    name="exclamationmark.circle.fill"
-                                    mdName="AlertCircle"
-                                    size={14}
-                                    color="systemRed"
-                                  />
-                                  <Text className="text-sm font-semibold text-systemRed">
-                                    Transcription failed
-                                  </Text>
-                                </View>
-                                {transcript.errorMessage ? (
-                                  <Text
-                                    className="mt-1 text-xs leading-4 text-secondaryLabel"
-                                    numberOfLines={2}
-                                  >
-                                    {transcript.errorMessage}
-                                  </Text>
-                                ) : null}
-                              </View>
-                            ) : (
-                              <Text className="text-sm text-label" numberOfLines={2}>
-                                {transcript.text}
-                              </Text>
-                            )}
-                          </View>
-                          {isFailed ? (
-                            <Pressable
-                              onPress={(e) => {
-                                e.stopPropagation();
-                                handleRetryTranscript(transcript.id).catch(() => undefined);
-                              }}
-                              disabled={isRetrying || !transcript.audioUrl}
-                              className="mt-1 h-8 w-8 items-center justify-center rounded-full bg-systemRed/15 active:opacity-70 disabled:opacity-40"
-                              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                              accessibilityRole="button"
-                              accessibilityLabel="Retry transcription"
-                            >
-                              {isRetrying ? (
-                                <ActivityIndicator size="small" color={iosColor('systemRed')} />
-                              ) : (
-                                <SystemIcon
-                                  name="arrow.clockwise"
-                                  mdName="RotateCcw"
-                                  size={14}
-                                  color="systemRed"
-                                />
-                              )}
-                            </Pressable>
-                          ) : (
-                            <Pressable
-                              onPress={(e) => {
-                                e.stopPropagation();
-                                copyToClipboard(transcript.text);
-                              }}
-                              className="mt-1 p-1.5 active:opacity-70"
-                              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                              accessibilityRole="button"
-                              accessibilityLabel="Copy transcript"
-                            >
-                              <SystemIcon
-                                name="doc.on.doc"
-                                mdName="Copy"
-                                size={14}
-                                color="tertiaryLabel"
-                              />
-                            </Pressable>
-                          )}
-                        </Pressable>
-                      </SwipeableCard>
+                      <HistoryRow
+                        transcript={transcript}
+                        isRetrying={!!retryingTranscriptIds[transcript.id]}
+                        onOpen={() => openTranscriptModal(transcript)}
+                        onCopy={() => copyToClipboard(transcript.text)}
+                        onRetry={() => handleRetryTranscript(transcript.id).catch(() => undefined)}
+                        onDelete={() => handleDeleteTranscript(transcript.id)}
+                      />
                     </React.Fragment>
-                  );
-                })}
+                  ))}
+                </View>
               </View>
             </View>
-          </ScrollView>
+          ))
         )}
-      </View>
-
-      <RecordingOverlay
-        visible={isRecording}
-        amplitude={currentAmplitude}
-        waveformData={waveformData}
-        durationSeconds={recordingDuration}
-        onDone={handleRecordPress}
-        onDiscard={cancelRecording}
-      />
+      </ScrollView>
 
       <HomeToast
         visible={showCopiedToast}
@@ -744,15 +560,6 @@ export default function HomeScreen() {
         mdName="Check"
         color="brand"
         text="Copied to clipboard"
-        top={insets.top + 56}
-      />
-
-      <HomeToast
-        visible={showNoSpeechToast}
-        name="mic.slash.fill"
-        mdName="MicOff"
-        color="tertiaryLabel"
-        text="No speech detected"
         top={insets.top + 56}
       />
 
@@ -765,6 +572,95 @@ export default function HomeScreen() {
         top={insets.top + 56}
       />
     </View>
+  );
+}
+
+function HistoryRow({
+  transcript,
+  isRetrying,
+  onOpen,
+  onCopy,
+  onRetry,
+  onDelete,
+}: {
+  transcript: Transcript;
+  isRetrying: boolean;
+  onOpen: () => void;
+  onCopy: () => void;
+  onRetry: () => void;
+  onDelete: () => void;
+}) {
+  const isFailed = transcript.status === 'failed';
+  return (
+    <SwipeableCard inset onDelete={onDelete}>
+      <Pressable
+        onPress={() => {
+          if (!isFailed) onOpen();
+        }}
+        className={
+          'flex-row items-start justify-between px-[14px] py-3 ' +
+          (isFailed ? 'bg-systemRed/10' : 'active:bg-tertiarySystemFill')
+        }
+      >
+        <View className="mr-3 flex-1 gap-[3px]">
+          <Text className="text-xs text-secondaryLabel">{transcriptMeta(transcript)}</Text>
+          {isFailed ? (
+            <View>
+              <View className="flex-row items-center gap-1.5">
+                <SystemIcon
+                  name="exclamationmark.circle.fill"
+                  mdName="AlertCircle"
+                  size={14}
+                  color="systemRed"
+                />
+                <Text className="text-sm font-semibold text-systemRed">Transcription failed</Text>
+              </View>
+              {transcript.errorMessage ? (
+                <Text className="mt-1 text-xs leading-4 text-secondaryLabel" numberOfLines={2}>
+                  {transcript.errorMessage}
+                </Text>
+              ) : null}
+            </View>
+          ) : (
+            <Text className="text-sm leading-[19px] text-label" numberOfLines={2}>
+              {transcript.text}
+            </Text>
+          )}
+        </View>
+        {isFailed ? (
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation();
+              onRetry();
+            }}
+            disabled={isRetrying || !transcript.audioUrl}
+            className="mt-1 h-8 w-8 items-center justify-center rounded-full bg-systemRed/15 active:opacity-70 disabled:opacity-40"
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Retry transcription"
+          >
+            {isRetrying ? (
+              <ActivityIndicator size="small" color={iosColor('systemRed')} />
+            ) : (
+              <SystemIcon name="arrow.clockwise" mdName="RotateCcw" size={14} color="systemRed" />
+            )}
+          </Pressable>
+        ) : (
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation();
+              onCopy();
+            }}
+            className="mt-1 p-1.5 active:opacity-70"
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Copy transcript"
+          >
+            <SystemIcon name="doc.on.doc" mdName="Copy" size={14} color="tertiaryLabel" />
+          </Pressable>
+        )}
+      </Pressable>
+    </SwipeableCard>
   );
 }
 
@@ -802,19 +698,14 @@ function HomeToast({
 }
 
 const styles = StyleSheet.create({
-  recordButton: {
-    backgroundColor: BRAND,
-    overflow: 'hidden',
+  uploadCircle: {
     borderCurve: 'continuous',
-    boxShadow: '0px 1px 3px rgba(0,0,0,0.08)',
-  },
-  recordButtonDisabled: {
-    backgroundColor: iosColor('quaternarySystemFill'),
+    boxShadow: '0px 2px 10px rgba(0, 0, 0, 0.06)',
   },
   transcriptsCardShadow: {
-    borderRadius: 14,
+    borderRadius: 16,
     borderCurve: 'continuous',
-    boxShadow: '0px 2px 8px rgba(0, 0, 0, 0.10)',
+    boxShadow: '0px 2px 8px rgba(0, 0, 0, 0.06)',
   },
   toastWrapper: {
     position: 'absolute',
