@@ -2,48 +2,46 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   PENDING_SIGN_IN_TTL_MS,
-  parseOAuthCallbackDeepLink,
+  validateCallbackDeepLink,
   isTrustedAuthBridgeOrigin,
   validateAuthBridgeRequest,
   createOAuthSignInGate,
   resolveSessionReplacement,
 } = require("../../src/helpers/oauthDeepLinkGuard");
 
-test("parseOAuthCallbackDeepLink accepts auth/callback with tokens and rejects arbitrary paths", () => {
+test("validateCallbackDeepLink accepts auth/callback with tokens and rejects arbitrary paths", () => {
   assert.deepEqual(
-    parseOAuthCallbackDeepLink(
+    validateCallbackDeepLink(
       "openwhispr://auth/callback?bearer_token=raw-tok&token=signed-tok&desktop_state=st-1",
       "openwhispr"
     ),
     {
       kind: "callback",
-      bearerToken: "raw-tok",
-      signedToken: "signed-tok",
       state: "st-1",
     }
   );
 
   assert.deepEqual(
-    parseOAuthCallbackDeepLink("openwhispr://signin?bearer_token=attacker-tok", "openwhispr"),
+    validateCallbackDeepLink("openwhispr://signin?bearer_token=attacker-tok", "openwhispr"),
     { kind: "rejected", reason: "invalid_path" }
   );
 
   assert.deepEqual(
-    parseOAuthCallbackDeepLink("openwhispr://auth/other?token=attacker-tok", "openwhispr"),
+    validateCallbackDeepLink("openwhispr://auth/other?token=attacker-tok", "openwhispr"),
     { kind: "rejected", reason: "invalid_path" }
   );
 
-  assert.deepEqual(parseOAuthCallbackDeepLink("openwhispr://verified", "openwhispr"), {
+  assert.deepEqual(validateCallbackDeepLink("openwhispr://verified", "openwhispr"), {
     kind: "noop",
   });
 
   assert.deepEqual(
-    parseOAuthCallbackDeepLink("openwhispr://auth/callback?gcal_connected=true", "openwhispr"),
+    validateCallbackDeepLink("openwhispr://auth/callback?gcal_connected=true", "openwhispr"),
     { kind: "noop" }
   );
 
   assert.deepEqual(
-    parseOAuthCallbackDeepLink("openwhispr-dev://auth/callback?bearer_token=raw-tok", "openwhispr"),
+    validateCallbackDeepLink("openwhispr-dev://auth/callback?bearer_token=raw-tok", "openwhispr"),
     { kind: "ignored", reason: "wrong_protocol" }
   );
 });

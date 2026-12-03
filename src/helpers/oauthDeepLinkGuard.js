@@ -15,19 +15,19 @@ function timingSafeEqualString(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function parseOAuthCallbackDeepLink(deepLinkUrl, protocol = "openwhispr") {
+function validateCallbackDeepLink(deepLinkUrl, protocol = "openwhispr") {
   try {
     const parsed = new URL(deepLinkUrl);
     if (parsed.protocol !== `${protocol}:`) {
       return { kind: "ignored", reason: "wrong_protocol" };
     }
 
-    const bearerToken = parsed.searchParams.get("bearer_token") || null;
-    const signedToken = parsed.searchParams.get("token") || null;
+    const hasCredentials =
+      Boolean(parsed.searchParams.get("bearer_token")) || Boolean(parsed.searchParams.get("token"));
     const state =
       parsed.searchParams.get("desktop_state") || parsed.searchParams.get("state") || null;
 
-    if (!bearerToken && !signedToken) {
+    if (!hasCredentials) {
       return { kind: "noop" };
     }
 
@@ -38,7 +38,7 @@ function parseOAuthCallbackDeepLink(deepLinkUrl, protocol = "openwhispr") {
       return { kind: "rejected", reason: "invalid_path" };
     }
 
-    return { kind: "callback", bearerToken, signedToken, state };
+    return { kind: "callback", state };
   } catch {
     return { kind: "rejected", reason: "invalid_url" };
   }
@@ -183,7 +183,7 @@ const defaultGate = createOAuthSignInGate();
 
 module.exports = {
   PENDING_SIGN_IN_TTL_MS,
-  parseOAuthCallbackDeepLink,
+  validateCallbackDeepLink,
   isTrustedAuthBridgeOrigin,
   validateAuthBridgeRequest,
   createOAuthSignInGate,

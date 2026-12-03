@@ -1276,21 +1276,22 @@ async function completeDesktopOAuthSignIn({ bearerToken, signedToken, state, sou
 
 async function handleOAuthDeepLink(deepLinkUrl) {
   try {
-    const parsed = oauthDeepLinkGuard.parseOAuthCallbackDeepLink(deepLinkUrl, OAUTH_PROTOCOL);
-    if (parsed.kind === "noop") {
+    const verdict = oauthDeepLinkGuard.validateCallbackDeepLink(deepLinkUrl, OAUTH_PROTOCOL);
+    if (verdict.kind === "noop") {
       windowManager?.showControlPanel();
       return;
     }
-    if (parsed.kind !== "callback") {
+    if (verdict.kind !== "callback") {
       if (debugLogger) {
-        debugLogger.warn("Ignored unexpected OAuth deep link", { reason: parsed.reason });
+        debugLogger.warn("Ignored unexpected OAuth deep link", { reason: verdict.reason });
       }
       return;
     }
+    const parsed = new URL(deepLinkUrl);
     await completeDesktopOAuthSignIn({
-      bearerToken: parsed.bearerToken,
-      signedToken: parsed.signedToken,
-      state: parsed.state,
+      bearerToken: parsed.searchParams.get("bearer_token") || null,
+      signedToken: parsed.searchParams.get("token") || null,
+      state: verdict.state,
       source: "deep-link",
     });
   } catch (err) {
