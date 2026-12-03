@@ -780,6 +780,12 @@ test("Bedrock refuses a region that isn't one before any credential lookup", asy
     "us-east-1/",
     "US-EAST-1",
     "us-east-1\n",
+    "us-east",
+    "east-1",
+    "us--east-1",
+    "us-east-1-",
+    "us.east-1",
+    "u-east-1",
     42,
   ]) {
     let credentialsRequested = false;
@@ -800,7 +806,14 @@ test("Bedrock refuses a region that isn't one before any credential lookup", asy
 
 test("every Bedrock region the settings offer is accepted", async () => {
   const { BEDROCK_REGIONS } = await import("../../src/utils/bedrockRegions.ts");
-  for (const region of [...BEDROCK_REGIONS, "us-gov-west-1"]) {
+  for (const region of [
+    ...BEDROCK_REGIONS,
+    "us-gov-west-1",
+    "us-iso-east-1",
+    "us-isob-east-1",
+    "eusc-de-east-1",
+    "cn-northwest-1",
+  ]) {
     assert.equal(bedrockRegion(region), region);
   }
   assert.equal(bedrockRegion(undefined), "us-east-1");
