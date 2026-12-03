@@ -98,6 +98,18 @@ const transcriptionProviderBaseUrls = () => modelRegistryData.transcriptionProvi
 // Classified errors show the provider's display name; routes only carry its id.
 const transcriptionProviderName = (id) =>
   modelRegistryData.transcriptionProviders.find((p) => p.id === id)?.name || id;
+// Thinking counts toward max_tokens; the catalog names the value that turns it off.
+// A pinned revision (claude-…-YYYYMMDD) shares its family alias's entry.
+const anthropicThinkingOff = (modelId) => {
+  const models =
+    modelRegistryData.cloudProviders.find((provider) => provider.id === "anthropic")?.models ?? [];
+  const alias = /^claude-[a-z0-9.-]+-\d{8}$/.test(modelId) ? modelId.slice(0, -9) : null;
+  return (
+    models.find((model) => model.id === modelId) ?? models.find((model) => model.id === alias)
+  )?.thinkingOff;
+};
+// With thinking turned off, Claude can open its text with a <thinking> block.
+const stripLeakedThinking = (text) => text.replace(/^<thinking>[\s\S]*?<\/thinking>\s*/i, "");
 // ipcMain.handle keeps only the message when a promise rejects, dropping custom
 // props — proxy handlers return the classified fields so the renderer can
 // rebuild the error.
@@ -1237,8 +1249,9 @@ class IPCHandlers {
     this._enterpriseAudioBinding = null;
     this._enterpriseAudioScope = null;
     this._enterpriseAudioScopeRevision = (this._enterpriseAudioScopeRevision ?? 0) + 1;
-    this.enterpriseIdentityManager?.clear();
+    this.enterpriseIdentityManager?.clear({ preserveActiveStreams: Boolean(token) });
     if (!token) {
+      this._activeAccountSessionStartGeneration = generation;
       const scopeChanged = this.databaseManager.activeAccountId !== null;
       this._noteFilesSync?.flushSync();
       this.databaseManager.setActiveAccountId(null);
@@ -2591,13 +2604,26 @@ class IPCHandlers {
       tokenStore.getState().generation !== expectedAuthGeneration ||
       scopedAccountByGeneration.get(expectedAuthGeneration) !==
         this.databaseManager.activeAccountId;
-    const isStaleNoteWrite = (guard) =>
-      guard !== undefined &&
-      (!guard ||
+    const isStaleNoteWrite = (guard) => {
+      if (guard === undefined) return false;
+      const tokenState = tokenStore.getState();
+      const sessionStart = this._activeAccountSessionStartGeneration ?? 0;
+      return (
+        !guard ||
+        typeof guard !== "object" ||
         !(guard.accountId === null || typeof guard.accountId === "string") ||
         !Number.isSafeInteger(guard.authGeneration) ||
         guard.accountId !== this.databaseManager.activeAccountId ||
-        guard.authGeneration !== tokenStore.getState().generation);
+        (guard.authGeneration !== tokenState.generation &&
+          !(
+            guard.allowTokenRotation === true &&
+            guard.accountId !== null &&
+            Boolean(tokenState.token) &&
+            guard.authGeneration >= sessionStart &&
+            guard.authGeneration <= tokenState.generation
+          ))
+      );
+    };
     // Each handler takes at most one renderer argument, so the job's signal
     // always lands after it and can't be supplied by the renderer. onRefused
     // hears a refusal of work that did not go ahead, with that argument.
@@ -2673,7 +2699,13 @@ class IPCHandlers {
       // The renderer checked the account before sending, but it can change
       // between that check and this delivery, or while the command waits for
       // the agent window to load.
-      const isCurrent = () => !this.databaseManager.accountChangedSince(command?.spokenAt);
+      const workspaceSignal =
+        command?.workspaceId === undefined ? null : captureDictationWorkspace();
+      const isCurrent = () => {
+        if (this.databaseManager.accountChangedSince(command?.spokenAt)) return false;
+        if (!workspaceSignal) return true;
+        return !workspaceSignal.aborted && command.workspaceId === dictationWorkspace();
+      };
       if (!isCurrent()) return false;
       return this.windowManager.agentWindow?.deliverCommand(command, { isCurrent }) ?? false;
     });
@@ -4075,7 +4107,10 @@ class IPCHandlers {
         this.windowManager.retireMeetingNotificationScope();
         this._cancelCalendarAuthorizations();
       }
-      if (accountChanged) this._noteFilesSync?.flushSync();
+      if (accountChanged) {
+        this._activeAccountSessionStartGeneration = tokenStore.getState().generation;
+        this._noteFilesSync?.flushSync();
+      }
       this.databaseManager.setActiveAccountId(accountId);
       this.databaseManager.claimSignedOutLocalRows();
       this.databaseManager.claimLegacyRowsOfOnlyAccount();
@@ -7494,7 +7529,7 @@ class IPCHandlers {
             runtime = await resolveEnterpriseRuntime(
               event,
               provider,
-              config?.model || "test",
+              config?.managedContext ? config?.model : config?.model || "test",
               config
             );
             abortSignal?.throwIfAborted();
@@ -7526,12 +7561,17 @@ class IPCHandlers {
             { signal }
           );
         } else {
-          const model = await resolveModel();
+          const abortSignal = AbortSignal.any([
+            signal,
+            AbortSignal.timeout(config?.timeoutMs || 30_000),
+          ]);
+          const model = await resolveModel(abortSignal);
           await generateText({
             model,
             prompt: "Say hello in one word.",
             maxOutputTokens: CONNECTION_TEST_MAX_OUTPUT_TOKENS,
-            abortSignal: signal,
+            abortSignal,
+            ...(provider === "anthropic" ? { maxRetries: 0 } : {}),
           });
         }
 
@@ -7556,9 +7596,9 @@ class IPCHandlers {
       }
     });
 
-    handleRemoteProduct(
+    const processEnterpriseReasoning = createProductHandler(
       "process-enterprise-reasoning",
-      async (event, text, modelId, _agentName, config) => {
+      async (event, text, modelId, _agentName, config, controller) => {
         const {
           isEnterpriseProvider,
           mapEnterpriseError,
@@ -7568,101 +7608,117 @@ class IPCHandlers {
         } = require("./enterpriseProviderErrors");
         const provider = config?.provider;
         let runtime;
+        let thinking;
         try {
           if (!isEnterpriseProvider(provider)) {
             throw new Error(`Unsupported enterprise provider: ${provider}`);
           }
           const isBedrockCleanup =
             provider === "bedrock" && config?.inferenceScope === "dictationCleanup";
-          const sender = isBedrockCleanup ? event.sender : null;
-          const senderId = sender?.id;
-          const requestId = isBedrockCleanup ? crypto.randomUUID() : null;
-          const controller = isBedrockCleanup
-            ? this._enterpriseReasoningRequests.begin(senderId, requestId)
-            : null;
-          const cancelSenderRequests = () =>
-            this._enterpriseReasoningRequests.cancelSender(senderId);
-          try {
-            if (controller) {
-              sender.once("destroyed", cancelSenderRequests);
-              if (sender.isDestroyed()) controller.abort();
-            }
-            controller?.signal.throwIfAborted();
+          controller?.signal.throwIfAborted();
 
-            const { generateText } = require("ai");
-            const { getEnterpriseAIModel } = require("./enterpriseAiProviders");
-            const timeoutMs = config?.timeoutMs || 60000;
-            // Opus 4.7 / GPT-5 / o-series dropped `temperature`; renderer
-            // derives support from the model registry and we honor that here.
-            const useTemperature = config?.supportsTemperature !== false;
-            const resolveModel = (abortSignal) =>
-              runAbortableOperation(async () => {
-                runtime = await resolveEnterpriseRuntime(event, provider, modelId, config || {});
-                abortSignal?.throwIfAborted();
-                this._productRequestContext.getStore().signal.throwIfAborted();
-                if (!runtime.model) throw new Error("No model specified for enterprise reasoning");
-                validateEnterpriseEndpoint(runtime.enterprise.azureEndpoint);
-                return getEnterpriseAIModel(
-                  runtime.provider,
-                  runtime.model,
-                  runtime.apiKey,
-                  runtime.enterprise
-                );
-              }, abortSignal);
-            const generate = (model, abortSignal, disableNestedRetries = false) => {
-              return generateText({
-                model,
-                system: config?.systemPrompt || "",
-                prompt: text,
-                maxOutputTokens: config?.maxTokens || 4096,
-                ...(useTemperature ? { temperature: config?.temperature ?? 0.3 } : {}),
-                abortSignal: AbortSignal.any(
-                  [
-                    abortSignal,
-                    this._productRequestContext.getStore()?.signal,
-                    this._remoteProductRetirement.signal,
-                  ].filter(Boolean)
-                ),
-                ...(disableNestedRetries ? { maxRetries: 0 } : {}),
-              });
-            };
-            let result;
-            if (isBedrockCleanup) {
-              result = await runBedrockRequest(
-                async () => {
-                  const abortSignal = AbortSignal.any([
-                    controller.signal,
-                    AbortSignal.timeout(timeoutMs),
-                  ]);
-                  const model = await resolveModel(abortSignal);
-                  return generate(model, abortSignal, true);
-                },
-                { signal: controller.signal }
+          const { generateText } = require("ai");
+          const { getEnterpriseAIModel } = require("./enterpriseAiProviders");
+          const timeoutMs = config?.timeoutMs || 60000;
+          // Opus 4.7 / GPT-5 / o-series dropped `temperature`; renderer
+          // derives support from the model registry and we honor that here.
+          const useTemperature = config?.supportsTemperature !== false;
+          const resolveModel = (abortSignal) =>
+            runAbortableOperation(async () => {
+              runtime = await resolveEnterpriseRuntime(event, provider, modelId, config || {});
+              abortSignal?.throwIfAborted();
+              this._productRequestContext.getStore().signal.throwIfAborted();
+              if (!runtime.model) throw new Error("No model specified for enterprise reasoning");
+              validateEnterpriseEndpoint(runtime.enterprise.azureEndpoint);
+              // Single replies turn thinking off as the personal Anthropic bridge does.
+              thinking =
+                runtime.provider === "anthropic" && config?.disableThinking === true
+                  ? anthropicThinkingOff(runtime.model)
+                  : undefined;
+              return getEnterpriseAIModel(
+                runtime.provider,
+                runtime.model,
+                runtime.apiKey,
+                runtime.enterprise,
+                { thinking }
               );
-            } else {
-              const model = await resolveModel();
-              result = await generate(model, AbortSignal.timeout(timeoutMs));
-            }
-            const { text: generated, finishReason } = result;
-
-            if (
-              config?.requireCompleteOutput &&
-              ["length", "max-tokens", "max_tokens"].includes(finishReason)
-            ) {
-              throw Object.assign(new Error("Model output was truncated"), {
-                messageKey: CLEANUP_TRUNCATED_MESSAGE_KEY,
-              });
-            }
-
-            return { success: true, text: (generated || "").trim() };
-          } finally {
-            if (controller) {
-              sender.removeListener("destroyed", cancelSenderRequests);
-              this._enterpriseReasoningRequests.complete(senderId, requestId, controller);
-            }
+            }, abortSignal);
+          const generate = (model, abortSignal, disableNestedRetries = false) => {
+            return generateText({
+              model,
+              system: config?.systemPrompt || "",
+              ...(provider === "anthropic" && config.screenContext
+                ? {
+                    messages: [
+                      {
+                        role: "user",
+                        content: [
+                          { type: "text", text },
+                          {
+                            type: "image",
+                            image: Buffer.from(config.screenContext.data, "base64"),
+                            mediaType: config.screenContext.mediaType,
+                          },
+                        ],
+                      },
+                    ],
+                  }
+                : { prompt: text }),
+              maxOutputTokens: config?.maxTokens || 4096,
+              ...(useTemperature ? { temperature: config?.temperature ?? 0.3 } : {}),
+              abortSignal: AbortSignal.any(
+                [
+                  abortSignal,
+                  this._productRequestContext.getStore()?.signal,
+                  this._remoteProductRetirement.signal,
+                ].filter(Boolean)
+              ),
+              ...(disableNestedRetries ? { maxRetries: 0 } : {}),
+            });
+          };
+          let result;
+          if (isBedrockCleanup) {
+            result = await runBedrockRequest(
+              async () => {
+                const abortSignal = AbortSignal.any([
+                  controller.signal,
+                  AbortSignal.timeout(timeoutMs),
+                ]);
+                const model = await resolveModel(abortSignal);
+                return generate(model, abortSignal, true);
+              },
+              { signal: controller.signal }
+            );
+          } else {
+            // Credential setup has deadlines of its own; the reply gets the whole timeout.
+            const model = await resolveModel(controller?.signal);
+            const signal = AbortSignal.any(
+              [controller?.signal, AbortSignal.timeout(timeoutMs)].filter(Boolean)
+            );
+            result = await generate(model, signal, provider === "anthropic");
           }
+          runtime?.enterprise.workspaceSignal?.throwIfAborted();
+          const { text: generated, finishReason } = result;
+
+          if (
+            config?.requireCompleteOutput &&
+            ["length", "max-tokens", "max_tokens"].includes(finishReason)
+          ) {
+            throw Object.assign(new Error("Model output was truncated"), {
+              messageKey: CLEANUP_TRUNCATED_MESSAGE_KEY,
+            });
+          }
+
+          const reply = (generated || "").trim();
+          const cleaned = thinking ? stripLeakedThinking(reply) : reply;
+          if (provider === "anthropic" && !cleaned) {
+            throw Object.assign(new Error("Anthropic returned an empty response"), {
+              messageKey: CLEANUP_EMPTY_REPLY_MESSAGE_KEY,
+            });
+          }
+          return { success: true, text: cleaned };
         } catch (err) {
-          debugLogger.error("Enterprise reasoning error:", err);
+          if (provider !== "anthropic") debugLogger.error("Enterprise reasoning error:", err);
           const mappingConfig =
             runtime?.provider === "bedrock" && runtime.enterprise?.bedrockRegion
               ? { ...(config || {}), bedrockRegion: runtime.enterprise.bedrockRegion }
@@ -7671,6 +7727,7 @@ class IPCHandlers {
           return {
             success: false,
             error: mapped.message,
+            code: err.code || mapped.code,
             // mapEnterpriseError matches provider failures, so a truncation falls through
             // to its generic mapping — keep the key the throw site set.
             messageKey: err.messageKey || mapped.messageKey,
@@ -7682,97 +7739,194 @@ class IPCHandlers {
             technicalDetails: mapped.technicalDetails,
           };
         }
+      },
+      true
+    );
+    // Register before the product-policy check can await a verdict. A cancelled note
+    // must never start a billed request when that verdict finally arrives.
+    ipcMain.handle(
+      "process-enterprise-reasoning",
+      async (event, text, model, agentName, config) => {
+        const cancellable =
+          config?.provider === "anthropic" ||
+          (config?.provider === "bedrock" && config.inferenceScope === "dictationCleanup");
+        if (!cancellable) return processEnterpriseReasoning(event, text, model, agentName, config);
+        const { sender } = event;
+        const requestId =
+          typeof config?.requestId === "string" && config.requestId.trim()
+            ? config.requestId
+            : crypto.randomUUID();
+        const controller = this._enterpriseReasoningRequests.begin(sender.id, requestId);
+        const cancel = () => controller.abort();
+        sender.once("destroyed", cancel);
+        try {
+          if (sender.isDestroyed()) cancel();
+          return await processEnterpriseReasoning(
+            event,
+            text,
+            model,
+            agentName,
+            config,
+            controller
+          );
+        } finally {
+          sender.removeListener("destroyed", cancel);
+          this._enterpriseReasoningRequests.complete(sender.id, requestId, controller);
+        }
       }
     );
 
-    ipcMain.on("enterprise-reasoning-cancel", (event) => {
-      this._enterpriseReasoningRequests.cancelSender(event.sender.id);
+    ipcMain.on("enterprise-reasoning-cancel", (event, requestId) => {
+      if (requestId === undefined) this._enterpriseReasoningRequests.cancelSender(event.sender.id);
+      else this._enterpriseReasoningRequests.cancel(event.sender.id, requestId);
     });
 
     // Runs doStream for the renderer's enterprise chat model shim; parts are
     // relayed verbatim over enterprise-stream-part, ending with {done}/{error}.
+    // Register cancellation before the policy verdict wait so Stop during
+    // policy loading never dispatches a billed stream.
     this.enterpriseStreamAborts = new Map();
-    handleRemoteProduct("enterprise-stream-start", async (event, payload) => {
+    ipcMain.handle("enterprise-stream-start", async (event, payload) => {
       const {
         isEnterpriseProvider,
         mapEnterpriseError,
         validateEnterpriseEndpoint,
       } = require("./enterpriseProviderErrors");
       const { streamId, provider, modelId, config, options } = payload || {};
-      let runtime;
+      if (
+        typeof streamId !== "string" ||
+        !streamId ||
+        streamId.length > 128 ||
+        !isEnterpriseProvider(provider)
+      )
+        return { success: false, error: "Invalid enterprise stream request" };
+      const requestKey = `${event.sender.id}:${streamId}`;
+      if (this.enterpriseStreamAborts.has(requestKey))
+        return { success: false, error: "Enterprise stream already started" };
+      const cancelReason = () =>
+        Object.assign(new Error("Request cancelled"), {
+          name: "AbortError",
+          code: "TRANSCRIPTION_CANCELLED",
+        });
       const abortController = new AbortController();
-      const signal = AbortSignal.any([
-        abortController.signal,
-        this._productRequestContext.getStore().signal,
-      ]);
-      const send = (message) => {
-        if (!signal.aborted && !event.sender.isDestroyed()) {
-          event.sender.send("enterprise-stream-part", { streamId, ...message });
-        }
-      };
-      this.enterpriseStreamAborts.set(streamId, abortController);
-      this._enterpriseStreamProviders.set(streamId, provider);
+      this.enterpriseStreamAborts.set(requestKey, abortController);
+      this._enterpriseStreamProviders.set(requestKey, provider);
       // isDestroyed() stays false across reload/navigation, which wipes the
       // renderer listeners — abort so the provider request isn't billed for
       // a generation nobody receives.
       const abortOnGone = (_event, _url, isInPlace, isMainFrame) => {
-        if (isMainFrame && !isInPlace) abortController.abort();
+        if (isMainFrame && !isInPlace) abortController.abort(cancelReason());
       };
-      const abortOnDestroyed = () => abortController.abort();
+      const abortOnDestroyed = () => abortController.abort(cancelReason());
       event.sender.on("did-start-navigation", abortOnGone);
       event.sender.once("destroyed", abortOnDestroyed);
-      try {
-        if (!streamId || !isEnterpriseProvider(provider)) {
-          throw new Error(`Unsupported enterprise provider: ${provider}`);
-        }
-        runtime = await resolveEnterpriseRuntime(event, provider, modelId, config || {});
-        signal.throwIfAborted();
-        if (!runtime.model) throw new Error("No model specified for enterprise streaming");
-        validateEnterpriseEndpoint(runtime.enterprise.azureEndpoint);
-
-        const { getEnterpriseAIModel } = require("./enterpriseAiProviders");
-        const model = await getEnterpriseAIModel(
-          runtime.provider,
-          runtime.model,
-          runtime.apiKey,
-          runtime.enterprise
-        );
-        signal.throwIfAborted();
-
-        const { stream } = await model.doStream({
-          ...options,
-          abortSignal: signal,
-        });
-        const reader = stream.getReader();
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            signal.throwIfAborted();
-            if (done) break;
-            if (event.sender.isDestroyed()) {
-              abortController.abort();
-              break;
+      const startStream = createProductHandler(
+        "enterprise-stream-start",
+        async (streamEvent) => {
+          let runtime;
+          const policySignal = this._productRequestContext.getStore().signal;
+          const streamController = new AbortController();
+          let signal = AbortSignal.any([policySignal, streamController.signal]);
+          const send = (message, { allowAfterStreamAbort = false } = {}) => {
+            const blocked = allowAfterStreamAbort ? policySignal.aborted : signal.aborted;
+            if (!blocked && !streamEvent.sender.isDestroyed()) {
+              streamEvent.sender.send("enterprise-stream-part", { streamId, ...message });
             }
-            send({ part: value });
+          };
+          let idleTimer;
+          let stopped = false;
+          const resetIdleTimer = () => {
+            if (stopped) return;
+            clearTimeout(idleTimer);
+            idleTimer = setTimeout(
+              () =>
+                streamController.abort(
+                  new DOMException("Anthropic stream timed out", "TimeoutError")
+                ),
+              getLlmRequestTimeoutSeconds({ streaming: true }) * 1000
+            );
+          };
+          if (provider === "anthropic") resetIdleTimer();
+          try {
+            runtime = await resolveEnterpriseRuntime(streamEvent, provider, modelId, config || {});
+            if (runtime.enterprise.workspaceSignal)
+              signal = AbortSignal.any([signal, runtime.enterprise.workspaceSignal]);
+            signal.throwIfAborted();
+            if (!runtime.model) throw new Error("No model specified for enterprise streaming");
+            validateEnterpriseEndpoint(runtime.enterprise.azureEndpoint);
+
+            const { getEnterpriseAIModel } = require("./enterpriseAiProviders");
+            const model = await getEnterpriseAIModel(
+              runtime.provider,
+              runtime.model,
+              runtime.apiKey,
+              provider === "anthropic"
+                ? { ...runtime.enterprise, onStreamActivity: resetIdleTimer }
+                : runtime.enterprise
+            );
+            signal.throwIfAborted();
+
+            const { stream } = await model.doStream({
+              ...options,
+              abortSignal: signal,
+            });
+            const reader = stream.getReader();
+            let finished = false;
+            try {
+              for (;;) {
+                const { done, value } = await reader.read();
+                signal.throwIfAborted();
+                if (done) break;
+                if (streamEvent.sender.isDestroyed()) {
+                  abortController.abort(cancelReason());
+                  break;
+                }
+                if (provider === "anthropic") {
+                  resetIdleTimer();
+                  if (value.type === "error") throw new Error("Managed Anthropic stream failed");
+                  if (value.type === "finish") finished = true;
+                }
+                send({ part: value });
+              }
+            } finally {
+              if (provider === "anthropic" && !finished) streamController.abort();
+              if (signal.aborted) await reader.cancel(signal.reason).catch(() => {});
+              reader.releaseLock();
+            }
+            if (provider === "anthropic" && !finished)
+              throw new Error("Managed Anthropic stream interrupted");
+            send({ done: true });
+            return { success: true };
+          } catch (err) {
+            if (provider !== "anthropic") debugLogger.error("Enterprise stream error:", err);
+            const mappingConfig =
+              runtime?.provider === "bedrock" && runtime.enterprise?.bedrockRegion
+                ? { ...(config || {}), bedrockRegion: runtime.enterprise.bedrockRegion }
+                : config || {};
+            const mapped = mapEnterpriseError(provider, err, mappingConfig);
+            const errorPayload = {
+              error: mapped.message,
+              ...(mapped.code ? { code: mapped.code } : {}),
+              ...(mapped.messageKey ? { messageKey: mapped.messageKey } : {}),
+              ...(mapped.messageParams ? { messageParams: mapped.messageParams } : {}),
+              ...(mapped.retryable !== undefined ? { retryable: mapped.retryable } : {}),
+            };
+            send(errorPayload, { allowAfterStreamAbort: true });
+            return { success: false, ...errorPayload };
+          } finally {
+            stopped = true;
+            clearTimeout(idleTimer);
           }
-        } finally {
-          if (signal.aborted) await reader.cancel(signal.reason).catch(() => {});
-          reader.releaseLock();
-        }
-        send({ done: true });
-        return { success: true };
-      } catch (err) {
-        debugLogger.error("Enterprise stream error:", err);
-        const mappingConfig =
-          runtime?.provider === "bedrock" && runtime.enterprise?.bedrockRegion
-            ? { ...(config || {}), bedrockRegion: runtime.enterprise.bedrockRegion }
-            : config || {};
-        const mapped = mapEnterpriseError(provider, err, mappingConfig);
-        send({ error: mapped.message });
-        return { success: false, error: mapped.message };
+        },
+        true,
+        abortController.signal
+      );
+      try {
+        if (event.sender.isDestroyed()) abortController.abort(cancelReason());
+        return await startStream(event, payload);
       } finally {
-        this.enterpriseStreamAborts.delete(streamId);
-        this._enterpriseStreamProviders.delete(streamId);
+        this.enterpriseStreamAborts.delete(requestKey);
+        this._enterpriseStreamProviders.delete(requestKey);
         if (!event.sender.isDestroyed()) {
           event.sender.removeListener("did-start-navigation", abortOnGone);
           event.sender.removeListener("destroyed", abortOnDestroyed);
@@ -7781,9 +7935,11 @@ class IPCHandlers {
     });
 
     ipcMain.handle("enterprise-stream-cancel", async (event, streamId) => {
-      this.enterpriseStreamAborts.get(streamId)?.abort();
-      this.enterpriseStreamAborts.delete(streamId);
-      this._enterpriseStreamProviders.delete(streamId);
+      const reason = Object.assign(new Error("Request cancelled"), {
+        name: "AbortError",
+        code: "TRANSCRIPTION_CANCELLED",
+      });
+      this.enterpriseStreamAborts.get(`${event.sender.id}:${streamId}`)?.abort(reason);
     });
 
     // Lists the text models the account serves in the selected region,
@@ -8089,13 +8245,8 @@ class IPCHandlers {
           // Claude models from Opus 4.7 onward reject `temperature` with a 400;
           // the renderer derives support from the model registry.
           const useTemperature = config?.supportsTemperature === true;
-          // Thinking counts toward max_tokens; the catalog names the value that turns it off.
           const thinking =
-            config?.disableThinking === true
-              ? modelRegistryData.cloudProviders
-                  .find((provider) => provider.id === "anthropic")
-                  ?.models.find((model) => model.id === modelId)?.thinkingOff
-              : undefined;
+            config?.disableThinking === true ? anthropicThinkingOff(modelId) : undefined;
           const requestBody = {
             model: modelId,
             messages: [{ role: "user", content: userContent }],
@@ -8144,11 +8295,9 @@ class IPCHandlers {
             });
           }
           let outputText = extractAnthropicText(data);
-          // With thinking turned off, Claude can open its text with a <thinking> block.
-          // A reply that is only that block has no answer, like one with no text at all.
-          if (thinking && outputText) {
-            outputText = outputText.replace(/^<thinking>[\s\S]*?<\/thinking>\s*/i, "") || null;
-          }
+          // A reply that is only a leaked thinking block has no answer, like one with
+          // no text at all.
+          if (thinking && outputText) outputText = stripLeakedThinking(outputText) || null;
           if (outputText === null) {
             throw Object.assign(new Error(describeMissingAnthropicText(data)), {
               messageKey: CLEANUP_EMPTY_REPLY_MESSAGE_KEY,
@@ -9306,6 +9455,7 @@ class IPCHandlers {
       createEnterpriseAudioRequestResolver,
       createEnterpriseAudioConfigChangedError,
       enforcesEnterpriseTranscription,
+      enterpriseAudioBindingChanged,
     } = require("./enterpriseAudioRuntime");
     let audioRetirement = new AbortController();
     this._retireEnterpriseAudio = (required = false, reason = undefined) => {
@@ -9347,6 +9497,25 @@ class IPCHandlers {
       (sameEnterpriseAudioScope(this._enterpriseAudioOwner, snapshot)
         ? this._enterpriseAudioOwner
         : null);
+    const syncMeetingAudioGeneration = (snapshot) => {
+      const currentMeeting = this.getMeetingTranscriptionOptions?.();
+      if (
+        currentMeeting?.provider !== "enterprise-realtime" ||
+        !snapshot?.config ||
+        !sameEnterpriseAudioScope(currentMeeting.managedContext, snapshot)
+      )
+        return;
+      currentMeeting.managedContext = {
+        ...currentMeeting.managedContext,
+        generation: snapshot.config.generation,
+      };
+      if (currentMeeting.enterpriseConnection) {
+        currentMeeting.enterpriseConnection = {
+          ...currentMeeting.enterpriseConnection,
+          generation: snapshot.config.generation,
+        };
+      }
+    };
     const bindEnterpriseAudio = (binding) => {
       this._enterpriseAudioBinding = binding;
       if (binding?.config) this._enterpriseAudioOwner = binding;
@@ -9451,16 +9620,17 @@ class IPCHandlers {
         }
         const old = continuedEnterpriseAudioBinding(snapshot);
         const required = enforcesEnterpriseTranscription(snapshot);
-        if (
+        const audioChanged =
           old &&
           (!sameEnterpriseAudioScope(old, snapshot) ||
-            old.generation !== snapshot.config?.generation)
-        )
+            enterpriseAudioBindingChanged(old, snapshot));
+        if (audioChanged)
           this._retireEnterpriseAudio(required, enterpriseAudioStopReason(old, snapshot));
         else if (!old && required) this._retireEnterpriseAudio(true);
-        if (snapshot.config)
+        if (snapshot.config) {
           bindEnterpriseAudio({ ...snapshot, generation: snapshot.config.generation });
-        else {
+          if (old && !audioChanged) syncMeetingAudioGeneration(snapshot);
+        } else {
           // A known enforced workspace whose config was evicted keeps failing closed.
           this._enterpriseAudioBinding = required ? snapshot : null;
           this._retireEnterpriseAudio(required);
@@ -9636,23 +9806,52 @@ class IPCHandlers {
       },
     });
     const resolveEnterpriseRuntime = async (event, provider, model, config = {}) => {
-      const manual = {
-        provider,
-        model,
-        apiKey: config.apiKey || "",
-        enterprise: require("./enterpriseProviderErrors").pickEnterpriseConfig(config),
-      };
       const context = config.managedContext;
-      if (!context) return manual;
+      let workspaceSignal;
+      if (provider === "anthropic") {
+        const active = getScope();
+        if (
+          context?.provider !== provider ||
+          active.accountId !== context.accountId ||
+          active.authGeneration !== context.authGeneration ||
+          dictationWorkspace() !== context.workspaceId
+        ) {
+          throw Object.assign(
+            new Error("Managed Anthropic requires the current workspace connection."),
+            {
+              code:
+                active.authGeneration !== context?.authGeneration
+                  ? "AUTH_CONTEXT_CHANGED"
+                  : "MANAGED_CONFIG_CHANGED",
+            }
+          );
+        }
+        // The binding of the current account and workspace, made again if a
+        // personal-to-managed change retired it, so switching away still stops this request.
+        workspaceSignal = observeDictationWorkspace({
+          accountId: context.accountId,
+          workspaceId: context.workspaceId,
+        });
+      }
+      if (!context)
+        return {
+          provider,
+          model,
+          apiKey: config.apiKey || "",
+          enterprise: require("./enterpriseProviderErrors").pickEnterpriseConfig(config),
+        };
       const authHeaders = await getAuthHeader(event);
+      workspaceSignal?.throwIfAborted();
       const resolved = await this.enterpriseIdentityManager.resolveProvider({
         accountId: context.accountId,
         workspaceId: context.workspaceId,
         expectedAuthGeneration: context.authGeneration,
         inferenceScope: context.inferenceScope,
-        setupMode: context.setupMode,
+        setupMode:
+          provider === "anthropic" && context.setupMode === "manual" ? "auto" : context.setupMode,
         authHeaders,
       });
+      workspaceSignal?.throwIfAborted();
       if (!resolved.managed) {
         throw Object.assign(
           new Error("Managed enterprise configuration changed. Retry the request."),
@@ -9660,14 +9859,31 @@ class IPCHandlers {
         );
       }
       if (
+        resolved.provider !== provider ||
         resolved.provider !== context.provider ||
-        resolved.generation !== context.generation ||
+        (provider !== "anthropic" && resolved.generation !== context.generation) ||
         resolved.version !== context.providerVersion
       ) {
         throw Object.assign(
           new Error("Managed enterprise configuration changed. Retry the request."),
           { code: "MANAGED_CONFIG_CHANGED" }
         );
+      }
+      if (provider === "anthropic") {
+        const selectedModel = model || resolved.model;
+        if (!resolved.config.allowedModels.includes(selectedModel))
+          throw Object.assign(new Error("Model is not allowed by workspace policy."), {
+            code: "MODEL_NOT_ALLOWED",
+          });
+        return {
+          provider,
+          model: selectedModel,
+          apiKey: "",
+          enterprise: {
+            anthropicRelay: resolved.anthropicRelay,
+            workspaceSignal: AbortSignal.any([workspaceSignal, resolved.anthropicRelay.signal]),
+          },
+        };
       }
       if (context.inferenceScope === "transcription") {
         const audio = await this.enterpriseAudioRuntime.resolve(
@@ -11144,7 +11360,36 @@ class IPCHandlers {
 
         try {
           const tokenEvent = { sender: win.webContents };
-          const currentOptions = await resolveEnterpriseMeetingOptions(tokenEvent, options);
+          const retryOnSyncedGeneration = async (fn) => {
+            const startedGeneration = options.managedContext?.generation;
+            try {
+              return await fn();
+            } catch (error) {
+              if (
+                options.provider === "enterprise-realtime" &&
+                (error?.code === "AUTH_CONTEXT_CHANGED" ||
+                  error?.code === "MANAGED_CONFIG_CHANGED") &&
+                options.managedContext?.generation !== startedGeneration &&
+                isCurrent()
+              ) {
+                return await fn();
+              }
+              throw error;
+            }
+          };
+          const currentOptions = await retryOnSyncedGeneration(async () => {
+            const resolved = await resolveEnterpriseMeetingOptions(tokenEvent, options);
+            if (
+              options.provider === "enterprise-realtime" &&
+              resolved.provider === "enterprise-realtime" &&
+              getMeetingConnectionKey(resolved) !== getMeetingConnectionKey(options) &&
+              resolved.managedContext?.generation !== options.managedContext?.generation &&
+              isCurrent()
+            ) {
+              return await resolveEnterpriseMeetingOptions(tokenEvent, options);
+            }
+            return resolved;
+          });
           if (!isCurrent()) return true;
           if (getMeetingConnectionKey(currentOptions) !== getMeetingConnectionKey(options)) {
             this._stopMeetingForPolicy();
@@ -11163,6 +11408,7 @@ class IPCHandlers {
             maxAttempts: MAX_MEETING_RECONNECTS,
           });
 
+          let connectOptsGeneration = options.managedContext?.generation;
           const connectOpts = {
             model: options.model,
             language: options.language,
@@ -11173,16 +11419,16 @@ class IPCHandlers {
             keyterms: options.keyterms,
             sarvamMode: options.sarvamMode,
             sampleRate: MEETING_STREAM_SAMPLE_RATE,
-            ...(await enterpriseMeetingConnectOptions(tokenEvent, options)),
+            ...(await retryOnSyncedGeneration(() =>
+              enterpriseMeetingConnectOptions(tokenEvent, options)
+            )),
           };
 
           if (!isCurrent()) return true;
           let pairs;
           if (newSystem) {
-            const secrets = await fetchRealtimeToken(
-              tokenEvent,
-              { ...options, purpose: "meeting" },
-              { streams: 2 }
+            const secrets = await retryOnSyncedGeneration(() =>
+              fetchRealtimeToken(tokenEvent, { ...options, purpose: "meeting" }, { streams: 2 })
             );
             pairs = [
               { streaming: newMic, secret: secrets[0], source: "mic" },
@@ -11192,13 +11438,28 @@ class IPCHandlers {
             pairs = [
               {
                 streaming: newMic,
-                secret: await fetchRealtimeToken(tokenEvent, { ...options, purpose: "meeting" }),
+                secret: await retryOnSyncedGeneration(() =>
+                  fetchRealtimeToken(tokenEvent, { ...options, purpose: "meeting" })
+                ),
                 source: "mic",
               },
             ];
           }
 
           if (!isCurrent()) return true;
+          if (
+            options.provider === "enterprise-realtime" &&
+            options.managedContext?.generation !== connectOptsGeneration
+          ) {
+            connectOptsGeneration = options.managedContext?.generation;
+            Object.assign(
+              connectOpts,
+              await retryOnSyncedGeneration(() =>
+                enterpriseMeetingConnectOptions(tokenEvent, options)
+              )
+            );
+            if (!isCurrent()) return true;
+          }
           await Promise.all(
             pairs.map(({ streaming, secret, source }) =>
               streaming.connect({
@@ -15090,14 +15351,15 @@ class IPCHandlers {
           const previous = continuedEnterpriseAudioBinding(snapshot);
           // A cached envelope skips the broadcast, which would otherwise enforce the new scope.
           const required = scopeChanged && enforcesEnterpriseTranscription(snapshot);
-          if (
+          const audioChanged =
             previous &&
             (!sameEnterpriseAudioScope(previous, snapshot) ||
-              previous.generation !== snapshot.config.generation)
-          )
+              enterpriseAudioBindingChanged(previous, snapshot));
+          if (audioChanged)
             this._retireEnterpriseAudio(required, enterpriseAudioStopReason(previous, snapshot));
           else if (!previous && required) this._retireEnterpriseAudio(true);
           bindEnterpriseAudio({ ...snapshot, generation: snapshot.config.generation });
+          if (previous && !audioChanged) syncMeetingAudioGeneration(snapshot);
         }
         return snapshot;
       }
@@ -15105,7 +15367,8 @@ class IPCHandlers {
     // Any window clears its identity (at boot, on a token rotation, on a purge),
     // so a clear alone retires nothing; sign-out and account changes retire
     // enterprise audio where main learns them. A clear that names the scope the
-    // renderer moves to ends work another scope owns, even before it resolves.
+    // renderer moves to ends work another scope owns, even before it resolves,
+    // and leaves that scope's own requests running.
     ipcMain.handle("clear-managed-enterprise-identity", async (_event, options) => {
       const next = options?.next;
       if (typeof next?.accountId === "string" && isWorkspaceIdArgument(next.workspaceId))
@@ -15120,10 +15383,17 @@ class IPCHandlers {
         this._retireEnterpriseAudio(false, enterpriseAudioStopReason(owner, next));
         this._enterpriseAudioOwner = null;
       }
-      this._enterpriseAudioBinding = null;
-      this._enterpriseAudioScope = null;
-      this._enterpriseAudioScopeRevision = (this._enterpriseAudioScopeRevision ?? 0) + 1;
-      this.enterpriseIdentityManager.clear();
+      const keepsAudioScope =
+        this._enterpriseAudioScope &&
+        typeof next?.accountId === "string" &&
+        typeof next?.workspaceId === "string" &&
+        sameEnterpriseAudioScope(this._enterpriseAudioScope, next);
+      if (!keepsAudioScope) {
+        this._enterpriseAudioBinding = null;
+        this._enterpriseAudioScope = null;
+        this._enterpriseAudioScopeRevision = (this._enterpriseAudioScopeRevision ?? 0) + 1;
+      }
+      this.enterpriseIdentityManager.clear({ keep: next });
     });
 
     ipcMain.handle("get-note-recording-config", handleNoteRecordingConfigRequest);

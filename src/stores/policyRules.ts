@@ -238,9 +238,36 @@ export function apiAccessRestriction(state: PolicyDecisionSnapshot): ApiAccessRe
   return isPolicyActionAllowed(state) ? null : "unresolved";
 }
 
+/** A required Anthropic connection is the only permitted destination for workspace AI text. */
+export function requiresManagedAnthropic(llm: OrgPolicy["llm"] | undefined): boolean {
+  return (
+    llm?.allowedModes.length === 1 &&
+    llm.allowedModes[0] === "enterprise" &&
+    llm.allowedEnterpriseProviders.length === 1 &&
+    llm.allowedEnterpriseProviders[0] === "anthropic"
+  );
+}
+
+/** Workspace AI text may use Anthropic but never OpenWhispr's hosted processing. Mirrors the API. */
+export function keepsTextOffHostedProcessing(llm: OrgPolicy["llm"]): boolean {
+  return (
+    llm.allowedModes.includes("enterprise") &&
+    llm.allowedEnterpriseProviders.includes("anthropic") &&
+    !llm.allowedModes.includes("openwhispr")
+  );
+}
+
+/** Whether OpenWhispr hosted processing is allowed under the current policy snapshot. */
+export function isHostedProcessingAllowed(state: PolicyDecisionSnapshot): boolean {
+  return managedPolicyDecision(state, (policy) => !keepsTextOffHostedProcessing(policy.llm));
+}
+
 /** Whether the agent's web_search tool is allowed. */
 export function isWebSearchAllowed(state: PolicyDecisionSnapshot): boolean {
-  return managedPolicyDecision(state, (policy) => policy.features.webSearchEnabled);
+  return managedPolicyDecision(
+    state,
+    (policy) => policy.features.webSearchEnabled && !keepsTextOffHostedProcessing(policy.llm)
+  );
 }
 
 /** Whether a resolved org policy turned web search off (not one still loading). */
@@ -532,11 +559,16 @@ export function resolveEffectivePolicySelection(
     };
   }
   if (mode === "enterprise") {
+    // Personal Anthropic shares its id with workspace-managed Anthropic, which
+    // has no manual route, so a text provider chosen in another mode never
+    // carries into enterprise mode.
+    const carriesOver = selection.mode === "enterprise" || scope !== "llm";
     return {
       mode,
-      provider: allowedEnterpriseProviders.includes(selection.provider)
-        ? selection.provider
-        : allowedEnterpriseProviders[0],
+      provider:
+        carriesOver && allowedEnterpriseProviders.includes(selection.provider)
+          ? selection.provider
+          : allowedEnterpriseProviders[0],
     };
   }
   return { mode, provider: selection.provider };

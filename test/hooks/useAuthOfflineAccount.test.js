@@ -126,8 +126,10 @@ async function mountUseAuth(t, { initialStorage, extraConsumers = 0, loadWorkspa
           calls.policyRefreshes += 1;
         };
       `,
-      "/enterpriseIdentityStore":
-        "export const useEnterpriseIdentityStore = { getState: () => ({ clear() {}, refresh: async () => {} }) };",
+      "/enterpriseIdentityStore": `
+        export const useEnterpriseIdentityStore = { getState: () => ({ clear() {}, refresh: async () => {} }) };
+        export const bindInferenceRouteSetupMode = () => {};
+      `,
       "/stores/leaderboardParticipationStore":
         "export const useLeaderboardParticipationStore = { getState: () => ({ reset() {} }) };",
       "/services/SyncService.js": `

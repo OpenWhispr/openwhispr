@@ -145,7 +145,7 @@ export function useEmbeddedChat({
   }
 
   useEffect(() => {
-    if (noteIdRef.current !== noteId) streaming.cancelStream();
+    if (noteIdRef.current !== noteId) streaming.cancelStream({ explicit: false });
     noteIdRef.current = noteId;
     if (!noteId) return;
 

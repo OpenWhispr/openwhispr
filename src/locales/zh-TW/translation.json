@@ -1041,6 +1041,16 @@
         "description": "處理完成前帳戶已切換。其轉錄內容儲存在你說出它時所用帳戶的歷史紀錄中。",
         "descriptionNotSaved": "處理完成前帳戶已切換。請再說一次，以便現在提問。"
       },
+      "commandWorkspaceChanged": {
+        "title": "指令未獲回應",
+        "description": "助理回應前，你的帳戶或工作區已切換。請再說一次，以便現在提問。"
+      },
+      "workspaceChanged": {
+        "title": "聽寫已停止",
+        "description": "你在聽寫時帳戶或工作區已切換。",
+        "descriptionSaved": "你在聽寫時帳戶或工作區已切換。其轉錄內容儲存在你的歷史紀錄中。",
+        "descriptionAudioSaved": "你在聽寫時帳戶或工作區已切換。你的錄音已儲存在歷史紀錄中，可稍後重試。"
+      },
       "micDisconnected": {
         "title": "麥克風已中斷",
         "description": "錄音仍在進行中，麥克風可用後將自動恢復。",

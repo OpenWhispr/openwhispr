@@ -1020,6 +1020,16 @@
         "description": "A conta mudou antes que ele terminasse. A transcrição está no histórico da conta em que você o falou.",
         "descriptionNotSaved": "A conta mudou antes que ele terminasse. Fale de novo para perguntar agora."
       },
+      "commandWorkspaceChanged": {
+        "title": "Comando não respondido",
+        "description": "Sua conta ou espaço de trabalho mudou antes que o assistente pudesse responder. Fale de novo para perguntar agora."
+      },
+      "workspaceChanged": {
+        "title": "Ditado interrompido",
+        "description": "Sua conta ou espaço de trabalho mudou enquanto você ditava.",
+        "descriptionSaved": "Sua conta ou espaço de trabalho mudou enquanto você ditava. A transcrição está no seu histórico.",
+        "descriptionAudioSaved": "Sua conta ou espaço de trabalho mudou enquanto você ditava. Sua gravação foi salva no histórico para tentar novamente."
+      },
       "micDisconnected": {
         "title": "Microfone desconectado",
         "description": "A gravação continua ativa e será retomada quando um microfone estiver disponível.",

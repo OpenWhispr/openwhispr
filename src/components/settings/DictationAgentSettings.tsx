@@ -8,6 +8,7 @@ import {
   isScreenContextAllowed,
 } from "../../stores/policyRules";
 import { usePolicyStore } from "../../stores/policyStore";
+import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
 import { useAgentName } from "../../utils/agentName";
 import { useDialogs } from "../../hooks/useDialogs";
 import { useScreenRecordingPermission } from "../../hooks/useScreenRecordingPermission";
@@ -36,11 +37,13 @@ export default function DictationAgentSettings() {
     needsRelaunch: screenNeedsRelaunch,
     request: requestScreenAccess,
   } = useScreenRecordingPermission();
+  const enterpriseSetupMode = useSettingsStore((s) => s.enterpriseSetupMode);
+  const managedAgent = useManagedScopeResolution("dictationAgent", enterpriseSetupMode);
   const agentAllowed = usePolicyStore(isAgentAllowed);
   const screenContextAllowed = usePolicyStore(isScreenContextAllowed);
-  const visionOverrideAllowed = usePolicyStore((state) =>
-    isModeAllowedByPolicy(state, "llm", "providers")
-  );
+  const visionOverrideAllowed =
+    usePolicyStore((state) => isModeAllowedByPolicy(state, "llm", "providers")) &&
+    managedAgent.kind === "manual";
   // Display the effective value: an org that forces the feature off shows the
   // toggle off while the raw preference survives for when the policy lifts.
   const screenContextActive = voiceAgentScreenContext && screenContextAllowed;

@@ -1,4 +1,9 @@
-import { refreshEnterpriseIdentityForUse } from "../../stores/enterpriseIdentityStore";
+import {
+  captureInferenceOwner,
+  getManagedScopeResolution,
+  refreshEnterpriseIdentityForUse,
+  subscribeInferenceRouteChange,
+} from "../../stores/enterpriseIdentityStore";
 import type { NoteItem, NoteWriteGuard } from "../../types/electron";
 import i18n from "../../i18n";
 import ReasoningService, { type AgentStreamChunk } from "../../services/ReasoningService";
@@ -24,6 +29,7 @@ import {
   isAgentAllowed,
   isConnectorsAllowed,
   isConnectorsBlockedByOrg,
+  isHostedProcessingAllowed,
   isLlmSelectionAllowed,
   isScreenContextAllowed,
   isWebSearchAllowed,
@@ -430,8 +436,9 @@ export function createChatTurnEngine(
   const cancel = ({ explicit }: { explicit: boolean }): void => {
     stops += 1;
     if (!current) return;
-    // Leaving after Stop must not turn a discarded answer back into one worth saving.
-    current.explicit ||= explicit;
+    // The first stop decides whether this turn was explicitly discarded (Stop)
+    // or implicitly fenced/detached (route change, leaving a note, unmount).
+    if (!current.controller.signal.aborted) current.explicit = explicit;
     current.controller.abort();
     current.scope.abort();
     current.clearTimers();
@@ -447,9 +454,11 @@ export function createChatTurnEngine(
     options?: SendToAIOptions
   ): Promise<void> => {
     cancel({ explicit: true });
+    const turnOptions = getOptions();
+    const routeScope = turnOptions.inferenceScope ?? "chatIntelligence";
+    const sameRoute = captureInferenceOwner(routeScope);
     const sendNumber = ++latestSend;
     const stopsAtStart = stops;
-    const turnOptions = getOptions();
     const pendingWriteGuard = window.electronAPI.getNoteWriteGuard?.().catch(() => null);
     const { claimConversation } = turnOptions;
     const claim =
@@ -457,10 +466,10 @@ export function createChatTurnEngine(
         ? await claimConversation(options.conversationId)
         : undefined;
     if (claim === false) {
-      options?.onReplaceFailed?.();
+      if (ownerCurrent()) options?.onReplaceFailed?.();
       return;
     }
-    if (sendNumber !== latestSend || stops !== stopsAtStart) {
+    if (!sameRoute() || !ownerCurrent() || sendNumber !== latestSend || stops !== stopsAtStart) {
       // A newer send holds the same claim now, and gives it back when it ends.
       if (sendNumber === latestSend) await claim?.release();
       return;
@@ -516,6 +525,11 @@ export function createChatTurnEngine(
       clearTimers,
     };
     current = control;
+    // Leaving the managed route stops the turn like an unmount, so its partial
+    // reply is kept: the conversation belongs to the account, which is unchanged.
+    const offRouteChange = subscribeInferenceRouteChange(() => {
+      if (current === control && !sameRoute()) cancel({ explicit: false });
+    }, routeScope);
     const isCurrent = (): boolean => current === control && ownerCurrent();
     const cancelled = (): boolean => control.controller.signal.aborted || !ownerCurrent();
     const setMessages: ChatTurnSink["setMessages"] = (update) => {
@@ -596,6 +610,7 @@ export function createChatTurnEngine(
     try {
       if (!cancelled()) await runSend();
     } finally {
+      offRouteChange();
       toolScope.abort();
       flushPendingContent();
       setAgentState("idle");
@@ -618,7 +633,12 @@ export function createChatTurnEngine(
       };
       const refresh = refreshEnterpriseIdentityForUse();
       if (refresh) {
-        await refresh;
+        try {
+          await refresh;
+        } catch (err) {
+          if (err instanceof Error && err.name === "AbortError") return;
+          throw err;
+        }
         if (cancelled()) return;
       }
       const currentOpenNote = turnOptions.openNote;
@@ -634,6 +654,15 @@ export function createChatTurnEngine(
           : null;
       const llmMode = llmConfig.mode || "openwhispr";
       const policyState = usePolicyStore.getState();
+      if (!isAgentAllowed(policyState)) {
+        answerWithLine(t("common.policyAgentRestricted"));
+        return;
+      }
+      const managedScope = getManagedScopeResolution(inferenceScope, settings.enterpriseSetupMode);
+      if (managedScope.kind === "error") {
+        answerWithLine(managedScope.messageKey ? t(managedScope.messageKey) : managedScope.message);
+        return;
+      }
       const policyProvider =
         llmMode === "openwhispr"
           ? "openwhispr"
@@ -641,20 +670,15 @@ export function createChatTurnEngine(
             ? "local"
             : llmConfig.provider;
       if (
-        !isAgentAllowed(policyState) ||
         !isLlmSelectionAllowed(policyState, {
           mode: llmMode,
           provider: policyProvider,
           model: llmConfig.model,
         })
       ) {
-        const agentAllowed = isAgentAllowed(policyState);
-        const refusal =
-          agentAllowed && llmMode === "local" ? localChoiceRefusal(policyState, "llm") : null;
+        const refusal = llmMode === "local" ? localChoiceRefusal(policyState, "llm") : null;
         answerWithLine(
-          !agentAllowed
-            ? t("common.policyAgentRestricted")
-            : t(refusal?.messageKey ?? "common.policyAiProcessingRestricted"),
+          t(refusal?.messageKey ?? "common.policyAiProcessingRestricted"),
           refusal ? { settingsTarget: refusal.settingsTarget } : undefined
         );
         return;
@@ -735,6 +759,9 @@ export function createChatTurnEngine(
           : undefined;
       const policy = usePolicyStore.getState();
       const calendarConnected = selectCalendarConnected(settings);
+      const managedAnthropic = llmMode === "enterprise" && llmConfig.provider === "anthropic";
+      // Policy rules already gate hosted web search (including Anthropic-only
+      // workspaces via keepsTextOffHostedProcessing) and connectors.
       const webSearchEnabled = isWebSearchAllowed(policy);
       const connectorPlan = hasConnectorPlan(getUsageState(), readIsSubscribed());
       const connectorsAvailable =
@@ -756,10 +783,13 @@ export function createChatTurnEngine(
                 connectorsAvailable,
                 calendarConnected,
               }),
-              missingKeyProviders: API_KEY_PROVIDERS.filter(
-                (provider) =>
-                  !settings[`${provider}ApiKey`] && isApiKeySetupAllowed(provider, inferenceScope)
-              ),
+              missingKeyProviders: managedAnthropic
+                ? []
+                : API_KEY_PROVIDERS.filter(
+                    (provider) =>
+                      isApiKeySetupAllowed(provider, inferenceScope) &&
+                      !settings[`${provider}ApiKey`]
+                  ),
               // A screenshot reaches a BYOK model that can see; Cloud's chat
               // path doesn't route images yet.
               screenAccess:
@@ -790,7 +820,8 @@ export function createChatTurnEngine(
         const keepNotesUnchanged = !!options?.keepNotesUnchanged;
         registry = createToolRegistry({
           isSignedIn: settings.isSignedIn,
-          cloudBackupEnabled: settings.cloudBackupEnabled,
+          cloudBackupEnabled:
+            (!managedAnthropic || isHostedProcessingAllowed(policy)) && settings.cloudBackupEnabled,
           calendarConnected,
           searchScope: scope,
           scopeSpaceIds,

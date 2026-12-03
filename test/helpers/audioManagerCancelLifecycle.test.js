@@ -544,42 +544,39 @@ test("a cancelled batch pipeline cannot clear newer streaming finalization", asy
   );
 });
 
-test(
-  "a cancelled batch pipeline does not swallow a real cleanup failure in a later streaming fallback",
-  async (t) => {
-    const { AudioManager, window } = await loadCancelGuardManagerClass(t);
-    const { manager, completions } = createStreamingLeakManager(AudioManager);
-    globalThis.__streamingLeakCleanupFailureCalls = [];
-    window.electronAPI.cloudTranscribe = async () => ({
-      success: true,
-      text: "the raw transcript",
-    });
-    window.electronAPI.cloudReason = async () => ({
-      success: false,
-      error: "genuine cloud reasoning failure",
-      code: "SERVER_ERROR",
-    });
+test("a cancelled batch pipeline does not swallow a real cleanup failure in a later streaming fallback", async (t) => {
+  const { AudioManager, window } = await loadCancelGuardManagerClass(t);
+  const { manager, completions } = createStreamingLeakManager(AudioManager);
+  globalThis.__streamingLeakCleanupFailureCalls = [];
+  window.electronAPI.cloudTranscribe = async () => ({
+    success: true,
+    text: "the raw transcript",
+  });
+  window.electronAPI.cloudReason = async () => ({
+    success: false,
+    error: "genuine cloud reasoning failure",
+    code: "SERVER_ERROR",
+  });
 
-    // Simulate an earlier batch cancellation. The new streaming session does
-    // not capture that batch pipeline's old generation.
-    manager._processingCancellationGeneration = 1;
+  // Simulate an earlier batch cancellation. The new streaming session does
+  // not capture that batch pipeline's old generation.
+  manager._processingCancellationGeneration = 1;
 
-    assert.equal(await manager.stopStreamingRecording(), true);
+  assert.equal(await manager.stopStreamingRecording(), true);
 
-    assert.equal(completions.length, 1);
-    assert.equal(completions[0].text, "the raw transcript");
-    assert.equal(
-      completions[0].cleanupFailure?.message,
-      "genuine cloud reasoning failure",
-      "a genuine cloud-reasoning failure in the streaming fallback must survive until paste"
-    );
-    assert.deepEqual(
-      globalThis.__streamingLeakCleanupFailureCalls,
-      [],
-      "cleanup failure must not be surfaced before the raw dictation is pasted"
-    );
-  }
-);
+  assert.equal(completions.length, 1);
+  assert.equal(completions[0].text, "the raw transcript");
+  assert.equal(
+    completions[0].cleanupFailure?.message,
+    "genuine cloud reasoning failure",
+    "a genuine cloud-reasoning failure in the streaming fallback must survive until paste"
+  );
+  assert.deepEqual(
+    globalThis.__streamingLeakCleanupFailureCalls,
+    [],
+    "cleanup failure must not be surfaced before the raw dictation is pasted"
+  );
+});
 
 // Finding 2 (round-1 review override): processWithOpenWhisprCloud's catch
 // gates _notifyAgentReasoningFailed() too, not just the logger/cleanup-store
@@ -588,42 +585,139 @@ test(
 // toast via onError({ code: "AGENT_REASONING_FAILED" }) — the useAudioRecording
 // cancel guard only filters TRANSCRIPTION_CANCELLED/REASON_CANCELLED, so that
 // toast would reach the user, directly contradicting this task's goal.
-test(
-  "a cancelled voice-agent command's cloud reasoning failure notifies nothing",
-  async (t) => {
-    const { AudioManager, window } = await loadCancelGuardManagerClass(t);
-    const errors = [];
+test("a cancelled voice-agent command's cloud reasoning failure notifies nothing", async (t) => {
+  const { AudioManager, window } = await loadCancelGuardManagerClass(t);
+  const errors = [];
+  let cancelled = false;
+  const manager = Object.assign(Object.create(AudioManager.prototype), {
+    voiceAgentRequested: true,
+    translationRequested: false,
+    isDictionaryEcho: () => false,
+    getWhisperPrompt: () => null,
+    finalizeChineseScript: async (text) => text,
+    processAgentCommand: async () => {
+      cancelled = true;
+      throw new Error("agent boom");
+    },
+    onError: (error) => errors.push(error),
+  });
+  window.electronAPI.cloudTranscribe = async () => ({
+    success: true,
+    text: "the raw transcript",
+  });
+
+  const result = await manager.processWithOpenWhisprCloud(
+    {
+      size: 1024,
+      type: "audio/webm",
+      arrayBuffer: async () => new ArrayBuffer(8),
+    },
+    {},
+    () => cancelled
+  );
+
+  assert.equal(cancelled, true);
+  assert.equal(result.text, "the raw transcript", "the raw transcript is still returned");
+  assert.deepEqual(
+    errors,
+    [],
+    "a cancelled agent command must notify nothing, not even Agent Unavailable"
+  );
+});
+
+test("workspace switch during stopped batch segment assembly saves audio and reports actual save outcome", async (t) => {
+  const { AudioManager, window } = await loadAudioManager(t, {
+    cachePrefix: "openwhispr-batch-fence-test-",
+    settingsKey: "__batchFenceSettings",
+    settings: {
+      dataRetentionEnabled: true,
+      audioRetentionDays: 30,
+    },
+  });
+  const savedCalls = [];
+  const audioSaves = [];
+  const fencedEvents = [];
+  let ownerCurrent = true;
+  let persistId = 42;
+  window.electronAPI.saveTranscription = async (text, rawText, options) => {
+    savedCalls.push({ text, rawText, options });
+    return persistId ? { id: persistId } : { id: null };
+  };
+  window.electronAPI.saveTranscriptionAudio = async (id, arrayBuffer, meta) => {
+    audioSaves.push({ id, bytes: arrayBuffer.byteLength, meta });
+    return { success: true };
+  };
+
+  const runBatchFence = async () => {
+    const mergeDone = deferred();
+    const segment = new Blob([new Uint8Array(2048)], { type: "audio/webm" });
+    const merged = new Blob([new Uint8Array(4096)], { type: "audio/webm" });
     const manager = Object.assign(Object.create(AudioManager.prototype), {
-      voiceAgentRequested: true,
-      translationRequested: false,
-      isDictionaryEcho: () => false,
-      getWhisperPrompt: () => null,
-      finalizeChineseScript: async (text) => text,
-      processAgentCommand: async () => {
-        throw new Error("agent boom");
+      _batchSegments: [segment],
+      recordingStartTime: Date.now() - 1000,
+      recordingMimeType: "audio/webm",
+      isProcessing: true,
+      _processingCancellationGeneration: 0,
+      _recordingOwner: () => ownerCurrent,
+      micRecovery: { stop() {} },
+      _finalizeLocalPreview: () => Promise.resolve(null),
+      _stopBatchPcmTap: () => Promise.resolve(null),
+      mergeRecordedSegments: async () => {
+        await mergeDone.promise;
+        return merged;
       },
-      onError: (error) => errors.push(error),
+      onRouteFenced: (event) => fencedEvents.push(event),
+      onStateChange: () => {},
     });
-    window.electronAPI.cloudTranscribe = async () => ({
-      success: true,
-      text: "the raw transcript",
-    });
+    const pending = manager._finalizeBatchRecording(null, "test-stop");
+    ownerCurrent = false;
+    manager.cancelProcessing();
+    mergeDone.resolve();
+    await pending;
+  };
 
-    const result = await manager.processWithOpenWhisprCloud(
-      {
-        size: 1024,
-        type: "audio/webm",
-        arrayBuffer: async () => new ArrayBuffer(8),
-      },
-      {},
-      () => true
-    );
+  await runBatchFence();
+  assert.equal(savedCalls.length, 1, "recoverable audio is saved to history");
+  assert.equal(savedCalls[0].options.errorCode, "WORKSPACE_CHANGED");
+  assert.equal(audioSaves.length, 1, "merged audio bytes are persisted before spool finish");
+  assert.equal(audioSaves[0].bytes, 4096);
+  assert.deepEqual(fencedEvents, [{ saved: true, kind: "audio" }]);
 
-    assert.equal(result.text, "the raw transcript", "the raw transcript is still returned");
-    assert.deepEqual(
-      errors,
-      [],
-      "a cancelled agent command must notify nothing, not even Agent Unavailable"
-    );
-  }
-);
+  // A failed audio write with no transcript reports saved: false instead of claiming recovery.
+  savedCalls.length = 0;
+  audioSaves.length = 0;
+  fencedEvents.length = 0;
+  ownerCurrent = true;
+  const originalSaveAudio = window.electronAPI.saveTranscriptionAudio;
+  window.electronAPI.saveTranscriptionAudio = async (id, arrayBuffer, meta) => {
+    audioSaves.push({ id, bytes: arrayBuffer.byteLength, meta });
+    return { success: false };
+  };
+  await runBatchFence();
+  window.electronAPI.saveTranscriptionAudio = originalSaveAudio;
+  assert.equal(savedCalls.length, 1);
+  assert.equal(audioSaves.length, 1);
+  assert.deepEqual(fencedEvents, [{ saved: false, kind: "none" }]);
+
+  // When a transcript is present, onRouteFenced reports kind: "transcript".
+  savedCalls.length = 0;
+  audioSaves.length = 0;
+  fencedEvents.length = 0;
+  const transcriptManager = Object.assign(Object.create(AudioManager.prototype), {
+    onRouteFenced: (event) => fencedEvents.push(event),
+  });
+  await transcriptManager._keepRouteFencedDictation(() => false, {}, "Spoken transcript", null);
+  assert.deepEqual(fencedEvents, [{ saved: true, kind: "transcript" }]);
+
+  // When retention/history is off, nothing is saved and the notice reports saved: false.
+  savedCalls.length = 0;
+  audioSaves.length = 0;
+  fencedEvents.length = 0;
+  ownerCurrent = true;
+  persistId = null;
+  globalThis.__batchFenceSettings.dataRetentionEnabled = false;
+  await runBatchFence();
+  assert.equal(savedCalls.length, 0);
+  assert.equal(audioSaves.length, 0);
+  assert.deepEqual(fencedEvents, [{ saved: false, kind: "none" }]);
+});

@@ -126,16 +126,19 @@ class AgentWindowManager {
     // Spoken over the app the dictation captured.
     this._readSlackTitle();
     void this._show(() => this.windowManager._resolveActiveDisplay());
-    this._send(
+    return this._send(
       "agent-window-command",
       {
         text,
+        ...(typeof command.inferenceRoute === "string"
+          ? { inferenceRoute: command.inferenceRoute }
+          : {}),
+        ...(command.workspaceId !== undefined ? { workspaceId: command.workspaceId } : {}),
         attachment,
         selectedContext: selectedText.trim() ? { text: selectedText, source: "external" } : null,
       },
       isCurrent
     );
-    return true;
   }
 
   // The window goes away without the renderer asking (onboarding took the
@@ -151,8 +154,13 @@ class AgentWindowManager {
     this.ready = true;
     const pending = this.pending;
     this.pending = null;
-    if (pending && (!pending.isCurrent || pending.isCurrent())) {
+    if (!pending) return;
+    if (!pending.isCurrent || pending.isCurrent()) {
       this.window.webContents.send(pending.channel, pending.payload);
+      pending.resolve?.(true);
+    } else {
+      pending.resolve?.(false);
+      if (pending.channel === "agent-window-command") this._hide();
     }
   }
 
@@ -303,6 +311,7 @@ class AgentWindowManager {
     void this.dragManager.stopWindowDrag();
     this.window = null;
     this.ready = false;
+    this.pending?.resolve?.(false);
     this.pending = null;
     this.layout = "pill";
     this.wide = false;
@@ -315,9 +324,15 @@ class AgentWindowManager {
   }
 
   _send(channel, payload, isCurrent) {
-    if (!this.window) return;
-    if (this.ready) this.window.webContents.send(channel, payload);
-    else this.pending = { channel, payload, isCurrent };
+    if (!this.window) return false;
+    if (this.ready) {
+      this.window.webContents.send(channel, payload);
+      return true;
+    }
+    this.pending?.resolve?.(false);
+    return new Promise((resolve) => {
+      this.pending = { channel, payload, isCurrent, resolve };
+    });
   }
 
   async _show(resolveDisplay) {
