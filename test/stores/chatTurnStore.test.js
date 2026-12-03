@@ -229,8 +229,8 @@ test("Stop keeps the main chat claimed until an approved note's outcome reaches 
     getNote: async () => ({ id: 1, space_id: 1, title: "Plan", content: "Before", is_shared: 1 }),
     updateNote: () => write.promise,
     claimAgentConversation: async () => ({ owned: true }),
-    releaseAgentConversation: async () => {
-      released = true;
+    releaseAgentConversation: async (id) => {
+      if (id === 2) released = true;
     },
   });
   const approvals = await vite.ssrLoadModule("/stores/noteApprovalStore.ts");
@@ -252,9 +252,24 @@ test("Stop keeps the main chat claimed until an approved note's outcome reaches 
   await flush();
   assert.equal(state().entries["conversation:2"].running, false);
   assert.equal(released, false);
+  reasoning.processTextStreamingAI = async function* () {
+    yield { type: "content", text: "Follow-up" };
+  };
+  assert.equal(send("Did the edit work?"), false);
+  store.selectChat({ kind: "conversation", conversationId: 3 });
+  assert.equal(send("Another question"), true);
+  await until(() => !state().entries["conversation:3"].running);
+  store.selectChat(selection);
+  assert.equal(released, false);
   write.resolve({ success: false });
   await until(() => released);
   assert.equal(writes[1].metadata.toolCalls[0].metadata.status, "failed");
+  assert.equal(send("Did the edit work?"), true);
+  await until(() => !state().entries["conversation:2"].running);
+  assert.equal(
+    state().entries["conversation:2"].messages[1].toolCalls[0].metadata.status,
+    "failed"
+  );
 });
 
 test("Stop before any text keeps the stopped reply, as it is saved", async (t) => {

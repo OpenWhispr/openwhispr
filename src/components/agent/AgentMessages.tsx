@@ -33,7 +33,7 @@ import { approvalKey, useConnectorApprovalStore } from "../../stores/connectorAp
 import { useAgentInteractionStore } from "../../stores/agentInteractionStore";
 import { useSkillApprovalStore } from "../../stores/skillApprovalStore";
 import { readSkillCardRecord } from "../chat/skillCardRecord";
-import { isSavingNote, readNoteCardRecord } from "../chat/noteCardRecord";
+import { isSavingNote, readNoteCardRecord, wroteNoteOrFolder } from "../chat/noteCardRecord";
 import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
 import { openProviderSettings } from "../../utils/describeProviderError";
 import { getSelectionInside } from "../../utils/assistantSelection";
@@ -198,7 +198,15 @@ const AssistantMessage = memo(function AssistantMessage(props: AssistantMessageP
   const parts = answerParts(
     message,
     steps.filter(
-      (step) => withCards.has(step.id) || readSkillCardRecord(step) || readNoteCardRecord(step)
+      (step) =>
+        withCards.has(step.id) ||
+        readSkillCardRecord(step) ||
+        readNoteCardRecord(step) ||
+        // The progress row excludes earlier turns. Keep their private write receipts visible.
+        (message.turn &&
+          step.startedAt != null &&
+          step.startedAt < message.turn.startedAt &&
+          wroteNoteOrFolder(step))
     )
   );
   return (

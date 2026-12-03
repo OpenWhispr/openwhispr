@@ -3,6 +3,7 @@ import type { InteractionRecord } from "../../types/agentInteractions";
 import { buildAgentRequestText } from "../../utils/agentSelectionContext";
 import { answerText } from "../../utils/interactionAnswers";
 import { estimateNoteTokens } from "../../helpers/noteChunking";
+import { createdNoteFolder } from "./noteCardRecord";
 
 export interface HistoryMessage {
   role: string;
@@ -134,12 +135,15 @@ interface CallOutcome {
 function callOutcome(call: ToolCallInfo): CallOutcome | null {
   const data = call.metadata && !Array.isArray(call.metadata) ? call.metadata : null;
   const status = typeof data?.status === "string" ? data.status : "";
+  if (createdNoteFolder(call.name, data)) {
+    const outcome = Object.hasOwn(ACTION_OUTCOME, status) ? ACTION_OUTCOME[status] : "not saved";
+    return { outcome: `${outcome}, folder created` };
+  }
   if (!data || !Object.hasOwn(ACTION_OUTCOME, status)) {
     const cutOff = call.status === "executing" || call.status === "stopped";
     return cutOff ? { outcome: "outcome not recorded" } : null;
   }
   const outcome = ACTION_OUTCOME[status];
-  if (data.card === "note" && data.createdFolder) return { outcome: `${outcome}, folder created` };
   if (status !== "sent") return { outcome };
   const reference = traceText(data.reference);
   const link = outcomeUrl(data.url);

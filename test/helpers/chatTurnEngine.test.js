@@ -112,6 +112,8 @@ for (const stage of ["folder", "note"]) {
     if (stage === "folder") {
       assert.equal(call.failed, true);
       assert.deepEqual(call.metadata, { createdFolder: "Project" });
+      const { toolTrace } = await vite.ssrLoadModule("/components/chat/historyMessages.ts");
+      assert.match(toolTrace(recorded), /not saved, folder created/);
     } else {
       assert.equal(call.metadata.id, 5);
       assert.equal(call.status, "completed");
