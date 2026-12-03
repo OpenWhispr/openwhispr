@@ -4109,8 +4109,40 @@ class IPCHandlers {
       }
     );
 
+    // The account the auth server says a bearer belongs to, asked the way the
+    // renderer resolves its own session: null when the bearer has no session,
+    // undefined when there was no usable answer. Every window scopes the
+    // account as its session resolves, so requests for one bearer share a lookup.
+    const sessionOwnerLookups = new Map();
+    const lookupSessionOwner = (token) => {
+      let lookup = sessionOwnerLookups.get(token);
+      if (lookup) return lookup;
+      lookup = (async () => {
+        try {
+          const response = await proxyFetch(`${getAuthUrl()}/api/auth/get-session`, {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: "no-store",
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (response.status === 401) return null;
+          if (!response.ok) return undefined;
+          const answer = await response.json();
+          if (answer === null || answer?.user === null) return null;
+          const userId = answer?.user?.id;
+          return typeof userId === "string" && userId ? userId : undefined;
+        } catch (error) {
+          debugLogger.warn("Could not look up the signed-in account", {
+            error: error?.message,
+          });
+          return undefined;
+        }
+      })().finally(() => sessionOwnerLookups.delete(token));
+      sessionOwnerLookups.set(token, lookup);
+      return lookup;
+    };
+
     ipcMain.handle("set-active-account-scope", async (_event, accountId, expectedGeneration) => {
-      const state = tokenStore.getState();
+      let state = tokenStore.getState();
       const verdict = accountScopeBinding.evaluateScopeRequest({
         accountId,
         expectedGeneration,
@@ -4126,6 +4158,40 @@ class IPCHandlers {
               ? "Invalid account scope"
               : "Authentication context changed before account scoping",
         };
+      }
+      // The renderer names the account; only the auth server knows whose bearer
+      // this is. A binding that already pairs this bearer with the account was
+      // checked when it was written, so this asks once per sign-in or rotation.
+      if (
+        accountId !== null &&
+        accountScopeBinding.resolveBootAccountScope({
+          token: state.token,
+          binding: accountScopeBinding.read(),
+        }) !== accountId
+      ) {
+        const owner = await lookupSessionOwner(state.token);
+        const current = tokenStore.getState();
+        if (current.token !== state.token || current.generation !== state.generation) {
+          return {
+            success: false,
+            code: "AUTH_CONTEXT_CHANGED",
+            error: "Authentication context changed before account scoping",
+          };
+        }
+        if (owner !== accountId) {
+          return owner === undefined
+            ? {
+                success: false,
+                code: "ACCOUNT_UNVERIFIED",
+                error: "Could not verify the account of the signed-in credential",
+              }
+            : {
+                success: false,
+                code: "ACCOUNT_MISMATCH",
+                error: "The signed-in credential does not belong to this account",
+              };
+        }
+        state = current;
       }
       const previousScope = accountScopeBinding.resolveActiveAccountScope({
         ...state,
@@ -4274,6 +4340,19 @@ class IPCHandlers {
             success: false,
             code: "AUTH_CONTEXT_CHANGED",
             error: "Authentication context changed before local account cleanup",
+          };
+        }
+        // Only the account set-active-account-scope verified for this bearer.
+        if (
+          accountScopeBinding.resolveBootAccountScope({
+            token: state.token,
+            binding: accountScopeBinding.read(),
+          }) !== accountId
+        ) {
+          return {
+            success: false,
+            code: "ACCOUNT_MISMATCH",
+            error: "Local account cleanup must match the signed-in account",
           };
         }
         try {

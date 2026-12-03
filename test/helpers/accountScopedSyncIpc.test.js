@@ -3,6 +3,7 @@
 // for the account that sent them, the scoped audio deletes, the seed IPCs, and
 // the dictionary and snippets every window receives when the account changes.
 
+const { createSessionOwners } = require("./harness/sessionOwners");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -18,6 +19,7 @@ const { withDevicePolicy } = require("./harness/devicePolicy");
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const originalLoad = Module._load;
 const handlers = new Map();
+const sessionOwners = createSessionOwners();
 const broadcasts = [];
 const userDataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "account-scoped-sync-ipc-"));
 let tokenState = { token: "token-a", generation: 3 };
@@ -32,11 +34,18 @@ const electronStub = {
     requestSingleInstanceLock: () => true,
   },
   ipcMain: {
-    handle: (channel, fn) => handlers.set(channel, fn),
+    handle: (channel, fn) =>
+      handlers.set(
+        channel,
+        sessionOwners.trusting(channel, fn, () => tokenState.token)
+      ),
     on: () => {},
     removeHandler: () => {},
   },
-  net: { fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }) },
+  net: {
+    fetch: async (url, init) =>
+      sessionOwners.answer(url, init) ?? { ok: true, status: 200, json: async () => ({}) },
+  },
   BrowserWindow: class BrowserWindow {
     static getAllWindows() {
       return [];
@@ -167,6 +176,8 @@ for (const stage of ["before headers", "response body"]) {
           else process.env.OPENWHISPR_API_URL = apiUrl;
         });
         t.mock.method(electronStub.net, "fetch", async (url, init) => {
+          const session = sessionOwners.answer(url, init);
+          if (session) return session;
           if (url.endsWith("/api/workspace-policy")) {
             if (init.headers.Authorization === "Bearer token-b") await policyReady.promise;
             return Response.json({ data: { managed: false, policy: null, policyUpdatedAt: null } });
@@ -259,7 +270,9 @@ for (const [path, status, isPublic] of [
       if (apiUrl === undefined) delete process.env.OPENWHISPR_API_URL;
       else process.env.OPENWHISPR_API_URL = apiUrl;
     });
-    t.mock.method(electronStub.net, "fetch", async (url) => {
+    t.mock.method(electronStub.net, "fetch", async (url, init) => {
+      const session = sessionOwners.answer(url, init);
+      if (session) return session;
       if (url.endsWith("/api/workspace-policy"))
         return Response.json({ data: { managed: false, policy: null, policyUpdatedAt: null } });
       if (new URL(url).pathname !== path) return Response.json({});
@@ -307,6 +320,8 @@ for (const stage of ["admission", "active request"]) {
     let createCalls = 0,
       requestSignal;
     t.mock.method(electronStub.net, "fetch", async (url, init) => {
+      const session = sessionOwners.answer(url, init);
+      if (session) return session;
       if (url.endsWith("/api/workspace-policy"))
         return Response.json({ data: { managed: false, policy: null, policyUpdatedAt: null } });
       if (!url.endsWith("/api/conversations/create")) return Response.json({});
@@ -2223,6 +2238,8 @@ function collectPolicyGuardedFacts(t) {
     return target.effectivePolicyManager.getCurrent();
   });
   t.mock.method(electronStub.net, "fetch", async (url, init) => {
+    const session = sessionOwners.answer(url, init);
+    if (session) return session;
     assert.equal(url, "https://api.openwhispr.test/api/product-events/batch");
     const body = JSON.parse(init.body);
     uploads.push(...body.events);

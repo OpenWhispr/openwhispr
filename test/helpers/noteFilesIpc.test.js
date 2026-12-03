@@ -1,6 +1,8 @@
 // Drives the real IPC handlers and the real mirror against a temp directory.
 // Most cases use an in-memory stand-in; deletion-result coverage also runs the
 // real SQLite database so tombstones and relocated rows follow production rules.
+const { createSessionOwners } = require("./harness/sessionOwners");
+const { withDevicePolicy } = require("./harness/devicePolicy");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -11,6 +13,7 @@ const Module = require("node:module");
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const originalLoad = Module._load;
 const handlers = new Map();
+const sessionOwners = createSessionOwners();
 const openedPaths = [];
 const tokenState = { token: "test-token", generation: 1 };
 
@@ -24,11 +27,18 @@ const electronStub = {
     requestSingleInstanceLock: () => true,
   },
   ipcMain: {
-    handle: (channel, handler) => handlers.set(channel, handler),
+    handle: (channel, handler) =>
+      handlers.set(
+        channel,
+        sessionOwners.trusting(channel, handler, () => tokenState.token)
+      ),
     on: () => {},
     removeHandler: () => {},
   },
-  net: { fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }) },
+  net: {
+    fetch: async (url, init) =>
+      sessionOwners.answer(url, init) ?? { ok: true, status: 200, json: async () => ({}) },
+  },
   BrowserWindow: class BrowserWindow {
     static getAllWindows() {
       return [];
@@ -238,6 +248,10 @@ test.before(() => {
   const handlersModule = require(handlersModulePath);
   IPCHandlers = handlersModule.default || handlersModule;
   target = Object.create(IPCHandlers.prototype);
+  // Device policy and outside any product request, as set-active-account-scope
+  // runs in the app, so it can ask the auth server whose bearer this is.
+  withDevicePolicy(target);
+  target._productRequestContext = new (require("node:async_hooks").AsyncLocalStorage)();
   target._buildSpeakerMappings = () => ({});
   registerHandlers();
 });

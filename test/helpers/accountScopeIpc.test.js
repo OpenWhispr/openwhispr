@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const Module = require("node:module");
 const { deferred } = require("./harness/deferred");
+const { createSessionOwners } = require("./harness/sessionOwners");
 
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const originalLoad = Module._load;
@@ -19,6 +20,8 @@ const eventHandlers = new Map();
 const broadcasts = [];
 const userDataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "account-scope-ipc-"));
 let tokenState = { token: null, generation: 0 };
+// The auth server's get-session: the account each bearer belongs to.
+const sessionOwners = createSessionOwners();
 const autoUpdater = { checkForUpdates: async () => null };
 
 const electronStub = {
@@ -35,14 +38,14 @@ const electronStub = {
     on: (channel, fn) => eventHandlers.set(channel, fn),
     removeHandler: () => {},
   },
-  net: {
+  net: sessionOwners.net({
     fetch: async () => ({
       ok: true,
       status: 200,
       json: async () => ({ data: { managed: false, policy: null, policyUpdatedAt: null } }),
       text: async () => "{}",
     }),
-  },
+  }),
   BrowserWindow: class BrowserWindow {
     static getAllWindows() {
       return [];
@@ -193,8 +196,13 @@ test.after(async () => {
 });
 
 const getScope = () => handlers.get("get-active-account-scope")();
-const setScope = (accountId, generation) =>
+const claimScope = (accountId, generation) =>
   handlers.get("set-active-account-scope")({}, accountId, generation);
+// A scope the renderer learned from get-session: the bearer is that account's.
+const setScope = (accountId, generation) => {
+  if (accountId !== null && tokenState.token) sessionOwners.owners.set(tokenState.token, accountId);
+  return claimScope(accountId, generation);
+};
 
 test("no scope is readable before a session has been validated", async () => {
   tokenState = { token: "token-a", generation: 1 };
@@ -221,10 +229,105 @@ test("a rotated bearer hides the scope until the session is validated again", as
 test("a rejected scope request changes nothing and broadcasts nothing", async () => {
   tokenState = { token: "token-b", generation: 3 };
   broadcasts.length = 0;
-  const result = await setScope("account-b", 2);
+  const result = await claimScope("account-b", 2);
   assert.equal(result.success, false);
   assert.equal(result.code, "AUTH_CONTEXT_CHANGED");
   assert.deepEqual(broadcasts, []);
+});
+
+test("a scope claim for an account the bearer doesn't belong to changes nothing", async () => {
+  tokenState = { token: "token-bob", generation: 10 };
+  assert.deepEqual(await setScope("account-bob", 10), { success: true });
+  broadcasts.length = 0;
+  databaseScopes.length = 0;
+  connectorCalls.length = 0;
+  // Bob's own bearer, already bound to Bob, and a bearer with no session.
+  for (const token of ["token-bob", "token-unknown"]) {
+    tokenState = { token, generation: 10 };
+    const result = await claimScope("account-alice", 10);
+    assert.equal(result.success, false);
+    assert.equal(result.code, "ACCOUNT_MISMATCH");
+  }
+  tokenState = { token: "token-bob", generation: 10 };
+  assert.deepEqual(await getScope(), { accountId: "account-bob", authGeneration: 10 });
+  assert.equal(readBinding().accountId, "account-bob");
+  assert.deepEqual(broadcasts, []);
+  assert.deepEqual(databaseScopes, []);
+  assert.deepEqual(connectorCalls, []);
+});
+
+test("a scope the auth server doesn't answer for is refused as unverified", async (t) => {
+  t.after(() => {
+    sessionOwners.server = null;
+  });
+  sessionOwners.server = async () => {
+    throw new Error("offline");
+  };
+  tokenState = { token: "token-offline", generation: 11 };
+  broadcasts.length = 0;
+  databaseScopes.length = 0;
+  const result = await setScope("account-offline", 11);
+  assert.equal(result.success, false);
+  assert.equal(result.code, "ACCOUNT_UNVERIFIED");
+  assert.equal(await getScope(), null);
+  assert.deepEqual(broadcasts, []);
+  assert.deepEqual(databaseScopes, []);
+
+  // The renderer retries a refused scope; the next answer settles it.
+  sessionOwners.server = null;
+  assert.deepEqual(await setScope("account-offline", 11), { success: true });
+});
+
+test("a bearer's owner is looked up once, however many windows scope it", async () => {
+  tokenState = { token: "token-shared", generation: 12 };
+  sessionOwners.lookups.length = 0;
+  const results = await Promise.all([
+    setScope("account-shared", 12),
+    setScope("account-shared", 12),
+    setScope("account-shared", 12),
+  ]);
+  assert.deepEqual(results, [{ success: true }, { success: true }, { success: true }]);
+  // The binding vouches for the bearer from here on.
+  assert.deepEqual(await setScope("account-shared", 12), { success: true });
+  assert.deepEqual(sessionOwners.lookups, ["token-shared"]);
+});
+
+test("a credential replaced while its owner is looked up is not scoped", async (t) => {
+  t.after(() => {
+    sessionOwners.server = null;
+  });
+  const answer = deferred();
+  sessionOwners.server = () => answer.promise;
+  tokenState = { token: "token-replaced", generation: 13 };
+  databaseScopes.length = 0;
+  const pending = setScope("account-replaced", 13);
+  await new Promise((resolve) => setImmediate(resolve));
+  tokenState = { token: "token-next", generation: 14 };
+  answer.resolve();
+  const result = await pending;
+  assert.equal(result.success, false);
+  assert.equal(result.code, "AUTH_CONTEXT_CHANGED");
+  assert.equal(await getScope(), null);
+  assert.deepEqual(databaseScopes, []);
+});
+
+test("account deletion is refused for an account the bearer wasn't verified for", async (t) => {
+  t.after(() => {
+    delete connectorManager.disconnectAll;
+    delete databaseManager.deleteAccountData;
+  });
+  const deleted = [];
+  connectorManager.disconnectAll = async () => deleted.push("connectors");
+  databaseManager.deleteAccountData = (accountId) => {
+    deleted.push(accountId);
+    return { deletedNoteIds: [], relocatedNotes: [], deletedTranscriptionIds: [] };
+  };
+  tokenState = { token: "delete-token-b", generation: 15 };
+  assert.deepEqual(await setScope("account-b", 15), { success: true });
+  const result = await handlers.get("delete-account-data")({}, "account-a", 15);
+  assert.equal(result.success, false);
+  assert.equal(result.code, "ACCOUNT_MISMATCH");
+  assert.deepEqual(deleted, []);
 });
 
 test("a validated sign-out clears the scope and broadcasts the clearing", async () => {
@@ -1787,6 +1890,7 @@ test("account deletion updates deleted and relocated note mirrors when the enter
   const rewritten = [];
   const relocatedNote = { id: 13, folder_id: null, account_id: "another-account" };
   tokenState = { token: "delete-token", generation: 90 };
+  await setScope("deleted-account", 90);
   connectorManager.disconnectAll = async () => {};
   databaseManager.deleteAccountData = () => ({
     deletedNoteIds: [11, 12],
@@ -3549,6 +3653,7 @@ test("account deletion still clears audio and note mirrors when product-event er
   const mirrored = [];
   const credentials = [];
   tokenState = { token: "delete-token", generation: 91 };
+  await setScope("deleted-account", 91);
   connectorManager.disconnectAll = async () => {};
   databaseManager.deleteAccountData = () => ({
     deletedNoteIds: [11, 12],
