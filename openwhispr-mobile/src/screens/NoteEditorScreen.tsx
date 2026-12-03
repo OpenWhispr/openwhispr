@@ -112,6 +112,8 @@ import { findTodaysLinkedEvent, formatMeetingTimeRange } from '@/lib/calendar/up
 import { calendarRepository } from '@/data/calendarRepository';
 import { MeetingNoteHeader } from '@/components/notes/MeetingNoteHeader';
 import { RecordMeetingCapsule } from '@/components/notes/RecordMeetingCapsule';
+import { RecordingCapsule } from '@/components/ui/RecordingCapsule';
+import { useElapsedSeconds } from '@/hooks/useElapsedSeconds';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import type { Note } from '@/data/types';
@@ -888,6 +890,8 @@ export default function NoteEditorScreen({
       onUsageLimitReached: handleUsageLimitReached,
       recordsDictation: true,
     });
+
+  const dictationSeconds = useElapsedSeconds(isRecording);
 
   const handleDictate = useCallback(async () => {
     // First, so a refused press gives no haptic and never reaches the paywall.
@@ -1708,18 +1712,48 @@ export default function NoteEditorScreen({
             <RecordMeetingCapsule onPress={recordMeeting} />
           </View>
         )
+      ) : shouldRenderPlainEditor && (isRecording || isProcessing) ? (
+        <View
+          pointerEvents="box-none"
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: showAskPill
+              ? askPillBottom + ASK_PILL_HEIGHT + ASK_PILL_GAP
+              : keyboardHeight > 0
+                ? keyboardHeight + 12
+                : insets.bottom + 12,
+            alignItems: 'center',
+          }}
+        >
+          {isRecording ? (
+            <RecordingCapsule
+              testID="dictation-capsule"
+              label="RECORDING"
+              recordingAudio
+              seconds={dictationSeconds}
+              accessibilityLabel="Dictating"
+              onStop={() => {
+                handleDictate().catch(() => undefined);
+              }}
+              stopAccessibilityLabel="Stop dictation"
+            />
+          ) : (
+            <RecordingCapsule
+              testID="dictation-capsule"
+              label="TRANSCRIBING…"
+              recordingAudio={false}
+              accessibilityLabel="Transcribing dictation"
+            />
+          )}
+        </View>
       ) : shouldRenderPlainEditor ? (
         <Pressable
           onPress={handleDictate}
-          disabled={isProcessing || isEnhancing || isRecoveringUsageLimit}
+          disabled={isEnhancing || isRecoveringUsageLimit}
           accessibilityRole="button"
-          accessibilityLabel={
-            isRecording
-              ? 'Stop dictation'
-              : isProcessing
-                ? 'Processing dictation'
-                : 'Start dictation'
-          }
+          accessibilityLabel="Start dictation"
           style={{
             position: 'absolute',
             right: columnInset + 20,
@@ -1727,10 +1761,10 @@ export default function NoteEditorScreen({
             width: 56,
             height: 56,
             borderRadius: 28,
-            backgroundColor: isRecording ? SYSTEM_RED : BRAND,
+            backgroundColor: BRAND,
             alignItems: 'center',
             justifyContent: 'center',
-            opacity: isProcessing || isRecoveringUsageLimit ? 0.5 : 1,
+            opacity: isRecoveringUsageLimit ? 0.5 : 1,
             shadowColor: '#000',
             shadowOffset: { width: 0, height: 4 },
             shadowOpacity: 0.18,
@@ -1738,13 +1772,8 @@ export default function NoteEditorScreen({
             elevation: 6,
           }}
         >
-          {!isRecording ? <GradientGlassSurface shape="circle" /> : null}
-          <SystemIcon
-            name={isRecording ? 'stop.fill' : isProcessing ? 'waveform' : 'mic.fill'}
-            mdName={isRecording ? 'Square' : isProcessing ? 'AudioWaveform' : 'Mic'}
-            size={24}
-            color="#FFF"
-          />
+          <GradientGlassSurface shape="circle" />
+          <SystemIcon name="mic.fill" mdName="Mic" size={24} color="#FFF" />
         </Pressable>
       ) : null}
       {showAskPill ? (
@@ -1832,4 +1861,3 @@ export default function NoteEditorScreen({
 const FAB_BOTTOM = TAB_BAR_CLEARANCE + 32;
 const ASK_PILL_HEIGHT = 52;
 const ASK_PILL_GAP = 12;
-const SYSTEM_RED = '#FF3B30';

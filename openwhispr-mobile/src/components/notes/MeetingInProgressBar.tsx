@@ -1,13 +1,12 @@
 import { useRef } from 'react';
 import type React from 'react';
-import { Alert, Pressable, View } from 'react-native';
+import { Alert, View } from 'react-native';
 import { router, useSegments } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text } from '@/components/ui/Text';
-import { SystemIcon } from '@/components/ui/SystemIcon';
+import { RecordingCapsule } from '@/components/ui/RecordingCapsule';
 import { TAB_BAR_CLEARANCE, isTabBarHidden } from '@/components/ui/tabBarClearance';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
-import { formatClock, meetingBarState } from '@/lib/notes/meetingCapture';
+import { meetingBarState } from '@/lib/notes/meetingCapture';
 import { Sentry } from '@/lib/sentry';
 import { safeHaptics } from '@/lib/utils';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -100,46 +99,16 @@ export function MeetingInProgressBar(): React.JSX.Element | null {
         zIndex: 9000,
       }}
     >
-      <View
-        className="flex-row items-center rounded-full border border-separator bg-secondarySystemGroupedBackground shadow-sm"
-        style={{ borderCurve: 'continuous' }}
-      >
-        <Pressable
-          onPress={openMeeting}
-          accessibilityRole="button"
-          accessibilityLabel={`Meeting in progress, ${state.label.toLowerCase()}. Open the meeting`}
-          className="flex-row items-center gap-2 py-2.5 pl-4 pr-3"
-        >
-          <View
-            testID="meeting-bar-dot"
-            className={`h-2.5 w-2.5 rounded-full ${state.recordingAudio ? 'bg-systemRed' : 'bg-tertiaryLabel'}`}
-          />
-          <Text className="text-[12px] font-semibold tracking-wide text-secondaryLabel">
-            {state.label}
-          </Text>
-          {state.showClock ? (
-            <Text
-              className="text-[15px] font-semibold text-label"
-              style={{ fontVariant: ['tabular-nums'] }}
-            >
-              {formatClock(session.capturedSeconds)}
-            </Text>
-          ) : null}
-        </Pressable>
-        {state.showStop ? (
-          <Pressable
-            onPress={confirmStop}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="End meeting"
-            className="py-2.5 pl-1 pr-4"
-          >
-            <SystemIcon name="stop.fill" mdName="Square" size={16} color="systemRed" />
-          </Pressable>
-        ) : (
-          <View className="pr-1" />
-        )}
-      </View>
+      <RecordingCapsule
+        label={state.label}
+        recordingAudio={state.recordingAudio}
+        seconds={state.showClock ? session.capturedSeconds : null}
+        onPress={openMeeting}
+        accessibilityLabel={`Meeting in progress, ${state.label.toLowerCase()}. Open the meeting`}
+        onStop={state.showStop ? confirmStop : undefined}
+        stopAccessibilityLabel="End meeting"
+        dotTestID="meeting-bar-dot"
+      />
     </View>
   );
 }
