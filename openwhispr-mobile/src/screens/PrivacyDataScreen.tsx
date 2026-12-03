@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import { SettingsRow, SettingsSection } from '@/components/ui/SettingsSection';
 import { SettingsScreen } from '@/components/ui/SettingsScreen';
@@ -47,8 +47,12 @@ export default function PrivacyDataScreen() {
   const loadVoiceProfiles = useNotesStore((s) => s.loadVoiceProfiles);
   const deleteAllVoiceProfiles = useNotesStore((s) => s.deleteAllVoiceProfiles);
   const transcriptCount = useTranscriptStore((s) => s.transcripts.length);
+  const isTranscriptsLoaded = useTranscriptStore((s) => s.isLoaded);
+  const transcriptLoadError = useTranscriptStore((s) => s.error);
   const loadTranscripts = useTranscriptStore((s) => s.loadTranscripts);
   const clearTranscripts = useTranscriptStore((s) => s.clearTranscripts);
+  const [isClearingHistory, setIsClearingHistory] = useState(false);
+  const clearingHistoryRef = useRef(false);
   const cloudBackupEnabled = config?.cloudBackupEnabled ?? true;
   const usageAnalytics = config?.usageAnalyticsEnabled ?? true;
   const signedIn = !!user && !isGuest;
@@ -66,9 +70,11 @@ export default function PrivacyDataScreen() {
     loadVoiceProfiles();
   }, [loadVoiceProfiles]);
 
+  // Only hydrate if startup hasn't loaded history yet: loadTranscripts() runs startup
+  // audio GC that must not execute while another capture or upload may be in flight.
   useEffect(() => {
-    loadTranscripts();
-  }, [loadTranscripts]);
+    if (!isTranscriptsLoaded) loadTranscripts();
+  }, [isTranscriptsLoaded, loadTranscripts]);
 
   useEffect(() => {
     if (signedIn) loadUsage();
@@ -99,20 +105,40 @@ export default function PrivacyDataScreen() {
   }, [deleteAllVoiceProfiles]);
 
   const handleClearTranscripts = useCallback(() => {
+    if (clearingHistoryRef.current) return;
     confirmDestructive(
       'Clear Transcription History',
-      'All dictations and uploaded transcriptions in your history, and any audio kept for retries, will be permanently deleted from this device. Notes are not affected.',
+      'All dictations and uploaded transcriptions in your history, and any audio kept for retries, will be permanently deleted from this device. Notes and meetings are not affected.',
       async () => {
+        if (clearingHistoryRef.current) return;
+        clearingHistoryRef.current = true;
+        setIsClearingHistory(true);
         try {
           await clearTranscripts();
           safeHaptics('warning');
         } catch {
           Alert.alert('Clear Failed', 'Unable to clear transcription history. Try again.');
+        } finally {
+          clearingHistoryRef.current = false;
+          setIsClearingHistory(false);
         }
       },
       { destructiveLabel: 'Clear History' },
     );
   }, [clearTranscripts]);
+
+  const canClearHistory =
+    !isClearingHistory &&
+    (transcriptCount > 0 || (!isTranscriptsLoaded && Boolean(transcriptLoadError)));
+  const clearHistoryDescription = isClearingHistory
+    ? 'Clearing transcription history…'
+    : !isTranscriptsLoaded
+      ? transcriptLoadError
+        ? 'Unable to load transcription history. You can still clear stored data.'
+        : 'Checking stored transcriptions…'
+      : transcriptCount === 0
+        ? 'No transcriptions are stored on this device.'
+        : `${transcriptCount} ${transcriptCount === 1 ? 'transcription' : 'transcriptions'} will be deleted from this device.`;
 
   const description = describeSyncStatus(
     cloudBackupEnabled,
@@ -164,13 +190,10 @@ export default function PrivacyDataScreen() {
           icon="clock.arrow.circlepath"
           mdIcon="History"
           title="Clear Transcription History"
-          description={
-            transcriptCount === 0
-              ? 'No transcriptions are stored on this device.'
-              : `${transcriptCount} ${transcriptCount === 1 ? 'transcription' : 'transcriptions'} will be deleted from this device.`
-          }
+          description={clearHistoryDescription}
           destructive
-          onPress={transcriptCount > 0 ? handleClearTranscripts : undefined}
+          disabled={!canClearHistory}
+          onPress={handleClearTranscripts}
           showChevron={false}
         />
         <SettingsRow
