@@ -1568,6 +1568,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getPendingTranscriptions: () => ipcRenderer.invoke("db-get-pending-transcriptions"),
   getTranscriptionByClientId: (clientId) =>
     ipcRenderer.invoke("db-get-transcription-by-client-id", clientId),
+  getTranscriptionByCloudId: (cloudId) =>
+    ipcRenderer.invoke("db-get-transcription-by-cloud-id", cloudId),
   upsertTranscriptionFromCloud: (cloudTranscription, expectedAuthGeneration) =>
     ipcRenderer.invoke(
       "db-upsert-transcription-from-cloud",

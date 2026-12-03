@@ -4755,6 +4755,7 @@ declare global {
 
       getPendingTranscriptions?: () => Promise<TranscriptionItem[]>;
       getTranscriptionByClientId?: (clientId: string) => Promise<TranscriptionItem | null>;
+      getTranscriptionByCloudId?: (cloudId: string) => Promise<TranscriptionItem | null>;
       upsertTranscriptionFromCloud?: (
         cloudTranscription: Record<string, unknown>,
         expectedAuthGeneration: number
