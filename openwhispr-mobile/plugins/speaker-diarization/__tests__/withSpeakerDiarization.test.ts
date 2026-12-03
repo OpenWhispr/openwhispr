@@ -31,7 +31,7 @@ describe('withSpeakerDiarization', () => {
     expect(result.match(/^post_integrate do \|installer\|$/gm)).toHaveLength(1);
     expect(result.indexOf('post_integrate do')).toBeLessThan(result.indexOf("target 'OpenWhispr'"));
     expect(result).toContain('#ExpoModulesMacros');
-    expect(result).toContain('build_settings.xcconfig.attributes');
+    expect(result).toContain('[build_settings.xcconfig, build_settings.generate]');
   });
 
   it('is idempotent', () => {

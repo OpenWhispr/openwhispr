@@ -59,6 +59,8 @@ const UUID_FIX_BLOCK =
 // xcconfigs from CocoaPods' in-memory build settings, which never saw the flag, so every Expo
 // module then fails with "plugin for module 'ExpoModulesMacros' not found". This hook runs between
 // the two: it copies the flag Expo wrote into the in-memory settings, so the rewrite keeps it.
+// cocoapods-spm writes `generate`, which for a pod target is a different object from its
+// `xcconfig` (CocoaPods aliases it to the base class's memoized method), so both get the flag.
 // Expo stays the owner of the flag's value; nothing is added where Expo added nothing.
 const MACRO_FLAG_FIX_BLOCK =
   'post_integrate do |installer|\n' +
@@ -67,9 +69,11 @@ const MACRO_FLAG_FIX_BLOCK =
   '    next unless File.exist?(xcconfig_path)\n' +
   '    flag = File.read(xcconfig_path)[macro_flag]\n' +
   '    next unless flag\n' +
-  '    attributes = build_settings.xcconfig.attributes\n' +
-  "    swift_flags = attributes['OTHER_SWIFT_FLAGS'] || '$(inherited)'\n" +
-  '    attributes[\'OTHER_SWIFT_FLAGS\'] = "#{swift_flags} #{flag}" unless swift_flags.include?(flag)\n' +
+  '    [build_settings.xcconfig, build_settings.generate].uniq(&:object_id).each do |xcconfig|\n' +
+  '      attributes = xcconfig.attributes\n' +
+  "      swift_flags = attributes['OTHER_SWIFT_FLAGS'] || '$(inherited)'\n" +
+  '      attributes[\'OTHER_SWIFT_FLAGS\'] = "#{swift_flags} #{flag}" unless swift_flags.include?(flag)\n' +
+  '    end\n' +
   '  end\n' +
   '  installer.pod_targets.each do |target|\n' +
   '    target.build_settings.each do |config, settings|\n' +
