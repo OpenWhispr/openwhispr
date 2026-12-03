@@ -2,6 +2,9 @@ import type React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { OnboardingError } from '@/lib/onboardingErrors';
 import { SlowDownloadSheet } from '../SlowDownloadSheet';
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
 jest.mock('@/lib/sentry', () => ({ Sentry: { captureException: jest.fn() } }));
 jest.mock('react-native-gesture-handler', () => {
   const { View } = require('react-native');

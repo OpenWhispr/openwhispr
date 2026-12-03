@@ -1,5 +1,10 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const {
+  closedBeforeReady,
+  connectTimeoutError,
+  tagWebSocketError,
+} = require("./streamingCloseError");
 const { getRegistryData } = require("../models/registryData.js");
 
 const SAMPLE_RATE = 16000;
@@ -688,14 +693,16 @@ class DeepgramStreaming {
 
       this.connectionTimeout = setTimeout(() => {
         this.cleanup();
-        reject(new Error("Deepgram WebSocket connection timeout"));
+        reject(connectTimeoutError("Deepgram WebSocket connection timeout"));
       }, WEBSOCKET_TIMEOUT_MS);
 
-      this.ws = new WebSocket(url, {
+      const socket = new WebSocket(url, {
         headers: { Authorization: authorizationHeader(this.mode, token) },
       });
+      this.ws = socket;
 
-      this.ws.on("open", () => {
+      socket.on("open", () => {
+        if (this.ws !== socket) return;
         debugLogger.debug("Deepgram WebSocket connected");
         // Deepgram may send nothing until audio arrives, while meeting capture
         // waits for connect(). Start keep-alive now to cover slow capture setup.
@@ -708,11 +715,14 @@ class DeepgramStreaming {
         this.pendingReject = null;
       });
 
-      this.ws.on("message", (data) => {
+      socket.on("message", (data) => {
+        if (this.ws !== socket) return;
         this.handleMessage(data);
       });
 
-      this.ws.on("error", (error) => {
+      socket.on("error", (error) => {
+        if (this.ws !== socket) return;
+        tagWebSocketError(error);
         const wasActive = this.isConnected;
         debugLogger.error("Deepgram WebSocket error", { error: error.message });
         // Invalidate cached token on auth failure so next attempt fetches fresh
@@ -733,7 +743,8 @@ class DeepgramStreaming {
         }
       });
 
-      this.ws.on("close", (code, reason) => {
+      socket.on("close", (code, reason) => {
+        if (this.ws !== socket) return;
         const wasActive = this.isConnected;
         debugLogger.debug("Deepgram WebSocket closed", {
           code,
@@ -741,7 +752,9 @@ class DeepgramStreaming {
           wasActive,
         });
         if (this.pendingReject) {
-          this.pendingReject(new Error(`WebSocket closed before ready (code: ${code})`));
+          this.pendingReject(
+            closedBeforeReady(`WebSocket closed before ready (code: ${code})`, code)
+          );
           this.pendingReject = null;
           this.pendingResolve = null;
         }
@@ -905,6 +918,19 @@ class DeepgramStreaming {
       resultsReceived: this.resultsReceived,
       textLength: this.accumulatedText.length,
     });
+
+    if (this.pendingReject) {
+      this.pendingReject(new Error("Realtime connection cancelled"));
+      this.pendingReject = null;
+      this.pendingResolve = null;
+      this.isDisconnecting = true;
+      const result = { text: this.accumulatedText };
+      this.cleanup();
+      this.isDisconnecting = false;
+      this.accumulatedText = "";
+      this.finalSegments = [];
+      return result;
+    }
 
     if (!this.ws) return { text: this.accumulatedText };
 

@@ -73,8 +73,8 @@ jest.mock('@/store/useCustomPromptsStore', () => ({
   useCustomPromptsStore: (selector: (state: unknown) => unknown) =>
     selector({ customPrompts: { cleanup: mockStoredPrompt } }),
 }));
-jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
-jest.mock('@react-navigation/native', () => ({
+jest.mock('expo-router/react-navigation', () => ({
+  useHeaderHeight: () => 0,
   useNavigation: () => ({ dispatch: mockDispatch }),
   usePreventRemove: (...args: unknown[]) => mockPreventRemove(...args),
 }));

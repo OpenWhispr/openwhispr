@@ -5,6 +5,7 @@ import {
 } from "../helpers/selfHostedSttHeaders.js";
 import { RETIRED_TINFOIL_MODEL_NAMES } from "../config/retiredCloudModelPolicy.js";
 import { create } from "zustand";
+import { resolveSarvamMode, type SarvamMode } from "../utils/sarvam.js";
 import { GENERATE_NOTES_KEY } from "../helpers/builtinActions";
 import { API_ENDPOINTS } from "../config/constants";
 import i18n, { normalizeUiLanguage } from "../i18n";
@@ -21,6 +22,7 @@ import type {
   LocalTranscriptionProvider,
   InferenceMode,
   LocalServerPrefs,
+  MeetingDetectionApp,
   SelfHostedType,
 } from "../types/electron";
 import type { CalendarAccount, MicrosoftCalendarAccount } from "../types/calendar";
@@ -70,7 +72,10 @@ import { OPENROUTER_DEFAULT_MODEL } from "../utils/openRouterModels";
 // cycle.
 import { readCachedTinfoilModels } from "../models/tinfoilModelCache";
 import { queueRetiredModelSwitch, recordRetiredModelSwitch } from "./retiredModelSwitchStore";
-import { MEETING_STREAMING_PROVIDER_IDS } from "../helpers/meetingTranscriptionRouting";
+import {
+  MEETING_STREAMING_PROVIDER_IDS,
+  resolveMeetingLocalModel,
+} from "../helpers/meetingTranscriptionRouting";
 import { STREAMING_ONLY_PROVIDERS } from "../helpers/transcriptionRoute";
 import {
   isUploadOnlyTranscriptionModel,
@@ -117,7 +122,7 @@ import {
   WHISPER_DECODER_PROMPT_CHARS,
 } from "../utils/dictionaryPromptCap";
 import type { EnterpriseSetupMode } from "../types/enterpriseIdentity";
-import { getManagedScopeResolution } from "./enterpriseIdentityStore";
+import { bindInferenceRouteSetupMode, getManagedScopeResolution } from "./enterpriseIdentityStore";
 import { syncAfterLocalWrite } from "../services/syncAfterLocalWrite";
 
 let _ReasoningService: typeof import("../services/ReasoningService").default | null = null;
@@ -140,7 +145,8 @@ export const LLM_POLICY_PROVIDER_IDS = [
   "custom",
 ] as const;
 
-// Azure and Vertex remain intentionally unavailable in the desktop picker.
+// Azure, Vertex, and Managed Anthropic are not offered in the manual desktop
+// enterprise picker (Managed Anthropic routes exclusively via enterpriseIdentityStore).
 export const LLM_ENTERPRISE_POLICY_PROVIDER_IDS = ["bedrock"] as const;
 
 // Managed transcription is Azure-only in this phase.
@@ -272,6 +278,25 @@ function readString(key: string, fallback: string): string {
   return localStorage.getItem(key) ?? fallback;
 }
 
+export const SARVAM_MODE_KEYS = {
+  dictation: "sarvamMode",
+  meeting: "meetingSarvamMode",
+  upload: "uploadSarvamMode",
+} as const satisfies Record<TranscriptionPolicyContext, string>;
+
+// Only a choice from before the modes were split applies to all three contexts.
+// Mark fresh profiles too, leaving their unset modes free to follow the default.
+if (isBrowser && localStorage.getItem("sarvamModesMigrated") !== "true") {
+  const previousMode = localStorage.getItem(SARVAM_MODE_KEYS.dictation);
+  if (previousMode !== null) {
+    for (const key of [SARVAM_MODE_KEYS.meeting, SARVAM_MODE_KEYS.upload]) {
+      if (localStorage.getItem(key) === null)
+        localStorage.setItem(key, resolveSarvamMode(previousMode));
+    }
+  }
+  localStorage.setItem("sarvamModesMigrated", "true");
+}
+
 // Literal rather than an import from ModelRegistry: ModelRegistry imports this
 // store, so importing back would create a require cycle.
 const DEFAULT_COHERE_MODEL = "cohere-transcribe-03-2026";
@@ -310,6 +335,13 @@ export const MIC_WARM_HOLD_CHOICES = [0, 10, 60, 900] as const;
 
 function snapMicWarmHold(value: number): number {
   return (MIC_WARM_HOLD_CHOICES as readonly number[]).includes(value) ? value : 0;
+}
+
+/** The microphone input Note Recording streams: 0 is Input 1, 1 is Input 2. */
+export type MeetingMicChannel = 0 | 1;
+
+function snapMeetingMicChannel(value: number): MeetingMicChannel {
+  return value === 1 ? 1 : 0;
 }
 
 const SHARED_HINTS_KEY = "sharedDictionaryHints";
@@ -492,6 +524,21 @@ function readStringArray(key: string, fallback: string[]): string[] {
   }
 }
 
+// Keeps only well-formed entries, so a hand-edited or corrupt value can't break
+// the Settings rows or the card's ignore action.
+function parseIgnoredApps(stored: string | null): MeetingDetectionApp[] {
+  try {
+    const parsed: unknown = JSON.parse(stored ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (app): app is MeetingDetectionApp =>
+        typeof app?.id === "string" && typeof app?.name === "string"
+    );
+  } catch {
+    return [];
+  }
+}
+
 type MicrophoneSelectionMode = "system" | "built-in" | "specific";
 
 // `message` is main's translated reason, when it gave one.
@@ -556,6 +603,7 @@ const BOOLEAN_SETTINGS = new Set([
   "noteRecordingSileroEnabled",
   "meetingSileroEnabled",
   "meetingAecEnabled",
+  "meetingMicChannelHintDismissed",
   "isSignedIn",
   "autoPasteEnabled",
   "keepTranscriptionInClipboard",
@@ -589,6 +637,7 @@ const ARRAY_SETTINGS = new Set([
 
 const NUMERIC_SETTINGS = new Set([
   "micWarmHoldSeconds",
+  "meetingMicChannel",
   "audioRetentionDays",
   "transcriptRetentionDays",
   "whisperVadThreshold",
@@ -1195,6 +1244,7 @@ export interface SettingsState
   notificationsEnabled: boolean;
   notifyMeetingDetection: boolean;
   notifyCalendarReminders: boolean;
+  meetingDetectionIgnoredApps: MeetingDetectionApp[];
   autoUpdatesEnabled: boolean;
   gcalPrimaryOnly: boolean;
   mcalPrimaryOnly: boolean;
@@ -1205,6 +1255,8 @@ export interface SettingsState
   noteRecordingSileroEnabled: boolean;
   meetingSileroEnabled: boolean;
   meetingAecEnabled: boolean;
+  meetingMicChannel: MeetingMicChannel;
+  meetingMicChannelHintDismissed: boolean;
   whisperVadThreshold: number;
   whisperVadMinSpeechDurationMs: number;
   whisperVadMinSilenceDurationMs: number;
@@ -1233,6 +1285,7 @@ export interface SettingsState
   meetingLocalTranscriptionProvider: LocalTranscriptionProvider;
   meetingParakeetModel: string;
   meetingCohereModel: string;
+  meetingRemovedLocalModel: string;
   meetingCloudTranscriptionProvider: string;
   meetingCloudTranscriptionModel: string;
   meetingCloudTranscriptionBaseUrl: string;
@@ -1450,6 +1503,7 @@ export interface SettingsState
   setGroqApiKey: SecretSetter;
   setXaiApiKey: SecretSetter;
   setMistralApiKey: SecretSetter;
+  setSarvamApiKey: SecretSetter;
   setOpenrouterApiKey: SecretSetter;
   setCortiClientId: SecretSetter;
   setCortiClientSecret: SecretSetter;
@@ -1460,6 +1514,11 @@ export interface SettingsState
   setElevenlabsApiKey: SecretSetter;
   setCustomTranscriptionApiKey: SecretSetter;
   setCleanupCustomApiKey: SecretSetter;
+
+  sarvamMode: SarvamMode;
+  meetingSarvamMode: SarvamMode;
+  uploadSarvamMode: SarvamMode;
+  setSarvamMode: (mode: string, context?: TranscriptionPolicyContext) => void;
 
   // Corti (BYOK)
   cortiEnvironment: string;
@@ -1534,6 +1593,7 @@ export interface SettingsState
   setNotificationsEnabled: (value: boolean) => void;
   setNotifyMeetingDetection: (value: boolean) => void;
   setNotifyCalendarReminders: (value: boolean) => void;
+  setMeetingDetectionIgnoredApps: (apps: MeetingDetectionApp[]) => void;
   setAutoUpdatesEnabled: (enabled: boolean) => void;
   setGcalPrimaryOnly: (value: boolean) => void;
   setMcalPrimaryOnly: (value: boolean) => void;
@@ -1544,6 +1604,8 @@ export interface SettingsState
   setNoteRecordingSileroEnabled: (value: boolean) => void;
   setMeetingSileroEnabled: (value: boolean) => void;
   setMeetingAecEnabled: (value: boolean) => void;
+  setMeetingMicChannel: (value: MeetingMicChannel) => void;
+  setMeetingMicChannelHintDismissed: (value: boolean) => void;
   setWhisperVadThreshold: (value: number) => void;
   setWhisperVadMinSpeechDurationMs: (value: number) => void;
   setWhisperVadMinSilenceDurationMs: (value: number) => void;
@@ -1703,6 +1765,7 @@ const SECRET_IPC_SAVERS = {
   groq: "saveGroqKey",
   xai: "saveXaiKey",
   mistral: "saveMistralKey",
+  sarvam: "saveSarvamKey",
   openrouter: "saveOpenrouterKey",
   cortiClientId: "saveCortiClientId",
   cortiClientSecret: "saveCortiClientSecret",
@@ -1742,6 +1805,7 @@ const SAVER_ENV: Record<RefSecretProvider, string> = {
   groq: "GROQ_API_KEY",
   xai: "XAI_API_KEY",
   mistral: "MISTRAL_API_KEY",
+  sarvam: "SARVAM_API_KEY",
   openrouter: "OPENROUTER_API_KEY",
   cortiClientId: "CORTI_CLIENT_ID",
   cortiClientSecret: "CORTI_CLIENT_SECRET",
@@ -1905,6 +1969,7 @@ const STALE_SECRET_LOCALSTORAGE_KEYS = [
   "groqApiKey",
   "xaiApiKey",
   "mistralApiKey",
+  "sarvamApiKey",
   "openrouterApiKey",
   "cortiClientId",
   "cortiClientSecret",
@@ -1998,6 +2063,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   cloudTranscriptionMode: readString("cloudTranscriptionMode", "openwhispr"),
   cleanupCloudMode: readString("cleanupCloudMode", "openwhispr"),
   cleanupCloudBaseUrl: readString("cleanupCloudBaseUrl", API_ENDPOINTS.OPENAI_BASE),
+  sarvamMode: resolveSarvamMode(readString("sarvamMode", "")),
+  meetingSarvamMode: resolveSarvamMode(readString("meetingSarvamMode", "")),
+  uploadSarvamMode: resolveSarvamMode(readString("uploadSarvamMode", "")),
   cortiEnvironment: readString("cortiEnvironment", "us"),
   cortiTenant: readString("cortiTenant", "base"),
   customDictionary: readStringArray("customDictionary", []),
@@ -2025,6 +2093,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   groqApiKey: "",
   xaiApiKey: "",
   mistralApiKey: "",
+  sarvamApiKey: "",
   openrouterApiKey: "",
   cortiClientId: "",
   cortiClientSecret: "",
@@ -2106,6 +2175,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   notificationsEnabled: readBoolean("notificationsEnabled", true),
   notifyMeetingDetection: readBoolean("notifyMeetingDetection", true),
   notifyCalendarReminders: readBoolean("notifyCalendarReminders", true),
+  meetingDetectionIgnoredApps: parseIgnoredApps(readString("meetingDetectionIgnoredApps", "[]")),
   autoUpdatesEnabled: readBoolean("autoUpdatesEnabled", true),
   ...(() => {
     let accounts: CalendarAccount[] = [];
@@ -2147,6 +2217,10 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   // Acoustic echo cancellation for meetings is opt-in: on headsets there's no
   // echo to cancel and it can suppress the mic entirely. See ipcHandlers AEC gate.
   meetingAecEnabled: readBoolean("meetingAecEnabled", false),
+  // Input 1 unless the user picked Input 2 (a stereo interface with the mic on
+  // its second input, #2893). The recording only ever suggests the switch.
+  meetingMicChannel: snapMeetingMicChannel(readNumber("meetingMicChannel", 0)),
+  meetingMicChannelHintDismissed: readBoolean("meetingMicChannelHintDismissed", false),
   whisperVadThreshold: clampVadValue("threshold", readString("whisperVadThreshold", "0.5")),
   whisperVadMinSpeechDurationMs: clampVadValue(
     "minSpeechDurationMs",
@@ -2214,6 +2288,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   meetingLocalTranscriptionProvider: readScopedLocalProvider("meetingLocalTranscriptionProvider"),
   meetingParakeetModel: readString("meetingParakeetModel", ""),
   meetingCohereModel: readString("meetingCohereModel", ""),
+  meetingRemovedLocalModel: readString("meetingRemovedLocalModel", ""),
   meetingCloudTranscriptionProvider: readString("meetingCloudTranscriptionProvider", ""),
   meetingCloudTranscriptionModel: readString("meetingCloudTranscriptionModel", ""),
   meetingCloudTranscriptionBaseUrl: readString("meetingCloudTranscriptionBaseUrl", ""),
@@ -2750,6 +2825,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setGeminiApiKey: createSecretSetter("geminiApiKey", "gemini", "gemini"),
   setGroqApiKey: createSecretSetter("groqApiKey", "groq", "groq"),
   setXaiApiKey: createSecretSetter("xaiApiKey", "xai"),
+  setSarvamMode: (mode, context = "dictation") =>
+    setStringSetting(SARVAM_MODE_KEYS[context], resolveSarvamMode(mode)),
+  setSarvamApiKey: createSecretSetter("sarvamApiKey", "sarvam"),
   setMistralApiKey: createSecretSetter("mistralApiKey", "mistral", "mistral"),
   setOpenrouterApiKey: createSecretSetter("openrouterApiKey", "openrouter", "openrouter"),
   setCortiClientId: (key: string) =>
@@ -2975,6 +3053,13 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setNotificationsEnabled: createBooleanSetter("notificationsEnabled"),
   setNotifyMeetingDetection: createBooleanSetter("notifyMeetingDetection"),
   setNotifyCalendarReminders: createBooleanSetter("notifyCalendarReminders"),
+  setMeetingDetectionIgnoredApps: (apps: MeetingDetectionApp[]) => {
+    if (isBrowser) localStorage.setItem("meetingDetectionIgnoredApps", JSON.stringify(apps));
+    set({ meetingDetectionIgnoredApps: apps });
+    if (isBrowser) {
+      void window.electronAPI?.syncNotificationPreferences?.({ meetingDetectionIgnoredApps: apps });
+    }
+  },
   setAutoUpdatesEnabled: (enabled: boolean) => {
     if (isBrowser) localStorage.setItem("autoUpdatesEnabled", String(enabled));
     set({ autoUpdatesEnabled: enabled });
@@ -3021,6 +3106,12 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     }
   },
   setMeetingAecEnabled: createBooleanSetter("meetingAecEnabled"),
+  setMeetingMicChannel: (value: MeetingMicChannel) => {
+    const next = snapMeetingMicChannel(value);
+    if (isBrowser) localStorage.setItem("meetingMicChannel", String(next));
+    useSettingsStore.setState({ meetingMicChannel: next });
+  },
+  setMeetingMicChannelHintDismissed: createBooleanSetter("meetingMicChannelHintDismissed"),
   setWhisperVadThreshold: (value: number) => {
     const next = clampVadValue("threshold", value);
     if (isBrowser) localStorage.setItem("whisperVadThreshold", String(next));
@@ -3266,6 +3357,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     apply(s.setGroqApiKey, keys.groqApiKey);
     apply(s.setXaiApiKey, keys.xaiApiKey);
     apply(s.setMistralApiKey, keys.mistralApiKey);
+    apply(s.setSarvamApiKey, keys.sarvamApiKey);
     apply(s.setOpenrouterApiKey, keys.openrouterApiKey);
     apply(s.setCortiClientId, keys.cortiClientId);
     apply(s.setCortiClientSecret, keys.cortiClientSecret);
@@ -3287,6 +3379,15 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       s.setChatAgentCloudMode(settings.chatAgentCloudMode);
   },
 }));
+
+// Choosing personal setup moves optional managed scopes to the member's own route.
+bindInferenceRouteSetupMode(
+  () => useSettingsStore.getState().enterpriseSetupMode,
+  (onChange) =>
+    useSettingsStore.subscribe((state, previous) => {
+      if (state.enterpriseSetupMode !== previous.enterpriseSetupMode) onChange();
+    })
+);
 
 // Which shared words reach the prompt also depends on the personal words and
 // snippet triggers ahead of them and on the script bias beside them, so main's
@@ -3310,7 +3411,10 @@ if (isBrowser) {
 // Route cleanup to Cloud on this, never on cleanupCloudMode alone: picking a local
 // model or the notes onboarding mode toggle sets cleanupMode and leaves that field stale.
 export const selectIsCloudCleanupMode = (state: SettingsState) =>
-  state.isSignedIn && state.cleanupMode === "openwhispr" && state.cleanupCloudMode === "openwhispr";
+  state.isSignedIn &&
+  state.cleanupMode === "openwhispr" &&
+  state.cleanupCloudMode === "openwhispr" &&
+  getManagedScopeResolution("dictationCleanup", state.enterpriseSetupMode).kind === "manual";
 
 // The calendar tools read the shared provider-deduped events table, so any
 // connected provider enables them.
@@ -3323,17 +3427,20 @@ export const selectEffectiveCleanupProvider = (state: SettingsState) =>
 export const selectIsCloudChatAgentMode = (state: SettingsState) =>
   state.isSignedIn &&
   state.chatAgentMode === "openwhispr" &&
-  state.chatAgentCloudMode === "openwhispr";
+  state.chatAgentCloudMode === "openwhispr" &&
+  getManagedScopeResolution("chatIntelligence", state.enterpriseSetupMode).kind === "manual";
 
 export const selectIsCloudDictationAgentMode = (state: SettingsState) =>
   state.isSignedIn &&
   state.dictationAgentMode === "openwhispr" &&
-  state.dictationAgentCloudMode === "openwhispr";
+  state.dictationAgentCloudMode === "openwhispr" &&
+  getManagedScopeResolution("dictationAgent", state.enterpriseSetupMode).kind === "manual";
 
 export const selectIsCloudTranslationMode = (state: SettingsState) =>
   state.isSignedIn &&
   state.translationMode === "openwhispr" &&
-  state.translationCloudMode === "openwhispr";
+  state.translationCloudMode === "openwhispr" &&
+  getManagedScopeResolution("dictationTranslation", state.enterpriseSetupMode).kind === "manual";
 
 export const selectIsCloudNoteFormattingMode = (state: SettingsState) => {
   const cfg = selectResolvedNoteFormatting(state);
@@ -3448,17 +3555,22 @@ export interface ResolvedNoteFormatting {
 
 export const selectResolvedNoteFormatting = (state: SettingsState): ResolvedNoteFormatting => {
   const cfg = selectResolvedLLMConfig(state, "noteFormatting");
-  const cleanup = selectResolvedLLMConfig(state, "dictationCleanup");
+  const cleanup =
+    cfg.mode === "providers" || cfg.mode === "self-hosted"
+      ? selectResolvedLLMConfig(state, "dictationCleanup")
+      : undefined;
   // The endpoint falls back to dictation cleanup, so the key that opens it must too,
   // or an inherited endpoint gets called with no credential.
-  const borrowsEndpoint = inheritsFallbackEndpoint(
-    {
-      mode: cfg.mode,
-      cloudBaseUrl: state.noteFormattingCloudBaseUrl,
-      remoteUrl: state.noteFormattingRemoteUrl,
-    },
-    cleanup.mode
-  );
+  const borrowsEndpoint =
+    cleanup &&
+    inheritsFallbackEndpoint(
+      {
+        mode: cfg.mode,
+        cloudBaseUrl: state.noteFormattingCloudBaseUrl,
+        remoteUrl: state.noteFormattingRemoteUrl,
+      },
+      cleanup.mode
+    );
   return {
     provider: cfg.provider,
     model: cfg.model,
@@ -3488,6 +3600,26 @@ export const selectResolvedLLMConfig = (
   scope: InferenceScope
 ): ResolvedLLMConfig => {
   const def: InferenceScopeDefinition = INFERENCE_SCOPES[scope];
+  const read = (field: keyof InferenceScopeStoreKeys): string | undefined => {
+    const key = def.storeKeys[field];
+    if (!key) return undefined;
+    return (state[key] as string | undefined) || undefined;
+  };
+
+  const disableThinkingKey = def.storeKeys.disableThinking;
+  const disableThinking = disableThinkingKey ? (state[disableThinkingKey] as boolean) : true;
+  const reasoningEffort = read("reasoningEffort");
+  const managed = getManagedScopeResolution(scope, state.enterpriseSetupMode);
+  if (managed.kind !== "manual") {
+    return {
+      scope,
+      mode: "enterprise",
+      provider: managed.kind === "managed" ? managed.provider : "",
+      model: managed.kind === "managed" ? managed.model : "",
+      disableThinking,
+      reasoningEffort,
+    };
+  }
   const mode = state[def.storeKeys.mode] as InferenceMode;
   const parent = def.fallbackScope
     ? selectResolvedLLMConfig(state, def.fallbackScope as InferenceScope)
@@ -3499,16 +3631,7 @@ export const selectResolvedLLMConfig = (
       ? undefined
       : parent;
 
-  const read = (field: keyof InferenceScopeStoreKeys): string | undefined => {
-    const key = def.storeKeys[field];
-    if (!key) return undefined;
-    return (state[key] as string | undefined) || undefined;
-  };
-
-  const disableThinkingKey = def.storeKeys.disableThinking;
-  const disableThinking = disableThinkingKey ? (state[disableThinkingKey] as boolean) : true;
-
-  const localConfig: ResolvedLLMConfig = {
+  return {
     scope,
     mode,
     provider: read("provider") || fallback?.provider || "",
@@ -3523,18 +3646,7 @@ export const selectResolvedLLMConfig = (
     // belongs on the request path — see selectResolvedNoteFormatting.
     customApiKey: read("customApiKey"),
     disableThinking,
-    reasoningEffort: read("reasoningEffort"),
-  };
-  const managed = getManagedScopeResolution(scope, state.enterpriseSetupMode);
-  if (managed.kind === "error") {
-    return { ...localConfig, mode: "enterprise", provider: "", model: "" };
-  }
-  if (managed.kind !== "managed") return localConfig;
-  return {
-    ...localConfig,
-    mode: "enterprise",
-    provider: managed.provider,
-    model: managed.model,
+    reasoningEffort,
   };
 };
 
@@ -3786,6 +3898,14 @@ export function selectPolicyEffectiveSettings(
 
   for (const scope of Object.keys(INFERENCE_SCOPES) as InferenceScope[]) {
     const definition: InferenceScopeDefinition = INFERENCE_SCOPES[scope];
+    const managed = getManagedScopeResolution(scope, state.enterpriseSetupMode);
+    if (managed.kind !== "manual") {
+      writable[definition.storeKeys.mode] = "enterprise";
+      if (definition.storeKeys.cloudMode) writable[definition.storeKeys.cloudMode] = "byok";
+      writable[definition.storeKeys.provider] = managed.kind === "managed" ? managed.provider : "";
+      writable[definition.storeKeys.model] = managed.kind === "managed" ? managed.model : "";
+      continue;
+    }
     // An optional override with no model of its own is not a choice to clamp.
     const rawModel = state[definition.storeKeys.model] as string | undefined;
     if (definition.optional && !rawModel?.trim()) continue;
@@ -3875,6 +3995,60 @@ export function selectPolicyEffectiveSettings(
 
 export function getSettings(): SettingsState {
   return selectPolicyEffectiveSettings(useSettingsStore.getState(), usePolicyStore.getState());
+}
+
+const MEETING_MODEL_KEYS = {
+  whisper: "meetingWhisperModel",
+  nvidia: "meetingParakeetModel",
+  cohere: "meetingCohereModel",
+} as const;
+
+export function selectSavedMeetingLocalModel(state: SettingsState): string {
+  return state.meetingRemovedLocalModel
+    ? ""
+    : state[MEETING_MODEL_KEYS[state.meetingLocalTranscriptionProvider]];
+}
+
+export function meetingUsesLocalModel(modelType: "whisper" | "parakeet", modelId: string): boolean {
+  const state = getSettings();
+  if (
+    state.meetingTranscriptionMode !== "local" ||
+    state.meetingRemovedLocalModel ||
+    state.policyBlockedLocalScopes?.includes("meeting") ||
+    getManagedScopeResolution("transcription", state.enterpriseTranscriptionSetupMode, "realtime")
+      .kind !== "manual"
+  )
+    return false;
+  const resolved = selectResolvedMeetingTranscription(state);
+  const localProvider = resolved.localTranscriptionProvider;
+  const manager = localProvider === "whisper" ? "whisper" : "parakeet";
+  return (
+    modelType === manager && modelId === resolveMeetingLocalModel({ ...resolved, localProvider })
+  );
+}
+
+export function recordMeetingLocalModelDeletion(
+  modelType: "whisper" | "parakeet",
+  modelId: string
+): void {
+  if (!meetingUsesLocalModel(modelType, modelId)) return;
+  const state = useSettingsStore.getState();
+  const key = MEETING_MODEL_KEYS[state.meetingLocalTranscriptionProvider];
+  // The marker also protects an inherited choice: clearing a field alone would
+  // immediately route the next note to Dictation's model or an engine default.
+  setStringSetting("meetingRemovedLocalModel", modelId);
+  if (state[key] === modelId) setStringSetting(key, "");
+}
+
+export function selectMeetingLocalModel(
+  modelId: string,
+  provider: LocalTranscriptionProvider
+): void {
+  const state = useSettingsStore.getState();
+  setStringSetting(MEETING_MODEL_KEYS[provider], modelId);
+  // Even a matching provider may only be inherited from Dictation until saved.
+  state.setMeetingLocalTranscriptionProvider(provider);
+  if (state.meetingRemovedLocalModel) setStringSetting("meetingRemovedLocalModel", "");
 }
 
 /**
@@ -4375,6 +4549,7 @@ export async function initializeSettings(): Promise<void> {
         notifyMeetingDetection: state.notifyMeetingDetection,
         notifyCalendarReminders: state.notifyCalendarReminders,
         meetingProcessDetection: state.meetingProcessDetection,
+        meetingDetectionIgnoredApps: state.meetingDetectionIgnoredApps,
       });
     } catch (err) {
       logger.warn(
@@ -4395,6 +4570,7 @@ export async function initializeSettings(): Promise<void> {
         groq,
         xai,
         mistral,
+        sarvam,
         openrouter,
         cortiClientId,
         cortiClientSecret,
@@ -4423,6 +4599,7 @@ export async function initializeSettings(): Promise<void> {
         window.electronAPI.getGroqKey?.(),
         window.electronAPI.getXaiKey?.(),
         window.electronAPI.getMistralKey?.(),
+        window.electronAPI.getSarvamKey?.(),
         window.electronAPI.getOpenrouterKey?.(),
         window.electronAPI.getCortiClientId?.(),
         window.electronAPI.getCortiClientSecret?.(),
@@ -4459,6 +4636,7 @@ export async function initializeSettings(): Promise<void> {
       const hydratedSecrets = {
         ...legacyProviders,
         xaiApiKey: xai || "",
+        sarvamApiKey: sarvam || "",
         openrouterApiKey: openrouter || "",
         cortiClientId: cortiClientId || "",
         cortiClientSecret: cortiClientSecret || "",
@@ -4591,22 +4769,6 @@ export async function initializeSettings(): Promise<void> {
       );
     }
 
-    // Track what is actually registered, separately from the editable
-    // dictationKey preference so partial registrations never get persisted.
-    // May return constructor default during early startup; corrected by dictation-key-active event later.
-    try {
-      const activeKey = await window.electronAPI?.getActiveDictationKey?.();
-      if (activeKey) {
-        useSettingsStore.setState({ activeDictationKey: activeKey });
-      }
-    } catch (err) {
-      logger.warn(
-        "Failed to sync active dictation key on startup",
-        { error: (err as Error).message },
-        "settings"
-      );
-    }
-
     // Sync voice agent hotkey from main process
     try {
       const envKey = await window.electronAPI.getVoiceAgentKey?.();
@@ -4630,20 +4792,6 @@ export async function initializeSettings(): Promise<void> {
     } catch (err) {
       logger.warn(
         "Failed to sync translation hotkey on startup",
-        { error: (err as Error).message },
-        "settings"
-      );
-    }
-
-    try {
-      let envMode = await window.electronAPI.getActivationMode?.();
-      if (envMode && envMode !== state.activationMode) {
-        if (isBrowser) localStorage.setItem("activationMode", envMode);
-        useSettingsStore.setState({ activationMode: envMode });
-      }
-    } catch (err) {
-      logger.warn(
-        "Failed to sync activation mode on startup",
         { error: (err as Error).message },
         "settings"
       );
@@ -4894,6 +5042,8 @@ export async function initializeSettings(): Promise<void> {
     let value: unknown;
     if (BOOLEAN_SETTINGS.has(key)) {
       value = newValue === "true";
+    } else if (key === "meetingDetectionIgnoredApps") {
+      value = parseIgnoredApps(newValue);
     } else if (ARRAY_SETTINGS.has(key)) {
       try {
         const parsed = JSON.parse(newValue);
@@ -4914,9 +5064,13 @@ export async function initializeSettings(): Promise<void> {
         // Same whitelist as the setter — a hand-edited localStorage value
         // synced from another window must not exceed the offered durations.
         value = snapMicWarmHold(parsed);
+      } else if (key === "meetingMicChannel") {
+        value = snapMeetingMicChannel(parsed);
       } else {
         value = parsed;
       }
+    } else if (key === "sarvamMode" || key === "meetingSarvamMode" || key === "uploadSarvamMode") {
+      value = resolveSarvamMode(newValue);
     } else if (key === "emailDraftTarget") {
       value = normalizeEmailDraftTarget(newValue);
     } else if (key === "toneStyles") {
@@ -4968,17 +5122,43 @@ export async function initializeSettings(): Promise<void> {
   });
 
   // Sync settings pushed from main process (e.g., hotkey changed in control panel)
-  window.electronAPI?.onSettingUpdated?.((data: { key: string; value: unknown }) => {
+  window.electronAPI?.onSettingUpdated?.((data) => {
     const state = useSettingsStore.getState();
     if (
       data.key in state &&
       typeof (state as unknown as Record<string, unknown>)[data.key] !== "function"
     ) {
-      localStorage.setItem(
-        data.key,
-        typeof data.value === "string" ? data.value : JSON.stringify(data.value)
-      );
+      if (data.persist !== false) {
+        localStorage.setItem(
+          data.key,
+          typeof data.value === "string" ? data.value : JSON.stringify(data.value)
+        );
+      }
       useSettingsStore.setState({ [data.key]: data.value });
     }
   });
+
+  // Read the active shortcut and mode after subscribing so a fallback during
+  // hydration reaches this window without persisting the temporary values.
+  try {
+    const activeKey = await window.electronAPI?.getActiveDictationKey?.();
+    if (activeKey) useSettingsStore.setState({ activeDictationKey: activeKey });
+  } catch (err) {
+    logger.warn(
+      "Failed to sync active dictation key on startup",
+      { error: (err as Error).message },
+      "settings"
+    );
+  }
+
+  try {
+    const mode = await window.electronAPI?.getActivationMode?.();
+    if (mode) useSettingsStore.setState({ activationMode: mode });
+  } catch (err) {
+    logger.warn(
+      "Failed to sync activation mode on startup",
+      { error: (err as Error).message },
+      "settings"
+    );
+  }
 }

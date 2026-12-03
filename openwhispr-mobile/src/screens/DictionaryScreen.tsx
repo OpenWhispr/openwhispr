@@ -14,6 +14,7 @@ import { safeHaptics, formatRelativeTime } from '@/lib/utils';
 import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
 import { sharedWordKey } from '@/lib/sharedDictionaryHints';
 import { iosColor } from '@/config/colors';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 type Filter = 'all' | 'manual' | 'learned';
 type Mode = 'words' | 'snippets';
@@ -334,7 +335,9 @@ export default function DictionaryScreen() {
     <View className="flex-1 bg-systemBackground">
       <TabScreenHeader title="Dictionary" />
 
-      <ModeToggle mode={mode} onChange={setMode} />
+      <View style={readableColumn}>
+        <ModeToggle mode={mode} onChange={setMode} />
+      </View>
 
       {mode === 'snippets' ? (
         <SnippetsView />
@@ -346,7 +349,7 @@ export default function DictionaryScreen() {
             <ScrollView
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="interactive"
-              contentContainerStyle={{ paddingBottom: FAB_BOTTOM_PADDING }}
+              contentContainerStyle={[readableColumn, { paddingBottom: FAB_BOTTOM_PADDING }]}
               showsVerticalScrollIndicator={false}
             >
               <View className="mx-4 mb-3 mt-3 flex-row">

@@ -288,7 +288,11 @@ class ElevenLabsStreaming {
         reason: reason?.toString(),
         wasActive,
       });
-      this.rejectPending(providerError(C.UNAVAILABLE, ERROR_CONTEXT));
+      this.rejectPending(
+        code === 1006 || code === 1011 || code === 1012 || code === 1013
+          ? providerError(C.UNAVAILABLE, ERROR_CONTEXT)
+          : new Error(`ElevenLabs WebSocket closed before ready (code: ${code})`)
+      );
       this.emitOpenPartial();
       this.cleanup();
       if (wasActive && !this.isDisconnecting) {

@@ -119,6 +119,8 @@ import {
   groupTranscriptSegments,
   type TranscriptBlock,
 } from '@/lib/diarization/transcriptDisplay';
+import { readableColumn } from '@/components/ui/readableColumn';
+import { useReadableInset } from '@/components/ui/horizontalSafeArea';
 
 const NOTE_EDITOR_BOTTOM_PADDING = 180;
 const NOTE_EDITOR_KEYBOARD_BOTTOM_PADDING = 8;
@@ -268,6 +270,7 @@ export default function NoteEditorScreen({
   const [awaitingConnectionCheck, setAwaitingConnectionCheck] = useState(0);
   const keyboardHeight = useKeyboardHeight();
   const insets = useSafeAreaInsets();
+  const columnInset = useReadableInset();
 
   const contentRef = useRef(content);
   contentRef.current = content;
@@ -1313,6 +1316,8 @@ export default function NoteEditorScreen({
     chatEnabled && usesSegmentTranscript && !isTranscriptInProgress && !contentEmpty;
   // The tab bar is hidden on the note editor, so the pill sits on the home-indicator inset.
   const askPillBottom = insets.bottom + ASK_PILL_GAP;
+  // The pill lines up with the note's text column, which a wide window centres.
+  const askPillSide = columnInset + 20;
   // Uploads can be lectures or voice memos, so only meetings get meeting-worded shortcuts.
   const chatSuggestions = getNoteChatSuggestions(
     usesSegmentTranscript && note?.noteType !== 'upload',
@@ -1426,16 +1431,19 @@ export default function NoteEditorScreen({
           contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
-          contentContainerStyle={{
-            paddingHorizontal: 20,
-            paddingTop: 16,
-            paddingBottom:
-              keyboardHeight > 0
-                ? NOTE_EDITOR_KEYBOARD_BOTTOM_PADDING
-                : showAskPill
-                  ? askPillBottom + ASK_PILL_HEIGHT + ASK_PILL_GAP * 2
-                  : NOTE_EDITOR_BOTTOM_PADDING,
-          }}
+          contentContainerStyle={[
+            readableColumn,
+            {
+              paddingHorizontal: 20,
+              paddingTop: 16,
+              paddingBottom:
+                keyboardHeight > 0
+                  ? NOTE_EDITOR_KEYBOARD_BOTTOM_PADDING
+                  : showAskPill
+                    ? askPillBottom + ASK_PILL_HEIGHT + ASK_PILL_GAP * 2
+                    : NOTE_EDITOR_BOTTOM_PADDING,
+            },
+          ]}
         >
           <TextInput
             value={title}
@@ -1649,7 +1657,7 @@ export default function NoteEditorScreen({
           }
           style={{
             position: 'absolute',
-            right: 20,
+            right: columnInset + 20,
             bottom: FAB_BOTTOM,
             width: 56,
             height: 56,
@@ -1686,8 +1694,8 @@ export default function NoteEditorScreen({
           accessibilityHint="Opens a chat about this note"
           style={{
             position: 'absolute',
-            left: 20,
-            right: 20,
+            left: askPillSide,
+            right: askPillSide,
             bottom: askPillBottom,
             shadowColor: '#000',
             shadowOffset: { width: 0, height: 4 },

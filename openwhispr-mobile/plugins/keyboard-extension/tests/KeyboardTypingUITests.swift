@@ -83,6 +83,7 @@ private extension KeyboardViewController {
   var uiTestLabelsFaded: Bool { characterButtons.first?.labelsFaded ?? false }
   var uiTestContentHeight: CGFloat { contentHeight }
   var uiTestGeometry: KeyGeometry? { laidOutKeyGeometry() }
+  var uiTestTypingGeometry: KeyGeometry? { typingEngine?.corrector.geometry }
   func uiTestPick(_ index: Int) { handleSuggestionPicked(suggestionBar.suggestions[index]) }
   func uiTestTapEmojiKey() { handleEmojiKeyTapped() }
   var uiTestSpaceKey: UIButton? { spaceButton }
@@ -112,8 +113,6 @@ private extension KeyboardViewController {
   func uiTestSyncGeometry() {
     view.layoutIfNeeded()
     _ = loadedTypingEngine()
-    geometryWidth = 0
-    refreshLaidOutGeometry()
   }
   func uiTestTrackpad(_ step: (inout TrackpadGesture) -> TrackpadOutput) {
     applyTrackpad(step(&trackpadGesture))
@@ -135,7 +134,7 @@ private extension KeyboardViewController {
 @MainActor
 private func makeTypingKeyboard(
   language: TypingLanguage = .english, layout: KeyLayoutKind? = nil, barStyle: SuggestionBarStyle = .strip,
-  haptics: Bool = true, width: CGFloat = 402, swissFrench: Bool = false,
+  haptics: Bool = true, suggestions: Bool = true, width: CGFloat = 402, swissFrench: Bool = false,
   configure: (TestTextProxy) -> Void = { _ in }
 ) -> (KeyboardViewController, TestTextProxy, CountingKeyFeedback) {
   let defaults = KeyboardTypingTestDefaults()
@@ -147,6 +146,7 @@ private func makeTypingKeyboard(
   if let layout { TypingSettings.store(layout: layout, in: defaults) }
   defaults.set(barStyle.rawValue, forKey: TypingSettings.barStyleKey)
   defaults.set(haptics ? "1" : "0", forKey: TypingSettings.hapticsKey)
+  defaults.set(suggestions ? "1" : "0", forKey: TypingSettings.suggestionsKey)
   KeyboardViewController.typingResourcesOverride = typingResources
   let proxy = TestTextProxy()
   proxy.tracksText = true
@@ -187,6 +187,32 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     keyboard.viewDidAppear(false)
     checks.check("the typing engine is ready when the keyboard appears", !loadedEarly && keyboard.uiTestEngineLoaded)
     checks.check("and nothing is typed or suggested by loading it", proxy.inserted.isEmpty)
+  }
+
+  // A host can resize the keyboard after the typing engine has cached the key centres.
+  do {
+    let (keyboard, _, _) = makeTypingKeyboard()
+    keyboard.view.frame.size.height = 259
+    keyboard.view.layoutIfNeeded()
+    let homeKey = keyboard.uiTestKey("a")!
+    let topKey = keyboard.uiTestKey("q")!
+    let homeY = homeKey.convert(homeKey.bounds, to: keyboard.touchTestRows).midY
+    let topY = topKey.convert(topKey.bounds, to: keyboard.touchTestRows).midY
+    let face = homeKey.convert(homeKey.bounds, to: keyboard.view)
+    let hit = keyboard.view.hitTest(CGPoint(x: face.midX, y: face.midY), with: nil)
+    let geometry = keyboard.uiTestTypingGeometry
+    let engineY = geometry?.centres["a"]?.y ?? -1
+    let rowPitch = geometry?.rowPitch ?? 0
+    checks.check(
+      "typing engine follows the compressed rows (centre \(engineY) vs \(homeY), pitch \(rowPitch) vs \(homeY - topY))",
+      hit === homeKey && abs(engineY - homeY) < 0.01 && abs(rowPitch - (homeY - topY)) <= 1
+    )
+    keyboard.view.frame.size.height = keyboard.uiTestContentHeight
+    keyboard.view.layoutIfNeeded()
+    keyboard.touchTestTapLetter(0)
+    let restoredY = homeKey.convert(homeKey.bounds, to: keyboard.touchTestRows).midY
+    checks.check("typing after the host restores the height uses the restored key centres",
+                 keyboard.uiTestTypingGeometry?.centres["a"]?.y == restoredY)
   }
 
   // Autocorrect at a word boundary, and backspace taking it back.
@@ -357,11 +383,60 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     let (strip, _, _) = makeTypingKeyboard()
     let (row, _, _) = makeTypingKeyboard(barStyle: .row)
     checks.check("row style is one row taller", abs(row.uiTestContentHeight - strip.uiTestContentHeight - 36) < 0.5)
+    let rowTop = row.uiTestBarFrame.minY
+    checks.check("suggestion row keeps the same top padding as the dictation pill",
+                 rowTop > 0 && abs(rowTop - strip.uiTestPillFrame.minY) < 0.5)
     let restPill = row.uiTestPillFrame
     row.uiTestType("Hel")
     row.view.layoutIfNeeded()
     checks.check("row style keeps the full pill while typing", abs(row.uiTestPillFrame.width - restPill.width) < 0.5)
     checks.check("row style shows suggestions", !row.uiTestSuggestions.isEmpty)
+  }
+
+  // Word suggestions off: no strip, the pill keeps its place, autocorrect still works.
+  do {
+    checks.check("a missing suggestions key keeps suggestions on", TypingSettings(defaults: KeyboardTypingTestDefaults()).suggestionsEnabled)
+    let (keyboard, _, _) = makeTypingKeyboard(suggestions: false)
+    let restPill = keyboard.uiTestPillFrame
+    keyboard.uiTestType("Hel")
+    keyboard.view.layoutIfNeeded()
+    checks.check(
+      "suggestions off: pill stays full while typing",
+      !keyboard.uiTestStripShowsSuggestions && abs(keyboard.uiTestPillFrame.width - restPill.width) < 0.5
+        && abs(keyboard.uiTestPillFrame.midX - restPill.midX) < 0.5
+    )
+    let (correcting, correctingProxy, _) = makeTypingKeyboard(suggestions: false)
+    correcting.uiTestType("Teh ")
+    checks.check(
+      "suggestions off: autocorrect still applies (got \(correctingProxy.documentContextBeforeInput ?? "nil"))",
+      correctingProxy.documentContextBeforeInput == "The "
+    )
+    correcting.touchTestTapDelete()
+    checks.check(
+      "suggestions off: backspace undoes the correction (got \(correctingProxy.documentContextBeforeInput ?? "nil"))",
+      correctingProxy.documentContextBeforeInput == "Teh "
+    )
+    let (strip, _, _) = makeTypingKeyboard()
+    let (row, _, _) = makeTypingKeyboard(barStyle: .row, suggestions: false)
+    checks.check(
+      "row style with suggestions off adds no row",
+      abs(row.uiTestContentHeight - strip.uiTestContentHeight) < 0.5
+        && abs(row.uiTestPillFrame.minY - strip.uiTestPillFrame.minY) < 0.5
+    )
+
+    let (live, _, _) = makeTypingKeyboard()
+    let livePill = live.uiTestPillFrame
+    live.uiTestType("Hel")
+    live.view.layoutIfNeeded()
+    let shownBefore = live.uiTestStripShowsSuggestions
+    live.typingPreferencesOverride?.defaults.set("0", forKey: TypingSettings.suggestionsKey)
+    live.viewWillAppear(false)
+    live.view.layoutIfNeeded()
+    checks.check(
+      "turning suggestions off mid-word hides the strip and restores the pill",
+      shownBefore && !live.uiTestStripShowsSuggestions && abs(live.uiTestPillFrame.width - livePill.width) < 0.5
+        && abs(live.uiTestPillFrame.midX - livePill.midX) < 0.5
+    )
   }
 
   // Fields that ask for no help get none.

@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "辨識並標記發言者",
         "description": "關閉後，逐字稿會顯示「你」和「其他人」"
+      },
+      "micChannel": {
+        "title": "麥克風聲道",
+        "description": "麥克風在音訊介面上插入的輸入孔。如果筆記錄音聽不到接在第二個輸入孔的麥克風，請選擇輸入 2。",
+        "input1": "輸入 1",
+        "input2": "輸入 2"
       }
     }
   },
@@ -127,6 +133,7 @@
       "holdNeedsReleaseKey": "按住說話需要 macOS 能偵測到放開的按鍵：Globe、右側 Option 之類的右側按鍵，或帶修飾鍵的快速鍵。點按可用於任何按鍵。",
       "holdNeedsRegularKey": "要使用按住模式，請在快捷鍵中加入一個一般按鍵，例如 Control+Alt+Space。桌面環境無法偵測僅按住修飾鍵的操作。",
       "holdNeedsGnomePortal": "要使用按住模式，GNOME 需要全域快捷鍵入口（GNOME 48 及更新版本內建）。點按不需要它。",
+      "holdKeyNotRecognized": "要使用按住模式，請選擇其他快捷鍵：OpenWhispr 的按鍵監聽程式無法辨識「{{hotkey}}」中的某個按鍵。點按可以使用此快捷鍵。",
       "registrationFailed": "無法註冊「{{hotkey}}」。可能已被其他應用程式使用。",
       "windowsKeyListenerMissing": "「{{hotkey}}」需要 Windows 按鍵監聽程式，但此安裝中缺少該元件。請選擇包含一般按鍵的快捷鍵。",
       "updateFailedCheckFormat": "無法將快速鍵更新為「{{hotkey}}」。請檢查格式是否有效。",
@@ -164,7 +171,8 @@
     "close": "關閉"
   },
   "windows": {
-    "pttUnavailable": "OpenWhispr 按鍵監聽程式無法使用。"
+    "pttUnavailable": "OpenWhispr 按鍵監聽程式無法使用。",
+    "listenerBlocked": "Windows 封鎖了 OpenWhispr 按鍵監聽程式，防毒軟體可能會這樣做。在重新啟動 OpenWhispr 之前，聽寫將以點按模式使用 \"{{hotkey}}\"，按住模式和僅含修飾鍵的快捷鍵皆已停用。"
   },
   "common": {
     "continue": "繼續",
@@ -414,6 +422,8 @@
           "endpointNotFound": "這個端點未提供相容 OpenAI 的模型清單。",
           "transcriptionEndpointNotFound": "此位址不接受轉錄請求。",
           "modelNotFound": "所選模型無法從此服務商取得。",
+          "sarvamSeatBudgetExhausted": "你的 Sarvam AI 席位已達支出上限。請提高上限後再繼續。",
+          "sarvamNoCredits": "你的 Sarvam AI 帳戶已沒有餘額。請儲值後再繼續。",
           "providerStatus": "服務商回傳了狀態碼 {{status}}。",
           "timeout": "連線測試逾時。",
           "network": "無法連上服務商。",
@@ -465,6 +475,7 @@
         "line": {
           "requiredByOrganization": "你的組織要求使用",
           "organizationModelsUnrunnable": "你的組織核准的模型都無法在此電腦上執行",
+          "languageNotLocal": "Whisper 無法轉寫{{languages}}，因此會自行偵測語言。Sarvam AI 等雲端服務供應商支援更多語言。",
           "offToFit": "已關閉，以符合這台電腦的可用空間",
           "failed": "無法下載。請檢查網路連線後重試"
         },
@@ -949,7 +960,9 @@
     "modelCard": "模型卡",
     "deleteModel": {
       "title": "刪除模型",
-      "description": "確定要刪除此模型嗎？如果之後要使用，需要重新下載。"
+      "description": "確定要刪除此模型嗎？如果之後要使用，需要重新下載。",
+      "recordingInProgress": "請先停止錄音，再刪除錄音正在使用的模型。",
+      "usedByNoteRecording": "筆記錄音使用 {{model}}。刪除後，你需要在下次錄音前選擇其他轉錄方式。"
     },
     "parakeet": {
       "multilingual": "25 種語言",
@@ -982,6 +995,14 @@
       "transportNote": "Tinfoil 串流轉錄使用 Voxtral Mini 4B，批次轉錄使用 Voxtral Small 24B。",
       "docsLink": "查看文件"
     },
+    "sarvam": {
+      "outputMode": "輸出模式",
+      "codemix": "混合語言（英文單字保留拉丁字母）",
+      "transcribe": "以原語言轉錄",
+      "verbatim": "逐字轉錄",
+      "translate": "翻譯成英文",
+      "translit": "轉寫為拉丁字母"
+    },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr 會將詞典中符合條件的詞條傳送給 ElevenLabs。包含這些詞條時，ElevenLabs 會加收 20% 的費用。"
     },
@@ -998,14 +1019,20 @@
         "screenContextSkipped": "已略過螢幕內容",
         "cloudLimitReached": "已達本週雲端上限",
         "providerRateLimited": "服務商速率限制",
-        "outOfCredits": "餘額不足"
+        "outOfCredits": "餘額不足",
+        "micPermissionDenied": "麥克風存取遭拒",
+        "micNotFound": "找不到麥克風",
+        "micInUse": "麥克風正在使用中",
+        "micMuted": "麥克風已靜音"
       },
       "fallback": {
         "title": "備援模式",
         "description": "本機 Whisper 失敗，已改用 OpenAI API。"
       },
       "errorActions": {
-        "viewTranscript": "查看轉錄"
+        "viewTranscript": "查看轉錄",
+        "openSoundSettings": "聲音設定",
+        "soundSettingsFailed": "無法開啟設定"
       },
       "noAudio": {
         "title": "我們沒聽清楚",
@@ -1015,6 +1042,16 @@
         "title": "指令未獲回應",
         "description": "處理完成前帳戶已切換。其轉錄內容儲存在你說出它時所用帳戶的歷史紀錄中。",
         "descriptionNotSaved": "處理完成前帳戶已切換。請再說一次，以便現在提問。"
+      },
+      "commandWorkspaceChanged": {
+        "title": "指令未獲回應",
+        "description": "助理回應前，你的帳戶或工作區已切換。請再說一次，以便現在提問。"
+      },
+      "workspaceChanged": {
+        "title": "聽寫已停止",
+        "description": "你在聽寫時帳戶或工作區已切換。",
+        "descriptionSaved": "你在聽寫時帳戶或工作區已切換。其轉錄內容儲存在你的歷史紀錄中。",
+        "descriptionAudioSaved": "你在聽寫時帳戶或工作區已切換。你的錄音已儲存在歷史紀錄中，可稍後重試。"
       },
       "micDisconnected": {
         "title": "麥克風已中斷",
@@ -1049,7 +1086,12 @@
         "providerKeyMissing": "尚未為您的轉錄服務商設定 API 金鑰。請在「設定 → 語音轉文字」中新增。",
         "cleanupTruncated": "AI 模型的輸出長度達到上限，未能完成聽寫清理。",
         "cleanupDuplicated": "AI 清理重複了轉錄內容。已保留原始文字。",
-        "cleanupEmptyReply": "AI 模型傳回空白回應，沒有產生清理後的文字。"
+        "cleanupEmptyReply": "AI 模型傳回空白回應，沒有產生清理後的文字。",
+        "micPermissionDenied": "請在系統設定中授予麥克風權限，然後再試一次。",
+        "micNotFound": "未偵測到麥克風。請連接麥克風後再試一次。",
+        "micInUse": "麥克風正由其他應用程式使用中。請關閉其他應用程式後再試一次。",
+        "micInUseWindows": "請關閉正在使用麥克風的應用程式後再試一次。若要避免應用程式獨佔麥克風，請開啟 Windows 設定 → 系統 → 音效 → 更多音效設定（Windows 10 為「音效控制台」）→ 錄製。在麥克風的「內容 → 進階」中，取消勾選允許應用程式獨佔控制此裝置的選項。套用變更、關閉音效視窗並返回文字輸入欄位後，再試一次。",
+        "micMuted": "您的麥克風一直處於靜音狀態，未收到任何音訊。請檢查聲音輸入設定後再試一次。"
       },
       "translationFallback": {
         "unreachableTitle": "翻譯無法使用",
@@ -1998,6 +2040,9 @@
       },
       "hotkey": {
         "activationMode": "啟用模式",
+        "gnomeHoldReleaseHint": "如果放開按鍵後錄音沒有停止，請先放開 {{key}}，再放開其他鍵。",
+        "gnomeHoldSetupTitle": "無論以什麼順序放開按鍵都能停止錄音",
+        "gnomeHoldSetupDescription": "取得鍵盤輸入裝置的存取權限後，無論先放開哪個鍵，錄音都會停止。",
         "description": "用來開始和停止語音輸入的組合鍵",
         "resetToDefault": "重置為 {{hotkey}}",
         "title": "語音輸入快捷鍵",
@@ -2039,6 +2084,9 @@
         "disableAllDescription": "靜音除錯誤訊息外的所有內容",
         "meetingDetection": "會議偵測",
         "meetingDetectionDescription": "偵測到會議時通知您以便開始錄音",
+        "ignoredApps": "已忽略的應用程式",
+        "ignoredAppsDescription": "這些應用程式使用麥克風時，會議偵測不會提示",
+        "stopIgnoringApp": "取消忽略",
         "calendarReminders": "行事曆提醒",
         "calendarRemindersDescription": "預定會議即將開始時通知您"
       },
@@ -2353,6 +2401,7 @@
         "modelsReady": "模型已就緒",
         "deleteModels": "刪除模型"
       },
+      "fourierEnglishPilot": "選擇英文且辭典為空時，會在錄音結束後轉錄。",
       "transcriptionPreview": "即時轉錄預覽",
       "transcriptionPreviewDescription": "在浮動視窗中顯示轉錄結果，再進行文字整理",
       "aec": {
@@ -3476,6 +3525,8 @@
         "openai_whisper_1": "原始 Whisper 模型",
         "groq_whisper_large_v3_turbo": "216 倍即時速度",
         "groq_whisper_large_v3": "Large v3 模型，快速且精準",
+        "sarvam_v4": "支援 22 種印度語言、全球英語口音和詞典提示",
+        "sarvam_v3": "支援 22 種印度語言和印度英語",
         "mistral_voxtral_mini_latest": "快速多語言轉錄",
         "gemini_3_5_transcribe": "Google Gemini 語音轉文字",
         "elevenlabs_scribe_v3": "最精準的多語言轉錄",
@@ -3915,6 +3966,9 @@
       "transcriptEmptyTitle": "尚無轉錄",
       "transcriptEmptyDescription": "開始錄音後，所說的一切都會顯示在這裡。",
       "startRecording": "開始錄製",
+      "retryingConnection": "正在重新連線以開始轉錄…",
+      "connectionStartFailed": "無法開始轉錄。請檢查網路連線後再試一次。",
+      "retryConnection": "重新連線",
       "generateSummary": "產生 AI 摘要",
       "generateWithTemplate": "使用{{template}}產生",
       "startWriting": "開始撰寫...",
@@ -4187,6 +4241,21 @@
       "disabledByOrg": "您的組織已停用音訊上傳。"
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "選擇這篇筆記的轉錄方式",
+        "missing": "{{model}} 已解除安裝。錄音尚未開始。",
+        "availableAgain": "{{model}} 已恢復可用。錄音尚未開始。",
+        "inventoryError": "無法檢查已安裝的模型。錄音尚未開始。",
+        "installedModels": "已安裝的模型",
+        "languages": "支援的語言數：{{total}}",
+        "recordWith": "使用 {{model}} 錄音",
+        "dictation": "已安裝並用於聽寫。往後的筆記錄音將使用這個模型。",
+        "local": "已安裝。往後的筆記錄音將使用這個模型。",
+        "cloud": "這次錄音使用雲端轉錄",
+        "cloudDisclosure": "這次錄音的音訊將傳送至 OpenWhispr 進行轉錄。",
+        "download": "下載本機模型",
+        "choose": "選擇轉錄方式"
+      },
       "title": "會議筆記",
       "description": "轉錄與結構化摘要",
       "back": "返回",
@@ -4199,6 +4268,12 @@
       "systemAudioSilent": {
         "title": "尚未偵測到會議音訊",
         "description": "到目前為止，只有您的麥克風收到聲音。正在進行視訊通話？請檢查會議音訊是否正在此電腦上播放且未被靜音。正在進行現場錄音？您可以忽略此提示——您的麥克風會收錄房間內的聲音。"
+      },
+      "micInput2": {
+        "title": "您的麥克風可能接在輸入 2",
+        "description": "輸入 1 沒有聲音，而輸入 2 偵測到語音。要將筆記錄音切換到輸入 2 嗎？",
+        "switch": "切換到輸入 2",
+        "keep": "保留輸入 1"
       },
       "systemAudioInterrupted": {
         "title": "會議音訊已中斷",
@@ -4218,6 +4293,8 @@
       "internalAttendeesQuestion": "這場會議的所有參與者都屬於你的組織嗎？",
       "internalAttendeesConfirm": "是，開始",
       "recordingDisabledByOrg": "您的組織已停用會議錄音。",
+      "stoppedSarvamKeyChanged": "Sarvam API 金鑰已變更，錄製已停止。",
+      "noteUnavailable": "此筆記已無法使用，因此未開始錄製。",
       "stoppedAccountChanged": "由於您已登出或切換了帳號，錄音已停止。",
       "stoppedPolicyUnresolved": "由於無法檢查您的組織設定，錄音已停止。",
       "stoppedWorkspaceChanged": "由於您切換了工作區，錄音已停止。",
@@ -4455,6 +4532,7 @@
         "finalizing": "正在完成發言者辨識…",
         "justYou": "只有你",
         "assumedHint": "預設 2 人——如有更多請調整",
+        "assumedHintAuto": "預設 2 人——更多發言者會自動辨識",
         "speakersLabel": "發言人數",
         "labelToggle": "標記發言者",
         "toggleAria": "切換此錄音的發言者辨識",
@@ -4983,6 +5061,8 @@
     "redownloadNeededDescription": "此版本的 OpenWhispr 無法使用已安裝的 GPU 加速包。請重新下載以重新啟用 GPU 加速。",
     "redownloadButton": "重新下載 GPU 加速包",
     "downloadFailed": "無法下載 GPU 加速包。",
+    "removeFailed": "無法移除所有 {{backend}} 檔案，因此已關閉 {{backend}} 加速。如需釋放空間，請結束 OpenWhispr 並刪除此資料夾：",
+    "blockedByWindows": "Windows 已封鎖此檔案。智慧型應用程式控制、應用程式控制原則或防毒軟體可能會封鎖下載的 GPU 加速包。",
     "remove": "移除",
     "dismiss": "暫時不要",
     "cancel": "取消"
@@ -4992,6 +5072,9 @@
       "hotkeyChanged": {
         "title": "快捷鍵已變更",
         "description": "\"{{original}}\" 無法使用，已改用 \"{{fallback}}\"。您可以在設定中變更。"
+      },
+      "keyListenerBlocked": {
+        "title": "按鍵監聽程式已被封鎖"
       },
       "hotkeyUnavailable": {
         "title": "快捷鍵無法使用",
@@ -5255,7 +5338,8 @@
       "transcriptionFailed": "無法轉寫",
       "micUnavailable": "無法開啟麥克風",
       "regenerateFailed": "無法重新產生回答",
-      "dictationActive": "聽寫正在使用麥克風"
+      "dictationActive": "聽寫正在使用麥克風",
+      "answerAgain": "請重新回答這個問題"
     },
     "composer": {
       "placeholder": "說出或輸入你的問題…",
@@ -6345,7 +6429,7 @@
     "openSettings": "打開系統設定",
     "connectCalendar": "連接您的日曆",
     "connectCalendarDescription": "無需離開 OpenWhispr 即可查看並加入您的會議。",
-    "connectCalendarButton": "連接日曆"
+    "finishInBrowser": "請在瀏覽器中完成連結…"
   },
   "notesView": {
     "searchPlaceholder": "搜尋筆記…",
@@ -6838,6 +6922,7 @@
     "start": "開始記錄",
     "join": "加入並轉錄",
     "joinOnly": "加入會議",
+    "ignoreApp": "不是會議？不再為 {{app}} 詢問",
     "folders": {
       "choose": "選擇會議資料夾",
       "search": "搜尋資料夾",
@@ -6892,6 +6977,8 @@
     "noResponse": "未能收到 {{provider}} 的回應。請檢查你的 API 金鑰和網路連線。",
     "unknown": "{{provider}} 回傳了意外的錯誤。",
     "keyMissing": "尚未為 {{provider}} 設定 API 金鑰。請在「設定 → 語言模型」中新增。",
+    "credentialChanged": "轉寫完成前，{{provider}} API 金鑰已變更。請重試以使用新金鑰。",
+    "settingsChanged": "轉寫完成前，轉寫設定已變更。請重試。",
     "selfHosted": {
       "authFailed": "你的伺服器拒絕了 API 金鑰。",
       "accessDenied": "你的伺服器拒絕存取。該金鑰可能不包含此模型。",

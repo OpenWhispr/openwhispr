@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "Identificar y etiquetar participantes",
         "description": "Cuando está desactivado, las transcripciones muestran \"Tú\" y \"Otros\""
+      },
+      "micChannel": {
+        "title": "Canal del micrófono",
+        "description": "La entrada de la interfaz de audio a la que está conectado tu micrófono. Elige Entrada 2 si la grabación de notas no oye nada de un micrófono conectado a la segunda entrada.",
+        "input1": "Entrada 1",
+        "input2": "Entrada 2"
       }
     }
   },
@@ -127,6 +133,7 @@
       "holdNeedsReleaseKey": "Mantener para hablar necesita una tecla cuya liberación macOS pueda detectar: Globo, una tecla derecha como Opción derecha o un atajo con modificador. Pulsar funciona con cualquier tecla.",
       "holdNeedsRegularKey": "Para usar Mantener, añade una tecla normal al atajo, como Control+Alt+Space. Tu escritorio no puede detectar cuándo mantienes pulsadas solo teclas modificadoras.",
       "holdNeedsGnomePortal": "Para usar Mantener, GNOME necesita su portal de atajos globales, incluido desde GNOME 48. Pulsar funciona sin él.",
+      "holdKeyNotRecognized": "Para usar Mantener, elige otro atajo: el detector de teclas de OpenWhispr no reconoce una tecla de \"{{hotkey}}\". Pulsar funciona con él.",
       "registrationFailed": "No se pudo registrar \"{{hotkey}}\". Puede estar en uso por otra aplicación.",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" necesita el detector de teclas de Windows, que falta en esta instalación. Elige un atajo con una tecla normal.",
       "updateFailedCheckFormat": "No se pudo actualizar el atajo a \"{{hotkey}}\". Comprueba que el formato sea válido.",
@@ -164,7 +171,8 @@
     "close": "Cerrar"
   },
   "windows": {
-    "pttUnavailable": "El detector de teclas de OpenWhispr no está disponible."
+    "pttUnavailable": "El detector de teclas de OpenWhispr no está disponible.",
+    "listenerBlocked": "Windows bloqueó el detector de teclas de OpenWhispr, algo que puede hacer el software antivirus. Hasta que reinicies OpenWhispr, el dictado usa \"{{hotkey}}\" en modo Pulsar, y Mantener y los atajos de solo modificadores están desactivados."
   },
   "common": {
     "continue": "Continuar",
@@ -414,6 +422,8 @@
           "endpointNotFound": "El endpoint no expone una lista de modelos compatible con OpenAI.",
           "transcriptionEndpointNotFound": "Esta dirección no acepta transcripciones.",
           "modelNotFound": "El modelo seleccionado no está disponible en este proveedor.",
+          "sarvamSeatBudgetExhausted": "Has alcanzado el límite de gasto de tu puesto en Sarvam AI. Auméntalo para continuar.",
+          "sarvamNoCredits": "Tu cuenta de Sarvam AI no tiene créditos. Añade créditos para continuar.",
           "providerStatus": "El proveedor devolvió el estado {{status}}.",
           "timeout": "La prueba de conexión agotó el tiempo de espera.",
           "network": "No se pudo contactar con el proveedor.",
@@ -465,6 +475,7 @@
         "line": {
           "requiredByOrganization": "Exigido por tu organización",
           "organizationModelsUnrunnable": "Ninguno de los modelos aprobados por tu organización funciona en este equipo",
+          "languageNotLocal": "Whisper no transcribe {{languages}}, así que detecta el idioma por sí mismo. Los proveedores en la nube como Sarvam AI admiten más idiomas.",
           "offToFit": "Desactivado para que quepa en el espacio libre de este equipo",
           "failed": "No se pudo descargar. Comprueba tu conexión y reinténtalo"
         },
@@ -949,7 +960,9 @@
     "modelCard": "Ficha del modelo",
     "deleteModel": {
       "title": "Eliminar modelo",
-      "description": "¿Seguro que quieres eliminar este modelo? Tendrás que descargarlo otra vez para usarlo."
+      "description": "¿Seguro que quieres eliminar este modelo? Tendrás que descargarlo otra vez para usarlo.",
+      "recordingInProgress": "Detén la grabación antes de eliminar el modelo que está usando.",
+      "usedByNoteRecording": "La grabación de notas usa {{model}}. Si lo eliminas, tendrás que elegir otra opción de transcripción antes de tu próxima grabación."
     },
     "parakeet": {
       "multilingual": "25 idiomas",
@@ -982,6 +995,14 @@
       "transportNote": "Tinfoil transmite con Voxtral Mini 4B y procesa por lotes con Voxtral Small 24B.",
       "docsLink": "Ver la documentación"
     },
+    "sarvam": {
+      "outputMode": "Modo de salida",
+      "codemix": "Idiomas mezclados (conservar las palabras en inglés en alfabeto latino)",
+      "transcribe": "Transcribir en el idioma hablado",
+      "verbatim": "Transcribir literalmente",
+      "translate": "Traducir al inglés",
+      "translit": "Transliterar al alfabeto latino"
+    },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr envía a ElevenLabs las palabras compatibles de tu diccionario. ElevenLabs cobra un 20 % más cuando se incluyen estas palabras."
     },
@@ -998,14 +1019,20 @@
         "screenContextSkipped": "Contexto de pantalla omitido",
         "cloudLimitReached": "Límite semanal de la nube alcanzado",
         "providerRateLimited": "Límite de tasa del proveedor",
-        "outOfCredits": "Sin créditos"
+        "outOfCredits": "Sin créditos",
+        "micPermissionDenied": "Acceso al micrófono denegado",
+        "micNotFound": "No se encontró ningún micrófono",
+        "micInUse": "Micrófono en uso",
+        "micMuted": "Micrófono silenciado"
       },
       "fallback": {
         "title": "Modo de respaldo",
         "description": "Whisper local falló. Se usó la API de OpenAI."
       },
       "errorActions": {
-        "viewTranscript": "Ver transcripción"
+        "viewTranscript": "Ver transcripción",
+        "openSoundSettings": "Configuración de sonido",
+        "soundSettingsFailed": "No se pudo abrir"
       },
       "noAudio": {
         "title": "No hemos entendido eso",
@@ -1015,6 +1042,16 @@
         "title": "Comando sin responder",
         "description": "La cuenta cambió antes de que terminara. Su transcripción está en el historial de la cuenta con la que lo dijiste.",
         "descriptionNotSaved": "La cuenta cambió antes de que terminara. Dilo de nuevo para preguntar ahora."
+      },
+      "commandWorkspaceChanged": {
+        "title": "Comando sin responder",
+        "description": "Tu cuenta o espacio de trabajo cambió antes de que el asistente pudiera responder. Dilo de nuevo para preguntar ahora."
+      },
+      "workspaceChanged": {
+        "title": "Dictado detenido",
+        "description": "Tu cuenta o espacio de trabajo cambió mientras dictabas.",
+        "descriptionSaved": "Tu cuenta o espacio de trabajo cambió mientras dictabas. Su transcripción está en tu historial.",
+        "descriptionAudioSaved": "Tu cuenta o espacio de trabajo cambió mientras dictabas. Tu grabación se guardó en tu historial para volver a intentarlo."
       },
       "micDisconnected": {
         "title": "Micrófono desconectado",
@@ -1049,7 +1086,12 @@
         "providerKeyMissing": "No hay ninguna clave de API configurada para tu proveedor de transcripción. Añádela en Ajustes → Conversión de voz a texto.",
         "cleanupTruncated": "El modelo de IA se quedó sin espacio antes de terminar de limpiar tu dictado.",
         "cleanupDuplicated": "La limpieza con IA repitió la transcripción. Se conservó el texto original.",
-        "cleanupEmptyReply": "El modelo de IA devolvió una respuesta vacía en lugar del dictado limpio."
+        "cleanupEmptyReply": "El modelo de IA devolvió una respuesta vacía en lugar del dictado limpio.",
+        "micPermissionDenied": "Concede permiso de micrófono en la configuración del sistema e inténtalo de nuevo.",
+        "micNotFound": "No se detectó ningún micrófono. Conecta un micrófono e inténtalo de nuevo.",
+        "micInUse": "Otra aplicación está usando el micrófono. Cierra las demás aplicaciones e inténtalo de nuevo.",
+        "micInUseWindows": "Cierra la aplicación que usa el micrófono y vuelve a intentarlo. Para impedir el control exclusivo, abre Configuración → Sistema → Sonido → Más opciones de configuración de sonido (Panel de control de sonido en Windows 10) → Grabar. En las propiedades del micrófono, abre Opciones avanzadas y desmarca «Permitir que las aplicaciones tomen el control exclusivo de este dispositivo». Aplica el cambio, cierra Sonido y vuelve al campo de texto antes de reintentar.",
+        "micMuted": "Tus micrófonos siguieron silenciados y no captaron audio. Revisa la configuración de entrada de sonido e inténtalo de nuevo."
       },
       "translationFallback": {
         "unreachableTitle": "Traducción no disponible",
@@ -2050,6 +2092,9 @@
       },
       "hotkey": {
         "activationMode": "Modo de activación",
+        "gnomeHoldReleaseHint": "Si la grabación no se detiene al soltar las teclas, suelta {{key}} antes que las demás.",
+        "gnomeHoldSetupTitle": "La grabación puede detenerse sin importar el orden de las teclas",
+        "gnomeHoldSetupDescription": "Con acceso a los dispositivos de entrada del teclado, la grabación se detiene sin importar qué tecla sueltes primero.",
         "description": "La combinación de teclas que inicia y detiene el dictado por voz",
         "resetToDefault": "Restablecer a {{hotkey}}",
         "title": "Atajo de dictado",
@@ -2091,6 +2136,9 @@
         "disableAllDescription": "Silenciar todo excepto los mensajes de error",
         "meetingDetection": "Detección de reuniones",
         "meetingDetectionDescription": "Notificar cuando se detecta una reunión para iniciar la grabación",
+        "ignoredApps": "Apps ignoradas",
+        "ignoredAppsDescription": "La detección de reuniones no avisa cuando estas apps usan el micrófono",
+        "stopIgnoringApp": "Dejar de ignorar",
         "calendarReminders": "Recordatorios del calendario",
         "calendarRemindersDescription": "Notificar cuando una reunión programada está a punto de comenzar"
       },
@@ -2405,6 +2453,7 @@
         "modelsReady": "Modelos listos",
         "deleteModels": "Eliminar modelos"
       },
+      "fourierEnglishPilot": "Transcribe al terminar la grabación si el idioma seleccionado es inglés y el diccionario está vacío.",
       "transcriptionPreview": "Vista previa en vivo",
       "transcriptionPreviewDescription": "Mostrar transcripción en una ventana flotante antes de la corrección",
       "aec": {
@@ -3529,6 +3578,8 @@
         "openai_whisper_1": "Modelo Whisper original",
         "groq_whisper_large_v3": "Reconocimiento de voz de alta precisión",
         "groq_whisper_large_v3_turbo": "Velocidad 216x en tiempo real",
+        "sarvam_v4": "22 idiomas de la India, inglés global y términos del diccionario",
+        "sarvam_v3": "22 idiomas de la India e inglés de la India",
         "mistral_voxtral_mini_latest": "Transcripción multilingüe rápida",
         "gemini_3_5_transcribe": "Voz a texto con Gemini de Google",
         "elevenlabs_scribe_v3": "La transcripción multilingüe más precisa",
@@ -3968,6 +4019,9 @@
       "transcriptEmptyTitle": "Aún no hay transcripción",
       "transcriptEmptyDescription": "Inicia una grabación y todo lo que se diga aparecerá aquí.",
       "startRecording": "Empezar a grabar",
+      "retryingConnection": "Reconectando para iniciar la transcripción…",
+      "connectionStartFailed": "No se pudo iniciar la transcripción. Comprueba la conexión e inténtalo de nuevo.",
+      "retryConnection": "Volver a conectar",
       "generateSummary": "Generar resumen con IA",
       "generateWithTemplate": "Generar con {{template}}",
       "startWriting": "Comienza a escribir...",
@@ -4240,6 +4294,21 @@
       "disabledByOrg": "Tu organización ha desactivado la carga de audio."
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "Elige cómo transcribir esta nota",
+        "missing": "{{model}} ya no está instalado. La grabación aún no ha comenzado.",
+        "availableAgain": "{{model}} vuelve a estar disponible. La grabación aún no ha comenzado.",
+        "inventoryError": "No se han podido comprobar los modelos instalados. La grabación aún no ha comenzado.",
+        "installedModels": "Modelos instalados",
+        "languages": "Idiomas compatibles: {{total}}",
+        "recordWith": "Grabar con {{model}}",
+        "dictation": "Ya está instalado y se usa para el dictado. Será tu modelo para la grabación de notas.",
+        "local": "Ya está instalado. Será tu modelo para la grabación de notas.",
+        "cloud": "Usar la nube para esta grabación",
+        "cloudDisclosure": "El audio de esta grabación se enviará a OpenWhispr para su transcripción.",
+        "download": "Descargar un modelo local",
+        "choose": "Elegir transcripción"
+      },
       "title": "Notas de reunión",
       "description": "Transcripciones y resúmenes estructurados",
       "back": "Atrás",
@@ -4252,6 +4321,12 @@
       "systemAudioSilent": {
         "title": "Aún no se detecta el audio de la reunión",
         "description": "Hasta ahora solo tu micrófono ha captado sonido. ¿Estás en una videollamada? Comprueba que el audio de la reunión se reproduce en este equipo y no está silenciado. ¿Estás grabando en persona? Puedes ignorar este aviso: tu micrófono capta la sala."
+      },
+      "micInput2": {
+        "title": "Puede que tu micrófono esté en la Entrada 2",
+        "description": "La Entrada 1 está en silencio mientras la Entrada 2 capta voz. ¿Cambiar la grabación de notas a la Entrada 2?",
+        "switch": "Cambiar a Entrada 2",
+        "keep": "Mantener Entrada 1"
       },
       "systemAudioInterrupted": {
         "title": "Audio de la reunión interrumpido",
@@ -4271,6 +4346,8 @@
       "internalAttendeesQuestion": "¿Todas las personas de esta reunión pertenecen a tu organización?",
       "internalAttendeesConfirm": "Sí, empezar",
       "recordingDisabledByOrg": "Tu organización ha desactivado la grabación de reuniones.",
+      "stoppedSarvamKeyChanged": "La grabación se detuvo porque cambió la clave de API de Sarvam.",
+      "noteUnavailable": "Esta nota ya no está disponible, así que la grabación no se inició.",
       "stoppedAccountChanged": "La grabación se detuvo porque cerraste sesión o cambiaste de cuenta.",
       "stoppedPolicyUnresolved": "La grabación se detuvo porque no se pudieron comprobar los ajustes de tu organización.",
       "stoppedWorkspaceChanged": "La grabación se detuvo porque cambiaste de espacio de trabajo.",
@@ -4508,6 +4585,7 @@
         "finalizing": "Finalizando participantes…",
         "justYou": "Solo tú",
         "assumedHint": "se asumen 2 — ajústalo si hay más",
+        "assumedHintAuto": "se asumen 2 — los demás se detectan automáticamente",
         "speakersLabel": "Participantes",
         "labelToggle": "Etiquetar participantes",
         "toggleAria": "Alternar identificación de participantes para esta grabación",
@@ -5057,6 +5135,8 @@
     "redownloadNeededDescription": "Esta versión de OpenWhispr no puede usar tu paquete GPU instalado. Vuelve a descargarlo para volver a activar la aceleración GPU.",
     "redownloadButton": "Volver a descargar el paquete GPU",
     "downloadFailed": "No se pudo descargar el paquete GPU.",
+    "removeFailed": "No se pudieron eliminar todos los archivos de {{backend}}, así que la aceleración {{backend}} está desactivada. Para liberar espacio, cierra OpenWhispr y elimina esta carpeta:",
+    "blockedByWindows": "Windows bloqueó este archivo. El Control inteligente de aplicaciones, una directiva de control de aplicaciones o un antivirus pueden bloquear los paquetes GPU descargados.",
     "remove": "Eliminar",
     "dismiss": "Ahora no",
     "cancel": "Cancelar"
@@ -5066,6 +5146,9 @@
       "hotkeyChanged": {
         "title": "Atajo cambiado",
         "description": "\"{{original}}\" no estaba disponible. Se usará \"{{fallback}}\" en su lugar. Puedes cambiarlo en Configuración."
+      },
+      "keyListenerBlocked": {
+        "title": "Detector de teclas bloqueado"
       },
       "hotkeyUnavailable": {
         "title": "Atajo no disponible",
@@ -5329,7 +5412,8 @@
       "transcriptionFailed": "No se pudo transcribir",
       "micUnavailable": "No se pudo abrir el micrófono",
       "regenerateFailed": "No se pudo regenerar la respuesta",
-      "dictationActive": "El dictado está usando el micrófono"
+      "dictationActive": "El dictado está usando el micrófono",
+      "answerAgain": "Vuelve a responder esta pregunta"
     },
     "composer": {
       "placeholder": "Dicta o escribe tu pregunta…",
@@ -6419,7 +6503,7 @@
     "openSettings": "Abrir Ajustes del Sistema",
     "connectCalendar": "Conecta tu calendario",
     "connectCalendarDescription": "Ve tus reuniones y únete a ellas sin salir de OpenWhispr.",
-    "connectCalendarButton": "Conectar calendario"
+    "finishInBrowser": "Termina de conectar en tu navegador…"
   },
   "notesView": {
     "searchPlaceholder": "Buscar notas…",
@@ -6860,6 +6944,7 @@
     "start": "Tomar notas",
     "join": "Unirse y transcribir",
     "joinOnly": "Unirse a la reunión",
+    "ignoreApp": "¿No es una reunión? No preguntar por {{app}}",
     "folders": {
       "choose": "Elegir carpeta de la reunión",
       "search": "Buscar carpetas",
@@ -6914,6 +6999,8 @@
     "noResponse": "No se recibió respuesta de {{provider}}. Comprueba tu clave de API y tu conexión.",
     "unknown": "{{provider}} devolvió un error inesperado.",
     "keyMissing": "No hay ninguna clave de API configurada para {{provider}}. Añádela en Ajustes → Modelo de lenguaje.",
+    "credentialChanged": "Tu clave de API de {{provider}} cambió antes de que terminara la transcripción. Vuelve a intentarlo para usar la nueva clave.",
+    "settingsChanged": "Tu configuración de transcripción cambió antes de que terminara la transcripción. Vuelve a intentarlo.",
     "selfHosted": {
       "authFailed": "Tu servidor rechazó la clave de API.",
       "accessDenied": "Tu servidor denegó el acceso. Es posible que la clave no incluya este modelo.",

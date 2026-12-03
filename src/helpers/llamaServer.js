@@ -14,6 +14,7 @@ const { getSafeTempDir } = require("./safeTempDir");
 const { app } = require("electron");
 const sidecarPidFile = require("./sidecarPidFile");
 const { BIN_SUBDIR: LLAMA_VULKAN_BIN_SUBDIR } = require("./llamaVulkanManager");
+const { LLAMA_SERVER_BIN_SUBDIR } = require("./llamaCppRelease");
 const { BASELINE_CONTEXT_SIZE } = require("./llamaContextPolicy");
 
 // Range kept clear of cliBridge (8200-8219) to avoid port-bind collisions.
@@ -156,9 +157,11 @@ class LlamaServerManager {
     const resolveBinary = (name) => {
       const candidates = [];
       if (process.resourcesPath) {
-        candidates.push(path.join(process.resourcesPath, "bin", name));
+        candidates.push(path.join(process.resourcesPath, "bin", LLAMA_SERVER_BIN_SUBDIR, name));
       }
-      candidates.push(path.join(__dirname, "..", "..", "resources", "bin", name));
+      candidates.push(
+        path.join(__dirname, "..", "..", "resources", "bin", LLAMA_SERVER_BIN_SUBDIR, name)
+      );
 
       for (const candidate of candidates) {
         try {
@@ -207,6 +210,12 @@ class LlamaServerManager {
     // startup), and caching it would require an app restart to recover.
     if (Object.keys(paths).length > 0) {
       this.cachedServerBinaryPaths = paths;
+    } else if (app && !app.isPackaged && !this.warnedMissingDevBinary) {
+      // A checkout from before bin/llama still has llama-server in bin itself
+      this.warnedMissingDevBinary = true;
+      debugLogger.warn(
+        `llama-server not found in resources/bin/${LLAMA_SERVER_BIN_SUBDIR}; run npm run download:llama-server`
+      );
     }
     return paths;
   }
@@ -577,7 +586,6 @@ class LlamaServerManager {
     let lastError = null;
     for (let i = 0; i < ladder.length; i++) {
       const rung = ladder[i];
-      const next = ladder[i + 1];
       try {
         debugLogger.debug(rung.attemptMsg);
         await this._startWithBinary(
@@ -597,6 +605,15 @@ class LlamaServerManager {
       } catch (err) {
         options.startupSignal?.throwIfAborted();
         lastError = err;
+        // A binary the OS refuses to launch (e.g. Smart App Control blocking
+        // an unsigned Vulkan pack) fails the same way for every arg variant;
+        // skip sibling rungs sharing it instead of re-triggering OS prompts.
+        if (err?.isLaunchError) {
+          while (i + 1 < ladder.length && ladder[i + 1].binary === rung.binary) {
+            i++;
+          }
+        }
+        const next = ladder[i + 1];
         if (next) {
           debugLogger.warn(`${rung.name} backend failed, falling back to ${next.name}`, {
             error: err.message,
@@ -641,13 +658,19 @@ class LlamaServerManager {
 
       startupSignal?.throwIfAborted();
       assertLocalModelOperation(this);
-      const child = spawn(binaryPath, args, {
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-        cwd: getSafeTempDir(),
-        env,
-        detached: process.platform !== "win32",
-      });
+      let child;
+      try {
+        child = spawn(binaryPath, args, {
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+          cwd: getSafeTempDir(),
+          env,
+          detached: process.platform !== "win32",
+        });
+      } catch (error) {
+        error.isLaunchError = true;
+        throw error;
+      }
       this.process = child;
       sidecarPidFile.write("llama", child.pid);
 
@@ -677,7 +700,9 @@ class LlamaServerManager {
       child.on("error", (error) => {
         debugLogger.error("llama-server process error", { error: error.message });
         if (this.process === child) this.ready = false;
-        settle(() => reject(new Error(`Failed to spawn llama-server: ${error.message}`)));
+        const launchError = new Error(`Failed to spawn llama-server: ${error.message}`);
+        launchError.isLaunchError = true;
+        settle(() => reject(launchError));
       });
 
       child.on("close", (code, signal) => {

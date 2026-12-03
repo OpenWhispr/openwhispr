@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { StyleSheet, TextInput, View, type TextInputInstance } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { FormSheet } from '@/components/ui/FormSheet';
 import { iosColor } from '@/config/colors';
@@ -37,7 +37,7 @@ export function AddSnippetSheet({
 }: Props) {
   const [trigger, setTrigger] = useState('');
   const [replacement, setReplacement] = useState('');
-  const triggerRef = useRef<TextInput>(null);
+  const triggerRef = useRef<TextInputInstance>(null);
   const isEditing = !!initial;
 
   useEffect(() => {

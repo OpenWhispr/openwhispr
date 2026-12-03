@@ -19,6 +19,9 @@ const { getSafeTempDir } = require("./safeTempDir");
 
 const DISK_SPACE_MULTIPLIER = 2.5;
 const FALLBACK_ASSET_SIZE = 100_000_000;
+// Node waits retryDelay, then 2x, 3x… between tries: about 1.5 s in all
+const DELETE_MAX_RETRIES = 5;
+const DELETE_RETRY_DELAY_MS = 100;
 
 function githubReleaseHeaders() {
   const headers = { Accept: "application/vnd.github+json" };
@@ -249,7 +252,13 @@ class GpuBinaryManager {
         );
       }
 
-      await fsPromises.rm(this.binDir, { recursive: true, force: true });
+      // Same retries as delete(): the old pack can be briefly locked on Windows
+      await fsPromises.rm(this.binDir, {
+        recursive: true,
+        force: true,
+        maxRetries: DELETE_MAX_RETRIES,
+        retryDelay: DELETE_RETRY_DELAY_MS,
+      });
       await fsPromises.rename(stagingDir, this.binDir);
       stagingDir = null;
 
@@ -277,30 +286,80 @@ class GpuBinaryManager {
     return false;
   }
 
+  // `error` is set when the pack's binary is still on disk afterwards. A pack
+  // on disk is used unless its WHISPER_*_ENABLED flag says "false", so callers
+  // must not report it removed (#3511).
   async delete() {
-    if (!this._getAssetConfig()) return { deletedCount: 0, freedBytes: 0 };
+    const assetConfig = this._getAssetConfig();
+    if (!assetConfig) return { deletedCount: 0, freedBytes: 0, error: null };
 
-    let deletedCount = 0;
-    let freedBytes = 0;
-
-    try {
-      const entries = await fsPromises.readdir(this.binDir);
+    const measureDir = async () => {
+      let count = 0;
+      let bytes = 0;
+      let entries = [];
+      try {
+        entries = await fsPromises.readdir(this.binDir);
+      } catch {
+        return { count: 0, bytes: 0 };
+      }
       for (const entry of entries) {
         try {
           const stats = await fsPromises.stat(path.join(this.binDir, entry));
-          freedBytes += stats.size;
-          deletedCount++;
+          bytes += stats.size;
+          count++;
         } catch {
-          // Still deleted with the directory below
+          // Entry disappeared or is unreadable
         }
       }
-      await fsPromises.rm(this.binDir, { recursive: true, force: true });
-    } catch {
-      // Pack directory may not exist
+      return { count, bytes };
+    };
+
+    const before = await measureDir();
+
+    let rmError = null;
+    try {
+      // Windows refuses to delete a file while antivirus or Smart App Control
+      // still has it open to scan, usually for a moment only
+      await fsPromises.rm(this.binDir, {
+        recursive: true,
+        force: true,
+        maxRetries: DELETE_MAX_RETRIES,
+        retryDelay: DELETE_RETRY_DELAY_MS,
+      });
+    } catch (err) {
+      rmError = err;
     }
 
-    debugLogger.info(`${this.config.name} binary deleted`, { deletedCount, freedBytes });
-    return { deletedCount, freedBytes };
+    const binaryStillExists = fs.existsSync(path.join(this.binDir, assetConfig.outputName));
+    const after = rmError || binaryStillExists ? await measureDir() : { count: 0, bytes: 0 };
+    const deletedCount = Math.max(0, before.count - after.count);
+    const freedBytes = Math.max(0, before.bytes - after.bytes);
+
+    // Leftover companion libraries alone can't run, so only the binary counts
+    if (binaryStillExists) {
+      const error = rmError?.message || "pack binary is still on disk";
+      debugLogger.warn(`${this.config.name} binary could not be deleted`, {
+        error,
+        code: rmError?.code,
+        path: this.binDir,
+        deletedCount,
+        freedBytes,
+      });
+      return { deletedCount, freedBytes, error };
+    }
+
+    if (rmError) {
+      debugLogger.warn(`${this.config.name} binary deleted, but leftover files remain`, {
+        error: rmError.message,
+        code: rmError.code,
+        path: this.binDir,
+        deletedCount,
+        freedBytes,
+      });
+    } else {
+      debugLogger.info(`${this.config.name} binary deleted`, { deletedCount, freedBytes });
+    }
+    return { deletedCount, freedBytes, error: null };
   }
 }
 
@@ -381,12 +440,19 @@ function detectOrphanedGpuPacks(packs) {
 // Vulkan): while one of them works, the other is never used and Settings
 // shows only the working one, so an outdated sibling isn't worth a notice.
 function detectOutdatedGpuPacks(packs) {
+  const isEnabled = (envVar) => (process.env[envVar] || "").toLowerCase() !== "false";
   return packs
     .filter(
       ({ manager, enabledEnvVar, group }) =>
-        (process.env[enabledEnvVar] || "").toLowerCase() !== "false" &&
+        isEnabled(enabledEnvVar) &&
         manager.needsUpdate() &&
-        !packs.some((other) => group && other.group === group && other.manager.isDownloaded())
+        !packs.some(
+          (other) =>
+            group &&
+            other.group === group &&
+            isEnabled(other.enabledEnvVar) &&
+            other.manager.isDownloaded()
+        )
     )
     .map(({ manager }) => manager.config.name);
 }

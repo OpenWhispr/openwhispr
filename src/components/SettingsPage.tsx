@@ -97,6 +97,7 @@ import { ActivationModeSelector } from "./ui/ActivationModeSelector";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import LinuxPttSetupInfo from "./ui/LinuxPttSetupInfo";
 import { Toggle } from "./ui/toggle";
+import { FourierPilotOption } from "./settings/FourierPilotOption";
 import DeveloperSection from "./DeveloperSection";
 import ChatAgentSettings from "./settings/ChatAgentSettings";
 import DictationAgentSettings from "./settings/DictationAgentSettings";
@@ -493,6 +494,7 @@ function GranolaImportSection({
 }
 
 interface TranscriptionSectionProps {
+  accountId?: string;
   isSignedIn: boolean;
   cloudTranscriptionMode: string;
   setCloudTranscriptionMode: (mode: string) => void;
@@ -530,6 +532,7 @@ interface TranscriptionSectionProps {
 }
 
 function TranscriptionSection({
+  accountId,
   isSignedIn,
   cloudTranscriptionMode,
   setCloudTranscriptionMode,
@@ -818,6 +821,9 @@ function TranscriptionSection({
             onSelect={handleTranscriptionModeSelect}
           />
 
+          {effectiveTranscriptionMode === "openwhispr" && accountId && (
+            <FourierPilotOption key={accountId} account={accountId} />
+          )}
           {effectiveTranscriptionMode === "providers" && renderTranscriptionPicker("cloud")}
           {effectiveTranscriptionMode === "local" && renderTranscriptionPicker("local")}
           {previewAvailable && renderPreviewToggle()}
@@ -1301,6 +1307,12 @@ export default function SettingsPage({
   } = useSettings();
 
   const meetingProcessDetection = useSettingsStore((state) => state.meetingProcessDetection);
+  const meetingDetectionIgnoredApps = useSettingsStore(
+    (state) => state.meetingDetectionIgnoredApps
+  );
+  const setMeetingDetectionIgnoredApps = useSettingsStore(
+    (state) => state.setMeetingDetectionIgnoredApps
+  );
   const voiceAgentKey = useSettingsStore((s) => s.voiceAgentKey);
   const setVoiceAgentKey = useSettingsStore((s) => s.setVoiceAgentKey);
   const translationKey = useSettingsStore((s) => s.translationKey);
@@ -1627,6 +1639,8 @@ export default function SettingsPage({
     isUsingNativeShortcut,
     isUsingHyprland,
     hyprlandConfigStatus,
+    gnomeHoldReleaseKey,
+    gnomeHoldInputAccessDenied,
     pushToTalkUnavailableReason,
     linuxInputAccessDenied,
   } = useHotkeyModeInfo("settings", dictationKey);
@@ -1864,21 +1878,15 @@ export default function SettingsPage({
       onConfirm: async () => {
         setIsRemovingModels(true);
         try {
-          const results = await Promise.allSettled([
-            window.electronAPI?.deleteAllWhisperModels?.(),
-            window.electronAPI?.deleteAllParakeetModels?.(),
-            window.electronAPI?.modelDeleteAll?.(),
-          ]);
-
-          const anyFailed = results.some(
-            (r) =>
-              r.status === "rejected" || (r.status === "fulfilled" && r.value && !r.value.success)
-          );
-
-          if (anyFailed) {
+          const result = await window.electronAPI.modelDeleteAll({ includeSpeech: true });
+          if (!result.success) {
             showAlertDialog({
               title: t("settingsPage.developer.removeModels.failedTitle"),
-              description: t("settingsPage.developer.removeModels.failedDescription"),
+              description: t(
+                result.code === "MEETING_MODEL_IN_USE"
+                  ? "transcription.deleteModel.recordingInProgress"
+                  : "settingsPage.developer.removeModels.failedDescription"
+              ),
             });
           } else {
             // Every local model is gone, so no local selection can still resolve.
@@ -2799,6 +2807,46 @@ export default function SettingsPage({
                     />
                   </SettingsRow>
                 </SettingsPanelRow>
+                {meetingDetectionIgnoredApps.length > 0 && (
+                  // Dimmed like the toggles above while detection is off, but
+                  // Stop ignoring stays usable so the list can still be tidied.
+                  <SettingsPanelRow
+                    className={notificationsEnabled && notifyMeetingDetection ? "" : "opacity-60"}
+                  >
+                    <p className="text-xs font-medium text-foreground">
+                      {t("settingsPage.general.notifications.ignoredApps")}
+                    </p>
+                    <p className="text-xs text-muted-foreground/80 mt-0.5 leading-relaxed">
+                      {t("settingsPage.general.notifications.ignoredAppsDescription")}
+                    </p>
+                    <ul className="mt-2 space-y-1">
+                      {meetingDetectionIgnoredApps.map((app) => (
+                        <li key={app.id} className="flex items-center justify-between gap-3">
+                          <span
+                            className="min-w-0 truncate text-xs text-foreground"
+                            title={app.name}
+                          >
+                            {app.name}
+                          </span>
+                          <Button
+                            onClick={() =>
+                              setMeetingDetectionIgnoredApps(
+                                meetingDetectionIgnoredApps.filter(
+                                  (ignored) => ignored.id !== app.id
+                                )
+                              )
+                            }
+                            variant="ghost"
+                            size="sm"
+                            className="shrink-0 text-foreground/70 hover:text-foreground"
+                          >
+                            {t("settingsPage.general.notifications.stopIgnoringApp")}
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  </SettingsPanelRow>
+                )}
                 <SettingsPanelRow>
                   <SettingsRow
                     label={t("settingsPage.general.notifications.calendarReminders")}
@@ -3672,10 +3720,24 @@ EOF`,
                       </span>
                       <ActivationModeSelector
                         value={activationMode}
-                        onChange={setActivationMode}
+                        // Main may be running a session-only mode; selecting it
+                        // again must not save it over the user's saved mode.
+                        onChange={(mode) => {
+                          if (mode !== activationMode) setActivationMode(mode);
+                        }}
                         pushDisabledReason={pushToTalkUnavailableReason ?? undefined}
                       />
                     </div>
+                    {activationMode === "push" && gnomeHoldReleaseKey && (
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        <BidiInterpolatedText
+                          text={t("settingsPage.general.hotkey.gnomeHoldReleaseHint", {
+                            key: BIDI_VALUE_TOKEN,
+                          })}
+                          value={formatHotkeyLabel(gnomeHoldReleaseKey)}
+                        />
+                      </p>
+                    )}
                     {/* Denied input access gets the setup box below instead. */}
                     {pushToTalkUnavailableReason && !linuxInputAccessDenied && (
                       <p className="mt-2 text-xs text-muted-foreground">
@@ -3688,6 +3750,9 @@ EOF`,
                           isAvailable={!linuxInputAccessDenied && linuxPttAvailable}
                         />
                       )}
+                    {activationMode === "push" && gnomeHoldInputAccessDenied && (
+                      <LinuxPttSetupInfo isAvailable={false} releaseOrder />
+                    )}
                   </SettingsPanelRow>
                 )}
               </SettingsPanel>
@@ -4649,6 +4714,7 @@ EOF`,
             renderDictation={() => (
               <div className="space-y-6">
                 <TranscriptionSection
+                  accountId={isSignedIn && !isOfflineAccount ? user?.id : undefined}
                   isSignedIn={isSignedIn ?? false}
                   cloudTranscriptionMode={cloudTranscriptionMode}
                   setCloudTranscriptionMode={setCloudTranscriptionMode}

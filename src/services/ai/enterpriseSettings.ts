@@ -5,10 +5,11 @@ import {
   type SettingsState,
 } from "../../stores/settingsStore";
 import { usePolicyStore } from "../../stores/policyStore";
-import type { EnterpriseProvider } from "../../models/ModelRegistry";
+import type { EnterpriseProvider, EnterpriseTextProvider } from "../../models/ModelRegistry";
 import type { InferenceScope } from "../../config/inferenceScopes";
 import type { ManagedEnterpriseRequestContext } from "../../types/enterpriseIdentity";
 import {
+  effectiveSetupMode,
   getManagedScopeResolution,
   useEnterpriseIdentityStore,
 } from "../../stores/enterpriseIdentityStore";
@@ -26,7 +27,8 @@ type ManualEnterpriseCallSettings =
   | (Pick<SettingsState, "vertexProject" | "vertexLocation" | "vertexApiKey"> & { apiKey: string });
 
 export type EnterpriseCallSettings =
-  ManualEnterpriseCallSettings | { managedContext: ManagedEnterpriseRequestContext };
+  | (ManualEnterpriseCallSettings & { managedContext?: undefined })
+  | { managedContext: ManagedEnterpriseRequestContext };
 
 export function getManualEnterpriseCallSettings(
   provider: EnterpriseProvider,
@@ -63,7 +65,7 @@ export function getManualEnterpriseCallSettings(
 }
 
 export function getEnterpriseCallSettings(
-  provider: EnterpriseProvider,
+  provider: EnterpriseTextProvider,
   inferenceScope: InferenceScope
 ): EnterpriseCallSettings {
   const settings = getSettings();
@@ -85,6 +87,13 @@ export function getEnterpriseCallSettings(
         messageKey: "common.policyAiProcessingRestricted",
       });
     }
+    // Anthropic runs only through the workspace's managed connection.
+    if (provider === "anthropic") {
+      throw Object.assign(new Error(i18n.t("common.policyAiProcessingRestricted")), {
+        code: "POLICY_RESTRICTED",
+        messageKey: "common.policyAiProcessingRestricted",
+      });
+    }
     return getManualEnterpriseCallSettings(provider, settings);
   }
   const managedState = useEnterpriseIdentityStore.getState();
@@ -99,12 +108,18 @@ export function getEnterpriseCallSettings(
       messageKey: "common.managedConfigUnavailable",
     });
   }
+  if (provider === "anthropic" && resolution.provider !== "anthropic") {
+    throw Object.assign(new Error(i18n.t("common.policyAiProcessingRestricted")), {
+      code: "POLICY_RESTRICTED",
+      messageKey: "common.policyAiProcessingRestricted",
+    });
+  }
   return {
     managedContext: {
       accountId: managedState.accountId,
       workspaceId: managedState.workspaceId,
       authGeneration: managedState.authGeneration,
-      setupMode: settings.enterpriseSetupMode,
+      setupMode: effectiveSetupMode(settings.enterpriseSetupMode, inferenceScope),
       inferenceScope,
       provider: resolution.provider,
       generation: managedState.config.generation,

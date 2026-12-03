@@ -260,10 +260,8 @@ class DiarizationManager {
       });
     }
 
-    const unbzip2 = require("unbzip2-stream");
-    const tar = require("tar");
-    const { pipeline } = require("stream/promises");
-    await pipeline(fs.createReadStream(archivePath), unbzip2(), tar.x({ cwd: destDir }));
+    const { extractBzip2Tar } = require("./bzip2Tar");
+    await extractBzip2Tar(archivePath, destDir);
   }
 
   _runSystemTar(archivePath, destDir) {
@@ -507,7 +505,11 @@ class DiarizationManager {
         // Completion times and audio-range starts aren't speech onsets; retain
         // their original matching window until speech-aligned bounds are available.
         let segEnd = nextStart ?? segStart + 2.5;
-        if (seg.timestampIsSpeechStart !== false) {
+        // A row that carries its own speech range is matched on exactly that audio.
+        const hasOwnRange = seg.endTimestamp != null && seg.endTimestamp > segStart;
+        if (hasOwnRange) {
+          segEnd = seg.endTimestamp;
+        } else if (seg.timestampIsSpeechStart !== false) {
           const spokenEnd = segStart + spokenSeconds(seg.text);
           // Exclude the pause after an onset-timed row from speaker matching.
           segEnd =

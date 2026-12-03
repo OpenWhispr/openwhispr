@@ -49,7 +49,13 @@ import { startWorkspaceScopeBridge } from "../stores/workspaceScopeBridge";
 import { useEnsureDefaultWorkspace } from "../hooks/useWorkspace";
 import type { EnterpriseAudioTestLink } from "../types/enterpriseAudio";
 import { usePolicySnapshot, useMeetingAutoTranscriptionCheck } from "../hooks/usePolicy";
-import { getKeytermDictionaryWords, limitBatchKeyterms } from "../utils/snippets";
+import {
+  getEffectiveDictionaryWords,
+  getKeytermDictionaryWords,
+  limitBatchKeyterms,
+} from "../utils/snippets";
+import { sarvamTranscriptLanguage } from "../utils/sarvam";
+import { refreshFourierOffer, savedAudioFourierAccount } from "../helpers/fourierPilotSelection";
 import { providerCleanupStandsIn } from "../helpers/dictationRouting";
 import { handleMeetingRecordingRequest } from "../helpers/meetingRecordingRequest";
 import { useMeetingNoteSession } from "../hooks/useMeetingNoteSession";
@@ -72,6 +78,11 @@ import {
   useIsNarrowWindow,
   useMeetingRecordingStore,
 } from "../stores/meetingRecordingStore";
+import {
+  captureInferenceOwner,
+  DICTATION_INFERENCE_SCOPES,
+  getManagedScopeResolution,
+} from "../stores/enterpriseIdentityStore";
 import ControlPanelSidebar from "./ControlPanelSidebar";
 import ControlPanelTopBar from "./ControlPanelTopBar";
 import { useControlPanelNavItems, type ControlPanelView } from "./controlPanelNav";
@@ -110,7 +121,12 @@ import {
   hasTextContent,
   shouldRunTranslateStep,
 } from "../helpers/translationChain";
-import { applyChineseScript, resolveChineseScriptTarget } from "../utils/chineseScript";
+import {
+  applyChineseScript,
+  applyChineseScriptAfterCleanup,
+  getCleanupLanguageContext,
+  resolveChineseScriptTarget,
+} from "../utils/chineseScript";
 import { getAgentName } from "../utils/agentName";
 import HistoryView from "./HistoryView";
 import BackgroundActionToastListener from "./notes/BackgroundActionToastListener";
@@ -522,7 +538,8 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                   note,
                   recordingRecorderName(note, recordingUser, translate),
                   "prompt",
-                  args.canAutoStart
+                  args.canAutoStart,
+                  data.noteSessionId
                 ),
               restoreFromMeetingMode: () => window.electronAPI?.restoreFromMeetingMode?.(),
               onSuppressed: () =>
@@ -836,14 +853,18 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
           });
           return;
         }
+        const sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES);
+        await refreshFourierOffer(s, user?.id);
         const result = await window.electronAPI.retryTranscription(id, {
           managed,
+          fourierAccount: savedAudioFourierAccount(s, user?.id),
           useLocalWhisper: s.useLocalWhisper,
           localTranscriptionProvider: s.localTranscriptionProvider,
           cloudTranscriptionMode: s.cloudTranscriptionMode,
           cloudTranscriptionProvider: s.cloudTranscriptionProvider,
           cloudTranscriptionModel: s.cloudTranscriptionModel,
           cloudTranscriptionBaseUrl: s.cloudTranscriptionBaseUrl,
+          sarvamMode: s.sarvamMode,
           cortiEnvironment: s.cortiEnvironment,
           cortiTenant: s.cortiTenant,
           parakeetModel: s.parakeetModel,
@@ -851,7 +872,10 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
           whisperModel: s.whisperModel,
           preferredLanguage: s.preferredLanguage,
           translationSourceLanguage: s.translationSourceLanguage,
-          keyterms: limitBatchKeyterms(getKeytermDictionaryWords(s)),
+          keyterms:
+            s.cloudTranscriptionProvider === "sarvam"
+              ? getEffectiveDictionaryWords(s)
+              : limitBatchKeyterms(getKeytermDictionaryWords(s)),
           transcriptionMode: s.transcriptionMode,
           remoteTranscriptionType: s.remoteTranscriptionType,
           remoteTranscriptionUrl: s.remoteTranscriptionUrl,
@@ -859,12 +883,27 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
         });
         if (result.success && result.transcription) {
           const rawText = result.transcription.text;
+          const translationRequested = result.transcription.route_kind === "translation";
+          if (!sameOwner() && (translationRequested || useCleanupModel)) return;
+          const requestedLanguage =
+            (translationRequested ? s.translationSourceLanguage : s.preferredLanguage) || "auto";
+          const transcriptLanguage =
+            sarvamTranscriptLanguage(
+              result.transcription.provider,
+              s.sarvamMode,
+              requestedLanguage
+            ) ?? requestedLanguage;
           let finalTranscription = result.transcription;
 
           // A translation dictation must re-run cleanup-then-translate on retry, not plain cleanup.
           let handledTranslation = false;
-          let translationApplied = false;
-          if (result.transcription.route_kind === "translation") {
+          let outputLanguage = transcriptLanguage;
+          let scriptHandledText: string | undefined;
+          let cleanupHandledScript = false;
+          const markScriptHandled = (): void => {
+            cleanupHandledScript = true;
+          };
+          if (translationRequested && sameOwner()) {
             handledTranslation = true;
             try {
               const [
@@ -876,27 +915,57 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                 import("../helpers/audioManager"),
                 import("../stores/settingsStore"),
               ]);
+              if (!sameOwner()) return;
               const settings = getEffectiveSettings();
               const agentName = getAgentName();
               const route = resolveReasoningRoute(rawText, settings, agentName, false, true);
               if (route.kind === "translation") {
-                const { text, translated } = await executeTranslationChain({
+                if (settings.useCleanupModel && !route.cleanupReachable) {
+                  const managedCleanup = getManagedScopeResolution(
+                    "dictationCleanup",
+                    settings.enterpriseSetupMode
+                  );
+                  if (managedCleanup.kind === "error") {
+                    toast({
+                      title: t("app.toasts.cleanupFailed.title"),
+                      ...providerErrorToastProps(managedCleanup, t),
+                      variant: "destructive",
+                    });
+                  }
+                }
+                const { text, translated, cleanupRetained } = await executeTranslationChain({
                   text: rawText,
                   cleanupReachable: route.cleanupReachable,
-                  runCleanup: (currentText: string) =>
-                    ReasoningService.processText(
+                  runCleanup: (currentText: string) => {
+                    if (!sameOwner())
+                      throw new DOMException("Transcription cancelled", "AbortError");
+                    return ReasoningService.processText(
                       currentText,
                       getEffectiveCleanupModel(),
                       agentName,
-                      route.cleanupConfig
-                    ),
-                  runTranslate: (currentText: string) =>
-                    ReasoningService.processText(currentText, route.model, agentName, route.config),
+                      {
+                        ...route.cleanupConfig,
+                        ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                      },
+                      markScriptHandled
+                    );
+                  },
+                  runTranslate: (currentText: string) => {
+                    if (!sameOwner())
+                      throw new DOMException("Transcription cancelled", "AbortError");
+                    return ReasoningService.processText(
+                      currentText,
+                      route.model,
+                      agentName,
+                      route.config
+                    );
+                  },
                   shouldTranslate: shouldRunTranslateStep(
-                    settings.translationSourceLanguage,
+                    transcriptLanguage,
                     settings.translationTargetLanguage
                   ),
                   onCleanupError: (cleanupError: unknown) => {
+                    if (!sameOwner()) return;
                     logger.warn(
                       "Cleanup step failed in translation chain, translating raw transcript",
                       { error: (cleanupError as Error).message },
@@ -923,7 +992,8 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                       "transcription"
                     ),
                 });
-                translationApplied = translated;
+                if (!sameOwner()) return;
+                if (cleanupRetained && cleanupHandledScript) scriptHandledText = text;
                 if (text !== rawText) {
                   const updated = await window.electronAPI.updateTranscriptionText(
                     id,
@@ -934,17 +1004,28 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                     finalTranscription = updated.transcription;
                   }
                 }
+                if (translated && finalTranscription.text === text) {
+                  outputLanguage = settings.translationTargetLanguage || "auto";
+                }
               } else {
                 // Translation disabled/unreachable since recording — fall through to cleanup.
                 handledTranslation = false;
               }
-            } catch {
-              // Reasoning failed — keep the raw STT result
+            } catch (translationError) {
+              if (!sameOwner()) return;
+              // Surface managed/policy refusals rather than swallowing them silently.
+              if ((translationError as { messageKey?: string })?.messageKey) {
+                toast({
+                  title: t("hooks.audioRecording.translationFallback.failedTitle"),
+                  ...providerErrorToastProps(translationError, t),
+                  variant: "destructive",
+                });
+              }
             }
           }
 
           // Apply AI reasoning if enabled
-          if (!handledTranslation && useCleanupModel) {
+          if (!handledTranslation && useCleanupModel && sameOwner()) {
             try {
               const [
                 { default: ReasoningService },
@@ -953,38 +1034,62 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                 import("../services/ReasoningService"),
                 import("../stores/settingsStore"),
               ]);
-              const model = getEffectiveCleanupModel();
-              const isCloud = isCloudCleanupMode();
-              // A provider's own rewrite stands in for cleanup, as on a fresh dictation.
-              const providerCleanedText =
-                result.cleanedText?.trim() &&
-                providerCleanupStandsIn(getSettings(), {
-                  cleanupReachable: !!model || isCloud,
-                  providerLlmAllowed: canUseAssemblyAiRewrite(),
-                })
-                  ? result.cleanedText.trim()
-                  : "";
-              if (providerCleanedText) assertValidCleanupOutput(rawText, providerCleanedText);
-              if (providerCleanedText || model || isCloud) {
-                const reasonedText =
-                  providerCleanedText ||
-                  (await ReasoningService.processText(rawText, model, getAgentName(), {
-                    disableThinking: getSettings().cleanupDisableThinking,
-                    reasoningEffort: getSettings().cleanupReasoningEffort,
-                    requireCompleteOutput: true,
-                  }));
-                if (hasTextContent(reasonedText) && reasonedText !== rawText) {
-                  const updated = await window.electronAPI.updateTranscriptionText(
-                    id,
-                    reasonedText,
-                    rawText
-                  );
-                  if (updated.success && updated.transcription) {
-                    finalTranscription = updated.transcription;
+              if (!sameOwner()) return;
+              const currentSettings = getSettings();
+              const managedCleanup = getManagedScopeResolution(
+                "dictationCleanup",
+                currentSettings.enterpriseSetupMode
+              );
+              if (managedCleanup.kind === "error") {
+                toast({
+                  title: t("app.toasts.cleanupFailed.title"),
+                  ...providerErrorToastProps(managedCleanup, t),
+                  variant: "destructive",
+                });
+              } else {
+                const model = getEffectiveCleanupModel();
+                const isCloud = isCloudCleanupMode();
+                // A provider's own rewrite stands in for cleanup, as on a fresh dictation.
+                const providerCleanedText =
+                  result.cleanedText?.trim() &&
+                  providerCleanupStandsIn(currentSettings, {
+                    cleanupReachable: !!model || isCloud,
+                    providerLlmAllowed: canUseAssemblyAiRewrite(),
+                  })
+                    ? result.cleanedText.trim()
+                    : "";
+                if (providerCleanedText) assertValidCleanupOutput(rawText, providerCleanedText);
+                if (providerCleanedText || model || isCloud) {
+                  const reasonedText =
+                    providerCleanedText ||
+                    (await ReasoningService.processText(
+                      rawText,
+                      model,
+                      getAgentName(),
+                      {
+                        ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                        disableThinking: currentSettings.cleanupDisableThinking,
+                        reasoningEffort: currentSettings.cleanupReasoningEffort,
+                        requireCompleteOutput: true,
+                      },
+                      markScriptHandled
+                    ));
+                  if (!sameOwner()) return;
+                  if (cleanupHandledScript) scriptHandledText = reasonedText;
+                  if (hasTextContent(reasonedText) && reasonedText !== rawText) {
+                    const updated = await window.electronAPI.updateTranscriptionText(
+                      id,
+                      reasonedText,
+                      rawText
+                    );
+                    if (updated.success && updated.transcription) {
+                      finalTranscription = updated.transcription;
+                    }
                   }
                 }
               }
             } catch (cleanupError) {
+              if (!sameOwner()) return;
               // The row keeps its raw transcript, so the retry must not look like it
               // cleaned anything — report why, the way dictation does (#2091).
               toast({
@@ -995,26 +1100,22 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
             }
           }
 
-          // Deterministic Chinese script pass, mirroring dictation (#975). Runs last so
-          // it covers the cleaned/translated text, or the raw transcript when neither ran.
+          // An accepted cleanup reply keeps its script unless characters of the other
+          // script remain. Other text uses the same source or target fallback as live
+          // dictation, including a raw row retained after a failed write.
           // Same rule as audioManager.getEffectiveOutputLanguage: only a completed
           // translate step moves the text into the target language, so anything else
           // still has to be scripted as the language that was dictated.
           try {
-            const outputLanguage =
-              result.transcription.route_kind === "translation"
-                ? (translationApplied
-                    ? s.translationTargetLanguage
-                    : s.translationSourceLanguage) || "auto"
-                : s.preferredLanguage;
-            const scripted = await applyChineseScript(
-              finalTranscription.text,
-              resolveChineseScriptTarget(
-                outputLanguage,
-                s.chineseScriptPreference,
-                finalTranscription.text
-              )
+            const target = resolveChineseScriptTarget(
+              outputLanguage,
+              s.chineseScriptPreference,
+              finalTranscription.text
             );
+            const scripted =
+              finalTranscription.text === scriptHandledText
+                ? await applyChineseScriptAfterCleanup(finalTranscription.text, target)
+                : await applyChineseScript(finalTranscription.text, target);
             if (scripted !== finalTranscription.text) {
               const updated = await window.electronAPI.updateTranscriptionText(
                 id,
@@ -1055,7 +1156,7 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
         });
       }
     },
-    [toast, t, useCleanupModel]
+    [toast, t, useCleanupModel, user?.id]
   );
 
   const toggleShowDiscarded = useCallback(() => {

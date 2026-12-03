@@ -35,7 +35,6 @@ async function load(t, cachePrefix) {
   const createManager = (fields) =>
     Object.assign(Object.create(AudioManager.prototype), {
       sttConfig: { orukeetPipeline: "gemma12" },
-      getCleanupLanguage: () => "en",
       ...fields,
     });
   return { window, useSettingsStore, usePolicyStore, createManager };
@@ -56,6 +55,12 @@ test("combined cleanup options honor every eligibility guard and use the actual 
     locale: "en",
   };
   assert.deepEqual(manager.getPipelineCleanupOptions(useSettingsStore.getState()), untoned);
+  useSettingsStore.setState({ preferredLanguage: "auto", chineseScriptPreference: "traditional" });
+  assert.deepEqual(manager.getPipelineCleanupOptions(useSettingsStore.getState()), {
+    ...untoned,
+    language: "auto",
+    cleanupScript: "traditional",
+  });
   // Tone & Style: the tone picked for the app being dictated into, which a
   // custom cleanup prompt never takes.
   useSettingsStore.setState({ ...good, toneStyleEnabled: true });
@@ -152,17 +157,18 @@ test("combined cleanup options honor every eligibility guard and use the actual 
   assert.ok(calls[0].pipelineOptions);
 });
 
-// An Orukeet streaming start with Tone & Style on and the built-in cleanup
-// prompt, its app classified only when the test calls classify().
-async function loadTonedOrukeetStart(t, cachePrefix) {
+// An Orukeet streaming start, its app classified only when the test calls
+// classify().
+async function loadOrukeetStart(t, cachePrefix, settings = good) {
   const { window, useSettingsStore, createManager } = await load(t, cachePrefix);
-  useSettingsStore.setState({ ...good, toneStyleEnabled: true, customPrompts: { cleanup: "" } });
+  useSettingsStore.setState(settings);
   const classifier = {};
   window.electronAPI.captureDictationAppCategory = () =>
     new Promise((resolve) => (classifier.classify = resolve));
   const workletPort = {};
   globalThis.AudioWorkletNode = class {
-    constructor() {
+    constructor(context, name, options) {
+      this.options = options;
       this.port = workletPort;
     }
   };
@@ -213,7 +219,24 @@ async function loadTonedOrukeetStart(t, cachePrefix) {
   };
 }
 
+// With Tone & Style on and the built-in cleanup prompt.
+const loadTonedOrukeetStart = (t, cachePrefix) =>
+  loadOrukeetStart(t, cachePrefix, {
+    ...good,
+    toneStyleEnabled: true,
+    customPrompts: { cleanup: "" },
+  });
+
 const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The capture is stereo (#472) and the worklet reads one channel, so Web Audio
+// mixes both down first, as the batch path's FFmpeg -ac 1 does.
+test("a streaming start has Web Audio mix the microphone down to the one channel its PCM worklet reads", async (t) => {
+  const { manager } = await loadOrukeetStart(t, "orukeet-pipeline-stereo-");
+  assert.equal(await manager.startStreamingRecording(), true);
+  assert.equal(manager.streamingProcessor.options?.channelCount, 1);
+  assert.equal(manager.streamingProcessor.options?.channelCountMode, "explicit");
+});
 
 test("with a custom cleanup prompt, which takes no tone, a start and the next warmup mint combined cleanup with no app known", async (t) => {
   const { window, useSettingsStore, manager, minted } = await loadTonedOrukeetStart(

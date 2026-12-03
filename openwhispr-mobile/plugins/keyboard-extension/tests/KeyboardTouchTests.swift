@@ -10,6 +10,8 @@ private enum TestEnvironment {
   /// A compact vertical size class: a phone in landscape.
   static var landscape = false
   static var tablet = false
+  /// A regular horizontal size class: iPad, or iPhone Duo's inner display on a phone idiom.
+  static var regularWidth = false
   static var proxy = TestTextProxy()
   /// hasFullAccess: on, as Mac Catalyst reports it (off would cover the keys with the Full
   /// Access panel).
@@ -27,6 +29,10 @@ private enum TestEnvironment {
       MainActor.assumeIsolated { landscape ? .compact : .regular }
     }
     stub(UITraitCollection.self, #selector(getter: UITraitCollection.verticalSizeClass), sizeClassStub)
+    let widthClassStub: @convention(block) (AnyObject) -> UIUserInterfaceSizeClass = { _ in
+      MainActor.assumeIsolated { regularWidth || tablet ? .regular : .compact }
+    }
+    stub(UITraitCollection.self, #selector(getter: UITraitCollection.horizontalSizeClass), widthClassStub)
     let idiomStub: @convention(block) (AnyObject) -> UIUserInterfaceIdiom = { _ in
       MainActor.assumeIsolated { tablet ? .pad : .phone }
     }
@@ -39,6 +45,7 @@ private enum TestEnvironment {
     globe = false
     landscape = false
     tablet = false
+    regularWidth = false
     proxy = TestTextProxy()
     fullAccess = true
   }
@@ -225,7 +232,6 @@ private extension KeyboardViewController {
   var touchTestIsTablet: Bool { metrics == .tablet }
   var touchTestLandscapeKeyHeight: CGFloat { KeyboardMetrics.landscape.keyHeight }
   var touchTestKeyboardHeight: CGFloat { metrics.keyboardHeight }
-  var touchTestStripTop: CGFloat { metrics.stripTop }
   var touchTestReviewExtraHeight: CGFloat { Metrics.agentReviewExtraHeight }
   var touchTestHeightConstant: CGFloat? { keyboardHeightConstraint?.constant }
   var touchTestLetters: [KeyButton] { characterButtons }
@@ -234,6 +240,13 @@ private extension KeyboardViewController {
   var touchTestShift: Bool { isShiftEnabled }
   var touchTestBuiltWithGlobe: Bool { keysBuiltWithGlobe }
   var touchTestToolbar: UIView { topBar }
+  var touchTestAgentButton: KeyButton { agentButton }
+  var touchTestPreviewFrame: CGRect { keyPopup.convert(keyPopup.bounds, to: view) }
+  var touchTestVisibleRowHeights: [CGFloat] {
+    if isNumberPadShown { return numberPadStack.arrangedSubviews.map { $0.bounds.height } }
+    let page = [lettersRowsStack, numbersRowsStack, symbolsRowsStack].first { !$0.isHidden }
+    return (page?.arrangedSubviews.map { $0.bounds.height } ?? []) + [touchTestReturn.bounds.height]
+  }
   func touchTestShowReviewCard(_ shown: Bool) {
     isAgentReviewShown = shown
     applyKeyboardHeight()
@@ -382,6 +395,7 @@ private enum KeyboardTouchTests {
     checkProductionLayout("landscape with globe", width: 667, globe: true, landscape: true, &checks)
     checkProductionLayout("iPad", width: 1024, tablet: true, &checks)
     checkProductionLayout("iPad floating", width: 320, tablet: true, &checks)
+    checkProductionLayout("iPhone Duo inner", width: 669, regularWidth: true, &checks)
     let fieldTypes: [(UIKeyboardType, String)] = [(.URL, "URL"), (.emailAddress, "email"), (.webSearch, "web search"), (.twitter, "twitter")]
     for (type, name) in fieldTypes {
       let proxy = TestTextProxy()
@@ -395,6 +409,7 @@ private enum KeyboardTouchTests {
     }
     checkFieldAwareKeys(&checks)
     checkLayoutChanges(&checks)
+    checkHostLayout(&checks)
     checkTyping(&checks)
     checkRollover(&checks)
     checkEdgeTouchDelay(&checks)
@@ -568,6 +583,7 @@ private enum KeyboardTouchTests {
     globe: Bool = false,
     landscape: Bool = false,
     tablet: Bool = false,
+    regularWidth: Bool = false,
     proxy: TestTextProxy? = nil,
     prepare: (KeyboardViewController) -> Void = { _ in },
     _ checks: inout TouchChecks
@@ -577,6 +593,7 @@ private enum KeyboardTouchTests {
     TestEnvironment.globe = globe
     TestEnvironment.landscape = landscape
     TestEnvironment.tablet = tablet
+    TestEnvironment.regularWidth = regularWidth
     TestEnvironment.proxy = proxy ?? TestTextProxy()
     let controller = KeyboardViewController.makeLaidOutKeyboard(width: width, page: page, prepare: prepare)
     let rows = controller.touchTestRows
@@ -642,6 +659,14 @@ private enum KeyboardTouchTests {
     // Layout rounds a half-point margin (6.5pt) to the pixel grid: half a pixel either way.
     // These views have no screen, so a pixel is a whole point here.
     let rounding = 0.5 / max(root.contentScaleFactor, 1) + 0.01
+    if !landscape && !controller.touchTestIsTablet {
+      let pill = controller.uiTestPillFrame
+      let gapBelow = rows.convert(rows.bounds, to: root).minY - pill.maxY
+      checks.check(
+        "\(layout): dictation pill has a row gap above and below (\(pill.minY), \(gapBelow))",
+        gapBelow > 0 && abs(pill.minY - gapBelow) <= rounding
+      )
+    }
     checks.check(
       "\(layout): rows keep the keyboard's padding",
       abs(rows.frame.minX - padding.side) <= rounding
@@ -731,6 +756,48 @@ private enum KeyboardTouchTests {
     checks.check("twitter 123: return", !twitterKeyboard.touchTestReturn.isHidden && shortcuts().isEmpty)
     twitterKeyboard.touchTestTapMode()
     checks.check("twitter back on letters: @ and # again", shortcuts() == ["@", "#"])
+  }
+
+  @MainActor
+  static func checkHostLayout(_ checks: inout TouchChecks) {
+    TestEnvironment.reset()
+    defer { TestEnvironment.reset() }
+
+    for (width, tablet) in [(CGFloat(852), false), (CGFloat(1024), true)] {
+      TestEnvironment.tablet = tablet
+      TestEnvironment.landscape = !tablet
+      let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: width)
+      keyboard.touchTestAgentButton.isHidden = false
+      for button in [keyboard.touchTestOptionsButton, keyboard.touchTestAgentButton] {
+        let face = button.convert(button.bounds, to: keyboard.view)
+        let point = CGPoint(x: face.midX, y: face.minY - 6)
+        let hit = keyboard.view.hitTest(point, with: nil)
+        checks.check("\(width)pt: top padding routes to \(button.accessibilityLabel ?? "button")",
+                     hit?.isDescendant(of: button) == true)
+      }
+      if !tablet {
+        keyboard.touchTestPressLetter(0)
+        let firstKey = keyboard.touchTestLetters[0]
+        let face = firstKey.convert(firstKey.bounds, to: keyboard.view)
+        let preview = keyboard.touchTestPreviewFrame
+        checks.check("landscape: first key's 50pt preview head clears the keys",
+                     preview.minY >= 0 && preview.minY + 50 <= face.minY + 0.5)
+        checks.check("landscape: edge preview stays aligned with its key", abs(preview.minX - face.minX) < 0.5)
+      }
+    }
+
+    TestEnvironment.reset()
+    func checkRows(_ keyboard: KeyboardViewController, _ name: String) {
+      let heights = keyboard.touchTestVisibleRowHeights
+      // A 259pt host leaves 161pt for four rows after the toolbar, padding and gaps.
+      checks.check("259pt host: four evenly sized \(name) rows (\(heights))",
+                   heights.count == 4 && heights.allSatisfy { (40...41).contains($0) })
+    }
+    for page: TestPage in [.letters, .numbers, .symbols] {
+      checkRows(KeyboardViewController.makeLaidOutKeyboard(width: 402, page: page, height: 259), "\(page)")
+    }
+    TestEnvironment.proxy.keyboardType = .numberPad
+    checkRows(KeyboardViewController.makeLaidOutKeyboard(width: 402, height: 259), "number pad")
   }
 
   /// Layout follows rotation, the globe key, the real width, a short view and the review card.
@@ -824,9 +891,49 @@ private enum KeyboardTouchTests {
     // A docked iPad keyboard keeps the height it had before the rebuild.
     TestEnvironment.tablet = true
     let tablet = KeyboardViewController.makeLaidOutKeyboard(width: 1024)
-    checks.check("iPad: 309pt, with a gap above the toolbar", tablet.touchTestIsTablet && tablet.touchTestKeyboardHeight == 309 && tablet.touchTestStripTop > 0)
+    checks.check("iPad: 309pt, with a gap above the toolbar", tablet.touchTestIsTablet && tablet.touchTestKeyboardHeight == 309 && tablet.uiTestPillFrame.minY > 0)
     let floating = KeyboardViewController.makeLaidOutKeyboard(width: 320)
     checks.check("floating iPad keyboard: phone metrics", !floating.touchTestIsTablet)
+
+    // iPhone Duo: a phone idiom whose inner display has iPad's size classes takes the iPad
+    // metrics; folded, the outer display is an ordinary phone.
+    TestEnvironment.tablet = false
+    TestEnvironment.regularWidth = true
+    let duoInner = KeyboardViewController.makeLaidOutKeyboard(width: 669)
+    checks.check("iPhone Duo inner display: iPad metrics", duoInner.touchTestIsTablet && duoInner.touchTestKeyboardHeight == 309)
+    TestEnvironment.regularWidth = false
+    let duoOuter = KeyboardViewController.makeLaidOutKeyboard(width: 466)
+    checks.check(
+      "iPhone Duo outer display: phone large metrics (280pt)",
+      !duoOuter.touchTestIsTablet && duoOuter.touchTestKeyboardHeight == 280
+    )
+    // Live fold/unfold on an already-open keyboard: outer (466) -> inner upright (669) ->
+    // inner sideways (951, touch reach widens without rebuilding metrics) -> folded back (466).
+    TestEnvironment.regularWidth = true
+    layout(duoOuter, width: 669, height: duoOuter.view.bounds.height)
+    checks.check(
+      "iPhone Duo unfold (466 -> 669): switches to iPad metrics",
+      duoOuter.touchTestIsTablet && duoOuter.touchTestKeyboardHeight == 309
+    )
+    layout(duoOuter, width: 951, height: duoOuter.view.bounds.height)
+    let sidewaysKeyWidth = duoOuter.touchTestLetters[0].bounds.width
+    checks.check(
+      "iPhone Duo inner sideways (951): stays iPad and updates touch reach",
+      duoOuter.touchTestIsTablet
+        && duoOuter.touchTestKeyboardHeight == 309
+        && abs(duoOuter.touchTestLetters[0].hitTestOutsets.left - sidewaysKeyWidth) < 0.5
+    )
+    TestEnvironment.regularWidth = false
+    layout(duoOuter, width: 466, height: duoOuter.view.bounds.height)
+    checks.check(
+      "iPhone Duo fold (951 -> 466): returns to phone large metrics",
+      !duoOuter.touchTestIsTablet && duoOuter.touchTestKeyboardHeight == 280
+    )
+    // A Pro Max in landscape is regular wide but compact high: still the phone landscape layout.
+    TestEnvironment.regularWidth = true
+    TestEnvironment.landscape = true
+    let proMaxLandscape = KeyboardViewController.makeLaidOutKeyboard(width: 956)
+    checks.check("Pro Max landscape: landscape metrics, not iPad", !proMaxLandscape.touchTestIsTablet && proMaxLandscape.touchTestIsLandscape)
   }
 
   /// Shift, delete and quotes.

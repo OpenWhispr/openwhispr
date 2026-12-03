@@ -1,7 +1,10 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, type ReactElement } from "react";
+import { useMeetingModelRecovery } from "../stores/meetingModelRecovery";
 import { useTranslation } from "react-i18next";
 import { useToast } from "./ui/useToast";
 import {
+  acceptMicInput2Suggestion,
+  dismissMicInput2Suggestion,
   getActiveRecordingSessionId,
   getMicAnalyser,
   persistLiveTranscript,
@@ -21,6 +24,12 @@ import {
 import { providerErrorActions } from "../utils/describeProviderError";
 import { requestSignIn } from "../utils/requestSignIn";
 
+const MeetingModelRecoveryDialog = lazy(() =>
+  import("./notes/MeetingModelRecoveryDialog").then((module) => ({
+    default: module.MeetingModelRecoveryDialog,
+  }))
+);
+
 const EMA_PREV = 0.5;
 const EMA_NEXT = 0.5;
 
@@ -30,6 +39,10 @@ const EMA_NEXT = 0.5;
 // Anything that is not a sentinel reaches the toast unchanged.
 const MEETING_ERROR_KEYS: Record<string, string> = {
   policyRestricted: "notes.meeting.restrictedByOrg",
+  partialTranscript: "notes.upload.partialWarning",
+  sarvamCredentialChanged: "notes.meeting.stoppedSarvamKeyChanged",
+  // Record was pressed on a note that was deleted or can't be read any more.
+  noteUnavailable: "notes.meeting.noteUnavailable",
   // Org-policy refusal codes, from the main process or the server.
   POLICY_MEETING_RECORDING_DISABLED: "notes.meeting.recordingDisabledByOrg",
   POLICY_EXTERNAL_ATTENDEES: "notes.meeting.externalAttendeesBlocked",
@@ -49,12 +62,18 @@ const MEETING_ERROR_KEYS: Record<string, string> = {
   unsupportedSelfHosted: "notes.meeting.unsupportedSelfHosted",
   unsupportedProvider: "notes.meeting.unsupportedProvider",
   noProviderSelected: "notes.meeting.noProviderSelected",
+  // The connection retries ran out while the note wasn't open to say so in place.
+  connectionStartFailed: "notes.editor.connectionStartFailed",
   signInRequired: "notes.meeting.signInRequired",
   // Mid-recording, so no Sign in action: signing in reloads this window and the recording with it.
   signInExpired: "notes.meeting.signInExpired",
 };
 
-export default function MeetingRecordingMount(): null {
+// Whether the Input 2 prompt is on screen (see the effect that shows it).
+let micInput2PromptOpen = false;
+
+export default function MeetingRecordingMount(): ReactElement | null {
+  const request = useMeetingModelRecovery((state) => state.request);
   const { t } = useTranslation();
   const { toast, dismiss } = useToast();
   const policy = usePolicySnapshot();
@@ -69,6 +88,7 @@ export default function MeetingRecordingMount(): null {
     (s) => s.systemAudioInterruptedNonce
   );
   const micCaptureStatus = useMeetingRecordingStore((s) => s.micCaptureStatus);
+  const micInput2Suggested = useMeetingRecordingStore((s) => s.micInput2Suggested);
   useEffect(() => {
     if (isRecording && meetingDenied) void stopRecordingForPolicy();
   }, [isRecording, meetingDenied]);
@@ -143,6 +163,33 @@ export default function MeetingRecordingMount(): null {
       duration: 8000,
     });
   }, [systemAudioSilentWarning, toast, t]);
+
+  // The store latches this once per recording, and only while Note Recording
+  // streams Input 1 and the user hasn't turned the suggestion down. It stays
+  // until the user answers, closes it, switches channel, or the recording
+  // stops: nothing switches on its own. Only the store closes it, never this
+  // effect's cleanup, and the open flag lives outside the component so route
+  // remounts keep the prompt up without duplicating it.
+  useEffect(() => {
+    if (!isRecording || !micInput2Suggested || micInput2PromptOpen) return;
+    micInput2PromptOpen = true;
+    const toastId = toast({
+      title: t("notes.meeting.micInput2.title"),
+      description: t("notes.meeting.micInput2.description"),
+      duration: 0,
+      actions: [
+        { label: t("notes.meeting.micInput2.switch"), onClick: acceptMicInput2Suggestion },
+        { label: t("notes.meeting.micInput2.keep"), onClick: dismissMicInput2Suggestion },
+      ],
+      onClose: () => useMeetingRecordingStore.setState({ micInput2Suggested: false }),
+    });
+    const unsubscribe = useMeetingRecordingStore.subscribe((next) => {
+      if (next.isRecording && next.micInput2Suggested) return;
+      unsubscribe();
+      micInput2PromptOpen = false;
+      dismiss(toastId);
+    });
+  }, [isRecording, micInput2Suggested, toast, dismiss, t]);
 
   useEffect(() => {
     const deliverInterruption = (): void => {
@@ -265,5 +312,9 @@ export default function MeetingRecordingMount(): null {
     };
   }, [isRecording]);
 
-  return null;
+  return request ? (
+    <Suspense fallback={null}>
+      <MeetingModelRecoveryDialog key={request.sessionId} request={request} />
+    </Suspense>
+  ) : null;
 }

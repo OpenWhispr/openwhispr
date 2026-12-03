@@ -565,6 +565,39 @@ test("non-cleanup Bedrock scopes preserve the AI SDK retry policy", async () => 
   }
 });
 
+test("a managed single reply gets its whole timeout after slow credential setup", async () => {
+  resolveManagedRuntime = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    return managedBedrockRuntime();
+  };
+  handlerContext.enterpriseIdentityManager = {
+    resolveProvider: (...args) => resolveManagedRuntime(...args),
+    clear: () => {},
+  };
+  generateBehavior = async (options) => {
+    options.abortSignal.throwIfAborted();
+    return { text: "translated", finishReason: "stop" };
+  };
+  try {
+    const result = await handlers.get("process-enterprise-reasoning")(
+      { sender: sender(7) },
+      "translate this",
+      "anthropic.claude-haiku",
+      null,
+      {
+        provider: "bedrock",
+        inferenceScope: "dictationTranslation",
+        managedContext: { ...managedContext(), inferenceScope: "dictationTranslation" },
+        systemPrompt: "Translate it",
+        timeoutMs: 30,
+      }
+    );
+    assert.deepEqual(result, { success: true, text: "translated" });
+  } finally {
+    resolveManagedRuntime = async () => ({ managed: false });
+  }
+});
+
 test("Bedrock cleanup cancellation aborts only the requesting renderer without retrying", async () => {
   const requestingSender = sender(10);
   const otherSender = sender(11);
