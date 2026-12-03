@@ -918,6 +918,28 @@ for (const provider of ["google", "microsoft"]) {
     return manager;
   }
 
+  test(`${provider} a note keeps a missing meeting's details without a reminder`, async (t) => {
+    const db = openDb(t);
+    if (!db) return;
+    const manager = managerFor(t, db);
+    const google = provider === "google";
+    (google ? connectGoogle : connectMicrosoft)(db, ALICE);
+    const id = google ? ALICE : `ms-${ALICE}`;
+    const event = meeting(provider, id, "linked", "Planning", [ALICE]);
+    db.upsertCalendarEvents([{ ...event, attendees_omitted: true }], ALICE);
+    const { note } = db.saveNote("Agenda", "Body", "meeting");
+    db.updateNote(note.id, { calendar_event_id: event.id });
+    manager._apiGet = async () => ({ items: [], value: [] });
+    await manager.syncEvents();
+    assert.deepEqual(db.getUpcomingEvents(60), []);
+    assert.equal(
+      db.getCalendarEventById(db.getNote(note.id).calendar_event_id).summary,
+      "Planning"
+    );
+    db.upsertCalendarEvents([event], ALICE);
+    assert.equal(db.getUpcomingEvents(60)[0].id, event.id);
+  });
+
   test(`${provider} transferring a login back retains linked history outside the sync window`, async (t) => {
     const db = openDb(t);
     if (!db) return;

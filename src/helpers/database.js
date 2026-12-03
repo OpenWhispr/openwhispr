@@ -349,7 +349,7 @@ const MIRROR_SLOT = `CASE WHEN is_all_day THEN 'day:' || ${ALL_DAY_FIRST_DAY} ||
 
 // Several visible logins or calendars can carry the same invitation. Use
 // one predictable copy for lists, reminders and existing ID-only note links.
-const EVENT_COPY_ORDER = `(calendar_id = account_email) DESC, (self_response_status = 'declined'),
+const EVENT_COPY_ORDER = `(status = 'cancelled'), (calendar_id = account_email) DESC, (self_response_status = 'declined'),
   attendees_omitted, account_email, calendar_id`;
 
 function dedupedEventsQuery(where) {
@@ -10247,11 +10247,14 @@ class DatabaseManager {
              END`
           )
           .run(...params, oldest, ...notes.params);
-        // A note still needs the old event title, but the provider no longer
-        // vouches for its attendee list.
+        // Preserve linked metadata without treating a meeting missing from
+        // the full snapshot as upcoming. A later upsert restores its status.
+        const upcoming = "datetime(end_time) > datetime('now')";
         this.db
           .prepare(
-            `UPDATE calendar_events SET attendees_omitted = 1 WHERE ${stale} AND attendees_omitted = 0`
+            `UPDATE calendar_events SET attendees_omitted = 1,
+               status = CASE WHEN ${upcoming} THEN 'cancelled' ELSE status END
+             WHERE ${stale} AND (attendees_omitted = 0 OR (${upcoming} AND status != 'cancelled'))`
           )
           .run(...params);
       })();
