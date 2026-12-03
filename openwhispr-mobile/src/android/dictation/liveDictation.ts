@@ -72,8 +72,8 @@ export function startLiveDictation(job: AndroidJob): void {
   if (!isGeminiDictation(job) || !job.run || !dictationEvents) return;
   if (!listening) {
     listening = true;
-    dictationEvents.addListener('dictation-pcm', ({ run, audio }) => {
-      if (current?.run === run) current.session?.send(audio);
+    dictationEvents.addListener('dictation-pcm', ({ run, audio, voiced }) => {
+      if (current?.run === run) current.session?.send(audio, voiced);
     });
   }
   const take: LiveTake = {
@@ -121,8 +121,10 @@ export async function takeLiveTranscript(
     audio_ms: stats.audioMs,
     turns: stats.turns,
     interims: stats.interims,
-    speech_ms: stats.speechMs,
+    unheard_ms: stats.unheardMs,
     ended: stats.turnEnded,
+    messages: stats.messages,
+    after_end: stats.messagesAfterEnd,
   };
   if (!result.ok) {
     dlog.warn('dict', 'live.result', { ...fields, mode: 'batch', why: result.why });

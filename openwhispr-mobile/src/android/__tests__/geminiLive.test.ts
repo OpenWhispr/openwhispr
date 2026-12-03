@@ -61,7 +61,7 @@ it('connects with the key, sends setup first, and no turn-detection settings', (
     'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=k%2Fey',
   );
   expect(socket.binaryType).toBe('arraybuffer');
-  live.send(chunk());
+  live.send(chunk(), true);
   expect(socket.sent).toEqual([]);
   socket.onopen?.();
   expect(socket.sent).toEqual([
@@ -85,26 +85,26 @@ it('holds audio until setupComplete, then sends it in order as 16 kHz PCM', () =
   const live = open();
   const first = chunk();
   const second = chunk(false);
-  live.send(first);
+  live.send(first, true);
   socket.onopen?.();
-  live.send(second);
+  live.send(second, false);
   expect(socket.audio).toEqual([]);
   socket.reply({ setupComplete: {} });
   expect(socket.audio).toEqual([
     { data: first, mimeType: 'audio/pcm;rate=16000' },
     { data: second, mimeType: 'audio/pcm;rate=16000' },
   ]);
-  live.send(first);
+  live.send(first, true);
   expect(socket.audio).toHaveLength(3);
 });
 
 it('joins the finals and waits for the last one after audioStreamEnd', async () => {
   const live = open();
   ready();
-  live.send(chunk());
+  live.send(chunk(), true);
   transcript({ inputTranscription: { text: 'Hello there.' } });
   transcript({ generationComplete: true });
-  live.send(chunk());
+  live.send(chunk(), true);
   transcript({ interimInputTranscription: { text: 'how are' } });
   const result = live.finish();
   await Promise.resolve();
@@ -123,9 +123,9 @@ it('joins the finals and waits for the last one after audioStreamEnd', async () 
 it("keeps an open turn's partial when no final comes within 3 s", async () => {
   const live = open();
   ready();
-  live.send(chunk());
+  live.send(chunk(), true);
   transcript({ inputTranscription: { text: 'First.' } });
-  live.send(chunk());
+  live.send(chunk(), true);
   transcript({ interimInputTranscription: { text: 'First.Second part' } });
   const result = live.finish();
   await jest.advanceTimersByTimeAsync(FINAL_WAIT_MS);
@@ -139,10 +139,10 @@ it("keeps an open turn's partial when no final comes within 3 s", async () => {
 it('does not wait when the last turn already ended in silence', async () => {
   const live = open();
   ready();
-  live.send(chunk());
+  live.send(chunk(), true);
   transcript({ inputTranscription: { text: 'Done.' } });
   transcript({ generationComplete: true });
-  live.send(chunk(false));
+  live.send(chunk(false), false);
   await expect(live.finish()).resolves.toMatchObject({ ok: true, text: 'Done.' });
   expect(socket.ended).toBe(false);
 });
@@ -162,7 +162,7 @@ it('any other close before setup means it never became ready', async () => {
 it('a 1008 after setup is a lost connection, not a key error', async () => {
   const live = open();
   ready();
-  live.send(chunk());
+  live.send(chunk(), true);
   transcript({ inputTranscription: { text: 'Partly.' } });
   socket.onclose?.({ code: 1008 });
   await expect(live.finish()).resolves.toEqual({ ok: false, why: 'lost' });
@@ -171,7 +171,7 @@ it('a 1008 after setup is a lost connection, not a key error', async () => {
 it('a close right after the last final keeps the transcript', async () => {
   const live = open();
   ready();
-  live.send(chunk());
+  live.send(chunk(), true);
   const result = live.finish();
   await Promise.resolve();
   transcript({ inputTranscription: { text: 'All here.' } });
@@ -183,7 +183,7 @@ it('a close right after the last final keeps the transcript', async () => {
 it('gives up when the session is not ready shortly after Stop', async () => {
   const live = open();
   socket.onopen?.();
-  live.send(chunk());
+  live.send(chunk(), true);
   const result = live.finish();
   await jest.advanceTimersByTimeAsync(READY_WAIT_MS);
   await expect(result).resolves.toEqual({ ok: false, why: 'not_ready' });
@@ -194,27 +194,83 @@ it('a session that stops transcribing while speech flows is stalled', async () =
   const live = open();
   ready();
   transcript({ interimInputTranscription: { text: 'Start' } });
-  for (let i = 0; i < 60; i++) live.send(chunk());
+  for (let i = 0; i < 60; i++) live.send(chunk(), true);
   // Later transcripts can't bring back the words it missed.
   transcript({ inputTranscription: { text: 'Start and the end.' } });
   await expect(live.finish()).resolves.toEqual({ ok: false, why: 'stalled' });
 });
 
-it('silence with no transcript is not a stall', async () => {
+it('long silence with no transcript is not a stall mid-take', () => {
   const live = open();
   ready();
-  live.send(chunk());
+  live.send(chunk(), true);
   transcript({ inputTranscription: { text: 'Short.' } });
-  for (let i = 0; i < 80; i++) live.send(chunk(false));
+  for (let i = 0; i < 80; i++) live.send(chunk(false), false);
+  live.send(chunk(), true);
+  expect(socket.audio).toHaveLength(82);
+});
+
+it('pads the stream with a second of silence before audioStreamEnd', async () => {
+  const live = open();
+  ready();
+  live.send(chunk(), true);
+  const result = live.finish();
+  await Promise.resolve();
+  const sent = socket.sent.slice(-11);
+  expect(
+    sent.slice(0, 10).every((m) => !/[^A]/.test(m.realtimeInput.audio.data.replace(/=+$/, ''))),
+  ).toBe(true);
+  expect(sent[10]).toEqual({ realtimeInput: { audioStreamEnd: true } });
+  transcript({ inputTranscription: { text: 'Padded.' } });
+  transcript({ generationComplete: true });
+  await expect(result).resolves.toMatchObject({ ok: true, text: 'Padded.' });
+  // The padding is not the user's audio.
+  expect(live.stats().audioMs).toBe(100);
+});
+
+it('silence after the last final keeps the transcript', async () => {
+  const live = open();
+  ready();
+  live.send(chunk(), true);
+  transcript({ inputTranscription: { text: 'First part.' } });
+  for (let i = 0; i < 12; i++) live.send(chunk(false), false);
   const result = live.finish();
   await jest.advanceTimersByTimeAsync(FINAL_WAIT_MS);
-  await expect(result).resolves.toMatchObject({ ok: true, text: 'Short.' });
+  await expect(result).resolves.toMatchObject({ ok: true, text: 'First part.' });
+});
+
+it('voice after a turn Gemini closed early is waited for, and missed words go to batch', async () => {
+  const live = open();
+  ready();
+  live.send(chunk(), true);
+  transcript({ inputTranscription: { text: 'Bring the updated' } });
+  transcript({ generationComplete: true });
+  for (let i = 0; i < 5; i++) live.send(chunk(), true);
+  const result = live.finish();
+  await Promise.resolve();
+  expect(socket.ended).toBe(true);
+  await jest.advanceTimersByTimeAsync(FINAL_WAIT_MS);
+  await expect(result).resolves.toEqual({ ok: false, why: 'stalled' });
+});
+
+it('voice after a closed turn that does come back is used', async () => {
+  const live = open();
+  ready();
+  live.send(chunk(), true);
+  transcript({ inputTranscription: { text: 'Bring the updated' } });
+  transcript({ generationComplete: true });
+  live.send(chunk(), true);
+  const result = live.finish();
+  await Promise.resolve();
+  transcript({ inputTranscription: { text: 'mockups.' } });
+  transcript({ generationComplete: true });
+  await expect(result).resolves.toMatchObject({ ok: true, text: 'Bring the updated mockups.' });
 });
 
 it('untranscribed speech at Stop with no final is missing words', async () => {
   const live = open();
   ready();
-  for (let i = 0; i < 20; i++) live.send(chunk());
+  for (let i = 0; i < 20; i++) live.send(chunk(), true);
   const result = live.finish();
   await jest.advanceTimersByTimeAsync(FINAL_WAIT_MS);
   await expect(result).resolves.toEqual({ ok: false, why: 'stalled' });
@@ -223,7 +279,7 @@ it('untranscribed speech at Stop with no final is missing words', async () => {
 it('an empty transcript is reported, not returned', async () => {
   const live = open();
   ready();
-  live.send(chunk(false));
+  live.send(chunk(false), false);
   const result = live.finish();
   await Promise.resolve();
   transcript({ generationComplete: true });
@@ -234,7 +290,7 @@ it('cancel closes the socket and sends nothing more', () => {
   const live = open();
   ready();
   live.cancel();
-  live.send(chunk());
+  live.send(chunk(), true);
   expect(socket.closed).toBe(true);
   expect(socket.audio).toEqual([]);
 });

@@ -230,8 +230,8 @@ export const dictationEvents = AndroidDictation
       onLearnedRedo: (event: { words: string[] }) => void;
       /** The learned tab's words were tapped: the app opens on the Dictionary. */
       onOpenDictionary: () => void;
-      /** 100 ms of a live take's audio: base64 PCM16, 16 kHz mono (streamDictationPcm). */
-      'dictation-pcm': (event: { run: string; audio: string }) => void;
+      /** 100 ms of a live take's audio: base64 PCM16, 16 kHz mono, and whether it held a voice. */
+      'dictation-pcm': (event: { run: string; audio: string; voiced: boolean }) => void;
       'local-meeting-stopped': (event: { noteId: number; captureId: string }) => void;
       'local-meeting-error': (event: {
         noteId: number;

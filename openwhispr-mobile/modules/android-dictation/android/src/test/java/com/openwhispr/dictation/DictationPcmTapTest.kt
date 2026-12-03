@@ -6,7 +6,8 @@ import org.junit.Test
 /** 16 kHz: 20 ms reads are 640 bytes, 100 ms chunks 3,200. */
 class DictationPcmTapTest {
   private val sent = mutableListOf<ByteArray>()
-  private val tap = DictationPcmTap(16000) { sent.add(it) }
+  private val voices = mutableListOf<Boolean>()
+  private val tap = DictationPcmTap(16000) { bytes, voiced -> sent.add(bytes); voices.add(voiced) }
   private fun read(ms: Int, value: Byte = 1) = repeat(ms / 20) { tap.frame(ByteArray(640) { value }) }
 
   @Test fun nothingIsSentUntilAsked() {
@@ -46,5 +47,13 @@ class DictationPcmTapTest {
     tap.end()
     assertFalse(tap.stream())
     assertTrue(sent.isEmpty())
+  }
+
+  @Test fun eachChunkSaysWhetherTheMeterHeardAVoice() {
+    tap.stream()
+    read(100)
+    tap.level(0.6f); read(20); read(80)
+    tap.level(0.05f); read(100)
+    assertEquals(listOf(false, true, false), voices)
   }
 }

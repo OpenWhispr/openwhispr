@@ -9,7 +9,7 @@ import {
 import { dlog } from '@/android/lib/debugLog';
 import type { AndroidJob } from '../pipeline';
 
-let mockPcm: ((event: { run: string; audio: string }) => void) | undefined;
+let mockPcm: ((event: { run: string; audio: string; voiced: boolean }) => void) | undefined;
 jest.mock('../../../modules/android-dictation/src', () => ({
   AndroidDictation: { streamDictationPcm: jest.fn(() => true) },
   dictationEvents: {
@@ -47,7 +47,7 @@ const mockSession = {
     turns: 1,
     ready: true,
     interims: 2,
-    speechMs: 0,
+    unheardMs: 0,
     turnEnded: true,
   }),
 };
@@ -88,10 +88,10 @@ it("streams a Gemini take's audio to its session and returns the live transcript
     terms: ['OpenWhispr'],
   });
   expect(stream).toHaveBeenCalledWith('d-1');
-  mockPcm!({ run: 'd-1', audio: 'AAA' });
-  mockPcm!({ run: 'd-other', audio: 'BBB' });
+  mockPcm!({ run: 'd-1', audio: 'AAA', voiced: true });
+  mockPcm!({ run: 'd-other', audio: 'BBB', voiced: true });
   expect(mockSession.send).toHaveBeenCalledTimes(1);
-  expect(mockSession.send).toHaveBeenCalledWith('AAA');
+  expect(mockSession.send).toHaveBeenCalledWith('AAA', true);
   await expect(takeLiveTranscript('job-1')).resolves.toBe('Live.');
   // Shape only, never the words.
   expect(dlog.info).toHaveBeenLastCalledWith('dict', 'live.result', {
@@ -100,7 +100,7 @@ it("streams a Gemini take's audio to its session and returns the live transcript
     audio_ms: 1200,
     turns: 1,
     interims: 2,
-    speech_ms: 0,
+    unheard_ms: 0,
     ended: true,
     mode: 'live',
     partial_kept: undefined,

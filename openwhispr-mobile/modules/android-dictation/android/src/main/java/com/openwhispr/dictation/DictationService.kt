@@ -966,13 +966,13 @@ class DictationService : Service() {
       // 20 ms reads, so the bars follow every syllable; the meter keeps them still for room noise.
       val meter = VoiceMeter(windowMs = LEVEL_WINDOW_MS)
       val take = run.orEmpty()
-      val tap = DictationPcmTap(16000) { bytes ->
-        emit?.invoke("dictation-pcm", mapOf("run" to take, "audio" to Base64.encodeToString(bytes, Base64.NO_WRAP)))
+      val tap = DictationPcmTap(16000) { bytes, voiced ->
+        emit?.invoke("dictation-pcm", mapOf("run" to take, "audio" to Base64.encodeToString(bytes, Base64.NO_WRAP), "voiced" to voiced))
       }
       pcm = tap
       recorder = WavRecorder(this, readMillis = LEVEL_WINDOW_MS, measure = meter::level, onFrame = { bytes, _ -> tap.frame(bytes) },
         owner = "bubble", run = run).also { recording ->
-        recording.onLevel = { voice -> handler.post { face?.setLevel(voice) } }
+        recording.onLevel = { voice -> tap.level(voice); handler.post { face?.setLevel(voice) } }
         recording.start()
       }
       why = "begin"

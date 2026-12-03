@@ -16,14 +16,14 @@ const BYTES_PER_MS = (LIVE_SAMPLE_RATE * 2) / 1000;
 /** After Stop: how long the connection may still take to be ready, then the last final. */
 export const READY_WAIT_MS = 2000;
 export const FINAL_WAIT_MS = 3000;
-/** Speech sent with no transcript back for this long means the session stopped transcribing. */
+/** Voice sent with no transcript back for this long means the session stopped transcribing. */
 export const STALL_SPEECH_MS = 6000;
-/** At Stop, untranscribed speech beyond this means the transcript is missing words. */
-export const MISSING_SPEECH_MS = 1500;
+/** Voice still untranscribed after the last wait: Gemini dropped words, so the batch model runs. */
+export const MISSED_SPEECH_MS = 200;
+/** Silence sent before audioStreamEnd: Gemini often leaves the last turn open without it. */
+const SILENCE_PAD_MS = 1000;
 /** Audio held until the session is ready; a session that takes longer is given up on. */
 const MAX_HELD_MS = 15000;
-/** Speech frames in phone dictations sit above this RMS; room noise below (desktop's measure). */
-const SPEECH_RMS = 0.012;
 
 export type LiveFailure = 'refused' | 'not_ready' | 'lost' | 'stalled' | 'empty';
 
@@ -36,14 +36,17 @@ export interface LiveDictationStats {
   turns: number;
   ready: boolean;
   interims: number;
-  /** Speech sent since the last transcript event. */
-  speechMs: number;
+  /** Voice sent since the last transcript event. */
+  unheardMs: number;
   turnEnded: boolean;
+  /** Server messages, and how many came after audioStreamEnd. */
+  messages: number;
+  messagesAfterEnd: number;
 }
 
 export interface GeminiLiveDictation {
-  /** One chunk of base64 PCM16, 16 kHz mono, as the bubble's tap sends it. */
-  send(audio: string): void;
+  /** One chunk of base64 PCM16, 16 kHz mono, and whether the bubble's meter heard a voice in it. */
+  send(audio: string, voiced: boolean): void;
   /** Ends the audio and waits for the transcript, or the reason there is none. */
   finish(): Promise<LiveDictationResult>;
   cancel(): void;
@@ -67,17 +70,6 @@ type ServerMessage = {
   };
 };
 
-function rms(pcm: Buffer): number {
-  const samples = Math.floor(pcm.length / 2);
-  if (!samples) return 0;
-  let sum = 0;
-  for (let i = 0; i < samples; i++) {
-    const value = pcm.readInt16LE(i * 2) / 32768;
-    sum += value * value;
-  }
-  return Math.sqrt(sum / samples);
-}
-
 function decode(data: unknown): string {
   if (typeof data === 'string') return data;
   if (data instanceof ArrayBuffer) return Buffer.from(new Uint8Array(data)).toString('utf8');
@@ -89,7 +81,7 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): GeminiLiveD
   const socket = create(`${URL_BASE}?key=${encodeURIComponent(options.apiKey)}`);
   socket.binaryType = 'arraybuffer';
 
-  const held: string[] = [];
+  const held: { audio: string; voiced: boolean }[] = [];
   let heldMs = 0;
   let ready = false;
   let failure: LiveFailure | null = null;
@@ -100,6 +92,9 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): GeminiLiveD
   const finals: string[] = [];
   let partial = '';
   let interims = 0;
+  let messages = 0;
+  let messagesAfterEnd = 0;
+  let ended = false;
   let wake: (() => void) | null = null;
   const notify = () => wake?.();
 
@@ -116,16 +111,17 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): GeminiLiveD
     notify();
   };
 
-  const transmit = (audio: string) => {
-    const pcm = Buffer.from(audio, 'base64');
-    const ms = pcm.length / BYTES_PER_MS;
+  const sendAudio = (audio: string) =>
     socket.send(
       JSON.stringify({
         realtimeInput: { audio: { data: audio, mimeType: `audio/pcm;rate=${LIVE_SAMPLE_RATE}` } },
       }),
     );
+  const transmit = ({ audio, voiced }: { audio: string; voiced: boolean }) => {
+    const ms = Buffer.byteLength(audio, 'base64') / BYTES_PER_MS;
+    sendAudio(audio);
     audioMs += ms;
-    if (rms(pcm) < SPEECH_RMS) return;
+    if (!voiced) return;
     turnEnded = false;
     untranscribedSpeechMs += ms;
     if (untranscribedSpeechMs >= STALL_SPEECH_MS) fail('stalled');
@@ -156,6 +152,8 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): GeminiLiveD
     } catch {
       return;
     }
+    messages++;
+    if (ended) messagesAfterEnd++;
     if (message.setupComplete && !ready && !failure) {
       ready = true;
       held.splice(0).forEach(transmit);
@@ -219,10 +217,10 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): GeminiLiveD
   };
 
   return {
-    send(audio) {
+    send(audio, voiced) {
       if (failure || finishing) return;
-      if (ready) return transmit(audio);
-      held.push(audio);
+      if (ready) return transmit({ audio, voiced });
+      held.push({ audio, voiced });
       heldMs += Buffer.byteLength(audio, 'base64') / BYTES_PER_MS;
       if (heldMs > MAX_HELD_MS) fail('not_ready');
     },
@@ -232,13 +230,16 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): GeminiLiveD
         await waitFor(() => ready, READY_WAIT_MS);
         if (!failure && !ready) failure = 'not_ready';
         if (failure) return { ok: false, why: failure };
-        if (audioMs > 0 && !turnEnded) {
+        const heard = () => turnEnded && !untranscribedSpeechMs;
+        if (audioMs > 0 && !heard()) {
+          const silence = Buffer.alloc(BYTES_PER_MS * 100).toString('base64');
+          for (let ms = 0; ms < SILENCE_PAD_MS; ms += 100) sendAudio(silence);
           socket.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
-          await waitFor(() => turnEnded, FINAL_WAIT_MS);
+          ended = true;
+          await waitFor(heard, FINAL_WAIT_MS);
         }
         if (failure) return { ok: false, why: failure };
-        if (!turnEnded && untranscribedSpeechMs >= MISSING_SPEECH_MS)
-          return { ok: false, why: 'stalled' };
+        if (untranscribedSpeechMs >= MISSED_SPEECH_MS) return { ok: false, why: 'stalled' };
         const rest = openTurn();
         const text = [...finals, rest].filter(Boolean).join(' ').trim();
         if (!text) return { ok: false, why: 'empty' };
@@ -257,8 +258,10 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): GeminiLiveD
       turns: finals.length,
       ready,
       interims,
-      speechMs: Math.round(untranscribedSpeechMs),
+      unheardMs: Math.round(untranscribedSpeechMs),
       turnEnded,
+      messages,
+      messagesAfterEnd,
     }),
   };
 }
