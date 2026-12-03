@@ -1954,15 +1954,11 @@ class DatabaseManager {
         )
       `);
 
-      try {
-        this.db.exec("ALTER TABLE microsoft_calendar_tokens ADD COLUMN tenant_id TEXT");
-      } catch (err) {
-        if (!err.message.includes("duplicate column")) throw err;
-      }
-      try {
-        this.db.exec("ALTER TABLE microsoft_calendar_tokens ADD COLUMN own_addresses TEXT");
-      } catch (err) {
-        if (!err.message.includes("duplicate column")) throw err;
+      const microsoftColumns = this.db.pragma("table_info(microsoft_calendar_tokens)");
+      for (const column of ["tenant_id", "object_id", "own_addresses"]) {
+        if (!microsoftColumns.some(({ name }) => name === column)) {
+          this.db.exec(`ALTER TABLE microsoft_calendar_tokens ADD COLUMN ${column} TEXT`);
+        }
       }
 
       // A calendar login belongs to the OpenWhispr account that connected it
@@ -10300,31 +10296,53 @@ class DatabaseManager {
   saveMicrosoftTokens(tokens) {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      const stmt = this.db.prepare(
-        `INSERT INTO microsoft_calendar_tokens
-           (microsoft_email, access_token, refresh_token, expires_at, scope, tenant_id, account_id, legacy_unattributed)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0)
-         ON CONFLICT(microsoft_email) DO UPDATE SET
-           id = excluded.id,
-           access_token = excluded.access_token,
-           refresh_token = excluded.refresh_token,
-           expires_at = excluded.expires_at,
-           scope = excluded.scope,
-           tenant_id = COALESCE(excluded.tenant_id, tenant_id),
-           account_id = excluded.account_id,
-           legacy_unattributed = 0,
-           updated_at = CURRENT_TIMESTAMP`
-      );
-      stmt.run(
-        tokens.microsoft_email,
-        tokens.access_token,
-        tokens.refresh_token,
-        tokens.expires_at,
-        tokens.scope,
-        tokens.tenant_id ?? null,
-        tokens.account_id ?? null
-      );
-      return { success: true };
+      return this.db.transaction(() => {
+        const email = tokens.microsoft_email;
+        const previous = this.db
+          .prepare(
+            "SELECT tenant_id, object_id FROM microsoft_calendar_tokens WHERE microsoft_email = ?"
+          )
+          .get(email);
+        // Work and personal Microsoft accounts can share an address, and a
+        // work address can be reassigned within a tenant.
+        if (
+          (previous?.tenant_id && previous.tenant_id !== tokens.tenant_id) ||
+          (previous?.object_id && previous.object_id !== tokens.object_id)
+        ) {
+          return { success: false, error: "microsoft_identity_conflict" };
+        }
+        // Legacy logins may lack either claim. Reconnect from a fresh
+        // snapshot without carrying over unverified events, cursors or contacts.
+        if (previous && (!previous.tenant_id || !previous.object_id)) {
+          this._deleteCalendarLogin("microsoft", email);
+        }
+        this.db
+          .prepare(
+            `INSERT INTO microsoft_calendar_tokens
+             (microsoft_email, access_token, refresh_token, expires_at, scope, tenant_id, object_id, account_id, legacy_unattributed)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+           ON CONFLICT(microsoft_email) DO UPDATE SET
+             id = excluded.id,
+             access_token = excluded.access_token,
+             refresh_token = excluded.refresh_token,
+             expires_at = excluded.expires_at,
+             scope = excluded.scope,
+             account_id = excluded.account_id,
+             legacy_unattributed = 0,
+             updated_at = CURRENT_TIMESTAMP`
+          )
+          .run(
+            email,
+            tokens.access_token,
+            tokens.refresh_token,
+            tokens.expires_at,
+            tokens.scope,
+            tokens.tenant_id ?? null,
+            tokens.object_id ?? null,
+            tokens.account_id ?? null
+          );
+        return { success: true };
+      })();
     } catch (error) {
       debugLogger.error("Error saving Microsoft tokens", { error: error.message }, "mcal");
       throw error;
@@ -10332,17 +10350,31 @@ class DatabaseManager {
   }
 
   // As for Google, persist the rotation only for the login that requested it.
-  updateMicrosoftTokens(loginId, { access_token, refresh_token, expires_at, scope, tenant_id }) {
+  updateMicrosoftTokens(
+    loginId,
+    { access_token, refresh_token, expires_at, scope, tenant_id, object_id }
+  ) {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const { changes } = this.db
         .prepare(
           `UPDATE microsoft_calendar_tokens
-              SET access_token = ?, refresh_token = ?, expires_at = ?, scope = ?,
-                  tenant_id = COALESCE(?, tenant_id), updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?`
+              SET access_token = @access_token, refresh_token = @refresh_token,
+                  expires_at = @expires_at, scope = @scope, updated_at = CURRENT_TIMESTAMP,
+                  tenant_id = COALESCE(@tenant_id, tenant_id), object_id = COALESCE(@object_id, object_id)
+            WHERE id = @loginId
+              AND (@tenant_id IS NULL OR tenant_id IS NULL OR tenant_id = @tenant_id)
+              AND (@object_id IS NULL OR object_id IS NULL OR object_id = @object_id)`
         )
-        .run(access_token, refresh_token, expires_at, scope, tenant_id ?? null, loginId);
+        .run({
+          loginId,
+          access_token,
+          refresh_token,
+          expires_at,
+          scope,
+          tenant_id: tenant_id ?? null,
+          object_id: object_id ?? null,
+        });
       return { success: changes > 0 };
     } catch (error) {
       debugLogger.error("Error updating Microsoft tokens", { error: error.message }, "mcal");

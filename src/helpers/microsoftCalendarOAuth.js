@@ -19,12 +19,6 @@ function decodeIdToken(idToken) {
   }
 }
 
-// The Entra tenant tells a personal Microsoft account from a work or school
-// one, whatever the address's domain.
-function tenantIdOf(tokenData) {
-  return decodeIdToken(tokenData.id_token)?.tid ?? null;
-}
-
 class MicrosoftCalendarOAuth {
   constructor(databaseManager) {
     this.databaseManager = databaseManager;
@@ -88,12 +82,16 @@ class MicrosoftCalendarOAuth {
             "The OpenWhispr account changed before the calendar connected"
           );
         }
-        this.databaseManager.saveMicrosoftTokens({
-          ...this._tokenFields(tokenData),
+        const fields = this._tokenFields(tokenData);
+        const result = this.databaseManager.saveMicrosoftTokens({
+          ...fields,
           microsoft_email: email,
           account_id: accountId,
         });
-        return { success: true, email, tenantId: tenantIdOf(tokenData) };
+        if (result?.success === false) {
+          throw new OAuthFlowError(result.error, result.error);
+        }
+        return { success: true, email, tenantId: fields.tenant_id };
       },
     });
   }
@@ -165,12 +163,14 @@ class MicrosoftCalendarOAuth {
   }
 
   _tokenFields(tokenData) {
+    const claims = decodeIdToken(tokenData.id_token);
     return {
       access_token: tokenData.access_token,
       refresh_token: tokenData.refresh_token,
       expires_at: Date.now() + tokenData.expires_in * 1000,
       scope: tokenData.scope || CALENDAR_SCOPE,
-      tenant_id: tenantIdOf(tokenData),
+      tenant_id: claims?.tid ?? null,
+      object_id: claims?.oid ?? null,
     };
   }
 

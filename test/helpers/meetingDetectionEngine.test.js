@@ -621,6 +621,141 @@ test("a reminder that beats the first policy load waits for the policy instead o
   assert.equal("recordingRefusal" in shown[0], false);
 });
 
+function scheduledReminder(t, provider = "google") {
+  const CalendarReminderScheduler = require("../../src/helpers/calendarReminderScheduler");
+  const { engine, shown, windowManager } = createEngine();
+  const db = engine.databaseManager;
+  const scheduler = new CalendarReminderScheduler(db);
+  engine.reminderScheduler = scheduler;
+  scheduler.meetingDetectionEngine = engine;
+  t.after(() => scheduler.stop());
+
+  const event = {
+    id: "invite",
+    provider,
+    summary: "Planning",
+    attendees_count: 1,
+    start_time: new Date(Date.now() - 1000).toISOString(),
+    end_time: new Date(Date.now() + 60_000).toISOString(),
+  };
+  db.activeAccountId = "a";
+  db.getUpcomingEvents = () => [event];
+  const switchTo = (accountId) => {
+    engine.retireNotificationScope();
+    db.activeAccountId = accountId;
+    scheduler.scheduleNextMeeting();
+  };
+  const waitForPolicy = () => {
+    let finish;
+    windowManager.getMeetingRecordingRefusal = () => ({ code: "POLICY_UNRESOLVABLE" });
+    windowManager.resolveMeetingRecordingRefusal = () =>
+      new Promise((resolve, reject) => {
+        finish = (error) => (error ? reject(error) : resolve());
+      });
+    scheduler.scheduleNextMeeting();
+    windowManager.getMeetingRecordingRefusal = () => null;
+    return async (error) => {
+      finish(error);
+      await new Promise(setImmediate);
+    };
+  };
+  return { db, event, scheduler, engine, shown, switchTo, waitForPolicy };
+}
+
+test("sign-out cancels a reminder awaiting policy and re-arms it on return", async (t) => {
+  const { db, event, shown, switchTo, waitForPolicy } = scheduledReminder(t);
+  db.getUpcomingEvents = () => (db.activeAccountId ? [event] : []);
+  const settle = waitForPolicy();
+  switchTo(null);
+  await settle();
+  assert.deepEqual(shown, []);
+  switchTo("a");
+  assert.deepEqual(
+    shown.map((prompt) => prompt.event),
+    [event]
+  );
+});
+
+test("an older policy response cannot displace either invitee's reminder", async (t) => {
+  const { db, event, shown, switchTo, waitForPolicy } = scheduledReminder(t, "microsoft");
+  db.getUpcomingEvents = () => [{ ...event, summary: db.activeAccountId }];
+  const settle = waitForPolicy();
+  switchTo("b");
+  switchTo("a");
+  await settle();
+  switchTo("b");
+  switchTo("a");
+  assert.deepEqual(
+    shown.map((prompt) => prompt.event.summary),
+    ["b", "a"]
+  );
+});
+
+test("a pending Apple reminder is re-armed once for the device", async (t) => {
+  const { shown, switchTo, waitForPolicy } = scheduledReminder(t, "apple");
+  const settle = waitForPolicy();
+  switchTo("b");
+  await settle();
+  switchTo("a");
+  assert.equal(shown.length, 1);
+});
+
+test("a delayed reminder uses current event details and skips a cancelled meeting", async (t) => {
+  const { db, event, shown, waitForPolicy } = scheduledReminder(t);
+  const first = waitForPolicy();
+  db.getUpcomingEvents = () => [];
+  await first();
+  assert.deepEqual(shown, []);
+  db.getUpcomingEvents = () => [event];
+  const second = waitForPolicy();
+  const updated = { ...event, hangout_link: "https://meet.google.com/abc-defg-hij" };
+  db.getUpcomingEvents = () => [updated];
+  await second();
+  assert.equal(shown[0].joinUrl, updated.hangout_link);
+});
+
+test("policy and calendar read failures release the reminder for the next refresh", async (t) => {
+  const { db, event, scheduler, shown, waitForPolicy } = scheduledReminder(t);
+  const first = waitForPolicy();
+  await first(new Error("Policy unavailable"));
+  const second = waitForPolicy();
+  db.getUpcomingEvents = () => {
+    throw new Error("Calendar unavailable");
+  };
+  await second();
+  assert.deepEqual(shown, []);
+  db.getUpcomingEvents = () => [event];
+  scheduler.scheduleNextMeeting();
+  assert.equal(shown.length, 1);
+});
+
+test("resetting a calendar replaces a pending reminder without letting it cancel the new one", async (t) => {
+  const { scheduler, shown, waitForPolicy } = scheduledReminder(t);
+  const settle = waitForPolicy();
+  scheduler.reset("google");
+  await settle();
+  scheduler.scheduleNextMeeting();
+  assert.equal(shown.length, 1);
+});
+
+test("a reminder queued during dictation is released on sign-out and refreshed before showing", (t) => {
+  const { db, event, scheduler, engine, shown, switchTo } = scheduledReminder(t);
+  db.getUpcomingEvents = () => (db.activeAccountId ? [event] : []);
+  engine._userRecording = true;
+  scheduler.scheduleNextMeeting();
+  switchTo(null);
+  assert.deepEqual(engine._notificationQueue, []);
+  switchTo("a");
+  const updated = { ...event, summary: "Rescheduled" };
+  db.getUpcomingEvents = () => [updated];
+  engine._userRecording = false;
+  engine._flushNotificationQueue();
+  assert.deepEqual(
+    shown.map((prompt) => prompt.event),
+    [updated]
+  );
+});
+
 test("a join-only card opens the meeting without recording or cooling the mic down", async () => {
   const { engine, audioDetector, windowManager, meetingNavigations } = createEngine();
   let dismissed = 0;

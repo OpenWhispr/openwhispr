@@ -53,13 +53,19 @@ test("signing in stores and returns the id_token's tenant", async () => {
     access_token: "access",
     refresh_token: "refresh",
     expires_in: 3600,
-    id_token: idToken({ email: "chad@corp.test", tid: "tenant-1" }),
+    id_token: idToken({ email: "chad@corp.test", tid: "tenant-1", oid: "user-1" }),
   });
 
   const result = await flowOptions.handleCallback("code", "http://127.0.0.1/cb", "verifier");
 
   assert.deepEqual(result, { success: true, email: "chad@corp.test", tenantId: "tenant-1" });
   assert.equal(saved[0].tenant_id, "tenant-1");
+  assert.equal(saved[0].object_id, "user-1");
+  oauth.databaseManager.saveMicrosoftTokens = () => ({
+    success: false,
+    error: "microsoft_identity_conflict",
+  });
+  await assert.rejects(flowOptions.handleCallback("code"), /microsoft_identity_conflict/);
 });
 
 test("a refresh without an id_token saves no tenant, so the stored one is kept", async () => {

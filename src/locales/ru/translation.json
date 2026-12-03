@@ -5572,6 +5572,7 @@
       "disconnectConfirm": "Отключить {{email}}?",
       "disconnectDescription": "Заметки встреч больше не будут записываться из этого календаря.",
       "connectFailed": "Ошибка подключения",
+      "identityConflict": "Этот адрес уже подключён на этом устройстве. Выберите исходную учётную запись Microsoft или сначала отключите её календарь в OpenWhispr.",
       "connectFailedDescription": "При подключении к Microsoft Calendar произошла ошибка. Попробуйте снова."
     },
     "appleCalendar": {

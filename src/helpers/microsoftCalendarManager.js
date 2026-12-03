@@ -89,9 +89,13 @@ class MicrosoftCalendarManager {
     this._haltSync();
   }
 
-  _haltSync() {
+  _abortSync() {
     this._syncAbort.abort();
     this._syncAbort = new AbortController();
+  }
+
+  _haltSync() {
+    this._abortSync();
     this.syncRunner.stop();
   }
 
@@ -100,14 +104,18 @@ class MicrosoftCalendarManager {
   // previous account's sync stops mid-request and this account's logins, if
   // any, take over; nothing syncs again unless the manager was started.
   accountChanged() {
-    const wasStarted = this._started;
     this._haltSync();
     this.accounts.clear();
-    if (wasStarted) this.start();
-    else this._loadAccounts();
-    this.reminderScheduler.scheduleNextMeeting();
-    this._broadcastAccountsChanged();
-    broadcastToWindows("mcal-events-synced", {});
+    try {
+      if (this._started) this.start();
+      else this._loadAccounts();
+    } finally {
+      // Use the list just loaded. A failed read must still remove the
+      // previous account's addresses and refresh its meetings in every window.
+      this._broadcastAccountsChanged([...this.accounts.values()]);
+      broadcastToWindows("mcal-events-synced", {});
+      this.reminderScheduler.scheduleNextMeeting();
+    }
   }
 
   isConnected() {
@@ -127,17 +135,25 @@ class MicrosoftCalendarManager {
       this._haltSync();
       this.reminderScheduler.reset("microsoft");
       this.reminderScheduler.scheduleNextMeeting();
+    } else {
+      this._abortSync();
     }
   }
 
   async startOAuth({ signal } = {}) {
-    const syncSignal = this._syncAbort.signal;
+    let syncSignal = this._syncAbort.signal;
     const result = await this.oauth.startOAuthFlow({ signal });
     signal?.throwIfAborted();
     // Saved for the account that started the connect; it must still be the
     // signed-in one.
     if (!this.databaseManager.getMicrosoftTokensByEmail(result.email)) {
       throw new Error("The OpenWhispr account changed before the calendar connected");
+    }
+    // A reconnect can discard an unverified legacy cache. A pending
+    // snapshot from the replaced login must not restore those rows.
+    if (this.accounts.has(result.email) && !syncSignal.aborted) {
+      this._abortSync();
+      syncSignal = this._syncAbort.signal;
     }
     this.addAccount(result.email);
 
@@ -467,7 +483,7 @@ class MicrosoftCalendarManager {
     const accounts = this.databaseManager.getMicrosoftAccounts();
     this.accounts.clear();
     for (const account of accounts) {
-      this.accounts.set(account.email, { email: account.email });
+      this.accounts.set(account.email, account);
     }
   }
 
@@ -515,8 +531,7 @@ class MicrosoftCalendarManager {
     return `/me/calendars/${encodeURIComponent(calendarId)}/calendarView/delta?${params.toString()}`;
   }
 
-  _broadcastAccountsChanged() {
-    const accounts = this.getAccounts();
+  _broadcastAccountsChanged(accounts = this.getAccounts()) {
     broadcastToWindows("mcal-connection-changed", { accounts });
   }
 

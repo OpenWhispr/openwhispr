@@ -68,6 +68,7 @@ class MeetingDetectionEngine {
     this._meetingModeActive = false;
     this._meetingNoteSession = null;
     this._notificationQueue = [];
+    this._pendingReminders = new Set();
     this._postRecordingCooldown = null;
     this._recordingSession = null;
     this._now = now;
@@ -368,16 +369,59 @@ class MeetingDetectionEngine {
 
   // Calendar reminders enter the same pipeline as mic detections, so they share
   // the recording gates, queueing, cooldowns, and the overlay window.
-  handleCalendarReminder(event) {
-    const detect = () =>
-      this._handleDetection("calendar", event.id, { event, detectedAt: Date.now() });
+  handleCalendarReminder(event, delivery) {
+    const data = { event, delivery, detectedAt: Date.now() };
     // A reminder can fire before the policy's first load at launch; fetch it
     // rather than judge the meeting on a policy that hasn't arrived.
     if (this.windowManager.getMeetingRecordingRefusal?.()?.code === "POLICY_UNRESOLVABLE") {
-      void this.windowManager.resolveMeetingRecordingRefusal().then(detect);
+      this._pendingReminders.add(data);
+      void this._resolveReminder(data);
       return;
     }
-    detect();
+    this._handleDetection("calendar", event.id, data);
+  }
+
+  async _resolveReminder(data) {
+    try {
+      await this.windowManager.resolveMeetingRecordingRefusal();
+      if (this._pendingReminders.delete(data) && this._refreshReminder(data)) {
+        this._handleDetection("calendar", data.event.id, data);
+      }
+    } catch (error) {
+      this._pendingReminders.delete(data);
+      this._cancelReminder(data);
+      debugLogger.warn("Could not deliver calendar reminder", { error: error.message }, "meeting");
+    }
+  }
+
+  _cancelReminder(data) {
+    if (data?.delivery) this.reminderScheduler.cancelReminder(data.delivery);
+  }
+
+  _refreshReminder(data) {
+    if (!data?.delivery) return true;
+    try {
+      const current = this.reminderScheduler.refreshReminder(data.event, data.delivery);
+      if (current) {
+        data.event = current;
+        return true;
+      }
+    } catch (error) {
+      debugLogger.warn("Could not refresh calendar reminder", { error: error.message }, "meeting");
+    }
+    this._cancelReminder(data);
+    return false;
+  }
+
+  // Policy lookups and prompts waiting for dictation can outlive the
+  // account. Release undelivered reminders so they can fire on return.
+  retireNotificationScope(loadingDetection) {
+    this._cancelReminder(loadingDetection?.data);
+    for (const data of this._pendingReminders) this._cancelReminder(data);
+    for (const { data } of this._notificationQueue) this._cancelReminder(data);
+    this._pendingReminders.clear();
+    this._notificationQueue = [];
+    this.activeDetections.clear();
   }
 
   _handleDetection(source, key, data) {
@@ -827,10 +871,10 @@ class MeetingDetectionEngine {
     const queued = this._notificationQueue;
     this._notificationQueue = [];
     // Queued before its note opened, so the check on arrival couldn't catch it.
-    const pending = queued.filter(({ source, key }) => {
-      const belongs = this._belongsToMeetingNote(source, key);
-      if (belongs) this.activeDetections.delete(`${source}:${key}`);
-      return !belongs;
+    const pending = queued.filter(({ source, key, data }) => {
+      if (!this._belongsToMeetingNote(source, key) && this._refreshReminder(data)) return true;
+      this.activeDetections.delete(`${source}:${key}`);
+      return false;
     });
     if (pending.length === 0) return;
     const [best, ...discarded] = pending;
@@ -979,13 +1023,12 @@ class MeetingDetectionEngine {
     this._recordingSession = null;
     this.meetingProcessDetector.stop();
     this.audioActivityDetector.stop();
-    this.activeDetections.clear();
+    this.retireNotificationScope();
     this._meetingModeActive = false;
     if (this._postRecordingCooldown) {
       clearTimeout(this._postRecordingCooldown);
       this._postRecordingCooldown = null;
     }
-    this._notificationQueue = [];
   }
 }
 

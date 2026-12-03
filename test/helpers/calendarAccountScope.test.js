@@ -385,6 +385,85 @@ for (const [provider, OAuth] of [
   });
 }
 
+test("an Outlook address only transfers cached data to the same Microsoft identity", (t) => {
+  const db = openDb(t);
+  if (!db) return;
+  t.after(() => db.db.close());
+  seedAccountA(db);
+  const tokens = db.getMicrosoftTokensByEmail(ALICE_MS);
+  const identity = { tenant_id: "work", object_id: "employee" };
+  const login = { ...tokens, ...identity };
+  // A token rotation can fill in identity claims on a pre-upgrade login.
+  assert.equal(db.updateMicrosoftTokens(tokens.id, login).success, true);
+  db.saveMicrosoftOwnAddresses(ALICE_MS, ["alias@example.org"]);
+  db.setActiveAccountId("account-b");
+  const reconnect = (claims) =>
+    db.saveMicrosoftTokens({ ...login, account_id: "account-b", ...claims });
+  for (const conflict of [{ tenant_id: "personal" }, { object_id: "other" }, { tenant_id: null }]) {
+    assert.equal(reconnect(conflict).error, "microsoft_identity_conflict");
+    assert.deepEqual(db.getMicrosoftAccounts(), []);
+    assert.deepEqual(db.getUpcomingEvents(60), []);
+    assert.deepEqual(db.searchContacts("partner"), []);
+  }
+  db.setActiveAccountId("account-a");
+  assert.equal(db.getMicrosoftTokensByEmail(ALICE_MS).id, tokens.id);
+  assert.equal(db.getCalendarEventById("outlook").summary, "Outlook sync");
+  assert.equal(
+    db.updateMicrosoftTokens(tokens.id, { ...login, object_id: "other" }).success,
+    false
+  );
+  db.setActiveAccountId("account-b");
+  assert.equal(reconnect(identity).success, true);
+  assert.notEqual(db.getMicrosoftTokensByEmail(ALICE_MS).id, tokens.id);
+  assert.equal(db.getCalendarEventById("outlook").summary, "Outlook sync");
+  assert.deepEqual(db.getMicrosoftOwnAddresses(ALICE_MS), ["alias@example.org"]);
+  db.setActiveAccountId("account-a");
+  assert.deepEqual(db.getMicrosoftAccounts(), []);
+});
+
+test("a legacy Outlook reconnect rebuilds its cache while keeping note links", async (t) => {
+  let db = openDb(t);
+  if (!db) return;
+  seedAccountA(db);
+  const note = db.saveNote("Outlook sync", "Notes", "meeting").note;
+  db.updateNote(note.id, { calendar_event_id: "outlook" });
+  db.saveMicrosoftOwnAddresses(ALICE_MS, ["old-alias@example.org"]);
+  const tokens = db.getMicrosoftTokensByEmail(ALICE_MS);
+  db.updateMicrosoftTokens(tokens.id, { ...tokens, tenant_id: "work" });
+  db.db.exec("ALTER TABLE microsoft_calendar_tokens DROP COLUMN object_id");
+  db.db.close();
+  db = openDb(t, { fresh: false });
+  db.setActiveAccountId("account-a");
+  assert.equal(db.getMicrosoftTokensByEmail(ALICE_MS).object_id, null);
+  assert.equal(db.getCalendarEventById("outlook").summary, "Outlook sync");
+  const MicrosoftCalendarManager = require("../../src/helpers/microsoftCalendarManager");
+  const manager = new MicrosoftCalendarManager(db, { scheduleNextMeeting() {} });
+  t.after(() => {
+    manager.stop();
+    db.db.close();
+  });
+  manager.accountChanged();
+  const pending = Promise.withResolvers();
+  manager._apiGet = () => pending.promise;
+  const stale = manager.fetchCalendars();
+  manager.oauth.startOAuthFlow = async () => {
+    db.saveMicrosoftTokens({ ...tokens, tenant_id: "work", object_id: "employee" });
+    return { success: true, email: ALICE_MS };
+  };
+  manager._apiGet = async () => ({ value: [] });
+  await manager.startOAuth();
+  pending.resolve({ value: [{ id: "old", name: "Old calendar" }] });
+  await assert.rejects(stale, { name: "AbortError" });
+  assert.deepEqual(db.getSelectedMicrosoftCalendars(), []);
+  assert.deepEqual(db.getMicrosoftOwnAddresses(ALICE_MS), []);
+  assert.deepEqual(db.searchContacts("partner"), []);
+  assert.equal(db.getCalendarEventById("outlook"), null);
+  assert.equal(db.getNote(note.id).calendar_event_id, "outlook");
+  db.saveMicrosoftCalendars([{ id: "work", summary: "Work" }], ALICE_MS);
+  db.upsertCalendarEvents([meeting("microsoft", "work", "outlook", "Restored", [])], ALICE_MS);
+  assert.equal(db.getCalendarEventById(db.getNote(note.id).calendar_event_id).summary, "Restored");
+});
+
 test("deleting an account removes its calendar logins and what they synced", (t) => {
   const db = openDb(t);
   if (!db) return;
@@ -702,6 +781,65 @@ test("multiple visible logins return one copy per invitation and disconnect inde
   assert.equal(db.getCalendarEventById("invite").summary, bob);
 });
 
+function reopenSingleCopyCache(t, db) {
+  for (const table of ["google_calendars", "microsoft_calendars", "calendar_events"]) {
+    db.db.exec(`CREATE TABLE old_rows AS SELECT * FROM ${table};
+      DROP TABLE ${table};
+      ALTER TABLE old_rows RENAME TO ${table};
+      CREATE UNIQUE INDEX old_${table}_key ON ${table}(id)`);
+  }
+  db.db.exec("ALTER TABLE calendar_events DROP COLUMN account_email");
+  db.db.close();
+  return openDb(t, { fresh: false });
+}
+
+test("legacy team meetings need a matching login even if a note keeps an old copy", (t) => {
+  let db = openDb(t);
+  if (!db) return;
+  const team = "team@group.calendar.google.com";
+  const bob = "bob+work@example.org";
+  db.setActiveAccountId("a");
+  connectGoogle(db, ALICE);
+  db.setActiveAccountId("b");
+  connectGoogle(db, bob);
+  // B fetched the calendar list last. Some details still came from A's sync.
+  db.saveGoogleCalendars([{ id: team, summary: "Team" }], bob);
+  const linked = (id, email, calendar = team) => ({
+    ...meeting("google", calendar, id, id, [email]),
+    web_link: `https://calendar.google.com/calendar/event?authuser=${encodeURIComponent(email)}`,
+  });
+  db.upsertCalendarEvents(
+    [
+      linked("A detail", ALICE),
+      linked("B detail", bob),
+      linked("wrong primary", ALICE, bob),
+      meeting("google", team, "unknown", "Unattributed details", [ALICE]),
+    ],
+    bob
+  );
+  const note = db.saveNote("Meeting", "Keep", "meeting").note;
+  db.updateNote(note.id, { calendar_event_id: "A detail" });
+
+  db = reopenSingleCopyCache(t, db);
+  t.after(() => db.db.close());
+  db.setActiveAccountId("b");
+  assert.deepEqual(
+    db.getUpcomingEvents(60).map((row) => row.summary),
+    ["B detail"]
+  );
+  assert.deepEqual(
+    db.getLinkableCalendarEvents().map((row) => row.summary),
+    ["B detail"]
+  );
+  const id = db.getNote(note.id).calendar_event_id;
+  assert.equal(id, "A detail");
+  assert.equal(db.getCalendarEventById(id), null);
+  db.removeStaleCalendarEvents("google", team, [], bob);
+  assert.equal(db.getCalendarEventById(id), null);
+  db.upsertCalendarEvents([meeting("google", team, id, "Busy", [])], bob);
+  assert.equal(db.getCalendarEventById(id).summary, "Busy");
+});
+
 test("upgrading the single-copy cache preserves public IDs and invalidates old cursors once", (t) => {
   let db = openDb(t);
   if (!db) return;
@@ -716,15 +854,7 @@ test("upgrading the single-copy cache preserves public IDs and invalidates old c
   db.db
     .prepare("UPDATE google_calendars SET account_email = ?, is_primary = 0 WHERE id = ?")
     .run(ALICE, bob);
-  for (const table of ["google_calendars", "microsoft_calendars", "calendar_events"]) {
-    db.db.exec(`CREATE TABLE old_rows AS SELECT * FROM ${table};
-      DROP TABLE ${table};
-      ALTER TABLE old_rows RENAME TO ${table};
-      CREATE UNIQUE INDEX old_${table}_key ON ${table}(id)`);
-  }
-  db.db.exec("ALTER TABLE calendar_events DROP COLUMN account_email");
-  db.db.close();
-  db = openDb(t, { fresh: false });
+  db = reopenSingleCopyCache(t, db);
   assert.equal(db.getCalendarEventById(db.getNote(note.id).calendar_event_id).summary, "Planning");
   assert.equal(db.getCalendarEventById("ambiguous"), null);
   db.upsertCalendarEvents([meeting("google", bob, "ambiguous", "Busy", [])], ALICE);

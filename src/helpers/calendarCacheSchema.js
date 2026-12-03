@@ -49,9 +49,24 @@ const CALENDAR_SCHEMA = {
   )`,
 };
 
-// Run after the individual legacy columns have been added. Public IDs (including
-// notes.calendar_event_id) stay unchanged. Old events belong to the only copy
-// of their calendar we had; orphan rows stay unattributed and invisible.
+// Legacy calendar lists could change a calendar's owner without fetching
+// its events. Google links carry the syncing login (see eventWebLink).
+// Without that evidence only a primary calendar identifies its own login.
+function legacyGoogleEventOwner(calendarId, email, isPrimary, webLink) {
+  if (!email) return null;
+  if (webLink) {
+    try {
+      const login = new URL(webLink).searchParams.get("authuser");
+      if (login) return login.toLowerCase() === email.toLowerCase() ? email : null;
+    } catch {
+      // Older caches can contain a non-URL link.
+    }
+  }
+  return isPrimary || calendarId === email ? email : null;
+}
+
+// Run after the individual legacy columns have been added. Public IDs and
+// notes.calendar_event_id stay unchanged even when a copy needs a fresh sync.
 function migrateCalendarCache(db) {
   db.transaction(() => {
     for (const [table, schema] of Object.entries(CALENDAR_SCHEMA)) {
@@ -60,16 +75,15 @@ function migrateCalendarCache(db) {
       db.exec(`ALTER TABLE ${table} RENAME TO old_cache`);
       db.exec(schema);
       const fields = columns.filter(({ name }) => name !== "account_email").map(({ name }) => name);
-      // A subscriber could have overwritten another login's primary calendar
-      // without replacing its events. Leave such copies hidden until resynced.
+      if (table === "calendar_events") {
+        db.function("legacy_google_owner", { deterministic: true }, legacyGoogleEventOwner);
+      }
       const email =
         table === "calendar_events"
           ? `CASE provider
              WHEN 'google' THEN (
-               SELECT account_email FROM google_calendars cal WHERE cal.id = old_cache.calendar_id
-                 AND (cal.id = cal.account_email OR NOT EXISTS (
-                   SELECT 1 FROM google_calendar_tokens WHERE google_email = cal.id
-                 ))
+               SELECT legacy_google_owner(cal.id, cal.account_email, cal.is_primary, old_cache.web_link)
+               FROM google_calendars cal WHERE cal.id = old_cache.calendar_id
              )
              WHEN 'microsoft' THEN (SELECT account_email FROM microsoft_calendars WHERE id = old_cache.calendar_id)
            END`
@@ -77,7 +91,11 @@ function migrateCalendarCache(db) {
       db.exec(`INSERT INTO ${table} (${fields.join(", ")}, account_email)
                SELECT ${fields.join(", ")}, COALESCE(${email}, '') FROM old_cache;
                DROP TABLE old_cache`);
-      if (table !== "calendar_events") {
+      if (table === "calendar_events") {
+        // Even a linked note must not keep another login's uncertain cache.
+        // A later provider snapshot restores the link through the same ID.
+        db.exec("DELETE FROM calendar_events WHERE provider = 'google' AND account_email = ''");
+      } else {
         // Incremental responses cannot restore copies overwritten by another login.
         db.exec(`UPDATE ${table} SET sync_token = NULL, sync_token_expires_at = NULL`);
       }

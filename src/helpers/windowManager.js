@@ -330,10 +330,8 @@ class WindowManager {
     this.meetingRecentDestinations = [];
     this._pendingMeetingNoteNavigation = null;
     this._cancelMeetingNavigation("STALE_NOTIFICATION");
-    if (this.meetingDetectionEngine) {
-      this.meetingDetectionEngine._notificationQueue = [];
-      this.meetingDetectionEngine.activeDetections.clear();
-    }
+    const owner = this._meetingNotificationOwner;
+    this.meetingDetectionEngine?.retireNotificationScope(owner?.shown ? null : owner?.detection);
     this.dismissMeetingNotification({ notifyEngine: false });
   }
 
@@ -2212,7 +2210,7 @@ class WindowManager {
       if (this._onboardingActive || this.notificationWindow !== win || win.isDestroyed()) return;
       debugLogger.warn("Notification renderer did not signal ready, force-showing", {}, "meeting");
       win.webContents.send("meeting-notification-data", promptData);
-      win.showInactive();
+      this.showNotificationWindow(win.webContents);
     }, 3000);
     this._notificationReadyFallback = readyFallback;
 
@@ -2239,6 +2237,7 @@ class WindowManager {
       this._notificationReadyFallback = null;
     }
     win.showInactive();
+    if (this._meetingNotificationOwner) this._meetingNotificationOwner.shown = true;
   }
 
   dismissMeetingNotification({ notifyEngine = true, flushQueued = true } = {}) {

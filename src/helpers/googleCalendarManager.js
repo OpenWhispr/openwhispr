@@ -95,14 +95,18 @@ class GoogleCalendarManager {
   // previous account's sync stops mid-request and this account's logins, if
   // any, take over; nothing syncs again unless the manager was started.
   accountChanged() {
-    const wasStarted = this._started;
     this._haltSync();
     this.accounts.clear();
-    if (wasStarted) this.start();
-    else this._loadAccounts();
-    this.reminderScheduler.scheduleNextMeeting();
-    this._broadcastAccountsChanged();
-    broadcastToWindows("gcal-events-synced", {});
+    try {
+      if (this._started) this.start();
+      else this._loadAccounts();
+    } finally {
+      // Use the list just loaded. A failed read must still remove the
+      // previous account's addresses and refresh its meetings in every window.
+      this._broadcastAccountsChanged([...this.accounts.values()]);
+      broadcastToWindows("gcal-events-synced", {});
+      this.reminderScheduler.scheduleNextMeeting();
+    }
   }
 
   isConnected() {
@@ -466,7 +470,7 @@ class GoogleCalendarManager {
     const accounts = this.databaseManager.getGoogleAccounts();
     this.accounts.clear();
     for (const account of accounts) {
-      this.accounts.set(account.email, { email: account.email });
+      this.accounts.set(account.email, account);
     }
   }
 
@@ -474,8 +478,7 @@ class GoogleCalendarManager {
     return Array.from(this.accounts.keys());
   }
 
-  _broadcastAccountsChanged() {
-    const accounts = this.getAccounts();
+  _broadcastAccountsChanged(accounts = this.getAccounts()) {
     broadcastToWindows("gcal-connection-changed", { accounts });
   }
 

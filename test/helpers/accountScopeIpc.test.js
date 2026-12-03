@@ -445,6 +445,123 @@ test("a failed private-note claim can retry before the scope becomes a no-op", a
   assert.deepEqual(connectorCalls, []);
 });
 
+function watchCalendarScope(t) {
+  watchScopeWork(t);
+  const original = Object.getOwnPropertyDescriptors(fakeThis);
+  const overrides = {
+    _claimSignedOutCalendarLogins: ipcPrototype._claimSignedOutCalendarLogins,
+    _calendarAccountsChanged: ipcPrototype._calendarAccountsChanged,
+    _calendarClaimPending: false,
+    _pendingCalendarReloads: [],
+    googleCalendarManager: null,
+    microsoftCalendarManager: null,
+  };
+  Object.assign(fakeThis, overrides);
+  databaseManager.claimSignedOutCalendarLogins = () => 0;
+  t.after(() => {
+    delete databaseManager.claimSignedOutCalendarLogins;
+    for (const name of Object.keys(overrides)) {
+      if (original[name]) Object.defineProperty(fakeThis, name, original[name]);
+      else delete fakeThis[name];
+    }
+  });
+}
+
+test("a failed guest calendar claim retries without rebroadcasting the account scope", async (t) => {
+  watchCalendarScope(t);
+  let attempts = 0;
+  let reloads = 0;
+  databaseManager.claimSignedOutCalendarLogins = () => {
+    if (++attempts === 1) throw new Error("temporary claim failure");
+    return 1;
+  };
+  fakeThis.googleCalendarManager = { accountChanged: () => reloads++ };
+  tokenState = { token: "guest-claim-token", generation: 81 };
+  await setScope("guest-claim-account", 81);
+  assert.equal(reloads, 1);
+  broadcasts.length = 0;
+  await setScope("guest-claim-account", 81);
+  await setScope("guest-claim-account", 81);
+  assert.equal(attempts, 2);
+  assert.equal(reloads, 2, "a successful claim reloads the newly visible logins once");
+  assert.deepEqual(broadcasts, []);
+});
+
+test("a failed calendar switch or sign-out clears addresses and retries only the failed provider", async (t) => {
+  watchCalendarScope(t);
+  const updates = [];
+  t.mock.method(electronStub.BrowserWindow, "getAllWindows", () => [
+    {
+      isDestroyed: () => false,
+      webContents: { send: (channel, data) => updates.push([channel, data.accounts]) },
+    },
+  ]);
+  const Google = require("../../src/helpers/googleCalendarManager");
+  const Microsoft = require("../../src/helpers/microsoftCalendarManager");
+  const scheduler = { scheduleNextMeeting() {} };
+  let failing;
+  const read = (provider) => {
+    if (failing === provider) throw new Error("temporary read failure");
+    const email = `${databaseManager.activeAccountId ?? "guest"}@test`;
+    return provider === "google" ? [{ email }] : [{ email, tenantId: "tenant" }];
+  };
+  const db = {
+    getGoogleAccounts: () => read("google"),
+    getMicrosoftAccounts: () => read("microsoft"),
+  };
+  const google = new Google(db, {}, scheduler);
+  const microsoft = new Microsoft(db, scheduler);
+  fakeThis.googleCalendarManager = google;
+  fakeThis.microsoftCalendarManager = microsoft;
+  google.fetchCalendars = microsoft.fetchCalendars = async () => {};
+  google.syncEvents = microsoft.syncEvents = async () => {};
+  t.after(() => {
+    google.stop();
+    microsoft.stop();
+  });
+  tokenState = { token: "calendar-switch-a", generation: 82 };
+  await setScope("a", 82);
+  google.start();
+  assert.equal(google.isConnected(), true);
+  assert.equal(microsoft.isConnected(), true);
+
+  for (const [provider, manager, channel] of [
+    ["google", google, "gcal"],
+    ["microsoft", microsoft, "mcal"],
+  ]) {
+    const previousSignal = manager._syncAbort.signal;
+    failing = provider;
+    updates.length = 0;
+    if (provider === "google") {
+      tokenState = { token: "calendar-switch-b", generation: 83 };
+      await setScope("b", 83);
+    } else {
+      handleAuthTokenChange({ token: null, generation: 84 });
+    }
+    assert.equal(previousSignal.aborted, true);
+    assert.equal(manager.isConnected(), false);
+    assert.equal(manager.syncRunner.timer, null);
+    assert.deepEqual(updates.find(([name]) => name === `${channel}-connection-changed`)[1], []);
+    assert.ok(updates.some(([name]) => name === `${channel}-events-synced`));
+
+    const retry = () => setScope(databaseManager.activeAccountId, tokenState.generation);
+    await retry();
+    const shouldRun = Boolean(manager._started);
+    failing = null;
+    updates.length = 0;
+    broadcasts.length = 0;
+    await retry();
+    await retry();
+    assert.deepEqual(updates, [
+      [`${channel}-connection-changed`, read(provider)],
+      [`${channel}-events-synced`, undefined],
+    ]);
+    assert.deepEqual(broadcasts, []);
+    assert.equal(manager.isConnected(), true);
+    assert.equal(Boolean(manager.syncRunner.timer), shouldRun);
+  }
+});
+
 test("meeting prompt retirement precedes scope mutation and skips a true no-op", async () => {
   tokenState = { token: "meeting-test-token", generation: 20 };
   const originalManager = fakeThis.windowManager;

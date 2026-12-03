@@ -1288,11 +1288,17 @@ class IPCHandlers {
   // Google and Microsoft calendar logins are per account: the previous
   // account's stop syncing and leave every window, and this one's take over.
   // Apple Calendar is the device's and carries on.
-  _calendarAccountsChanged() {
-    for (const manager of [this.googleCalendarManager, this.microsoftCalendarManager]) {
+  _calendarAccountsChanged({ retryOnly = false } = {}) {
+    const managers = retryOnly
+      ? this._pendingCalendarReloads
+      : [this.googleCalendarManager, this.microsoftCalendarManager];
+    if (!managers?.length) return;
+    this._pendingCalendarReloads = [];
+    for (const manager of managers) {
       try {
         manager?.accountChanged?.();
       } catch (error) {
+        this._pendingCalendarReloads.push(manager);
         debugLogger.error(
           "Switching calendar logins to the new account failed",
           { error: error.message },
@@ -1306,8 +1312,10 @@ class IPCHandlers {
   // stop the sign-in that runs it.
   _claimSignedOutCalendarLogins() {
     try {
+      this._calendarClaimPending = false;
       return this.databaseManager.claimSignedOutCalendarLogins() > 0;
     } catch (error) {
+      this._calendarClaimPending = true;
       debugLogger.error(
         "Claiming signed-out calendar logins at sign-in failed",
         { error: error.message },
@@ -4061,6 +4069,10 @@ class IPCHandlers {
               authGeneration: state.generation,
             }))
       ) {
+        // Retry only failed calendar work. Rebroadcasting the account scope
+        // here would make every window request it again on a persistent error.
+        const claimed = this._calendarClaimPending && this._claimSignedOutCalendarLogins();
+        this._calendarAccountsChanged({ retryOnly: !claimed });
         return { success: true };
       }
       const guest = accountId === null && !state.token;
@@ -4140,7 +4152,7 @@ class IPCHandlers {
       this._broadcastDatabaseAccountScope();
       if (accountChanged) this._broadcastAccountScopedSettings();
       this.connectorManager?.accountChanged();
-      if (accountChanged || calendarLoginsClaimed) this._calendarAccountsChanged();
+      this._calendarAccountsChanged({ retryOnly: !accountChanged && !calendarLoginsClaimed });
       void this.connectorManager?.notifyStatusChanged();
       void this.metaActivation?.flush();
       void this.productEvents?.flush();
