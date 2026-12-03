@@ -30,6 +30,11 @@ struct KeyboardRecordingStartupGate {
 // other apps can't write) just before posting. Each stamp starts one recording.
 enum DarwinStartRequest {
   static let maxAgeMs: Int64 = 10_000
+  // How long the start observer keeps looking for a stamp that hasn't reached
+  // the app's process yet: about 1 s, well inside the keyboard's 2.4 s wait
+  // for the recording before it falls back.
+  static let recheckIntervalMs = 100
+  static let maxRechecks = 10
 
   static func isFresh(stampMs: String?, nowMs: Int64, maxAgeMs: Int64 = DarwinStartRequest.maxAgeMs) -> Bool {
     guard let stampMs, let requestedAtMs = Int64(stampMs) else { return false }

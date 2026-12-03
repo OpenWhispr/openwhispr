@@ -1671,15 +1671,18 @@ public class AppGroupStorageModule: Module {
   // start post only prompts a check: a recording starts only for a start
   // request the keyboard or hotkey stamped in the App Group, under the job id
   // it wrote there.
-  private func handleDarwinStartNotification(allowRecheck: Bool) {
+  private func handleDarwinStartNotification(rechecksLeft: Int) {
     guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
     defaults.synchronize()
     guard consumeStartRequest(defaults) else {
-      if allowRecheck {
-        // The senders flush before posting; give a write that hasn't reached
-        // this process yet one more look before refusing.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-          self?.handleDarwinStartNotification(allowRecheck: false)
+      if rechecksLeft > 0 {
+        // The senders flush before posting, but synchronize() doesn't promise
+        // this process sees another's write at once: keep looking for a while
+        // before refusing, as the old handler would have started anyway.
+        DispatchQueue.main.asyncAfter(
+          deadline: .now() + .milliseconds(DarwinStartRequest.recheckIntervalMs)
+        ) { [weak self] in
+          self?.handleDarwinStartNotification(rechecksLeft: rechecksLeft - 1)
         }
       } else {
         logMarker("darwinStartObserver.ignoredNoStartRequest")
@@ -1714,7 +1717,8 @@ public class AppGroupStorageModule: Module {
         let module = Unmanaged<AppGroupStorageModule>.fromOpaque(observer).takeUnretainedValue()
         DispatchQueue.main.async {
           module.logMarker("darwinStartObserver.received")
-          module.handleDarwinStartNotification(allowRecheck: true)
+          module.handleDarwinStartNotification(
+            rechecksLeft: DarwinStartRequest.maxRechecks)
         }
       },
       AppGroupStorageModule.darwinStartNotificationName as CFString,

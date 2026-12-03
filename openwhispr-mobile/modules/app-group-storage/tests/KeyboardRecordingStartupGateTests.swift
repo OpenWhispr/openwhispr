@@ -49,6 +49,10 @@ struct KeyboardRecordingStartupGateTests {
     precondition(DarwinStartRequest.isFresh(stampMs: String(now - 10_000), nowMs: now))
     precondition(!DarwinStartRequest.isFresh(stampMs: String(now - 10_001), nowMs: now), "stale stamp")
     precondition(!DarwinStartRequest.isFresh(stampMs: String(now + 1), nowMs: now), "stamp from the future")
+    // The observer stops looking for a late stamp before the keyboard gives up (20 polls of 0.12 s).
+    precondition(
+      DarwinStartRequest.recheckIntervalMs * DarwinStartRequest.maxRechecks < 2_400,
+      "start rechecks outlast the keyboard's wait")
     print("Keyboard recording startup gate tests passed")
   }
 }
