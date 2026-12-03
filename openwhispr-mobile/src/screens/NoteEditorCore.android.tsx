@@ -1155,18 +1155,18 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
         if (!note) return;
         safeHaptics('medium');
         setRetryError(null);
-        const noteId = note.id;
+        const meetingId = note.id;
         const before = note.transcriptionStatus;
-        runMeetingWork(noteId, () => retryMeetingTranscription(noteId), {
+        runMeetingWork(meetingId, () => retryMeetingTranscription(meetingId), {
           retrying,
           onPhone: meetingOnPhone,
           audioUri: note.sourceFile,
           speakerModelLoading: isDiarizerModelDownloading,
-          willSummarize: willSummarizeMeeting ? () => willSummarizeMeeting(noteId) : undefined,
+          willSummarize: willSummarizeMeeting ? () => willSummarizeMeeting(meetingId) : undefined,
         }).catch((error: unknown) => {
           // A run that failed while transcribing leaves the note on its card with Try again. One
           // that stopped before it started (signed out, the audio gone) says why on the card.
-          if (getNoteById(noteId)?.transcriptionStatus !== before) return;
+          if (getNoteById(meetingId)?.transcriptionStatus !== before) return;
           setRetryError(
             error instanceof Error && error.message
               ? error.message
