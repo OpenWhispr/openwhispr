@@ -2845,12 +2845,39 @@ test("file IPCs preserve dictation when uploads are disabled, including cloud so
   }
   assert.equal(localCalls, 1);
 
-  // A deleted draft's path is an upload again.
-  await handlers.get("delete-temp-audio")({}, draftFile);
+  // Revoke the exemption even if a lock prevents immediate cleanup.
+  const unlink = fs.unlinkSync;
+  let attempts = 0;
+  t.mock.method(fs, "unlinkSync", (file) => {
+    if (file === path.resolve(draftFile) && ++attempts <= 5) {
+      throw Object.assign(new Error("File busy"), { code: "EBUSY" });
+    }
+    unlink(file);
+  });
+  const remove = () => handlers.get("delete-temp-audio")({}, draftFile);
+  const pending = remove();
+  const refused = await handlers.get("transcribe-audio-file")({ sender: {} }, draftFile, {
+    purpose: "dictation",
+  });
+  assert.equal(refused.code, "POLICY_AUDIO_UPLOAD_DISABLED");
+  assert.deepEqual(await pending, { success: false, error: "File busy" });
+  assert.equal(attempts, 4);
+  assert.ok(fs.existsSync(draftFile));
+
+  // The next request survives a transient lock and finishes removal.
+  assert.deepEqual(await remove(), { success: true });
+  assert.equal(attempts, 6);
+  assert.equal(fs.existsSync(draftFile), false);
   const deleted = await handlers.get("transcribe-audio-file")({ sender: {} }, draftFile, {
     purpose: "dictation",
   });
   assert.equal(deleted.code, "POLICY_AUDIO_UPLOAD_DISABLED");
+});
+
+test("a missing voice draft counts as removed", async () => {
+  const { path: draft } = await handlers.get("save-temp-audio")({}, WAV_BUFFER);
+  fs.unlinkSync(draft);
+  assert.deepEqual(await handlers.get("delete-temp-audio")({}, draft), { success: true });
 });
 
 test("only a voice draft owned by an opted-in account can request hosted Fourier", async (t) => {

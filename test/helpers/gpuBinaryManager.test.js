@@ -183,7 +183,7 @@ test("CUDA: resolves its exact asset from the pinned tag and installs binary + c
   assert.equal(manager.getCudaBinaryPath(), binaryPath);
   assert.equal(manager.isDownloaded(), true);
   assert.equal(
-    fs.readdirSync(path.join(userDataDir, "bin")).some((e) => e.startsWith("temp-extract-stage-")),
+    fs.readdirSync(path.join(userDataDir, "bin")).some((e) => e.startsWith("download-")),
     false,
     "staging dir swapped away"
   );
@@ -357,6 +357,24 @@ test("cleanup on failure: archive and extract dir removed, next download can sta
   assert.equal(manager.isDownloaded(), true);
 });
 
+test("a concurrent install leaves the active download and its private folder intact", async () => {
+  state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
+  state.extractedFiles = { "llama-server": "binary" };
+  const install = () => new LlamaVulkanManager().download();
+  state.downloadImpl = async (_url, dest) => {
+    if (state.downloads.length === 1) {
+      fs.writeFileSync(`${dest}.tmp`, "partial");
+      if (process.getuid) assert.equal(fs.statSync(path.dirname(dest)).mode & 0o777, 0o700);
+      await install();
+      assert.equal(fs.readFileSync(`${dest}.tmp`, "utf8"), "partial");
+      assert.notEqual(path.dirname(state.downloads[1].dest), path.dirname(dest));
+    }
+    fs.writeFileSync(dest, state.archiveContent);
+  };
+  await install();
+  assert.deepEqual(fs.readdirSync(path.join(userDataDir, "bin")), ["llama-vulkan"]);
+});
+
 test("work dir: a directory planted in the temp dir cannot add libraries to the pack", async () => {
   state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
   state.extractedFiles = { "llama-server": "binary" };
@@ -388,7 +406,9 @@ test("work dir: a directory planted in the temp dir cannot add libraries to the 
   const workDir = path.dirname(state.extractDirs[0]);
   assert.equal(path.dirname(workDir), tempDir);
   assert.match(path.basename(workDir), /^openwhispr-extract-\d+-[a-zA-Z0-9]{6}$/);
-  assert.equal(path.dirname(state.downloads[0].dest), workDir, "archive downloaded beside it");
+  const downloadDir = path.dirname(state.downloads[0].dest);
+  assert.equal(path.dirname(downloadDir), path.join(userDataDir, "bin"));
+  assert.ok(!fs.existsSync(downloadDir), "resumable download cleaned up after installation");
   if (process.env.OS !== "Windows_NT") assert.equal(workDirMode, 0o700);
   assert.ok(!fs.existsSync(workDir), "work dir removed");
 });
@@ -577,7 +597,7 @@ test("atomic install: an incomplete CUDA runtime leaves no half-installed pack",
   assert.equal(manager.isDownloaded(), false);
   assert.ok(!fs.existsSync(path.join(userDataDir, "bin", "whisper-cuda")));
   assert.equal(
-    fs.readdirSync(path.join(userDataDir, "bin")).some((e) => e.startsWith("temp-extract-stage-")),
+    fs.readdirSync(path.join(userDataDir, "bin")).some((e) => e.startsWith("download-")),
     false,
     "staging dir cleaned up"
   );

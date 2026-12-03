@@ -49,6 +49,23 @@ test("retry reclaims old extraction folders even when models are already install
   assert.ok(fs.existsSync(unrelated));
 });
 
+test("retry removes the archive left after moving the segmentation model into place", async (t) => {
+  const { dir, manager } = fixture(t, "");
+  manager.getModelsDir = () => dir;
+  const segmentation = path.join(dir, "sherpa-onnx-pyannote-segmentation-3-0");
+  const archive = `${segmentation}.tar.bz2`;
+  fs.mkdirSync(segmentation);
+  fs.writeFileSync(path.join(segmentation, "model.onnx"), "model");
+  fs.writeFileSync(archive, "archive");
+  const { EMBEDDING_MODEL_FILE } = require("../../src/constants/speakerDetection.json");
+  fs.writeFileSync(path.join(dir, EMBEDDING_MODEL_FILE), "embedding");
+  fs.writeFileSync(manager.getVadModelPath(), "vad");
+
+  assert.equal((await manager.downloadModels()).success, true);
+  assert.ok(!fs.existsSync(archive));
+  assert.ok(manager.isModelDownloaded() && manager.isVadModelDownloaded());
+});
+
 // System tar follows a link it finds on disk, so it never runs over the models folder
 // itself or over what an earlier run left behind.
 test("system tar unpacks into a new, empty folder whose contents are moved into place", async (t) => {

@@ -104,4 +104,5 @@ module.exports = {
   resetExtractDir,
   createExtractDir,
   cleanupAbandonedExtractDirs,
+  processExited,
 };

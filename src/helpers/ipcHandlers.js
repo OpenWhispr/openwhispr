@@ -505,15 +505,32 @@ function approveAudioPath(filePath) {
 // __Secure-openwhispr.session_token in production, and the names older builds used.
 const SESSION_COOKIE_PATTERN = /(?:^|;\s*)[^=;]*session_token=/;
 
-// Recordings save-temp-audio wrote for the chat voice draft, until deleted.
-const voiceDraftAudioPaths = new Set();
+// A draft loses its dictation exemption as soon as cleanup is requested.
+// Keep the path for a later cleanup attempt if the file is still locked.
+const voiceDraftAudioPaths = new Map();
+
+async function removeTemporaryAudio(filePath) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.unlinkSync(filePath);
+      return { success: true };
+    } catch (error) {
+      if (error.code === "ENOENT") return { success: true };
+      if (attempt >= 3 || !["EBUSY", "EACCES", "EPERM"].includes(error.code)) {
+        debugLogger.warn("Failed to remove temporary audio", { error: error.message });
+        return { success: false, error: error.message };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+    }
+  }
+}
 
 // The audio controls exempt dictation, so only a voice draft main itself saved
 // counts as one; any other file the renderer names is an upload.
 function audioFilePurpose(filePath, requestedPurpose) {
   return requestedPurpose === "dictation" &&
     typeof filePath === "string" &&
-    voiceDraftAudioPaths.has(path.resolve(filePath))
+    voiceDraftAudioPaths.get(path.resolve(filePath)) === "dictation"
     ? "dictation"
     : "upload";
 }
@@ -5285,7 +5302,7 @@ class IPCHandlers {
     this.activeUrlDownloads = activeUrlDownloads;
     let urlDownloadSeq = 0;
 
-    // Sweep ow-url-*/ow-diarize-* orphans from crashes or windows closed mid-download.
+    // Clean up audio left by interrupted downloads, meetings and voice drafts.
     require("./urlAudioDownloader").sweepStaleTempArtifacts();
 
     handleRemoteProduct("download-url-audio", async (event, url, downloadId) => {
@@ -5622,22 +5639,20 @@ class IPCHandlers {
         `ow-voice-draft-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.webm`
       );
       fs.writeFileSync(tempPath, Buffer.from(buffer), { flag: "wx", mode: 0o600 });
-      voiceDraftAudioPaths.add(path.resolve(tempPath));
+      voiceDraftAudioPaths.set(path.resolve(tempPath), "dictation");
       return { success: true, path: tempPath };
     });
 
     ipcMain.handle("delete-temp-audio", async (_event, tempPath) => {
       // Only files this handler family created are deletable.
       const resolved = path.resolve(tempPath);
-      if (!voiceDraftAudioPaths.delete(resolved)) {
+      if (!voiceDraftAudioPaths.has(resolved)) {
         return { success: false, error: "Invalid temp path" };
       }
-      try {
-        fs.unlinkSync(resolved);
-      } catch {
-        // Already gone — fine.
-      }
-      return { success: true };
+      voiceDraftAudioPaths.set(resolved, "cleanup");
+      const result = await removeTemporaryAudio(resolved);
+      if (result.success) voiceDraftAudioPaths.delete(resolved);
+      return result;
     });
 
     handleProduct("transcribe-local-whisper", async (_event, audioBlob, options = {}) => {
@@ -18573,11 +18588,10 @@ class IPCHandlers {
     const diarizationEnabled = (sessionConfig?.enabled ?? this.speakerDiarizationEnabled) !== false;
 
     if (!diarizationEnabled || !this.diarizationManager?.isAvailable() || !rawPcmPath) {
+      if (rawPcmPath) void removeTemporaryAudio(rawPcmPath);
       sendUndiarized();
       return;
     }
-
-    const fs = require("fs");
 
     const speakerCap = this._resolveSpeakerCap({
       sessionConfig,
@@ -18810,14 +18824,8 @@ class IPCHandlers {
         // failed run falls back to the skip result rather than an empty one.
         sendUndiarized();
       } finally {
-        try {
-          fs.unlinkSync(rawPcmPath);
-        } catch (_) {}
-        if (tmpWav) {
-          try {
-            fs.unlinkSync(tmpWav);
-          } catch (_) {}
-        }
+        void removeTemporaryAudio(rawPcmPath);
+        if (tmpWav) void removeTemporaryAudio(tmpWav);
       }
     })();
   }

@@ -686,18 +686,21 @@ class ClipboardManager {
     if (qdbus) {
       const journalMarker = `OW_CLASS_${process.pid}`;
       try {
-        if (!this._kwinScriptPath) {
-          // KWin runs whatever this file holds, so it lives in the private temp dir.
-          this._kwinScriptPath = path.join(getUserTempDir(), `kwin-active-class-${process.pid}.js`);
+        // Revalidate the private directory even when reusing a script. A temp
+        // cleaner may have removed either one since the last paste.
+        const scriptPath = path.join(getUserTempDir(), `kwin-active-class-${process.pid}.js`);
+        if (this._kwinScriptPath !== scriptPath || !fs.existsSync(scriptPath)) {
+          this._kwinScriptPath = null;
           fs.writeFileSync(
-            this._kwinScriptPath,
+            scriptPath,
             `print("${journalMarker}:" + (workspace.activeWindow ? workspace.activeWindow.resourceClass : ""))`,
             { mode: 0o600 }
           );
+          this._kwinScriptPath = scriptPath;
         }
         const loadResult = spawnSync(
           qdbus,
-          ["org.kde.KWin", "/Scripting", "loadScript", this._kwinScriptPath],
+          ["org.kde.KWin", "/Scripting", "loadScript", scriptPath],
           { timeout: 1000, stdio: "pipe" }
         );
         if (loadResult.status === 0) {

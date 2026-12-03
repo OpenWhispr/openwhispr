@@ -741,11 +741,20 @@ function sweepStaleTempArtifacts(maxAgeMs = 24 * 60 * 60 * 1000) {
   // creating a directory at startup. Older builds staged directly in systemTemp.
   const systemTemp = os.tmpdir();
   const posix = process.platform !== "win32";
-  const dirs = posix ? [systemTemp, ...getPrivateTempDirs(systemTemp)] : [getSafeTempDir()];
+  const dirs = posix
+    ? [systemTemp, ...getPrivateTempDirs(systemTemp)]
+    : new Set([systemTemp, getSafeTempDir()]);
   for (const dir of dirs) {
+    // On Windows, voice drafts stay in user TEMP even when native tools stage elsewhere.
+    const sweepDrafts = posix || dir === systemTemp;
     try {
       for (const f of fs.readdirSync(dir)) {
-        if (!f.startsWith("ow-url-") && !f.startsWith("ow-diarize-")) continue;
+        if (
+          !f.startsWith("ow-url-") &&
+          !f.startsWith("ow-diarize-") &&
+          !(sweepDrafts && /^ow-voice-draft-\d+-[0-9a-f]{8}\.webm$/.test(f))
+        )
+          continue;
         const p = path.join(dir, f);
         try {
           const stat = fs.lstatSync(p);

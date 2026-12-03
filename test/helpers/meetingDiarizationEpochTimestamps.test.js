@@ -74,6 +74,7 @@ const runMainDiarization = (
   {
     retracted = [],
     outcome = "diarized",
+    rawPcmPath = "/nonexistent/meeting.pcm",
     diarizedSource = "system",
     captureClock = null,
     diarizationSegments = [{ start: 0, end: 120, speaker: "speaker_00" }],
@@ -102,7 +103,7 @@ const runMainDiarization = (
     const handlers = Object.create(IPCHandlers.prototype);
     Object.assign(handlers, {
       diarizationManager,
-      speakerDiarizationEnabled: true,
+      speakerDiarizationEnabled: outcome !== "disabled",
       _diarizationSpeakerReservations: new Map(),
       // A count, as a note with attendees gives: these recordings have no
       // readable voices, and with no count that leaves one speaker.
@@ -116,7 +117,7 @@ const runMainDiarization = (
 
     handlers._startOrSkipDiarization(
       "diar-1",
-      "/nonexistent/meeting.pcm",
+      rawPcmPath,
       START_MS,
       mainSegments,
       win,
@@ -145,6 +146,19 @@ const runRendererCompletion = (live, payload, seed = []) => {
 
 const stripIds = (segments) => segments.map(({ id: _id, ...segment }) => segment);
 const rows = (segments) => segments.map((segment) => [segment.source, segment.text]);
+
+test("disabled or unavailable diarization removes the recording and delivers the transcript", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-diarization-skip-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const rawPcmPath = path.join(dir, "meeting.pcm");
+  const segments = [{ source: "mic", text: "Good morning", timestamp: START_MS }];
+  for (const outcome of ["disabled", "skipped"]) {
+    fs.writeFileSync(rawPcmPath, "audio");
+    const result = await runMainDiarization(segments, { outcome, rawPcmPath });
+    assert.deepEqual(rows(result.segments), rows(segments));
+    assert.equal(fs.existsSync(rawPcmPath), false);
+  }
+});
 
 test("speaker matching uses wall time across gaps while stored audio stays compact", async () => {
   const { createMeetingCaptureClock } = require("../../src/helpers/meetingCaptureClock");

@@ -134,6 +134,11 @@ class DiarizationManager {
     await fsPromises.mkdir(modelsDir, { recursive: true });
     await cleanupAbandonedExtractDirs(modelsDir, { appOwned: true });
 
+    const segArchivePath = path.join(modelsDir, `${SEGMENTATION_DIR}.tar.bz2`);
+    const segModelPath = path.join(modelsDir, SEGMENTATION_ONNX);
+    // A previous run may have quit after moving the model but before deleting its archive.
+    if (fs.existsSync(segModelPath)) await fsPromises.unlink(segArchivePath).catch(() => {});
+
     const modelsReady = this.isModelDownloaded();
     const vadReady = this.isVadModelDownloaded();
 
@@ -155,9 +160,6 @@ class DiarizationManager {
 
     try {
       // Download segmentation model (tar.bz2)
-      const segArchivePath = path.join(modelsDir, `${SEGMENTATION_DIR}.tar.bz2`);
-      const segModelPath = path.join(modelsDir, SEGMENTATION_ONNX);
-
       if (!fs.existsSync(segModelPath)) {
         await downloadFile(SEGMENTATION_MODEL_URL, segArchivePath, {
           timeout: 600000,

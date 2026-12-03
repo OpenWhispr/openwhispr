@@ -21,6 +21,7 @@ const maxAgeMs = Number(
   /MEETING_STARTUP_AUDIO_MAX_AGE_MS = ([\d_]+);/.exec(source)[1].replace(/_/g, "")
 );
 const CHUNK = Buffer.alloc(480);
+const privateTemp = path.resolve("private-temp");
 
 function harness() {
   const events = [];
@@ -35,7 +36,7 @@ function harness() {
     Date,
     path,
     debugLogger: { warn() {} },
-    getUserTempDir: () => "/private-temp",
+    getUserTempDir: () => privateTemp,
     fs: {
       createWriteStream: (spoolPath, options) => {
         spools.push({ spoolPath, options });
@@ -121,7 +122,7 @@ test("the raw mic spool is written to the private temp dir, readable by the user
   const { spools, send } = harness();
   send(Date.now());
   assert.equal(spools.length, 1);
-  assert.equal(path.dirname(spools[0].spoolPath), "/private-temp");
+  assert.equal(path.dirname(spools[0].spoolPath), privateTemp);
   assert.match(path.basename(spools[0].spoolPath), /^ow-diarize-raw-mic-\d+\.pcm$/);
   assert.equal(spools[0].options?.mode, 0o600);
 });

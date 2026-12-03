@@ -4,6 +4,8 @@ const Module = require("node:module");
 const { EventEmitter } = require("node:events");
 const childProcess = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 
 const fakeClipboard = {
   text: "",
@@ -1659,6 +1661,56 @@ for (const usePortal of [true, false]) {
     ]);
   });
 }
+
+test(
+  "KWin class detection recovers after temp cleanup or a failed script write",
+  {
+    skip: process.platform === "win32",
+  },
+  (t) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-kwin-"));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    fs.chmodSync(tmp, 0o755);
+    t.mock.method(os, "tmpdir", () => tmp);
+
+    let script;
+    const marker = `OW_CLASS_${process.pid}:`;
+    const Manager = loadClipboardManager({
+      spawnSync(command, args) {
+        if (args.includes("loadScript")) {
+          script = args.at(-1);
+          if (!fs.existsSync(script) || !fs.readFileSync(script, "utf8").includes(marker)) {
+            return { status: 1 };
+          }
+        }
+        return { status: 0, stdout: Buffer.from(command === "journalctl" ? marker + "kate" : "1") };
+      },
+    });
+    const manager = new Manager();
+    manager.commandExists = (command) => command === "qdbus6";
+    assert.equal(manager._detectKdeWindowClass(), "kate");
+    const dir = path.dirname(script);
+    assert.equal(path.dirname(dir), tmp);
+    assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(script).mode & 0o777, 0o600);
+
+    fs.unlinkSync(script);
+    assert.equal(manager._detectKdeWindowClass(), "kate");
+    fs.rmSync(dir, { recursive: true });
+    const write = fs.writeFileSync;
+    t.mock.method(
+      fs,
+      "writeFileSync",
+      (file, data, options) => {
+        write(file, "", options);
+        throw new Error("interrupted write");
+      },
+      { times: 1 }
+    );
+    assert.equal(manager._detectKdeWindowClass(), null);
+    assert.equal(manager._detectKdeWindowClass(), "kate");
+  }
+);
 
 // On a non-Latin layout KWin can't map XK_v, so the Ctrl+V (or Ctrl+Shift+V) a
 // detected window would get reaches it as Ctrl alone (#2055).

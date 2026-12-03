@@ -13,6 +13,7 @@ const { localBufferEntry } = require("../../src/helpers/meetingLocalChunk");
 // Execute the real IPC closures with only their native/network boundaries replaced.
 const ipcPath = path.join(__dirname, "../../src/helpers/ipcHandlers.js");
 const source = fs.readFileSync(ipcPath, "utf8");
+const privateTemp = path.resolve("private-temp");
 function section(from, to) {
   return source.slice(source.indexOf(from), source.indexOf(to));
 }
@@ -84,7 +85,7 @@ function harness({ native = true, local = false } = {}) {
     liveSpeakerIdentifier: { feedAudio: (buffer) => live.push(buffer) },
     meetingDiarizationStream: null,
     meetingDiarizationStartedAt: null,
-    getUserTempDir: () => "/private-temp",
+    getUserTempDir: () => privateTemp,
     fs: {
       createWriteStream: (spoolPath, options) => {
         spools.push({ spoolPath, options });
@@ -169,7 +170,7 @@ test("the raw system audio spool is written to the private temp dir, readable by
   run.at(1000);
   run.chunk(100);
   assert.equal(run.spools.length, 1);
-  assert.equal(path.dirname(run.spools[0].spoolPath), "/private-temp");
+  assert.equal(path.dirname(run.spools[0].spoolPath), privateTemp);
   assert.match(path.basename(run.spools[0].spoolPath), /^ow-diarize-raw-\d+\.pcm$/);
   assert.equal(run.spools[0].options?.mode, 0o600);
 });
