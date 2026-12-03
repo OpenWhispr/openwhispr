@@ -56,24 +56,19 @@ function readDotenv(file) {
 // Files are read once per app root: Vite reads them only when the dev server starts.
 const filesByRoot = new Map();
 function rendererEnvFiles(appRoot, isDevelopment) {
-  const key = `${isDevelopment ? "dev" : "build"}:${appRoot}`;
-  if (!filesByRoot.has(key)) {
-    filesByRoot.set(
-      key,
-      isDevelopment
-        ? {
-            runtimeEnv: {},
-            devEnvFiles: DEV_ENV_FILES.map((n) => readDotenv(path.join(appRoot, n))),
-          }
-        : { runtimeEnv: readJson(path.join(appRoot, "src", "dist", "runtime-env.json")) }
-    );
+  if (!filesByRoot.has(appRoot)) {
+    filesByRoot.set(appRoot, {
+      runtimeEnv: readJson(path.join(appRoot, "src", "dist", "runtime-env.json")),
+      devEnvFiles: isDevelopment ? DEV_ENV_FILES.map((n) => readDotenv(path.join(appRoot, n))) : [],
+    });
   }
-  return filesByRoot.get(key);
+  return filesByRoot.get(appRoot);
 }
 
 // The auth server for main-process requests: the one the renderer signs in with.
 // `appRoot` is the repository (or app.asar) root, which holds src/dist and the .env files.
-function getRendererAuthUrl({ appRoot, isDevelopment = process.env.NODE_ENV === "development" }) {
+function getRendererAuthUrl({ appRoot }) {
+  const isDevelopment = process.env.NODE_ENV === "development";
   return resolveRendererAuthUrl({
     isDevelopment,
     env: shellSnapshot || process.env,
