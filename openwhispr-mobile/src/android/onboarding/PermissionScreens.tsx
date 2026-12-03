@@ -99,9 +99,6 @@ function SettingCard({ header, label, on }: { header?: string; label: string; on
 
 // Returning phones skip the practices, where the microphone is normally first asked for (Figma
 // 5648:7667). Allow opens Android's own dialog; once Android stops asking, Settings is the way.
-// A request Android answers without showing its dialog comes back at once.
-const NO_DIALOG_MS = 500;
-
 export function MicrophoneScreen({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   const t = useOnboardingT();
   const s = useOnboardingStyles();
@@ -125,17 +122,16 @@ export function MicrophoneScreen({ onBack, onNext }: { onBack: () => void; onNex
     if (asking.current) return;
     asking.current = true;
     try {
-      // Android reports a dismissed dialog, and a return from Settings with
-      // "Ask every time", the same as a permanent refusal, so ask again even
-      // when blocked. Only a refusal that comes straight back means Android
-      // showed nothing and Settings is the way.
-      const started = Date.now();
+      // Android reports a dismissed dialog, and a return from Settings with "Ask every time",
+      // the same as a permanent refusal, so the Settings state asks Android before sending
+      // anyone to Settings. A refusal from there, with or without a dialog, opens Settings.
       const result = await requestMicrophone();
       if (result === 'granted') return advance();
-      if (access === 'blocked' && result === 'blocked' && Date.now() - started < NO_DIALOG_MS) {
+      if (access === 'blocked' && result === 'blocked')
         return AndroidDictation?.openSettings('app');
-      }
       setAccess(result);
+    } catch {
+      // No activity to ask from (the app went to the background): leave the screen as it is.
     } finally {
       asking.current = false;
     }

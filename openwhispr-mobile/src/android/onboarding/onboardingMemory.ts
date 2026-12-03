@@ -11,12 +11,15 @@ import { AndroidDictation } from '../../../modules/android-dictation/src';
  */
 const DONE_KEY = 'android-onboarding-done';
 
-/** This phone finished onboarding. Unreadable storage counts as done, so links never loop. */
+/**
+ * This phone finished onboarding. Unreadable storage counts as not done: this only decides
+ * whether to record the backed-up hint, and a wrong yes would skip the tour on every reinstall.
+ */
 export function onboardingDone(): boolean {
   try {
     return localStorage.getItem(DONE_KEY) === 'true';
   } catch {
-    return true;
+    return false;
   }
 }
 

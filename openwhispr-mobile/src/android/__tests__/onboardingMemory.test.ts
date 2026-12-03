@@ -29,6 +29,14 @@ describe('Android onboarding memory', () => {
     expect(onboardingDone()).toBe(true);
   });
 
+  it('counts unreadable storage as not done, so a phone never records a tour it did not see', () => {
+    const getItem = jest.spyOn(localStorage, 'getItem').mockImplementation(() => {
+      throw new Error('storage unavailable');
+    });
+    expect(onboardingDone()).toBe(false);
+    getItem.mockRestore();
+  });
+
   it('reads the backed-up tour hint from the native side', () => {
     expect(hasSeenTour()).toBe(false);
     mockNative.hasSeenOnboardingTour!.mockReturnValue(true);

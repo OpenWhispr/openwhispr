@@ -37,8 +37,8 @@ const SHARED: OnboardingStep[] = [
   'mode',
 ];
 
-// An account that already finished onboarding on Android (a new phone or a reinstall) skips the
-// pitch, How it works and the practices and starts at Languages (decision F2).
+// A phone restored from the backup of one that finished onboarding (a new phone or a
+// reinstall) skips the pitch, How it works and the practices and starts at Languages (F2).
 const TOUR: OnboardingStep[] = [
   'pitch',
   'how',

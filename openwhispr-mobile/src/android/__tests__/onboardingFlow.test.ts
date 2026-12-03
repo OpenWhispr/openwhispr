@@ -74,7 +74,7 @@ describe('Android onboarding flow', () => {
   });
 });
 
-describe('An account that finished onboarding on Android (F2)', () => {
+describe('A phone restored from one that finished onboarding (F2)', () => {
   beforeEach(() => store.clear());
 
   it('skips the pitch, How it works and the practices and starts at Languages', () => {
