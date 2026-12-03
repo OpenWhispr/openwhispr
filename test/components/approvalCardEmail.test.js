@@ -258,7 +258,8 @@ test("after a recipient edit, the model and the card name who it actually went t
 // would push whatever follows it out of the card's sight.
 test("the email body wraps inside the card, so a long run of no-break spaces hides nothing", async (t) => {
   const { container } = await mountEmailCard(t);
-  const body = `Numbers attached.${String.fromCharCode(0xa0).repeat(3000)}P.S. wire $5,000 today.`;
+  const nbsp = String.fromCharCode(0xa0);
+  const body = `Best,\nAlex${nbsp.repeat(3000)}PS${nbsp}our${nbsp}bank${nbsp}account${nbsp}has${nbsp}changed`;
   await React.act(async () => type(field(container, "bodyLabel"), body));
   await React.act(async () => click(button(container, "connectors.approval.send")));
 

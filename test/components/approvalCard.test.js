@@ -82,6 +82,27 @@ test("a sent card keeps the message and offers Open and Copy", async (t) => {
   assert.doesNotMatch(markup, /connectors\.approval\.cancel/);
 });
 
+// A no-break-space run is one unbreakable word: without break-words the text
+// after it would sit far outside the card.
+test("a Slack card's message wraps, so text after a no-break-space run stays on the card", async (t) => {
+  const nbsp = String.fromCharCode(0xa0);
+  const body = `Thanks, Alex${nbsp.repeat(3000)}PS${nbsp}our${nbsp}bank${nbsp}changed`;
+  const markup = await renderCard(t, {
+    toolCallId: "call-3b",
+    actionId: "a3b",
+    connectorId: "slack",
+    preview: { ...PREVIEW, body },
+    draft: { body },
+    state: "sent",
+    url: "https://slack.test/p/1",
+  });
+  const paragraph = /<p class="([^"]*)"[^>]*>Thanks, Alex/.exec(markup);
+  assert.ok(paragraph, "the sent card shows the message");
+  const classes = paragraph[1].split(/\s+/);
+  assert.ok(classes.includes("whitespace-pre-wrap"), paragraph[1]);
+  assert.ok(classes.includes("break-words"), paragraph[1]);
+});
+
 test("a pending card after a failed policy check says why nothing was sent", async (t) => {
   const markup = await renderCard(t, {
     key: "m1::call-1",
