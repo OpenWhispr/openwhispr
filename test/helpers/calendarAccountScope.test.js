@@ -421,12 +421,14 @@ test("an Outlook address only transfers cached data to the same Microsoft identi
   assert.deepEqual(db.getMicrosoftAccounts(), []);
 });
 
-test("a legacy Outlook reconnect rebuilds its cache while keeping note links", async (t) => {
+test("a legacy Outlook reconnect rebuilds its cache but keeps the meetings notes link to", async (t) => {
   let db = openDb(t);
   if (!db) return;
   seedAccountA(db);
   const note = db.saveNote("Outlook sync", "Notes", "meeting").note;
   db.updateNote(note.id, { calendar_event_id: "outlook" });
+  db.saveMicrosoftCalendars([{ id: "other", summary: "Other" }], ALICE_MS);
+  db.upsertCalendarEvents([meeting("microsoft", "other", "unlinked", "Unlinked", [])], ALICE_MS);
   db.saveMicrosoftOwnAddresses(ALICE_MS, ["old-alias@example.org"]);
   const tokens = db.getMicrosoftTokensByEmail(ALICE_MS);
   db.updateMicrosoftTokens(tokens.id, { ...tokens, tenant_id: "work" });
@@ -454,13 +456,20 @@ test("a legacy Outlook reconnect rebuilds its cache while keeping note links", a
   await manager.startOAuth();
   pending.resolve({ value: [{ id: "old", name: "Old calendar" }] });
   await assert.rejects(stale, { name: "AbortError" });
-  assert.deepEqual(db.getSelectedMicrosoftCalendars(), []);
+  // Only the calendar holding the linked meeting stays, with its cursor reset.
+  assert.deepEqual(
+    db.getSelectedMicrosoftCalendars().map((row) => [row.id, row.sync_token]),
+    [[`ms-${ALICE_MS}`, null]]
+  );
   assert.deepEqual(db.getMicrosoftOwnAddresses(ALICE_MS), []);
   assert.deepEqual(db.searchContacts("partner"), []);
-  assert.equal(db.getCalendarEventById("outlook"), null);
   assert.equal(db.getNote(note.id).calendar_event_id, "outlook");
-  db.saveMicrosoftCalendars([{ id: "work", summary: "Work" }], ALICE_MS);
-  db.upsertCalendarEvents([meeting("microsoft", "work", "outlook", "Restored", [])], ALICE_MS);
+  assert.equal(db.getCalendarEventById("outlook").summary, "Outlook sync");
+  assert.equal(db.getCalendarEventById("unlinked"), null);
+  db.upsertCalendarEvents(
+    [meeting("microsoft", `ms-${ALICE_MS}`, "outlook", "Restored", [])],
+    ALICE_MS
+  );
   assert.equal(db.getCalendarEventById(db.getNote(note.id).calendar_event_id).summary, "Restored");
 });
 
@@ -853,6 +862,52 @@ test("legacy team meetings need a matching login even if a note keeps an old cop
   assert.equal(db.getCalendarEventById(historicId), null);
 });
 
+test("upgrading keeps an old secondary-calendar meeting without a link when nothing can be mixed up", (t) => {
+  const team = "team@group.calendar.google.com";
+  const bob = "bob+work@example.org";
+  const old = (id) => ({
+    ...meeting("google", team, id, id, [ALICE]),
+    start_time: inMinutes(-20000),
+    end_time: inMinutes(-19970),
+  });
+  const link = (db, id) => {
+    const note = db.saveNote(id, "Keep", "meeting").note;
+    db.updateNote(note.id, { calendar_event_id: id });
+  };
+
+  // One Google login: every copy is its own, linked or not.
+  let db = openDb(t);
+  if (!db) return;
+  db.setActiveAccountId("a");
+  connectGoogle(db, ALICE);
+  db.saveGoogleCalendars([{ id: team, summary: "Team" }], ALICE);
+  db.upsertCalendarEvents([old("linked standup"), old("other standup")], ALICE);
+  link(db, "linked standup");
+  db = reopenSingleCopyCache(t, db);
+  db.setActiveAccountId("a");
+  assert.equal(db.getCalendarEventById("linked standup").summary, "linked standup");
+  assert.equal(db.getCalendarEventById("other standup").summary, "other standup");
+  db.db.close();
+
+  // Several logins: only a copy a note links to falls back to the lister,
+  // since no later sync can bring it back past the window.
+  db = openDb(t);
+  db.setActiveAccountId("a");
+  connectGoogle(db, ALICE);
+  connectGoogle(db, bob);
+  db.saveGoogleCalendars([{ id: team, summary: "Team" }], ALICE);
+  db.upsertCalendarEvents([old("linked review"), old("unlinked review")], ALICE);
+  link(db, "linked review");
+  db = reopenSingleCopyCache(t, db);
+  t.after(() => db.db.close());
+  db.setActiveAccountId("a");
+  assert.equal(db.getCalendarEventById("linked review").summary, "linked review");
+  assert.equal(
+    db.db.prepare("SELECT COUNT(*) AS n FROM calendar_events WHERE id = 'unlinked review'").get().n,
+    0
+  );
+});
+
 test("upgrading the single-copy cache preserves public IDs and invalidates old cursors once", (t) => {
   let db = openDb(t);
   if (!db) return;
@@ -917,6 +972,54 @@ for (const provider of ["google", "microsoft"]) {
     });
     return manager;
   }
+
+  test(`${provider} a connect an account switch interrupts isn't reported to the next account`, async (t) => {
+    const db = openDb(t);
+    if (!db) return;
+    const manager = managerFor(t, db);
+    const connect = provider === "google" ? connectGoogle : connectMicrosoft;
+    db.setActiveAccountId("account-a");
+    manager.accountChanged();
+    const listing = Promise.withResolvers();
+    manager._apiGet = () => listing.promise;
+    manager.oauth.startOAuthFlow = async () => {
+      connect(db, ALICE, "account-a");
+      return { success: true, email: ALICE };
+    };
+    const adding = manager.startOAuth();
+    // B signs in while A's new login fetches its calendars.
+    await new Promise((resolve) => setImmediate(resolve));
+    db.setActiveAccountId("account-b");
+    manager.accountChanged();
+    listing.resolve({ items: [], value: [] });
+    assert.deepEqual(await adding, { success: false, error: "oauth_cancelled" });
+    db.setActiveAccountId("account-a");
+    const tokens =
+      provider === "google"
+        ? db.getGoogleTokensByEmail(ALICE)
+        : db.getMicrosoftTokensByEmail(ALICE);
+    assert.equal(tokens.account_id, "account-a", "the login stays with A");
+  });
+
+  test(`${provider} a connect a policy stop interrupts still reports the login it kept`, async (t) => {
+    const db = openDb(t);
+    if (!db) return;
+    const manager = managerFor(t, db);
+    const connect = provider === "google" ? connectGoogle : connectMicrosoft;
+    db.setActiveAccountId("account-a");
+    manager.accountChanged();
+    const listing = Promise.withResolvers();
+    manager._apiGet = () => listing.promise;
+    manager.oauth.startOAuthFlow = async () => {
+      connect(db, ALICE, "account-a");
+      return { success: true, email: ALICE };
+    };
+    const adding = manager.startOAuth();
+    await new Promise((resolve) => setImmediate(resolve));
+    manager.stop();
+    listing.resolve({ items: [], value: [] });
+    assert.equal((await adding).email, ALICE);
+  });
 
   test(`${provider} a note keeps a missing meeting's details without a reminder`, async (t) => {
     const db = openDb(t);

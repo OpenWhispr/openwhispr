@@ -157,8 +157,12 @@ class GoogleCalendarManager {
       this._broadcastAccountsChanged();
     } catch (error) {
       if (!followupSignal.aborted) throw error;
-      // The renderer must not add a login already removed or replaced.
-      if (syncSignal.aborted && !scope.signal.aborted) {
+      // The renderer must not add a login already removed or replaced, nor
+      // one an account switch took out of scope while it synced.
+      if (
+        syncSignal.aborted &&
+        (!scope.signal.aborted || !this.databaseManager.getGoogleTokensByEmail(result.email))
+      ) {
         return { success: false, error: "oauth_cancelled" };
       }
     }
@@ -171,7 +175,11 @@ class GoogleCalendarManager {
       const tokens = this.databaseManager
         .getAllGoogleTokens()
         .filter((login) => accountId === undefined || login.account_id === accountId);
-      await Promise.allSettled(tokens.map((login) => this.oauth.revokeToken(login.access_token)));
+      // The refresh token: the access token has usually expired by now, and
+      // Google refuses to revoke an expired one. Revoking either ends the grant.
+      await Promise.allSettled(
+        tokens.map((login) => this.oauth.revokeToken(login.refresh_token || login.access_token))
+      );
     } catch (err) {
       debugLogger.error("Error revoking Google tokens", { error: err.message }, "gcal");
     }

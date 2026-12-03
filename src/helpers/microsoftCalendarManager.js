@@ -162,8 +162,12 @@ class MicrosoftCalendarManager {
       this._broadcastAccountsChanged();
     } catch (error) {
       if (!followupSignal.aborted) throw error;
-      // The renderer must not add a login already removed or replaced.
-      if (syncSignal.aborted && !scope.signal.aborted) {
+      // The renderer must not add a login already removed or replaced, nor
+      // one an account switch took out of scope while it synced.
+      if (
+        syncSignal.aborted &&
+        (!scope.signal.aborted || !this.databaseManager.getMicrosoftTokensByEmail(result.email))
+      ) {
         return { success: false, error: "oauth_cancelled" };
       }
     }

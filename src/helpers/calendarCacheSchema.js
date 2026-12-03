@@ -53,8 +53,11 @@ const CALENDAR_SCHEMA = {
 // its events. Google links carry the syncing login (see eventWebLink).
 // If that login still exists, keep its historical copy even if a different
 // login last fetched the calendar list. It stays hidden until the right
-// calendar returns. Without the link only a primary identifies its login.
-function legacyGoogleEventOwner(calendarId, email, isPrimary, webLink) {
+// calendar returns. Without the link only a primary identifies its login,
+// unless nothing can be mixed up: a device with one Google login, or an event
+// a note links to, which no later sync restores once it is past the window.
+// Those fall back to the login that listed the calendar.
+function legacyGoogleEventOwner(calendarId, email, isPrimary, webLink, fallBackToLister) {
   if (webLink) {
     try {
       const login = new URL(webLink).searchParams.get("authuser");
@@ -63,7 +66,7 @@ function legacyGoogleEventOwner(calendarId, email, isPrimary, webLink) {
       // Older caches can contain a non-URL link.
     }
   }
-  return isPrimary || calendarId === email ? email : null;
+  return isPrimary || calendarId === email || fallBackToLister ? email : null;
 }
 
 // Run after the individual legacy columns have been added. Public IDs and
@@ -85,7 +88,11 @@ function migrateCalendarCache(db) {
              WHEN 'google' THEN (
                SELECT login.google_email FROM google_calendars cal
                JOIN google_calendar_tokens login ON login.google_email =
-                 legacy_google_owner(cal.id, cal.account_email, cal.is_primary, old_cache.web_link)
+                 legacy_google_owner(
+                   cal.id, cal.account_email, cal.is_primary, old_cache.web_link,
+                   (SELECT COUNT(*) FROM google_calendar_tokens) = 1
+                     OR EXISTS (SELECT 1 FROM notes WHERE notes.calendar_event_id = old_cache.id)
+                 )
                WHERE cal.id = old_cache.calendar_id
              )
              WHEN 'microsoft' THEN (SELECT account_email FROM microsoft_calendars WHERE id = old_cache.calendar_id)
@@ -95,8 +102,8 @@ function migrateCalendarCache(db) {
                SELECT ${fields.join(", ")}, COALESCE(${email}, '') FROM old_cache;
                DROP TABLE old_cache`);
       if (table === "calendar_events") {
-        // Even a linked note must not keep another login's uncertain cache.
-        // A later provider snapshot restores the link through the same ID.
+        // Copies no login can be named for. Rows in the sync window come
+        // back with the next full sync under the same ID.
         db.exec("DELETE FROM calendar_events WHERE provider = 'google' AND account_email = ''");
       } else {
         // Incremental responses cannot restore copies overwritten by another login.

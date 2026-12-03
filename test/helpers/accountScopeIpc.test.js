@@ -1811,15 +1811,16 @@ test("account deletion updates deleted and relocated note mirrors when the enter
   assert.deepEqual(rewritten, [relocatedNote]);
 });
 
-test("device erasure revokes the deleted account's Google logins before removing its rows", async (t) => {
+test("device erasure revokes the deleted account's Google logins, by refresh token, before removing its rows", async (t) => {
   const originalTokenState = tokenState;
   const originalManager = fakeThis.googleCalendarManager;
   const calls = [];
   const GoogleCalendarManager = require("../../src/helpers/googleCalendarManager");
   const google = new GoogleCalendarManager({
     getAllGoogleTokens: () => [
-      { account_id: "deleted-account", access_token: "deleted" },
-      { account_id: "another-account", access_token: "other" },
+      { account_id: "deleted-account", access_token: "expired", refresh_token: "deleted" },
+      { account_id: "deleted-account", access_token: "no-refresh" },
+      { account_id: "another-account", access_token: "other", refresh_token: "other" },
     ],
   });
   google.oauth.revokeToken = async (token) => calls.push(`revoke ${token}`);
@@ -1847,6 +1848,7 @@ test("device erasure revokes the deleted account's Google logins before removing
     "keep shared grants",
     "delete",
     "revoke deleted",
+    "revoke no-refresh",
     "revoke shared grants",
     "delete",
   ]);

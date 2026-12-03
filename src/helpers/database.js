@@ -837,6 +837,37 @@ class DatabaseManager {
     this._removeContactSources("source = ?", contactSource(provider, email));
   }
 
+  // A legacy Microsoft login reconnected without its identity claims. The
+  // next full sync refetches its window, but a meeting a note links to may be
+  // past it, so that copy and its calendar's row stay. The cursors, the other
+  // events and calendars, and the contacts go.
+  _resetUnverifiedMicrosoftLogin(email) {
+    this.db
+      .prepare(
+        `DELETE FROM calendar_events
+          WHERE provider = 'microsoft' AND account_email = ?
+            AND id NOT IN (SELECT calendar_event_id FROM notes
+                            WHERE calendar_event_id IS NOT NULL AND deleted_at IS NULL)`
+      )
+      .run(email);
+    this.db
+      .prepare(
+        `DELETE FROM microsoft_calendars
+          WHERE account_email = ?
+            AND id NOT IN (SELECT calendar_id FROM calendar_events
+                            WHERE provider = 'microsoft' AND account_email = ?)`
+      )
+      .run(email, email);
+    this.db
+      .prepare(
+        `UPDATE microsoft_calendars SET sync_token = NULL, sync_token_expires_at = NULL
+          WHERE account_email = ?`
+      )
+      .run(email);
+    this.db.prepare("DELETE FROM microsoft_calendar_tokens WHERE microsoft_email = ?").run(email);
+    this._removeContactSources("source = ?", contactSource("microsoft", email));
+  }
+
   // One-time attribution (user_version 7) of the logins stored before logins
   // recorded their account. With one account ever recorded here they are its;
   // with none they were connected by the signed-out user; with several they
@@ -10324,7 +10355,7 @@ class DatabaseManager {
         // Legacy logins may lack either claim. Reconnect from a fresh
         // snapshot without carrying over unverified events, cursors or contacts.
         if (previous && (!previous.tenant_id || !previous.object_id)) {
-          this._deleteCalendarLogin("microsoft", email);
+          this._resetUnverifiedMicrosoftLogin(email);
         }
         this.db
           .prepare(
