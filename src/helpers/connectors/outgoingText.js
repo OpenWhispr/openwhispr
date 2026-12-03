@@ -20,8 +20,8 @@
 // only before the keycap). The direction marks stay only on a line with
 // right-to-left text, beside a digit, punctuation or space next to non-ASCII
 // text, where they set reading order; between two letters they change
-// nothing. Localized numeric formats keep their marks on any line, as does
-// the VS16 + ZWJ pair in emoji like the rainbow flag. Visible Arabic signs
+// nothing. Localized numeric formats keep their marks on such a line, as
+// does the VS16 + ZWJ pair in emoji like the rainbow flag. Visible Arabic signs
 // (U+0600-U+0605, U+06DD) and the England,
 // Scotland and Wales flags stay too.
 const SHAPING = "\u{FE0E}-\u{FE0F}\u{200C}-\u{200F}\u{061C}";
@@ -64,6 +64,7 @@ const LOCALIZED = [
 ];
 const SHAPING_RUN = new RegExp(`(${LOCALIZED.join("|")})(?![${SHAPING}])|[${SHAPING}]+`, "gu");
 const EMOJI_JOIN = "\u{FE0F}\u{200D}";
+const DIRECTION_MARK_RUN = /[\u{200E}\u{200F}\u{061C}]/gu;
 const DIRECTION_MARKS = new Set(["\u{200E}", "\u{200F}", "\u{061C}"]);
 const VARIATION_SELECTORS = new Set(["\u{FE0E}", "\u{FE0F}"]);
 // Right-to-left characters (bidi classes R and AL, with the Arabic digits),
@@ -155,9 +156,9 @@ function withoutUnusedShaping(line) {
   const rightToLeftLine = RIGHT_TO_LEFT_TEXT.test(line);
   return line.replace(SHAPING_RUN, (run, localized, offset) => {
     // A localized match can hold visible text between its marks (5\u{200E}%\u{200E}).
-    // Kept on any line: a localized amount or date can stand on a line of its
-    // own, or begin a paragraph after right-to-left text.
-    if (localized) return localized;
+    // Kept only on a line with right-to-left text; elsewhere the line reads
+    // left to right without them, so only the visible text stays.
+    if (localized) return rightToLeftLine ? localized : localized.replace(DIRECTION_MARK_RUN, "");
     const previous = offset > 0 ? lastCharacter(line, offset) : undefined;
     const next = line.codePointAt(offset + run.length);
     return keptShaping(

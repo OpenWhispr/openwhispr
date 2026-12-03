@@ -71,7 +71,9 @@ export function useApprovalText(
         </p>
         {shown && (
           <div id={previewId} className="my-1 min-w-0">
-            <p className="text-xs text-muted-foreground">{t("connectors.approval.sendsAs")}</p>
+            <p aria-hidden="true" className="text-xs text-muted-foreground">
+              {t("connectors.approval.sendsAs")}
+            </p>
             <p dir="auto" className="whitespace-pre-wrap break-words text-foreground">
               {value}
             </p>

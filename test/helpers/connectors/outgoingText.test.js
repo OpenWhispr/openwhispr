@@ -37,8 +37,10 @@ test("text that shows as nothing is dropped from outgoing text", async () => {
     ["\u{0645}\u{200C}\u{200D}\u{200C}\u{062E}", "\u{0645}\u{200C}\u{062E}"],
     // Direction marks: none on a line without right-to-left text, and none
     // between two letters, where they change nothing. Localized numbers keep
-    // theirs on any line (tested below).
+    // theirs only on a right-to-left line (tested below).
     ["x\u{200E} \u{200F}! a\u{061C}. 1\u{200E}2", "x ! a. 12"],
+    ["x \u{200E}1 \u{200F}2 \u{061C}3 1\u{200F}/2 5\u{200E}%\u{200E}", "x 1 2 3 1/2 5%"],
+    ["Budget: \u{200E}$100 Growth 5\u{200E}%\u{200E}", "Budget: $100 Growth 5%"],
     ["\u{4E2D}\u{200E}\u{6587} \u{E9}\u{200F}!", "\u{4E2D}\u{6587} \u{E9}!"],
     ["\u{5E9}\u{200F}\u{5DC} \u{5E9}\u{200E}A", "\u{5E9}\u{5DC} \u{5E9}A"],
     ["\u{5E9}\u{5DC}\nx \u{200E}!", "\u{5E9}\u{5DC}\nx !"], // only the right-to-left line counts
@@ -128,18 +130,20 @@ test("localized dates, percentages and amounts retain their reading order on eve
       assert.equal(prepared, text);
       assert.equal(withoutHiddenCharacters(prepared), text);
     }
-    // Alone on a line, or opening a paragraph after right-to-left text, it
-    // keeps them too: the line has no right-to-left letters, but the value is
-    // still the localized one.
-    assert.equal(withoutHiddenCharacters(value), value);
-    assert.equal(withoutHiddenCharacters(`שלום\n${value}`), `שלום\n${value}`);
+    // Alone on a line, or opening a paragraph after right-to-left text, a
+    // value keeps its marks only when it has right-to-left characters of its
+    // own; otherwise it reads left to right without them.
+    const rightToLeft = /[\u{0590}-\u{060B}\u{060D}-\u{08FF}]/u.test(value);
+    const alone = rightToLeft ? value : value.replace(/[\u{200E}\u{200F}\u{061C}]/gu, "");
+    assert.equal(withoutHiddenCharacters(value), alone);
+    assert.equal(withoutHiddenCharacters(`שלום\n${value}`), `שלום\n${alone}`);
   }
-  for (const value of [
-    "\u{200F}\u{200E}-1,234.50\u{00A0}\u{200F}$", // he-IL currency, as Intl formats it
-    "4\u{200F}/3\u{200F}/2026",
-    "שלום\n\u{200F}5",
+  for (const [value, expected] of [
+    ["\u{200F}\u{200E}-1,234.50\u{00A0}\u{200F}$", "-1,234.50\u{00A0}$"], // he-IL currency, as Intl formats it
+    ["4\u{200F}/3\u{200F}/2026", "4/3/2026"],
+    ["שלום\n\u{200F}5", "שלום\n5"],
   ]) {
-    assert.equal(withoutHiddenCharacters(value), value);
+    assert.equal(withoutHiddenCharacters(value), expected);
   }
   assert.equal(withoutHiddenCharacters("abc\u{200F}12 1\u{200E}2 3\u{200D}/12"), "abc12 12 3/12");
   assert.equal(withoutHiddenCharacters("\u{200E}-Rs \u{200E}item 5 \u{200E}CA$"), "-Rs item 5 CA$");
