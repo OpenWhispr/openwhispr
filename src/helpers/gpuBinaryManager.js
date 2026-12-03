@@ -250,8 +250,9 @@ class GpuBinaryManager {
         asset,
         digest ? key : null
       );
-      const requiredBytes =
-        (asset.size || FALLBACK_ASSET_SIZE) * DISK_SPACE_MULTIPLIER - (partial?.size ?? 0);
+      const installBytes = (asset.size || FALLBACK_ASSET_SIZE) * DISK_SPACE_MULTIPLIER;
+      // Saved archive bytes already occupy this volume. Keep the full extraction allowance.
+      const requiredBytes = installBytes - (partial?.size ?? 0);
       const spaceCheck = await checkDiskSpace(this.binRoot, requiredBytes);
       if (!spaceCheck.ok) {
         throw new Error(

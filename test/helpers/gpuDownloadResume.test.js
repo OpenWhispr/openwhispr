@@ -37,13 +37,6 @@ async function download(root, phase) {
       net: { request: () => request },
     },
   };
-  if (interrupted) {
-    // Quit after the partial write has flushed, before the downloader can retry.
-    const createWriteStream = fs.createWriteStream;
-    fs.createWriteStream = (...args) =>
-      createWriteStream(...args).once("finish", () => process.exit(0));
-  }
-
   const GpuBinaryManager = require("../../src/helpers/gpuBinaryManager");
   const pack = { assetName, binaryName: "server", outputName: "server" };
   const manager = new GpuBinaryManager({
@@ -56,6 +49,19 @@ async function download(root, phase) {
     asset: { name: assetName, size: bytes.length, browser_download_url: assetName, digest },
     version: phase === "updated" ? "v2" : "v1",
   });
+  const savedBytes = phase === "complete" ? bytes.length : offset;
+  const needed = Math.ceil(bytes.length * GpuBinaryManager.DISK_SPACE_MULTIPLIER) - savedBytes;
+  let freeBytes = needed - 1;
+  fs.promises.statfs = async () => ({ bavail: freeBytes, bsize: 1 });
+  // A refusal must preserve the partial archive for a retry once space is available.
+  await assert.rejects(manager.download(), /Not enough disk space/);
+  freeBytes = needed;
+  if (interrupted) {
+    // Quit after the partial write has flushed, before the downloader can retry.
+    const createWriteStream = fs.createWriteStream;
+    fs.createWriteStream = (...args) =>
+      createWriteStream(...args).once("finish", () => process.exit(0));
+  }
   if (phase === "quitBeforeInstall") manager._verifyDigest = () => process.exit(0);
   await manager.download();
   assert.equal(fs.readFileSync(manager.getBinaryPath(), "utf8"), "complete server");
