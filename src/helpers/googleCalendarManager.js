@@ -244,6 +244,7 @@ class GoogleCalendarManager {
 
     signal.throwIfAborted();
     this.databaseManager.applyPrimaryOnlyToSelection(this.primaryOnly);
+    this._syncAbort.resetSelection();
     this.databaseManager.removeEventsFromDeselectedCalendars("google");
     return allCalendars;
   }
@@ -274,7 +275,7 @@ class GoogleCalendarManager {
     this.reminderScheduler.scheduleNextMeeting();
   }
 
-  async _syncCalendar(calendar, signal = this._syncAbort.forLogin(calendar.account_email)) {
+  async _syncCalendar(calendar, signal = this._syncAbort.forCalendar(calendar)) {
     const accountEmail = calendar.account_email;
 
     const buildFullParams = () =>
@@ -461,6 +462,8 @@ class GoogleCalendarManager {
   async setCalendarSelection(calendarId, isSelected) {
     const signal = this._syncAbort.signal;
     this.databaseManager.updateCalendarSelection(calendarId, isSelected);
+    this._syncAbort.resetSelection();
+    if (!isSelected) this.databaseManager.removeEventsFromDeselectedCalendars("google");
     await this.syncEvents(signal);
     signal.throwIfAborted();
     this.syncRunner.notifySuccess();

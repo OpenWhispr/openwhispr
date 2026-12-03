@@ -232,6 +232,7 @@ class MicrosoftCalendarManager {
 
     signal.throwIfAborted();
     this.databaseManager.applyMicrosoftPrimaryOnlyToSelection(this.primaryOnly);
+    this._syncAbort.resetSelection();
     this.databaseManager.removeEventsFromDeselectedCalendars("microsoft");
     return allCalendars;
   }
@@ -262,7 +263,7 @@ class MicrosoftCalendarManager {
     this.reminderScheduler.scheduleNextMeeting();
   }
 
-  async _syncCalendar(calendar, signal = this._syncAbort.forLogin(calendar.account_email)) {
+  async _syncCalendar(calendar, signal = this._syncAbort.forCalendar(calendar)) {
     const accountEmail = calendar.account_email;
 
     const items = [];

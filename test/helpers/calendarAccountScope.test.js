@@ -904,9 +904,7 @@ test("Outlook delta cursors, occurrence backfills and removals use the exact log
 });
 
 for (const provider of ["google", "microsoft"]) {
-  test(`${provider} unlink cancels only that login's snapshots during another sign-in`, async (t) => {
-    const db = openDb(t);
-    if (!db) return;
+  function managerFor(t, db) {
     const scheduler = { scheduleNextMeeting() {}, reset() {} };
     const MicrosoftCalendarManager = require("../../src/helpers/microsoftCalendarManager");
     const manager =
@@ -917,6 +915,48 @@ for (const provider of ["google", "microsoft"]) {
       manager.stop();
       db.db.close();
     });
+    return manager;
+  }
+
+  test(`${provider} a slow sync cannot restore a deselected meeting or cursor`, async (t) => {
+    const db = openDb(t);
+    if (!db) return;
+    const manager = managerFor(t, db);
+    const google = provider === "google";
+    (google ? connectGoogle : connectMicrosoft)(db, ALICE);
+    const id = google ? ALICE : `ms-${ALICE}`;
+    const calendars = [{ id, summary: "Team", is_primary: false }];
+    if (google) db.saveGoogleCalendars(calendars, ALICE);
+    else db.saveMicrosoftCalendars(calendars, ALICE);
+    manager.primaryOnly = false;
+    manager.accountChanged();
+    const response = Promise.withResolvers();
+    manager._apiGet = () => response.promise;
+    const pending = manager.syncEvents();
+    manager._apiGet = async () => ({ items: [], value: [] });
+    await manager.setPrimaryOnly(true);
+    const item = {
+      id: "removed",
+      start: { dateTime: inMinutes(20), timeZone: "UTC" },
+      end: { dateTime: inMinutes(40), timeZone: "UTC" },
+    };
+    response.resolve({
+      items: [item],
+      value: [item],
+      nextSyncToken: "old",
+      "@odata.deltaLink": "old",
+    });
+    await pending;
+    assert.deepEqual(db.getUpcomingEvents(60), []);
+    await manager.setPrimaryOnly(false);
+    const selected = google ? db.getSelectedCalendars() : db.getSelectedMicrosoftCalendars();
+    assert.equal(selected[0].sync_token, null);
+  });
+
+  test(`${provider} unlink cancels only that login's snapshots during another sign-in`, async (t) => {
+    const db = openDb(t);
+    if (!db) return;
+    const manager = managerFor(t, db);
     const bob = "bob@example.org";
     const third = "third@example.org";
     const guest = "removed@example.org";

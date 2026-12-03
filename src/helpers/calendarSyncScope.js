@@ -4,6 +4,7 @@ class CalendarSyncScope extends AbortController {
   constructor() {
     super();
     this.logins = new Map();
+    this.selection = new AbortController();
   }
 
   forLogin(email, parent = this.signal) {
@@ -16,11 +17,22 @@ class CalendarSyncScope extends AbortController {
     this.logins.delete(email);
   }
 
-  // Capture the login for every cached cursor before the first await.
+  // Applying a new selection prunes rows and cursors before a fresh sync.
+  // Retire older event requests without cancelling list or consent requests.
+  resetSelection() {
+    this.selection.abort();
+    this.selection = new AbortController();
+  }
+
+  forCalendar(calendar, parent) {
+    return AbortSignal.any([this.forLogin(calendar.account_email, parent), this.selection.signal]);
+  }
+
+  // Capture the login and selection for every cursor before the first await.
   calendars(rows, parent) {
     return rows.map((calendar) => ({
       calendar,
-      signal: this.forLogin(calendar.account_email, parent),
+      signal: this.forCalendar(calendar, parent),
     }));
   }
 }
