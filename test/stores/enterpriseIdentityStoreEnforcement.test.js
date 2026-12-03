@@ -711,11 +711,17 @@ test("the inference route changes only when work leaves a managed route", async 
   useEnterpriseIdentityStore.setState({ authGeneration: 2 });
   assert.equal(personal(), true, "a personal workspace switch or token rotation fences nothing");
 
-  // The cold-start hint routes a loading workspace as managed; entering one fences nothing.
+  // Entering a managed workspace from a different personal workspace fences the
+  // personal work so it cannot dispatch into the new workspace's managed provider.
   useEnterpriseIdentityStore.setState({ workspaceId: "workspace-c", status: "loading" });
   const route = inferenceRoutingKey("chatIntelligence");
   assert.equal(route, "managed:account-a:workspace-c");
-  assert.equal(personal(), true);
+  assert.equal(
+    personal(),
+    false,
+    "personal work in workspace-a cannot move into managed workspace-c"
+  );
+  assert.equal(left, 1);
   const managed = captureInferenceOwner("chatIntelligence");
   const refreshing = useEnterpriseIdentityStore.getState().refresh("account-a", "workspace-c", 3);
   assert.equal(managed(), true, "a token rotation's refresh keeps the managed route");
@@ -723,17 +729,96 @@ test("the inference route changes only when work leaves a managed route", async 
   await refreshing;
   assert.equal(inferenceRoutingKey("chatIntelligence"), route);
   assert.equal(managed(), true);
-  assert.equal(left, 0);
+  assert.equal(left, 1);
 
   useEnterpriseIdentityStore.setState({ workspaceId: "workspace-d", status: "idle", config: null });
   assert.equal(managed(), false);
-  assert.equal(left, 1);
+  assert.equal(left, 2);
   assert.equal(isInferenceRouteCurrent(route, "chatIntelligence"), false);
   assert.equal(isInferenceRouteCurrent(store.PERSONAL_INFERENCE_ROUTE, "chatIntelligence"), true);
 
   useEnterpriseIdentityStore.setState({ workspaceId: "workspace-c" });
   assert.equal(isInferenceRouteCurrent(route, "chatIntelligence"), true);
   assert.equal(managed(), false, "work stays cancelled when its route comes back");
+});
+
+test("same-account personal -> optional managed workspace switch fences personal work, while same-workspace initial load does not", async (t) => {
+  const { useEnterpriseIdentityStore, usePolicyStore, store } = await boot(t);
+  const { captureInferenceOwner, subscribeInferenceRouteChange } = store;
+  usePolicyStore.setState({
+    status: "managed",
+    policy: {
+      ...policy,
+      llm: {
+        ...policy.llm,
+        allowedModes: ["local", "enterprise"],
+        allowedEnterpriseProviders: ["anthropic"],
+      },
+    },
+  });
+
+  // Initial config loading within the same workspace does not fence.
+  useEnterpriseIdentityStore.setState({
+    accountId: "account-a",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "loading",
+    config: null,
+    managedScopes: [],
+  });
+  let notifications = 0;
+  const unsub = subscribeInferenceRouteChange(() => {
+    notifications += 1;
+  }, "noteFormatting");
+  t.after(unsub);
+  const sameWorkspaceInitial = captureInferenceOwner("noteFormatting");
+  const optionalAnthropic = {
+    ...anthropicConfig("workspace-a"),
+    providers: [
+      {
+        ...anthropicConfig("workspace-a").providers[0],
+        mode: "managed_default",
+        allowManualSetup: true,
+      },
+    ],
+  };
+  useEnterpriseIdentityStore.setState({
+    status: "ready",
+    config: optionalAnthropic,
+    managedScopes: SCOPES,
+  });
+  assert.equal(sameWorkspaceInitial(), true);
+  assert.equal(notifications, 0);
+
+  // Switching from personal workspace A to optional-managed workspace B under the same account fences A's work.
+  useEnterpriseIdentityStore.setState({
+    workspaceId: "workspace-a",
+    status: "ready",
+    config: null,
+    managedScopes: [],
+    enforcedScopes: [],
+  });
+  notifications = 0;
+  const personalInA = captureInferenceOwner("noteFormatting");
+  assert.equal(personalInA(), true);
+  const optionalInB = {
+    ...anthropicConfig("workspace-b"),
+    providers: [
+      {
+        ...anthropicConfig("workspace-b").providers[0],
+        mode: "managed_default",
+        allowManualSetup: true,
+      },
+    ],
+  };
+  useEnterpriseIdentityStore.setState({
+    workspaceId: "workspace-b",
+    status: "ready",
+    config: optionalInB,
+    managedScopes: SCOPES,
+  });
+  assert.equal(personalInA(), false);
+  assert.equal(notifications, 1);
 });
 
 function optionalCleanupConfig(workspaceId) {

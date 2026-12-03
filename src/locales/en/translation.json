@@ -1039,7 +1039,8 @@
       "workspaceChanged": {
         "title": "Dictation stopped",
         "description": "Your account or workspace changed while you were dictating.",
-        "descriptionSaved": "Your account or workspace changed while you were dictating. Its transcript is in your history."
+        "descriptionSaved": "Your account or workspace changed while you were dictating. Its transcript is in your history.",
+        "descriptionAudioSaved": "Your account or workspace changed while you were dictating. Your recording is saved in your history to retry."
       },
       "micDisconnected": {
         "title": "Microphone disconnected",

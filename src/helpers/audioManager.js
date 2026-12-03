@@ -2483,8 +2483,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
   // Its own audio and any transcript wait in history for a retry instead.
   _keepRouteFencedDictation(sameOwner, metadata = {}, transcript = "", audioBlob = null) {
     if (sameOwner()) return undefined;
-    if (!audioBlob && !transcript) {
-      this.onRouteFenced?.({ saved: false });
+    const hasTranscript = typeof transcript === "string" && transcript.trim().length > 0;
+    if (!audioBlob && !hasTranscript) {
+      this.onRouteFenced?.({ saved: false, kind: "none" });
       return Promise.resolve(false);
     }
     return Promise.resolve(
@@ -2492,11 +2493,12 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         "Your account or workspace changed while you were dictating.",
         "WORKSPACE_CHANGED",
         metadata,
-        { transcript, audioBlob }
+        { transcript: hasTranscript ? transcript : "", audioBlob }
       )
     ).then((saved) => {
       const persisted = Boolean(saved);
-      this.onRouteFenced?.({ saved: persisted });
+      const kind = !persisted ? "none" : hasTranscript ? "transcript" : "audio";
+      this.onRouteFenced?.({ saved: persisted, kind });
       return persisted;
     });
   }
@@ -5441,12 +5443,25 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
               ? Math.round(metadata.durationSeconds * 1000)
               : null;
             const arrayBuffer = await audioBlob.arrayBuffer();
-            await window.electronAPI.saveTranscriptionAudio(result.id, arrayBuffer, {
-              durationMs,
-              provider: null,
-              model: null,
-            });
-            audioSaved = true;
+            const audioResult = await window.electronAPI.saveTranscriptionAudio(
+              result.id,
+              arrayBuffer,
+              {
+                durationMs,
+                provider: null,
+                model: null,
+              }
+            );
+            audioSaved = audioResult?.success === true;
+            if (!audioSaved) {
+              logger.warn(
+                "Failed to save audio for failed transcription",
+                {
+                  error: audioResult?.error || "Audio write failed",
+                },
+                "audio"
+              );
+            }
           } catch (audioErr) {
             logger.warn(
               "Failed to save audio for failed transcription",

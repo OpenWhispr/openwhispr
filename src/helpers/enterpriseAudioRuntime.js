@@ -27,6 +27,72 @@ function enforcesEnterpriseTranscription(snapshot, operation = "realtime") {
   );
 }
 
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const keys = Object.keys(value)
+      .filter((key) => value[key] !== undefined)
+      .sort();
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function isAudioProviderRecord(record) {
+  return Boolean(
+    record &&
+    (record.provider === "azure" ||
+      record.provider === "openai-compatible" ||
+      record.config?.transcription ||
+      record.config?.batch ||
+      record.config?.realtime ||
+      record.config?.network)
+  );
+}
+
+function normalizeCertificateBundles(bundles) {
+  if (!Array.isArray(bundles)) return [];
+  return [...bundles]
+    .sort((a, b) => String(a?.id ?? "").localeCompare(String(b?.id ?? "")))
+    .map((bundle) => ({ id: bundle?.id ?? null, pem: bundle?.pem ?? null }));
+}
+
+function enterpriseAudioBindingSignature(snapshot) {
+  if (!snapshot) return null;
+  const providers = Array.isArray(snapshot.config?.providers)
+    ? snapshot.config.providers
+        .filter(isAudioProviderRecord)
+        .sort((a, b) => String(a?.provider ?? "").localeCompare(String(b?.provider ?? "")))
+        .map((record) => ({
+          provider: record.provider,
+          version: record.version,
+          mode: record.mode,
+          allowManualSetup: record.allowManualSetup,
+          config: record.config,
+        }))
+    : [];
+  return canonicalJson({
+    hasConfig: Boolean(snapshot.config),
+    enforcedBatch: enforcesEnterpriseTranscription(snapshot, "batch"),
+    enforcedRealtime: enforcesEnterpriseTranscription(snapshot, "realtime"),
+    enforcedTranscriptionScope: Boolean(snapshot.enforcedScopes?.includes("transcription")),
+    enforcedAudioOperations: Array.isArray(snapshot.enforcedAudioOperations)
+      ? [...snapshot.enforcedAudioOperations].sort()
+      : null,
+    providers,
+    certificateBundles: normalizeCertificateBundles(snapshot.config?.certificateBundles),
+    azureEndpointContract: snapshot.config?.azureEndpointContract ?? null,
+    supportedClouds: snapshot.config?.supportedClouds ?? null,
+  });
+}
+
+// Compares only audio-relevant provider, policy, certificate, and network
+// settings so unrelated text-provider changes (e.g. removing Anthropic) do not
+// retire active enterprise audio meetings.
+function enterpriseAudioBindingChanged(previous, next) {
+  return enterpriseAudioBindingSignature(previous) !== enterpriseAudioBindingSignature(next);
+}
+
 // routing: "bound" needs the current binding, "load" fetches a missing one for an
 // explicit managed request, and "personal" keeps requests without a managed
 // context local unless the binding is known to enforce enterprise transcription.
@@ -172,6 +238,8 @@ function createEnterpriseAudioRuntime({
       provider === "azure" &&
       operation === "batch" &&
       !requiresEnterpriseTransport(network);
+    const resolvedConfigJson = canonicalJson(config);
+    const resolvedCertPem = network.caBundleId ? (bundle?.pem ?? null) : null;
     async function assertCurrent() {
       retirement?.throwIfAborted();
       if (credentials.generation !== credentialGeneration)
@@ -182,12 +250,17 @@ function createEnterpriseAudioRuntime({
         operation,
       });
       retirement?.throwIfAborted();
+      const currentCertPem = network.caBundleId
+        ? (current.certificateBundles?.find((entry) => entry.id === network.caBundleId)?.pem ??
+          null)
+        : null;
       if (
         credentials.generation !== credentialGeneration ||
         !current.managed ||
         current.provider !== provider ||
-        current.generation !== resolved.generation ||
-        current.version !== resolved.version
+        current.version !== resolved.version ||
+        currentCertPem !== resolvedCertPem ||
+        canonicalJson(current.config) !== resolvedConfigJson
       )
         throw createEnterpriseAudioConfigChangedError();
       return current;
@@ -265,4 +338,5 @@ module.exports = {
   createEnterpriseAudioRequestResolver,
   createEnterpriseAudioConfigChangedError,
   enforcesEnterpriseTranscription,
+  enterpriseAudioBindingChanged,
 };

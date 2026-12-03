@@ -864,6 +864,7 @@ function currentRoutes(): Record<InferenceRouteScope, string> {
 
 let inferenceRoutes = currentRoutes();
 let lastRouteAccountId: string | null = effectiveRouteAccountId();
+let lastRouteWorkspaceId: string | null = useEnterpriseIdentityStore.getState().workspaceId;
 const inferenceOwnerGenerations = Object.fromEntries(
   INFERENCE_ROUTE_SCOPES.map((scope) => [scope, 0])
 ) as Record<InferenceRouteScope, number>;
@@ -875,22 +876,33 @@ const inferenceRouteListeners = new Set<{
 function reevaluateInferenceRoutes(): void {
   const next = currentRoutes();
   const nextAccountId = effectiveRouteAccountId();
+  const nextWorkspaceId = useEnterpriseIdentityStore.getState().workspaceId;
   const switchedSignedInAccount =
     lastRouteAccountId !== null && nextAccountId !== null && nextAccountId !== lastRouteAccountId;
+  const switchedWorkspace =
+    lastRouteWorkspaceId !== null &&
+    nextWorkspaceId !== null &&
+    nextWorkspaceId !== lastRouteWorkspaceId;
   const left: InferenceRouteScope[] = [];
   for (const scope of INFERENCE_ROUTE_SCOPES) {
     // Leaving a managed route fences its work: that workspace's audio and text
-    // must not reach another provider. Switching from one signed-in account's
-    // personal route into another account's managed route also notifies listeners
-    // so live recordings/streams stop instead of stalling.
+    // must not reach another provider. Switching from one account's or workspace's
+    // personal route into another workspace's managed route also fences and
+    // notifies listeners so live recordings/streams stop instead of rerouting.
     if (
       next[scope] !== inferenceRoutes[scope] &&
       (inferenceRoutes[scope] !== PERSONAL_INFERENCE_ROUTE ||
-        (switchedSignedInAccount && next[scope] !== PERSONAL_INFERENCE_ROUTE))
+        ((switchedSignedInAccount || switchedWorkspace) &&
+          next[scope] !== PERSONAL_INFERENCE_ROUTE))
     )
       left.push(scope);
   }
   inferenceRoutes = next;
+  if (nextAccountId === null || nextAccountId !== lastRouteAccountId) {
+    lastRouteWorkspaceId = nextWorkspaceId;
+  } else if (nextWorkspaceId !== null) {
+    lastRouteWorkspaceId = nextWorkspaceId;
+  }
   lastRouteAccountId = nextAccountId;
   if (!left.length) return;
   for (const scope of left) inferenceOwnerGenerations[scope]++;
@@ -913,24 +925,29 @@ export function bindInferenceRouteSetupMode(
 
 /**
  * Captures the routes of the scopes some work will use. The check turns false
- * once any of them leaves the managed route it was on (or crosses accounts into
- * a managed route), and stays false even if that route is selected again.
+ * once any of them leaves the managed route it was on (or crosses accounts or
+ * workspaces into a managed route), and stays false even if that route is
+ * selected again.
  */
 export function captureInferenceOwner(
   scopes: InferenceScope | readonly InferenceScope[]
 ): () => boolean {
   const startAccountId = effectiveRouteAccountId();
+  const startWorkspaceId = useEnterpriseIdentityStore.getState().workspaceId;
   const captured = routeScopes(scopes).map(
     (scope) => [scope, inferenceOwnerGenerations[scope]] as const
   );
   return () => {
     const currentAccountId = effectiveRouteAccountId();
+    const currentWorkspaceId = useEnterpriseIdentityStore.getState().workspaceId;
+    const switchedWorkspace = startWorkspaceId !== null && currentWorkspaceId !== startWorkspaceId;
     return captured.every(([scope, generation]) => {
       if (inferenceOwnerGenerations[scope] !== generation) return false;
-      // Never let personal/signed-out work dispatch into a different account's
-      // managed provider after sign-in or account switch.
+      // Never let personal/signed-out work dispatch into another account's or
+      // another workspace's managed provider, while allowing initial config
+      // loading and token refresh within the same workspace.
       if (
-        currentAccountId !== startAccountId &&
+        (currentAccountId !== startAccountId || switchedWorkspace) &&
         inferenceRoutingKey(scope) !== PERSONAL_INFERENCE_ROUTE
       )
         return false;

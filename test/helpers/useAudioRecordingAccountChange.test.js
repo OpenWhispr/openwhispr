@@ -361,3 +361,20 @@ for (const keepHistory of [true, false]) {
     );
   });
 }
+
+test("route-fenced dictation toast distinguishes transcript, audio-only, and failed recovery", async (t) => {
+  const { manager, toasts } = await renderHook(t, false, { keepHistory: true });
+  await React.act(async () => {
+    manager.callbacks.onRouteFenced({ saved: true, kind: "transcript" });
+    manager.callbacks.onRouteFenced({ saved: true, kind: "audio" });
+    manager.callbacks.onRouteFenced({ saved: false, kind: "none" });
+  });
+  assert.deepEqual(
+    toasts.map((toast) => toast.description),
+    [
+      en.hooks.audioRecording.workspaceChanged.descriptionSaved,
+      en.hooks.audioRecording.workspaceChanged.descriptionAudioSaved,
+      en.hooks.audioRecording.workspaceChanged.description,
+    ]
+  );
+});

@@ -1039,7 +1039,8 @@
       "workspaceChanged": {
         "title": "听写已停止",
         "description": "你在听写时账户或工作区已切换。",
-        "descriptionSaved": "你在听写时账户或工作区已切换。其转录内容保存在你的历史记录中。"
+        "descriptionSaved": "你在听写时账户或工作区已切换。其转录内容保存在你的历史记录中。",
+        "descriptionAudioSaved": "你在听写时账户或工作区已切换。你的录音已保存在历史记录中，可稍后重试。"
       },
       "micDisconnected": {
         "title": "麦克风已断开",

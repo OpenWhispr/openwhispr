@@ -371,3 +371,64 @@ test("switching workspaces before a queued upload finishes skips title generatio
   assert.equal(saved.length, 2);
   assert.equal(saved[1][0].title, "Workspace B title");
 });
+
+test("waiting files in a batch skip AI titles after a workspace switch during an earlier file", async (t) => {
+  const { store, results, saved, vite } = await setup(t);
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const managedProvider = (workspaceId) => ({
+    workspaceId,
+    version: 1,
+    generation: 1,
+    providers: [
+      {
+        provider: "anthropic",
+        mode: "managed_required",
+        allowManualSetup: false,
+        config: {
+          allowedModels: ["claude-sonnet-4-6"],
+          scopeDefaults: { noteFormatting: "claude-sonnet-4-6" },
+        },
+      },
+    ],
+  });
+  useEnterpriseIdentityStore.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "ready",
+    managedScopes: ["noteFormatting"],
+    enforcedScopes: ["noteFormatting"],
+    config: managedProvider("workspace-a"),
+  });
+  let titleCalls = 0;
+  store.processBatchQueue(
+    {
+      transcription,
+      generateTitle: async () => {
+        titleCalls += 1;
+        return "Should not run";
+      },
+      folderId: null,
+    },
+    diarization
+  );
+  await flush();
+  // Switch to another managed workspace while the first queued file is transcribing.
+  useEnterpriseIdentityStore.setState({
+    workspaceId: "workspace-b",
+    config: managedProvider("workspace-b"),
+  });
+  results[0]({ success: true, text: "First A transcript" });
+  await flush();
+  results[1]({ success: true, text: "Second A transcript" });
+  await flush();
+
+  assert.equal(titleCalls, 0, "neither file in workspace A's batch may use workspace B's provider");
+  assert.equal(saved.length, 2);
+  assert.deepEqual(
+    saved.map(([note]) => note.title),
+    ["Audio", "Audio"]
+  );
+});

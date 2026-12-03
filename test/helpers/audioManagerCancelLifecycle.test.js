@@ -681,7 +681,33 @@ test("workspace switch during stopped batch segment assembly saves audio and rep
   assert.equal(savedCalls[0].options.errorCode, "WORKSPACE_CHANGED");
   assert.equal(audioSaves.length, 1, "merged audio bytes are persisted before spool finish");
   assert.equal(audioSaves[0].bytes, 4096);
-  assert.deepEqual(fencedEvents, [{ saved: true }]);
+  assert.deepEqual(fencedEvents, [{ saved: true, kind: "audio" }]);
+
+  // A failed audio write with no transcript reports saved: false instead of claiming recovery.
+  savedCalls.length = 0;
+  audioSaves.length = 0;
+  fencedEvents.length = 0;
+  ownerCurrent = true;
+  const originalSaveAudio = window.electronAPI.saveTranscriptionAudio;
+  window.electronAPI.saveTranscriptionAudio = async (id, arrayBuffer, meta) => {
+    audioSaves.push({ id, bytes: arrayBuffer.byteLength, meta });
+    return { success: false };
+  };
+  await runBatchFence();
+  window.electronAPI.saveTranscriptionAudio = originalSaveAudio;
+  assert.equal(savedCalls.length, 1);
+  assert.equal(audioSaves.length, 1);
+  assert.deepEqual(fencedEvents, [{ saved: false, kind: "none" }]);
+
+  // When a transcript is present, onRouteFenced reports kind: "transcript".
+  savedCalls.length = 0;
+  audioSaves.length = 0;
+  fencedEvents.length = 0;
+  const transcriptManager = Object.assign(Object.create(AudioManager.prototype), {
+    onRouteFenced: (event) => fencedEvents.push(event),
+  });
+  await transcriptManager._keepRouteFencedDictation(() => false, {}, "Spoken transcript", null);
+  assert.deepEqual(fencedEvents, [{ saved: true, kind: "transcript" }]);
 
   // When retention/history is off, nothing is saved and the notice reports saved: false.
   savedCalls.length = 0;
@@ -693,5 +719,5 @@ test("workspace switch during stopped batch segment assembly saves audio and rep
   await runBatchFence();
   assert.equal(savedCalls.length, 0);
   assert.equal(audioSaves.length, 0);
-  assert.deepEqual(fencedEvents, [{ saved: false }]);
+  assert.deepEqual(fencedEvents, [{ saved: false, kind: "none" }]);
 });

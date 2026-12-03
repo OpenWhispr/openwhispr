@@ -152,6 +152,9 @@ export function processBatchQueue(
   if (personalSettings && !isTranscriptionContextAllowed(policy, personalSettings, "upload"))
     return;
   const run = ++runId;
+  // Fence AI title generation for the whole batch to the workspace/route active
+  // at submission time, so queued files never adopt a workspace switched to mid-run.
+  const sameTitleOwner = captureInferenceOwner("noteFormatting");
   useBatchQueueStore.setState((s) => ({
     isProcessing: true,
     queue: s.queue.map((item) =>
@@ -248,9 +251,6 @@ export function processBatchQueue(
 
       updateItem(item.id, { status: "transcribing", progress: 0 });
 
-      // Fence AI title generation to the note-formatting route active when this
-      // item began transcribing, so a mid-item workspace switch uses fallback.
-      const sameTitleOwner = captureInferenceOwner("noteFormatting");
       const requestId = crypto.randomUUID();
       activeUploadRequestId = requestId;
       let cleanupTranscriptionProgress: (() => void) | undefined;

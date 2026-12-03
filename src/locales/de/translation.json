@@ -1039,7 +1039,8 @@
       "workspaceChanged": {
         "title": "Diktat beendet",
         "description": "Dein Konto oder Workspace hat gewechselt, während du diktiert hast.",
-        "descriptionSaved": "Dein Konto oder Workspace hat gewechselt, während du diktiert hast. Die Transkription steht in deinem Verlauf."
+        "descriptionSaved": "Dein Konto oder Workspace hat gewechselt, während du diktiert hast. Die Transkription steht in deinem Verlauf.",
+        "descriptionAudioSaved": "Dein Konto oder Workspace hat gewechselt, während du diktiert hast. Deine Aufnahme wurde im Verlauf gespeichert, damit du es erneut versuchen kannst."
       },
       "micDisconnected": {
         "title": "Mikrofon getrennt",

@@ -1039,7 +1039,8 @@
       "workspaceChanged": {
         "title": "Dictée arrêtée",
         "description": "Votre compte ou espace de travail a changé pendant que vous dictiez.",
-        "descriptionSaved": "Votre compte ou espace de travail a changé pendant que vous dictiez. Sa transcription se trouve dans votre historique."
+        "descriptionSaved": "Votre compte ou espace de travail a changé pendant que vous dictiez. Sa transcription se trouve dans votre historique.",
+        "descriptionAudioSaved": "Votre compte ou espace de travail a changé pendant que vous dictiez. Votre enregistrement a été sauvegardé dans votre historique pour réessayer."
       },
       "micDisconnected": {
         "title": "Microphone déconnecté",

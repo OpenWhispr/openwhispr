@@ -50,6 +50,8 @@ export interface StartChatSendInput {
   sourceNoteId?: number;
   /** Its space: the turn leaves the note out when the active workspace doesn't hold it. */
   sourceNoteSpaceId?: number | null;
+  /** Route fence captured at submission, before pre-send async checks. */
+  sameRoute?: () => boolean;
   options?: SendToAIOptions;
 }
 
@@ -219,11 +221,13 @@ function removeAbandonedConversation(id: number, generation: number): void {
 export function startChatSend(input: StartChatSendInput): boolean {
   const state = useChatTurnStore.getState();
   const selectionKey = chatSelectionKey(input.selection);
+  const sameRoute = input.sameRoute ?? captureInferenceOwner("chatIntelligence");
   if (
     !input.text.trim() ||
     selectionKey !== chatSelectionKey(state.selection) ||
     input.selection.kind === "submission" ||
     state.entries[selectionKey]?.running ||
+    !sameRoute() ||
     !isAgentAllowed(usePolicyStore.getState())
   )
     return false;
@@ -274,7 +278,6 @@ export function startChatSend(input: StartChatSendInput): boolean {
     // Not the draft: the composer clears what it sends, and a starter card or skill draft isn't it.
     ...(conversationId === null ? { newChatError: null, newChatSkills: NO_CHAT_SKILLS } : {}),
   });
-  const sameRoute = captureInferenceOwner("chatIntelligence");
   const ownerCurrent = (): boolean =>
     useChatTurnStore.getState().accountGeneration === operation.generation &&
     (operation.conversationId === null ||
@@ -511,14 +514,35 @@ export function startChatSend(input: StartChatSendInput): boolean {
             };
           });
         } else {
-          patchEntry(ownerCurrent, (entry) => ({
-            messages: entry.messages.filter((message) => message.id !== userMessageId),
-            running: false,
-            settling: false,
-            agentState: "idle",
-            toolStatus: "",
-            activeToolName: "",
-          }));
+          useChatTurnStore.setState((current) => {
+            const target = current.entries[operation.key];
+            if (target?.submissionId !== submissionId) return current;
+            const entries = {
+              ...current.entries,
+              [operation.key]: {
+                ...target,
+                messages: target.messages.filter((message) => message.id !== userMessageId),
+                running: false,
+                settling: false,
+                agentState: "idle" as const,
+                toolStatus: "",
+                activeToolName: "",
+              },
+            };
+            const targetConversationId = operation.conversationId;
+            return targetConversationId === null
+              ? { entries }
+              : {
+                  entries,
+                  drafts: {
+                    ...current.drafts,
+                    [targetConversationId]: withQuestionReturned(
+                      current.drafts[targetConversationId] ?? "",
+                      input.text
+                    ),
+                  },
+                };
+          });
         }
       } else {
         patchEntry(ownerCurrent, () => ({

@@ -9351,6 +9351,7 @@ class IPCHandlers {
       createEnterpriseAudioRequestResolver,
       createEnterpriseAudioConfigChangedError,
       enforcesEnterpriseTranscription,
+      enterpriseAudioBindingChanged,
     } = require("./enterpriseAudioRuntime");
     let audioRetirement = new AbortController();
     this._retireEnterpriseAudio = (required = false, reason = undefined) => {
@@ -9392,6 +9393,25 @@ class IPCHandlers {
       (sameEnterpriseAudioScope(this._enterpriseAudioOwner, snapshot)
         ? this._enterpriseAudioOwner
         : null);
+    const syncMeetingAudioGeneration = (snapshot) => {
+      const currentMeeting = this.getMeetingTranscriptionOptions?.();
+      if (
+        currentMeeting?.provider !== "enterprise-realtime" ||
+        !snapshot?.config ||
+        !sameEnterpriseAudioScope(currentMeeting.managedContext, snapshot)
+      )
+        return;
+      currentMeeting.managedContext = {
+        ...currentMeeting.managedContext,
+        generation: snapshot.config.generation,
+      };
+      if (currentMeeting.enterpriseConnection) {
+        currentMeeting.enterpriseConnection = {
+          ...currentMeeting.enterpriseConnection,
+          generation: snapshot.config.generation,
+        };
+      }
+    };
     const bindEnterpriseAudio = (binding) => {
       this._enterpriseAudioBinding = binding;
       if (binding?.config) this._enterpriseAudioOwner = binding;
@@ -9496,16 +9516,17 @@ class IPCHandlers {
         }
         const old = continuedEnterpriseAudioBinding(snapshot);
         const required = enforcesEnterpriseTranscription(snapshot);
-        if (
+        const audioChanged =
           old &&
           (!sameEnterpriseAudioScope(old, snapshot) ||
-            old.generation !== snapshot.config?.generation)
-        )
+            enterpriseAudioBindingChanged(old, snapshot));
+        if (audioChanged)
           this._retireEnterpriseAudio(required, enterpriseAudioStopReason(old, snapshot));
         else if (!old && required) this._retireEnterpriseAudio(true);
-        if (snapshot.config)
+        if (snapshot.config) {
           bindEnterpriseAudio({ ...snapshot, generation: snapshot.config.generation });
-        else {
+          if (old && !audioChanged) syncMeetingAudioGeneration(snapshot);
+        } else {
           // A known enforced workspace whose config was evicted keeps failing closed.
           this._enterpriseAudioBinding = required ? snapshot : null;
           this._retireEnterpriseAudio(required);
@@ -15001,14 +15022,15 @@ class IPCHandlers {
           const previous = continuedEnterpriseAudioBinding(snapshot);
           // A cached envelope skips the broadcast, which would otherwise enforce the new scope.
           const required = scopeChanged && enforcesEnterpriseTranscription(snapshot);
-          if (
+          const audioChanged =
             previous &&
             (!sameEnterpriseAudioScope(previous, snapshot) ||
-              previous.generation !== snapshot.config.generation)
-          )
+              enterpriseAudioBindingChanged(previous, snapshot));
+          if (audioChanged)
             this._retireEnterpriseAudio(required, enterpriseAudioStopReason(previous, snapshot));
           else if (!previous && required) this._retireEnterpriseAudio(true);
           bindEnterpriseAudio({ ...snapshot, generation: snapshot.config.generation });
+          if (previous && !audioChanged) syncMeetingAudioGeneration(snapshot);
         }
         return snapshot;
       }

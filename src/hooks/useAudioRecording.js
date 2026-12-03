@@ -687,7 +687,7 @@ export const useAudioRecording = (toast, options = {}) => {
     };
 
     // A dictation on a managed route ends when the route is left; it says so instead of vanishing.
-    const reportWorkspaceChanged = (saved = false) => {
+    const reportWorkspaceChanged = (saved = false, kind = saved ? "transcript" : "none") => {
       window.electronAPI?.dismissDictationPreview?.();
       const setupMode = getSettings().enterpriseSetupMode;
       const managedError = DICTATION_INFERENCE_SCOPES.map((scope) =>
@@ -707,9 +707,11 @@ export const useAudioRecording = (toast, options = {}) => {
       toast({
         title: t("hooks.audioRecording.workspaceChanged.title"),
         description: t(
-          canShowSaved
-            ? "hooks.audioRecording.workspaceChanged.descriptionSaved"
-            : "hooks.audioRecording.workspaceChanged.description"
+          !canShowSaved
+            ? "hooks.audioRecording.workspaceChanged.description"
+            : kind === "audio"
+              ? "hooks.audioRecording.workspaceChanged.descriptionAudioSaved"
+              : "hooks.audioRecording.workspaceChanged.descriptionSaved"
         ),
         variant: "destructive",
       });
@@ -1334,8 +1336,8 @@ export const useAudioRecording = (toast, options = {}) => {
           variant: "destructive",
         });
       },
-      onRouteFenced: ({ saved }) => {
-        reportWorkspaceChanged(saved);
+      onRouteFenced: ({ saved, kind }) => {
+        reportWorkspaceChanged(saved, kind);
       },
     });
 

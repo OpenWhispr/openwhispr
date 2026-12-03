@@ -206,6 +206,90 @@ test("a workspace switch stops only an enterprise meeting unless the new scope e
   assert.equal(stops, 2, "re-reading the same scope does not stop again");
 });
 
+test("removing or updating Anthropic does not stop an active Azure meeting when audio settings are unchanged", async () => {
+  const anthropicRecord = {
+    provider: "anthropic",
+    version: 1,
+    mode: "managed_required",
+    allowManualSetup: false,
+    config: {
+      allowedModels: ["claude-sonnet-4-6"],
+      scopeDefaults: { dictationCleanup: "claude-sonnet-4-6" },
+    },
+  };
+  const azureRecord = {
+    ...enforcedAudio[0],
+    version: 1,
+    config: {
+      ...enforcedAudio[0].config,
+      network: { caBundleId: "ca-1" },
+    },
+  };
+  const bundles = [
+    { id: "ca-1", pem: "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----" },
+  ];
+  const scope = { accountId: "account-a", workspaceId: "workspace-meeting", authGeneration: 1 };
+
+  configSnapshot = () => ({
+    success: true,
+    status: "current",
+    ...scope,
+    config: {
+      generation: 1,
+      providers: [azureRecord, anthropicRecord],
+      certificateBundles: bundles,
+    },
+  });
+  stops = 0;
+  fakeThis._activeEnterpriseAudioMeeting = false;
+  await selectWorkspace("workspace-meeting");
+  stops = 0;
+  fakeThis._activeEnterpriseAudioMeeting = true;
+
+  // Removing Anthropic increments workspace generation while leaving Azure, certs, and policy intact.
+  identityOptions.broadcast({
+    ...scope,
+    config: { generation: 2, providers: [azureRecord], certificateBundles: bundles },
+    code: null,
+  });
+  assert.equal(stops, 0, "removing Anthropic must not stop an unrelated Azure meeting");
+
+  // Rotating a CA certificate bundle DOES stop the Azure meeting.
+  identityOptions.broadcast({
+    ...scope,
+    config: {
+      generation: 3,
+      providers: [azureRecord],
+      certificateBundles: [
+        { id: "ca-1", pem: "-----BEGIN CERTIFICATE-----\nBBB\n-----END CERTIFICATE-----" },
+      ],
+    },
+    code: null,
+  });
+  assert.equal(stops, 1, "changing certificates must retire enterprise audio and stop the meeting");
+
+  // Changing Azure network settings DOES stop the meeting.
+  fakeThis._activeEnterpriseAudioMeeting = true;
+  identityOptions.broadcast({
+    ...scope,
+    config: {
+      generation: 4,
+      providers: [
+        {
+          ...azureRecord,
+          version: 2,
+          config: { ...azureRecord.config, network: { caBundleId: "ca-2" } },
+        },
+      ],
+      certificateBundles: [
+        { id: "ca-1", pem: "-----BEGIN CERTIFICATE-----\nBBB\n-----END CERTIFICATE-----" },
+      ],
+    },
+    code: null,
+  });
+  assert.equal(stops, 2, "changing audio network settings must stop the meeting");
+});
+
 test("a signed-in local meeting without a managed context needs no workspace lookup", async () => {
   fakeThis._enterpriseAudioBinding = null;
   fetches.length = 0;
