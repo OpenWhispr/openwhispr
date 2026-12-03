@@ -539,11 +539,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Local Whisper functions (whisper.cpp)
   transcribeLocalWhisper: (audioBlob, options) =>
     ipcRenderer.invoke("transcribe-local-whisper", audioBlob, options),
-  checkWhisperInstallation: () => ipcRenderer.invoke("check-whisper-installation"),
+  checkWhisperInstallation: (verifyExecutable) =>
+    ipcRenderer.invoke("check-whisper-installation", verifyExecutable),
   downloadWhisperModel: (modelName) => ipcRenderer.invoke("download-whisper-model", modelName),
   onWhisperDownloadProgress: registerListener("whisper-download-progress"),
   checkModelStatus: (modelName) => ipcRenderer.invoke("check-model-status", modelName),
   listWhisperModels: () => ipcRenderer.invoke("list-whisper-models"),
+  isMeetingSpeechModelInUse: (family, model) =>
+    ipcRenderer.invoke("is-meeting-speech-model-in-use", family, model),
   deleteWhisperModel: (modelName) => ipcRenderer.invoke("delete-whisper-model", modelName),
   deleteAllWhisperModels: () => ipcRenderer.invoke("delete-all-whisper-models"),
   cancelWhisperDownload: () => ipcRenderer.invoke("cancel-whisper-download"),
@@ -603,7 +606,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Local Parakeet (NVIDIA) functions
   transcribeLocalParakeet: (audioBlob, options) =>
     ipcRenderer.invoke("transcribe-local-parakeet", audioBlob, options),
-  checkParakeetInstallation: () => ipcRenderer.invoke("check-parakeet-installation"),
+  checkParakeetInstallation: (verifyRuntime) =>
+    ipcRenderer.invoke("check-parakeet-installation", verifyRuntime),
   downloadParakeetModel: (modelName) => ipcRenderer.invoke("download-parakeet-model", modelName),
   onParakeetDownloadProgress: registerListener("parakeet-download-progress"),
   checkParakeetModelStatus: (modelName) =>
@@ -739,7 +743,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   listRetiredLocalModels: (inUse) => ipcRenderer.invoke("list-retired-local-models", inUse),
   deleteRetiredLocalModels: (inUse) => ipcRenderer.invoke("delete-retired-local-models", inUse),
   modelDelete: (modelId) => ipcRenderer.invoke("model-delete", modelId),
-  modelDeleteAll: () => ipcRenderer.invoke("model-delete-all"),
+  modelDeleteAll: (options) => ipcRenderer.invoke("model-delete-all", options),
   modelCheckRuntime: () => ipcRenderer.invoke("model-check-runtime"),
   modelCancelDownload: (modelId) => ipcRenderer.invoke("model-cancel-download", modelId),
   onModelDownloadProgress: registerListener("model-download-progress"),
@@ -831,7 +835,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Node-only SDKs (AWS/Azure/Google credential providers) can resolve.
   processEnterpriseReasoning: (text, modelId, agentName, config) =>
     ipcRenderer.invoke("process-enterprise-reasoning", text, modelId, agentName, config),
-  cancelEnterpriseReasoning: () => ipcRenderer.send("enterprise-reasoning-cancel"),
+  cancelEnterpriseReasoning: (...args) => ipcRenderer.send("enterprise-reasoning-cancel", ...args),
   enterpriseStreamStart: (payload) => ipcRenderer.invoke("enterprise-stream-start", payload),
   enterpriseStreamCancel: (streamId) => ipcRenderer.invoke("enterprise-stream-cancel", streamId),
   onEnterpriseStreamPart: registerListener(
@@ -1105,6 +1109,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   meetingTranscriptionStop: (expectedSessionId, reason) =>
     ipcRenderer.invoke("meeting-transcription-stop", expectedSessionId, reason),
   meetingTranscriptionCancel: () => ipcRenderer.invoke("meeting-transcription-cancel"),
+  onMeetingTranscriptionStartProgress: registerListener(
+    "meeting-transcription-start-progress",
+    (callback) => (_event, sessionId, phase) => callback(sessionId, phase)
+  ),
   onMeetingTranscriptionSegment: registerListener(
     "meeting-transcription-segment",
     (callback) => (_event, data) => callback(data)
@@ -1231,6 +1239,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   ),
   getPendingWindowsListenerBlocked: () =>
     ipcRenderer.invoke("get-pending-windows-listener-blocked"),
+  onLinuxHotkeyUnrecognized: registerListener(
+    "linux-hotkey-unrecognized",
+    (callback) => (_event, hotkey) => callback(hotkey)
+  ),
+  takeLinuxHotkeyRefusals: () => ipcRenderer.invoke("take-linux-hotkey-refusals"),
   onLinuxPttPermissionDenied: registerListener(
     "linux-ptt-permission-denied",
     (callback) => () => callback()

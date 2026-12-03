@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "Identificar y etiquetar participantes",
         "description": "Cuando está desactivado, las transcripciones muestran \"Tú\" y \"Otros\""
+      },
+      "micChannel": {
+        "title": "Canal del micrófono",
+        "description": "La entrada de la interfaz de audio a la que está conectado tu micrófono. Elige Entrada 2 si la grabación de notas no oye nada de un micrófono conectado a la segunda entrada.",
+        "input1": "Entrada 1",
+        "input2": "Entrada 2"
       }
     }
   },
@@ -127,6 +133,7 @@
       "holdNeedsReleaseKey": "Mantener para hablar necesita una tecla cuya liberación macOS pueda detectar: Globo, una tecla derecha como Opción derecha o un atajo con modificador. Pulsar funciona con cualquier tecla.",
       "holdNeedsRegularKey": "Para usar Mantener, añade una tecla normal al atajo, como Control+Alt+Space. Tu escritorio no puede detectar cuándo mantienes pulsadas solo teclas modificadoras.",
       "holdNeedsGnomePortal": "Para usar Mantener, GNOME necesita su portal de atajos globales, incluido desde GNOME 48. Pulsar funciona sin él.",
+      "holdKeyNotRecognized": "Para usar Mantener, elige otro atajo: el detector de teclas de OpenWhispr no reconoce una tecla de \"{{hotkey}}\". Pulsar funciona con él.",
       "registrationFailed": "No se pudo registrar \"{{hotkey}}\". Puede estar en uso por otra aplicación.",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" necesita el detector de teclas de Windows, que falta en esta instalación. Elige un atajo con una tecla normal.",
       "updateFailedCheckFormat": "No se pudo actualizar el atajo a \"{{hotkey}}\". Comprueba que el formato sea válido.",
@@ -952,7 +959,9 @@
     "modelCard": "Ficha del modelo",
     "deleteModel": {
       "title": "Eliminar modelo",
-      "description": "¿Seguro que quieres eliminar este modelo? Tendrás que descargarlo otra vez para usarlo."
+      "description": "¿Seguro que quieres eliminar este modelo? Tendrás que descargarlo otra vez para usarlo.",
+      "recordingInProgress": "Detén la grabación antes de eliminar el modelo que está usando.",
+      "usedByNoteRecording": "La grabación de notas usa {{model}}. Si lo eliminas, tendrás que elegir otra opción de transcripción antes de tu próxima grabación."
     },
     "parakeet": {
       "multilingual": "25 idiomas",
@@ -1031,6 +1040,16 @@
         "title": "Comando sin responder",
         "description": "La cuenta cambió antes de que terminara. Su transcripción está en el historial de la cuenta con la que lo dijiste.",
         "descriptionNotSaved": "La cuenta cambió antes de que terminara. Dilo de nuevo para preguntar ahora."
+      },
+      "commandWorkspaceChanged": {
+        "title": "Comando sin responder",
+        "description": "Tu cuenta o espacio de trabajo cambió antes de que el asistente pudiera responder. Dilo de nuevo para preguntar ahora."
+      },
+      "workspaceChanged": {
+        "title": "Dictado detenido",
+        "description": "Tu cuenta o espacio de trabajo cambió mientras dictabas.",
+        "descriptionSaved": "Tu cuenta o espacio de trabajo cambió mientras dictabas. Su transcripción está en tu historial.",
+        "descriptionAudioSaved": "Tu cuenta o espacio de trabajo cambió mientras dictabas. Tu grabación se guardó en tu historial para volver a intentarlo."
       },
       "micDisconnected": {
         "title": "Micrófono desconectado",
@@ -2071,6 +2090,9 @@
       },
       "hotkey": {
         "activationMode": "Modo de activación",
+        "gnomeHoldReleaseHint": "Si la grabación no se detiene al soltar las teclas, suelta {{key}} antes que las demás.",
+        "gnomeHoldSetupTitle": "La grabación puede detenerse sin importar el orden de las teclas",
+        "gnomeHoldSetupDescription": "Con acceso a los dispositivos de entrada del teclado, la grabación se detiene sin importar qué tecla sueltes primero.",
         "description": "La combinación de teclas que inicia y detiene el dictado por voz",
         "resetToDefault": "Restablecer a {{hotkey}}",
         "title": "Atajo de dictado",
@@ -3995,6 +4017,9 @@
       "transcriptEmptyTitle": "Aún no hay transcripción",
       "transcriptEmptyDescription": "Inicia una grabación y todo lo que se diga aparecerá aquí.",
       "startRecording": "Empezar a grabar",
+      "retryingConnection": "Reconectando para iniciar la transcripción…",
+      "connectionStartFailed": "No se pudo iniciar la transcripción. Comprueba la conexión e inténtalo de nuevo.",
+      "retryConnection": "Volver a conectar",
       "generateSummary": "Generar resumen con IA",
       "generateWithTemplate": "Generar con {{template}}",
       "startWriting": "Comienza a escribir...",
@@ -4267,6 +4292,21 @@
       "disabledByOrg": "Tu organización ha desactivado la carga de audio."
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "Elige cómo transcribir esta nota",
+        "missing": "{{model}} ya no está instalado. La grabación aún no ha comenzado.",
+        "availableAgain": "{{model}} vuelve a estar disponible. La grabación aún no ha comenzado.",
+        "inventoryError": "No se han podido comprobar los modelos instalados. La grabación aún no ha comenzado.",
+        "installedModels": "Modelos instalados",
+        "languages": "Idiomas compatibles: {{total}}",
+        "recordWith": "Grabar con {{model}}",
+        "dictation": "Ya está instalado y se usa para el dictado. Será tu modelo para la grabación de notas.",
+        "local": "Ya está instalado. Será tu modelo para la grabación de notas.",
+        "cloud": "Usar la nube para esta grabación",
+        "cloudDisclosure": "El audio de esta grabación se enviará a OpenWhispr para su transcripción.",
+        "download": "Descargar un modelo local",
+        "choose": "Elegir transcripción"
+      },
       "title": "Notas de reunión",
       "description": "Transcripciones y resúmenes estructurados",
       "back": "Atrás",
@@ -4279,6 +4319,12 @@
       "systemAudioSilent": {
         "title": "Aún no se detecta el audio de la reunión",
         "description": "Hasta ahora solo tu micrófono ha captado sonido. ¿Estás en una videollamada? Comprueba que el audio de la reunión se reproduce en este equipo y no está silenciado. ¿Estás grabando en persona? Puedes ignorar este aviso: tu micrófono capta la sala."
+      },
+      "micInput2": {
+        "title": "Puede que tu micrófono esté en la Entrada 2",
+        "description": "La Entrada 1 está en silencio mientras la Entrada 2 capta voz. ¿Cambiar la grabación de notas a la Entrada 2?",
+        "switch": "Cambiar a Entrada 2",
+        "keep": "Mantener Entrada 1"
       },
       "systemAudioInterrupted": {
         "title": "Audio de la reunión interrumpido",
@@ -5085,6 +5131,8 @@
     "redownloadNeededDescription": "Esta versión de OpenWhispr no puede usar tu paquete GPU instalado. Vuelve a descargarlo para volver a activar la aceleración GPU.",
     "redownloadButton": "Volver a descargar el paquete GPU",
     "downloadFailed": "No se pudo descargar el paquete GPU.",
+    "removeFailed": "No se pudieron eliminar todos los archivos de {{backend}}, así que la aceleración {{backend}} está desactivada. Para liberar espacio, cierra OpenWhispr y elimina esta carpeta:",
+    "blockedByWindows": "Windows bloqueó este archivo. El Control inteligente de aplicaciones, una directiva de control de aplicaciones o un antivirus pueden bloquear los paquetes GPU descargados.",
     "remove": "Eliminar",
     "dismiss": "Ahora no",
     "cancel": "Cancelar"

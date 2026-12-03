@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "辨識並標記發言者",
         "description": "關閉後，逐字稿會顯示「你」和「其他人」"
+      },
+      "micChannel": {
+        "title": "麥克風聲道",
+        "description": "麥克風在音訊介面上插入的輸入孔。如果筆記錄音聽不到接在第二個輸入孔的麥克風，請選擇輸入 2。",
+        "input1": "輸入 1",
+        "input2": "輸入 2"
       }
     }
   },
@@ -127,6 +133,7 @@
       "holdNeedsReleaseKey": "按住說話需要 macOS 能偵測到放開的按鍵：Globe、右側 Option 之類的右側按鍵，或帶修飾鍵的快速鍵。點按可用於任何按鍵。",
       "holdNeedsRegularKey": "要使用按住模式，請在快捷鍵中加入一個一般按鍵，例如 Control+Alt+Space。桌面環境無法偵測僅按住修飾鍵的操作。",
       "holdNeedsGnomePortal": "要使用按住模式，GNOME 需要全域快捷鍵入口（GNOME 48 及更新版本內建）。點按不需要它。",
+      "holdKeyNotRecognized": "要使用按住模式，請選擇其他快捷鍵：OpenWhispr 的按鍵監聽程式無法辨識「{{hotkey}}」中的某個按鍵。點按可以使用此快捷鍵。",
       "registrationFailed": "無法註冊「{{hotkey}}」。可能已被其他應用程式使用。",
       "windowsKeyListenerMissing": "「{{hotkey}}」需要 Windows 按鍵監聽程式，但此安裝中缺少該元件。請選擇包含一般按鍵的快捷鍵。",
       "updateFailedCheckFormat": "無法將快速鍵更新為「{{hotkey}}」。請檢查格式是否有效。",
@@ -952,7 +959,9 @@
     "modelCard": "模型卡",
     "deleteModel": {
       "title": "刪除模型",
-      "description": "確定要刪除此模型嗎？如果之後要使用，需要重新下載。"
+      "description": "確定要刪除此模型嗎？如果之後要使用，需要重新下載。",
+      "recordingInProgress": "請先停止錄音，再刪除錄音正在使用的模型。",
+      "usedByNoteRecording": "筆記錄音使用 {{model}}。刪除後，你需要在下次錄音前選擇其他轉錄方式。"
     },
     "parakeet": {
       "multilingual": "25 種語言",
@@ -1031,6 +1040,16 @@
         "title": "指令未獲回應",
         "description": "處理完成前帳戶已切換。其轉錄內容儲存在你說出它時所用帳戶的歷史紀錄中。",
         "descriptionNotSaved": "處理完成前帳戶已切換。請再說一次，以便現在提問。"
+      },
+      "commandWorkspaceChanged": {
+        "title": "指令未獲回應",
+        "description": "助理回應前，你的帳戶或工作區已切換。請再說一次，以便現在提問。"
+      },
+      "workspaceChanged": {
+        "title": "聽寫已停止",
+        "description": "你在聽寫時帳戶或工作區已切換。",
+        "descriptionSaved": "你在聽寫時帳戶或工作區已切換。其轉錄內容儲存在你的歷史紀錄中。",
+        "descriptionAudioSaved": "你在聽寫時帳戶或工作區已切換。你的錄音已儲存在歷史紀錄中，可稍後重試。"
       },
       "micDisconnected": {
         "title": "麥克風已中斷",
@@ -2019,6 +2038,9 @@
       },
       "hotkey": {
         "activationMode": "啟用模式",
+        "gnomeHoldReleaseHint": "如果放開按鍵後錄音沒有停止，請先放開 {{key}}，再放開其他鍵。",
+        "gnomeHoldSetupTitle": "無論以什麼順序放開按鍵都能停止錄音",
+        "gnomeHoldSetupDescription": "取得鍵盤輸入裝置的存取權限後，無論先放開哪個鍵，錄音都會停止。",
         "description": "用來開始和停止語音輸入的組合鍵",
         "resetToDefault": "重置為 {{hotkey}}",
         "title": "語音輸入快捷鍵",
@@ -3942,6 +3964,9 @@
       "transcriptEmptyTitle": "尚無轉錄",
       "transcriptEmptyDescription": "開始錄音後，所說的一切都會顯示在這裡。",
       "startRecording": "開始錄製",
+      "retryingConnection": "正在重新連線以開始轉錄…",
+      "connectionStartFailed": "無法開始轉錄。請檢查網路連線後再試一次。",
+      "retryConnection": "重新連線",
       "generateSummary": "產生 AI 摘要",
       "generateWithTemplate": "使用{{template}}產生",
       "startWriting": "開始撰寫...",
@@ -4214,6 +4239,21 @@
       "disabledByOrg": "您的組織已停用音訊上傳。"
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "選擇這篇筆記的轉錄方式",
+        "missing": "{{model}} 已解除安裝。錄音尚未開始。",
+        "availableAgain": "{{model}} 已恢復可用。錄音尚未開始。",
+        "inventoryError": "無法檢查已安裝的模型。錄音尚未開始。",
+        "installedModels": "已安裝的模型",
+        "languages": "支援的語言數：{{total}}",
+        "recordWith": "使用 {{model}} 錄音",
+        "dictation": "已安裝並用於聽寫。往後的筆記錄音將使用這個模型。",
+        "local": "已安裝。往後的筆記錄音將使用這個模型。",
+        "cloud": "這次錄音使用雲端轉錄",
+        "cloudDisclosure": "這次錄音的音訊將傳送至 OpenWhispr 進行轉錄。",
+        "download": "下載本機模型",
+        "choose": "選擇轉錄方式"
+      },
       "title": "會議筆記",
       "description": "轉錄與結構化摘要",
       "back": "返回",
@@ -4226,6 +4266,12 @@
       "systemAudioSilent": {
         "title": "尚未偵測到會議音訊",
         "description": "到目前為止，只有您的麥克風收到聲音。正在進行視訊通話？請檢查會議音訊是否正在此電腦上播放且未被靜音。正在進行現場錄音？您可以忽略此提示——您的麥克風會收錄房間內的聲音。"
+      },
+      "micInput2": {
+        "title": "您的麥克風可能接在輸入 2",
+        "description": "輸入 1 沒有聲音，而輸入 2 偵測到語音。要將筆記錄音切換到輸入 2 嗎？",
+        "switch": "切換到輸入 2",
+        "keep": "保留輸入 1"
       },
       "systemAudioInterrupted": {
         "title": "會議音訊已中斷",
@@ -5011,6 +5057,8 @@
     "redownloadNeededDescription": "此版本的 OpenWhispr 無法使用已安裝的 GPU 加速包。請重新下載以重新啟用 GPU 加速。",
     "redownloadButton": "重新下載 GPU 加速包",
     "downloadFailed": "無法下載 GPU 加速包。",
+    "removeFailed": "無法移除所有 {{backend}} 檔案，因此已關閉 {{backend}} 加速。如需釋放空間，請結束 OpenWhispr 並刪除此資料夾：",
+    "blockedByWindows": "Windows 已封鎖此檔案。智慧型應用程式控制、應用程式控制原則或防毒軟體可能會封鎖下載的 GPU 加速包。",
     "remove": "移除",
     "dismiss": "暫時不要",
     "cancel": "取消"

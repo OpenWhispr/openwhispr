@@ -148,7 +148,11 @@ function startupHoldCheck(windowManager, { writes = [], notifications = [] } = {
   assert.notEqual(recheck, -1);
   const fn = main.slice(start, main.indexOf("\n}\n", recheck) + 3);
   return vm.runInNewContext(`(async () => {${fn}\nawait checkStartupHold();})()`, {
-    windowManager,
+    windowManager: {
+      resetWindowsPushState() {},
+      reconcileNativeKeyListeners() {},
+      ...windowManager,
+    },
     environmentManager: { saveActivationMode: (mode) => writes.push(mode) },
     debugLogger: { warn() {} },
     BrowserWindow: {
@@ -422,7 +426,7 @@ test("startup Tap fallback preserves the saved preference when registration fail
         once() {},
         isUsingNativeShortcut: () => true,
         getSavedDictationHotkey: async () => "Scrolllock",
-        supportsPushToTalk: () => false,
+        getHoldFailure: () => ({ error: "unavailable" }),
       },
       setActivationModeCache: async () => false,
     },
@@ -445,9 +449,9 @@ test("startup checks the registered hotkey when no desktop backend delays it", a
         isUsingNativeShortcut: () => false,
         getSavedDictationHotkey: async () => "Control+Shift+Space",
         getCurrentHotkey: () => "F8",
-        supportsPushToTalk: (hotkey) => {
+        getHoldFailure: (hotkey) => {
           checked.push(hotkey);
-          return hotkey !== "F8";
+          return hotkey === "F8" ? { error: "unavailable" } : null;
         },
       },
       setActivationModeCache: async () => true,
@@ -488,6 +492,7 @@ async function triggerWindowsListenerStartupFailure(fixtureState, writes) {
       getActivationMode: () => cache._cachedActivationMode,
       setActivationModeCache: (mode) => cache.setActivationModeCache(mode),
       resetWindowsPushState() {},
+      reconcileNativeKeyListeners() {},
       initializeNativeKeyListeners: async () => {},
     },
     isLiveWindow: (candidate) => candidate && !candidate.isDestroyed(),
@@ -580,6 +585,173 @@ test("recreating the Windows dictation window after startup failure keeps the sa
   assert.deepEqual(writes, []);
 });
 
+// Runs main.js's native listener setup on Linux and reports `key` as one the
+// evdev listener refused, the way LinuxKeyManager does when it exits 2.
+async function refuseLinuxListenerKey(f, key, { duringStartupProbe = false } = {}) {
+  const main = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+  const helpers = main.slice(
+    main.indexOf("async function dropUnsupportedStartupHold() {"),
+    main.indexOf("// Main application startup")
+  );
+  const start = main.indexOf(
+    "  // Windows and Linux share the same native low-level key listener model"
+  );
+  const listenerSetup = main.slice(start, main.indexOf("\n}\n", start));
+  const linuxKeyManager = new EventEmitter();
+  const pendingNotices = main.slice(
+    main.indexOf("const pendingLinuxHotkeyRefusals ="),
+    main.indexOf("function isNoteDeepLink")
+  );
+  const ipcHandlers = new Map();
+  const panelEvents = [];
+  const panel = {
+    isDestroyed: () => false,
+    webContents: { send: (...args) => panelEvents.push(args) },
+  };
+  let watched = f.manager.getNativeListenerKeys(f.cache._cachedActivationMode);
+  let pushResets = 0;
+  let toggles = 0;
+  const checkStartup = vm.runInNewContext(
+    `${pendingNotices}\n${helpers}\n${listenerSetup}\ncheckStartupHold`,
+    {
+      process: { platform: "linux" },
+      hotkeyManager: f.manager,
+      linuxKeyManager,
+      windowManager: {
+        hotkeyManager: f.manager,
+        mainWindow: f.window,
+        getActivationMode: () => f.cache._cachedActivationMode,
+        setActivationModeCache: (mode) => f.cache.setActivationModeCache(mode),
+        initializeNativeKeyListeners: async () => {},
+        reconcileNativeKeyListeners() {
+          watched = f.manager.getNativeListenerKeys(f.cache._cachedActivationMode);
+        },
+        resetWindowsPushState() {
+          pushResets++;
+        },
+        sendToggleDictation() {
+          toggles++;
+        },
+      },
+      isLiveWindow: (candidate) => candidate && !candidate.isDestroyed(),
+      debugLogger: { debug() {}, warn() {} },
+      i18nMain: { t: (key) => key },
+      BrowserWindow: { getAllWindows: () => [f.window, panel] },
+      ipcMain: { on() {}, handle: (name, handler) => ipcHandlers.set(name, handler) },
+    }
+  );
+  // LinuxKeyManager.checkAvailability once the listener has refused `key`.
+  f.manager.nativeListenerProbe = (hotkey) =>
+    hotkey === key ? { available: false, reason: "unrecognized_key" } : { available: true };
+  if (duringStartupProbe) {
+    await checkStartup();
+  } else {
+    linuxKeyManager.emit("unrecognized-key", key);
+  }
+  await tick();
+  return {
+    takeNotices: ipcHandlers.get("take-linux-hotkey-refusals"),
+    panelEvents,
+    pushResets,
+    press(hotkey) {
+      if (watched.includes(hotkey)) linuxKeyManager.emit("key-down", hotkey);
+      f.globalShortcuts.get(hotkey)?.();
+      return toggles;
+    },
+  };
+}
+
+// Without a desktop backend only the evdev listener reports a Hold, so a
+// hotkey it refused would leave dictation dead with nothing said.
+test("Linux without a desktop backend leaves Hold for a hotkey the listener refused", async () => {
+  const f = fixture(null, "", true, "linux");
+  f.env.DICTATION_KEY = "Control+Plus,F8";
+  let electronToggles = 0;
+  await f.cache.setActivationModeCache("push");
+  await f.manager.initializeHotkey(f.window, () => {
+    electronToggles++;
+  });
+  await f.manager.registrationReady;
+  f.notifications.length = 0;
+
+  const fallback = await refuseLinuxListenerKey(f, "Control+Plus");
+
+  assert.equal(fallback.pushResets, 1);
+  assert.equal(
+    fallback.press("F8") + electronToggles,
+    1,
+    "only Electron toggles the alternate in Tap"
+  );
+  assert.ok(
+    fallback.panelEvents.some(
+      ([event, key]) => event === "linux-hotkey-unrecognized" && key === "Control+Plus"
+    )
+  );
+  const notices = fallback.takeNotices();
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].hotkey, "Control+Plus");
+  assert.equal(notices[0].error, "hotkey.errors.holdKeyNotRecognized");
+  assert.equal(fallback.takeNotices().length, 0);
+  assert.equal(f.cache._cachedActivationMode, "tap");
+  assert.ok(
+    f.notifications.some(
+      ([event, data]) =>
+        event === "setting-updated" &&
+        data.key === "activationMode" &&
+        data.value === "tap" &&
+        data.persist === false
+    )
+  );
+  assert.equal(await f.cache.setActivationModeCache("push"), false, "Hold stays refused");
+});
+
+test("the startup probe reports a refused primary before any listener starts", async () => {
+  const f = fixture(null, "", true, "linux");
+  f.env.DICTATION_KEY = "Control+Plus";
+  await f.cache.setActivationModeCache("push");
+  await f.manager.initializeHotkey(f.window, () => {});
+  await f.manager.registrationReady;
+
+  const result = await refuseLinuxListenerKey(f, "Control+Plus", { duringStartupProbe: true });
+  assert.equal(result.takeNotices()[0].hotkey, "Control+Plus");
+  assert.equal(f.cache._cachedActivationMode, "tap");
+  assert.equal(f.env.DICTATION_KEY, "Control+Plus");
+});
+
+test("a refused extra dictation hotkey is named while the main one keeps Hold", async () => {
+  const f = fixture(null, "", true, "linux");
+  f.env.DICTATION_KEY = "F8,Control+Plus";
+  await f.cache.setActivationModeCache("push");
+  await f.manager.initializeHotkey(f.window, () => {});
+  await f.manager.registrationReady;
+  f.notifications.length = 0;
+
+  const result = await refuseLinuxListenerKey(f, "Control+Plus");
+
+  assert.equal(result.takeNotices()[0].hotkey, "Control+Plus");
+  assert.equal(result.pushResets, 0);
+  assert.equal(f.cache._cachedActivationMode, "push");
+});
+
+// GNOME's portal reports the press and release itself; the listener was only
+// the spare release source there.
+test("GNOME keeps Hold when the listener refuses its hotkey", async () => {
+  const f = fixture("GNOME", "Control+Plus");
+  f.manager.isInitialized = true;
+  f.manager.useGnome = true;
+  f.manager.gnomeManager = f.gnome;
+  f.manager.mainWindow = f.window;
+  f.manager.currentHotkey = "Control+Plus";
+  f.manager.activationMode = "push";
+  f.cache._cachedActivationMode = "push";
+
+  await refuseLinuxListenerKey(f, "Control+Plus");
+
+  assert.equal(f.cache._cachedActivationMode, "push");
+  assert.deepEqual(f.notifications, []);
+  assert.equal(f.manager.supportsPushToTalk("Control+Plus"), true);
+});
+
 for (const fallbackTiming of ["before hydration", "during hydration", "after hydration"]) {
   test(`the renderer shows the Tap fallback and keeps preferences when recovery happens ${fallbackTiming}`, async (t) => {
     let settingUpdated;
@@ -666,40 +838,47 @@ test("Windows Settings stops offering Hold when the listener fails to start", as
   assert.equal(modeInfo.supportsPushToTalk, false);
 });
 
-test("a rejected Windows Hold retry does not save the session's Tap mode", async () => {
-  const main = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
-  const handler = main.slice(
-    main.indexOf("  let activationModeChangeQueue"),
-    main.indexOf('  ipcMain.on("floating-icon-auto-hide-changed"')
-  );
-  let onModeChanged;
-  const notifications = [];
-  const window = {
-    isDestroyed: () => false,
-    webContents: { send: (...args) => notifications.push(args) },
-  };
-  vm.runInNewContext(handler, {
-    process: { platform: "win32" },
-    windowsKeyManager: {
-      checkAvailability: () => ({ available: false, reason: "startup_failed" }),
-    },
-    windowManager: {
-      setActivationModeCache: async () => false,
-      getActivationMode: () => "tap",
-      resetWindowsPushState() {},
-      reconcileNativeKeyListeners() {},
-    },
-    BrowserWindow: { getAllWindows: () => [window] },
-    ipcMain: {
-      on: (_event, callback) => {
-        onModeChanged = callback;
+for (const [platform, savedMode, persist] of [
+  ["win32", "push", false],
+  ["linux", "push", false],
+  ["linux", "tap", true],
+]) {
+  test(`${platform} reverts a rejected Hold retry and keeps the saved ${savedMode} preference`, async () => {
+    const main = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+    const handler = main.slice(
+      main.indexOf("  let activationModeChangeQueue"),
+      main.indexOf('  ipcMain.on("floating-icon-auto-hide-changed"')
+    );
+    let onModeChanged;
+    const notifications = [];
+    const window = {
+      isDestroyed: () => false,
+      webContents: { send: (...args) => notifications.push(args) },
+    };
+    vm.runInNewContext(handler, {
+      process: { platform },
+      environmentManager: { getActivationMode: () => savedMode },
+      windowsKeyManager: {
+        checkAvailability: () => ({ available: false, reason: "startup_failed" }),
       },
-    },
+      windowManager: {
+        setActivationModeCache: async () => false,
+        getActivationMode: () => "tap",
+        resetWindowsPushState() {},
+        reconcileNativeKeyListeners() {},
+      },
+      BrowserWindow: { getAllWindows: () => [window] },
+      ipcMain: {
+        on: (_event, callback) => {
+          onModeChanged = callback;
+        },
+      },
+    });
+    onModeChanged(null, "push");
+    await tick();
+    assert.equal(notifications[0]?.[1].persist, persist);
   });
-  onModeChanged(null, "push");
-  await tick();
-  assert.equal(notifications[0]?.[1].persist, false);
-});
+}
 
 test("the dictation window explains a blocked Windows key listener once", async (t) => {
   let root;

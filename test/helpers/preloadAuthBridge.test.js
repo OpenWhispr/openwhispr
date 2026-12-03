@@ -278,7 +278,12 @@ test("enterprise reasoning cancellation is forwarded to the main process", () =>
 
   api.cancelEnterpriseReasoning();
 
-  assert.deepEqual(sends, [["enterprise-reasoning-cancel"]]);
+  api.cancelEnterpriseReasoning("note-b");
+
+  assert.deepEqual(sends, [
+    ["enterprise-reasoning-cancel"],
+    ["enterprise-reasoning-cancel", "note-b"],
+  ]);
 });
 
 test("cloud transcription cancellation is forwarded to the main process", () => {

@@ -1,8 +1,16 @@
 import { refreshEnterpriseIdentityForUse } from "./enterpriseIdentityStore";
 import { getManagedTranscriptionResolution } from "../services/managedTranscription";
 import { create } from "zustand";
+import {
+  answerMeetingModelRecovery,
+  canUseMeetingRecoveryCloud,
+  checkMeetingModel,
+  recoverMeetingModel,
+  showMeetingModelRecovery,
+  type MeetingModelIssue,
+} from "./meetingModelRecovery";
 import i18n from "../i18n";
-import { getSettings, selectResolvedMeetingTranscription } from "./settingsStore";
+import { getSettings, selectResolvedMeetingTranscription, useSettingsStore } from "./settingsStore";
 import { useStreamingProvidersStore } from "./streamingProvidersStore";
 import { getMeetingStreamingTranscriptionProviders } from "../models/ModelRegistry";
 import { resolveMeetingTranscriptionOptions } from "../helpers/meetingTranscriptionRouting";
@@ -38,6 +46,7 @@ import {
 import logger from "../utils/logger";
 import {
   isAudioFeatureAllowed,
+  canChooseMeetingModel,
   isTranscriptionContextAllowed,
   meetingRecordingRefusal,
   transcriptionChoiceRefusal,
@@ -59,6 +68,11 @@ import {
   selectBaseSegments,
 } from "../utils/diarizationCompletion";
 import { createSerialQueue } from "../utils/serialQueue";
+import {
+  buildMeetingWorkletSource,
+  MEETING_INPUT_2_SUGGESTION,
+  type MeetingWorkletOptions,
+} from "../utils/meetingWorkletSource";
 import { reduceMeetingSegmentEvent, type MeetingSegmentEvent } from "./meetingSegmentReducer";
 import {
   pickSpeakerForRange,
@@ -76,7 +90,9 @@ import {
   createMeetingRecordingStopBarrier,
   createMeetingRecordingSessionId,
   teardownFailedMeetingRecordingSetup,
+  type MeetingRecordingStartOperation,
 } from "../helpers/meetingRecordingSession";
+import { getMeetingNoteRecordingArgs } from "../helpers/meetingRecordingNote";
 import { persistFinalTranscriptAroundStop } from "../helpers/meetingTranscriptPersistence";
 
 export interface TranscriptSegment {
@@ -127,6 +143,7 @@ interface RecentSystemSpeaker {
 interface MeetingRecordingState {
   isRecording: boolean;
   isTranscribing: boolean;
+  connectionStartStatus: "retrying" | "failed" | null;
   recordingNoteId: number | null;
   recordingNoteTitle: string | null;
   recordingFolderId: number | null;
@@ -162,6 +179,9 @@ interface MeetingRecordingState {
   micCaptureStatus: "inactive" | "active" | "reconnecting" | "unavailable";
   /** The user muted the microphone for this recording; system audio keeps going. */
   micMuted: boolean;
+  /** Latched once per recording when the mic's input 1 stays silent while input 2
+   * carries speech; MeetingRecordingMount offers to switch to Input 2. */
+  micInput2Suggested: boolean;
   windowWidth: number;
   /** The new note a recording went on in after its note vanished, for the notes view to announce
    * (it clears this once shown). `lostTitle` names the vanished note. */
@@ -219,12 +239,14 @@ const describeMeetingSetupError = (err: unknown): string => {
   };
   if (code === "AUTH_EXPIRED" || code === "AUTH_REQUIRED") return "signInRequired";
   if (code && MEETING_POLICY_REFUSALS.has(code)) return code;
+  if (code === "MEETING_CONNECTION_RETRIES_EXHAUSTED" && !messageKey)
+    return "connectionStartFailed";
   if (messageKey && messageParams) return describeProviderError(err, i18n.t).description;
   if (messageKey) return `managedConfig:${messageKey}`;
   return message || error || "Failed to start meeting transcription";
 };
 
-const getMeetingTranscriptionOptions = () => {
+const getMeetingTranscriptionOptions = (cloudForThisRecording = false) => {
   const { accountId, authGeneration } = usePolicyStore.getState();
   const workspaceId = useWorkspaceStore.getState().activeWorkspaceId;
   const enterpriseIdentity =
@@ -256,7 +278,7 @@ const getMeetingTranscriptionOptions = () => {
 
   return {
     ...resolveMeetingTranscriptionOptions({
-      transcriptionMode: resolved.transcriptionMode,
+      transcriptionMode: cloudForThisRecording ? "openwhispr" : resolved.transcriptionMode,
       language,
       localProvider: resolved.localTranscriptionProvider,
       whisperModel: resolved.whisperModel,
@@ -275,7 +297,9 @@ const getMeetingTranscriptionOptions = () => {
           : getKeytermDictionaryWords(state).filter(Boolean),
     }),
     // A model revoked mid-start stays blank for main to refuse, not the default chosen above.
-    ...(state.policyBlockedLocalScopes?.includes("meeting") ? { localModel: "" } : {}),
+    ...(!cloudForThisRecording && state.policyBlockedLocalScopes?.includes("meeting")
+      ? { localModel: "" }
+      : {}),
     enterpriseIdentity,
     enterpriseSetupMode: state.enterpriseTranscriptionSetupMode,
     spokenLanguages: state.spokenLanguages,
@@ -372,44 +396,7 @@ const getMeetingWorkletBlobUrl = (() => {
   return () => {
     if (blobUrl) return blobUrl;
 
-    const code = `
-const BUFFER_SIZE = ${MEETING_AUDIO_BUFFER_SIZE};
-class MeetingPCMProcessor extends AudioWorkletProcessor {
-  constructor() {
-    super();
-    this._buffer = new Int16Array(BUFFER_SIZE);
-    this._offset = 0;
-    this._stopped = false;
-    this.port.onmessage = (event) => {
-      if (event.data === "stop") {
-        if (this._offset > 0) {
-          const partial = this._buffer.slice(0, this._offset);
-          this.port.postMessage(partial.buffer, [partial.buffer]);
-          this._buffer = new Int16Array(BUFFER_SIZE);
-          this._offset = 0;
-        }
-        this._stopped = true;
-      }
-    };
-  }
-  process(inputs) {
-    if (this._stopped) return false;
-    const input = inputs[0]?.[0];
-    if (!input) return true;
-    for (let i = 0; i < input.length; i++) {
-      const s = Math.max(-1, Math.min(1, input[i]));
-      this._buffer[this._offset++] = s < 0 ? s * 0x8000 : s * 0x7fff;
-      if (this._offset >= BUFFER_SIZE) {
-        this.port.postMessage(this._buffer.buffer, [this._buffer.buffer]);
-        this._buffer = new Int16Array(BUFFER_SIZE);
-        this._offset = 0;
-      }
-    }
-    return true;
-  }
-}
-registerProcessor("meeting-pcm-processor", MeetingPCMProcessor);
-`;
+    const code = buildMeetingWorkletSource(MEETING_AUDIO_BUFFER_SIZE);
 
     blobUrl = URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
     return blobUrl;
@@ -456,10 +443,14 @@ const createAudioPipeline = async ({
   stream,
   context,
   onChunk,
+  workletOptions,
+  onSuggestInput2,
 }: {
   stream: MediaStream;
   context: AudioContext;
   onChunk: (chunk: ArrayBuffer) => void;
+  workletOptions?: MeetingWorkletOptions | (() => MeetingWorkletOptions);
+  onSuggestInput2?: () => void;
 }) => {
   if (context.state === "suspended") {
     await context.resume();
@@ -467,13 +458,28 @@ const createAudioPipeline = async ({
 
   await context.audioWorklet.addModule(getMeetingWorkletBlobUrl());
 
+  const resolvedOptions =
+    typeof workletOptions === "function" ? workletOptions() : (workletOptions ?? {});
   const source = context.createMediaStreamSource(stream);
-  const processor = new AudioWorkletNode(context, "meeting-pcm-processor");
+  // The worklet reads one channel of the device (meetingWorkletSource.ts), so
+  // its node must hand over every channel. "max" is the default; it is spelled
+  // out so the node can't be made mono (Web Audio's 0.5·(L+R), which halves a
+  // one-sided mic under main's level gates) without that showing here. Its
+  // mono output mirrors the selected channel for the live mic meter.
+  const processor = new AudioWorkletNode(context, "meeting-pcm-processor", {
+    channelCountMode: "max",
+    outputChannelCount: [1],
+    processorOptions: resolvedOptions,
+  });
   const silentGain = context.createGain();
   silentGain.gain.value = 0;
 
   processor.port.onmessage = (event) => {
     const chunk = event.data;
+    if (chunk === MEETING_INPUT_2_SUGGESTION) {
+      onSuggestInput2?.();
+      return;
+    }
     if (!(chunk instanceof ArrayBuffer)) return;
     onChunk(chunk);
   };
@@ -482,7 +488,7 @@ const createAudioPipeline = async ({
   processor.connect(silentGain);
   silentGain.connect(context.destination);
 
-  return { source, processor };
+  return { source, processor, channel: resolvedOptions.channel ?? 0 };
 };
 
 // Detach the AudioContext from hardware output — when BT headphones switch to
@@ -529,6 +535,43 @@ let isRecordingFlag = false;
 let isStartingFlag = false;
 let activeRecordingSessionId: string | null = null;
 const meetingRecordingStartCoordinator = createMeetingRecordingStartCoordinator();
+
+// Notes whose editor is on screen, which show a failed connection in place.
+const connectionStatusViewers = new Map<number, number>();
+
+const isConnectionStatusShown = (noteId: number | null | undefined): boolean =>
+  noteId != null && connectionStatusViewers.has(noteId);
+
+/** The note's editor shows its connection notice while mounted; leaving the note ends a failed one. */
+export function watchConnectionStartStatus(noteId: number): () => void {
+  connectionStatusViewers.set(noteId, (connectionStatusViewers.get(noteId) ?? 0) + 1);
+  let disposed = false;
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    const viewers = (connectionStatusViewers.get(noteId) ?? 1) - 1;
+    if (viewers > 0) {
+      connectionStatusViewers.set(noteId, viewers);
+      return;
+    }
+    connectionStatusViewers.delete(noteId);
+    const current = useMeetingRecordingStore.getState();
+    if (current.connectionStartStatus !== "failed" || current.recordingNoteId !== noteId) return;
+    // Defer clearing past a synchronous StrictMode unmount/remount cycle;
+    // leaving the note for real leaves it with no viewers on the microtask.
+    queueMicrotask(() => {
+      if (connectionStatusViewers.has(noteId)) return;
+      const state = useMeetingRecordingStore.getState();
+      if (state.connectionStartStatus === "failed" && state.recordingNoteId === noteId)
+        useMeetingRecordingStore.setState({ connectionStartStatus: null });
+    });
+  };
+}
+
+export function dismissConnectionStartFailure(): void {
+  if (useMeetingRecordingStore.getState().connectionStartStatus === "failed")
+    useMeetingRecordingStore.setState({ connectionStartStatus: null });
+}
 // Why the first stop cancelled a start still in progress, for its teardown.
 let startCancelReason: MeetingStopReason | null = null;
 const meetingRecordingStopBarrier = createMeetingRecordingStopBarrier();
@@ -552,8 +595,13 @@ interface DiarizationSeed {
 const seedByDiarizationSession = new Map<string, DiarizationSeed>();
 const enqueueDiarizationCompletion = createSerialQueue();
 let preparePromise: Promise<void> | null = null;
+interface PendingMeetingStart {
+  args: StartRecordingArgs;
+  background: boolean;
+  choosingModel: boolean;
+}
 let awaitingMeetingAdmission: {
-  noteId: number | null;
+  pending: PendingMeetingStart;
   sessionId: string;
   result: Promise<StartRecordingResult>;
 } | null = null;
@@ -592,6 +640,7 @@ export const useMeetingRecordingStore = create<MeetingRecordingState>()(() => ({
   isRecording: false,
   isTranscribing: false,
   recordingNoteId: null,
+  connectionStartStatus: null,
   recordingNoteTitle: null,
   recordingFolderId: null,
   recordingStartedAt: null,
@@ -617,6 +666,7 @@ export const useMeetingRecordingStore = create<MeetingRecordingState>()(() => ({
   currentMicLevel: 0,
   micCaptureStatus: "inactive",
   micMuted: false,
+  micInput2Suggested: false,
   windowWidth: typeof window !== "undefined" ? window.innerWidth : SIDE_PANEL_BREAKPOINT_PX,
   recordingCopy: null,
 }));
@@ -676,10 +726,67 @@ function meetingPolicyRefusalError(policy: PolicyDecisionSnapshot): string {
 // route, since a batch-only deployment leaves meetings on the personal one.
 function isMeetingAllowedByPolicy(policy: PolicyDecisionSnapshot): boolean {
   if (!isAudioFeatureAllowed(policy, "meeting")) return false;
+  const settings = getSettings();
   return (
     !!getManagedTranscriptionResolution("realtime") ||
-    isTranscriptionContextAllowed(policy, getSettings(), "meeting")
+    canChooseMeetingModel(policy, settings) ||
+    isTranscriptionContextAllowed(policy, settings, "meeting")
   );
+}
+
+async function resolveReadyMeetingStart(
+  operation: MeetingRecordingStartOperation,
+  pending: PendingMeetingStart,
+  previousIssue?: MeetingModelIssue
+): Promise<{
+  options: ReturnType<typeof getMeetingTranscriptionOptions>;
+  args: StartRecordingArgs;
+} | null> {
+  const { args } = pending;
+  const options = getMeetingTranscriptionOptions();
+  const start = { args, options };
+  if (options.provider !== "local" || !("localProvider" in options)) return start;
+
+  const removed = getSettings().meetingRemovedLocalModel;
+  const modelId = removed || options.localModel;
+  // A saved deletion names the model, even if the selected provider has since changed.
+  const modelProvider = removed ? undefined : options.localProvider;
+  // A deliberately blank, policy-revoked model is refused by main.
+  if (!modelId) return start;
+  const issue =
+    previousIssue?.modelId === modelId
+      ? previousIssue
+      : await checkMeetingModel(modelProvider, modelId);
+  if (!operation.isCurrent()) return null;
+  if (!issue && !removed) return start;
+  pending.choosingModel = true;
+  // Release suppression of unrelated reminders while this note waits for a user choice.
+  if (args.noteSessionId) {
+    await window.electronAPI.meetingNoteOpenedWithoutRecording?.(args.noteSessionId);
+    if (!operation.isCurrent()) return null;
+  }
+  const choice = await recoverMeetingModel(
+    operation,
+    issue ?? { modelId, inventoryError: false, modelAvailable: true },
+    modelProvider,
+    pending.background,
+    args
+  ).catch((error: unknown) => {
+    if (operation.isCurrent()) reportMeetingError(describeMeetingSetupError(error));
+    return null;
+  });
+  if (!choice) return null;
+  const cloud = choice.mode === "cloud";
+  if (cloud ? !canUseMeetingRecoveryCloud() : !isMeetingAllowedByPolicy(usePolicyStore.getState()))
+    return null;
+  const confirmed = getMeetingTranscriptionOptions(cloud);
+  if (cloud ? confirmed.mode !== "openwhispr" : confirmed.provider !== "local") return null;
+  return {
+    options: confirmed,
+    args: choice.note
+      ? { ...args, seedSegments: undefined, ...getMeetingNoteRecordingArgs(choice.note) }
+      : args,
+  };
 }
 
 function reportMeetingError(error: string, extra: Partial<MeetingRecordingState> = {}): void {
@@ -716,6 +823,48 @@ export function setMicMuted(muted: boolean): void {
       ?.meetingTranscriptionSetMicMuted?.(activeRecordingSessionId, muted)
       .catch(() => undefined);
   }
+}
+
+// Input 1 by default; the input 2 detection runs only while it would have
+// something to offer: streaming input 1, suggestion not turned down.
+const meetingMicWorkletOptions = (): MeetingWorkletOptions => {
+  const { meetingMicChannel, meetingMicChannelHintDismissed } = getSettings();
+  return {
+    channel: meetingMicChannel,
+    suggestInput2: meetingMicChannel === 0 && !meetingMicChannelHintDismissed,
+  };
+};
+
+// A channel picked in Settings or from the suggestion applies to a recording
+// in progress from the next audio block, and clears any open suggestion toast.
+useSettingsStore.subscribe((state, previous) => {
+  if (state.meetingMicChannel !== previous.meetingMicChannel) {
+    micProcessor?.port.postMessage({ channel: state.meetingMicChannel });
+    if (useMeetingRecordingStore.getState().micInput2Suggested) {
+      useMeetingRecordingStore.setState({ micInput2Suggested: false });
+    }
+    return;
+  }
+  if (
+    state.meetingMicChannelHintDismissed &&
+    !previous.meetingMicChannelHintDismissed &&
+    useMeetingRecordingStore.getState().micInput2Suggested
+  ) {
+    useMeetingRecordingStore.setState({ micInput2Suggested: false });
+  }
+});
+
+/** The user took the suggestion: Note Recording streams Input 2 from now on. */
+export function acceptMicInput2Suggestion(): void {
+  useMeetingRecordingStore.setState({ micInput2Suggested: false });
+  useSettingsStore.getState().setMeetingMicChannel(1);
+  logger.info("Meeting mic switched to input 2 from the suggestion", {}, "meeting");
+}
+
+/** The user kept Input 1: the suggestion isn't offered again. */
+export function dismissMicInput2Suggestion(): void {
+  useMeetingRecordingStore.setState({ micInput2Suggested: false });
+  useSettingsStore.getState().setMeetingMicChannelHintDismissed(true);
 }
 
 export const getActiveRecordingSessionId = (): string | null => activeRecordingSessionId;
@@ -1055,7 +1204,7 @@ async function cleanup(): Promise<void> {
     micStream?.getTracks().forEach((t) => t.stop());
   } catch {}
   micStream = null;
-  useMeetingRecordingStore.setState({ micCaptureStatus: "inactive" });
+  useMeetingRecordingStore.setState({ micCaptureStatus: "inactive", micInput2Suggested: false });
 
   try {
     await micContext?.close();
@@ -1082,14 +1231,19 @@ export async function prepareTranscription(): Promise<void> {
   if (isPrepared || isRecordingFlag || isStartingFlag) return;
   if (!isMeetingAllowedByPolicy(usePolicyStore.getState())) return;
   if (preparePromise) return preparePromise;
+  if (
+    getSettings().meetingTranscriptionMode === "local" &&
+    getSettings().meetingRemovedLocalModel &&
+    !getManagedTranscriptionResolution("realtime")
+  )
+    return;
 
   logger.info("Meeting transcription preparing (pre-warming WebSockets)...", {}, "meeting");
 
   const promise = (async () => {
     try {
-      const result = await window.electronAPI?.meetingTranscriptionPrepare?.(
-        getMeetingTranscriptionOptions()
-      );
+      const options = getMeetingTranscriptionOptions();
+      const result = await window.electronAPI?.meetingTranscriptionPrepare?.(options);
 
       if (result?.success) {
         isPrepared = true;
@@ -1128,6 +1282,7 @@ export interface StartRecordingArgs {
   expectedCountIsExplicit?: boolean;
   autoEndEligible: boolean;
   startSource?: MeetingStartSource;
+  noteSessionId?: string;
   canAutoStart?: () => boolean;
 }
 
@@ -1139,21 +1294,49 @@ export type StartRecordingResult = boolean | "cancelled";
 // available, reports "cancelled" so its note session can be released without
 // restoring the layout. Setup failures remain accepted and are reported through
 // the store.
-export async function startRecording(args: StartRecordingArgs): Promise<StartRecordingResult> {
+export function startRecording(args: StartRecordingArgs): Promise<StartRecordingResult> {
+  return startRecordingAttempt(args);
+}
+
+async function startRecordingAttempt(
+  args: StartRecordingArgs,
+  previousIssue?: MeetingModelIssue
+): Promise<StartRecordingResult> {
   if (isRecordingFlag && !isStartingFlag) return true;
   // An automatic request must observe a pending start's outcome before its own
   // note session can be released. Live recordings and explicit starts stay accepted.
   if (isStartingFlag && !args.canAutoStart) return true;
   if (args.canAutoStart && !args.canAutoStart()) return false;
+  const background = args.startSource === "prompt" || args.startSource === "calendar-join";
   if (awaitingMeetingAdmission) {
-    if (awaitingMeetingAdmission.noteId === args.noteId) return awaitingMeetingAdmission.result;
-    void meetingRecordingStartCoordinator.cancelActiveStart(awaitingMeetingAdmission.sessionId);
+    const { pending, sessionId, result } = awaitingMeetingAdmission;
+    if (pending.args.noteId === args.noteId) {
+      if (args.noteSessionId && args.noteSessionId !== pending.args.noteSessionId) {
+        pending.args.noteSessionId = args.noteSessionId;
+        if (pending.choosingModel) {
+          await window.electronAPI.meetingNoteOpenedWithoutRecording?.(args.noteSessionId);
+        }
+      }
+      if (
+        args.startSource === "record-button" &&
+        (pending.background || pending.args.canAutoStart)
+      ) {
+        // Keep admission for this note, but re-read the route with the user's manual consent.
+        pending.args = { ...args, noteSessionId: args.noteSessionId ?? pending.args.noteSessionId };
+        answerMeetingModelRecovery(sessionId, { kind: "cancel" });
+      }
+      if (!background) {
+        pending.background = false;
+        showMeetingModelRecovery(sessionId);
+      }
+      return result;
+    }
+    void meetingRecordingStartCoordinator.cancelActiveStart(sessionId);
   }
+  const pending: PendingMeetingStart = { args: { ...args }, background, choosingModel: false };
   const sessionId = createMeetingRecordingSessionId();
-  const refreshResumeSeed =
+  const isResumingNote =
     args.noteId != null &&
-    args.seedSegments === undefined &&
-    args.noteTranscript !== undefined &&
     (useMeetingRecordingStore.getState().recordingNoteId === args.noteId ||
       Array.from(seedByDiarizationSession.values()).some(
         (pending) => pending.noteId === args.noteId
@@ -1161,33 +1344,39 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
   let automaticStartSuppressed = false;
   let automaticStartCancelled = false;
   let recordingDisabled = false;
+  let failedLocalStart: MeetingModelIssue | undefined;
+  let releaseNoteAfterStart = false;
   const setup = meetingRecordingStartCoordinator.runStart(sessionId, async (startOperation) => {
     if (isRecordingFlag || isStartingFlag) return;
+    dismissConnectionStartFailure();
     const refresh = refreshEnterpriseIdentityForUse();
     if (refresh) {
       await refresh;
       if (!startOperation.isCurrent()) {
         automaticStartCancelled = Boolean(
-          args.canAutoStart || window.electronAPI?.checkMeetingRecordingStart
+          pending.args.canAutoStart || window.electronAPI?.checkMeetingRecordingStart
         );
         return;
       }
     }
-    const policy = usePolicyStore.getState();
-    if (!isMeetingAllowedByPolicy(policy)) {
+    const refuseBlockedMeeting = (): boolean => {
+      const policy = usePolicyStore.getState();
+      if (isMeetingAllowedByPolicy(policy)) return false;
       logger.warn("Meeting recording blocked by workspace policy", {}, "meeting");
       const refusal = isAudioFeatureAllowed(policy, "meeting")
         ? (transcriptionChoiceRefusal(policy, getSettings(), "meeting")?.code ?? "policyRestricted")
         : meetingPolicyRefusalError(policy);
       reportMeetingError(refusal);
       void window.electronAPI?.meetingRecordingRefused?.({
-        noteId: args.noteId,
-        startSource: args.startSource,
+        noteId: pending.args.noteId,
+        startSource: pending.args.startSource,
         reason: refusal,
       });
       recordingDisabled = true;
-      return;
-    }
+      return true;
+    };
+    const policyCheckedRequest = pending.args;
+    if (refuseBlockedMeeting()) return;
 
     // Resolve the managed route before any capture so a failure never lights the mic indicator.
     const managed = getManagedTranscriptionResolution("realtime");
@@ -1198,6 +1387,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
         "meeting"
       );
       reportMeetingError(describeMeetingSetupError(managed));
+      releaseNoteAfterStart = true;
       return;
     }
 
@@ -1206,8 +1396,8 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
       logger.warn("Meeting recording disabled by administrator", {}, "meeting");
       reportMeetingError("policyRestricted");
       void window.electronAPI?.meetingRecordingRefused?.({
-        noteId: args.noteId,
-        startSource: args.startSource,
+        noteId: pending.args.noteId,
+        startSource: pending.args.startSource,
         reason: "POLICY_MEETING_RECORDING_DISABLED",
       });
       recordingDisabled = true;
@@ -1217,12 +1407,12 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
     await meetingRecordingStopBarrier.waitForPendingStop();
     if (!startOperation.isCurrent()) {
       automaticStartCancelled = Boolean(
-        args.canAutoStart || window.electronAPI?.checkMeetingRecordingStart
+        pending.args.canAutoStart || window.electronAPI?.checkMeetingRecordingStart
       );
       return;
     }
     if (isRecordingFlag || isStartingFlag) return;
-    if (args.canAutoStart && !args.canAutoStart()) {
+    if (pending.args.canAutoStart?.() === false) {
       automaticStartSuppressed = true;
       return;
     }
@@ -1244,7 +1434,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
       (usePolicyStore.getState().policy?.meetings?.externalAttendees ?? "allowed") !== "allowed";
     const admission = api?.checkMeetingRecordingStart
       ? await api
-          .checkMeetingRecordingStart({ noteId: args.noteId, sessionId })
+          .checkMeetingRecordingStart({ noteId: pending.args.noteId, sessionId })
           .catch(() => ({ success: false as const, code: "POLICY_ATTENDEES_UNVERIFIABLE" }))
       : required
         ? { success: false as const, code: "POLICY_ATTENDEES_UNVERIFIABLE" }
@@ -1252,7 +1442,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
     if (
       admission.success === false ||
       !startOperation.isCurrent() ||
-      (args.canAutoStart && !args.canAutoStart())
+      pending.args.canAutoStart?.() === false
     ) {
       unsubscribeAdmission?.();
       releaseAdmission();
@@ -1265,8 +1455,8 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
         recordingDisabled = true;
         reportMeetingError(admission.code);
         void api?.meetingRecordingRefused?.({
-          noteId: args.noteId,
-          startSource: args.startSource,
+          noteId: pending.args.noteId,
+          startSource: pending.args.startSource,
           reason: admission.code,
         });
       } else {
@@ -1286,6 +1476,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
         releaseAdmission();
       });
       isStartingFlag = true;
+      releaseNoteAfterStart = true;
       activeRecordingSessionId = sessionId;
       startCancelReason = null;
       const initialEnabled =
@@ -1343,6 +1534,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
         isRecording: true,
         isTranscribing: true,
         recordingNoteId: args.noteId,
+        connectionStartStatus: null,
         recordingNoteTitle: args.noteTitle,
         recordingFolderId: args.folderId,
         recordingStartedAt: Date.now(),
@@ -1365,6 +1557,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
         systemAudioInterrupted: null,
         micCaptureStatus: "inactive",
         micMuted: false,
+        micInput2Suggested: false,
       });
       void captureRecordingOwner(args.noteId);
 
@@ -1372,19 +1565,16 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
       return true;
     };
 
-    let adopted = false;
-    if (refreshResumeSeed && args.noteId != null && api?.getNote) {
-      const noteId = args.noteId;
+    const adoptSavedSeed = async (noteId: number, isCurrent: () => boolean): Promise<boolean> => {
       const cancelled = new Promise<false>((resolve) =>
         startOperation.onCancel(() => resolve(false))
       );
       try {
-        // A prior completion may save late words while admission waits. Read and
-        // adopt the seed in its queue so a later completion sees the resumed capture.
+        // Read and adopt in the completion queue so a late final sees the resumed capture.
         const resume = enqueueDiarizationCompletion(async () => {
-          if (!startOperation.isCurrent()) return false;
+          if (!isCurrent()) return false;
           const note = await Promise.race([api.getNote(noteId), cancelled]);
-          if (!startOperation.isCurrent()) return false;
+          if (!isCurrent()) return false;
           if (!note || note.deleted_at) {
             automaticStartCancelled = Boolean(args.canAutoStart);
             if (!args.canAutoStart) reportMeetingError("noteUnavailable");
@@ -1393,22 +1583,71 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
           }
           return adoptSeed(parseSeedSegments(note.transcript));
         });
-        adopted = await Promise.race([resume, cancelled]);
+        return await Promise.race([resume, cancelled]);
       } catch (error) {
-        if (startOperation.isCurrent()) {
+        if (isCurrent()) {
           reportMeetingError(describeMeetingSetupError(error));
           recordingDisabled = true;
         }
+        return false;
       }
-    } else {
-      adopted = adoptSeed(args.seedSegments ?? parseSeedSegments(args.noteTranscript));
+    };
+
+    // Validate the model before publishing the timer or requesting either device.
+    // Admission stays revocable while the user is deciding.
+    let initialSystemAudioAccess: SystemAudioAccessResult;
+    let readyStart: Awaited<ReturnType<typeof resolveReadyMeetingStart>> = null;
+    try {
+      initialSystemAudioAccess =
+        (await (api?.checkSystemAudioAccess?.() ?? DEFAULT_SYSTEM_AUDIO_ACCESS)) ??
+        getFallbackSystemAudioAccess();
+      while (startOperation.isCurrent()) {
+        const requested = pending.args;
+        if (requested.canAutoStart?.() === false) {
+          automaticStartSuppressed = true;
+          break;
+        }
+        if (requested !== policyCheckedRequest && refuseBlockedMeeting()) break;
+        pending.choosingModel = false;
+        const isCurrent = (): boolean => startOperation.isCurrent() && pending.args === requested;
+        const resolved = await resolveReadyMeetingStart(
+          { ...startOperation, isCurrent },
+          pending,
+          previousIssue
+        );
+        if (!isCurrent()) {
+          previousIssue = undefined;
+          continue;
+        }
+        if (!resolved) {
+          automaticStartCancelled = true;
+          break;
+        }
+        args = resolved.args;
+        const { noteId, seedSegments, noteTranscript } = args;
+        const adopted =
+          isResumingNote &&
+          noteId != null &&
+          seedSegments === undefined &&
+          noteTranscript !== undefined &&
+          api?.getNote
+            ? await adoptSavedSeed(noteId, isCurrent)
+            : adoptSeed(seedSegments ?? parseSeedSegments(noteTranscript));
+        if (pending.args !== requested) {
+          previousIssue = undefined;
+          continue;
+        }
+        if (adopted) readyStart = resolved;
+        break;
+      }
+    } catch (error) {
+      reportMeetingError(describeMeetingSetupError(error));
+      releaseNoteAfterStart = true;
     }
-    if (!adopted) {
+    if (!readyStart) {
       unsubscribeAdmission?.();
       releaseAdmission();
-      if (!startOperation.isCurrent()) {
-        automaticStartCancelled = Boolean(args.canAutoStart || api?.checkMeetingRecordingStart);
-      }
+      if (!startOperation.isCurrent()) automaticStartCancelled = true;
       return;
     }
 
@@ -1462,7 +1701,11 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
       setupSystemCaptureResult = { stream: null, error: null };
       isRecordingFlag = false;
       isStartingFlag = false;
-      useMeetingRecordingStore.setState({ micMuted: false });
+      useMeetingRecordingStore.setState((state) => ({
+        micMuted: false,
+        // Only an exhausted connection leaves a notice; any other end of setup clears progress.
+        ...(state.connectionStartStatus === "retrying" && { connectionStartStatus: null }),
+      }));
       await teardownFailedMeetingRecordingSetup({
         stopBarrier: meetingRecordingStopBarrier,
         cleanup,
@@ -1515,27 +1758,31 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
       });
 
       const startTime = performance.now();
-      const initialSystemAudioAccess =
-        (await (window.electronAPI?.checkSystemAudioAccess?.() ??
-          Promise.resolve(DEFAULT_SYSTEM_AUDIO_ACCESS))) ?? getFallbackSystemAudioAccess();
-      if (args.canAutoStart && !args.canAutoStart()) {
-        automaticStartSuppressed = true;
-        await endSuppressedStart();
-        return;
-      }
-      if (!isCurrentStart()) {
-        await teardownStart();
-        return;
-      }
-      // Resolved before any capture starts: a selection that cannot transcribe must fail
-      // here, not after the user has already shared a screen that would stay live.
-      const meetingTranscriptionOptions = getMeetingTranscriptionOptions();
+      const meetingTranscriptionOptions = readyStart.options;
       const { initialSystemAudioStrategy, initialDisplayCaptureStrategy, systemCapturePromise } =
         prepareMeetingSystemAudioCapture(initialSystemAudioAccess, beginCapture);
 
       // Held until main connects; capturedAt keeps main's timeline on capture time.
+      // Capped at 30 s of 24 kHz 16-bit PCM so an extended retry cannot overflow
+      // provider socket buffers (Sarvam's 2 MB cap) or grow unbounded.
+      const MAX_STARTUP_AUDIO_BUFFER_BYTES = 30 * 24_000 * 2;
       const pendingMicChunks: { chunk: ArrayBuffer; capturedAt: number }[] = [];
       const pendingSystemChunks: { chunk: ArrayBuffer; capturedAt: number }[] = [];
+      let pendingMicBytes = 0;
+      let pendingSystemBytes = 0;
+      const pushStartupChunk = (
+        queue: { chunk: ArrayBuffer; capturedAt: number }[],
+        bytes: number,
+        chunk: ArrayBuffer
+      ): number => {
+        const copy = chunk.slice(0);
+        queue.push({ chunk: copy, capturedAt: Date.now() });
+        let total = bytes + copy.byteLength;
+        while (total > MAX_STARTUP_AUDIO_BUFFER_BYTES && queue.length > 1) {
+          total -= queue.shift()!.chunk.byteLength;
+        }
+        return total;
+      };
       let socketReady = false;
 
       const micCapturePromise = getMeetingMicConstraints()
@@ -1615,9 +1862,22 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
                 window.electronAPI?.meetingTranscriptionSend?.(chunk, "mic");
                 return;
               }
-              pendingMicChunks.push({ chunk: chunk.slice(0), capturedAt: Date.now() });
+              pendingMicBytes = pushStartupChunk(pendingMicChunks, pendingMicBytes, chunk);
             },
-          }).then(async ({ source, processor }) => {
+            workletOptions: meetingMicWorkletOptions,
+            onSuggestInput2: () => {
+              if (!isRecordingFlag || activeRecordingSessionId !== sessionId) return;
+              const { meetingMicChannel, meetingMicChannelHintDismissed } = getSettings();
+              if (meetingMicChannel !== 0 || meetingMicChannelHintDismissed) return;
+              if (useMeetingRecordingStore.getState().micInput2Suggested) return;
+              logger.info(
+                "Meeting mic input 1 is silent while input 2 carries speech",
+                {},
+                "meeting"
+              );
+              useMeetingRecordingStore.setState({ micInput2Suggested: true });
+            },
+          }).then(async ({ source, processor, channel }) => {
             if (!isCurrentStart()) {
               source.disconnect();
               await flushAndDisconnectProcessor(processor);
@@ -1625,15 +1885,21 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
             }
             micSource = source;
             micProcessor = processor;
+            const latestChannel = getSettings().meetingMicChannel;
+            if (latestChannel !== channel) {
+              processor.port.postMessage({ channel: latestChannel });
+            }
 
-            // AnalyserNode must reach the destination for Chrome's pull-based
-            // renderer to update its internal buffer; route through a muted gain.
+            // AnalyserNode taps the processor's mono output so the waveform and
+            // level pill reflect the selected microphone channel, not a stereo
+            // downmix or channel 0 on multi-channel interfaces. It must reach
+            // destination for Chrome's pull-based graph to update its buffer.
             const analyser = ctx.createAnalyser();
             analyser.fftSize = 256;
             analyser.smoothingTimeConstant = 0.4;
             const analyserSink = ctx.createGain();
             analyserSink.gain.value = 0;
-            source.connect(analyser);
+            processor.connect(analyser);
             analyser.connect(analyserSink);
             analyserSink.connect(ctx.destination);
             micAnalyser = analyser;
@@ -1670,6 +1936,21 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
           void stopRecording(sessionId, "error");
         });
         if (fatalCleanup) ipcCleanups.push(fatalCleanup);
+        let mainStopArmed = false;
+        const progressCleanup = api?.onMeetingTranscriptionStartProgress?.(
+          (progressSessionId, phase) => {
+            if (progressSessionId !== sessionId) return;
+            // Main has registered the session, so a stop now cancels its connect
+            // at once. One sent earlier would be discarded as stale.
+            if (!mainStopArmed) {
+              mainStopArmed = true;
+              startOperation.onCancel(() => void stopScopedMainOnce());
+            }
+            if (phase === "retrying" && isCurrentStart())
+              useMeetingRecordingStore.setState({ connectionStartStatus: "retrying" });
+          }
+        );
+        if (progressCleanup) ipcCleanups.push(progressCleanup);
         startOperation.markMainStartAttempted();
         return window.electronAPI?.meetingTranscriptionStart?.({
           ...meetingTranscriptionOptions,
@@ -1700,6 +1981,22 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
         return;
       }
       if (!startResult?.success) {
+        if (
+          meetingTranscriptionOptions.provider === "local" &&
+          "localModel" in meetingTranscriptionOptions &&
+          (startResult?.code === "MEETING_LOCAL_MODEL_MISSING" ||
+            startResult?.code === "MEETING_LOCAL_MODEL_CHECK_FAILED")
+        ) {
+          const issue = {
+            modelId: meetingTranscriptionOptions.localModel,
+            inventoryError: startResult.code === "MEETING_LOCAL_MODEL_CHECK_FAILED",
+          };
+          // Permission may arrive while native stop is pending. Discard that stream immediately.
+          releaseSession();
+          await endSuppressedStart();
+          if (startOperation.isCurrent()) failedLocalStart = issue;
+          return;
+        }
         recordingDisabled =
           startResult?.code === "POLICY_EXTERNAL_ATTENDEES" ||
           startResult?.code === "POLICY_ATTENDEES_UNVERIFIABLE";
@@ -1708,11 +2005,18 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
           { error: startResult?.error, code: startResult?.code },
           "meeting"
         );
-        reportMeetingError(describeMeetingSetupError(startResult), {
+        const connectionFailed = startResult?.code === "MEETING_CONNECTION_RETRIES_EXHAUSTED";
+        const failure = {
           isRecording: false,
           isTranscribing: false,
+          recordingStartedAt: null,
+          connectionStartStatus: connectionFailed ? ("failed" as const) : null,
           micMuted: false,
-        });
+        };
+        // The open note says so in place, with Retry; a toast would say it twice.
+        if (connectionFailed && isConnectionStatusShown(args.noteId))
+          useMeetingRecordingStore.setState(failure);
+        else reportMeetingError(describeMeetingSetupError(startResult), failure);
         releaseSession();
         stopMediaStream(setupSystemCaptureResult.stream);
         isRecordingFlag = false;
@@ -1764,7 +2068,12 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
             ? "No microphone is available and system audio capture is unsupported on this device."
             : systemCaptureError?.message ||
                 "No microphone is available and system audio capture could not be started.",
-          { isRecording: false, isTranscribing: false }
+          {
+            isRecording: false,
+            isTranscribing: false,
+            recordingStartedAt: null,
+            connectionStartStatus: null,
+          }
         );
         await teardownStart();
         return;
@@ -2030,8 +2339,13 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
             applyMicMuted(replacement, useMeetingRecordingStore.getState().micMuted);
             const nextSource = micContext.createMediaStreamSource(replacement);
             nextSource.connect(micProcessor);
-            if (micAnalyser) nextSource.connect(micAnalyser);
             micSource?.disconnect();
+            // A new device can carry its voice on another input; dismiss any
+            // suggestion for the old device and start detection over.
+            if (useMeetingRecordingStore.getState().micInput2Suggested) {
+              useMeetingRecordingStore.setState({ micInput2Suggested: false });
+            }
+            micProcessor.port.postMessage("reset");
             previous?.getTracks().forEach((track) => track.stop());
             micSource = nextSource;
             micStream = replacement;
@@ -2064,7 +2378,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
               window.electronAPI?.meetingTranscriptionSend?.(chunk, "system");
               return;
             }
-            pendingSystemChunks.push({ chunk: chunk.slice(0), capturedAt: Date.now() });
+            pendingSystemBytes = pushStartupChunk(pendingSystemChunks, pendingSystemBytes, chunk);
           },
         });
         systemSource = source;
@@ -2192,15 +2506,23 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
       }
 
       startOperation.markCommitted();
+      releaseNoteAfterStart = false;
+      useMeetingRecordingStore.setState({ connectionStartStatus: null });
       isStartingFlag = false;
       socketReady = true;
 
+      const bufferedChunks = pendingMicChunks.length;
+      const bufferedSystemChunks = pendingSystemChunks.length;
       for (const { chunk, capturedAt } of pendingMicChunks) {
         window.electronAPI?.meetingTranscriptionSend?.(chunk, "mic", capturedAt);
       }
       for (const { chunk, capturedAt } of pendingSystemChunks) {
         window.electronAPI?.meetingTranscriptionSend?.(chunk, "system", capturedAt);
       }
+      pendingMicChunks.length = 0;
+      pendingSystemChunks.length = 0;
+      pendingMicBytes = 0;
+      pendingSystemBytes = 0;
 
       const totalMs = performance.now() - startTime;
       logger.info(
@@ -2208,8 +2530,8 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
         {
           systemAudioMode,
           systemAudioStrategy,
-          bufferedChunks: pendingMicChunks.length,
-          bufferedSystemChunks: pendingSystemChunks.length,
+          bufferedChunks,
+          bufferedSystemChunks,
           streamsMs: Math.round(streamsMs),
           totalMs: Math.round(totalMs),
           wasPrepared: isPrepared,
@@ -2230,6 +2552,8 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
       reportMeetingError(describeMeetingSetupError(err), {
         isRecording: false,
         isTranscribing: false,
+        recordingStartedAt: null,
+        connectionStartStatus: null,
       });
       isRecordingFlag = false;
       isStartingFlag = false;
@@ -2237,15 +2561,37 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
     }
   });
   const result = setup
-    .then((): StartRecordingResult => {
+    .finally(async () => {
+      const releaseNoteSessionId = pending.args.noteSessionId ?? args.noteSessionId;
+      if (releaseNoteAfterStart && releaseNoteSessionId) {
+        await window.electronAPI
+          .meetingNoteOpenedWithoutRecording?.(releaseNoteSessionId)
+          .catch((error: unknown) =>
+            logger.warn(
+              "Failed to release meeting reminder after startup",
+              { error: String(error) },
+              "meeting"
+            )
+          );
+      }
+    })
+    .then((): StartRecordingResult | Promise<StartRecordingResult> => {
+      if (failedLocalStart) {
+        // A new start can queue for another note while the failed capture releases its devices.
+        if (awaitingMeetingAdmission || isStartingFlag || isRecordingFlag) return "cancelled";
+        return startRecordingAttempt(args, failedLocalStart);
+      }
       if (automaticStartCancelled) return "cancelled";
       return !recordingDisabled && !automaticStartSuppressed;
     })
     .finally(() => {
       if (awaitingMeetingAdmission?.sessionId === sessionId) awaitingMeetingAdmission = null;
     });
-  if (window.electronAPI?.checkMeetingRecordingStart) {
-    awaitingMeetingAdmission = { sessionId, noteId: args.noteId, result };
+  if (
+    window.electronAPI?.checkMeetingRecordingStart ||
+    getSettings().meetingTranscriptionMode === "local"
+  ) {
+    awaitingMeetingAdmission = { sessionId, pending, result };
   }
   return result;
 }
@@ -2286,6 +2632,9 @@ export function markRecordingNoteDeletedByUser(noteId: number): () => void {
 // The recording's note was deleted, on its own or with its folder. Saves to it stop at
 // once; unless the user deleted it here, the recording goes on in a copy.
 function noteLeftRecording(noteId: number): void {
+  if (awaitingMeetingAdmission?.pending.args.noteId === noteId) {
+    void meetingRecordingStartCoordinator.cancelActiveStart(awaitingMeetingAdmission.sessionId);
+  }
   if (!isRecordingFlag || noteId !== useMeetingRecordingStore.getState().recordingNoteId) return;
   recordingNoteDeleted = true;
   if (!recordingNoteDeletedByUser) void startRecordingRescue(noteId);
@@ -2514,7 +2863,11 @@ export async function stopRecording(
     startCancelReason ??= reason;
     isRecordingFlag = false;
     isStartingFlag = false;
-    useMeetingRecordingStore.setState({ isRecording: false, isTranscribing: false });
+    useMeetingRecordingStore.setState({
+      isRecording: false,
+      isTranscribing: false,
+      connectionStartStatus: null,
+    });
     await canceledStart;
     useMeetingRecordingStore.setState({
       micPartial: "",
@@ -2525,6 +2878,7 @@ export async function stopRecording(
       systemAudioInterrupted: null,
       currentMicLevel: 0,
       micMuted: false,
+      micInput2Suggested: false,
       recordingStartedAt: null,
     });
     return { diarizationSessionId: null, stopped: false, cancelledStart: true };
@@ -2681,6 +3035,7 @@ export async function stopRecording(
       systemAudioInterrupted: null,
       currentMicLevel: 0,
       micMuted: false,
+      micInput2Suggested: false,
       recordingStartedAt: null,
     });
 

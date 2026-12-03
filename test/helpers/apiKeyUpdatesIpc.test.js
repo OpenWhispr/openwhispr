@@ -1296,6 +1296,353 @@ const resetMeeting = (t) => {
   target._meetingSystemStreaming = null;
 };
 
+const waitFor = async (predicate) => {
+  for (let i = 0; i < 400 && !predicate(); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(predicate(), "condition never held");
+};
+const recordMeetingAudit = (t) => {
+  const audit = [];
+  const previous = target.meetingAuditLog;
+  target.meetingAuditLog = {
+    recordingStarted: (entry) => audit.push(["started", entry]),
+    recordingStopped: (entry) => audit.push(["stopped", entry]),
+    recordingRefused: (entry) => audit.push(["refused", entry]),
+  };
+  t.after(() => {
+    target.meetingAuditLog = previous;
+  });
+  return audit;
+};
+// Each track's connect waits on its own gate, so a test decides when (and whether) it lands.
+const gateMeetingConnects = (t) => {
+  const gates = [];
+  const tracks = [];
+  t.mock.method(FakeStreaming.prototype, "connect", function (credentials) {
+    const gate = deferred();
+    gates.push(gate);
+    tracks.push(this);
+    return gate.promise.then(() => {
+      this.token = credentials.apiKey;
+      this.isConnected = true;
+    });
+  });
+  return { gates, tracks };
+};
+const progressSender = (onProgress = () => {}) => {
+  const progress = [];
+  const sender = {
+    ...editor,
+    send(channel, id, phase) {
+      if (channel !== "meeting-transcription-start-progress") return;
+      progress.push([id, phase]);
+      onProgress(id, phase, sender);
+    },
+  };
+  return { sender, progress };
+};
+
+for (const outcome of ["recover", "exhaust", "stop", "refused"]) {
+  test(`cold meeting connection after a failed handshake: ${outcome}`, async (t) => {
+    resetMeeting(t);
+    invoke("save-openai-key", "test");
+    const tracks = [];
+    const options = { provider: "openai-realtime", mode: "byok", sessionId: "cold-start" };
+    let stopped;
+    const { sender, progress } = progressSender((id, phase, owner) => {
+      if (outcome === "stop" && phase === "retrying")
+        stopped = handlers.get("meeting-transcription-stop")({ sender: owner }, id, "user");
+    });
+    const connect = FakeStreaming.prototype.connect;
+    t.mock.method(FakeStreaming.prototype, "connect", async function (credentials) {
+      tracks.push(this);
+      // The microphone connects; the second track fails before it becomes ready.
+      if (tracks.length % 2 === 0 && (outcome !== "recover" || tracks.length === 2)) {
+        throw Object.assign(new Error("handshake failed"), {
+          code: outcome === "refused" ? "AUTH_REQUIRED" : "ETIMEDOUT",
+        });
+      }
+      return connect.call(this, credentials);
+    });
+    const result = await handlers.get("meeting-transcription-start")({ sender }, options);
+    await stopped;
+    assert.equal(result.success, outcome === "recover");
+    if (outcome === "exhaust") assert.equal(result.code, "MEETING_CONNECTION_RETRIES_EXHAUSTED");
+    if (outcome === "refused") assert.equal(result.code, "AUTH_REQUIRED");
+    const expectedRetries = { recover: 1, exhaust: 2, stop: 1, refused: 0 }[outcome];
+    assert.deepEqual(progress, [
+      [options.sessionId, "accepted"],
+      ...Array(expectedRetries).fill([options.sessionId, "retrying"]),
+    ]);
+    assert.equal(tracks.length, { recover: 4, exhaust: 6, stop: 2, refused: 2 }[outcome]);
+    const retired = outcome === "recover" ? tracks.slice(0, -2) : tracks;
+    assert.ok(retired.every((stream) => stream.disconnects === 1 && !stream.isConnected));
+    if (outcome === "recover") assertMeetingStreams(tracks.slice(-2));
+  });
+}
+
+test("a stop during the first connect attempt cancels it at once", async (t) => {
+  resetMeeting(t);
+  invoke("save-openai-key", "test");
+  const { gates, tracks } = gateMeetingConnects(t);
+  let stopped;
+  const { sender, progress } = progressSender((id, phase, owner) => {
+    if (phase === "accepted")
+      stopped = waitFor(() => gates.length === 2).then(() =>
+        handlers.get("meeting-transcription-stop")({ sender: owner }, id, "user")
+      );
+  });
+  const result = await handlers.get("meeting-transcription-start")(
+    { sender },
+    { provider: "openai-realtime", mode: "byok", sessionId: "stop-first" }
+  );
+  assert.equal(result.success, false);
+  assert.deepEqual(await stopped, { success: true });
+  assert.deepEqual(progress, [["stop-first", "accepted"]], "a stop is never retried");
+  assert.ok(tracks.every((stream) => stream.disconnects === 1));
+  for (const gate of gates) gate.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(target._meetingMicStreaming, null, "a connect landing after the stop is not used");
+});
+
+test("a fatal provider error on a ready track ends the start without retrying", async (t) => {
+  resetMeeting(t);
+  invoke("save-openai-key", "test");
+  const tracks = [];
+  const systemReady = deferred();
+  t.mock.method(FakeStreaming.prototype, "connect", async function () {
+    tracks.push(this);
+    if (tracks.length === 2) return systemReady.promise.then(() => (this.isConnected = true));
+    this.isConnected = true;
+    // Ready, then refused (ElevenLabs reports a used-up quota this way) while system connects.
+    setImmediate(() =>
+      this.onConnectionLost(
+        Object.assign(new Error("Quota exceeded"), {
+          code: "PROVIDER_QUOTA_EXHAUSTED",
+          fatal: true,
+        })
+      )
+    );
+  });
+  const { sender, progress } = progressSender();
+  const result = await handlers.get("meeting-transcription-start")(
+    { sender },
+    { provider: "openai-realtime", mode: "byok", sessionId: "fatal-ready" }
+  );
+  assert.equal(result.code, "PROVIDER_QUOTA_EXHAUSTED");
+  assert.equal(result.error, "Quota exceeded");
+  assert.deepEqual(progress, [["fatal-ready", "accepted"]]);
+  assert.ok(tracks.every((stream) => stream.disconnects === 1));
+  systemReady.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(target._meetingMicStreaming, null, "the refused track was never published");
+});
+
+for (const [label, emit, expectedError] of [
+  [
+    "onError before close",
+    (track) => {
+      track.onError(new Error("Invalid API key"));
+      track.onConnectionLost(new Error("Connection lost (code: 1008)"));
+    },
+    "Invalid API key",
+  ],
+  [
+    "intentional 1008 close",
+    (track) => {
+      track.onConnectionLost(new Error("Connection lost (code: 1008)"));
+    },
+    "Connection lost (code: 1008)",
+  ],
+]) {
+  test(`a ready track ${label} ends the start without retrying`, async (t) => {
+    resetMeeting(t);
+    invoke("save-openai-key", "test");
+    const tracks = [];
+    const systemReady = deferred();
+    t.mock.method(FakeStreaming.prototype, "connect", async function () {
+      tracks.push(this);
+      if (tracks.length === 2) return systemReady.promise.then(() => (this.isConnected = true));
+      this.isConnected = true;
+      setImmediate(() => emit(this));
+    });
+    const { sender, progress } = progressSender();
+    const result = await handlers.get("meeting-transcription-start")(
+      { sender },
+      { provider: "openai-realtime", mode: "byok", sessionId: `refusal-${label}` }
+    );
+    assert.equal(result.success, false, label);
+    assert.equal(result.error, expectedError, label);
+    assert.deepEqual(progress, [[`refusal-${label}`, "accepted"]], label);
+    systemReady.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+}
+
+test("a ready track that drops before its sibling connects is retried", async (t) => {
+  resetMeeting(t);
+  invoke("save-openai-key", "test");
+  const tracks = [];
+  const connect = FakeStreaming.prototype.connect;
+  t.mock.method(FakeStreaming.prototype, "connect", async function (credentials) {
+    const track = tracks.push(this);
+    await connect.call(this, credentials);
+    if (track === 1) {
+      this.isConnected = false;
+      this.onConnectionLost(new Error("Connection lost (code: 1006)"));
+    }
+  });
+  const { sender, progress } = progressSender();
+  const result = await handlers.get("meeting-transcription-start")(
+    { sender },
+    { provider: "openai-realtime", mode: "byok", sessionId: "dropped-ready" }
+  );
+  assert.equal(result.success, true);
+  assert.deepEqual(
+    progress.map(([, phase]) => phase),
+    ["accepted", "retrying"]
+  );
+  assertMeetingStreams(tracks.slice(-2));
+});
+
+test("the device turning local-only during a cold handshake refuses the start", async (t) => {
+  resetMeeting(t);
+  t.after(() => setDeviceValues({}));
+  invoke("save-openai-key", "test");
+  const audit = recordMeetingAudit(t);
+  const { gates, tracks } = gateMeetingConnects(t);
+  const started = handlers.get("meeting-transcription-start")(
+    { sender: progressSender().sender },
+    { provider: "openai-realtime", mode: "byok", sessionId: "local-only", startSource: "manual" }
+  );
+  await waitFor(() => gates.length === 2);
+  assert.equal(target._isRemoteMeetingStartInProgress(), true);
+  setDeviceValues({ RequireSignIn: false });
+  assert.equal(target.effectivePolicyManager.getCurrent().localOnly, true);
+  for (const gate of gates) gate.resolve();
+  const result = await started;
+  assert.equal(result.success, false);
+  assert.equal(result.code, "DEVICE_POLICY_BLOCKED");
+  assert.equal(target._meetingMicStreaming, null);
+  assert.equal(target._meetingSystemStreaming, null);
+  // A failed remote start leaves nothing that would later stop a local-model start.
+  assert.equal(target._isRemoteMeetingStartInProgress(), false);
+  assert.ok(tracks.every((stream) => !stream.isConnected));
+  assert.deepEqual(
+    audit.map(([kind, entry]) => [kind, entry.reason]),
+    [["refused", "DEVICE_POLICY_BLOCKED"]]
+  );
+});
+
+test("a policy refusal during a start's token mint keeps its own reason", async (t) => {
+  resetMeeting(t);
+  withManagedApi(t);
+  t.after(() => {
+    setDeviceValues({});
+    fetchToken = mintToken;
+  });
+  const audit = recordMeetingAudit(t);
+  const mint = deferred();
+  let minted = 0;
+  fetchToken = async (key) => {
+    minted++;
+    await mint.promise;
+    return mintToken(key);
+  };
+  const started = handlers.get("meeting-transcription-start")(
+    { sender: progressSender().sender },
+    { provider: "openai-realtime", mode: "openwhispr", sessionId: "mint-refused" }
+  );
+  await waitFor(() => minted > 0);
+  const policy = defaultDevicePolicy();
+  policy.transcription.allowedModes = ["local"];
+  setDeviceValues({ Policy: JSON.stringify(policy) });
+  mint.resolve();
+  const result = await started;
+  assert.equal(result.code, "DEVICE_POLICY_BLOCKED");
+  assert.deepEqual(
+    audit.map(([kind, entry]) => [kind, entry.reason]),
+    [["refused", "DEVICE_POLICY_BLOCKED"]]
+  );
+});
+
+test("the device turning local-only during a start's token request refuses the start", async (t) => {
+  resetMeeting(t);
+  withManagedApi(t);
+  t.after(() => {
+    setDeviceValues({});
+    fetchToken = mintToken;
+  });
+  const audit = recordMeetingAudit(t);
+  const mint = deferred();
+  let minted = 0;
+  // Retiring remote work aborts the request in flight, which net.fetch rejects.
+  fetchToken = async () => {
+    minted++;
+    await mint.promise;
+    throw new DOMException("This operation was aborted", "AbortError");
+  };
+  const started = handlers.get("meeting-transcription-start")(
+    { sender: progressSender().sender },
+    { provider: "openai-realtime", mode: "openwhispr", sessionId: "mint-local-only" }
+  );
+  await waitFor(() => minted > 0);
+  setDeviceValues({ RequireSignIn: false });
+  mint.resolve();
+  const result = await started;
+  assert.equal(result.code, "DEVICE_POLICY_BLOCKED");
+  assert.deepEqual(
+    audit.map(([kind, entry]) => [kind, entry.reason]),
+    [["refused", "DEVICE_POLICY_BLOCKED"]]
+  );
+});
+
+test("losing the owning window during a retry ends the start without another attempt", async (t) => {
+  resetMeeting(t);
+  invoke("save-openai-key", "test");
+  const { EventEmitter } = require("node:events");
+  const owner = Object.assign(new EventEmitter(), { id: 1, isDestroyed: () => false });
+  const phases = [];
+  owner.send = (channel, _id, phase) => {
+    if (channel !== "meeting-transcription-start-progress") return;
+    phases.push(phase);
+    if (phase === "retrying") setImmediate(() => owner.emit("destroyed"));
+  };
+  const tracks = [];
+  t.mock.method(FakeStreaming.prototype, "connect", async function () {
+    tracks.push(this);
+    throw Object.assign(new Error("handshake timed out"), { networkCode: "ETIMEDOUT" });
+  });
+  const startedAt = Date.now();
+  const result = await handlers.get("meeting-transcription-start")(
+    { sender: owner },
+    { provider: "openai-realtime", mode: "byok", sessionId: "owner-lost" }
+  );
+  assert.equal(result.success, false);
+  assert.deepEqual(phases, ["accepted", "retrying"]);
+  assert.equal(tracks.length, 2, "no attempt after the window went away");
+  assert.ok(Date.now() - startedAt < 900, "the 1 s wait was cut short");
+});
+
+test("quitting ends a meeting start that is still connecting", async (t) => {
+  resetMeeting(t);
+  invoke("save-openai-key", "test");
+  const audit = recordMeetingAudit(t);
+  const { gates, tracks } = gateMeetingConnects(t);
+  const started = handlers.get("meeting-transcription-start")(
+    { sender: progressSender().sender },
+    { provider: "openai-realtime", mode: "byok", sessionId: "quitting" }
+  );
+  await waitFor(() => gates.length === 2);
+  await target.stopMeetingStartsForQuit();
+  const result = await started;
+  assert.equal(result.success, false);
+  assert.ok(tracks.every((stream) => stream.disconnects === 1));
+  for (const gate of gates) gate.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(target._meetingMicStreaming, null);
+  assert.deepEqual(audit, [], "nothing went live, so nothing is logged");
+});
+
 for (const [provider, saveChannel, mode, tokenFor] of MEETING) {
   const options = { provider, mode };
 
@@ -2243,6 +2590,7 @@ test("a local decode retains its speaker through a later identification and meet
   const decode = deferred();
   let decoding = false;
   target.parakeetManager = {
+    isModelDownloaded: () => true,
     transcribeLocalParakeet: () => {
       decoding = true;
       return decode.promise;

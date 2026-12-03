@@ -113,7 +113,7 @@
       "filter": [
         "whisper-cpp-*",
         "whisper-server-*",
-        "llama-server-*",
+        "llama/**",
         "sherpa-onnx-*",
         "yt-dlp-*",
         "qdrant-*",

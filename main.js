@@ -738,7 +738,8 @@ function initializeCoreManagers() {
   windowManager.permissionGuide = new PermissionGuideManager(windowManager);
   windowManager.agentWindow = new AgentWindowManager(windowManager);
   if (process.platform === "linux") {
-    windowManager.hotkeyManager.nativeListenerProbe = () => linuxKeyManager.checkAvailability();
+    windowManager.hotkeyManager.nativeListenerProbe = (hotkey) =>
+      linuxKeyManager.checkAvailability(hotkey);
   } else if (process.platform === "win32") {
     windowManager.hotkeyManager.nativeListenerProbe = () => windowsKeyManager.checkAvailability();
   }
@@ -957,6 +958,23 @@ ipcMain.handle("get-pending-windows-listener-blocked", () => {
   pendingWindowsListenerBlocked = null;
   return notice;
 });
+
+// The listener can reject several saved shortcuts before the pill mounts.
+const pendingLinuxHotkeyRefusals = [];
+const reportedLinuxHotkeyRefusals = new Set();
+function reportLinuxHotkeyRefusal(hotkey, error) {
+  // The startup probe and the running listener can both discover the same key.
+  if (reportedLinuxHotkeyRefusals.has(hotkey)) return;
+  reportedLinuxHotkeyRefusals.add(hotkey);
+  pendingLinuxHotkeyRefusals.push({ hotkey, error });
+  for (const browserWindow of BrowserWindow.getAllWindows()) {
+    if (isLiveWindow(browserWindow)) {
+      browserWindow.webContents.send("linux-hotkey-unrecognized", hotkey);
+    }
+  }
+}
+
+ipcMain.handle("take-linux-hotkey-refusals", () => pendingLinuxHotkeyRefusals.splice(0));
 
 function isNoteDeepLink(url) {
   return url.slice(`${OAUTH_PROTOCOL}://`.length).startsWith("notes/");
@@ -1278,9 +1296,13 @@ async function dropUnsupportedStartupHold() {
   const hotkey = manager.isUsingNativeShortcut()
     ? await manager.getSavedDictationHotkey()
     : manager.getCurrentHotkey();
-  if (!manager.supportsPushToTalk(hotkey)) {
+  const failure = manager.getHoldFailure(hotkey);
+  if (failure) {
+    if (failure.reason === "unrecognized_key") reportLinuxHotkeyRefusal(hotkey, failure.error);
     const changed = await windowManager.setActivationModeCache("tap");
     if (changed) {
+      windowManager.resetWindowsPushState();
+      windowManager.reconcileNativeKeyListeners();
       for (const browserWindow of BrowserWindow.getAllWindows()) {
         if (!browserWindow.isDestroyed()) {
           browserWindow.webContents.send("setting-updated", {
@@ -1397,12 +1419,17 @@ async function startApp() {
           const listenerStartupFailed =
             process.platform === "win32" &&
             windowsKeyManager?.checkAvailability().reason === "startup_failed";
+          // The renderer optimistically saved the requested mode. A session-only
+          // Linux fallback must keep the saved Hold when a retry is refused.
+          const linuxSessionFallback =
+            process.platform === "linux" &&
+            effectiveMode !== environmentManager.getActivationMode();
           for (const browserWindow of BrowserWindow.getAllWindows()) {
             if (!browserWindow.isDestroyed()) {
               browserWindow.webContents.send("setting-updated", {
                 key: "activationMode",
                 value: effectiveMode,
-                persist: !listenerStartupFailed,
+                persist: !listenerStartupFailed && !linuxSessionFallback,
               });
             }
           }
@@ -2133,7 +2160,6 @@ async function startApp() {
       nativeKeyManager.once("startup-failed", async () => {
         if (windowManager.isQuitting || !isLiveWindow(windowManager.mainWindow)) return;
         try {
-          windowManager.resetWindowsPushState();
           await dropUnsupportedStartupHold();
           const hotkey = hotkeyManager.useWindowsDictationTapFallback();
           const notice = {
@@ -2170,6 +2196,20 @@ async function startApp() {
             browserWindow.webContents.send("linux-ptt-permission-denied");
           }
         }
+      });
+
+      // A desktop backend still owns the press and release. With evdev, keep
+      // working alternates and leave Hold only if the primary can no longer hold.
+      nativeKeyManager.on("unrecognized-key", (key) => {
+        if (!hotkeyManager.reliesOnLinuxKeyListener()) return;
+        if (windowManager.getActivationMode() !== "push") return;
+        if (!hotkeyManager.slotHasHotkey("dictation", key)) return;
+        reportLinuxHotkeyRefusal(key, hotkeyManager.getPushToTalkUnavailableReason(key));
+        dropUnsupportedStartupHold().catch((err) => {
+          debugLogger.warn("[Push-to-Talk] Leaving Hold for an unrecognized key failed", {
+            error: err.message,
+          });
+        });
       });
     }
 
@@ -2345,6 +2385,7 @@ if (gotSingleInstanceLock) {
       // sidecar shutdown is best-effort (the reaper cleans up orphans on relaunch).
       // The windows haven't closed yet, so a live meeting still ends as app-quit;
       // a stop the exit cuts short is written from its marker at the next launch.
+      ipcHandlers?.stopMeetingStartsForQuit?.();
       meetingAuditLog?.closeOpenSession();
       performSyncTeardown();
       sidecarRegistry.shutdownAll().catch(() => {});
@@ -2354,8 +2395,17 @@ if (gotSingleInstanceLock) {
     performSyncTeardown();
     Promise.allSettled([
       sidecarRegistry.shutdownAll(),
+      // Stop in-flight meeting starts before closing the audit log so a start
+      // finishing on quit cannot write a new session after closeOpenSession().
       Promise.race([
-        meetingAuditLog?.closeOpenSession(),
+        (() => {
+          const stopStarts = ipcHandlers?.stopMeetingStartsForQuit?.();
+          return stopStarts
+            ? Promise.resolve(stopStarts)
+                .catch(() => {})
+                .then(() => meetingAuditLog?.closeOpenSession?.())
+            : meetingAuditLog?.closeOpenSession?.();
+        })(),
         new Promise((resolve) => setTimeout(resolve, 1500)),
       ]),
       Promise.race([

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Text } from '@/components/ui/Text';
+import { readableColumn } from '@/components/ui/readableColumn';
 import { GroupedList } from '@/components/notes/GroupedList';
 import { SectionHeader } from '@/components/notes/SectionHeader';
 import { SpeakerAvatar } from '@/components/notes/SpeakerAvatar';
@@ -148,7 +149,7 @@ export default function VoiceProfileDetailScreen() {
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+        contentContainerStyle={[readableColumn, { padding: 16, paddingBottom: 40 }]}
       >
         <View className="items-center gap-2.5 pb-1 pt-2">
           <SpeakerAvatar name={profile.displayName} isOwner={isOwner} size={76} />

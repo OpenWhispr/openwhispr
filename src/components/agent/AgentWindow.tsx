@@ -6,6 +6,10 @@ import AssistantNoteUndoListener from "../notes/AssistantNoteUndoListener";
 import { mirrorActiveAccountScope } from "../../lib/accountScopeMirror";
 import { subscribeAuthBoundary } from "../../lib/authRequestContext";
 import { usePolicyStore } from "../../stores/policyStore";
+import {
+  isInferenceRouteCurrent,
+  subscribeInferenceRouteChange,
+} from "../../stores/enterpriseIdentityStore";
 import { isAgentAllowed, isScreenContextAllowed } from "../../stores/policyRules";
 import { getSettings, isCloudDictationAgentMode } from "../../stores/settingsStore";
 import { resolveAgentAccessRefusal } from "../../helpers/agentAccessPolicy";
@@ -897,15 +901,20 @@ export default function AgentWindow() {
     if (selectionEditRef.current) dropTake();
     else cancelTurn();
   }, [cancelCaretDelivery, cancelTurn, dropTake, replyId]);
-  useEffect(
-    () =>
-      subscribeAuthBoundary(() => {
-        dropTake();
-        stopReading();
-        dispatch({ type: "setDraft", draft: "" });
-      }),
-    [dispatch, dropTake, stopReading]
-  );
+  useEffect(() => {
+    const reset = (): void => {
+      dropTake();
+      stopReading();
+      dispatch({ type: "setDraft", draft: "" });
+    };
+    // A take or draft begun on the agent's managed route never goes to another provider.
+    const offRoute = subscribeInferenceRouteChange(reset, "dictationAgent");
+    const offAuth = subscribeAuthBoundary(reset);
+    return () => {
+      offRoute();
+      offAuth();
+    };
+  }, [dispatch, dropTake, stopReading]);
   // Bumped when the user opens another chat, so the list starts again at the
   // newest message instead of wherever the previous chat was scrolled.
   const [openedChat, setOpenedChat] = useState(0);
@@ -1016,6 +1025,18 @@ export default function AgentWindow() {
       dispatch({ type: "show", layout, input: "keyboard" });
     },
     command: (command) => {
+      // Spoken on a managed route this window has since left: it says so rather than answer.
+      if (
+        command.inferenceRoute !== undefined &&
+        !isInferenceRouteCurrent(command.inferenceRoute, "dictationAgent", command.workspaceId)
+      ) {
+        if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });
+        dispatch({
+          type: "notice",
+          notice: "hooks.audioRecording.commandWorkspaceChanged.description",
+        });
+        return;
+      }
       if (refuseIfRestricted()) return;
       setRefusal(null);
       if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });

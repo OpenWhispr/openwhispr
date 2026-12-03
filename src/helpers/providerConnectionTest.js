@@ -671,7 +671,13 @@ function testTinfoilKey(request, apiKey, fetchImpl, runPaidCheck) {
 // reporting it as "credentials rejected" sends the user to re-type a key that was never the
 // issue.
 function describeCortiTokenFailure(error) {
-  if (error?.name === "AbortError") return { success: false, ...TIMEOUT_FAILURE };
+  if (
+    error?.name === "AbortError" ||
+    error?.name === "TimeoutError" ||
+    error?.networkCode === "ETIMEDOUT"
+  ) {
+    return { success: false, ...TIMEOUT_FAILURE };
+  }
   if (!/^(Corti authentication failed|Invalid Corti)/.test(error?.message || "")) {
     return { success: false, ...NETWORK_FAILURE };
   }
