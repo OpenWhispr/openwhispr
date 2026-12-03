@@ -450,7 +450,11 @@ class MeetingDetectionEngine {
       return;
     }
 
-    if (this.activeDetections.has(detectionId)) {
+    const active = this.activeDetections.get(detectionId);
+    if (active) {
+      // A calendar selection reset can re-arm a meeting still queued behind
+      // dictation. Keep its place but validate the new reservation on flush.
+      if (data?.delivery && this._notificationQueue.includes(active)) active.data = data;
       debugLogger.debug("Detection already active, skipping", { detectionId }, "meeting");
       return;
     }
@@ -475,8 +479,9 @@ class MeetingDetectionEngine {
     // the recording UI while the tracked recording is still active.
     if (this._userRecording || this._postRecordingCooldown || this._recordingSession) {
       debugLogger.info("Detection queued — user is recording", { detectionId, source }, "meeting");
-      this._notificationQueue.push({ source, key, data });
-      this.activeDetections.set(detectionId, { source, key, data });
+      const queued = { source, key, data };
+      this._notificationQueue.push(queued);
+      this.activeDetections.set(detectionId, queued);
       return;
     }
 

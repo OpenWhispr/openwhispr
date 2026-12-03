@@ -738,6 +738,23 @@ test("resetting a calendar replaces a pending reminder without letting it cancel
   assert.equal(shown.length, 1);
 });
 
+test("changing calendar selection keeps a still-eligible reminder queued once", (t) => {
+  const { db, event, scheduler, engine, shown } = scheduledReminder(t);
+  engine._userRecording = true;
+  scheduler.scheduleNextMeeting();
+  const updated = { ...event, summary: "Updated planning" };
+  db.getUpcomingEvents = () => [updated];
+  scheduler.reset("google");
+  assert.equal(engine._notificationQueue.length, 1);
+  engine._userRecording = false;
+  engine._flushNotificationQueue();
+  scheduler.scheduleNextMeeting();
+  assert.deepEqual(
+    shown.map((prompt) => prompt.event),
+    [updated]
+  );
+});
+
 test("a reminder queued during dictation is released on sign-out and refreshed before showing", (t) => {
   const { db, event, scheduler, engine, shown, switchTo } = scheduledReminder(t);
   db.getUpcomingEvents = () => (db.activeAccountId ? [event] : []);
