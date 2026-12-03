@@ -50,6 +50,8 @@ jest.mock('@/android/accountData', () => ({
   },
 }));
 let mockFeature: (() => void) | undefined;
+// What the paywall answers; false is a paywall closed without a purchase.
+let mockGateAllows = true;
 let mockBlur: (() => void) | undefined;
 let mockFocus: (() => () => void) | undefined;
 let mockAuthListener: ((state: unknown, previous: unknown) => void) | undefined;
@@ -139,7 +141,12 @@ jest.mock('@/components/notes/SpeakerCountPrompt', () => ({
 }));
 const mockRequestSheet = jest.fn();
 let mockLeaveProps:
-  | { onStopAndSave: () => void; onKeepRecording: () => void; onKeepOnlyAudio: () => void }
+  | {
+      visible: boolean;
+      onStopAndSave: () => void;
+      onKeepRecording: () => void;
+      onKeepOnlyAudio?: () => void;
+    }
   | undefined;
 jest.mock('@/android/notes/meetingSheetRequest', () => ({
   requestMeetingSheet: (...args: unknown[]) => mockRequestSheet(...args),
@@ -152,7 +159,7 @@ jest.mock('@/android/notes/LeaveRecordingSheet', () => ({
     visible: boolean;
     onStopAndSave: () => void;
     onKeepRecording: () => void;
-    onKeepOnlyAudio: () => void;
+    onKeepOnlyAudio?: () => void;
   }) => {
     mockLeaveProps = props;
     const { Pressable, View } = require('react-native');
@@ -257,6 +264,7 @@ jest.mock('@/hooks/useSuperwallGate', () => ({
   useSuperwallGate: () => ({
     register: async ({ feature }: { feature: () => void }) => {
       mockFeature = feature;
+      return mockGateAllows;
     },
   }),
 }));
@@ -352,6 +360,7 @@ beforeEach(() => {
   mockAudioNamespace = '';
   mockParams = { folderId: '2' };
   mockFeature = undefined;
+  mockGateAllows = true;
   mockMeetingKey = null;
   mockRequestSheet.mockClear();
   mockLeaveProps = undefined;
@@ -428,8 +437,20 @@ it.each(['blur', 'unmount', 'account', 'mode', 'destination'] as const)(
     await act(async () => mockFeature?.());
     expect(mockCreateNote).not.toHaveBeenCalled();
     expect(mockFeature).toBeUndefined();
+    // Still on the screen, a start that can't go on goes back to the sheet, never Starting for good.
+    if (change === 'blur' || change === 'unmount') expect(mockRequestSheet).not.toHaveBeenCalled();
+    else expect(mockRequestSheet).toHaveBeenCalledWith(null, expect.any(Object));
   },
 );
+
+it('goes back to the Record a meeting sheet when the paywall closes without a purchase', async () => {
+  mockGateAllows = false;
+  const view = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  expect(mockCreateNote).not.toHaveBeenCalled();
+  expect(mockRequestSheet).toHaveBeenCalledWith(null, { folderId: 2, spaceId: undefined });
+  expect(Alert.alert).not.toHaveBeenCalled();
+});
 
 it.each(['blur', 'unmount', 'account', 'mode', 'destination'] as const)(
   'does not start from a late authorization after %s',
@@ -643,7 +664,7 @@ async function openCancelAlert() {
   act(() => guard());
   // Figma R3·1: Back opens the in-app sheet; Keep only the audio is the old Cancel.
   const sheet = mockLeaveProps!;
-  return { view, cancel: () => sheet.onKeepOnlyAudio() };
+  return { view, cancel: () => sheet.onKeepOnlyAudio!() };
 }
 it('waits for native Stop before Cancel marks the note retryable or navigates', async () => {
   let stopped!: () => void;
@@ -705,7 +726,31 @@ it('allows retry after the cancelled recording status could not be saved', async
   expect(view.getByText('meetingSaveFailedBody')).toBeTruthy();
   await act(async () => fireEvent.press(view.getByTestId('stop')));
   expect(mockNotes.transitionStatus).toHaveBeenCalledTimes(2);
+  // Keep only the audio still ends as Saved for later, not Couldn't transcribe.
+  expect(mockNotes.transitionStatus).toHaveBeenLastCalledWith(7, 'idle');
   expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
+});
+
+it('closes the leave sheet with Keep recording and finishes with Stop and save (Figma R3·1)', async () => {
+  const { view } = await openCancelAlert();
+  expect(mockLeaveProps?.visible).toBe(true);
+  await act(async () => fireEvent.press(view.getByTestId('leave-keep-recording')));
+  expect(mockLeaveProps?.visible).toBe(false);
+  expect(mockCancelCloud).not.toHaveBeenCalled();
+  const guard = jest
+    .mocked(require('@react-navigation/native').usePreventRemove)
+    .mock.calls.at(-1)![1] as () => void;
+  act(() => guard());
+  await act(async () => fireEvent.press(view.getByTestId('leave-stop-save')));
+  expect(mockStopCloud).toHaveBeenCalledTimes(1);
+  expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
+});
+
+it('leaves Keep only the audio out of the sheet for a meeting on a key', async () => {
+  mockMeetingKey = { providerId: 'deepgram' };
+  await openCancelAlert();
+  expect(mockLeaveProps?.visible).toBe(true);
+  expect(mockLeaveProps?.onKeepOnlyAudio).toBeUndefined();
 });
 
 it('stops native capture even when saving the latest draft fails during blur', async () => {

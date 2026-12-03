@@ -32,7 +32,7 @@ import { CloudMeetingRecording } from '@/components/notes/CloudMeetingRecording.
 import { canTransition } from '@/android/shared/lib/diarization/transcriptionStatus';
 import { MeetingSetup, StartingView } from '@/android/MeetingSetup';
 import { LeaveRecordingSheet } from '@/android/notes/LeaveRecordingSheet';
-import { requestMeetingSheet } from '@/android/notes/meetingSheetRequest';
+import { requestMeetingSheet, type MeetingStartNotice } from '@/android/notes/meetingSheetRequest';
 import { runMeetingWork } from '@/android/notes/meetingWork';
 import { runSpeakerPass, saveLiveSpeakers } from '@/android/liveSpeakers/session';
 import { forgetLinesSaved, whenLinesSaved } from '@/android/liveSpeakers/whenSaved';
@@ -94,6 +94,12 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
   );
   const [leaveVisible, setLeaveVisible] = useState(false);
   const [phase, setPhase] = useState<Phase>('prompt');
+  // A sheet left open by an earlier run must never act on the next one.
+  useEffect(() => {
+    if (phase !== 'recording') setLeaveVisible(false);
+  }, [phase]);
+  /** Set when this start already sent the user back to the Record a meeting sheet. */
+  const sentBack = useRef(false);
   const [noteId, setNoteId] = useState<number | null>(null);
   const [count, setCount] = useState<number | undefined>(undefined);
   // Wall-clock start of the current meeting (local or cloud), for the Live Activity timer.
@@ -121,6 +127,11 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
   const startedIn = {
     folderId: params.folderId ? Number(params.folderId) : undefined,
     spaceId: params.spaceId ? Number(params.spaceId) : undefined,
+  };
+  // Figma R5: a start that ends without recording goes back to the Record a meeting sheet.
+  const backToSheet = (notice: MeetingStartNotice | null) => {
+    sentBack.current = true;
+    requestMeetingSheet(notice, startedIn);
   };
   useAudioRecording({ allowsBackgroundRecording: true, onError: () => setPhase('prompt') });
   const cloudMeeting = useCloudMeeting({
@@ -266,7 +277,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
       );
       if (!isCurrent()) return;
       if (permission !== PermissionsAndroid.RESULTS.GRANTED) {
-        requestMeetingSheet('mic', startedIn);
+        backToSheet('mic');
         return;
       }
       // Native capture needs the durable note ID, but denial must not create a note.
@@ -326,7 +337,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
       if (!run && createdNoteId != null && isCurrent()) markNoteFailed(createdNoteId);
       if (isCurrent()) {
         setPhase('prompt');
-        requestMeetingSheet('failed', startedIn);
+        backToSheet('failed');
       }
       Sentry.captureException(error);
     } finally {
@@ -367,13 +378,18 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
             : 'no_account',
     });
     let launched = false;
+    let recording: Promise<void> | undefined;
+    sentBack.current = false;
     const authorize = async () => {
       if (!isCurrent()) return;
       const feature = () => {
         if (!isCurrent() || launched) return;
         launched = true;
         if (cloud) startCloudMeeting(expected);
-        else void startRecording(expected, isCurrent).catch(Sentry.captureException);
+        else
+          recording = startRecording(expected, isCurrent).catch((error: unknown) => {
+            Sentry.captureException(error);
+          });
       };
       // Only OpenWhispr Cloud spends the account's cloud words: a meeting on this phone or on the
       // user's own key never meets a paywall.
@@ -381,7 +397,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
         feature();
         return;
       }
-      await registerSuperwallGate({
+      const allowed = await registerSuperwallGate({
         placement: SUPERWALL_PLACEMENTS.meetingRecordStart,
         params: {
           expectedSpeakerCount: expected ?? 0,
@@ -391,6 +407,8 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
         requiresAccount: false,
         feature,
       });
+      // The paywall closed without a purchase.
+      if (!allowed && !launched && isCurrent()) backToSheet(null);
     };
     requestBusy.current = true;
     setStarting(true);
@@ -407,7 +425,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
         }
         if (!isCurrent()) return;
         if (!granted) {
-          requestMeetingSheet('mic', startedIn);
+          backToSheet('mic');
           return;
         }
         await authorize();
@@ -419,7 +437,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
       if (!isCurrent()) return;
       if (!speechReady) {
         dlog.warn('meet', 'model', { kind: 'speech', ready: false });
-        requestMeetingSheet(null, startedIn);
+        backToSheet(null);
         return;
       }
       // The speaker model downloads while the meeting records; separating speakers waits for it.
@@ -430,11 +448,21 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
         downloadDiarizerModel().catch(Sentry.captureException);
       }
       await authorize();
+      await recording;
     } finally {
       if (requestId === requestGeneration.current) {
         requestBusy.current = false;
         if (focused.current && !preparingLocalRecording.current) setStarting(false);
       }
+      // The account, the mode or the destination changed while starting; leaving says nothing.
+      if (
+        !sentBack.current &&
+        !isCurrent() &&
+        focused.current &&
+        !localCapture.current &&
+        !(cloud && launched)
+      )
+        backToSheet(null);
     }
   };
   finishLocalCapture.current = async (interrupted?: Error, why?: string) => {
@@ -462,7 +490,12 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
         local: true,
         ms: Date.now() - timer,
       });
-      if (run.context.ownsNote()) markNoteFailed(run.noteId);
+      // A mode change stops the work, but the note stays its owner's: Try again, not Transcribing.
+      if (run.context.ownsSavedNote()) markNoteFailed(run.noteId);
+      else
+        run.context.recoverInterruptedNoteWhenOwnerReturns(run.recorder.uri, () =>
+          markNoteFailed(run.noteId),
+        );
       if (!(error instanceof Error && error.name === 'AbortError')) Sentry.captureException(error);
     };
     let uri: string;
@@ -729,7 +762,9 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
         onStart={() => {
           if (starting) return;
           void begin(undefined).catch((error) => {
-            if (focused.current) Alert.alert('Meeting', error.message);
+            dlog.failure('meet', 'start_failed', error, { local: true });
+            Sentry.captureException(error);
+            if (focused.current) backToSheet('failed');
           });
         }}
       />

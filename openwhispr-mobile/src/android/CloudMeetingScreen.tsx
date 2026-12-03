@@ -5,7 +5,7 @@ import { usePreventRemove } from '@react-navigation/native';
 import { useTranslation } from 'react-i18next';
 import { MeetingSetup, StartingView } from './MeetingSetup';
 import { LeaveRecordingSheet } from '@/android/notes/LeaveRecordingSheet';
-import { requestMeetingSheet } from '@/android/notes/meetingSheetRequest';
+import { requestMeetingSheet, type MeetingStartNotice } from '@/android/notes/meetingSheetRequest';
 import { useMeetingCalendar } from '@/android/shared/hooks/useMeetingCalendar';
 import { createCloudMeetingContext } from './cloudMeetingContext';
 import { useCloudMeeting, CloudMeetingFinishError } from './useCloudMeeting';
@@ -37,6 +37,8 @@ type Capture = {
   context: ReturnType<typeof createCloudMeetingContext>;
   /** Debug-log run id; native capture lines carry it too (setMeetingRun). */
   run: string;
+  /** Keep only the audio was picked: a cancel retried after it failed still saves it for later. */
+  keepAudio?: boolean;
 };
 
 /** Names the meeting for the debug log, here and in the native capture service. */
@@ -73,6 +75,10 @@ export function CloudMeetingScreen(): React.JSX.Element {
   const [rawNotes, setRawNotes] = useState('');
   const [exitToNote, setExitToNote] = useState<number | null>(null);
   const [leaveVisible, setLeaveVisible] = useState(false);
+  // A sheet left open by an earlier run must never act on the next one.
+  useEffect(() => {
+    if (phase !== 'recording') setLeaveVisible(false);
+  }, [phase]);
   const focused = useRef(true);
   const mounted = useRef(true);
   useEffect(() => {
@@ -144,6 +150,8 @@ export function CloudMeetingScreen(): React.JSX.Element {
   const cancel = useCallback(
     async (run: Capture | null, leave = false, why = 'cancel'): Promise<void> => {
       if (!run || capture.current !== run) return;
+      if (why === 'keep_audio') run.keepAudio = true;
+      const settle = run.keepAudio ? markSavedForLater : markFailed;
       dlog.info('meet', 'stop', { run: run.run, reason: why, cloud: true });
       let draftError: unknown;
       try {
@@ -158,10 +166,10 @@ export function CloudMeetingScreen(): React.JSX.Element {
         await cancelCloud();
         if (draftError) throw draftError;
         const ownsSaved = run.context.ownsSavedNote();
-        if (ownsSaved) (why === 'keep_audio' ? markSavedForLater : markFailed)(run.noteId);
+        if (ownsSaved) settle(run.noteId);
         else
           run.context.recoverInterruptedNoteWhenOwnerReturns(run.sourceFile, () =>
-            markFailed(run.noteId),
+            settle(run.noteId),
           );
         dlog.info('meet', 'cancelled', { run: run.run, saved: ownsSaved });
         if (mounted.current && !capture.current) {
@@ -178,7 +186,7 @@ export function CloudMeetingScreen(): React.JSX.Element {
           setPhase('cancel-failed');
         } else {
           run.context.recoverInterruptedNoteWhenOwnerReturns(run.sourceFile, () =>
-            markFailed(run.noteId),
+            settle(run.noteId),
           );
           run.context.dispose();
           if (mounted.current && !capture.current) {
@@ -243,11 +251,17 @@ export function CloudMeetingScreen(): React.JSX.Element {
       useAuthStore.getState().sessionCookie === identity.sessionCookie &&
       useProcessingModeStore.getState().activeMode === mode;
     let launched = false;
+    let sentBack = false;
+    // Figma R5: a start that ends without recording goes back to the Record a meeting sheet.
+    const back = (notice: MeetingStartNotice | null) => {
+      sentBack = true;
+      requestMeetingSheet(notice, place);
+    };
     try {
       const granted = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
       if (!current()) return;
       if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-        requestMeetingSheet('mic', place);
+        back('mic');
         return;
       }
       const feature = () => {
@@ -288,27 +302,32 @@ export function CloudMeetingScreen(): React.JSX.Element {
           dlog.failure('meet', 'start_failed', error, { cloud: true });
           if (created != null && current()) markFailed(created);
           Sentry.captureException(error);
-          if (current()) requestMeetingSheet('failed', place);
+          if (current()) back('failed');
         }
       };
       // A meeting on the user's own key spends no OpenWhispr words, so no paywall stands before it.
       if (hasMeetingKey()) feature();
-      else
-        await register({
+      else {
+        const allowed = await register({
           placement: SUPERWALL_PLACEMENTS.meetingRecordStart,
           // `cloud`: Superwall's out-of-words audience gates only meetings that spend cloud words.
           params: { expectedSpeakerCount: 0, cloud: true },
           requiresAccount: false,
           feature,
         });
+        // The paywall closed without a purchase.
+        if (!allowed && !launched && current()) back(null);
+      }
     } catch (error) {
       Sentry.captureException(error);
-      if (current()) requestMeetingSheet('failed', place);
+      if (current()) back('failed');
     } finally {
       if (current()) {
         busy.current = false;
         setStarting(false);
       }
+      // The account, the mode or the destination changed while starting; leaving says nothing.
+      if (!launched && !sentBack && !current() && focused.current && !capture.current) back(null);
     }
   };
 
@@ -510,17 +529,23 @@ export function CloudMeetingScreen(): React.JSX.Element {
           }}
         />
         <LeaveRecordingSheet
-          visible={leaveVisible && phase === 'recording'}
+          visible={leaveVisible}
           onPhone={false}
           onStopAndSave={() => {
             setLeaveVisible(false);
             finish().catch(Sentry.captureException);
           }}
           onKeepRecording={() => setLeaveVisible(false)}
-          onKeepOnlyAudio={() => {
-            setLeaveVisible(false);
-            cancel(capture.current, true, 'keep_audio').catch(Sentry.captureException);
-          }}
+          onKeepOnlyAudio={
+            // A key meeting is transcribed live on the key; a saved recording can't be sent to it
+            // later (providers take 25 MB, about 13 minutes, and AssemblyAI has no batch model).
+            hasMeetingKey()
+              ? undefined
+              : () => {
+                  setLeaveVisible(false);
+                  cancel(capture.current, true, 'keep_audio').catch(Sentry.captureException);
+                }
+          }
         />
       </>
     );

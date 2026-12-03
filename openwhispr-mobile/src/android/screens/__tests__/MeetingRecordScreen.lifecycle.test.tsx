@@ -39,6 +39,10 @@ const mockAccounts: unknown[] = [];
 let mockUser = { id: 'a' };
 let mockMode = 'cloud';
 let mockFeature: (() => void) | undefined;
+// What the paywall answers; false is a paywall closed without a purchase.
+let mockGateAllows = true;
+// A mode change: the run stops (ownsNote) but the note stays its owner's (ownsSavedNote).
+let mockModeChanged = false;
 let mockBlur: (() => void) | undefined;
 let mockFocus: (() => () => void) | undefined;
 let mockAuthListener: ((state: unknown, previous: unknown) => void) | undefined;
@@ -110,7 +114,7 @@ jest.mock('@/android/localMeetingContext', () => ({
       ? jest.requireActual('@/android/localMeetingContext').createLocalMeetingContext(_id, signal)
       : {
           signal,
-          ownsNote: () => mockOwnerValid,
+          ownsNote: () => mockOwnerValid && !mockModeChanged,
           ownsSavedNote: () => mockOwnerValid,
           recoverInterruptedNoteWhenOwnerReturns: jest.fn(),
           checkpoint: () => {
@@ -178,7 +182,12 @@ jest.mock('@/components/notes/SpeakerCountPrompt', () => ({
 }));
 const mockRequestSheet = jest.fn();
 let mockLeaveProps:
-  | { onStopAndSave: () => void; onKeepRecording: () => void; onKeepOnlyAudio: () => void }
+  | {
+      visible: boolean;
+      onStopAndSave: () => void;
+      onKeepRecording: () => void;
+      onKeepOnlyAudio: () => void;
+    }
   | undefined;
 jest.mock('@/android/notes/meetingSheetRequest', () => ({
   requestMeetingSheet: (...args: unknown[]) => mockRequestSheet(...args),
@@ -291,6 +300,7 @@ jest.mock('@/hooks/useSuperwallGate', () => ({
     register: async (options: { feature: () => void }) => {
       mockRegisterGate(options);
       mockFeature = options.feature;
+      return mockGateAllows;
     },
   }),
 }));
@@ -402,6 +412,8 @@ beforeEach(() => {
   mockMode = 'cloud';
   mockParams = { folderId: '2' };
   mockFeature = undefined;
+  mockGateAllows = true;
+  mockModeChanged = false;
   mockBlur = undefined;
   mockFocus = undefined;
   mockAuthListener = undefined;
@@ -721,6 +733,68 @@ it('marks the note failed when transcribing on the phone fails, with no system a
   // The note shows its Couldn't transcribe card (R2c·4).
   expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'failed');
   expect(Alert.alert).not.toHaveBeenCalled();
+});
+
+it('marks the note failed, not Transcribing for good, when a mode change stops it', async () => {
+  let fail!: (error: Error) => void;
+  mockNotes.runMeetingPipeline.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+  );
+  const view = await startPrivateMeeting();
+  await act(async () => fireEvent.press(view.getByTestId('meeting-stop')));
+  mockModeChanged = true;
+  await act(async () => fail(Object.assign(new Error('Cancelled'), { name: 'AbortError' })));
+  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'failed');
+});
+
+it('goes back to the Record a meeting sheet when the paywall closes without a purchase', async () => {
+  mockGateAllows = false;
+  const view = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  expect(mockCreateNote).not.toHaveBeenCalled();
+  expect(mockRequestSheet).toHaveBeenCalledWith(null, { folderId: 2, spaceId: undefined });
+});
+
+it('goes back to the sheet when the mode changes while a start waits for its model check', async () => {
+  mockMode = 'private';
+  let ready!: (value: boolean) => void;
+  mockNotes.isLocalAsrModelReady.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        ready = resolve;
+      }),
+  );
+  const view = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  act(() => mockModeListener?.({ activeMode: 'cloud' }, { activeMode: 'private' }));
+  await act(async () => ready(true));
+  expect(mockDurableStart).not.toHaveBeenCalled();
+  expect(mockRequestSheet).toHaveBeenCalledWith(null, { folderId: 2, spaceId: undefined });
+});
+
+it('shows Couldn\'t start on the sheet, never a system alert, when a start throws', async () => {
+  mockMode = 'private';
+  mockNotes.isLocalAsrModelReady.mockRejectedValueOnce(new Error('Model check failed'));
+  const view = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  expect(mockRequestSheet).toHaveBeenCalledWith('failed', { folderId: 2, spaceId: undefined });
+  expect(Alert.alert).not.toHaveBeenCalled();
+});
+
+it('closes a leave sheet left open when the recording ends, so it never acts on the next one', async () => {
+  const view = await startPrivateMeeting();
+  const guard = jest.mocked(require('@react-navigation/native').usePreventRemove).mock.calls.at(-1);
+  act(() => (guard?.[1] as () => void)());
+  expect(view.getByTestId('leave-keep-audio')).toBeTruthy();
+  // The account changes: the capture stops and the screen is ready to start again.
+  await act(async () => mockAuthListener?.({ user: { id: 'b' } }, { user: mockUser }));
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  expect(mockDurableStart).toHaveBeenCalledTimes(2);
+  expect(mockLeaveProps?.visible).toBe(false);
+  expect(view.queryByTestId('leave-keep-audio')).toBeNull();
 });
 
 it('saves the latest Local draft when leaving before the debounce fires', async () => {
