@@ -2919,7 +2919,12 @@ class DatabaseManager {
   // live and synced, one account at most. It goes without a tombstone, since a
   // delete is pushed by cloud id and would take the dictation itself. The copy
   // kept is one with a live counter, the account's own first, so removing the
-  // other copies' history counters leaves the dictation counted once.
+  // other copies' history counters leaves the dictation counted once here.
+  // Those counters aren't tombstoned either: the cloud removes duplicate
+  // counters itself and may have kept any copy's, so a pushed delete could
+  // leave the dictation uncounted there. The kept copy takes the group's
+  // earliest timestamp, since a copy pulled by an older build is dated to the
+  // pull rather than to the dictation.
   _mergePulledTranscriptionCopies() {
     try {
       const groups = this.db
@@ -2940,7 +2945,8 @@ class DatabaseManager {
       if (groups.length === 0) return;
 
       const copiesKeptFirst = this.db.prepare(
-        `SELECT transcription.id, TRIM(transcription.client_transcription_id) AS event_id
+        `SELECT transcription.id, transcription.timestamp,
+                TRIM(transcription.client_transcription_id) AS event_id
          FROM transcriptions transcription
          WHERE transcription.cloud_id = ?
          ORDER BY NOT EXISTS (
@@ -2952,6 +2958,7 @@ class DatabaseManager {
                   transcription.id`
       );
       const deleteCopy = this.db.prepare("DELETE FROM transcriptions WHERE id = ?");
+      const redate = this.db.prepare("UPDATE transcriptions SET timestamp = ? WHERE id = ?");
       const deleteHistoryCounter = this.db.prepare(
         `DELETE FROM analytics_events
          WHERE event_id = ? AND counter_version = ? AND deleted_at IS NULL`
@@ -2959,11 +2966,14 @@ class DatabaseManager {
       const removed = this.db.transaction(() => {
         let count = 0;
         for (const { cloud_id: cloudId } of groups) {
-          const [, ...extra] = copiesKeptFirst.all(cloudId);
+          const [kept, ...extra] = copiesKeptFirst.all(cloudId);
+          let earliest = kept.timestamp;
           for (const copy of extra) {
             deleteCopy.run(copy.id);
             deleteHistoryCounter.run(copy.event_id, ANALYTICS_HISTORICAL_COUNTER_VERSION);
+            if (copy.timestamp < earliest) earliest = copy.timestamp;
           }
+          if (earliest !== kept.timestamp) redate.run(earliest, kept.id);
           count += extra.length;
         }
         return count;
@@ -14199,14 +14209,21 @@ class DatabaseManager {
         const cloudClientId = cloudTranscription.client_transcription_id || null;
         const existing = this.db
           .prepare(
-            `SELECT id, client_transcription_id, text, raw_text, status, account_id
-             FROM transcriptions
-             WHERE ${cloudClientId ? "client_transcription_id" : "cloud_id"} = ?
-             ORDER BY id LIMIT 1`
+            cloudClientId
+              ? `SELECT id, client_transcription_id, text, raw_text, status, account_id
+                 FROM transcriptions WHERE client_transcription_id = ?`
+              : `SELECT id, client_transcription_id, text, raw_text, status, account_id
+                 FROM transcriptions
+                 WHERE cloud_id = ? AND (account_id IS NULL OR account_id IS ?)
+                 ORDER BY id LIMIT 1`
           )
-          .get(cloudClientId ?? cloudTranscription.id);
+          .get(
+            ...(cloudClientId ? [cloudClientId] : [cloudTranscription.id, this.activeAccountId])
+          );
         // A cloud row with no client id is matched by its cloud id, and its first
         // copy here takes that id as its own, so every later pull lands on it.
+        // Another account's row with that cloud id is a legacy copy it cleared,
+        // never this account's own, so it doesn't count as a match.
         const clientId =
           existing?.client_transcription_id ?? cloudClientId ?? cloudTranscription.id;
         if (this._ownedByOtherAccount(existing)) {

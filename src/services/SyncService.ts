@@ -5345,10 +5345,19 @@ export class SyncService {
             : await window.electronAPI.getTranscriptionByCloudId?.(cloudT.id);
 
           if (cloudT.deleted_at) {
-            if (local) {
-              stopIfPullStale(
-                await window.electronAPI.hardDeleteTranscription?.(local.id, authGeneration)
+            // Older builds stored several copies of a row with no client id, and
+            // they all go with it.
+            let copy = local;
+            while (copy) {
+              const deleted = await window.electronAPI.hardDeleteTranscription?.(
+                copy.id,
+                authGeneration
               );
+              stopIfPullStale(deleted);
+              copy =
+                deleted?.success && !cloudT.client_transcription_id
+                  ? await window.electronAPI.getTranscriptionByCloudId?.(cloudT.id)
+                  : null;
             }
             continue;
           }

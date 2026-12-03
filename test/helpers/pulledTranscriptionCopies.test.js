@@ -83,6 +83,26 @@ test("a copy an older build stored is found by its cloud id rather than copied a
   assert.equal(row.account_id, "account-a", "the cloud match proves whose it is");
 });
 
+test("another account's cleared copy of the cloud row doesn't stand in for this account's", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  db.db
+    .prepare(
+      `INSERT INTO transcriptions (
+         text, status, client_transcription_id, cloud_id, sync_status, created_at,
+         account_id, deleted_at
+       ) VALUES ('three pulled words', 'completed', 'cleared-copy', 'cloud-3', 'pending', ?,
+                 'account-b', '2026-11-01 10:00:00')`
+    )
+    .run(CREATED_AT);
+  db.setActiveAccountId("account-a");
+
+  db.upsertTranscriptionFromCloud(blankCloudRow("cloud-3"));
+
+  assert.equal(db.getTranscriptionByCloudId("cloud-3")?.account_id, "account-a");
+  assert.equal(copiesOf(db, "cloud-3").length, 2, "account B's tombstone stays its own");
+});
+
 test("launch merges stored copies, keeps one counter each, and pushes no delete", (t) => {
   const db = createDb(t);
   if (!db) return;
@@ -90,8 +110,8 @@ test("launch merges stored copies, keeps one counter each, and pushes no delete"
   const insert = db.db.prepare(
     `INSERT INTO transcriptions (
        text, status, client_transcription_id, cloud_id, sync_status, created_at,
-       account_id, legacy_unattributed, has_audio, deleted_at
-     ) VALUES (?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?)`
+       account_id, legacy_unattributed, has_audio, deleted_at, timestamp
+     ) VALUES (?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const copy = (clientId, cloudId, overrides = {}) => {
     const row = {
@@ -100,6 +120,7 @@ test("launch merges stored copies, keeps one counter each, and pushes no delete"
       accountId: null,
       hasAudio: 0,
       deletedAt: null,
+      timestamp: "2026-03-01 10:00:00.000Z",
       ...overrides,
     };
     insert.run(
@@ -111,7 +132,8 @@ test("launch merges stored copies, keeps one counter each, and pushes no delete"
       row.accountId,
       row.accountId ? 0 : 1,
       row.hasAudio,
-      row.deletedAt
+      row.deletedAt,
+      row.timestamp
     );
   };
 
@@ -132,6 +154,9 @@ test("launch merges stored copies, keeps one counter each, and pushes no delete"
   // The copy that holds the counter is the one kept.
   copy("g-1", "cloud-g");
   copy("g-2", "cloud-g", { accountId: "account-a" });
+  // A copy an older build dated to its pull keeps the dictation's own date.
+  copy("h-1", "cloud-h", { accountId: "account-a", timestamp: "2026-04-22 18:34:03" });
+  copy("h-2", "cloud-h");
   backfillAll(db);
   db.db.prepare("DELETE FROM analytics_events WHERE event_id = 'g-2'").run();
   const untouched = ["cloud-b", "cloud-c", "cloud-d", "cloud-e", "cloud-f"].map((id) =>
@@ -151,6 +176,10 @@ test("launch merges stored copies, keeps one counter each, and pushes no delete"
       ["g-1"]
     );
     assert.deepEqual(
+      copiesOf(reopened, "cloud-h").map((row) => [row.client_transcription_id, row.timestamp]),
+      [["h-1", "2026-03-01 10:00:00.000Z"]]
+    );
+    assert.deepEqual(
       ["cloud-b", "cloud-c", "cloud-d", "cloud-e", "cloud-f"].map((id) => copiesOf(reopened, id)),
       untouched
     );
@@ -165,6 +194,7 @@ test("launch merges stored copies, keeps one counter each, and pushes no delete"
       "e-2",
       "f-1",
       "g-1",
+      "h-1",
     ]);
     assert.equal(
       reopened.db
@@ -211,7 +241,17 @@ test("full pulls of a cloud row with no client id keep one copy, and its delete 
   await service.pullTranscriptions(true);
   assert.equal(copiesOf(db, upload.id).length, 1);
 
+  // A copy an older build stored, which launch left because its text differs.
+  db.db
+    .prepare(
+      `INSERT INTO transcriptions (text, status, client_transcription_id, cloud_id, sync_status,
+         created_at, account_id)
+       SELECT 'an earlier text', status, 'older-copy', cloud_id, 'synced', created_at, account_id
+       FROM transcriptions WHERE cloud_id = ?`
+    )
+    .run(upload.id);
+
   cloud.deleteTranscription(upload.id);
   await service.syncAll(true);
-  assert.equal(copiesOf(db, upload.id).length, 0);
+  assert.equal(copiesOf(db, upload.id).length, 0, "every copy goes with the cloud row");
 });
