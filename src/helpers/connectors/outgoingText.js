@@ -29,14 +29,21 @@ const FLAG_OR_UNSEEN = new RegExp(`(${SUBDIVISION_FLAG})|${UNSEEN}`, "gu");
 // day and month or move a minus sign to the other side of a percentage.
 const DATE_MARK = /(?<=\d)\u{200F}(?=\/\d)/u;
 const PERCENT_MARKS = /(?<=\d)\u{200E}%\u{200E}/u;
-// At the start of a number, allow one mark (or RLM + LRM for signed
-// currency), then an optional sign, currency symbol and decimal digits.
-const NUMBER_PREFIX =
-  /(?<![\p{L}\p{N}])(?:\u{200F}\u{200E}(?=[+-])|[\u{200E}\u{200F}\u{061C}])(?=(?:[+-][\u{200E}\u{200F}]?)?(?:\p{Sc}\p{Zs}?)?\p{Nd})/u;
-const SHAPING_RUN = new RegExp(
-  `(${DATE_MARK.source}|${PERCENT_MARKS.source}|${NUMBER_PREFIX.source})(?![${SHAPING}])|[${SHAPING}]+`,
-  "gu"
-);
+// A sign or accounting parenthesis can precede a symbol, a qualified
+// symbol (CA$, $CA) or a short abbreviation joined to the digits by a
+// nonbreaking space (Rs, AED). Without the leading mark, Urdu ranges can
+// put the minus on the other endpoint.
+const NUMBER_MARK = /(?<![\p{L}\p{N}])(?:\u{200F}\u{200E}(?=[+-])|[\u{200E}\u{200F}\u{061C}])/u;
+const SIGN = /[+(\u{2212}-][\u{200E}\u{200F}\u{061C}]?/u;
+const CURRENCY_PREFIX =
+  /\p{L}{0,3}\p{Sc}\p{Zs}?|\p{Sc}?\p{L}[\p{L}.]{0,4}(?:\u{202F}\p{L}{1,3})?[\u{00A0}\u{202F}]/u;
+const NUMBER_PREFIX = `${NUMBER_MARK.source}(?=(?:${SIGN.source})?(?:${CURRENCY_PREFIX.source})?\\p{Nd})`;
+// Arabic abbreviations end in a dot and RLM. Hebrew can wrap a
+// qualified currency symbol in LRMs after the amount's RLM.
+const CURRENCY_MARKS =
+  /(?<=\p{Script=Arabic}\.\p{Script=Arabic}\.)\u{200F}|(?<=\p{Nd}\p{Zs})\u{200F}\u{200E}\p{L}{1,3}\p{Sc}\u{200E}/u;
+const LOCALIZED = [DATE_MARK.source, PERCENT_MARKS.source, NUMBER_PREFIX, CURRENCY_MARKS.source];
+const SHAPING_RUN = new RegExp(`(${LOCALIZED.join("|")})(?![${SHAPING}])|[${SHAPING}]+`, "gu");
 const EMOJI_JOIN = "\u{FE0F}\u{200D}";
 const LINE_BREAKS = /\r\n?|[\u{2028}\u{2029}]/gu;
 

@@ -1,6 +1,10 @@
 import { useId, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { singleLine } from "../../helpers/connectors/outgoingText";
+import { useApprovalText } from "./useApprovalText";
+import {
+  singleLineOutgoingText,
+  withoutHiddenCharacters,
+} from "../../helpers/connectors/outgoingText";
 import { liveCardNotesFor } from "./liveCardNotes";
 import { INLINE_TEXT_FIELD, INLINE_TITLE_FIELD } from "./interactions/cardStyles";
 import type { IssueFieldProblem, IssueFields, IssueVerb } from "../../utils/issueApprovalFields";
@@ -35,6 +39,16 @@ function IssueFieldsLayout({
 }: IssueFieldsLayoutProps): ReactElement {
   const { t } = useTranslation();
   const hasTitle = verb === "issue";
+  const title = useApprovalText(
+    editing ? fields.title : undefined,
+    (title) => onChange({ title }),
+    singleLineOutgoingText
+  );
+  const body = useApprovalText(
+    editing ? fields.body : undefined,
+    (body) => onChange({ body }),
+    withoutHiddenCharacters
+  );
   const titleInvalid = problem !== null && TITLE_PROBLEMS.has(problem);
   const bodyInvalid = problem !== null && !titleInvalid;
   // Both fields are described by the live notes (who Send notifies), and an
@@ -73,10 +87,11 @@ function IssueFieldsLayout({
           type="text"
           className={INLINE_TITLE_FIELD}
           dir="auto"
-          value={fields.title}
-          onChange={(event) => onChange({ title: singleLine(event.target.value) })}
+          value={title.value}
+          onChange={title.onChange}
         />
       )}
+      {title.preview}
       <textarea
         aria-label={t(
           hasTitle ? "connectors.approval.issue.bodyLabel" : "connectors.approval.comment.bodyLabel"
@@ -84,9 +99,10 @@ function IssueFieldsLayout({
         {...description(bodyInvalid)}
         className={INLINE_TEXT_FIELD}
         dir="auto"
-        value={fields.body}
-        onChange={(event) => onChange({ body: event.target.value })}
+        value={body.value}
+        onChange={body.onChange}
       />
+      {body.preview}
     </div>
   );
 }

@@ -74,14 +74,24 @@ test("localized dates, percentages and amounts retain their reading order on eve
     "\u{200E}-5\u{200E}%\u{200E}", // ar-AE percent
     "\u{200F}\u{200E}-5.00\u{00A0}\u{200F}$", // he currency
     "\u{061C}-\u{200F}٥٫٠٠\u{00A0}US$", // ar-EG currency
+    "\u{200E}-Rs\u{00A0}500 – Rs\u{00A0}800", // ur-PK signed range
+    "\u{200E}-AED\u{00A0}500.00 – \u{200E}+AED\u{00A0}800.00",
+    "\u{200E}-\u{200E}CA$500.00", // ur-IN qualified symbol
+    "\u{200E}-F\u{202F}CFA\u{00A0}500", // narrow space in the abbreviation
+    "\u{200E}+\u{200E}$CA\u{00A0}۸۰۰٫۰۰", // fa
+    "\u{200E}(AED\u{00A0}۵۰۰٫۰۰)", // fa accounting negative
+    "\u{200E}+\u{061C}800.00\u{00A0}د.إ.\u{200F}", // ar-AE accounting positive
+    "\u{200F}\u{200E}-500.00\u{00A0}د.إ.\u{200F}", // ar-AE currency suffix
+    "\u{200F}\u{200E}-500.00\u{00A0}\u{200F}\u{200E}CN¥\u{200E}", // he
   ]) {
-    for (const text of [value, `التاريخ ${value}`, `השינוי הוא ${value}`]) {
+    for (const text of [value, `التاريخ ${value}`, `השינוי הוא ${value}`, `تبدیلی ${value}`]) {
       const prepared = withoutHiddenCharacters(text);
       assert.equal(prepared, text);
       assert.equal(withoutHiddenCharacters(prepared), text);
     }
   }
   assert.equal(withoutHiddenCharacters("abc\u{200F}12 1\u{200E}2 3\u{200D}/12"), "abc12 12 3/12");
+  assert.equal(withoutHiddenCharacters("\u{200E}-Rs \u{200E}item 5 \u{200E}CA$"), "-Rs item 5 CA$");
 });
 
 test("single-line fields flatten line breaks and opt in to outgoing text cleanup", async () => {

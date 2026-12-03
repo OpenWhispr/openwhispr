@@ -1,7 +1,8 @@
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { recipientLabel, RIGHT_TO_LEFT } from "../../helpers/connectors/emailCompose";
-import { singleLine } from "../../helpers/connectors/outgoingText";
+import { useApprovalText } from "./useApprovalText";
+import { singleLineOutgoingText } from "../../helpers/connectors/outgoingText";
 import {
   addressEditorText,
   parseAddressList,
@@ -70,6 +71,70 @@ function ResolvedAddresses({ addresses }: { addresses: string[] }): ReactElement
   );
 }
 
+// Chromium's native beforeinput covers both keyboard input and paste.
+// Inserting the line breaks in that edit keeps Undo and Redo intact.
+function attachAddressInput(editor: HTMLTextAreaElement | null) {
+  if (!editor) return;
+  // Chromium otherwise selects the entire list on Undo of a reformatted edit.
+  let restoreSelection: ((event: Event) => void) | undefined;
+  const replaceList = (formatted: string, caret?: number) => {
+    const { value, selectionStart, selectionEnd, selectionDirection } = editor;
+    const restore = () =>
+      editor.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+    const advance = () =>
+      caret === undefined ? restore() : editor.setSelectionRange(caret, caret);
+    editor.select();
+    if (!editor.ownerDocument.execCommand("insertText", false, formatted)) {
+      restore();
+      return false;
+    }
+    advance();
+    restoreSelection = (event) => {
+      const { inputType } = event as InputEvent;
+      if (inputType === "historyUndo" && editor.value === value) restore();
+      if (inputType === "historyRedo" && editor.value === formatted) advance();
+    };
+    return true;
+  };
+  const beforeInput = (event: InputEvent) => {
+    if (!event.cancelable || event.isComposing || event.data == null) return;
+    const { value, selectionStart, selectionEnd } = editor;
+    const inserted = event.data.replace(/\r\n?/g, "\n");
+    const prefix = value.slice(0, selectionStart);
+    const suffix = value.slice(selectionEnd);
+    const next = prefix + inserted + suffix;
+    const formatted = addressEditorText(next);
+    if (formatted === next) return;
+
+    // The first RTL letter can also change separators outside the selection.
+    const caret = prefix.length + inserted.length;
+    const insertedText =
+      formatted.startsWith(prefix) && formatted.endsWith(suffix)
+        ? editor.ownerDocument.execCommand(
+            "insertText",
+            false,
+            formatted.slice(prefix.length, caret)
+          )
+        : replaceList(formatted, caret);
+    if (insertedText) event.preventDefault();
+  };
+  // IME edits are not cancellable. Wait for the composition to finish,
+  // then give any new separators their own undoable edit.
+  const compositionEnd = () => {
+    const formatted = addressEditorText(editor.value);
+    if (formatted !== editor.value) replaceList(formatted);
+  };
+  const input = (event: Event) => restoreSelection?.(event);
+  editor.addEventListener("input", input);
+  editor.addEventListener("beforeinput", beforeInput);
+  editor.addEventListener("compositionend", compositionEnd);
+  return () => {
+    editor.removeEventListener("input", input);
+    editor.removeEventListener("beforeinput", beforeInput);
+    editor.removeEventListener("compositionend", compositionEnd);
+  };
+}
+
 // Keep the unparsed text while editing, including a newly typed separator
 // and any pasted display names. Only the parsed addresses reach Send.
 function RecipientEditor({
@@ -92,6 +157,7 @@ function RecipientEditor({
     <>
       <HeaderRow label={label}>
         <textarea
+          ref={attachAddressInput}
           aria-label={label}
           title={t("connectors.approval.email.addressHint")}
           {...validity}
@@ -100,18 +166,14 @@ function RecipientEditor({
           dir="ltr"
           value={text}
           onChange={({ target }) => {
-            const value = addressEditorText(target.value);
-            if (value !== target.value) {
-              const { selectionStart, selectionEnd, selectionDirection } = target;
-              target.value = value;
-              target.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
-            }
-            setText(value);
-            onChange(parseAddressList(value));
+            setText(target.value);
+            onChange(parseAddressList(target.value));
           }}
         />
       </HeaderRow>
-      {(text.includes("<") || addresses.some((address) => recipientLabel(address) !== address)) && (
+      {(text.includes("<") ||
+        RIGHT_TO_LEFT.test(text) ||
+        addresses.some((address) => recipientLabel(address) !== address)) && (
         <ResolvedAddresses addresses={addresses} />
       )}
     </>
@@ -127,6 +189,11 @@ function EmailFieldsEditor({
   onChange,
 }: Omit<EmailApprovalFieldsProps, "editing" | "accountLabel">): ReactElement {
   const { t } = useTranslation();
+  const subject = useApprovalText(
+    fields.subject,
+    (subject) => onChange({ subject }),
+    singleLineOutgoingText
+  );
   const invalid = invalidFields(fields, problems);
   const validity = (isInvalid: boolean): { "aria-invalid"?: true; "aria-describedby"?: string } =>
     isInvalid ? { "aria-invalid": true, "aria-describedby": problemsId } : {};
@@ -154,10 +221,11 @@ function EmailFieldsEditor({
           type="text"
           className={cn(INLINE_FIELD, "font-medium")}
           dir="auto"
-          value={fields.subject}
-          onChange={(event) => onChange({ subject: singleLine(event.target.value) })}
+          value={subject.value}
+          onChange={subject.onChange}
         />
       </HeaderRow>
+      {subject.preview}
     </>
   );
 }

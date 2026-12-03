@@ -27,6 +27,8 @@ import {
   salesforceOutcomeKey,
 } from "../../utils/salesforceApprovalFields";
 import { SalesforceApprovalFields } from "./SalesforceApprovalFields";
+import { useApprovalText } from "./useApprovalText";
+import { singleLine, withoutHiddenCharacters } from "../../helpers/connectors/outgoingText";
 import { EmailApprovalFields } from "./EmailApprovalFields";
 import { IssueApprovalFields } from "./IssueApprovalFields";
 import { ConnectRow } from "./interactions/ConnectionCard";
@@ -48,6 +50,7 @@ function BodyField({
   editing,
   label,
   invalidBecause,
+  preserveText,
   onChange,
 }: {
   value: string;
@@ -55,18 +58,27 @@ function BodyField({
   label: string;
   /** The id of the text saying why Send is blocked, when the body is the reason. */
   invalidBecause?: string;
+  preserveText: boolean;
   onChange: (value: string) => void;
 }): ReactElement {
+  const body = useApprovalText(
+    editing ? value : undefined,
+    onChange,
+    preserveText ? (text) => text : withoutHiddenCharacters
+  );
   return editing ? (
-    <textarea
-      data-approval-field="body"
-      aria-label={label}
-      {...(invalidBecause ? { "aria-invalid": true, "aria-describedby": invalidBecause } : {})}
-      dir="auto"
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      className={INLINE_TEXT_FIELD}
-    />
+    <>
+      <textarea
+        data-approval-field="body"
+        aria-label={label}
+        {...(invalidBecause ? { "aria-invalid": true, "aria-describedby": invalidBecause } : {})}
+        dir="auto"
+        value={body.value}
+        onChange={body.onChange}
+        className={INLINE_TEXT_FIELD}
+      />
+      {body.preview}
+    </>
   ) : (
     <p
       className="whitespace-pre-wrap break-words leading-6 text-foreground agent:leading-snug"
@@ -184,6 +196,11 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
   const setBody = (value: string) =>
     updateApprovalDraft(entry.key, draft.fields ? { fields: { body: value } } : { body: value });
 
+  const title = useApprovalText(
+    editing ? draft.title : undefined,
+    (title) => updateApprovalDraft(entry.key, { title }),
+    singleLine
+  );
   const header = emailFields ? (
     <EmailApprovalFields
       fields={emailFields}
@@ -274,15 +291,17 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
             aria-label={t("connectors.approval.titleLabel")}
             className={INLINE_TITLE_FIELD}
             dir="auto"
-            value={draft.title}
-            onChange={(event) => updateApprovalDraft(entry.key, { title: event.target.value })}
+            value={title.value}
+            onChange={title.onChange}
           />
         ) : (
           <p className="mb-1 font-medium" dir="auto">
             {draft.title}
           </p>
         ))}
+      {title.preview}
       <BodyField
+        preserveText={entry.connectorId === "salesforce"}
         value={body}
         editing={editing}
         label={t(

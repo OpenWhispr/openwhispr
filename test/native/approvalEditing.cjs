@@ -1,0 +1,104 @@
+// Run with: npx electron test/native/approvalEditing.cjs
+// A synthetic DOM cannot reproduce Chromium's editing history or caret movement.
+const { app, BrowserWindow } = require("electron");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { buildRawMessage } = require("../../src/helpers/connectors/gmailMime");
+const { decodeMessage, header } = require("../helpers/connectors/gmailFixtures");
+
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), "approval-editing-"));
+app.setPath("userData", temp);
+app.on("quit", () => fs.rmSync(temp, { recursive: true, force: true }));
+
+async function check() {
+  const { build } = await import("vite");
+  await build({
+    configFile: false,
+    logLevel: "error",
+    publicDir: false,
+    define: { "process.env.NODE_ENV": '"production"' },
+    build: {
+      outDir: temp,
+      emptyOutDir: false,
+      lib: {
+        entry: path.join(__dirname, "approvalEditingRenderer.mjs"),
+        name: "card",
+        formats: ["iife"],
+        fileName: () => "card.js",
+      },
+    },
+  });
+  const page = path.join(temp, "index.html");
+  fs.writeFileSync(page, '<meta charset="utf-8"><main></main><script src="./card.js"></script>');
+  const win = new BrowserWindow({ show: false, webPreferences: { backgroundThrottling: false } });
+  const contents = win.webContents;
+  contents.session.webRequest.onBeforeRequest(({ url }, done) =>
+    done({ cancel: !url.startsWith("file:") && !url.startsWith("data:") })
+  );
+  await win.loadFile(page);
+  const run = (code) => contents.executeJavaScript(code);
+  const focus = (selector) =>
+    run(
+      `window.field = document.querySelector(${JSON.stringify(selector)}); field.focus(); field.select()`
+    );
+  const draft = () => run("window.draft()");
+
+  await focus("textarea");
+  await run("field.setSelectionRange(field.value.length,field.value.length)");
+  await contents.insertText(", مريم <maryam@example.com>");
+  assert.deepEqual((await draft()).to, ["original@example.org", "maryam@example.com"]);
+  contents.undo();
+  assert.deepEqual((await draft()).to, ["original@example.org"]);
+  contents.redo();
+  assert.deepEqual((await draft()).to, ["original@example.org", "maryam@example.com"]);
+  contents.undo();
+
+  await focus('textarea[aria-label="connectors.approval.email.ccLabel"]');
+  await contents.insertText("aviv@דוגמה.ישראל; 123@example.com;");
+  assert.match(await run("field.value"), /ישראל\n/);
+  contents.undo();
+  assert.deepEqual((await draft()).cc, ["friend@example.net"]);
+  contents.redo();
+  assert.deepEqual((await draft()).cc, ["aviv@דוגמה.ישראל", "123@example.com"]);
+  contents.undo();
+
+  await focus("[data-approval-field=subject]");
+  await contents.insertText("Co\u00adoperation\u2028meeting");
+  assert.equal((await draft()).subject, "Cooperation meeting");
+  assert.ok(await run('document.body.innerText.includes("Cooperation meeting")'));
+  contents.undo();
+  assert.equal((await draft()).subject, "Recap");
+  contents.redo();
+  assert.equal((await draft()).subject, "Cooperation meeting");
+
+  await focus("[data-approval-field=body]");
+  const day = await run("field.value.indexOf('3')");
+  await run(`field.setSelectionRange(${day},${day + 1}); document.execCommand('delete')`);
+  assert.equal(await run("field.selectionStart"), day);
+  await contents.insertText("4");
+  assert.equal((await draft()).body, "التاريخ 4\u200f/12\u200f/2026");
+
+  await run("window.approve()");
+  const committed = await run("window.committed");
+  const message = decodeMessage(buildRawMessage({ from: "me@example.org", ...committed }).raw);
+  assert.equal(header(message, "To"), "To: original@example.org");
+  assert.equal(header(message, "Cc"), "Cc: friend@example.net");
+  assert.equal(header(message, "Subject"), "Subject: Cooperation meeting");
+  assert.equal(message.body, "التاريخ 4\u200f/12\u200f/2026");
+}
+
+app
+  .whenReady()
+  .then(check)
+  .then(
+    () => {
+      console.log("Approval edit history, caret and Gmail payload passed");
+      app.quit();
+    },
+    (error) => {
+      console.error(error);
+      app.exit(1);
+    }
+  );

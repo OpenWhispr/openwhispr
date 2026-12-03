@@ -338,3 +338,24 @@ test("a stripped display name shows the addresses the email will go to", async (
   assert.deepEqual(draftFields().to, ["dana@acme.test"]);
   assert.ok(sendsTo(), "the resolved addresses are shown");
 });
+
+test("partial date edits keep their marks and the preview shows exactly what Send commits", async (t) => {
+  const { container, draftFields, calls, toolResult } = await mountEmailCard(t);
+  const subject = field(container, "subjectLabel");
+  const body = field(container, "bodyLabel");
+  const date = "التاريخ 3\u200f/12\u200f/2026";
+  await React.act(async () => type(body, date));
+  await React.act(async () => type(body, date.replace("3", "")));
+  assert.equal(body.value, date.replace("3", ""));
+  await React.act(async () => type(body, body.value.replace(" ", " 4")));
+  assert.equal(draftFields().body, date.replace("3", "4"));
+
+  const pasted = "Co\u00adoperation\u2028meeting";
+  await React.act(async () => type(subject, pasted));
+  assert.equal(subject.value, pasted);
+  assert.ok(container.textContent.includes("Cooperation meeting"));
+  await React.act(async () => click(button(container, "connectors.approval.send")));
+  await toolResult();
+  assert.equal(calls.commit[0].edits.subject, "Cooperation meeting");
+  assert.equal(calls.commit[0].edits.body, date.replace("3", "4"));
+});
