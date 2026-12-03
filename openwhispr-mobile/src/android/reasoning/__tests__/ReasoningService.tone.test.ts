@@ -78,3 +78,31 @@ describe('provider cleanup prompt with a kind of app', () => {
     expect(systemPrompt).not.toContain('personal chat message');
   });
 });
+
+describe("the Assistant's Cloud requests carry the workspace's assistant switch", () => {
+  it('marks an Assistant request as one, so the API applies features.agentEnabled', async () => {
+    await ReasoningService.processText({
+      text: 'reply yes',
+      systemPrompt: 'assistant',
+      requestPurpose: 'agent',
+    });
+    expect((mockPost.mock.calls[0][1] as Record<string, unknown>).requestPurpose).toBe('agent');
+  });
+
+  it('leaves cleanup unmarked', async () => {
+    await ReasoningService.processText({ text: 'hi', language: 'en' });
+    expect((mockPost.mock.calls[0][1] as Record<string, unknown>).requestPurpose).toBeUndefined();
+  });
+
+  it('says the organization turned it off when the API refuses it', async () => {
+    mockPost.mockRejectedValueOnce(
+      Object.assign(new Error('Agent features are turned off by your organization.'), {
+        status: 403,
+        code: 'POLICY_FEATURE_BLOCKED',
+      }),
+    );
+    await expect(
+      ReasoningService.processText({ text: 'x', systemPrompt: 'a', requestPurpose: 'agent' }),
+    ).rejects.toThrow('Agent features are turned off by your organization.');
+  });
+});

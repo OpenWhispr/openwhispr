@@ -6,6 +6,7 @@ import {
 import { useConfigStore } from '@/android/store/useConfigStore';
 import { AndroidDictation } from '../../../modules/android-dictation/src';
 import type { SettingsKey } from './strings';
+import { assistantOffByWorkspace } from '@/android/lib/assistantPolicy';
 
 const KEY = 'android-bubble-appearance-v1';
 export const BUBBLE_SIZE = { min: 48, max: 80 };
@@ -69,14 +70,21 @@ function savedAssistant(): boolean {
  */
 export const useBubbleAssistant = create<{ on: boolean }>(() => ({ on: savedAssistant() }));
 
+/**
+ * What a hold does on the bubble: the menu while the switch is on, hold to talk when it is off or a
+ * managed workspace has turned the assistant off. The switch itself stays as the user left it.
+ */
+export function bubbleHoldAction(): 'menu' | 'talk' {
+  return useBubbleAssistant.getState().on && !assistantOffByWorkspace() ? 'menu' : 'talk';
+}
+
 /** Saves the switch and tells the running bubble, which keeps it for its next start. */
 export function setBubbleAssistant(on: boolean) {
   useBubbleAssistant.setState({ on });
-  const holdAction = on ? 'menu' : 'talk';
   try {
-    localStorage.setItem(HOLD_KEY, holdAction);
+    localStorage.setItem(HOLD_KEY, on ? 'menu' : 'talk');
   } catch {
     // The native side keeps its own copy; this one only feeds the screen.
   }
-  AndroidDictation?.setMenuContext?.({ holdAction });
+  AndroidDictation?.setMenuContext?.({ holdAction: bubbleHoldAction() });
 }

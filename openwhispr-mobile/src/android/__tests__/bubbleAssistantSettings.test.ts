@@ -10,6 +10,10 @@ jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: { getState: () => ({ config: {}, updateConfig: mockUpdateConfig }) },
 }));
 jest.mock('@/android/store/useConfigStore', () => jest.requireMock('@/store/useConfigStore'));
+let mockAssistantOff = false;
+jest.mock('@/android/lib/assistantPolicy', () => ({
+  assistantOffByWorkspace: () => mockAssistantOff,
+}));
 
 import {
   DEFAULT_TRANSLATE_TARGET,
@@ -132,5 +136,15 @@ describe('the Assistant switch', () => {
     expect(localStorage.getItem('android-bubble-hold-v1')).toBe('talk');
     setBubbleAssistant(true);
     expect(mockSetMenuContext).toHaveBeenLastCalledWith({ holdAction: 'menu' });
+  });
+
+  it("keeps hold to talk while the workspace has the assistant off, and keeps the user's choice", () => {
+    mockAssistantOff = true;
+    const { setBubbleAssistant, bubbleHoldAction } = load();
+    setBubbleAssistant(true);
+    expect(mockSetMenuContext).toHaveBeenLastCalledWith({ holdAction: 'talk' });
+    expect(localStorage.getItem('android-bubble-hold-v1')).toBe('menu');
+    mockAssistantOff = false;
+    expect(bubbleHoldAction()).toBe('menu');
   });
 });

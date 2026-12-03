@@ -150,6 +150,9 @@ export interface ReasoningRequest {
   // as dictated words.
   agentName?: string;
   routing?: ReasoningRoutingOptions;
+  // "agent" for the bubble's Assistant, Translate and Edit selection, so OpenWhispr Cloud applies a
+  // workspace's "assistant off" switch to them (403 POLICY_FEATURE_BLOCKED) as it does on desktop.
+  requestPurpose?: 'agent';
 }
 
 export interface ReasoningResponse {

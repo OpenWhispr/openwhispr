@@ -400,7 +400,12 @@ describe('the Assistant task on Processing', () => {
         jest.fn(),
       );
       expect(ReasoningService.processText).toHaveBeenCalledWith(
-        expect.objectContaining({ inferenceRoute: agentRoute, inferenceScope: 'agent' }),
+        // requestPurpose lets OpenWhispr Cloud apply a workspace's "assistant off" switch.
+        expect.objectContaining({
+          inferenceRoute: agentRoute,
+          inferenceScope: 'agent',
+          requestPurpose: 'agent',
+        }),
       );
     },
   );

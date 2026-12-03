@@ -10,6 +10,7 @@ import { settingsLookFor, useSettingsLook } from './look';
 import { makeStyles } from '../ThemeProvider';
 import { useSettingsT, type SettingsKey } from './strings';
 import { setBubbleAssistant, useBubbleAssistant } from './bubbleAppearance';
+import { useAssistantOffByWorkspace } from '@/android/lib/assistantPolicy';
 import { currentTranslateTarget } from './translateLanguages';
 
 // The listening bubble's three logo bars at rest (BubbleFace): 5 wide, 10 apart, 9 / 20 / 9 on a
@@ -84,14 +85,16 @@ function MenuPreview({ language }: { language: string }) {
 /**
  * Settings › Bubble › Assistant. On, holding the bubble opens its menu (Assistant, Translate, Edit
  * selection); off, a hold is hold to talk and the page shows only the graphic and the switch. The
- * assistant's model is a task on Processing; its look follows Size & look.
+ * assistant's model is a task on Processing; its look follows Size & look. A managed workspace that
+ * turned the assistant off shows the switch off and locked, and leaves the saved choice alone.
  */
 export default function BubbleAssistantScreen() {
   const t = useSettingsT();
   const styles = useStyles();
   const settings = useSettings();
   const { edgeCard: cardStyle } = useSettingsLook();
-  const on = useBubbleAssistant((s) => s.on);
+  const offByWorkspace = useAssistantOffByWorkspace();
+  const on = useBubbleAssistant((s) => s.on) && !offByWorkspace;
   const target = currentTranslateTarget(useConfigStore((s) => s.config?.androidTranslationTarget));
   return (
     <SettingsPage title={t('assistant')}>
@@ -100,9 +103,16 @@ export default function BubbleAssistantScreen() {
         <View style={styles.switchRow}>
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={settings.rowTitle}>{t('assistant')}</Text>
-            <Text style={settings.subtitle}>{t('assistantSwitchBody')}</Text>
+            <Text style={settings.subtitle}>
+              {t(offByWorkspace ? 'backupOrganization' : 'assistantSwitchBody')}
+            </Text>
           </View>
-          <Toggle label={t('assistant')} value={on} onValueChange={setBubbleAssistant} />
+          <Toggle
+            label={t('assistant')}
+            value={on}
+            onValueChange={setBubbleAssistant}
+            disabled={offByWorkspace}
+          />
         </View>
       </View>
       {on && (

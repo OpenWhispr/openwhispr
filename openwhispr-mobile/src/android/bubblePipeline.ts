@@ -21,6 +21,13 @@ import { snapshotTranscriptionJob } from '@/lib/inferenceRouting';
 import { requiresRealAccount } from '@/android/lib/accountAccess';
 import { useAuthStore } from '@/android/store/useAuthStore';
 import { useConfigStore } from '@/android/store/useConfigStore';
+import { AppState } from 'react-native';
+import {
+  ASSISTANT_OFF_BY_WORKSPACE,
+  refreshAssistantPolicy,
+  subscribeAssistantPolicy,
+} from '@/android/lib/assistantPolicy';
+import { bubbleHoldAction, useBubbleAssistant } from './settings/bubbleAppearance';
 import { usePracticeSession } from './practiceSession';
 import { bootAppData } from './appData';
 import { useAccountData } from './accountData';
@@ -52,6 +59,13 @@ async function dictationJob(
     dlog.warn('pipe', 'job.blocked', { run, why: error ? 'account_error' : 'blocked' });
     throw new Error(error ?? i18n.t('bootError'));
   }
+  // The menu is hidden while a workspace has the assistant off, but a menu opened before the policy
+  // arrived can still start one: it never runs, on Cloud or On device.
+  if (mode !== 'dictate' && (await refreshAssistantPolicy())) {
+    dlog.warn('pipe', 'job.blocked', { run, mode, why: 'workspace_policy' });
+    syncBubbleMenu();
+    throw new Error(ASSISTANT_OFF_BY_WORKSPACE);
+  }
   return createAndroidJob(mode, translateTarget(), selection, app, run);
 }
 
@@ -74,7 +88,13 @@ let sentMenu = '';
  * config or sign-in change, so only a changed menu reaches the bubble.
  */
 export function syncBubbleMenu(): void {
-  const context = { translateTarget: translateTarget(), assistantBlock: assistantBlock() };
+  const context = {
+    translateTarget: translateTarget(),
+    assistantBlock: assistantBlock(),
+    // A workspace that turned the assistant off hides the menu: a hold is hold to talk, as with
+    // Settings' Assistant switch off.
+    holdAction: bubbleHoldAction(),
+  };
   const key = JSON.stringify(context);
   if (key === sentMenu) return;
   sentMenu = key;
@@ -264,6 +284,18 @@ export function startBubblePipeline(): void {
   syncBubbleMenu();
   useConfigStore.subscribe(syncBubbleMenu);
   useAuthStore.subscribe(syncBubbleMenu);
+  useBubbleAssistant.subscribe(syncBubbleMenu);
+  subscribeAssistantPolicy(syncBubbleMenu);
+  // The menu reads the policy saved on the phone; fetch it now, on every sign-in change and when the
+  // app comes back, so an admin's switch reaches the bubble without an Assistant take first.
+  void refreshAssistantPolicy();
+  useAuthStore.subscribe((state, previous) => {
+    if (state?.user !== previous?.user || state?.sessionCookie !== previous?.sessionCookie)
+      void refreshAssistantPolicy();
+  });
+  AppState.addEventListener('change', (state) => {
+    if (state === 'active') void refreshAssistantPolicy();
+  });
   // Dictionary's C11: a word fixed in the field the bubble just typed into is learned.
   observeFieldLearning();
   void native.pipelineReady();

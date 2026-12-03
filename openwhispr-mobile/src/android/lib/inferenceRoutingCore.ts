@@ -13,6 +13,7 @@ import type {
   TextInferenceSnapshot,
 } from '@/android/types';
 import { isLocalModelKey, type LocalModelKey } from '@/android/shared/lib/localModelCatalog';
+import { ASSISTANT_OFF_BY_WORKSPACE, assistantOffByWorkspace } from '@/android/lib/assistantPolicy';
 import { cloudAccessFor, unsetSelection, workflowSelection } from '@/lib/aiWorkflows';
 import type { CloudAccess } from '@/lib/inferenceModes';
 
@@ -155,6 +156,11 @@ export function createInferenceRouting(routingPolicy?: InferenceRoutingPolicy) {
     for (const scope of scopes) {
       const routeKey = scope === 'cleanup' ? 'cleanupRoute' : 'agentRoute';
       const errorKey = scope === 'cleanup' ? 'cleanupUnavailable' : 'agentUnavailable';
+      // A workspace that turned the assistant off: no route, wherever it would have run.
+      if (scope === 'agent' && assistantOffByWorkspace()) {
+        result.agentUnavailable = ASSISTANT_OFF_BY_WORKSPACE;
+        continue;
+      }
       const selection = getInferenceSelection(scope);
       // A transcript made on this iPhone leaves it for cleanup only for the mode saved for cleanup,
       // or in Local Mode with nothing saved, for OpenWhispr Cloud when the account can

@@ -335,6 +335,7 @@ export async function processAndroidAudio(
             ? buildSelectionEditUserPrompt(output.originalText, job.selection)
             : output.originalText,
         systemPrompt: androidActionPrompt(job.mode, job.target, senderFirstName()),
+        requestPurpose: 'agent',
         inferenceScope: assistant.scope,
         inferenceRoute: assistant.route,
         // A saved Assistant task runs where the user put it (Processing); one that follows Text
