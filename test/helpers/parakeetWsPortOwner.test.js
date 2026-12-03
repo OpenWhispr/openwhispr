@@ -1,0 +1,110 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const ParakeetWsServer = require("../../src/helpers/parakeetWsServer");
+
+// sherpa-onnx's websocket servers listen on 0.0.0.0 with SO_REUSEADDR and take no
+// address option. Windows lets another process listen on 127.0.0.1 at the same
+// port beside such a listener and take its loopback connections. Linux allows the
+// same sharing only between sockets of one account that both ask for SO_REUSEPORT,
+// which is how these tests set it up: a second process listening beside the
+// stand-in must stop the server from being used.
+const linuxOnly = {
+  skip: process.platform !== "linux" && "shares the port with SO_REUSEPORT (Linux)",
+};
+
+const STAND_IN = `
+const fs = require("node:fs");
+const net = require("node:net");
+const { spawn } = require("node:child_process");
+const portArg = process.argv.find((arg) => arg.startsWith("--port="));
+const port = Number(portArg.slice("--port=".length));
+fs.appendFileSync(process.env.STAND_IN_SPAWNS, process.argv.slice(2).join(" ") + "\\n");
+const listen = () =>
+  net.createServer(() => {}).listen({ port, host: "0.0.0.0", reusePort: true }, () => {
+    process.stderr.write("Listening on: " + port + "\\n");
+  });
+if (process.env.STAND_IN_SHARE_PORT === "1") {
+  // Another process, listening on the loopback address at the same port
+  const other = spawn(
+    process.execPath,
+    [
+      "-e",
+      'require("node:net").createServer(() => {}).listen({ port: ' + port +
+        ', host: "127.0.0.1", reusePort: true }, () => process.stdout.write("up\\\\n"))',
+    ],
+    { stdio: ["ignore", "pipe", "ignore"] }
+  );
+  other.stdout.once("data", listen);
+  process.on("SIGTERM", () => {
+    other.kill("SIGKILL");
+    process.exit(0);
+  });
+} else {
+  listen();
+}
+`;
+
+function setUp(t, { sharePort = false } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "parakeet-port-owner-"));
+  const script = path.join(dir, "stand-in.js");
+  fs.writeFileSync(script, STAND_IN);
+  const spawnLog = path.join(dir, "spawns.log");
+  fs.writeFileSync(spawnLog, "");
+  const binary = path.join(dir, "sherpa-onnx-ws");
+  fs.writeFileSync(
+    binary,
+    `#!/bin/sh\nSTAND_IN_SPAWNS="${spawnLog}" STAND_IN_SHARE_PORT=${sharePort ? 1 : 0} exec "${process.execPath}" "${script}" "$@"\n`,
+    { mode: 0o755 }
+  );
+  const modelDir = path.join(dir, "orukeet-v0.1.0");
+  fs.mkdirSync(modelDir);
+  fs.writeFileSync(path.join(modelDir, "bpe.vocab"), "▁s\t-1.0\n");
+
+  const server = new ParakeetWsServer();
+  server.getWsBinaryPath = () => binary;
+  // The stand-in speaks no websocket
+  server._warmUp = async () => {};
+  t.after(async () => {
+    await server.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const spawns = () => fs.readFileSync(spawnLog, "utf8").split("\n").filter(Boolean);
+  return { server, modelDir, spawns };
+}
+
+test("a server alone on its port is ready", linuxOnly, async (t) => {
+  const { server, modelDir } = setUp(t);
+
+  await server.start("orukeet-v0.1.0", modelDir, "offline");
+
+  assert.equal(server.ready, true);
+});
+
+test("a server sharing its port with another process is not used", linuxOnly, async (t) => {
+  const { server, modelDir, spawns } = setUp(t, { sharePort: true });
+
+  await assert.rejects(
+    server.start("orukeet-v0.1.0", modelDir, "offline", null, { score: 2, words: ["Kisfeld"] }),
+    { portShared: true }
+  );
+  assert.equal(server.ready, false);
+  assert.equal(server.process, null);
+  // Not retried without the dictionary, which has nothing to do with the port
+  assert.equal(spawns().length, 1);
+});
+
+test("a port whose listener the OS can't name is not used", linuxOnly, async (t) => {
+  const { server, modelDir, spawns } = setUp(t);
+  server._checkPortOwner = async () => "unknown";
+
+  await assert.rejects(server.start("orukeet-v0.1.0", modelDir, "offline"), {
+    portOwnerUnverified: true,
+  });
+  assert.equal(server.ready, false);
+  assert.equal(server.process, null);
+  assert.equal(spawns().length, 1);
+});

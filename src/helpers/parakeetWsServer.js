@@ -15,6 +15,10 @@ const {
   gracefulStopProcess,
   getAvailableParallelism,
 } = require("../utils/serverUtils");
+const {
+  getPortListenerOwnership,
+  portOwnerUnverifiedError,
+} = require("../utils/portListenerOwner");
 const { getSafeTempDir } = require("./safeTempDir");
 const { createAbortError } = require("./abortError");
 const sidecarPidFile = require("./sidecarPidFile");
@@ -235,6 +239,8 @@ class ParakeetWsServer {
         } catch (error) {
           stopSignal.throwIfAborted();
           if (!hotwords || isLocalModelPolicyRefusal(error)) throw error;
+          // The dictionary has nothing to do with who listens on the port
+          if (error.portOwnerUnverified || error.portShared) throw error;
           // A dictionary sherpa cannot read must not cost local transcription.
           debugLogger.warn("parakeet-ws failed to start with hotwords, starting without them", {
             error: error.message,
@@ -392,11 +398,16 @@ class ParakeetWsServer {
         readyResolve(false);
       });
 
-      await this._waitForReady(
-        readyFromStderr,
-        () => ({ stderr: stderrBuffer, exitCode }),
-        stopSignal
-      );
+      try {
+        await this._waitForReady(
+          readyFromStderr,
+          () => ({ stderr: stderrBuffer, exitCode }),
+          stopSignal
+        );
+      } catch (error) {
+        if (error.portOwnerUnverified || error.portShared) await this._stopProcess();
+        throw error;
+      }
       stopSignal.throwIfAborted();
     } finally {
       // sherpa loads the words once. Remove the directory even if writing or spawning failed.
@@ -460,8 +471,30 @@ class ParakeetWsServer {
       throw new Error(`parakeet-ws process died during startup${details ? `: ${details}` : ""}`);
     }
 
+    // sherpa-onnx listens on every IPv4 address (0.0.0.0) with SO_REUSEADDR and
+    // has no option to change that. Where the OS lets another process listen on
+    // the same port beside it (Windows lets a more specific address share a
+    // wildcard listener), that process would get our loopback connections, so
+    // the port must have no listener but this child.
+    const owner = await this._checkPortOwner();
+    stopSignal.throwIfAborted();
+    if (owner === "unknown") throw portOwnerUnverifiedError("parakeet-ws");
+    if (owner !== "child") {
+      debugLogger.warn("parakeet-ws port is shared with another process", { port: this.port });
+      throw Object.assign(new Error("parakeet-ws shares its port with another process"), {
+        portShared: true,
+      });
+    }
+
     this.ready = true;
     debugLogger.debug("parakeet-ws ready", { startupTimeMs: Date.now() - startTime });
+  }
+
+  // Who listens on the server's port (see getPortListenerOwnership)
+  _checkPortOwner() {
+    const child = this.process;
+    if (!child) return Promise.resolve("none");
+    return getPortListenerOwnership(this.port, child.pid);
   }
 
   _isProcessAlive() {
