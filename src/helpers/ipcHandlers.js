@@ -8061,7 +8061,7 @@ class IPCHandlers {
         } = require("@aws-sdk/client-bedrock");
         const { normalizeBedrockCatalog } = require("./bedrockCatalog");
 
-        const region = runtime.enterprise.bedrockRegion || "us-east-1";
+        const region = require("./cloudRegions").bedrockRegion(runtime.enterprise.bedrockRegion);
         let credentials;
         if (runtime.enterprise.managedCredentialProvider) {
           credentials = runtime.enterprise.managedCredentialProvider;
