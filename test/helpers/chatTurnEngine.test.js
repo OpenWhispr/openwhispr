@@ -47,7 +47,6 @@ async function setup(t, { electronAPI, initialStorage, options } = {}) {
     }
   );
   return {
-    vite,
     engine,
     service,
     vite,
