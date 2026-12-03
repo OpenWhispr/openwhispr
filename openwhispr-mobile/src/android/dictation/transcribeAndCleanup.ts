@@ -71,14 +71,13 @@ function rawTranscriptResult(transcription: TranscriptionResponse): DictationPro
   };
 }
 
-// The pinned route decides where cleanup runs: a local job pins a local one unless the mode saved
-// for cleanup, or Local Mode's Cloud default, sends it off this iPhone (snapshotTextInference).
-// Whether a pinned On-Device cleanup still runs is read live, like cleanupEnabled. Apart from a
-// saved On-Device cleanup, the local route is pinned only without an account, so it is read as one.
+// The pinned route decides where cleanup runs: a transcript made on this phone is cleaned where
+// Text cleanup is set to run, Cloud, a key or On device (androidRoutingPolicy.keepTextLocal), as
+// its Processing row shows. With nothing saved the route is pinned on the phone. Whether a pinned
+// On-device cleanup still runs is read live, like cleanupEnabled.
 function cleansLocalTranscript(request: TranscriptionRequest): boolean {
   if (!request.cleanupRoute) return false;
-  if (request.cleanupRoute.mode !== 'local')
-    return Platform.OS !== 'android' || request.cleanupRoute.mode === 'providers';
+  if (request.cleanupRoute.mode !== 'local') return true;
   return cleanupRunsOnDevice(
     useConfigStore.getState().config,
     useProcessingModeStore.getState().activeMode,
@@ -261,8 +260,8 @@ async function runSerialTranscribeAndCleanup(
 
   if (transcriptionOnly(lifecycle)) return rawTranscriptResult(transcription);
 
-  // A transcript made on this iPhone leaves it only for the cleanup route pinned for it;
-  // otherwise it is cleaned by On-Device cleanup or not at all.
+  // A transcript made on this phone leaves it only for the cleanup route pinned for it;
+  // otherwise it is cleaned On device or not at all.
   if (transcription.provider === 'local' && !cleansLocalTranscript(request)) {
     dlog.info('clean', 'skipped', { run: lifecycle.run, why: 'local_transcript' });
     return rawTranscriptResult(transcription);
