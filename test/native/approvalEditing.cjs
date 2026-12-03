@@ -44,33 +44,67 @@ async function check() {
       `window.field = document.querySelector(${JSON.stringify(selector)}); field.focus(); field.select()`
     );
   const draft = () => run("window.draft()");
+  // Run the native commands synchronously in the renderer so each history
+  // event has been handled before reading the draft.
+  const undo = () => run("document.execCommand('undo')");
+  const redo = () => run("document.execCommand('redo')");
+
+  // Each first RTL insertion reformats an existing comma-separated list.
+  // Walking back through both replacements must restore the earlier caret.
+  const original = "original@example.org, lee@example.net";
+  const append = ", مريم <maryam@example.com>";
+  await focus("textarea");
+  await contents.insertText(original);
+  await contents.insertText(append);
+  await run("field.select()");
+  await contents.insertText("bob@example.org, lea@example.net");
+  await contents.insertText(append);
+  await undo();
+  await undo();
+  await undo();
+  assert.equal(await run("field.value"), original);
+  assert.deepEqual(await run("[field.selectionStart, field.selectionEnd]"), [
+    original.length,
+    original.length,
+  ]);
+  await redo();
+  assert.equal((await draft()).to.length, 3);
+  await undo();
+  await contents.insertText(", sam@example.org");
+  await run("window.approve()");
+  assert.deepEqual(await run("window.committed.to"), [
+    "original@example.org",
+    "lee@example.net",
+    "sam@example.org",
+  ]);
+  await win.loadFile(page);
 
   await focus("textarea");
   await run("field.setSelectionRange(field.value.length,field.value.length)");
   await contents.insertText(", مريم <maryam@example.com>");
   assert.deepEqual((await draft()).to, ["original@example.org", "maryam@example.com"]);
-  contents.undo();
+  await undo();
   assert.deepEqual((await draft()).to, ["original@example.org"]);
-  contents.redo();
+  await redo();
   assert.deepEqual((await draft()).to, ["original@example.org", "maryam@example.com"]);
-  contents.undo();
+  await undo();
 
   await focus('textarea[aria-label="connectors.approval.email.ccLabel"]');
   await contents.insertText("aviv@דוגמה.ישראל; 123@example.com;");
   assert.match(await run("field.value"), /ישראל\n/);
-  contents.undo();
+  await undo();
   assert.deepEqual((await draft()).cc, ["friend@example.net"]);
-  contents.redo();
+  await redo();
   assert.deepEqual((await draft()).cc, ["aviv@דוגמה.ישראל", "123@example.com"]);
-  contents.undo();
+  await undo();
 
   await focus("[data-approval-field=subject]");
   await contents.insertText("Co\u00adoperation\u2028meeting");
   assert.equal((await draft()).subject, "Cooperation meeting");
   assert.ok(await run('document.body.innerText.includes("Cooperation meeting")'));
-  contents.undo();
+  await undo();
   assert.equal((await draft()).subject, "Recap");
-  contents.redo();
+  await redo();
   assert.equal((await draft()).subject, "Cooperation meeting");
 
   await focus("[data-approval-field=body]");

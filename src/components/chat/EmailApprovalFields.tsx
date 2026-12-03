@@ -76,7 +76,9 @@ function ResolvedAddresses({ addresses }: { addresses: string[] }): ReactElement
 function attachAddressInput(editor: HTMLTextAreaElement | null) {
   if (!editor) return;
   // Chromium otherwise selects the entire list on Undo of a reformatted edit.
-  let restoreSelection: ((event: Event) => void) | undefined;
+  const history: { from: string; to: string; undo: () => void; redo: () => void }[] = [];
+  let position = 0;
+  let previous = editor.value;
   const replaceList = (formatted: string, caret?: number) => {
     const { value, selectionStart, selectionEnd, selectionDirection } = editor;
     const restore = () =>
@@ -89,11 +91,8 @@ function attachAddressInput(editor: HTMLTextAreaElement | null) {
       return false;
     }
     advance();
-    restoreSelection = (event) => {
-      const { inputType } = event as InputEvent;
-      if (inputType === "historyUndo" && editor.value === value) restore();
-      if (inputType === "historyRedo" && editor.value === formatted) advance();
-    };
+    history.push({ from: value, to: formatted, undo: restore, redo: advance });
+    position = history.length;
     return true;
   };
   const beforeInput = (event: InputEvent) => {
@@ -124,7 +123,28 @@ function attachAddressInput(editor: HTMLTextAreaElement | null) {
     const formatted = addressEditorText(editor.value);
     if (formatted !== editor.value) replaceList(formatted);
   };
-  const input = (event: Event) => restoreSelection?.(event);
+  // Only full-list replacements need help with selection. Match both sides
+  // of the edit so unrelated native Undo/Redo steps keep their own caret.
+  const input = (event: Event) => {
+    const { inputType } = event as InputEvent;
+    const current = editor.value;
+    if (inputType === "historyUndo") {
+      const edit = history[position - 1];
+      if (edit?.to === previous && edit.from === current) {
+        position--;
+        edit.undo();
+      }
+    } else if (inputType === "historyRedo") {
+      const edit = history[position];
+      if (edit?.from === previous && edit.to === current) {
+        position++;
+        edit.redo();
+      }
+    } else {
+      history.length = position;
+    }
+    previous = current;
+  };
   editor.addEventListener("input", input);
   editor.addEventListener("beforeinput", beforeInput);
   editor.addEventListener("compositionend", compositionEnd);
