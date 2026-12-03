@@ -335,7 +335,9 @@ export default function DictionaryScreen() {
     <View className="flex-1 bg-systemBackground">
       <TabScreenHeader title="Dictionary" />
 
-      <ModeToggle mode={mode} onChange={setMode} />
+      <View style={readableColumn}>
+        <ModeToggle mode={mode} onChange={setMode} />
+      </View>
 
       {mode === 'snippets' ? (
         <SnippetsView />

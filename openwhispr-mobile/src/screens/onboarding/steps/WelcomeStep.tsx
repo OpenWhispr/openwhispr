@@ -1,6 +1,12 @@
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
 import { useEffect } from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import {
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { AnimatedKeyboardPreview } from '@/components/onboarding/AnimatedKeyboardPreview';
 import { SystemIcon } from '@/components/ui/SystemIcon';
@@ -9,6 +15,15 @@ import { Text } from '@/components/ui/Text';
 const WELCOME_VIDEO = require('../../../../assets/onboarding/videos/welcome-setup.mp4');
 const WELCOME_VIDEO_ASPECT_RATIO = 720 / 630;
 const WELCOME_VIDEO_START_DELAY_MS = 500;
+// The video's share of the window height. Phones never reach it; the iPhone Duo's
+// inner display, upright or sideways, would otherwise push the title and the
+// trust points off the screen.
+const WELCOME_VIDEO_MAX_HEIGHT_SHARE = 0.42;
+
+/** The widest the welcome video may be so its height stays within its share of the window. */
+export function welcomeVideoMaxWidth(windowHeight: number): number {
+  return Math.round(windowHeight * WELCOME_VIDEO_MAX_HEIGHT_SHARE * WELCOME_VIDEO_ASPECT_RATIO);
+}
 const TRUST_POINTS = [
   'No selling your data',
   'No advertising profile',
@@ -90,6 +105,7 @@ function WelcomeIntroVideo() {
 
 function WelcomeIntroVideoPlayer({ expoVideo }: { expoVideo: ExpoVideoModule }) {
   const { VideoView, useVideoPlayer } = expoVideo;
+  const { height: windowHeight } = useWindowDimensions();
   const player = useVideoPlayer(WELCOME_VIDEO, (videoPlayer) => {
     videoPlayer.loop = true;
     videoPlayer.muted = true;
@@ -115,7 +131,10 @@ function WelcomeIntroVideoPlayer({ expoVideo }: { expoVideo: ExpoVideoModule }) 
   }, [player]);
 
   return (
-    <View className="w-full overflow-hidden rounded-lg" style={styles.videoFrame}>
+    <View
+      className="w-full overflow-hidden rounded-lg"
+      style={[styles.videoFrame, { maxWidth: welcomeVideoMaxWidth(windowHeight) }]}
+    >
       <VideoView
         player={player}
         nativeControls={false}
@@ -129,6 +148,7 @@ function WelcomeIntroVideoPlayer({ expoVideo }: { expoVideo: ExpoVideoModule }) 
 
 const styles = StyleSheet.create({
   videoFrame: {
+    alignSelf: 'center',
     aspectRatio: WELCOME_VIDEO_ASPECT_RATIO,
     shadowColor: '#000000',
     shadowOpacity: 0.08,

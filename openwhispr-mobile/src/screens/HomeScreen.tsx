@@ -526,7 +526,7 @@ export default function HomeScreen() {
         onClose={closeTranscriptModal}
       />
 
-      <View className="px-4" style={{ paddingTop: insets.top + 8 }}>
+      <View className="px-4" style={[readableColumn, { paddingTop: insets.top + 8 }]}>
         <View className="min-h-[44px] flex-row items-center justify-between">
           {/* Private mode is a setting, not a quick switch: Home only shows it's on. */}
           {isPrivateMode ? (
