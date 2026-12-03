@@ -51,7 +51,6 @@ jest.mock('../models', () => ({
 jest.mock('../ui', () => {
   const { View, Pressable, Text } = require('react-native');
   return {
-    Page: View,
     Card: View,
     Row: ({ title, detail, onPress }: { title: string; detail: string; onPress: () => void }) =>
       require('react').createElement(
