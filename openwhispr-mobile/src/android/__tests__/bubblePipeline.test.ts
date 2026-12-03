@@ -6,6 +6,7 @@ import { bootAppData } from '../appData';
 import { useAccountData } from '../accountData';
 import { runHeadlessStartup } from '../headlessStartup';
 import { bubblePipelineTask, startBubblePipeline } from '../bubblePipeline';
+import { cancelLiveDictation, startLiveDictation } from '../dictation/liveDictation';
 
 type Listener = (event?: any) => unknown;
 const mockListeners: Record<string, Listener> = {};
@@ -43,6 +44,10 @@ jest.mock('../accountData', () => ({
   useAccountData: { getState: jest.fn(() => ({ owner: 'user-1', error: null, blocked: false })) },
 }));
 jest.mock('../headlessStartup', () => ({ runHeadlessStartup: jest.fn() }));
+jest.mock('../dictation/liveDictation', () => ({
+  startLiveDictation: jest.fn(),
+  cancelLiveDictation: jest.fn(),
+}));
 let mockRoute: Record<string, unknown> = { agentRoute: { mode: 'openwhispr' } };
 jest.mock('@/lib/inferenceRouting', () => ({ snapshotTranscriptionJob: () => mockRoute }));
 let mockGuest = false;
@@ -188,6 +193,40 @@ it('a retried take runs in the mode it was recorded in', async () => {
     'com.Slack',
     undefined,
   );
+});
+
+describe('live Gemini dictation', () => {
+  it('each take starts its live session once its job is ready, and ends it after processing', async () => {
+    jest
+      .mocked(createAndroidJob)
+      .mockReturnValueOnce({ mode: 'dictate', eventId: 'job-1' } as never);
+    jest.mocked(processAndroidAudio).mockResolvedValueOnce('Hi.');
+    mockListeners.onStart({ selection: '', mode: 'dictate', run: 'd-1' });
+    await flush();
+    expect(startLiveDictation).toHaveBeenCalledWith({ mode: 'dictate', eventId: 'job-1' });
+    mockListeners.onRecording(audio);
+    await flush();
+    expect(cancelLiveDictation).toHaveBeenLastCalledWith('job-1');
+  });
+
+  it('a take cancelled before its job is ready never goes live', async () => {
+    mockListeners.onStart({ selection: '' });
+    mockListeners.onCancel();
+    await flush();
+    expect(cancelLiveDictation).toHaveBeenCalledWith();
+    expect(startLiveDictation).not.toHaveBeenCalled();
+  });
+
+  it('a retry has no recording to stream', async () => {
+    jest.mocked(processAndroidAudio).mockRejectedValueOnce(new Error('Network request failed'));
+    mockListeners.onStart({ selection: '' });
+    mockListeners.onRecording(audio);
+    await flush();
+    jest.mocked(startLiveDictation).mockClear();
+    mockListeners.onRetry({ selection: '' });
+    await flush();
+    expect(startLiveDictation).not.toHaveBeenCalled();
+  });
 });
 
 it('with typing access off, the words go on the clipboard and the tab offers to turn it on', async () => {

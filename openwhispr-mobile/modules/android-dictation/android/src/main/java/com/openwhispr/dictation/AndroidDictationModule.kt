@@ -73,7 +73,7 @@ class AndroidDictationModule : Module() {
   private val themeFade = ThemeFade()
   override fun definition() = ModuleDefinition {
     Name("AndroidDictation")
-    Events("onStart", "onRecording", "onRetry", "onDismiss", "onError", "onCancel", "onOpenResult", "onOpenPlans", "onOpenSignIn", "onOpenModels", "onOpenApp", "onErrorReport", "onStatusChange", "pcm-frame", "pcm-error", "pcm-stopped", "local-meeting-stopped", "local-meeting-error", "onNavigationBarChange", "onFieldEdited", "onLearnedUndo", "onLearnedRedo", "onOpenDictionary")
+    Events("onStart", "onRecording", "onRetry", "onDismiss", "onError", "onCancel", "onOpenResult", "onOpenPlans", "onOpenSignIn", "onOpenModels", "onOpenApp", "onErrorReport", "onStatusChange", "pcm-frame", "dictation-pcm", "pcm-error", "pcm-stopped", "local-meeting-stopped", "local-meeting-error", "onNavigationBarChange", "onFieldEdited", "onLearnedUndo", "onLearnedRedo", "onOpenDictionary")
     OnCreate {
       appContext.reactContext?.let { DebugLog.init(it) }
       DebugLog.event('I', "app", "module.created", "module" to "m$instanceNumber", "since_ms" to DebugLog.processAgeMs())
@@ -354,6 +354,8 @@ class AndroidDictationModule : Module() {
     }
     Function("getRecordingLevel") { recorder?.level ?: 0f }
     Function("getMeetingLevel") { MeetingCaptureService.instance?.level ?: 0f }
+    // The bubble's take [run] goes live: its audio follows as `dictation-pcm` events.
+    Function("streamDictationPcm") { run: String -> DictationService.instance?.streamPcm(run) ?: false }
     AsyncFunction("stopRecording") { cancel: Boolean ->
       val active = recorder ?: error("No recording is active.")
       try { active.stop(cancel) } finally { active.close(); recorder = null }

@@ -105,6 +105,11 @@ interface NativeDictation {
     undone: string;
   }): Promise<boolean>;
   /** [voiceLevel]: getRecordingLevel follows the voice above the room, as the bubble's bars do. */
+  /**
+   * The bubble's take [run] goes live: its audio, from the first word, follows as `dictation-pcm`
+   * events. False when that take isn't recording or its start is no longer held. Missing on older builds.
+   */
+  streamDictationPcm?(run: string): boolean;
   startRecording(voiceLevel?: boolean): Promise<void>;
   stopRecording(cancel: boolean): Promise<Recording>;
   /** Loudness of the in-app recording, 0..1. Missing on builds before the Home recorder. */
@@ -225,6 +230,8 @@ export const dictationEvents = AndroidDictation
       onLearnedRedo: (event: { words: string[] }) => void;
       /** The learned tab's words were tapped: the app opens on the Dictionary. */
       onOpenDictionary: () => void;
+      /** 100 ms of a live take's audio: base64 PCM16, 16 kHz mono (streamDictationPcm). */
+      'dictation-pcm': (event: { run: string; audio: string }) => void;
       'local-meeting-stopped': (event: { noteId: number; captureId: string }) => void;
       'local-meeting-error': (event: {
         noteId: number;

@@ -93,6 +93,13 @@ jest.mock('@/android/lib/keyboardInferenceRoute', () =>
   jest.requireMock('@/lib/keyboardInferenceRoute'),
 );
 
+const mockTakeLive = jest.fn(
+  async (_jobId: string, _signal?: AbortSignal): Promise<string | null> => null,
+);
+jest.mock('@/android/dictation/liveDictation', () => ({
+  takeLiveTranscript: (jobId: string, signal?: AbortSignal) => mockTakeLive(jobId, signal),
+}));
+
 const mockTranscribeWithProvider = transcribeWithProvider as jest.MockedFunction<
   typeof transcribeWithProvider
 >;
@@ -289,4 +296,52 @@ test('BYOK silence clears the recovery entry, since callers discard the audio', 
     }),
   ).rejects.toThrow('No speech detected');
   expect(mockClearRecovery).toHaveBeenCalledWith('recording-7');
+});
+
+describe('Gemini live dictation', () => {
+  const geminiRoute = {
+    mode: 'providers',
+    scope: 'dictation',
+    providerId: 'gemini',
+    modelId: 'gemini-3.5-transcribe',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta',
+    credentialRef: 'provider.gemini',
+  } as const;
+  const transcribe = () =>
+    TranscriptionService.transcribe({
+      audioUri: 'file:///take.wav',
+      provider: 'byok',
+      requestContext: 'keyboard',
+      jobId: 'take-1',
+      inferenceRoute: geminiRoute,
+    });
+  beforeEach(() => {
+    mockResolvedProviderRoute = geminiRoute;
+  });
+
+  test('a take that went live returns its transcript, with no batch request', async () => {
+    mockTakeLive.mockResolvedValueOnce('Live words.');
+    expect(await transcribe()).toMatchObject({
+      text: 'Live words.',
+      provider: 'byok',
+      inferenceRoute: geminiRoute,
+      endpoint: 'gemini',
+    });
+    expect(mockTakeLive).toHaveBeenCalledWith('take-1', undefined);
+    expect(mockTranscribeWithProvider).not.toHaveBeenCalled();
+  });
+
+  test('without a live transcript the saved recording goes to the batch model', async () => {
+    mockTakeLive.mockResolvedValueOnce(null);
+    expect(await transcribe()).toMatchObject({ text: 'Direct provider transcript' });
+    expect(mockTranscribeWithProvider).toHaveBeenCalledWith(
+      expect.objectContaining({ audioUri: 'file:///take.wav', route: geminiRoute }),
+    );
+  });
+
+  test('other providers never ask for a live transcript', async () => {
+    mockResolvedProviderRoute = mockProviderRoute;
+    await transcribe();
+    expect(mockTakeLive).not.toHaveBeenCalled();
+  });
 });
