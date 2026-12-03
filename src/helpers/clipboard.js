@@ -134,15 +134,11 @@ function writeClipboardInRenderer(webContents, text) {
 // write killed early holds the paste back, so it gets the other clipboard tools' 200 ms.
 const WL_COPY_TIMEOUT_MS = 200;
 
-// Linux refuses a single argument of 128 KiB or more (MAX_ARG_STRLEN). Reading stdin
-// costs wl-copy a temp file and a `cat`, so only text that long goes that way, typed so
+// The text goes on stdin, never in the arguments: every account on the machine can
+// read /proc/<pid>/cmdline, and wl-copy's forked child keeps its arguments for as long
+// as it owns the selection (Linux also refuses one of 128 KiB or more). Typed, so
 // wl-copy doesn't run xdg-mime to sniff it.
-const MAX_ARG_BYTES = 128 * 1024;
-
 function spawnWlCopy(flags, text) {
-  if (Buffer.byteLength(text) < MAX_ARG_BYTES) {
-    return spawnSync("wl-copy", [...flags, "--", text], { timeout: WL_COPY_TIMEOUT_MS });
-  }
   return spawnSync("wl-copy", [...flags, "--type", "text/plain"], {
     input: text,
     timeout: WL_COPY_TIMEOUT_MS,
@@ -332,7 +328,7 @@ class ClipboardManager {
   _writeClipboardTextAll(text) {
     if (this._isWayland() && this.commandExists("wl-copy")) {
       try {
-        spawnSync("wl-copy", ["--", text], { timeout: 200 });
+        spawnWlCopy([], text);
       } catch {}
     }
     if (process.platform === "linux" && this.commandExists("xclip")) {
@@ -2310,6 +2306,11 @@ class ClipboardManager {
           let stderr = "";
           let stdout = "";
 
+          if (tool.input !== undefined) {
+            proc.stdin?.on("error", () => {});
+            proc.stdin?.end(tool.input);
+          }
+
           proc.stderr?.on("data", (data) => {
             stderr += data.toString();
           });
@@ -2411,13 +2412,14 @@ class ClipboardManager {
         "clipboard"
       );
       this.safeLog("🔄 Trying xdotool type fallback for terminal...");
+      // On stdin, not in the arguments, which every account can read in /proc/<pid>/cmdline.
       const textToType = clipboard.readText();
       const typeArgs = targetWindowId
-        ? ["windowactivate", "--sync", targetWindowId, "type", "--clearmodifiers", "--", textToType]
-        : ["type", "--clearmodifiers", "--", textToType];
+        ? ["windowactivate", "--sync", targetWindowId, "type", "--clearmodifiers", "--file", "-"]
+        : ["type", "--clearmodifiers", "--file", "-"];
 
       try {
-        const pasteResult = await pasteWith({ cmd: "xdotool", args: typeArgs });
+        const pasteResult = await pasteWith({ cmd: "xdotool", args: typeArgs, input: textToType });
         this.safeLog("✅ Paste successful using xdotool type fallback");
         debugLogger.info("Terminal paste successful via xdotool type", {}, "clipboard");
         return { method: "xdotool-type", ...pasteResult };
