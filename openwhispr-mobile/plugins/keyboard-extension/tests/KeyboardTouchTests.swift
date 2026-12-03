@@ -10,6 +10,8 @@ private enum TestEnvironment {
   /// A compact vertical size class: a phone in landscape.
   static var landscape = false
   static var tablet = false
+  /// A regular horizontal size class: iPad, or iPhone Duo's inner display on a phone idiom.
+  static var regularWidth = false
   static var proxy = TestTextProxy()
   /// hasFullAccess: on, as Mac Catalyst reports it (off would cover the keys with the Full
   /// Access panel).
@@ -27,6 +29,10 @@ private enum TestEnvironment {
       MainActor.assumeIsolated { landscape ? .compact : .regular }
     }
     stub(UITraitCollection.self, #selector(getter: UITraitCollection.verticalSizeClass), sizeClassStub)
+    let widthClassStub: @convention(block) (AnyObject) -> UIUserInterfaceSizeClass = { _ in
+      MainActor.assumeIsolated { regularWidth || tablet ? .regular : .compact }
+    }
+    stub(UITraitCollection.self, #selector(getter: UITraitCollection.horizontalSizeClass), widthClassStub)
     let idiomStub: @convention(block) (AnyObject) -> UIUserInterfaceIdiom = { _ in
       MainActor.assumeIsolated { tablet ? .pad : .phone }
     }
@@ -39,6 +45,7 @@ private enum TestEnvironment {
     globe = false
     landscape = false
     tablet = false
+    regularWidth = false
     proxy = TestTextProxy()
     fullAccess = true
   }
@@ -388,6 +395,7 @@ private enum KeyboardTouchTests {
     checkProductionLayout("landscape with globe", width: 667, globe: true, landscape: true, &checks)
     checkProductionLayout("iPad", width: 1024, tablet: true, &checks)
     checkProductionLayout("iPad floating", width: 320, tablet: true, &checks)
+    checkProductionLayout("iPhone Duo inner", width: 669, regularWidth: true, &checks)
     let fieldTypes: [(UIKeyboardType, String)] = [(.URL, "URL"), (.emailAddress, "email"), (.webSearch, "web search"), (.twitter, "twitter")]
     for (type, name) in fieldTypes {
       let proxy = TestTextProxy()
@@ -575,6 +583,7 @@ private enum KeyboardTouchTests {
     globe: Bool = false,
     landscape: Bool = false,
     tablet: Bool = false,
+    regularWidth: Bool = false,
     proxy: TestTextProxy? = nil,
     prepare: (KeyboardViewController) -> Void = { _ in },
     _ checks: inout TouchChecks
@@ -584,6 +593,7 @@ private enum KeyboardTouchTests {
     TestEnvironment.globe = globe
     TestEnvironment.landscape = landscape
     TestEnvironment.tablet = tablet
+    TestEnvironment.regularWidth = regularWidth
     TestEnvironment.proxy = proxy ?? TestTextProxy()
     let controller = KeyboardViewController.makeLaidOutKeyboard(width: width, page: page, prepare: prepare)
     let rows = controller.touchTestRows
@@ -884,6 +894,21 @@ private enum KeyboardTouchTests {
     checks.check("iPad: 309pt, with a gap above the toolbar", tablet.touchTestIsTablet && tablet.touchTestKeyboardHeight == 309 && tablet.uiTestPillFrame.minY > 0)
     let floating = KeyboardViewController.makeLaidOutKeyboard(width: 320)
     checks.check("floating iPad keyboard: phone metrics", !floating.touchTestIsTablet)
+
+    // iPhone Duo: a phone idiom whose inner display has iPad's size classes takes the iPad
+    // metrics; folded, the outer display is an ordinary phone.
+    TestEnvironment.tablet = false
+    TestEnvironment.regularWidth = true
+    let duoInner = KeyboardViewController.makeLaidOutKeyboard(width: 669)
+    checks.check("iPhone Duo inner display: iPad metrics", duoInner.touchTestIsTablet && duoInner.touchTestKeyboardHeight == 309)
+    TestEnvironment.regularWidth = false
+    let duoOuter = KeyboardViewController.makeLaidOutKeyboard(width: 466)
+    checks.check("iPhone Duo outer display: phone metrics", !duoOuter.touchTestIsTablet)
+    // A Pro Max in landscape is regular wide but compact high: still the phone landscape layout.
+    TestEnvironment.regularWidth = true
+    TestEnvironment.landscape = true
+    let proMaxLandscape = KeyboardViewController.makeLaidOutKeyboard(width: 956)
+    checks.check("Pro Max landscape: landscape metrics, not iPad", !proMaxLandscape.touchTestIsTablet && proMaxLandscape.touchTestIsLandscape)
   }
 
   /// Shift, delete and quotes.
