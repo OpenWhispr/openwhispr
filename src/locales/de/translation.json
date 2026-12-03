@@ -4662,7 +4662,14 @@
       },
       "muteMic": "Mikrofon stummschalten",
       "unmuteMic": "Mikrofon einschalten",
-      "micMuted": "Mikrofon stummgeschaltet"
+      "micMuted": "Mikrofon stummgeschaltet",
+      "recordSource": {
+        "menuLabel": "Aufnahmequelle wählen",
+        "both": "Mikrofon + Systemaudio",
+        "system": "Nur Systemaudio",
+        "systemUnavailable": "Systemaudio kann auf diesem Gerät nicht aufgenommen werden"
+      },
+      "systemAudioOnly": "Nur Systemaudio"
     },
     "participants": {
       "attendee": "Teilnehmer",
@@ -4832,7 +4839,8 @@
         "title": "Aufnahme in eine neue Notiz verschoben",
         "description": "„{{title}}“ wurde während der Aufnahme gelöscht. Das Transkript wird in einer neuen Notiz in „Privat“ gespeichert.",
         "open": "Notiz öffnen"
-      }
+      },
+      "systemAudioOnlyUnavailable": "Systemaudio konnte nicht aufgenommen werden, daher wurde die reine Systemaudio-Aufnahme nicht gestartet. Prüfe den Zugriff auf Systemaudio und versuche es erneut."
     },
     "meetingPill": {
       "returnToNote": "Zurück zur Aufnahme",

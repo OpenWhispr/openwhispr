@@ -4110,7 +4110,14 @@
       },
       "muteMic": "Silenciar microfone",
       "unmuteMic": "Ativar microfone",
-      "micMuted": "Microfone silenciado"
+      "micMuted": "Microfone silenciado",
+      "recordSource": {
+        "menuLabel": "Escolher o que gravar",
+        "both": "Microfone + áudio do sistema",
+        "system": "Somente áudio do sistema",
+        "systemUnavailable": "A captura de áudio do sistema não está disponível neste dispositivo"
+      },
+      "systemAudioOnly": "Somente áudio do sistema"
     },
     "participants": {
       "attendee": "participante",
@@ -4280,7 +4287,8 @@
         "title": "Gravação movida para uma nova nota",
         "description": "“{{title}}” foi excluída durante a gravação. A transcrição está sendo salva em uma nova nota em Privado.",
         "open": "Abrir nota"
-      }
+      },
+      "systemAudioOnlyUnavailable": "Não foi possível capturar o áudio do sistema, então a gravação somente do áudio do sistema não começou. Verifique o acesso ao áudio do sistema e tente novamente."
     },
     "meetingPill": {
       "returnToNote": "Voltar à gravação",

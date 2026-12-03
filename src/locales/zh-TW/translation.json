@@ -4103,7 +4103,14 @@
       },
       "muteMic": "將麥克風靜音",
       "unmuteMic": "取消麥克風靜音",
-      "micMuted": "麥克風已靜音"
+      "micMuted": "麥克風已靜音",
+      "recordSource": {
+        "menuLabel": "選擇錄製內容",
+        "both": "麥克風 + 系統音訊",
+        "system": "僅系統音訊",
+        "systemUnavailable": "此裝置無法擷取系統音訊"
+      },
+      "systemAudioOnly": "僅系統音訊"
     },
     "participants": {
       "attendee": "位與會者",
@@ -4273,7 +4280,8 @@
         "title": "錄製已移到新筆記",
         "description": "「{{title}}」在錄製期間被刪除。逐字稿已儲存到「私人」中的一則新筆記。",
         "open": "開啟筆記"
-      }
+      },
+      "systemAudioOnlyUnavailable": "無法擷取系統音訊，因此僅系統音訊的錄製未能開始。請檢查系統音訊存取權限後再試一次。"
     },
     "meetingPill": {
       "returnToNote": "返回到錄音",
