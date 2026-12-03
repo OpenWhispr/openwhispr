@@ -3209,7 +3209,11 @@ class IPCHandlers {
     ipcMain.handle("get-audio-buffer", async (event, id) => {
       if (!this.databaseManager.getTranscriptionById(id)) return null;
       const buffer = this.audioStorageManager.getAudioBuffer(id);
-      return buffer ? buffer.buffer : null;
+      // Sliced like merge-audio-segments: a small file is read into Node's
+      // shared Buffer pool, whose .buffer also holds other Buffers' bytes.
+      return buffer
+        ? buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
+        : null;
     });
 
     ipcMain.handle("delete-transcription-audio", async (event, id) => {
@@ -18072,7 +18076,9 @@ class IPCHandlers {
           canceled: false,
           success: true,
           fileName: path.basename(filePath),
-          bytes: fs.readFileSync(filePath),
+          // Copied to an allocation of its own: a small file is read into
+          // Node's shared Buffer pool, and IPC would send the whole pool slab.
+          bytes: new Uint8Array(fs.readFileSync(filePath)),
         };
       } catch (error) {
         debugLogger.error("Dragon import failed", { error: error.message }, "dragon-import");

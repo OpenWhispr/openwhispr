@@ -124,7 +124,9 @@ function decrypt(blob) {
       const ct = blob.subarray(IV_LEN + TAG_LEN);
       const decipher = crypto.createDecipheriv(ALGO, masterKey, iv);
       decipher.setAuthTag(tag);
-      const value = Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
+      // Decoded straight to a string: Buffer.concat would leave a copy of the
+      // plaintext in Node's shared Buffer pool.
+      const value = decipher.update(ct, undefined, "utf8") + decipher.final("utf8");
       return { value, needsReencrypt: false };
     } catch {
       // Legacy safeStorage blob — handled by the fallback below.
