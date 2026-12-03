@@ -355,6 +355,91 @@ for (const recordingSessionId of ["live", "ended", undefined]) {
   });
 }
 
+test("hotkey navigation does not snap to side-panel while another note owns a recording", async (t) => {
+  let snaps = 0;
+  await mount(
+    t,
+    {
+      noteId: 9,
+      spaceId: 1,
+      folderId: null,
+      trigger: "hotkey",
+      startSource: "hotkey",
+      noteSessionId: "s-hotkey",
+    },
+    "automatic",
+    { meetingHotkeyLayoutMode: "side-panel" },
+    {
+      snapToMeetingMode: async () => {
+        snaps += 1;
+      },
+    },
+    {
+      "/stores/meetingRecordingStore": `
+        const state = { isRecording: true, recordingNoteId: 8, recordingFolderId: null };
+        export const getActiveRecordingSessionId = () => "live";
+        export const useMeetingRecordingStore = Object.assign((select) => select(state), {
+          getState: () => state,
+        });
+        export const useIsMeetingMode = () => false;
+        export const useIsNarrowWindow = () => false;
+      `,
+    }
+  );
+  await until(() => globalThis.__notesProps?.meetingRecordingRequest?.noteSessionId === "s-hotkey");
+  assert.equal(snaps, 0);
+});
+
+test("note navigation closes an open Settings modal before showing the recording note", async (t) => {
+  let onNotePending;
+  globalThis.__settingsMounted = false;
+  const { vite } = await mount(
+    t,
+    null,
+    "automatic",
+    {},
+    {
+      getPendingSettingsSection: async () => "general",
+      getPendingNoteNavigation: async () => null,
+      onNoteNavigationPending: (cb) => {
+        onNotePending = cb;
+        return () => {};
+      },
+    },
+    {
+      "./SettingsModal": `
+        import { useEffect } from "react";
+        export default function SettingsModal() {
+          useEffect(() => {
+            globalThis.__settingsMounted = true;
+            return () => {
+              globalThis.__settingsMounted = false;
+            };
+          }, []);
+          return null;
+        }`,
+      "/stores/meetingRecordingStore": `
+        const state = { isRecording: true, recordingNoteId: 9, recordingFolderId: null };
+        export const getActiveRecordingSessionId = () => "live";
+        export const useMeetingRecordingStore = Object.assign((select) => select(state), {
+          getState: () => state,
+        });
+        export const useIsMeetingMode = () => false;
+        export const useIsNarrowWindow = () => false;
+      `,
+    }
+  );
+  await until(() => typeof onNotePending === "function" && globalThis.__settingsMounted === true);
+  globalThis.window.electronAPI.getPendingNoteNavigation = async () => ({
+    noteId: 8,
+    recordingSessionId: "live",
+  });
+  await React.act(async () => onNotePending());
+  const store = await vite.ssrLoadModule("/stores/noteStore.ts");
+  await until(() => store.getActiveNoteIdValue() === 9 && globalThis.__settingsMounted === false);
+  assert.equal(globalThis.__settingsMounted, false);
+});
+
 test("New chat from the menu opens a new chat, not the conversation Chat had open", async (t) => {
   const { vite } = await mount(t, null, "automatic", { agentEnabled: true });
   const { useChatTurnStore, selectChat } = await vite.ssrLoadModule("/stores/chatTurnStore.ts");

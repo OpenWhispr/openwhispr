@@ -207,6 +207,41 @@ test("renderers read the activation mode in effect, not the saved preference", a
   assert.equal(await handlers.get("get-activation-mode")({}), "tap");
 });
 
+test("Hold reports a rejected alternate and preserves a comma-key shortcut", async () => {
+  const keys = [];
+  const info = await hotkeyModeInfo(
+    {
+      nativeListenerProbe(key) {
+        keys.push(key);
+        return key === "Control+Plus"
+          ? { available: false, reason: "unrecognized_key" }
+          : { available: true };
+      },
+    },
+    "linux",
+    "Control+,,Control+Plus"
+  );
+
+  assert.deepEqual(keys, ["Control+,", "Control+Plus"]);
+  assert.equal(info.supportsPushToTalk, false);
+  assert.match(info.pushToTalkUnavailableReason, /Control\+Plus/);
+  assert.equal(info.linuxInputAccessDenied, false);
+});
+
+test("a usable standalone media device does not prompt for keyboard access", async () => {
+  const info = await hotkeyModeInfo(
+    {
+      nativeListenerProbe: (key) =>
+        key === "MediaPlayPause" ? { available: true } : inputDenied(),
+    },
+    "linux",
+    "MediaPlayPause"
+  );
+
+  assert.equal(info.supportsPushToTalk, true);
+  assert.equal(info.linuxInputAccessDenied, false);
+});
+
 // Mutter sends no Deactivated when a modifier is released before the hotkey's
 // own key. The evdev listener kept on the dictation hotkey in Hold reports that
 // release, so the hint and the input setup appear only when it can't run.
@@ -241,6 +276,24 @@ test("GNOME Hold keeps the hint but offers no input setup without the listener b
   );
 
   assert.equal(info.gnomeHoldReleaseKey, "D");
+  assert.equal(info.gnomeHoldInputAccessDenied, false);
+});
+
+test("GNOME Hold shows the release hint without input setup when the listener doesn't recognize the key", async () => {
+  const info = await hotkeyModeInfo(
+    {
+      ...GNOME,
+      nativeListenerProbe: (key) =>
+        key === "Control+Plus"
+          ? { available: false, reason: "unrecognized_key" }
+          : { available: true },
+    },
+    "linux",
+    "Control+Plus"
+  );
+
+  assert.equal(info.supportsPushToTalk, true);
+  assert.equal(info.gnomeHoldReleaseKey, "Plus");
   assert.equal(info.gnomeHoldInputAccessDenied, false);
 });
 

@@ -2446,7 +2446,7 @@ class WindowManager {
   snapControlPanelToMeetingMode() {
     const win = this.controlPanelWindow;
     if (!win || win.isDestroyed()) return;
-    this._preMeetingBounds = win.getBounds();
+    if (!this._preMeetingBounds) this._preMeetingBounds = win.getBounds();
     const display = screen.getPrimaryDisplay();
     const workArea = display.workArea;
     const width = Math.round(workArea.width / 3);

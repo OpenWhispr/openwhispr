@@ -127,6 +127,7 @@
       "holdNeedsReleaseKey": "ホールドして話すには、macOS が離したことを検知できるキーが必要です。Globe、右 Option のような右側のキー、または修飾キー付きのショートカットです。タップならどのキーでも使えます。",
       "holdNeedsRegularKey": "ホールドを使うには、Control+Alt+Space のようにショートカットに通常のキーを追加してください。デスクトップは修飾キーだけを押し続けていることを検知できません。",
       "holdNeedsGnomePortal": "ホールドを使うには、GNOME 48 以降に含まれるグローバルショートカットポータルが必要です。タップはポータルがなくても使えます。",
+      "holdKeyNotRecognized": "ホールドを使うには、別のショートカットを選んでください。OpenWhispr のキーリスナーは \"{{hotkey}}\" のキーの一つを認識できません。タップならこのショートカットでも使えます。",
       "registrationFailed": "\"{{hotkey}}\" を登録できませんでした。別のアプリケーションで使用されている可能性があります。",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" には Windows のキーリスナーが必要ですが、このインストールにはありません。通常のキーを使うショートカットを選んでください。",
       "updateFailedCheckFormat": "「{{hotkey}}」へのホットキーの更新に失敗しました。形式が正しいか確認してください。",
@@ -952,7 +953,9 @@
     "modelCard": "モデルカード",
     "deleteModel": {
       "title": "モデルを削除",
-      "description": "このモデルを削除してもよろしいですか？再度使用するにはダウンロードし直す必要があります。"
+      "description": "このモデルを削除してもよろしいですか？再度使用するにはダウンロードし直す必要があります。",
+      "recordingInProgress": "使用中のモデルを削除するには、先に録音を停止してください。",
+      "usedByNoteRecording": "ノート録音には {{model}} が使われています。削除すると、次回の録音前に別の文字起こし方法を選ぶ必要があります。"
     },
     "parakeet": {
       "multilingual": "25 言語対応",
@@ -4300,6 +4303,21 @@
       "disabledByOrg": "組織によって音声のアップロードが無効にされています。"
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "このノートの文字起こし方法を選択",
+        "missing": "{{model}} はインストールされていません。録音はまだ始まっていません。",
+        "availableAgain": "{{model}} が再び使用できるようになりました。録音はまだ始まっていません。",
+        "inventoryError": "インストール済みのモデルを確認できませんでした。録音はまだ始まっていません。",
+        "installedModels": "インストール済みのモデル",
+        "languages": "対応言語数：{{total}}",
+        "recordWith": "{{model}} で録音",
+        "dictation": "インストール済みで、ディクテーションに使用中です。今後はノート録音にもこのモデルを使用します。",
+        "local": "インストール済みです。今後はノート録音にこのモデルを使用します。",
+        "cloud": "今回の録音にクラウドを使用",
+        "cloudDisclosure": "今回の録音の音声は、文字起こしのために OpenWhispr に送信されます。",
+        "download": "ローカルモデルをダウンロード",
+        "choose": "文字起こし方法を選択"
+      },
       "title": "議事録",
       "description": "文字起こしと構造化されたサマリー",
       "back": "戻る",
@@ -5014,6 +5032,8 @@
     "redownloadNeededDescription": "このバージョンの OpenWhispr はインストール済みの GPU パックを使用できません。再ダウンロードすると GPU アクセラレーションが再び有効になります。",
     "redownloadButton": "GPU パックを再ダウンロード",
     "downloadFailed": "GPU パックをダウンロードできませんでした。",
+    "removeFailed": "{{backend}} のファイルをすべて削除できなかったため、{{backend}} アクセラレーションをオフにしました。空き容量を確保するには、OpenWhispr を終了してこのフォルダーを削除してください:",
+    "blockedByWindows": "Windows がこのファイルをブロックしました。スマート アプリ コントロール、アプリケーション制御ポリシー、またはウイルス対策ソフトウェアが、ダウンロードした GPU パックをブロックすることがあります。",
     "remove": "削除",
     "dismiss": "後で",
     "cancel": "キャンセル"

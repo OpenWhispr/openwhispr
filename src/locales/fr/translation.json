@@ -127,6 +127,7 @@
       "holdNeedsReleaseKey": "Maintenir pour parler nécessite une touche dont macOS détecte le relâchement : Globe, une touche droite comme Option droite, ou un raccourci avec modificateur. Appuyer fonctionne avec n’importe quelle touche.",
       "holdNeedsRegularKey": "Pour utiliser le mode Maintenir, ajoutez une touche normale au raccourci, par exemple Control+Alt+Space. Votre bureau ne peut pas signaler le maintien de touches de modification seules.",
       "holdNeedsGnomePortal": "Pour utiliser le mode Maintenir, GNOME a besoin de son portail de raccourcis globaux, inclus à partir de GNOME 48. Le mode Appui fonctionne sans lui.",
+      "holdKeyNotRecognized": "Pour utiliser le mode Maintenir, choisissez un autre raccourci : l'écouteur de touches d'OpenWhispr ne reconnaît pas une touche de \"{{hotkey}}\". Le mode Appui fonctionne avec lui.",
       "registrationFailed": "Impossible d'enregistrer \"{{hotkey}}\". Il est peut-être utilisé par une autre application.",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" nécessite l'écouteur de touches Windows, absent de cette installation. Choisissez un raccourci avec une touche classique.",
       "updateFailedCheckFormat": "Impossible de mettre à jour le raccourci vers \"{{hotkey}}\". Vérifiez que le format est valide.",
@@ -952,7 +953,9 @@
     "modelCard": "Fiche du modèle",
     "deleteModel": {
       "title": "Supprimer le modèle",
-      "description": "Voulez-vous vraiment supprimer ce modèle ? Vous devrez le retélécharger pour le réutiliser."
+      "description": "Voulez-vous vraiment supprimer ce modèle ? Vous devrez le retélécharger pour le réutiliser.",
+      "recordingInProgress": "Arrêtez l’enregistrement avant de supprimer le modèle qu’il utilise.",
+      "usedByNoteRecording": "L’enregistrement de notes utilise {{model}}. Si vous le supprimez, vous devrez choisir une autre option de transcription avant votre prochain enregistrement."
     },
     "parakeet": {
       "multilingual": "25 langues",
@@ -4783,6 +4786,21 @@
       "disabledByOrg": "L’importation de fichiers audio est désactivée par votre organisation."
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "Choisissez comment transcrire cette note",
+        "missing": "{{model}} n’est plus installé. L’enregistrement n’a pas démarré.",
+        "availableAgain": "{{model}} est de nouveau disponible. L’enregistrement n’a pas démarré.",
+        "inventoryError": "Impossible de vérifier les modèles installés. L’enregistrement n’a pas démarré.",
+        "installedModels": "Modèles installés",
+        "languages": "Langues prises en charge : {{total}}",
+        "recordWith": "Enregistrer avec {{model}}",
+        "dictation": "Déjà installé et utilisé pour la dictée. Ce modèle sera utilisé pour l’enregistrement de notes.",
+        "local": "Déjà installé. Ce modèle sera utilisé pour l’enregistrement de notes.",
+        "cloud": "Utiliser le cloud pour cet enregistrement",
+        "cloudDisclosure": "L’audio de cet enregistrement sera envoyé à OpenWhispr pour transcription.",
+        "download": "Télécharger un modèle local",
+        "choose": "Choisir la transcription"
+      },
       "title": "Notes de réunion",
       "description": "Transcriptions et résumés structurés",
       "back": "Retour",
@@ -5403,6 +5421,8 @@
     "redownloadNeededDescription": "Cette version d'OpenWhispr ne peut pas utiliser votre pack GPU installé. Retéléchargez-le pour réactiver l'accélération GPU.",
     "redownloadButton": "Retélécharger le pack GPU",
     "downloadFailed": "Impossible de télécharger le pack GPU.",
+    "removeFailed": "Impossible de supprimer tous les fichiers {{backend}} : l'accélération {{backend}} est donc désactivée. Pour libérer l'espace, quittez OpenWhispr et supprimez ce dossier :",
+    "blockedByWindows": "Windows a bloqué ce fichier. Le Contrôle intelligent des applications, une stratégie de contrôle des applications ou un antivirus peuvent bloquer les packs GPU téléchargés.",
     "remove": "Supprimer",
     "dismiss": "Pas maintenant",
     "cancel": "Annuler"

@@ -198,11 +198,7 @@ function EventRow({ event, isNow }: { event: CalendarEvent; isNow: boolean }) {
     // The meeting link still opened. A recording already running in another note
     // keeps going there (main opens that note); any other code is an org refusal.
     if (result?.success === false && result.code) {
-      const title =
-        result.code === "RECORDING_IN_PROGRESS"
-          ? t("upcoming.recordingInProgress")
-          : t(meetingStartRefusalKey(result.code));
-      toast({ title, variant: "default" });
+      toast({ title: t(meetingStartRefusalKey(result.code)), variant: "default" });
     }
   };
 

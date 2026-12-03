@@ -27,6 +27,7 @@ const debugLogger = require("./debugLogger");
 const { ANALYTICS_HISTORY_BACKFILL_VERSION } = require("./analytics");
 const { PARAKEET_UNSUPPORTED_OS_CODE } = require("./parakeetCapability");
 const { getModelType, isSherpaLocalProvider } = require("./parakeetModelInfo");
+const { resolveMeetingLocalModel } = require("./meetingTranscriptionRouting");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { isFromWindow } = require("./ipcSender");
 const { openExternalUrl } = require("./externalUrlOpener");
@@ -2010,6 +2011,13 @@ class IPCHandlers {
     this.whisperManager.on("gpu-status-changed", () =>
       broadcastToWindows("whisper-gpu-status-changed")
     );
+  }
+
+  // A pack switched off with WHISPER_*_ENABLED=false is never used, so the GPU
+  // card must not call it ready or ask to re-download it. A Remove that
+  // couldn't delete the files leaves a pack in this state (#3511).
+  _whisperGpuPackEnabled(enabledEnvVar) {
+    return (process.env[enabledEnvVar] || "").toLowerCase() !== "false";
   }
 
   // A bundled whisper-server built for the GPU runs on it with no pack (#2168),
@@ -5597,8 +5605,8 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("check-whisper-installation", async (event) => {
-      return this.whisperManager.checkWhisperInstallation();
+    ipcMain.handle("check-whisper-installation", async (_event, verifyExecutable) => {
+      return this.whisperManager.checkWhisperInstallation(verifyExecutable);
     });
 
     ipcMain.handle("get-audio-diagnostics", async () => {
@@ -5657,12 +5665,43 @@ class IPCHandlers {
       return this.whisperManager.listWhisperModels();
     });
 
+    const isMeetingSpeechModelInUse = (family, model) => {
+      if (!meetingLocalMode) return false;
+      const activeFamily = isSherpaLocalProvider(meetingLocalProvider) ? "parakeet" : "whisper";
+      if (family && family !== activeFamily) return false;
+      if (model == null || model === meetingLocalModel) return true;
+      // Retired Whisper catalog entries can reference the same weights under another ID.
+      return (
+        activeFamily === "whisper" &&
+        this.whisperManager.getModelPath(model) ===
+          this.whisperManager.getModelPath(meetingLocalModel)
+      );
+    };
+
+    // Serialize deletion with startup and the final decode so neither can lose its weights.
+    const deleteSpeechModel = (family, model, remove) =>
+      meetingTranscriptionLifecycle.runModelFileOperation(() => {
+        if (!isMeetingSpeechModelInUse(family, model)) return remove();
+        return {
+          success: false,
+          deleted: false,
+          model,
+          code: "MEETING_MODEL_IN_USE",
+          error: i18nMain.t("transcription.deleteModel.recordingInProgress"),
+        };
+      });
+
+    ipcMain.handle("is-meeting-speech-model-in-use", (_event, family, model) =>
+      isMeetingSpeechModelInUse(family, model)
+    );
     ipcMain.handle("delete-whisper-model", async (event, modelName) => {
-      return this.whisperManager.deleteWhisperModel(modelName);
+      return deleteSpeechModel("whisper", modelName, () =>
+        this.whisperManager.deleteWhisperModel(modelName)
+      );
     });
 
     ipcMain.handle("delete-all-whisper-models", async () => {
-      return this.whisperManager.deleteAllWhisperModels();
+      return deleteSpeechModel("whisper", null, () => this.whisperManager.deleteAllWhisperModels());
     });
 
     ipcMain.handle("cancel-whisper-download", async (event) => {
@@ -5760,11 +5799,12 @@ class IPCHandlers {
       if (!this.whisperCudaManager) {
         return { downloaded: false, needsUpdate: false, downloading: false, path: null, gpuInfo };
       }
+      const enabled = this._whisperGpuPackEnabled("WHISPER_CUDA_ENABLED");
       return {
-        downloaded: this.whisperCudaManager.isDownloaded(),
-        needsUpdate: this.whisperCudaManager.needsUpdate(),
+        downloaded: enabled && this.whisperCudaManager.isDownloaded(),
+        needsUpdate: enabled && this.whisperCudaManager.needsUpdate(),
         downloading: this.whisperCudaManager.isDownloading(),
-        path: this.whisperCudaManager.getCudaBinaryPath(),
+        path: enabled ? this.whisperCudaManager.getCudaBinaryPath() : null,
         gpuInfo,
         ...this._whisperGpuFailureStatus("cuda"),
         inUse: this.whisperManager.resolveGpuPackInUse() === "cuda",
@@ -5809,12 +5849,21 @@ class IPCHandlers {
 
     ipcMain.handle("delete-cuda-whisper-binary", async () => {
       if (!this.whisperCudaManager) return { success: false };
+      if (this.whisperCudaManager.isSupported?.() === false) {
+        return { success: false, error: "Not supported on this platform" };
+      }
       const reloadModel = this._whisperReloadModel();
       // Stop the server first so the running binary can be deleted on Windows
       await this.whisperManager.stopServer().catch(() => {});
       const result = await this.whisperCudaManager.delete();
-      if (result.success) {
+      if (result.error) {
+        // Files Windows wouldn't let go of are switched off instead: a pack on
+        // disk is used unless its flag says "false" (#3511)
+        this._syncStartupEnv({ WHISPER_CUDA_ENABLED: "false" });
+      } else if (result.success) {
         this._syncStartupEnv({}, ["WHISPER_CUDA_ENABLED"]);
+      }
+      if (result.success || result.error) {
         this._clearWhisperGpuFailure("cuda");
         this._applyWhisperGpuPreference(reloadModel);
       }
@@ -5825,9 +5874,10 @@ class IPCHandlers {
       const { detectVulkanGpu } = require("../utils/vulkanDetection");
       const { detectNvidiaGpu } = require("../utils/gpuDetection");
       const [vulkan, gpuInfo] = await Promise.all([detectVulkanGpu(), detectNvidiaGpu()]);
+      const enabled = this._whisperGpuPackEnabled("WHISPER_VULKAN_ENABLED");
       return {
-        downloaded: this.whisperVulkanManager?.isDownloaded() ?? false,
-        needsUpdate: this.whisperVulkanManager?.needsUpdate() ?? false,
+        downloaded: enabled && (this.whisperVulkanManager?.isDownloaded() ?? false),
+        needsUpdate: enabled && (this.whisperVulkanManager?.needsUpdate() ?? false),
         downloading: this.whisperVulkanManager?.isDownloading() ?? false,
         vulkan,
         hasNvidiaGpu: gpuInfo.hasNvidiaGpu,
@@ -5873,13 +5923,24 @@ class IPCHandlers {
 
     ipcMain.handle("delete-vulkan-whisper-binary", async () => {
       if (!this.whisperVulkanManager) return { success: false };
+      if (this.whisperVulkanManager.isSupported?.() === false) {
+        return { success: false, error: "Not supported on this platform" };
+      }
       const reloadModel = this._whisperReloadModel();
       // Stop the server first so the running binary can be deleted on Windows
       await this.whisperManager.stopServer().catch(() => {});
-      const { deletedCount } = await this.whisperVulkanManager.delete();
-      this._syncStartupEnv({}, ["WHISPER_VULKAN_ENABLED", "WHISPER_VULKAN_DEVICE"]);
+      const { deletedCount, error } = await this.whisperVulkanManager.delete();
+      if (error) {
+        // Same as the CUDA pack: files that stay are switched off (#3511)
+        this._syncStartupEnv({ WHISPER_VULKAN_ENABLED: "false" }, ["WHISPER_VULKAN_DEVICE"]);
+      } else {
+        this._syncStartupEnv({}, ["WHISPER_VULKAN_ENABLED", "WHISPER_VULKAN_DEVICE"]);
+      }
       this._clearWhisperGpuFailure("vulkan");
       this._applyWhisperGpuPreference(reloadModel);
+      if (error) {
+        return { success: false, deletedCount, error, path: this.whisperVulkanManager.binDir };
+      }
       return { success: true, deletedCount };
     });
 
@@ -5961,8 +6022,8 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("check-parakeet-installation", async () => {
-      return this.parakeetManager.checkInstallation();
+    ipcMain.handle("check-parakeet-installation", async (_event, verifyRuntime) => {
+      return this.parakeetManager.checkInstallation(verifyRuntime);
     });
 
     ipcMain.handle("download-parakeet-model", async (event, modelName) => {
@@ -6025,11 +6086,15 @@ class IPCHandlers {
     });
 
     ipcMain.handle("delete-parakeet-model", async (_event, modelName) => {
-      return this.parakeetManager.deleteParakeetModel(modelName);
+      return deleteSpeechModel("parakeet", modelName, () =>
+        this.parakeetManager.deleteParakeetModel(modelName)
+      );
     });
 
     ipcMain.handle("delete-all-parakeet-models", async () => {
-      return this.parakeetManager.deleteAllParakeetModels();
+      return deleteSpeechModel("parakeet", null, () =>
+        this.parakeetManager.deleteAllParakeetModels()
+      );
     });
 
     ipcMain.handle("cancel-parakeet-download", async () => {
@@ -6725,12 +6790,13 @@ class IPCHandlers {
 
     ipcMain.handle("get-hotkey-mode-info", async (_event, requestedHotkey) => {
       const hotkeyManager = this.windowManager.hotkeyManager;
-      const hotkey =
-        (typeof requestedHotkey === "string" && parseHotkeyList(requestedHotkey)[0]) ||
-        hotkeyManager.getCurrentHotkey();
+      const requestedList =
+        typeof requestedHotkey === "string" && requestedHotkey.trim() ? requestedHotkey : undefined;
+      const primaryHotkey =
+        (requestedList && parseHotkeyList(requestedList)[0]) || hotkeyManager.getCurrentHotkey();
+      const holdFailure = hotkeyManager.getHoldFailure(requestedList);
       const isUsingNativeShortcut = this.windowManager.isUsingNativeShortcutHotkeys();
-      const supportsPushToTalk = hotkeyManager.supportsPushToTalk(hotkey);
-      const gnomeHoldRelease = hotkeyManager.getGnomeHoldReleaseHelp(hotkey);
+      const gnomeHoldRelease = hotkeyManager.getGnomeHoldReleaseHelp(primaryHotkey);
 
       return {
         isUsingGnome: this.windowManager.isUsingGnomeHotkeys(),
@@ -6739,16 +6805,13 @@ class IPCHandlers {
         isUsingHyprland: this.windowManager.isUsingHyprlandHotkeys(),
         isUsingKDE: this.windowManager.isUsingKDEHotkeys(),
         isUsingNativeShortcut,
-        supportsPushToTalk,
-        pushToTalkUnavailableReason: supportsPushToTalk
-          ? null
-          : hotkeyManager.getPushToTalkUnavailableReason(hotkey),
+        supportsPushToTalk: !holdFailure,
+        pushToTalkUnavailableReason: holdFailure?.error ?? null,
         // Lets the renderer show the setup box outside push mode, where the
         // disabled-Hold tooltip is the only other place this surfaces. Desktop
         // backends see their own hotkeys, so access matters only without one.
         linuxInputAccessDenied:
-          hotkeyManager.reliesOnLinuxKeyListener() &&
-          hotkeyManager.nativeListenerProbe().reason === "input_access_denied",
+          hotkeyManager.reliesOnLinuxKeyListener() && holdFailure?.reason === "input_access_denied",
       };
     });
 
@@ -6951,16 +7014,42 @@ class IPCHandlers {
         llamaDir: require("./modelManagerBridge").default.getModelsDir(),
       };
     };
+    const retainedSpeechModels = (inUse) => {
+      const selected = Array.isArray(inUse) ? inUse : [];
+      return meetingLocalMode ? [...selected, meetingLocalModel] : selected;
+    };
     ipcMain.handle("list-retired-local-models", (_event, inUse) =>
-      require("./retiredLocalModels").listRetiredLocalModels(retiredModelDirs(), inUse)
+      require("./retiredLocalModels").listRetiredLocalModels(
+        retiredModelDirs(),
+        retainedSpeechModels(inUse)
+      )
     );
     ipcMain.handle("delete-retired-local-models", (_event, inUse) =>
-      require("./retiredLocalModels").deleteRetiredLocalModels(retiredModelDirs(), inUse)
+      meetingTranscriptionLifecycle.runModelFileOperation(() =>
+        require("./retiredLocalModels").deleteRetiredLocalModels(
+          retiredModelDirs(),
+          retainedSpeechModels(inUse)
+        )
+      )
     );
 
-    ipcMain.handle("model-delete-all", async () => {
+    ipcMain.handle("model-delete-all", async (_event, options) => {
       try {
         const modelManager = require("./modelManagerBridge").default;
+        if (options?.includeSpeech === true) {
+          return await deleteSpeechModel(null, null, async () => {
+            const removals = await Promise.allSettled([
+              this.whisperManager.deleteAllWhisperModels(),
+              this.parakeetManager.deleteAllParakeetModels(),
+              modelManager.deleteAllModels().then(() => ({ success: true })),
+            ]);
+            return {
+              success: removals.every(
+                (removal) => removal.status === "fulfilled" && removal.value.success
+              ),
+            };
+          });
+        }
         await modelManager.deleteAllModels();
         return { success: true };
       } catch (error) {
@@ -11209,6 +11298,9 @@ class IPCHandlers {
     };
 
     const resolveEnterpriseMeetingOptions = async (event, options) => {
+      if (options.provider === "local" && options.localModel == null) {
+        options = { ...options, localModel: resolveMeetingLocalModel(options) };
+      }
       const policy = this.effectivePolicyManager.getCurrent();
       const state = productPolicyState(policy, app.getVersion());
       if (state.status === "error" || (policy.localOnly && options.provider !== "local")) {
@@ -11273,6 +11365,35 @@ class IPCHandlers {
           credentialGeneration: runtime.credentialGeneration,
         },
       };
+    };
+    const assertLocalMeetingModelInstalled = ({ localModel, localProvider }) => {
+      const manager = isSherpaLocalProvider(localProvider)
+        ? this.parakeetManager
+        : this.whisperManager;
+      try {
+        if (manager.isModelDownloaded(localModel)) return;
+      } catch (cause) {
+        throw Object.assign(
+          new Error(`Could not check local meeting model "${localModel}"`, { cause }),
+          {
+            code: "MEETING_LOCAL_MODEL_CHECK_FAILED",
+          }
+        );
+      }
+      throw Object.assign(new Error(`Local meeting model "${localModel}" is not installed`), {
+        code: "MEETING_LOCAL_MODEL_MISSING",
+      });
+    };
+    const acquireLocalMeetingLease = async (options) => {
+      const lease = await this._localModelPolicy?.authorize("transcription", options.localModel);
+      try {
+        if (lease) this._localModelPolicy.assertCurrent(lease);
+        assertLocalMeetingModelInstalled(options);
+        return lease;
+      } catch (error) {
+        if (lease) this._localModelPolicy.release(lease);
+        throw error;
+      }
     };
     const enterpriseMeetingConnectOptions = async (event, options) => {
       if (options.provider !== "enterprise-realtime") return {};
@@ -12895,6 +13016,8 @@ class IPCHandlers {
       }
 
       if (options.provider === "local") {
+        const lease = await acquireLocalMeetingLease(options);
+        if (lease) this._localModelPolicy.release(lease);
         return { success: true };
       }
 
@@ -12965,18 +13088,10 @@ class IPCHandlers {
       }
 
       meetingTranscriptionStartInProgress = true;
-      if (options.provider === "local" && this._localModelPolicy) {
+      if (options.provider === "local") {
         try {
-          this._activeLocalMeetingLease = await this._localModelPolicy.authorize(
-            "transcription",
-            options.localModel
-          );
-          this._localModelPolicy.assertCurrent(this._activeLocalMeetingLease);
+          this._activeLocalMeetingLease = await acquireLocalMeetingLease(options);
         } catch (error) {
-          if (this._activeLocalMeetingLease) {
-            this._localModelPolicy.release(this._activeLocalMeetingLease);
-            this._activeLocalMeetingLease = null;
-          }
           meetingTranscriptionStartInProgress = false;
           return toPolicyFailure(error);
         }

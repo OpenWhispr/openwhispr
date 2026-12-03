@@ -88,12 +88,13 @@ class WhisperCudaManager extends GpuBinaryManager {
     if (!this.isSupported()) {
       return { success: false, error: "Not supported on this platform" };
     }
-    const { deletedCount, freedBytes } = await super.delete();
+    const { deletedCount, freedBytes, error } = await super.delete();
     return {
-      success: deletedCount > 0,
+      success: !error,
       deleted_count: deletedCount,
       freed_bytes: freedBytes,
       freed_mb: Math.round(freedBytes / (1024 * 1024)),
+      ...(error ? { error, path: this.binDir } : {}),
     };
   }
 }

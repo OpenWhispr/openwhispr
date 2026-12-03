@@ -2,10 +2,13 @@ import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore"
 import { ShieldCheck } from "../icons";
 import { EnterpriseAudioSettings } from "./EnterpriseAudioSettings";
 import { useRegistryVersion } from "../../hooks/useRegistryVersion";
-import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Cloud, Key, Cpu, Network } from "../icons";
-import { useSettingsStore } from "../../stores/settingsStore";
+import {
+  selectMeetingLocalModel,
+  selectSavedMeetingLocalModel,
+  useSettingsStore,
+} from "../../stores/settingsStore";
 import { usePolicyModeOptions, usePolicySnapshot } from "../../hooks/usePolicy";
 import { isModeAllowedByPolicy } from "../../stores/policyRules";
 import { requestSignIn } from "../../utils/requestSignIn";
@@ -63,19 +66,14 @@ export function MeetingTranscriptionPanel() {
   const enterprise = useManagedScopeResolution("transcription", "managed", "realtime");
   const enterpriseAvailable = enterprise.kind === "managed";
 
+  const settings = useSettingsStore();
   const {
     isSignedIn,
     meetingTranscriptionMode,
     setMeetingTranscriptionMode,
     setMeetingUseLocalWhisper,
-    meetingWhisperModel,
-    setMeetingWhisperModel,
     meetingLocalTranscriptionProvider,
     setMeetingLocalTranscriptionProvider,
-    meetingParakeetModel,
-    setMeetingParakeetModel,
-    meetingCohereModel,
-    setMeetingCohereModel,
     meetingCloudTranscriptionProvider,
     setMeetingCloudTranscriptionProvider,
     meetingCloudTranscriptionModel,
@@ -84,7 +82,7 @@ export function MeetingTranscriptionPanel() {
     setMeetingCloudTranscriptionBaseUrl,
     setMeetingCloudTranscriptionMode,
     enterpriseTranscriptionSetupMode,
-  } = useSettingsStore();
+  } = settings;
   const managed = useManagedScopeResolution(
     "transcription",
     enterpriseTranscriptionSetupMode,
@@ -165,25 +163,6 @@ export function MeetingTranscriptionPanel() {
     setMeetingCloudTranscriptionMode(mode === "openwhispr" ? "openwhispr" : "byok");
   };
 
-  const handleLocalTranscriptionModelSelect = useCallback(
-    (modelId: string, providerId?: string) => {
-      const provider = providerId ?? meetingLocalTranscriptionProvider;
-      if (provider === "nvidia") {
-        setMeetingParakeetModel(modelId);
-      } else if (provider === "cohere") {
-        setMeetingCohereModel(modelId);
-      } else {
-        setMeetingWhisperModel(modelId);
-      }
-    },
-    [
-      meetingLocalTranscriptionProvider,
-      setMeetingParakeetModel,
-      setMeetingCohereModel,
-      setMeetingWhisperModel,
-    ]
-  );
-
   const renderTranscriptionPicker = (mode: "cloud" | "local") => (
     <TranscriptionModelPicker
       streamingOnly
@@ -192,14 +171,8 @@ export function MeetingTranscriptionPanel() {
       onCloudProviderSelect={setMeetingCloudTranscriptionProvider}
       selectedCloudModel={meetingCloudTranscriptionModel}
       onCloudModelSelect={setMeetingCloudTranscriptionModel}
-      selectedLocalModel={
-        meetingLocalTranscriptionProvider === "nvidia"
-          ? meetingParakeetModel
-          : meetingLocalTranscriptionProvider === "cohere"
-            ? meetingCohereModel
-            : meetingWhisperModel
-      }
-      onLocalModelSelect={handleLocalTranscriptionModelSelect}
+      selectedLocalModel={selectSavedMeetingLocalModel(settings)}
+      onLocalModelSelect={selectMeetingLocalModel}
       selectedLocalProvider={meetingLocalTranscriptionProvider}
       onLocalProviderSelect={setMeetingLocalTranscriptionProvider}
       useLocalWhisper={mode === "local"}

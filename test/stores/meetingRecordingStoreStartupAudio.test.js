@@ -214,6 +214,7 @@ test("only the owning note can reuse a starting or live recording", async (t) =>
   const start = (noteId, canAutoStart) =>
     session.store.startRecording({ ...START_ARGS, noteId, canAutoStart });
   assert.equal(await start(11), true);
+  assert.equal(session.store.useMeetingRecordingStore.getState().error, null);
   assert.equal(await start(12), "busy");
   const queued = start(12, () => true);
   await session.finish();
@@ -223,9 +224,15 @@ test("only the owning note can reuse a starting or live recording", async (t) =>
   const state = session.store.useMeetingRecordingStore.getState();
   assert.equal(state.recordingNoteId, 11);
   assert.equal(state.error, "recordingInAnotherNote");
+  assert.equal(state.errorNonce, 3, "each competing request re-notifies");
   assert.equal(session.resources().mainStarts, 1);
 
   await session.store.stopRecording();
+  assert.equal(
+    session.store.useMeetingRecordingStore.getState().error,
+    null,
+    "busy notice clears when the recording stops"
+  );
   assert.equal(await start(12), true);
   assert.equal(session.store.useMeetingRecordingStore.getState().recordingNoteId, 12);
   assert.equal(session.resources().mainStarts, 2);
@@ -246,6 +253,61 @@ test("a queued start another note replaced reports its cancellation, not the liv
   assert.equal(state.error, "recordingInAnotherNote");
   assert.equal(state.errorNonce, 1, "only the request that still stood was refused");
   assert.equal(session.resources().mainStarts, 1);
+});
+
+test("a replaced queued start skips policy checks when the active start fails", async (t) => {
+  const session = await pendingStartup(t, { noteId: 10, admission: true });
+  let disabledChecks = 0;
+  let refusedReports = 0;
+  globalThis.window.electronAPI.isMeetingRecordingDisabled = async () => {
+    disabledChecks += 1;
+    return true;
+  };
+  globalThis.window.electronAPI.meetingRecordingRefused = () => {
+    refusedReports += 1;
+  };
+  const start = (noteId) =>
+    session.store.startRecording({ ...START_ARGS, noteId, canAutoStart: () => true });
+  const replaced = start(11);
+  const latest = start(12);
+  await session.finish({ success: false, error: "connect failed" });
+  assert.equal(await replaced, "cancelled");
+  assert.equal(await latest, false);
+  assert.equal(disabledChecks, 1, "only the surviving queued request ran the disabled check");
+  assert.equal(refusedReports, 1, "the replaced request never reported a policy refusal");
+});
+
+test("a queued automatic start that loses consent suppresses silently instead of reporting busy", async (t) => {
+  const session = await pendingStartup(t, { noteId: 10 });
+  let autoAllowed = true;
+  const queued = session.store.startRecording({
+    ...START_ARGS,
+    noteId: 11,
+    canAutoStart: () => autoAllowed,
+  });
+  autoAllowed = false;
+  await session.finish();
+  assert.equal(await queued, false);
+  const state = session.store.useMeetingRecordingStore.getState();
+  assert.equal(state.recordingNoteId, 10);
+  assert.equal(state.error, null);
+});
+
+test("stopRecording clears awaitingMeetingAdmission so an explicit Record on that note starts", async (t) => {
+  const session = await pendingStartup(t, { noteId: 10, admission: true });
+  const queued = session.store.startRecording({
+    ...START_ARGS,
+    noteId: 11,
+    canAutoStart: () => true,
+  });
+  const stopping = session.store.stopRecording();
+  const explicit = session.store.startRecording({ ...START_ARGS, noteId: 11 });
+  await session.finish();
+  await stopping;
+  assert.equal(await queued, "cancelled");
+  assert.equal(await explicit, true);
+  assert.equal(session.store.useMeetingRecordingStore.getState().recordingNoteId, 11);
+  await session.store.stopRecording();
 });
 
 for (const prewarm of [false, true]) {

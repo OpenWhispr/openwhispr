@@ -127,6 +127,7 @@
       "holdNeedsReleaseKey": "Hold-to-talk needs a key macOS can see you release: Globe, a right-side key like Right Option, or a shortcut with a modifier. Tap works with any key.",
       "holdNeedsRegularKey": "To use Hold, add a regular key to the shortcut, such as Control+Alt+Space. Your desktop can't report holding modifier keys alone.",
       "holdNeedsGnomePortal": "To use Hold, GNOME needs its global shortcuts portal, which comes with GNOME 48 and newer. Tap works without it.",
+      "holdKeyNotRecognized": "To use Hold, choose another shortcut: OpenWhispr's key listener doesn't recognize a key in \"{{hotkey}}\". Tap works with it.",
       "registrationFailed": "Could not register \"{{hotkey}}\". It may be in use by another application.",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" needs the Windows key listener, which this install is missing. Choose a shortcut with a regular key.",
       "updateFailedCheckFormat": "Failed to update hotkey to \"{{hotkey}}\". Check the format is valid.",
@@ -952,7 +953,9 @@
     "modelCard": "Model card",
     "deleteModel": {
       "title": "Delete Model",
-      "description": "Are you sure you want to delete this model? You'll need to re-download it if you want to use it again."
+      "description": "Are you sure you want to delete this model? You'll need to re-download it if you want to use it again.",
+      "recordingInProgress": "Stop the recording before deleting the model it is using.",
+      "usedByNoteRecording": "Note Recording uses {{model}}. If you delete it, you’ll choose another transcription option before your next recording."
     },
     "parakeet": {
       "multilingual": "25 languages",
@@ -4776,6 +4779,21 @@
       "disabledByOrg": "Audio upload is disabled by your organization."
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "Choose how to transcribe this note",
+        "missing": "{{model}} is no longer installed. Recording hasn’t started.",
+        "availableAgain": "{{model}} is available again. Recording hasn’t started.",
+        "inventoryError": "Couldn’t check the installed models. Recording hasn’t started.",
+        "installedModels": "Installed models",
+        "languages": "Languages supported: {{total}}",
+        "recordWith": "Record with {{model}}",
+        "dictation": "Already installed and used for Dictation. This will be your Note Recording model.",
+        "local": "Already installed. This will be your Note Recording model.",
+        "cloud": "Use Cloud for this recording",
+        "cloudDisclosure": "Audio from this recording will be sent to OpenWhispr for transcription.",
+        "download": "Download a local model",
+        "choose": "Choose transcription"
+      },
       "title": "Meeting Notes",
       "description": "Transcriptions & structured summaries",
       "back": "Back",
@@ -5375,6 +5393,8 @@
     "redownloadNeededDescription": "This version of OpenWhispr can't use your installed GPU pack. Download it again to turn GPU acceleration back on.",
     "redownloadButton": "Re-download GPU pack",
     "downloadFailed": "Couldn't download the GPU pack.",
+    "removeFailed": "Couldn't remove all {{backend}} files, so {{backend}} acceleration is now off. To free the space, quit OpenWhispr and delete this folder:",
+    "blockedByWindows": "Windows blocked this file. Smart App Control, an application control policy or antivirus software can block downloaded GPU packs.",
     "remove": "Remove",
     "dismiss": "Not now",
     "cancel": "Cancel"

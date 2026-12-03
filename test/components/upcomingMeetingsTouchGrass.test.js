@@ -132,6 +132,8 @@ test("a calendar join the org refuses to record explains why in the panel", asyn
 
 test("a calendar join while another note records says why this meeting isn't transcribed", async (t) => {
   const { root, container, UpcomingMeetings, toasts } = await mountUpcomingMeetings(t);
+  const opened = [];
+  globalThis.window.electronAPI.openExternal = (url) => opened.push(url);
   globalThis.window.electronAPI.joinCalendarMeeting = async () => ({
     success: false,
     code: "RECORDING_IN_PROGRESS",
@@ -142,7 +144,10 @@ test("a calendar join while another note records says why this meeting isn't tra
         isLoading: false,
         isConnected: true,
         onConnectCalendar: () => {},
-        events: [eventLaterToday()],
+        events: [
+          eventLaterToday(),
+          { ...eventLaterToday(), id: "linked", hangout_link: "https://meet.google.com/abc" },
+        ],
       })
     )
   );
@@ -150,10 +155,29 @@ test("a calendar join while another note records says why this meeting isn't tra
     container,
     (element) => element.tagName === "BUTTON" && element.textContent.trim() === "upcoming.takeNotes"
   );
+  const joinAndTranscribe = findElement(
+    container,
+    (element) =>
+      element.tagName === "BUTTON" && element.textContent.trim() === "upcoming.joinAndTranscribe"
+  );
+  assert.ok(takeNotes, "the link-less event offers to take notes");
+  assert.ok(joinAndTranscribe, "the linked event offers to join and transcribe");
   await React.act(async () =>
     takeNotes.dispatchEvent({ type: "click", bubbles: true, button: 0, preventDefault() {} })
   );
-  assert.deepEqual(toasts, [{ title: "upcoming.recordingInProgress", variant: "default" }]);
+  await React.act(async () =>
+    joinAndTranscribe.dispatchEvent({
+      type: "click",
+      bubbles: true,
+      button: 0,
+      preventDefault() {},
+    })
+  );
+  assert.deepEqual(opened, ["https://meet.google.com/abc"]);
+  assert.deepEqual(toasts, [
+    { title: "upcoming.recordingInProgress", variant: "default" },
+    { title: "upcoming.recordingInProgress", variant: "default" },
+  ]);
 });
 
 test("with meeting recording off, a linked event only joins and a link-less one says why", async (t) => {

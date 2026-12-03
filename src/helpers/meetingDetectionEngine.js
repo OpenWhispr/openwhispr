@@ -268,6 +268,8 @@ class MeetingDetectionEngine {
     // releases it the way it does after an automatic start.
     if (this._meetingNoteSession?.noteOnly) this._meetingModeActive = true;
     this._clearMeetingNoteSession();
+    const calendarEventId =
+      noteId != null ? (this.databaseManager?.getNote?.(noteId)?.calendar_event_id ?? null) : null;
     this._recordingSession = {
       sessionId,
       autoEndEligible: autoEndEligible === true,
@@ -277,6 +279,8 @@ class MeetingDetectionEngine {
       // Lets a second manual start surface this recording instead of opening a
       // new note over it.
       noteId,
+      // Preserves same-event identity even if the note vanishes into a recovery copy.
+      calendarEventId,
     };
     this._syncMeetingProcessDetector();
 
@@ -592,10 +596,17 @@ class MeetingDetectionEngine {
     }
     // A recording that began after this card appeared keeps the meeting: a new
     // note would stay empty beside it, so the card opens the recording's note.
-    if (this._recordingSession) {
+    // Under manual transcription policy, the card only opens a note without capturing.
+    if (this._recordingSession && !this._isManualTranscriptionStart()) {
+      const recordingThisEvent = this._isRecordingCalendarEvent(eventId);
       await this._showActiveRecordingNote({ activate: action !== "join" });
-      this.activeDetections.delete(owner.prompt.detectionId);
-      this.windowManager.dismissMeetingNotification({ notifyEngine: false });
+      if (!recordingThisEvent) {
+        this.windowManager.sendMeetingStartRefused?.("RECORDING_IN_PROGRESS");
+      }
+      if (this.windowManager.isMeetingNotificationOwner?.(owner) !== false) {
+        this.activeDetections.delete(owner.prompt.detectionId);
+        this.windowManager.dismissMeetingNotification({ notifyEngine: false });
+      }
       return { success: true, value: null };
     }
     let note = owner.committedNoteId
@@ -667,6 +678,20 @@ class MeetingDetectionEngine {
       this._onStartRefused(refusal.code, startSource);
     }
     return refusal;
+  }
+
+  _isManualTranscriptionStart() {
+    const mode = this.windowManager.getMeetingAttendeePolicy?.()?.transcriptionStart;
+    return mode != null && mode !== "automatic";
+  }
+
+  _isRecordingCalendarEvent(eventId) {
+    if (!this._recordingSession || !eventId) return false;
+    if (this._recordingSession.calendarEventId === eventId) return true;
+    const { noteId } = this._recordingSession;
+    return (
+      noteId != null && this.databaseManager.getOwnNoteByCalendarEventId(eventId)?.id === noteId
+    );
   }
 
   async _showActiveRecordingNote(options) {
@@ -750,11 +775,15 @@ class MeetingDetectionEngine {
 
     // The recording keeps going in its own note. When that note isn't this
     // event's, the caller says why this meeting isn't being transcribed.
-    if (this._recordingSession && !code && !options?.notesOnly) {
-      const { noteId } = this._recordingSession;
-      const recordingThisEvent =
-        noteId != null && this.databaseManager.getOwnNoteByCalendarEventId(event.id)?.id === noteId;
+    // Under manual transcription policy, calendar joins open the event's note
+    // without capturing, so they don't compete with the live recording.
+    const manualStart = trigger !== "hotkey" && this._isManualTranscriptionStart();
+    if (this._recordingSession && !code && !options?.notesOnly && !manualStart) {
+      const recordingThisEvent = this._isRecordingCalendarEvent(event.id);
       await this._showActiveRecordingNote(options);
+      if (!recordingThisEvent && trigger === "calendar-join" && getMeetingJoinUrl(event)) {
+        this.windowManager.sendMeetingStartRefused?.("RECORDING_IN_PROGRESS");
+      }
       return recordingThisEvent ? undefined : { success: false, code: "RECORDING_IN_PROGRESS" };
     }
 
@@ -773,7 +802,7 @@ class MeetingDetectionEngine {
       broadcastToWindows("note-added", result?.note || note);
     }
     const destination = { noteId: note.id, spaceId: note.space_id, folderId };
-    if (code || options?.notesOnly) {
+    if (code || options?.notesOnly || (this._recordingSession && manualStart)) {
       await this.windowManager.queueNoteNavigation(destination, options);
       return attendeeRefusal;
     }

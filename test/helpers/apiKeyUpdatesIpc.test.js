@@ -2243,6 +2243,7 @@ test("a local decode retains its speaker through a later identification and meet
   const decode = deferred();
   let decoding = false;
   target.parakeetManager = {
+    isModelDownloaded: () => true,
     transcribeLocalParakeet: () => {
       decoding = true;
       return decode.promise;

@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, type ReactElement } from "react";
+import { useMeetingModelRecovery } from "../stores/meetingModelRecovery";
 import { useTranslation } from "react-i18next";
 import { useToast } from "./ui/useToast";
 import {
@@ -20,6 +21,12 @@ import {
 } from "../stores/policyRules";
 import { providerErrorActions } from "../utils/describeProviderError";
 import { requestSignIn } from "../utils/requestSignIn";
+
+const MeetingModelRecoveryDialog = lazy(() =>
+  import("./notes/MeetingModelRecoveryDialog").then((module) => ({
+    default: module.MeetingModelRecoveryDialog,
+  }))
+);
 
 const EMA_PREV = 0.5;
 const EMA_NEXT = 0.5;
@@ -59,7 +66,8 @@ const MEETING_ERROR_KEYS: Record<string, string> = {
   signInExpired: "notes.meeting.signInExpired",
 };
 
-export default function MeetingRecordingMount(): null {
+export default function MeetingRecordingMount(): ReactElement | null {
+  const request = useMeetingModelRecovery((state) => state.request);
   const { t } = useTranslation();
   const { toast, dismiss } = useToast();
   const policy = usePolicySnapshot();
@@ -79,6 +87,7 @@ export default function MeetingRecordingMount(): null {
   }, [isRecording, meetingDenied]);
   const wasMicUnavailable = useRef(false);
   const wasSystemAudioSilent = useRef(false);
+  const lastDeliveredErrorNonce = useRef(0);
 
   useEffect(() => {
     primeMeetingWorklet();
@@ -115,14 +124,20 @@ export default function MeetingRecordingMount(): null {
   }, [isTranscribing]);
 
   useEffect(() => {
-    if (!error) return;
+    if (!error || errorNonce === lastDeliveredErrorNonce.current) return;
+    lastDeliveredErrorNonce.current = errorNonce;
     const [sentinel, argument] = error.split(":");
     const errorKey = sentinel === "managedConfig" ? argument : MEETING_ERROR_KEYS[sentinel];
     const needsSignIn = sentinel === "signInRequired";
+    const isBusyNotice = sentinel === "recordingInAnotherNote";
     toast({
-      title: t("notes.meeting.title"),
-      description: errorKey ? t(errorKey, { provider: argument }) : error,
-      variant: "destructive",
+      title: isBusyNotice ? t(errorKey) : t("notes.meeting.title"),
+      description: isBusyNotice
+        ? undefined
+        : errorKey
+          ? t(errorKey, { provider: argument })
+          : error,
+      variant: isBusyNotice ? "default" : "destructive",
       duration: needsSignIn || sentinel === "signInExpired" ? 8000 : undefined,
       actions: needsSignIn
         ? [{ label: t("common.signIn"), onClick: requestSignIn }]
@@ -270,5 +285,9 @@ export default function MeetingRecordingMount(): null {
     };
   }, [isRecording]);
 
-  return null;
+  return request ? (
+    <Suspense fallback={null}>
+      <MeetingModelRecoveryDialog key={request.sessionId} request={request} />
+    </Suspense>
+  ) : null;
 }
