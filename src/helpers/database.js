@@ -9408,12 +9408,12 @@ class DatabaseManager {
     }
   }
 
-  saveGoogleCalendars(calendars, accountEmail = null) {
+  saveGoogleCalendars(calendars, accountEmail = null, primaryOnly = false) {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const stmt = this.db.prepare(
-        `INSERT INTO google_calendars (id, summary, description, background_color, account_email, is_primary)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO google_calendars (id, summary, description, background_color, account_email, is_primary, is_selected)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id, account_email) DO UPDATE SET
            summary = excluded.summary,
            description = excluded.description,
@@ -9427,7 +9427,8 @@ class DatabaseManager {
           cal.description || null,
           cal.background_color || null,
           accountEmail ?? "",
-          cal.is_primary ? 1 : 0
+          cal.is_primary ? 1 : 0,
+          primaryOnly && !cal.is_primary ? 0 : 1
         );
       }
       return { success: true };
@@ -10456,12 +10457,12 @@ class DatabaseManager {
     }
   }
 
-  saveMicrosoftCalendars(calendars, accountEmail) {
+  saveMicrosoftCalendars(calendars, accountEmail, primaryOnly = false) {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const stmt = this.db.prepare(
-        `INSERT INTO microsoft_calendars (id, summary, background_color, account_email, is_primary)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO microsoft_calendars (id, summary, background_color, account_email, is_primary, is_selected)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(id, account_email) DO UPDATE SET
            summary = excluded.summary,
            background_color = excluded.background_color,
@@ -10473,7 +10474,8 @@ class DatabaseManager {
           cal.summary,
           cal.background_color || null,
           accountEmail ?? "",
-          cal.is_primary ? 1 : 0
+          cal.is_primary ? 1 : 0,
+          primaryOnly && !cal.is_primary ? 0 : 1
         );
       }
       return { success: true };

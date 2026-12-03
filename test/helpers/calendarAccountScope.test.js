@@ -918,6 +918,49 @@ for (const provider of ["google", "microsoft"]) {
     return manager;
   }
 
+  test(`${provider} startup preserves secondary history until settings arrive`, async (t) => {
+    const db = openDb(t);
+    if (!db) return;
+    const manager = managerFor(t, db);
+    const google = provider === "google";
+    (google ? connectGoogle : connectMicrosoft)(db, ALICE);
+    const calendars = [{ id: "team", summary: "Team", is_primary: false }];
+    if (google) db.saveGoogleCalendars(calendars, ALICE);
+    else db.saveMicrosoftCalendars(calendars, ALICE);
+    db.upsertCalendarEvents(
+      [
+        {
+          ...meeting(provider, "team", "archive", "Quarterly", [ALICE]),
+          start_time: inMinutes(-14400),
+          end_time: inMinutes(-14340),
+        },
+      ],
+      ALICE
+    );
+    const note = db.saveNote("Notes", "Body", "meeting").note;
+    db.updateNote(note.id, { calendar_event_id: "archive" });
+
+    manager._apiGet = async (path) => {
+      if (path.includes("calendarList") || path.startsWith("/me/calendars?")) {
+        const rows = ["team", "new"].map((id) => ({ id, summary: id, name: id }));
+        return { items: rows, value: rows };
+      }
+      return { items: [], value: [] };
+    };
+    const selected = () =>
+      (google ? db.getSelectedCalendars() : db.getSelectedMicrosoftCalendars()).map((c) => c.id);
+    manager.start();
+    await new Promise(setImmediate);
+    assert.ok(selected().includes("team"));
+    assert.ok(!selected().includes("new"));
+    await manager.setPrimaryOnly(false);
+    assert.ok(selected().includes("new"));
+    assert.equal(
+      db.getCalendarEventById(db.getNote(note.id).calendar_event_id).summary,
+      "Quarterly"
+    );
+  });
+
   test(`${provider} a slow sync cannot restore a deselected meeting or cursor`, async (t) => {
     const db = openDb(t);
     if (!db) return;

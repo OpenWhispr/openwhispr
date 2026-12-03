@@ -55,7 +55,9 @@ class GoogleCalendarManager {
     this.reminderScheduler = reminderScheduler;
     this.oauth = new GoogleCalendarOAuth(databaseManager);
     this.accounts = new Map();
-    this.primaryOnly = true;
+    // Until settings arrive, preserve saved selections and default only new
+    // calendars to primary. Pruning earlier can erase linked history.
+    this.primaryOnly = null;
     this._syncAbort = new CalendarSyncScope();
     this.syncRunner = new CalendarSyncInterval(() => this.syncEvents(), {
       intervalMs: 2 * 60 * 1000,
@@ -230,7 +232,7 @@ class GoogleCalendarManager {
           background_color: item.backgroundColor || null,
           is_primary: item.primary === true,
         }));
-        this.databaseManager.saveGoogleCalendars(calendars, email);
+        this.databaseManager.saveGoogleCalendars(calendars, email, this.primaryOnly ?? true);
         allCalendars.push(...calendars);
       } catch (err) {
         signal.throwIfAborted();
@@ -243,6 +245,7 @@ class GoogleCalendarManager {
     }
 
     signal.throwIfAborted();
+    if (this.primaryOnly === null) return allCalendars;
     this.databaseManager.applyPrimaryOnlyToSelection(this.primaryOnly);
     this._syncAbort.resetSelection();
     this.databaseManager.removeEventsFromDeselectedCalendars("google");
@@ -473,12 +476,22 @@ class GoogleCalendarManager {
   async setPrimaryOnly(value) {
     const signal = this._syncAbort.signal;
     if (this.primaryOnly === value) return;
+    const restoring = this.primaryOnly === null;
     this.primaryOnly = value;
     if (!this.isConnected()) return;
 
+    // The default needs no second provider request at launch when the
+    // saved selection already contains only primary calendars.
+    if (
+      restoring &&
+      value &&
+      this.databaseManager.getSelectedCalendars().every((c) => c.is_primary)
+    )
+      return;
+
     await this.fetchCalendars(null, signal);
     signal.throwIfAborted();
-    this.reminderScheduler.reset("google");
+    if (!restoring) this.reminderScheduler.reset("google");
     await this.syncEvents(signal);
     signal.throwIfAborted();
     this.reminderScheduler.scheduleNextMeeting();

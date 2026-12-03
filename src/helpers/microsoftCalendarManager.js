@@ -60,7 +60,9 @@ class MicrosoftCalendarManager {
     this.reminderScheduler = reminderScheduler;
     this.oauth = new MicrosoftCalendarOAuth(databaseManager);
     this.accounts = new Map();
-    this.primaryOnly = true;
+    // Until settings arrive, preserve saved selections and default only new
+    // calendars to primary. Pruning earlier can erase linked history.
+    this.primaryOnly = null;
     this._syncAbort = new CalendarSyncScope();
     this.syncRunner = new CalendarSyncInterval(() => this.syncEvents(), {
       intervalMs: 2 * 60 * 1000,
@@ -212,7 +214,7 @@ class MicrosoftCalendarManager {
           }
           url = data["@odata.nextLink"] || null;
         }
-        this.databaseManager.saveMicrosoftCalendars(calendars, email);
+        this.databaseManager.saveMicrosoftCalendars(calendars, email, this.primaryOnly ?? true);
         allCalendars.push(...calendars);
       } catch (err) {
         signal.throwIfAborted();
@@ -231,6 +233,7 @@ class MicrosoftCalendarManager {
     }
 
     signal.throwIfAborted();
+    if (this.primaryOnly === null) return allCalendars;
     this.databaseManager.applyMicrosoftPrimaryOnlyToSelection(this.primaryOnly);
     this._syncAbort.resetSelection();
     this.databaseManager.removeEventsFromDeselectedCalendars("microsoft");
@@ -481,12 +484,22 @@ class MicrosoftCalendarManager {
   async setPrimaryOnly(value) {
     const signal = this._syncAbort.signal;
     if (this.primaryOnly === value) return;
+    const restoring = this.primaryOnly === null;
     this.primaryOnly = value;
     if (!this.isConnected()) return;
 
+    // The default needs no second provider request at launch when the
+    // saved selection already contains only primary calendars.
+    if (
+      restoring &&
+      value &&
+      this.databaseManager.getSelectedMicrosoftCalendars().every((c) => c.is_primary)
+    )
+      return;
+
     await this.fetchCalendars(null, signal);
     signal.throwIfAborted();
-    this.reminderScheduler.reset("microsoft");
+    if (!restoring) this.reminderScheduler.reset("microsoft");
     await this.syncEvents(signal);
     signal.throwIfAborted();
     this.reminderScheduler.scheduleNextMeeting();
