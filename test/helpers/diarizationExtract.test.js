@@ -29,4 +29,36 @@ test("the JavaScript fallback extracts the segmentation archive when system tar 
 test("the JavaScript fallback rejects a corrupt archive", async (t) => {
   const { dir, archivePath, manager } = fixture(t, Buffer.from("not bzip2").toString("base64"));
   await assert.rejects(manager._extractTarBz2(archivePath, dir));
+  assert.deepEqual(fs.readdirSync(dir), ["segmentation.tar.bz2"], "no extract folder left");
+});
+
+// System tar follows a link it finds on disk, so it never runs over the models folder
+// itself or over what an earlier run left behind.
+test("system tar unpacks into a new, empty folder whose contents are moved into place", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diarization-extract-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "diarization-outside-"));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  // What an earlier run could leave in the models folder: a link out of it.
+  fs.symlinkSync(outside, path.join(dir, "keep"));
+  fs.writeFileSync(path.join(dir, "embedding.onnx"), "kept");
+
+  const manager = new DiarizationManager();
+  const seen = [];
+  manager._runSystemTar = async (_archivePath, destDir) => {
+    seen.push({ destDir, entries: fs.readdirSync(destDir) });
+    fs.mkdirSync(path.join(destDir, "root"));
+    fs.writeFileSync(path.join(destDir, "root", "model.onnx"), "model");
+  };
+
+  await manager._extractTarBz2(path.join(dir, "segmentation.tar.bz2"), dir);
+
+  assert.equal(seen.length, 1);
+  assert.notEqual(seen[0].destDir, dir);
+  assert.equal(path.dirname(seen[0].destDir), dir);
+  assert.deepEqual(seen[0].entries, []);
+  assert.equal(fs.readFileSync(path.join(dir, "root", "model.onnx"), "utf8"), "model");
+  assert.equal(fs.readFileSync(path.join(dir, "embedding.onnx"), "utf8"), "kept");
+  assert.deepEqual(fs.readdirSync(outside), []);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["embedding.onnx", "keep", "root"]);
 });

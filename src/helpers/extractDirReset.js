@@ -1,0 +1,56 @@
+const path = require("path");
+const { promises: fsPromises } = require("fs");
+
+// An archive can leave read-only directories behind, which a plain recursive rm
+// can't empty. Give every directory (never a link's target) its owner's rights back.
+async function makeTreeRemovable(dir) {
+  let stat;
+  try {
+    stat = await fsPromises.lstat(dir);
+  } catch {
+    return;
+  }
+  if (!stat.isDirectory()) return;
+  await fsPromises.chmod(dir, 0o700).catch(() => {});
+  let entries = [];
+  try {
+    entries = await fsPromises.readdir(dir);
+  } catch {
+    return;
+  }
+  for (const entry of entries) await makeTreeRemovable(path.join(dir, entry));
+}
+
+async function pathExists(target) {
+  try {
+    await fsPromises.lstat(target);
+    return true;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+// Removes an extraction directory and everything in it, or throws. Unpacking over
+// what an earlier attempt left behind lets system tar follow a link from that
+// attempt out of the directory.
+async function removeExtractDir(dir) {
+  try {
+    await fsPromises.rm(dir, { recursive: true, force: true });
+  } catch {
+    // Retried below once the tree is writable.
+  }
+  if (!(await pathExists(dir))) return;
+  await makeTreeRemovable(dir);
+  await fsPromises.rm(dir, { recursive: true, force: true });
+  if (await pathExists(dir)) throw new Error(`Could not remove ${dir}`);
+}
+
+// An empty directory to unpack into: whatever was at the path is removed first, and
+// the directory is created anew (not recursively), so nothing can be reused.
+async function resetExtractDir(dir) {
+  await removeExtractDir(dir);
+  await fsPromises.mkdir(dir);
+}
+
+module.exports = { removeExtractDir, resetExtractDir };
