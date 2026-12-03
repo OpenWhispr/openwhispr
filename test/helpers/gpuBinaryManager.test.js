@@ -952,3 +952,111 @@ test("getBinaryPath: logs warning with missing required libraries when binary ex
     debugLogger.warn = originalWarn;
   }
 });
+
+// A PID that no running process has: a child that has already exited.
+function exitedPid() {
+  const { spawnSync } = require("node:child_process");
+  return spawnSync(process.execPath, ["-e", ""]).pid;
+}
+
+const KEY = "0123456789abcdef01234567";
+
+function seedDownload(dirName, { pid = exitedPid(), ageMs = 0, suffix = "Ab12Cd" } = {}) {
+  const dir = path.join(userDataDir, "bin", `download-${dirName}-${KEY}-${pid}-${suffix}`);
+  fs.mkdirSync(path.join(dir, "stage"), { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);
+  const archive = path.join(dir, "pack.zip.tmp");
+  fs.writeFileSync(archive, "partial");
+  if (ageMs) {
+    const when = new Date(Date.now() - ageMs);
+    for (const target of [archive, path.join(dir, "stage"), dir]) fs.utimesSync(target, when, when);
+  }
+  return dir;
+}
+
+test("reclaim: interrupted downloads of any pack go once a week old, if their process exited", async () => {
+  const week = GpuBinaryManager.INTERRUPTED_DOWNLOAD_MAX_AGE_MS;
+  const oldCuda = seedDownload("whisper-cuda", { ageMs: week + 60_000 });
+  const oldLlama = seedDownload("llama-vulkan", { ageMs: week + 60_000, suffix: "Zz99Yy" });
+  const recent = seedDownload("whisper-vulkan", { ageMs: week - 60_000 });
+  const live = seedDownload("whisper-cuda", {
+    pid: process.pid,
+    ageMs: week * 2,
+    suffix: "Li1Ve2",
+  });
+  // An old folder with one recent file is still in use for resuming.
+  const touched = seedDownload("llama-vulkan", { ageMs: week + 60_000, suffix: "To0Uc1" });
+  fs.writeFileSync(path.join(touched, "stage", "fresh"), "x");
+  const binRoot = path.join(userDataDir, "bin");
+  const unrelated = path.join(binRoot, "download-notes");
+  fs.mkdirSync(unrelated);
+  const linkTarget = fs.mkdtempSync(path.join(tempDir, "kept-"));
+  const link = path.join(binRoot, `download-whisper-cuda-${KEY}-${exitedPid()}-Li0Nk1`);
+  fs.symlinkSync(linkTarget, link);
+
+  const reclaimed = await GpuBinaryManager.reclaimInterruptedDownloads(binRoot);
+
+  assert.equal(reclaimed, 2);
+  assert.ok(!fs.existsSync(oldCuda));
+  assert.ok(!fs.existsSync(oldLlama));
+  assert.ok(fs.existsSync(recent), "still resumable");
+  assert.ok(fs.existsSync(live), "its process is still running");
+  assert.ok(fs.existsSync(touched));
+  assert.ok(fs.existsSync(unrelated));
+  assert.ok(fs.lstatSync(link).isSymbolicLink(), "a link is not ours to remove");
+  assert.ok(fs.existsSync(linkTarget));
+});
+
+test("reclaim: a missing bin folder is not an error", async () => {
+  assert.equal(
+    await GpuBinaryManager.reclaimInterruptedDownloads(path.join(userDataDir, "missing")),
+    0
+  );
+});
+
+test("download: reclaims other packs' old downloads but keeps its own resumable one", async () => {
+  const week = GpuBinaryManager.INTERRUPTED_DOWNLOAD_MAX_AGE_MS;
+  const otherPack = seedDownload("whisper-cuda", { ageMs: week + 60_000 });
+  const ownPack = seedDownload("llama-vulkan", { ageMs: week + 60_000 });
+  let ownPackDuringDownload = null;
+  state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
+  state.extractedFiles = { "llama-server": "binary" };
+  state.downloadImpl = async (_url, dest) => {
+    ownPackDuringDownload = fs.existsSync(ownPack);
+    fs.writeFileSync(dest, state.archiveContent);
+  };
+
+  await new LlamaVulkanManager().download();
+
+  assert.ok(!fs.existsSync(otherPack));
+  // Its own old folder has another release key, so the resume step reclaims it instead.
+  assert.equal(ownPackDuringDownload, false);
+  assert.deepEqual(fs.readdirSync(path.join(userDataDir, "bin")), ["llama-vulkan"]);
+});
+
+test("delete: discards the pack's own interrupted downloads, whatever their age", async () => {
+  seedPack("whisper-cuda", ["whisper-server-linux-x64-cuda"]);
+  const own = seedDownload("whisper-cuda");
+  const other = seedDownload("whisper-vulkan");
+  const live = seedDownload("whisper-cuda", { pid: process.pid, suffix: "Li1Ve2" });
+
+  const result = await new WhisperCudaManager().delete();
+
+  assert.equal(result.success, true);
+  assert.ok(!fs.existsSync(own));
+  assert.ok(fs.existsSync(other), "another pack's download stays resumable");
+  assert.ok(fs.existsSync(live), "a running download is never touched");
+});
+
+test("reclaim: a pack's download step leaves that pack's own folders to the resume step", async () => {
+  const week = GpuBinaryManager.INTERRUPTED_DOWNLOAD_MAX_AGE_MS;
+  const own = seedDownload("llama-vulkan", { ageMs: week + 60_000 });
+  const other = seedDownload("whisper-cuda", { ageMs: week + 60_000 });
+
+  await GpuBinaryManager.reclaimInterruptedDownloads(path.join(userDataDir, "bin"), {
+    skipPrefix: "download-llama-vulkan-",
+  });
+
+  assert.ok(fs.existsSync(own));
+  assert.ok(!fs.existsSync(other));
+});

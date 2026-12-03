@@ -53,13 +53,63 @@ function getMissingRequiredLibraries(directory, assetConfig) {
   );
 }
 
+// A pack download's private folder: download-<dirName>-<key>-<pid>-<mkdtemp suffix>.
+const DOWNLOAD_DIR_SUFFIX = /^([a-f0-9]{24})-([1-9]\d*)-[a-zA-Z0-9]{6}$/;
+const DOWNLOAD_DIR = /^download-.+-([a-f0-9]{24})-([1-9]\d*)-[a-zA-Z0-9]{6}$/;
+// How long an interrupted download stays resumable before it is reclaimed.
+const INTERRUPTED_DOWNLOAD_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+// The latest change anywhere in a folder, without following links.
+async function newestMtime(target) {
+  const stat = await fsPromises.lstat(target);
+  if (!stat.isDirectory()) return stat.mtimeMs;
+  let newest = stat.mtimeMs;
+  for (const entry of await fsPromises.readdir(target)) {
+    newest = Math.max(newest, await newestMtime(path.join(target, entry)));
+  }
+  return newest;
+}
+
+// Reclaims interrupted downloads of every pack whose process has exited. A download
+// that changed within maxAgeMs is kept so retrying its pack can resume it; `prefix`
+// limits the sweep to one pack's folders and `skipPrefix` leaves one pack's alone.
+async function reclaimInterruptedDownloads(
+  binRoot,
+  { maxAgeMs = INTERRUPTED_DOWNLOAD_MAX_AGE_MS, prefix = "", skipPrefix = null } = {}
+) {
+  const entries = await fsPromises.readdir(binRoot).catch(() => []);
+  const cutoff = Date.now() - maxAgeMs;
+  let reclaimed = 0;
+  for (const name of entries) {
+    const match = DOWNLOAD_DIR.exec(name);
+    if (!match || !name.startsWith(prefix) || (skipPrefix && name.startsWith(skipPrefix))) {
+      continue;
+    }
+    if (!processExited(Number(match[2]))) continue;
+    const dir = path.join(binRoot, name);
+    try {
+      const stat = await fsPromises.lstat(dir);
+      if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid())) continue;
+      if (maxAgeMs > 0 && (await newestMtime(dir)) >= cutoff) continue;
+      await removeExtractDir(dir);
+      reclaimed++;
+    } catch (error) {
+      debugLogger.debug("Could not reclaim interrupted GPU download", {
+        dir,
+        error: error.message,
+      });
+    }
+  }
+  return reclaimed;
+}
+
 // Only reuse archive bytes from this pack's interrupted downloads. Each running
 // process owns its own directory, and extraction always starts from scratch.
 async function findInterruptedDownload(root, packPrefix, asset, key) {
   let partial = null;
   for (const name of await fsPromises.readdir(root)) {
     if (!name.startsWith(packPrefix)) continue;
-    const match = /^([a-f0-9]{24})-([1-9]\d*)-[a-zA-Z0-9]{6}$/.exec(name.slice(packPrefix.length));
+    const match = DOWNLOAD_DIR_SUFFIX.exec(name.slice(packPrefix.length));
     if (!match || !processExited(Number(match[2]))) continue;
     const dir = path.join(root, name);
     const stat = await fsPromises.lstat(dir).catch(() => null);
@@ -227,6 +277,10 @@ class GpuBinaryManager {
     try {
       await fsPromises.mkdir(this.binRoot, { recursive: true });
       await cleanupStaleDownloads(this.binRoot);
+      // Other packs' abandoned downloads. This pack's own are resumed or reclaimed below.
+      await reclaimInterruptedDownloads(this.binRoot, {
+        skipPrefix: `download-${this.config.dirName}-`,
+      });
       // Reclaim space before creating a new scratch directory on a possibly full disk.
       const privateDirs = getPrivateTempDirs(os.tmpdir());
       for (const root of privateDirs) {
@@ -371,6 +425,12 @@ class GpuBinaryManager {
   async delete() {
     const assetConfig = this._getAssetConfig();
     if (!assetConfig) return { deletedCount: 0, freedBytes: 0, error: null };
+
+    // Removing the pack also discards what an interrupted download of it left behind.
+    await reclaimInterruptedDownloads(this.binRoot, {
+      prefix: `download-${this.config.dirName}-`,
+      maxAgeMs: 0,
+    });
 
     const measureDir = async () => {
       let count = 0;
@@ -541,3 +601,5 @@ module.exports.migrateLegacyBinDir = migrateLegacyBinDir;
 module.exports.detectOrphanedGpuPacks = detectOrphanedGpuPacks;
 module.exports.detectOutdatedGpuPacks = detectOutdatedGpuPacks;
 module.exports.DISK_SPACE_MULTIPLIER = DISK_SPACE_MULTIPLIER;
+module.exports.reclaimInterruptedDownloads = reclaimInterruptedDownloads;
+module.exports.INTERRUPTED_DOWNLOAD_MAX_AGE_MS = INTERRUPTED_DOWNLOAD_MAX_AGE_MS;
