@@ -5638,7 +5638,17 @@ class IPCHandlers {
         getUserTempDir(),
         `ow-voice-draft-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.webm`
       );
-      fs.writeFileSync(tempPath, Buffer.from(buffer), { flag: "wx", mode: 0o600 });
+      const fd = fs.openSync(tempPath, "wx", 0o600);
+      try {
+        try {
+          fs.writeFileSync(fd, Buffer.from(buffer));
+        } finally {
+          fs.closeSync(fd);
+        }
+      } catch (error) {
+        await removeTemporaryAudio(tempPath);
+        throw error;
+      }
       voiceDraftAudioPaths.set(path.resolve(tempPath), "dictation");
       return { success: true, path: tempPath };
     });

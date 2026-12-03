@@ -2874,6 +2874,31 @@ test("file IPCs preserve dictation when uploads are disabled, including cloud so
   assert.equal(deleted.code, "POLICY_AUDIO_UPLOAD_DISABLED");
 });
 
+test("a failed draft write closes and removes the partial recording", async (t) => {
+  const open = fs.openSync;
+  const write = fs.writeSync;
+  let draft;
+  let draftFd;
+  t.mock.method(fs, "openSync", (file, ...args) => {
+    const fd = open(file, ...args);
+    if (path.basename(file).startsWith("ow-voice-draft-")) {
+      draft = file;
+      draftFd = fd;
+    }
+    return fd;
+  });
+  t.mock.method(fs, "writeSync", (fd, audio, ...args) => {
+    if (fd !== draftFd) return write(fd, audio, ...args);
+    write(fd, audio.subarray(0, 4));
+    throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+  });
+  await assert.rejects(handlers.get("save-temp-audio")({}, WAV_BUFFER), { code: "ENOSPC" });
+  assert.ok(draft);
+  assert.throws(() => fs.fstatSync(draftFd), { code: "EBADF" });
+  assert.equal(fs.existsSync(draft), false);
+  assert.equal((await handlers.get("delete-temp-audio")({}, draft)).success, false);
+});
+
 test("a missing voice draft counts as removed", async () => {
   const { path: draft } = await handlers.get("save-temp-audio")({}, WAV_BUFFER);
   fs.unlinkSync(draft);

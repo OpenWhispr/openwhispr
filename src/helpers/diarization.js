@@ -2,6 +2,7 @@ const fs = require("fs");
 const fsPromises = require("fs").promises;
 const path = require("path");
 const { spawn } = require("child_process");
+const { pipeline } = require("node:stream/promises");
 const debugLogger = require("./debugLogger");
 const { runSystemTar } = require("./systemTar");
 const {
@@ -599,20 +600,20 @@ class DiarizationManager {
     const inputWavPath = path.join(tempDir, `ow-diarize-${runId}-input.wav`);
     const wavPath = path.join(tempDir, `ow-diarize-${runId}.wav`);
 
-    // Stream: write 44-byte WAV header, then pipe raw PCM — avoids loading entire file into memory
     const header = this._createWavHeader(stat.size, inputSampleRate, 1);
-    await new Promise((resolve, reject) => {
-      const out = fs.createWriteStream(inputWavPath, { mode: 0o600 });
-      out.write(header);
-      const pcmStream = fs.createReadStream(rawPcmPath);
-      pcmStream.pipe(out);
-      out.on("finish", resolve);
-      out.on("error", reject);
-      pcmStream.on("error", reject);
-    });
-
     try {
+      await pipeline(
+        fs.createReadStream(rawPcmPath),
+        async function* (pcm) {
+          yield header;
+          yield* pcm;
+        },
+        fs.createWriteStream(inputWavPath, { mode: 0o600 })
+      );
       await convertToWav(inputWavPath, wavPath, { sampleRate: 16000, channels: 1 });
+    } catch (error) {
+      await fsPromises.unlink(wavPath).catch(() => {});
+      throw error;
     } finally {
       await fsPromises.unlink(inputWavPath).catch(() => {});
     }

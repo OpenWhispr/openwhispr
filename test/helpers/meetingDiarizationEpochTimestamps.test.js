@@ -147,6 +147,27 @@ const runRendererCompletion = (live, payload, seed = []) => {
 const stripIds = (segments) => segments.map(({ id: _id, ...segment }) => segment);
 const rows = (segments) => segments.map((segment) => [segment.source, segment.text]);
 
+test("an interrupted PCM copy closes and removes the partial WAV", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-pcm-copy-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const raw = path.join(dir, "meeting.pcm");
+  fs.writeFileSync(raw, Buffer.alloc(48000));
+  const create = fs.createWriteStream;
+  let output;
+  t.mock.method(fs, "createWriteStream", (file, options) => {
+    output = create(file, options);
+    output.once("open", (fd) => {
+      fs.writeSync(fd, "RIFF");
+      output.destroy(Object.assign(new Error("Disk full"), { code: "ENOSPC" }));
+    });
+    return output;
+  });
+  await assert.rejects(new DiarizationManager().convertRawPcmToWav(raw, 24000), { code: "ENOSPC" });
+  assert.ok(output.closed);
+  assert.equal(fs.existsSync(output.path), false);
+  assert.equal(fs.statSync(raw).size, 48000);
+});
+
 test("disabled or unavailable diarization removes the recording and delivers the transcript", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-diarization-skip-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

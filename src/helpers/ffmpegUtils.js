@@ -520,7 +520,7 @@ async function mergeAudioSegments(segments) {
           ? "m4a"
           : "webm";
       const inputPath = path.join(tempDir, `segment-${index}.${extension}`);
-      fs.writeFileSync(inputPath, Buffer.from(segment.buffer));
+      fs.writeFileSync(inputPath, Buffer.from(segment.buffer), { mode: 0o600 });
       return inputPath;
     });
 
