@@ -148,6 +148,7 @@ OpenWhispr is an Electron-based desktop dictation application that uses whisper.
   - `syncAutostartEntry()` runs from `autoStart.syncAutoStartEntry()` in `initializeCoreManagers()` and re-points a stale `Exec` after the executable moves (renamed or auto-updated AppImage); it never re-enables an entry the user disabled, and no-ops in development
   - Unit-tested in `test/helpers/linuxAutostart.test.js`
 - **ipcHandlers.js**: Centralized IPC handler registration
+- **browserSignIn.js**: Browser sign-in (Google, Microsoft, Apple, SSO). `auth-begin-browser-sign-in` gives the renderer a `state` and an S256 `code_challenge` for the `desktop-callback` URL; the verifier stays in main (10 minutes, single use, the 4 newest attempts). `handleOAuthDeepLink` (and the dev-only loopback bridge) accept only `?code=&state=` for a pending attempt and redeem the code with `POST /api/desktop-signin/token`; a link carrying `bearer_token` or `token` is refused, since anyone can open one and on Linux it is readable from `/proc`
 - **windowsKeyManager.js**: Windows Push-to-Talk support with native key listener
   - Spawns native `windows-key-listener.exe` binary for low-level keyboard hooks
   - Supports compound hotkeys (e.g., `Ctrl+Shift+F11`, `CommandOrControl+Space`)

@@ -940,6 +940,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   authGetTokenState: () => ipcRenderer.invoke("auth-get-token-state"),
   authSetToken: (token, expectedGeneration) =>
     ipcRenderer.invoke("auth-set-token", token, expectedGeneration),
+  authBeginBrowserSignIn: () => ipcRenderer.invoke("auth-begin-browser-sign-in"),
   onAuthTokenStateChanged: registerListener(
     "auth-token-state-changed",
     (callback) => (_event, state) => callback(state)

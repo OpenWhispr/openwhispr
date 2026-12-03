@@ -237,6 +237,21 @@ export async function withSessionRefresh<T>(operation: () => Promise<T>): Promis
 
 const DESKTOP_OAUTH_CALLBACK_URL = "https://openwhispr.com/auth/desktop-callback";
 
+// The callback link can be read on its way back to the app (on Linux it is a
+// command-line argument) and any page can open one, so it carries a one-time
+// code and this sign-in's state, never a session token. Main keeps the
+// verifier and redeems the code with it; the URL carries only its SHA-256.
+export async function buildDesktopCallbackURL(): Promise<string> {
+  const protocol = (await window.electronAPI?.getOAuthProtocol?.()) || "openwhispr";
+  const attempt = await window.electronAPI?.authBeginBrowserSignIn?.();
+  if (!attempt?.state || !attempt?.codeChallenge) throw new Error(i18n.t("auth.errors.generic"));
+  const callbackURL = new URL(DESKTOP_OAUTH_CALLBACK_URL);
+  callbackURL.searchParams.set("protocol", protocol);
+  callbackURL.searchParams.set("code_challenge", attempt.codeChallenge);
+  callbackURL.searchParams.set("state", attempt.state);
+  return callbackURL.toString();
+}
+
 export async function signInWithSocial(provider: SocialProvider): Promise<{ error?: Error }> {
   try {
     if (usePolicyStore.getState().localOnly)
@@ -248,9 +263,8 @@ export async function signInWithSocial(provider: SocialProvider): Promise<{ erro
       // the state cookie Better Auth sets has to land in the same cookie jar
       // that handles the /api/auth/callback/* round-trip. The shim endpoint
       // does the POST server-side and 302s with the cookies attached.
-      const protocol = (await window.electronAPI?.getOAuthProtocol?.()) || "openwhispr";
       const url = new URL(`${AUTH_URL}/api/desktop-signin/${provider}`);
-      url.searchParams.set("callbackURL", `${DESKTOP_OAUTH_CALLBACK_URL}?protocol=${protocol}`);
+      url.searchParams.set("callbackURL", await buildDesktopCallbackURL());
       // The browser carries none of the app's headers to the shim.
       if (REGISTRATION_OS) url.searchParams.set("os", REGISTRATION_OS);
       openExternalLink(url.toString());
@@ -275,10 +289,9 @@ export async function signInWithSSO(email: string): Promise<{ error?: Error }> {
       // Same browser-handoff rationale as signInWithSocial: the SSO state cookie
       // must land in the browser's cookie jar. The /sso shim routes by work-email
       // domain and 302s to the workspace's IdP with the cookies attached.
-      const protocol = (await window.electronAPI?.getOAuthProtocol?.()) || "openwhispr";
       const url = new URL(`${AUTH_URL}/api/desktop-signin/sso`);
       url.searchParams.set("email", email);
-      url.searchParams.set("callbackURL", `${DESKTOP_OAUTH_CALLBACK_URL}?protocol=${protocol}`);
+      url.searchParams.set("callbackURL", await buildDesktopCallbackURL());
       openExternalLink(url.toString());
       return {};
     }

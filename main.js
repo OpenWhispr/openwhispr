@@ -1089,8 +1089,8 @@ function getOauthCookieName() {
     : "openwhispr.session_token";
 }
 
-// Older website builds send the signed cookie value as `?token=`; trade it
-// for the raw session.token the bearer plugin expects.
+// Trade a signed session cookie value for the raw session.token the bearer
+// plugin expects (used by the cookie migration below).
 async function exchangeSignedTokenForRawBearer(signedToken) {
   try {
     const res = await net.fetch(`${resolveAuthUrl()}/api/auth/get-session`, {
@@ -1169,18 +1169,25 @@ async function applySessionTokenAndRefresh(token) {
   windowManager.showControlPanel();
 }
 
+// A sign-in callback counts only for a browser sign-in this process started:
+// its state must match, and its one-time code is redeemed with a verifier that
+// never leaves this process. A session token in a link is never accepted.
+async function completeBrowserSignIn(link) {
+  const result = await require("./src/helpers/browserSignIn").handleCallback(link, {
+    authUrl: resolveAuthUrl(),
+    fetch: (url, init) => net.fetch(url, { ...init, useSessionCookies: false }),
+  });
+  if (result.outcome === "signed-in") {
+    await applySessionTokenAndRefresh(result.token);
+  } else if (result.outcome !== "ignored" && debugLogger) {
+    debugLogger.warn("Browser sign-in callback not accepted", { reason: result.reason });
+  }
+  return result;
+}
+
 async function handleOAuthDeepLink(deepLinkUrl) {
   try {
-    const parsed = new URL(deepLinkUrl);
-    const bearerToken = parsed.searchParams.get("bearer_token");
-    if (bearerToken) {
-      void applySessionTokenAndRefresh(bearerToken);
-      return;
-    }
-    const signedToken = parsed.searchParams.get("token");
-    if (!signedToken) return;
-    const rawToken = await exchangeSignedTokenForRawBearer(signedToken);
-    if (rawToken) void applySessionTokenAndRefresh(rawToken);
+    await completeBrowserSignIn(deepLinkUrl);
   } catch (err) {
     if (debugLogger) debugLogger.error("Failed to handle OAuth deep link:", err);
   }
@@ -1243,11 +1250,19 @@ function startAuthBridgeServer() {
       return;
     }
 
-    let token = requestUrl.searchParams.get("bearer_token") || requestUrl.searchParams.get("token");
-    if (!token && req.method === "POST") {
+    // Same rules as the deep link: a code and the state of a sign-in this
+    // process started, never a token (any page can reach this port).
+    const callback = new URL(`${OAUTH_PROTOCOL}://auth/callback`);
+    for (const name of ["code", "state", "bearer_token", "token"]) {
+      const value = requestUrl.searchParams.get(name);
+      if (value) callback.searchParams.set(name, value);
+    }
+    if (!callback.searchParams.has("code") && req.method === "POST") {
       try {
         const body = await parseJsonBody(req);
-        token = body?.bearer_token || body?.token || null;
+        for (const name of ["code", "state", "bearer_token", "token"]) {
+          if (typeof body?.[name] === "string") callback.searchParams.set(name, body[name]);
+        }
       } catch (error) {
         res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
         res.end(error.message || "Invalid request");
@@ -1255,13 +1270,18 @@ function startAuthBridgeServer() {
       }
     }
 
-    if (!token) {
+    let result;
+    try {
+      result = await completeBrowserSignIn(callback.toString());
+    } catch (error) {
+      result = { outcome: "failed" };
+      if (debugLogger) debugLogger.error("OAuth auth bridge sign-in failed:", error);
+    }
+    if (result.outcome !== "signed-in") {
       res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("Missing token");
+      res.end("Sign-in link not accepted. Start signing in again from OpenWhispr.");
       return;
     }
-
-    void applySessionTokenAndRefresh(token);
 
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     res.end(
