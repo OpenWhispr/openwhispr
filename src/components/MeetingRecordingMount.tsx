@@ -67,6 +67,9 @@ const MEETING_ERROR_KEYS: Record<string, string> = {
   signInExpired: "notes.meeting.signInExpired",
 };
 
+// Whether the Input 2 prompt is on screen (see the effect that shows it).
+let micInput2PromptOpen = false;
+
 export default function MeetingRecordingMount(): ReactElement | null {
   const request = useMeetingModelRecovery((state) => state.request);
   const { t } = useTranslation();
@@ -162,9 +165,14 @@ export default function MeetingRecordingMount(): ReactElement | null {
   // The store latches this once per recording, and only while Note Recording
   // streams Input 1 and the user hasn't turned the suggestion down. It stays
   // until the user answers, closes it or the recording stops: nothing switches
-  // on its own.
+  // on its own. Only the store closes it, never this effect's cleanup: the
+  // provider's `dismiss` changes whenever its toasts do, so showing the prompt
+  // re-runs this effect, and a cleanup that dismissed it would show it again,
+  // forever. The open flag lives outside the component, which routes may
+  // remount while the prompt stays up.
   useEffect(() => {
-    if (!micInput2Suggested) return;
+    if (!micInput2Suggested || micInput2PromptOpen) return;
+    micInput2PromptOpen = true;
     const toastId = toast({
       title: t("notes.meeting.micInput2.title"),
       description: t("notes.meeting.micInput2.description"),
@@ -175,19 +183,12 @@ export default function MeetingRecordingMount(): ReactElement | null {
       ],
       onClose: () => useMeetingRecordingStore.setState({ micInput2Suggested: false }),
     });
-    let open = true;
-    const close = (): void => {
-      if (!open) return;
-      open = false;
-      dismiss(toastId);
-    };
     const unsubscribe = useMeetingRecordingStore.subscribe((next) => {
-      if (!next.isRecording || !next.micInput2Suggested) close();
-    });
-    return (): void => {
+      if (next.isRecording && next.micInput2Suggested) return;
       unsubscribe();
-      close();
-    };
+      micInput2PromptOpen = false;
+      dismiss(toastId);
+    });
   }, [micInput2Suggested, toast, dismiss, t]);
 
   useEffect(() => {

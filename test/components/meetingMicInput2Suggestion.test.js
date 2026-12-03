@@ -51,10 +51,28 @@ async function setup(t) {
   const container = installHookDom(t);
   globalThis.__input2Toasts = [];
   globalThis.__input2Dismissals = [];
+  // Like the real provider's, `dismiss` changes whenever the toasts do: a mock
+  // with stable functions hid a prompt that dismissed and showed itself again
+  // on every render.
   const vite = await createRendererServer(t, {
     cachePrefix: "meeting-mic-input2-suggestion-",
     mockModules: {
-      "/ui/useToast": `const toast = (props) => { globalThis.__input2Toasts.push(props); return String(globalThis.__input2Toasts.length); }; const dismiss = (id) => globalThis.__input2Dismissals.push(id); export const useToast = () => ({ toast, dismiss });`,
+      "/ui/useToast": `import { useCallback, useState } from "react";
+export const useToast = () => {
+  const [changes, setChanges] = useState(0);
+  const toast = useCallback((props) => {
+    // That loop never yields, so a test timeout can't end it.
+    if (globalThis.__input2Toasts.length >= 20) throw new Error("the prompt keeps showing itself again");
+    globalThis.__input2Toasts.push(props);
+    setChanges((n) => n + 1);
+    return String(globalThis.__input2Toasts.length);
+  }, []);
+  const dismiss = useCallback((id) => {
+    globalThis.__input2Dismissals.push(id);
+    setChanges((n) => n + 1);
+  }, [changes]);
+  return { toast, dismiss };
+};`,
     },
   });
   const { default: Mount } = await vite.ssrLoadModule("/components/MeetingRecordingMount.tsx");
@@ -85,6 +103,10 @@ test("the prompt offers Input 2 and switches only when the user picks it", async
   assert.ok(toast, "the prompt is shown");
   assert.equal(input2Toasts().length, 1);
   assert.equal(toast.duration, 0, "it stays until answered");
+  // Showing it changes the provider's `dismiss`, which re-runs the effect.
+  for (let i = 0; i < 3; i++) await React.act(async () => {});
+  assert.equal(input2Toasts().length, 1, "shown once");
+  assert.deepEqual(globalThis.__input2Dismissals, [], "nothing closed it");
   assert.equal(useSettingsStore.getState().meetingMicChannel, 0, "showing it switches nothing");
   await React.act(async () => action(toast, en.switch).onClick());
   assert.equal(useSettingsStore.getState().meetingMicChannel, 1);
