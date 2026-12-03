@@ -20,6 +20,18 @@ jest.mock('../notes/RecordingView', () => ({
   RecordingView: (props: Record<string, unknown>) => mockRecordingView(props),
 }));
 jest.mock('../notes/strings', () => ({ notesT: (key: string) => key }));
+jest.mock('../strings', () => ({ __esModule: true, default: { language: 'en' } }));
+jest.mock('@/android/lib/notes/noteMeta', () => ({ formatNoteMetaDate: () => 'Today 10:00 AM' }));
+jest.mock('@/android/store/useNotesStore', () => ({
+  useNotesStore: (select: (state: unknown) => unknown) =>
+    select({
+      folders: [
+        { id: 2, name: 'Meetings' },
+        { id: 3, name: 'Clients' },
+      ],
+      getSpaceFolders: () => [{ id: 8, name: 'Design reviews' }],
+    }),
+}));
 jest.mock('../notes/meetingSheetRequest', () => ({
   requestMeetingSheet: (...args: unknown[]) => mockRequestSheet(...args),
 }));
@@ -93,4 +105,15 @@ it.each([
   render(<MeetingSetup onStart={start} autoStart />);
   jest.advanceTimersByTime(50);
   expect(start).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  [undefined, 'Meetings'],
+  [{ folderId: 3 }, 'Clients'],
+  [{ folderId: 8, spaceId: 5 }, 'Design reviews'],
+])('shows today and the folder the meeting goes in while it starts (%j)', (place, folder) => {
+  render(<MeetingSetup onStart={jest.fn()} autoStart place={place} />);
+  expect(mockRecordingView.mock.calls.at(-1)![0]).toMatchObject({
+    chips: ['Today 10:00 AM', folder],
+  });
 });

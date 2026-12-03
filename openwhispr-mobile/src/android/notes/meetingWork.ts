@@ -66,6 +66,8 @@ export function runMeetingWork(
   options: {
     retrying?: boolean;
     onPhone: boolean;
+    /** The recording it transcribes, so the phone's progress counts only while it decodes it. */
+    audioUri?: string | null;
     speakerModelLoading?: () => boolean;
     /** Whether the summary will be written (Cloud or a text model on the phone). */
     willSummarize?: () => Promise<boolean>;
@@ -94,7 +96,7 @@ export function runMeetingWork(
   const { dictationEvents } =
     require('../../../modules/android-dictation/src') as typeof import('../../../modules/android-dictation/src');
   const { speechJobUri } = require('../speechJob') as typeof import('../speechJob');
-  const audio = notes().getNoteById(noteId)?.sourceFile ?? null;
+  const audio = options.audioUri ?? null;
   const progress = dictationEvents?.addListener('onSpeechProgress', ({ done, total }) => {
     const job = useMeetingWork.getState().jobs[noteId];
     if (job?.stage === 'transcribing' && total > 1 && audio != null && speechJobUri() === audio)

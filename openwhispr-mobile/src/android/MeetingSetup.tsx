@@ -4,6 +4,9 @@ import { meetingOnDevice } from './meetingRouting';
 import { requiresRealAccount } from '@/android/lib/accountAccess';
 import { RecordingView } from './notes/RecordingView';
 import { notesT } from './notes/strings';
+import i18n from './strings';
+import { useNotesStore } from '@/android/store/useNotesStore';
+import { formatNoteMetaDate } from '@/android/lib/notes/noteMeta';
 import { requestMeetingSheet } from './notes/meetingSheetRequest';
 
 /** How long a start from the Notes Start sheet waits for its calendar event to load. */
@@ -66,23 +69,43 @@ export function MeetingSetup({
     const timer = setTimeout(go, ready ? 50 : AUTOSTART_WAIT_MS);
     return () => clearTimeout(timer);
   }, [autoStart, canStart, ready]);
-  return <StartingView title={title} />;
+  return <StartingView title={title} place={place} />;
+}
+
+/** Figma R5·2's chips before the note exists: today's date and the folder it will go in. */
+function useStartingChips(place?: { folderId?: number; spaceId?: number }): string[] {
+  const folders = useNotesStore((state) => state.folders);
+  const getSpaceFolders = useNotesStore((state) => state.getSpaceFolders);
+  const date = formatNoteMetaDate(new Date(), new Date(), {
+    language: i18n.language,
+    today: notesT('today'),
+    yesterday: notesT('yesterday'),
+  });
+  const choices = place?.spaceId != null ? getSpaceFolders(place.spaceId) : folders;
+  const folder =
+    place?.folderId != null
+      ? choices.find((value) => value.id === place.folderId)
+      : folders.find((value) => value.name.trim().toLowerCase() === 'meetings');
+  return folder ? [date, folder.name] : [date];
 }
 
 /** The recording view while the microphone starts (or the note is about to open). */
 export function StartingView({
   title,
   status = 'starting',
+  place,
 }: {
   title?: string | null;
   status?: 'starting' | 'saving';
+  place?: { folderId?: number; spaceId?: number };
 }) {
+  const chips = useStartingChips(place);
   return (
     <RecordingView
       status={status}
       elapsedSeconds={0}
       title={title?.trim() || notesT('untitled')}
-      chips={[]}
+      chips={chips}
       rawNotes=""
       onChangeRawNotes={() => {}}
       transcript={null}

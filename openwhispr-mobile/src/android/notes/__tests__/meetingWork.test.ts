@@ -11,7 +11,6 @@ jest.mock('@/android/shared/data', () => ({
   notesRepository: {
     getTranscriptionStatus: () => mockStatus,
     getSegments: () => mockSegments,
-    getNoteById: (id: number) => ({ id, sourceFile: `file://meeting-${id}.wav` }),
   },
 }));
 // The recording the phone decodes now; this note's unless a test says otherwise.
@@ -48,6 +47,7 @@ describe('runMeetingWork', () => {
     let finish!: () => void;
     const done = runMeetingWork(7, () => new Promise<void>((resolve) => (finish = resolve)), {
       onPhone: true,
+      audioUri: 'file://meeting-7.wav',
     });
     expect(useMeetingWork.getState().jobs[7]).toMatchObject({
       stage: 'transcribing',
@@ -90,6 +90,7 @@ describe('runMeetingWork', () => {
     let finish!: () => void;
     const done = runMeetingWork(7, () => new Promise<void>((resolve) => (finish = resolve)), {
       onPhone: true,
+      audioUri: 'file://meeting-7.wav',
     });
     mockSpeechJob = 'file://meeting-8.wav';
     act(() => mockProgress?.({ done: 3, total: 8 }));
@@ -104,6 +105,7 @@ describe('runMeetingWork', () => {
     let finish!: () => void;
     const done = runMeetingWork(7, () => new Promise<void>((resolve) => (finish = resolve)), {
       onPhone: true,
+      audioUri: 'file://meeting-7.wav',
     });
     act(() => jest.advanceTimersByTime(400));
     const job = useMeetingWork.getState().jobs[7];

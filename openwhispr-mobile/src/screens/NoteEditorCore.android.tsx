@@ -1160,6 +1160,7 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
         runMeetingWork(noteId, () => retryMeetingTranscription(noteId), {
           retrying,
           onPhone: meetingOnPhone,
+          audioUri: note.sourceFile,
           speakerModelLoading: isDiarizerModelDownloading,
           willSummarize: willSummarizeMeeting ? () => willSummarizeMeeting(noteId) : undefined,
         }).catch((error: unknown) => {

@@ -200,6 +200,7 @@ export const notesEnglish = {
   separatingSpeakersNow: 'Separating speakers…',
   gettingSpeakerModel: 'Getting the speaker model…',
   partOf: 'Part {{done}} of {{total}}',
+  megabytesOf: '{{done}} of {{total}} MB',
   tryingAgain: 'Trying again',
   transcribeFailed: 'Couldn’t transcribe on this phone',
   transcribeFailedBody:
@@ -223,8 +224,8 @@ export const notesEnglish = {
   rowCouldntTranscribe: 'Couldn’t transcribe',
   rowTranscriptIncomplete: 'Transcript incomplete',
   // Recording view: starting / saving (R5·2), leaving (R3·1, R5·1)
-  starting: 'Starting',
-  saving: 'Saving',
+  starting: 'Starting…',
+  saving: 'Saving…',
   leaveTitle: 'Leave this recording?',
   leaveBodyCloud:
     'It’s still recording. Stop and save writes the transcript and summary now, or keep only the audio and transcribe it later.',

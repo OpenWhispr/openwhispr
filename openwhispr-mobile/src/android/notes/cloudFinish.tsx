@@ -7,6 +7,7 @@ import { useReduceMotion } from '../settings/kit';
 import { GlassButton } from '../processingFable/look';
 import { Shimmer, SoftChip } from './noteParts';
 import { ProgressBar } from '../controls';
+import { ANDROID_MODELS, useModelDownloads } from '../models';
 import { partNow, type MeetingWork } from './meetingWork';
 import { useNotesLook } from './look';
 import { useNotesT } from './strings';
@@ -187,6 +188,26 @@ function TranscribingProgress({ work }: { work: MeetingWork }) {
   );
 }
 
+const SPEAKER_MODEL = 'meeting-speakers';
+
+/** Figma R4·P2: "18 of 42 MB" under Getting the speaker model, while it downloads at Stop. */
+function SpeakerModelProgress() {
+  const t = useNotesT();
+  const n = useNotesLook();
+  const fraction = useModelDownloads((state) => state.progress[SPEAKER_MODEL]);
+  const total = ANDROID_MODELS[SPEAKER_MODEL].bytes / 1_000_000;
+  return (
+    <View style={{ marginLeft: 32, gap: 6 }}>
+      <ProgressBar value={fraction} />
+      {fraction !== undefined ? (
+        <Text style={[n.rowSub, { color: n.secondary }]}>
+          {t('megabytesOf', { done: Math.round(fraction * total), total: Math.round(total) })}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 function TryingAgain({ work }: { work: MeetingWork }) {
   const t = useNotesT();
   return work.retrying ? (
@@ -198,8 +219,9 @@ function TryingAgain({ work }: { work: MeetingWork }) {
 
 /**
  * Figma R2c: the Summary card while a recorded meeting is transcribed after Stop (on this phone,
- * or by Cloud for a Try again on Cloud): transcribing with its progress, separating speakers,
- * writing the summary, over a shimmer.
+ * or by Cloud for a Try again on Cloud): transcribing with its progress, separating speakers (on
+ * this phone only: Cloud's transcript of a saved recording has no speakers), writing the summary,
+ * over a shimmer.
  */
 export function MeetingWorkCard({ work }: { work: MeetingWork }) {
   const t = useNotesT();
@@ -223,16 +245,25 @@ export function MeetingWorkCard({ work }: { work: MeetingWork }) {
         }
       />
       {transcribing ? <TranscribingProgress work={work} /> : null}
-      <Step
-        state={speakers}
-        label={
-          speakers === 'done'
-            ? t('speakersSeparated')
-            : speakers === 'active'
-              ? t(work.speakerModel ? 'gettingSpeakerModel' : 'separatingSpeakersNow')
-              : t('separatingSpeakers')
-        }
-      />
+      {!work.onPhone ? null : speakers === 'active' && work.speakerModel ? (
+        // R4·P2: the speaker model is still coming, as a step of its own before speakers.
+        <>
+          <Step state="active" label={t('gettingSpeakerModel')} />
+          <SpeakerModelProgress />
+          <Step state="waiting" label={t('separatingSpeakers')} />
+        </>
+      ) : (
+        <Step
+          state={speakers}
+          label={
+            speakers === 'done'
+              ? t('speakersSeparated')
+              : speakers === 'active'
+                ? t('separatingSpeakersNow')
+                : t('separatingSpeakers')
+          }
+        />
+      )}
       {work.summary ? (
         <Step
           state={summary}
@@ -263,6 +294,7 @@ export function MeetingWorkTranscriptCard({ work }: { work: MeetingWork }) {
         }
       />
       {transcribing ? <TranscribingProgress work={work} /> : null}
+      {work.stage === 'speakers' && work.speakerModel ? <SpeakerModelProgress /> : null}
       <Shimmer lines={5} />
     </View>
   );

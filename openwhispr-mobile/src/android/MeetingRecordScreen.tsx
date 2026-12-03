@@ -110,10 +110,12 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     async () => undefined,
   );
   const [leaveVisible, setLeaveVisible] = useState(false);
+  /** The capture being cancelled had started recording (Saving…), not only starting. */
+  const [cancelledRecording, setCancelledRecording] = useState(false);
   const [phase, setPhase] = useState<Phase>('prompt');
   // A sheet left open by an earlier run must never act on the next one.
   useEffect(() => {
-    if (phase !== 'recording') setLeaveVisible(false);
+    if (phase !== 'recording' && phase !== 'cloud-recording') setLeaveVisible(false);
   }, [phase]);
   /** Set when this start already sent the user back to the Record a meeting sheet. */
   const sentBack = useRef(false);
@@ -277,7 +279,10 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     } finally {
       run.context.dispose();
     }
-    if (mounted.current) setPhase('cancelling');
+    if (mounted.current) {
+      setCancelledRecording(run.startedAt != null);
+      setPhase('cancelling');
+    }
     stopped
       .then(() => {
         if (mounted.current && !localCapture.current) {
@@ -549,16 +554,16 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     try {
       // Back is held while saving, so a recorder that never answers can't hold it for good:
       // the note opens on Couldn't transcribe with Try again, and its audio stays on the phone.
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      let stopTimer: ReturnType<typeof setTimeout> | undefined;
       uri = await Promise.race([
         run.recorder.stop(),
         new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(
+          stopTimer = setTimeout(
             () => reject(new Error('The recorder took too long to stop.')),
             STOP_TIMEOUT_MS,
           );
         }),
-      ]).finally(() => clearTimeout(timer));
+      ]).finally(() => clearTimeout(stopTimer));
       saveRecordingLength(run);
       run.context.checkpoint();
       saveRawNotesNow();
@@ -574,6 +579,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     openNote();
     runMeetingWork(run.noteId, () => runMeetingPipeline(run.noteId, uri, run.expected), {
       onPhone: true,
+      audioUri: uri,
       speakerModelLoading: () => useNotesStore.getState().isDiarizerModelDownloading(),
       willSummarize: () => useNotesStore.getState().willSummarizeMeeting(run.noteId),
     })
@@ -703,7 +709,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
           },
         ).catch(Sentry.captureException);
       }
-      if (interrupted) Alert.alert(t('meetingInterrupted'), interrupted.message);
+      // An interrupted meeting opens as Transcript incomplete, with Try again.
       setPhase('prompt');
       setExitToNote(noteId);
     },
@@ -732,8 +738,8 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
       phase === 'recording' ||
       phase === 'saving',
     () => {
-      // Figma R5·1: the in-app sheet, not a system dialog.
-      if (phase === 'recording') {
+      // Figma R5·1 / R3·1: the in-app sheet, not a system dialog.
+      if (phase === 'recording' || phase === 'cloud-recording') {
         setLeaveVisible(true);
         return;
       }
@@ -762,33 +768,6 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
         ]);
         return;
       }
-      Alert.alert(t('meetingLeaveTitle'), t('meetingLeaveBody'), [
-        {
-          text: t('meetingKeepRecording'),
-          style: 'cancel',
-        },
-        {
-          text: t('meetingStopSave'),
-          onPress: () => {
-            void finishCloud();
-          },
-        },
-        {
-          text: t('cancel'),
-          onPress: () => {
-            dlog.info('meet', 'stop', {
-              run: cloudRun.current ?? undefined,
-              reason: 'cancel',
-              cloud: true,
-            });
-            cloudMeeting.cancel();
-            saveRawNotesNow();
-            if (noteId != null) markNoteFailed(noteId);
-            setPhase('prompt');
-            setExitToNote(noteId);
-          },
-        },
-      ]);
     },
   );
   const meetingActivityPhase: MeetingActivityPhase =
@@ -810,7 +789,8 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
       stop().catch(Sentry.captureException);
     },
   });
-  if (phase === 'prompt' && exitToNote != null) return <StartingView status="saving" />;
+  if (phase === 'prompt' && exitToNote != null)
+    return <StartingView status="saving" place={startedIn} />;
   if (phase === 'prompt') {
     return (
       <MeetingSetup
@@ -862,7 +842,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     );
   }
   if (phase === 'cloud-recording' || phase === 'cloud-save-failed') {
-    return (
+    const recording = (
       <CloudMeetingRecording
         status={cloudSaveError ? 'error' : cloudMeeting.status}
         error={cloudSaveError ?? cloudMeeting.error}
@@ -881,8 +861,48 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
         }}
       />
     );
+    return phase === 'cloud-recording' ? (
+      <>
+        {recording}
+        <LeaveRecordingSheet
+          visible={leaveVisible}
+          onPhone={false}
+          onStopAndSave={() => {
+            setLeaveVisible(false);
+            finishCloud().catch(Sentry.captureException);
+          }}
+          onKeepRecording={() => setLeaveVisible(false)}
+          onKeepOnlyAudio={
+            meetingKey()
+              ? undefined
+              : () => {
+                  setLeaveVisible(false);
+                  dlog.info('meet', 'stop', {
+                    run: cloudRun.current ?? undefined,
+                    reason: 'keep_audio',
+                    cloud: true,
+                  });
+                  cloudMeeting.cancel();
+                  saveRawNotesNow();
+                  if (noteId != null) markNoteSavedForLater(noteId);
+                  setPhase('prompt');
+                  setExitToNote(noteId);
+                }
+          }
+        />
+      </>
+    ) : (
+      recording
+    );
   }
 
-  // Stopping, saving or cancelling: the recording view, held, until the note opens.
-  return <StartingView status="saving" title={selectedMeetingContext?.title} />;
+  // Stopping, saving or cancelling: the recording view, held, until the note opens. A start that
+  // never recorded still reads Starting while it stops.
+  return (
+    <StartingView
+      status={phase === 'cancelling' && !cancelledRecording ? 'starting' : 'saving'}
+      title={selectedMeetingContext?.title}
+      place={startedIn}
+    />
+  );
 };

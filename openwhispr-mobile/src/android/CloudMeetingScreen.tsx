@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, PermissionsAndroid } from 'react-native';
+import { PermissionsAndroid } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { usePreventRemove } from '@react-navigation/native';
 import { useTranslation } from 'react-i18next';
@@ -470,7 +470,7 @@ export function CloudMeetingScreen(): React.JSX.Element {
         }
         setCloudFinish(run.noteId, null);
         run.context.dispose();
-        if (interrupted) Alert.alert(t('meetingInterrupted'), interrupted.message);
+        // An interrupted meeting opens as Transcript incomplete, with Try again.
       };
       await settle();
     },
@@ -502,7 +502,8 @@ export function CloudMeetingScreen(): React.JSX.Element {
     // Figma R3·1: the in-app sheet, not a system dialog.
     setLeaveVisible(true);
   });
-  if (phase === 'prompt' && exitToNote != null) return <StartingView status="saving" />;
+  if (phase === 'prompt' && exitToNote != null)
+    return <StartingView status="saving" place={place} />;
   if (phase === 'prompt')
     return (
       <MeetingSetup
@@ -560,5 +561,5 @@ export function CloudMeetingScreen(): React.JSX.Element {
       </>
     );
   // Cancelling (Keep only the audio): the recording view, held, until the note opens.
-  return <StartingView status="saving" title={selectedMeetingContext?.title} />;
+  return <StartingView status="saving" title={selectedMeetingContext?.title} place={place} />;
 }

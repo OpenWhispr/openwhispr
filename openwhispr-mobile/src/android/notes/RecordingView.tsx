@@ -254,6 +254,8 @@ export function RecordingView({
               testID="meeting-raw-notes"
               value={rawNotes}
               onChangeText={onChangeRawNotes}
+              // Nothing records these until the note exists (Starting) or once it's saving.
+              editable={!waiting}
               placeholder={t('notesWhileRecording')}
               placeholderTextColor={n.tertiary}
               multiline
