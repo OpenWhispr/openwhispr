@@ -4099,6 +4099,10 @@ declare global {
           speakerIndexBase?: number;
         } & PolicyFailureMetadata
       >;
+      /** "accepted": main registered the start, so a stop can cancel it; "retrying": a fresh connection attempt follows. */
+      onMeetingTranscriptionStartProgress?: (
+        callback: (sessionId: string, phase: "accepted" | "retrying") => void
+      ) => () => void;
       checkMeetingRecordingStart?: (options: {
         noteId: number | null;
         sessionId: string;

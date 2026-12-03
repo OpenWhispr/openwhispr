@@ -143,6 +143,7 @@ interface RecentSystemSpeaker {
 interface MeetingRecordingState {
   isRecording: boolean;
   isTranscribing: boolean;
+  connectionStartStatus: "retrying" | "failed" | null;
   recordingNoteId: number | null;
   recordingNoteTitle: string | null;
   recordingFolderId: number | null;
@@ -238,6 +239,8 @@ const describeMeetingSetupError = (err: unknown): string => {
   };
   if (code === "AUTH_EXPIRED" || code === "AUTH_REQUIRED") return "signInRequired";
   if (code && MEETING_POLICY_REFUSALS.has(code)) return code;
+  if (code === "MEETING_CONNECTION_RETRIES_EXHAUSTED" && !messageKey)
+    return "connectionStartFailed";
   if (messageKey && messageParams) return describeProviderError(err, i18n.t).description;
   if (messageKey) return `managedConfig:${messageKey}`;
   return message || error || "Failed to start meeting transcription";
@@ -532,6 +535,43 @@ let isRecordingFlag = false;
 let isStartingFlag = false;
 let activeRecordingSessionId: string | null = null;
 const meetingRecordingStartCoordinator = createMeetingRecordingStartCoordinator();
+
+// Notes whose editor is on screen, which show a failed connection in place.
+const connectionStatusViewers = new Map<number, number>();
+
+const isConnectionStatusShown = (noteId: number | null | undefined): boolean =>
+  noteId != null && connectionStatusViewers.has(noteId);
+
+/** The note's editor shows its connection notice while mounted; leaving the note ends a failed one. */
+export function watchConnectionStartStatus(noteId: number): () => void {
+  connectionStatusViewers.set(noteId, (connectionStatusViewers.get(noteId) ?? 0) + 1);
+  let disposed = false;
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    const viewers = (connectionStatusViewers.get(noteId) ?? 1) - 1;
+    if (viewers > 0) {
+      connectionStatusViewers.set(noteId, viewers);
+      return;
+    }
+    connectionStatusViewers.delete(noteId);
+    const current = useMeetingRecordingStore.getState();
+    if (current.connectionStartStatus !== "failed" || current.recordingNoteId !== noteId) return;
+    // Defer clearing past a synchronous StrictMode unmount/remount cycle;
+    // leaving the note for real leaves it with no viewers on the microtask.
+    queueMicrotask(() => {
+      if (connectionStatusViewers.has(noteId)) return;
+      const state = useMeetingRecordingStore.getState();
+      if (state.connectionStartStatus === "failed" && state.recordingNoteId === noteId)
+        useMeetingRecordingStore.setState({ connectionStartStatus: null });
+    });
+  };
+}
+
+export function dismissConnectionStartFailure(): void {
+  if (useMeetingRecordingStore.getState().connectionStartStatus === "failed")
+    useMeetingRecordingStore.setState({ connectionStartStatus: null });
+}
 // Why the first stop cancelled a start still in progress, for its teardown.
 let startCancelReason: MeetingStopReason | null = null;
 const meetingRecordingStopBarrier = createMeetingRecordingStopBarrier();
@@ -600,6 +640,7 @@ export const useMeetingRecordingStore = create<MeetingRecordingState>()(() => ({
   isRecording: false,
   isTranscribing: false,
   recordingNoteId: null,
+  connectionStartStatus: null,
   recordingNoteTitle: null,
   recordingFolderId: null,
   recordingStartedAt: null,
@@ -1304,8 +1345,10 @@ async function startRecordingAttempt(
   let automaticStartCancelled = false;
   let recordingDisabled = false;
   let failedLocalStart: MeetingModelIssue | undefined;
+  let releaseNoteAfterStart = false;
   const setup = meetingRecordingStartCoordinator.runStart(sessionId, async (startOperation) => {
     if (isRecordingFlag || isStartingFlag) return;
+    dismissConnectionStartFailure();
     const refresh = refreshEnterpriseIdentityForUse();
     if (refresh) {
       await refresh;
@@ -1344,6 +1387,7 @@ async function startRecordingAttempt(
         "meeting"
       );
       reportMeetingError(describeMeetingSetupError(managed));
+      releaseNoteAfterStart = true;
       return;
     }
 
@@ -1432,6 +1476,7 @@ async function startRecordingAttempt(
         releaseAdmission();
       });
       isStartingFlag = true;
+      releaseNoteAfterStart = true;
       activeRecordingSessionId = sessionId;
       startCancelReason = null;
       const initialEnabled =
@@ -1489,6 +1534,7 @@ async function startRecordingAttempt(
         isRecording: true,
         isTranscribing: true,
         recordingNoteId: args.noteId,
+        connectionStartStatus: null,
         recordingNoteTitle: args.noteTitle,
         recordingFolderId: args.folderId,
         recordingStartedAt: Date.now(),
@@ -1596,6 +1642,7 @@ async function startRecordingAttempt(
       }
     } catch (error) {
       reportMeetingError(describeMeetingSetupError(error));
+      releaseNoteAfterStart = true;
     }
     if (!readyStart) {
       unsubscribeAdmission?.();
@@ -1654,7 +1701,11 @@ async function startRecordingAttempt(
       setupSystemCaptureResult = { stream: null, error: null };
       isRecordingFlag = false;
       isStartingFlag = false;
-      useMeetingRecordingStore.setState({ micMuted: false });
+      useMeetingRecordingStore.setState((state) => ({
+        micMuted: false,
+        // Only an exhausted connection leaves a notice; any other end of setup clears progress.
+        ...(state.connectionStartStatus === "retrying" && { connectionStartStatus: null }),
+      }));
       await teardownFailedMeetingRecordingSetup({
         stopBarrier: meetingRecordingStopBarrier,
         cleanup,
@@ -1712,8 +1763,26 @@ async function startRecordingAttempt(
         prepareMeetingSystemAudioCapture(initialSystemAudioAccess, beginCapture);
 
       // Held until main connects; capturedAt keeps main's timeline on capture time.
+      // Capped at 30 s of 24 kHz 16-bit PCM so an extended retry cannot overflow
+      // provider socket buffers (Sarvam's 2 MB cap) or grow unbounded.
+      const MAX_STARTUP_AUDIO_BUFFER_BYTES = 30 * 24_000 * 2;
       const pendingMicChunks: { chunk: ArrayBuffer; capturedAt: number }[] = [];
       const pendingSystemChunks: { chunk: ArrayBuffer; capturedAt: number }[] = [];
+      let pendingMicBytes = 0;
+      let pendingSystemBytes = 0;
+      const pushStartupChunk = (
+        queue: { chunk: ArrayBuffer; capturedAt: number }[],
+        bytes: number,
+        chunk: ArrayBuffer
+      ): number => {
+        const copy = chunk.slice(0);
+        queue.push({ chunk: copy, capturedAt: Date.now() });
+        let total = bytes + copy.byteLength;
+        while (total > MAX_STARTUP_AUDIO_BUFFER_BYTES && queue.length > 1) {
+          total -= queue.shift()!.chunk.byteLength;
+        }
+        return total;
+      };
       let socketReady = false;
 
       const micCapturePromise = getMeetingMicConstraints()
@@ -1793,7 +1862,7 @@ async function startRecordingAttempt(
                 window.electronAPI?.meetingTranscriptionSend?.(chunk, "mic");
                 return;
               }
-              pendingMicChunks.push({ chunk: chunk.slice(0), capturedAt: Date.now() });
+              pendingMicBytes = pushStartupChunk(pendingMicChunks, pendingMicBytes, chunk);
             },
             workletOptions: meetingMicWorkletOptions,
             onSuggestInput2: () => {
@@ -1867,6 +1936,21 @@ async function startRecordingAttempt(
           void stopRecording(sessionId, "error");
         });
         if (fatalCleanup) ipcCleanups.push(fatalCleanup);
+        let mainStopArmed = false;
+        const progressCleanup = api?.onMeetingTranscriptionStartProgress?.(
+          (progressSessionId, phase) => {
+            if (progressSessionId !== sessionId) return;
+            // Main has registered the session, so a stop now cancels its connect
+            // at once. One sent earlier would be discarded as stale.
+            if (!mainStopArmed) {
+              mainStopArmed = true;
+              startOperation.onCancel(() => void stopScopedMainOnce());
+            }
+            if (phase === "retrying" && isCurrentStart())
+              useMeetingRecordingStore.setState({ connectionStartStatus: "retrying" });
+          }
+        );
+        if (progressCleanup) ipcCleanups.push(progressCleanup);
         startOperation.markMainStartAttempted();
         return window.electronAPI?.meetingTranscriptionStart?.({
           ...meetingTranscriptionOptions,
@@ -1921,11 +2005,18 @@ async function startRecordingAttempt(
           { error: startResult?.error, code: startResult?.code },
           "meeting"
         );
-        reportMeetingError(describeMeetingSetupError(startResult), {
+        const connectionFailed = startResult?.code === "MEETING_CONNECTION_RETRIES_EXHAUSTED";
+        const failure = {
           isRecording: false,
           isTranscribing: false,
+          recordingStartedAt: null,
+          connectionStartStatus: connectionFailed ? ("failed" as const) : null,
           micMuted: false,
-        });
+        };
+        // The open note says so in place, with Retry; a toast would say it twice.
+        if (connectionFailed && isConnectionStatusShown(args.noteId))
+          useMeetingRecordingStore.setState(failure);
+        else reportMeetingError(describeMeetingSetupError(startResult), failure);
         releaseSession();
         stopMediaStream(setupSystemCaptureResult.stream);
         isRecordingFlag = false;
@@ -1977,7 +2068,12 @@ async function startRecordingAttempt(
             ? "No microphone is available and system audio capture is unsupported on this device."
             : systemCaptureError?.message ||
                 "No microphone is available and system audio capture could not be started.",
-          { isRecording: false, isTranscribing: false }
+          {
+            isRecording: false,
+            isTranscribing: false,
+            recordingStartedAt: null,
+            connectionStartStatus: null,
+          }
         );
         await teardownStart();
         return;
@@ -2282,7 +2378,7 @@ async function startRecordingAttempt(
               window.electronAPI?.meetingTranscriptionSend?.(chunk, "system");
               return;
             }
-            pendingSystemChunks.push({ chunk: chunk.slice(0), capturedAt: Date.now() });
+            pendingSystemBytes = pushStartupChunk(pendingSystemChunks, pendingSystemBytes, chunk);
           },
         });
         systemSource = source;
@@ -2410,15 +2506,23 @@ async function startRecordingAttempt(
       }
 
       startOperation.markCommitted();
+      releaseNoteAfterStart = false;
+      useMeetingRecordingStore.setState({ connectionStartStatus: null });
       isStartingFlag = false;
       socketReady = true;
 
+      const bufferedChunks = pendingMicChunks.length;
+      const bufferedSystemChunks = pendingSystemChunks.length;
       for (const { chunk, capturedAt } of pendingMicChunks) {
         window.electronAPI?.meetingTranscriptionSend?.(chunk, "mic", capturedAt);
       }
       for (const { chunk, capturedAt } of pendingSystemChunks) {
         window.electronAPI?.meetingTranscriptionSend?.(chunk, "system", capturedAt);
       }
+      pendingMicChunks.length = 0;
+      pendingSystemChunks.length = 0;
+      pendingMicBytes = 0;
+      pendingSystemBytes = 0;
 
       const totalMs = performance.now() - startTime;
       logger.info(
@@ -2426,8 +2530,8 @@ async function startRecordingAttempt(
         {
           systemAudioMode,
           systemAudioStrategy,
-          bufferedChunks: pendingMicChunks.length,
-          bufferedSystemChunks: pendingSystemChunks.length,
+          bufferedChunks,
+          bufferedSystemChunks,
           streamsMs: Math.round(streamsMs),
           totalMs: Math.round(totalMs),
           wasPrepared: isPrepared,
@@ -2448,6 +2552,8 @@ async function startRecordingAttempt(
       reportMeetingError(describeMeetingSetupError(err), {
         isRecording: false,
         isTranscribing: false,
+        recordingStartedAt: null,
+        connectionStartStatus: null,
       });
       isRecordingFlag = false;
       isStartingFlag = false;
@@ -2455,6 +2561,20 @@ async function startRecordingAttempt(
     }
   });
   const result = setup
+    .finally(async () => {
+      const releaseNoteSessionId = pending.args.noteSessionId ?? args.noteSessionId;
+      if (releaseNoteAfterStart && releaseNoteSessionId) {
+        await window.electronAPI
+          .meetingNoteOpenedWithoutRecording?.(releaseNoteSessionId)
+          .catch((error: unknown) =>
+            logger.warn(
+              "Failed to release meeting reminder after startup",
+              { error: String(error) },
+              "meeting"
+            )
+          );
+      }
+    })
     .then((): StartRecordingResult | Promise<StartRecordingResult> => {
       if (failedLocalStart) {
         // A new start can queue for another note while the failed capture releases its devices.
@@ -2743,7 +2863,11 @@ export async function stopRecording(
     startCancelReason ??= reason;
     isRecordingFlag = false;
     isStartingFlag = false;
-    useMeetingRecordingStore.setState({ isRecording: false, isTranscribing: false });
+    useMeetingRecordingStore.setState({
+      isRecording: false,
+      isTranscribing: false,
+      connectionStartStatus: null,
+    });
     await canceledStart;
     useMeetingRecordingStore.setState({
       micPartial: "",
