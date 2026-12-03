@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, TextInput, View, type TextInputInstance } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { FormSheet } from '@/components/ui/FormSheet';
+import { SystemIcon } from '@/components/ui/SystemIcon';
 import { iosColor } from '@/config/colors';
 import { confirmDestructive } from '@/lib/alerts';
 import { AppFont } from '@/lib/fonts';
@@ -57,9 +58,9 @@ export function AddSnippetSheet({
     trimmedTrigger.length > 0 && trimmedReplacement.length > 0 && !isDuplicate && !isTooLong;
 
   const error = isDuplicate
-    ? 'A snippet with that trigger already exists.'
+    ? 'A snippet with that cue already exists.'
     : isTooLong
-      ? `Triggers are limited to ${TRIGGER_MAX_LENGTH} characters.`
+      ? `Cues are limited to ${TRIGGER_MAX_LENGTH} characters.`
       : null;
 
   const handleSubmit = () => {
@@ -88,14 +89,14 @@ export function AddSnippetSheet({
       visible={visible}
       onClose={onClose}
       title={isEditing ? 'Edit snippet' : 'Add snippet'}
-      subtitle="A spoken trigger expands to its replacement text in your dictation."
-      submitLabel={isEditing ? 'Save' : 'Add'}
+      subtitle="Say the cue while you dictate and it becomes the full text."
+      submitLabel={isEditing ? 'Save' : 'Save snippet'}
       canSubmit={canSubmit}
       onSubmit={handleSubmit}
       destructiveAction={destructiveAction}
     >
-      <Text className="mb-1.5 text-[12px] font-medium uppercase tracking-wider text-secondaryLabel">
-        Trigger
+      <Text className="mb-2.5 ml-1 text-[12px] font-semibold uppercase tracking-wider text-secondaryLabel">
+        Cue
       </Text>
       <View
         style={{ borderCurve: 'continuous' }}
@@ -115,8 +116,15 @@ export function AddSnippetSheet({
         />
       </View>
 
-      <Text className="mb-1.5 mt-4 text-[12px] font-medium uppercase tracking-wider text-secondaryLabel">
-        Replacement
+      <View
+        importantForAccessibility="no-hide-descendants"
+        accessibilityElementsHidden
+        className="my-3 items-center"
+      >
+        <SystemIcon name="arrow.down" mdName="ArrowDown" size={18} color="brand" />
+      </View>
+      <Text className="mb-2.5 ml-1 text-[12px] font-semibold uppercase tracking-wider text-secondaryLabel">
+        Full text
       </Text>
       <View
         style={{ borderCurve: 'continuous' }}

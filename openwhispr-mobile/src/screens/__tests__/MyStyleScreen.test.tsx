@@ -1,0 +1,69 @@
+import React from 'react';
+import { fireEvent, render, screen } from '@testing-library/react-native';
+
+const mockPush = jest.fn();
+const mockLoadDictionary = jest.fn();
+const mockLoadSnippets = jest.fn();
+let mockDictionary = { entries: [] as unknown[], isLoaded: false, load: mockLoadDictionary };
+let mockSnippets = { entries: [] as unknown[], isLoaded: false, load: mockLoadSnippets };
+let mockConfig: Record<string, unknown> | null = null;
+
+jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
+jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
+jest.mock('@/components/features/myStyle/MyStyleArt', () => ({
+  DictionaryArt: () => null,
+  SnippetsArt: () => null,
+  StyleArt: () => null,
+}));
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
+jest.mock('@/lib/utils', () => ({ safeHaptics: jest.fn() }));
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+jest.mock('@/store/useDictionaryStore', () => ({
+  useDictionaryStore: (selector: (state: unknown) => unknown) => selector(mockDictionary),
+}));
+jest.mock('@/store/useSnippetsStore', () => ({
+  useSnippetsStore: (selector: (state: unknown) => unknown) => selector(mockSnippets),
+}));
+jest.mock('@/store/useConfigStore', () => ({
+  useConfigStore: (selector: (state: unknown) => unknown) => selector({ config: mockConfig }),
+}));
+
+import MyStyleScreen from '../MyStyleScreen';
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockDictionary = { entries: [], isLoaded: false, load: mockLoadDictionary };
+  mockSnippets = { entries: [], isLoaded: false, load: mockLoadSnippets };
+  mockConfig = null;
+});
+
+it('loads both lists and hides their counts until they are read', () => {
+  render(<MyStyleScreen />);
+  expect(mockLoadDictionary).toHaveBeenCalledTimes(1);
+  expect(mockLoadSnippets).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(/words?$/)).toBeNull();
+  expect(screen.getByText('Default')).toBeTruthy();
+});
+
+it('shows each count and the chosen tone', () => {
+  mockDictionary = { entries: [{}, {}, {}], isLoaded: true, load: mockLoadDictionary };
+  mockSnippets = { entries: [{}], isLoaded: true, load: mockLoadSnippets };
+  mockConfig = { keyboardTone: 'casual' };
+  render(<MyStyleScreen />);
+  expect(mockLoadDictionary).not.toHaveBeenCalled();
+  expect(screen.getByText('3 words')).toBeTruthy();
+  expect(screen.getByText('1 snippet')).toBeTruthy();
+  expect(screen.getByText('Casual')).toBeTruthy();
+});
+
+it.each([
+  ['my-style-dictionary', '/(tabs)/(dictionary)/dictionary'],
+  ['my-style-snippets', '/(tabs)/(dictionary)/snippets'],
+  ['my-style-style', '/(tabs)/(dictionary)/style'],
+])('%s opens its screen', (testID, route) => {
+  render(<MyStyleScreen />);
+  fireEvent.press(screen.getByTestId(testID));
+  expect(mockPush).toHaveBeenCalledWith(route);
+});
