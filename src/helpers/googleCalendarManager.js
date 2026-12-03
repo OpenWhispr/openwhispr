@@ -183,12 +183,7 @@ class GoogleCalendarManager {
       // A revoked grant can never sync again, so its login goes now: the
       // caller may stop before removing the account's rows (a sign-in that
       // changed meanwhile), which would otherwise keep it stored.
-      const forgotten = this.databaseManager.forgetRevokedGoogleLogins?.(tokens) ?? [];
-      for (const email of forgotten) {
-        this._syncAbort.retire(email);
-        this.accounts.delete(email);
-      }
-      if (forgotten.length > 0) this._broadcastAccountsChanged();
+      this.databaseManager.forgetRevokedGoogleLogins?.(tokens);
     } catch (err) {
       debugLogger.error("Error revoking Google tokens", { error: err.message }, "gcal");
     }

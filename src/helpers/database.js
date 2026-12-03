@@ -377,14 +377,6 @@ const CALENDARS_TABLE_BY_PROVIDER = {
 const CALENDAR_TOKEN_TABLES = ["google_calendar_tokens", "microsoft_calendar_tokens"];
 
 const AVAILABILITY_PROVIDERS = new Set(["google", "microsoft", "apple"]);
-// A meeting on a calendar kept only for the notes linking it (see
-// _resetUnverifiedMicrosoftLogin) gives no reminder or meeting context.
-const NOT_KEPT_FOR_NOTES = `NOT (provider = 'microsoft' AND EXISTS (
-  SELECT 1 FROM microsoft_calendars WHERE microsoft_calendars.id = calendar_events.calendar_id
-    AND microsoft_calendars.account_email = calendar_events.account_email
-    AND microsoft_calendars.kept_for_notes = 1
-))`;
-
 const SELECTED_CALENDAR_EVENT_FILTER = `(
   (provider = 'google' AND EXISTS (
     SELECT 1 FROM google_calendars WHERE google_calendars.id = calendar_events.calendar_id
@@ -2177,6 +2169,7 @@ class DatabaseManager {
       } catch (err) {
         if (!err.message.includes("duplicate column")) throw err;
       }
+      migrateCalendarCache(this.db);
       try {
         this.db.exec("ALTER TABLE notes ADD COLUMN participants TEXT");
       } catch (err) {
@@ -2954,9 +2947,6 @@ class DatabaseManager {
           "database"
         );
       }
-      // The single-copy cache upgrade reads notes, spaces and the logins'
-      // owners, so it runs once all three are in place.
-      migrateCalendarCache(this.db);
 
       // Cloud-backed rows that just LEFT a team must keep pushing their scope
       // retraction (D6) even in the backup-off team-only pass, where the
@@ -9670,7 +9660,7 @@ class DatabaseManager {
       return this.db
         .prepare(
           dedupedEventsQuery(
-            `datetime(start_time) <= datetime('now') AND datetime(end_time) > datetime('now') AND is_all_day = 0 AND status IN ('confirmed', 'tentative') AND ${NOT_KEPT_FOR_NOTES} AND ${scope.sql}`
+            `datetime(start_time) <= datetime('now') AND datetime(end_time) > datetime('now') AND is_all_day = 0 AND status IN ('confirmed', 'tentative') AND ${scope.sql}`
           )
         )
         .all(...scope.params)
@@ -9736,7 +9726,7 @@ class DatabaseManager {
       return this.db
         .prepare(
           dedupedEventsQuery(
-            `(${includeAllDay ? `(${timed}) OR (${allDay})` : timed}) AND status IN ('confirmed', 'tentative') AND ${NOT_KEPT_FOR_NOTES} AND ${scope.sql}`
+            `(${includeAllDay ? `(${timed}) OR (${allDay})` : timed}) AND status IN ('confirmed', 'tentative') AND ${scope.sql}`
           )
         )
         .all(...(includeAllDay ? [windowMinutes, windowMinutes] : [windowMinutes]), ...scope.params)
@@ -10354,14 +10344,11 @@ class DatabaseManager {
       if (!this.db) throw new Error("Database not initialized");
       const calendarsTable = CALENDARS_TABLE_BY_PROVIDER[provider];
       const scope = this._calendarScope(provider);
-      // A calendar kept for notes holds only meetings they link to.
-      const kept = provider === "microsoft" ? "AND kept_for_notes = 0" : "";
       this.db.transaction(() => {
         this.db
           .prepare(
             `DELETE FROM calendar_events WHERE provider = ? AND (calendar_id, account_email) IN (
-             SELECT id, account_email FROM ${calendarsTable}
-              WHERE is_selected = 0 ${kept} AND ${scope.sql}
+             SELECT id, account_email FROM ${calendarsTable} WHERE is_selected = 0 AND ${scope.sql}
            )`
           )
           .run(provider, ...scope.params);
