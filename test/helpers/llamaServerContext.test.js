@@ -1063,32 +1063,90 @@ test("a context step-down is recorded, so the server reports what it actually ha
   assert.equal(manager.contextSize, 16384);
 });
 
-test("#3511: a launch error on Vulkan skips sibling Vulkan rungs and jumps straight to CPU", async () => {
-  const { manager, attempts, baseArgs, options } = makeLadder(() => false, {
-    contextSize: 32768,
-  });
-  manager.draftModelPath = "/models/draft.gguf";
-  manager._startWithBinary = async (binary, args) => {
-    const attempt = {
-      binary,
-      ctx: Number(args[args.indexOf("--ctx-size") + 1]),
-      draft: args.includes("-md"),
+test("#3511: a launch error in _startWithBinary skips sibling Vulkan rungs and jumps straight to CPU", async (t) => {
+  const { EventEmitter } = require("events");
+  const Module = require("module");
+  const llamaServerPath = require.resolve("../../src/helpers/llamaServer.js");
+
+  for (const mode of ["sync-throw", "async-error"]) {
+    const spawns = [];
+    const origLoad = Module._load;
+    const origCached = require.cache[llamaServerPath];
+    delete require.cache[llamaServerPath];
+    Module._load = function (request, parent, isMain) {
+      if (request === "child_process") {
+        return {
+          ...origLoad.call(this, request, parent, isMain),
+          spawn(binary, args) {
+            spawns.push({
+              binary,
+              ctx: Number(args[args.indexOf("--ctx-size") + 1]),
+              draft: args.includes("-md"),
+            });
+            if (binary === "/bin/vulkan" && mode === "sync-throw") {
+              throw Object.assign(new Error("spawn UNKNOWN"), {
+                code: "UNKNOWN",
+                syscall: "spawn",
+              });
+            }
+            const child = Object.assign(new EventEmitter(), {
+              pid: binary === "/bin/cpu" ? 4242 : undefined,
+              killed: false,
+              exitCode: binary === "/bin/vulkan" ? -13 : null,
+              stdout: new EventEmitter(),
+              stderr: new EventEmitter(),
+              kill() {
+                this.killed = true;
+              },
+            });
+            if (binary === "/bin/vulkan" && mode === "async-error") {
+              setImmediate(() => {
+                child.emit(
+                  "error",
+                  Object.assign(new Error("spawn EACCES"), { code: "EACCES", syscall: "spawn" })
+                );
+                child.emit("close", -13, null);
+              });
+            }
+            return child;
+          },
+        };
+      }
+      return origLoad.call(this, request, parent, isMain);
     };
-    attempts.push(attempt);
-    if (binary === "/bin/vulkan") {
-      throw Object.assign(new Error("spawn UNKNOWN"), {
-        code: "UNKNOWN",
-        syscall: "spawn",
-        isLaunchError: true,
-      });
+
+    try {
+      const IsolatedLlamaServerManager = require(llamaServerPath);
+      const manager = new IsolatedLlamaServerManager();
+      manager._buildEnv = () => ({});
+      manager._killCurrentProcess = async () => {
+        manager.process = null;
+      };
+      manager.findAvailablePort = async () => 8221;
+      manager.checkHealth = async () => spawns.at(-1)?.binary === "/bin/cpu";
+      manager.draftModelPath = "/models/draft.gguf";
+      const baseArgs = manager._buildBaseArgs("/models/main.gguf", 8221, { contextSize: 32768 });
+
+      await manager._startWithGpuFallback(BINARIES, baseArgs, { contextSize: 32768 }, [
+        "-md",
+        "/models/draft.gguf",
+      ]);
+
+      assert.deepEqual(
+        spawns,
+        [
+          { binary: "/bin/vulkan", ctx: 32768, draft: true },
+          { binary: "/bin/cpu", ctx: 32768, draft: true },
+        ],
+        `mode=${mode} skips Vulkan no-draft and reduced-context rungs`
+      );
+      assert.equal(manager.activeBackend, "cpu");
+      manager.process = null;
+    } finally {
+      Module._load = origLoad;
+      delete require.cache[llamaServerPath];
+      if (origCached) require.cache[llamaServerPath] = origCached;
     }
-  };
-
-  await manager._startWithGpuFallback(BINARIES, baseArgs, options, ["-md", "/models/draft.gguf"]);
-
-  assert.deepEqual(attempts, [
-    { binary: "/bin/vulkan", ctx: 32768, draft: true },
-    { binary: "/bin/cpu", ctx: 32768, draft: true },
-  ]);
-  assert.equal(manager.activeBackend, "cpu");
+  }
+  t.diagnostic("verified both sync spawn throw and async child error");
 });

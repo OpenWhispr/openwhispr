@@ -330,12 +330,13 @@ class GpuBinaryManager {
       rmError = err;
     }
 
-    const after = rmError ? await measureDir() : { count: 0, bytes: 0 };
+    const binaryStillExists = fs.existsSync(path.join(this.binDir, assetConfig.outputName));
+    const after = rmError || binaryStillExists ? await measureDir() : { count: 0, bytes: 0 };
     const deletedCount = Math.max(0, before.count - after.count);
     const freedBytes = Math.max(0, before.bytes - after.bytes);
 
     // Leftover companion libraries alone can't run, so only the binary counts
-    if (fs.existsSync(path.join(this.binDir, assetConfig.outputName))) {
+    if (binaryStillExists) {
       const error = rmError?.message || "pack binary is still on disk";
       debugLogger.warn(`${this.config.name} binary could not be deleted`, {
         error,

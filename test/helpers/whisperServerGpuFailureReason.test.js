@@ -419,7 +419,7 @@ test("#3511: a CPU binary that can't be launched fails with its error, without a
 
 test("a CPU binary with an async spawn error (ENOENT) also skips the thread retry", async (t) => {
   const manager = createManager(t);
-  behaviours.set(BINARY.cpu, { exit: { code: -2 } });
+  behaviours.set(BINARY.cpu, { launchError: "ENOENT" });
 
   await assert.rejects(
     manager._doStart(modelPath, {

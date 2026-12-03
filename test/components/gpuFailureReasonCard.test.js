@@ -551,6 +551,56 @@ test("#3511: Remove disables actions while delete is in flight and prevents conc
       resolveDelete({ success: true });
     });
     await settle();
+    assert.equal(picker.shows(isFailedCard), false, "failed card cleared once Remove resolved");
+  } finally {
+    await picker.unmount();
+  }
+});
+
+test("#3511: re-enabling CUDA from another tab clears a stale CUDA remove-failure notice", async (t) => {
+  const packs = onlyCuda(failedWith("could not launch (UNKNOWN)"));
+  const picker = await mountPicker(t, packs.vulkan, packs.cuda);
+  const lockedDir = "C:\\Users\\test\\AppData\\Roaming\\open-whispr\\bin\\whisper-cuda";
+  globalThis.window.electronAPI.deleteCudaWhisperBinary = async () => ({
+    success: false,
+    error: "EBUSY: resource busy",
+    path: lockedDir,
+  });
+  try {
+    await picker.click("Remove");
+    assert.ok(picker.shows(hasText(lockedDir)));
+
+    // Another Settings tab re-enabled CUDA and main broadcast the status change
+    const enabled = onlyCuda({ inUse: true });
+    await picker.fire("changed", { cuda: enabled.cuda, status: enabled.vulkan });
+
+    assert.equal(
+      picker.shows(hasText(lockedDir)),
+      false,
+      "stale remove-failure notice is cleared once the same backend is downloaded again"
+    );
+  } finally {
+    await picker.unmount();
+  }
+});
+
+test("#3511: an IPC rejection during Remove does not falsely claim acceleration is off", async (t) => {
+  const packs = onlyCuda(failedWith("could not launch (UNKNOWN)"));
+  const picker = await mountPicker(t, packs.vulkan, packs.cuda);
+  globalThis.window.electronAPI.deleteCudaWhisperBinary = async () => {
+    throw new Error("IPC channel closed");
+  };
+  try {
+    await picker.click("Remove");
+
+    assert.equal(
+      picker.shows((node) =>
+        String(node.props?.children ?? "").includes("CUDA acceleration is now off")
+      ),
+      false
+    );
+    assert.equal(picker.shows(isFailedCard), true, "pack state stays unchanged on raw IPC error");
+    assert.equal(picker.find(isButton("Remove")).props.disabled, false, "buttons re-enabled");
   } finally {
     await picker.unmount();
   }

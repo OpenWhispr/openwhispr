@@ -605,11 +605,11 @@ export default function TranscriptionModelPicker({
   // Why the last pack download failed (cleared by the next attempt)
   const [gpuDownloadError, setGpuDownloadError] = useState<string | null>(null);
   // A Remove that left the pack's files on disk: main switched the pack off,
-  // and the user can delete the folder by hand (#3511). Kept across re-reads,
-  // cleared by the next pack action.
+  // and the user can delete the folder by hand (#3511). Kept across re-reads
+  // until the next pack action or the same backend is re-enabled elsewhere.
   const [gpuRemoveFailure, setGpuRemoveFailure] = useState<{
     backend: string;
-    path: string | null;
+    path: string;
   } | null>(null);
   // The running download was started before Settings was last opened, so no
   // pending call here will report its end: its status is polled instead
@@ -623,6 +623,17 @@ export default function TranscriptionModelPicker({
   // Live truth from the running server; "active" is never inferred from a download
   const [gpuActive, setGpuActive] = useState(false);
   const gpuBackendName = gpuBackend === "cuda" ? "CUDA" : "Vulkan";
+  const gpuRemoveFailureBody = gpuRemoveFailure && (
+    <>
+      <p>{t("gpu.removeFailed", { backend: gpuRemoveFailure.backend })}</p>
+      <p
+        dir="ltr"
+        className="mt-1 break-all font-mono text-[11px] text-muted-foreground select-text"
+      >
+        {gpuRemoveFailure.path}
+      </p>
+    </>
+  );
 
   useEffect(() => {
     const organization = getSelectedASROrganization(selectedLocalProvider, selectedLocalModel);
@@ -1033,6 +1044,15 @@ export default function TranscriptionModelPicker({
       setGpuNeedsUpdate(!!status?.needsUpdate);
       // A failed attempt's error must not outlive the state it was about
       setGpuDownloadError(null);
+      // Clear a stale remove-failure notice if another tab re-enabled this pack
+      setGpuRemoveFailure((prev) =>
+        prev &&
+        backend &&
+        (backend === "cuda" ? "CUDA" : "Vulkan") === prev.backend &&
+        (status?.downloaded || status?.downloading)
+          ? null
+          : prev
+      );
       // A download is still running that no pending call here may report the
       // end of: one started before Settings was opened, or on another card
       if (status?.downloading) {
@@ -1074,6 +1094,11 @@ export default function TranscriptionModelPicker({
         setGpuDownloaded(status.downloaded);
         setGpuFailed(!!status.gpuFailed);
         setGpuNeedsUpdate(!!status.needsUpdate);
+        if (status.downloaded) {
+          setGpuRemoveFailure((prev) =>
+            prev && prev.backend === (gpuBackend === "cuda" ? "CUDA" : "Vulkan") ? null : prev
+          );
+        }
       } catch {}
     }, 1000);
     return () => clearInterval(id);
@@ -1172,12 +1197,14 @@ export default function TranscriptionModelPicker({
         gpuBackend === "cuda"
           ? await window.electronAPI?.deleteCudaWhisperBinary?.()
           : await window.electronAPI?.deleteVulkanWhisperBinary?.();
-      if (result?.error) {
-        setGpuRemoveFailure({ backend: removedBackendName, path: result.path ?? null });
+      const lockedPath = result?.error && result?.path ? result.path : null;
+      if (lockedPath) {
+        setGpuRemoveFailure({ backend: removedBackendName, path: lockedPath });
       }
-      if (result?.success || result?.error) {
+      if (result?.success || lockedPath) {
         setGpuDownloaded(false);
         setGpuFailed(false);
+        setGpuFailReason(null);
         setGpuNeedsUpdate(false);
         setGpuDownloadError(null);
         setGpuActivating(false);
@@ -1185,7 +1212,6 @@ export default function TranscriptionModelPicker({
       }
     } catch (error) {
       logger.error("Failed to remove GPU pack", error);
-      setGpuRemoveFailure({ backend: removedBackendName, path: null });
     } finally {
       gpuDeletingRef.current = false;
       setGpuDeleting(false);
@@ -2084,17 +2110,9 @@ export default function TranscriptionModelPicker({
                     {gpuDownloadError && ` ${gpuDownloadError}`}
                   </p>
                 )}
-                {gpuRemoveFailure && (
+                {gpuRemoveFailureBody && (
                   <div className="mt-2 text-xs leading-snug text-destructive">
-                    <p>{t("gpu.removeFailed", { backend: gpuRemoveFailure.backend })}</p>
-                    {gpuRemoveFailure.path && (
-                      <p
-                        dir="ltr"
-                        className="mt-1 break-all font-mono text-[11px] text-muted-foreground select-text"
-                      >
-                        {gpuRemoveFailure.path}
-                      </p>
-                    )}
+                    {gpuRemoveFailureBody}
                   </div>
                 )}
               </div>
@@ -2103,17 +2121,9 @@ export default function TranscriptionModelPicker({
           {internalLocalProvider === "whisper" &&
             !gpuDownloading &&
             (gpuDismissed || !gpuBackend) &&
-            gpuRemoveFailure && (
+            gpuRemoveFailureBody && (
               <div className="rounded-md border border-border bg-surface-1 p-2.5 text-xs leading-snug text-destructive">
-                <p>{t("gpu.removeFailed", { backend: gpuRemoveFailure.backend })}</p>
-                {gpuRemoveFailure.path && (
-                  <p
-                    dir="ltr"
-                    className="mt-1 break-all font-mono text-[11px] text-muted-foreground select-text"
-                  >
-                    {gpuRemoveFailure.path}
-                  </p>
-                )}
+                {gpuRemoveFailureBody}
               </div>
             )}
 
