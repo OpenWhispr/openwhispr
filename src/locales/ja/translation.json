@@ -6368,6 +6368,7 @@
     "untitledEvent": "無題のイベント",
     "joinAndTranscribe": "参加して文字起こし",
     "takeNotes": "メモを取る",
+    "recordingInProgress": "別のノートでまだ録音中です。この会議を文字起こしするには、その録音を停止してください。",
     "noEventsToday": "今日の会議はもうありません",
     "emptyDayDescription": "そろそろ芝生に触れる時間です",
     "touchGrass": "芝生に触れる",

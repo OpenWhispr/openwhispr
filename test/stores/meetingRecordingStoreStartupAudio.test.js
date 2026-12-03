@@ -86,7 +86,14 @@ for (const unresolvedPolicy of [false, true]) {
 
 async function pendingStartup(
   t,
-  { prewarm = false, loopback = false, canAutoStart, onDisplayRequest, noteId = null } = {}
+  {
+    prewarm = false,
+    loopback = false,
+    canAutoStart,
+    onDisplayRequest,
+    noteId = null,
+    admission = false,
+  } = {}
 ) {
   const ready = Promise.withResolvers();
   const requested = Promise.withResolvers();
@@ -138,6 +145,10 @@ async function pendingStartup(
     onMeetingSystemAudioSilent: noop,
     onMeetingSystemAudioInterrupted: noop,
     onMeetingSystemAudioResumed: noop,
+    ...(admission && {
+      checkMeetingRecordingStart: async () => ({ success: true }),
+      releaseMeetingRecordingStart: () => {},
+    }),
   };
   installMicCaptureGlobals(t);
   const acquire = navigator.mediaDevices.getUserMedia;
@@ -203,11 +214,11 @@ test("only the owning note can reuse a starting or live recording", async (t) =>
   const start = (noteId, canAutoStart) =>
     session.store.startRecording({ ...START_ARGS, noteId, canAutoStart });
   assert.equal(await start(11), true);
-  assert.equal(await start(12), false);
+  assert.equal(await start(12), "busy");
   const queued = start(12, () => true);
   await session.finish();
-  assert.equal(await queued, false);
-  assert.equal(await start(12), false);
+  assert.equal(await queued, "busy");
+  assert.equal(await start(12), "busy");
   assert.equal(await start(11), true);
   const state = session.store.useMeetingRecordingStore.getState();
   assert.equal(state.recordingNoteId, 11);
@@ -219,6 +230,22 @@ test("only the owning note can reuse a starting or live recording", async (t) =>
   assert.equal(session.store.useMeetingRecordingStore.getState().recordingNoteId, 12);
   assert.equal(session.resources().mainStarts, 2);
   await session.store.stopRecording();
+});
+
+test("a queued start another note replaced reports its cancellation, not the live recording", async (t) => {
+  const session = await pendingStartup(t, { noteId: 10, admission: true });
+  const start = (noteId) =>
+    session.store.startRecording({ ...START_ARGS, noteId, canAutoStart: () => true });
+  const replaced = start(11);
+  const latest = start(12);
+  await session.finish();
+  assert.equal(await replaced, "cancelled");
+  assert.equal(await latest, "busy");
+  const state = session.store.useMeetingRecordingStore.getState();
+  assert.equal(state.recordingNoteId, 10);
+  assert.equal(state.error, "recordingInAnotherNote");
+  assert.equal(state.errorNonce, 1, "only the request that still stood was refused");
+  assert.equal(session.resources().mainStarts, 1);
 });
 
 for (const prewarm of [false, true]) {

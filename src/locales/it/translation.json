@@ -6390,6 +6390,7 @@
     "untitledEvent": "Evento senza titolo",
     "joinAndTranscribe": "Partecipa e trascrivi",
     "takeNotes": "Prendi note",
+    "recordingInProgress": "Un’altra nota sta ancora registrando. Interrompi quella registrazione per trascrivere questa riunione.",
     "noEventsToday": "Oggi niente più riunioni",
     "emptyDayDescription": "È ora di toccare un po' d'erba",
     "touchGrass": "Tocca l'erba",

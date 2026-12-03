@@ -590,6 +590,14 @@ class MeetingDetectionEngine {
       owner.prompt.recordingRefusal = attendeeRefusal;
       return { success: false, code: attendeeRefusal };
     }
+    // A recording that began after this card appeared keeps the meeting: a new
+    // note would stay empty beside it, so the card opens the recording's note.
+    if (this._recordingSession) {
+      await this._showActiveRecordingNote({ activate: action !== "join" });
+      this.activeDetections.delete(owner.prompt.detectionId);
+      this.windowManager.dismissMeetingNotification({ notifyEngine: false });
+      return { success: true, value: null };
+    }
     let note = owner.committedNoteId
       ? db.getNote(owner.committedNoteId)
       : eventId
@@ -719,7 +727,8 @@ class MeetingDetectionEngine {
     );
   }
 
-  // Resolves with the org's refusal, if any, for the caller to explain.
+  // Resolves with the org's refusal, or RECORDING_IN_PROGRESS while a note other
+  // than this event's records, for the caller to explain.
   async joinCalendarMeeting(eventId, trigger = "calendar-join", options) {
     const refusal = await this._meetingStartRefusal(options?.startSource);
     if (refusal) return refusal;
@@ -739,8 +748,14 @@ class MeetingDetectionEngine {
     if (code && trigger === "calendar-join" && getMeetingJoinUrl(event) && !options?.notesOnly)
       return attendeeRefusal;
 
+    // The recording keeps going in its own note. When that note isn't this
+    // event's, the caller says why this meeting isn't being transcribed.
     if (this._recordingSession && !code && !options?.notesOnly) {
-      return this._showActiveRecordingNote(options);
+      const { noteId } = this._recordingSession;
+      const recordingThisEvent =
+        noteId != null && this.databaseManager.getOwnNoteByCalendarEventId(event.id)?.id === noteId;
+      await this._showActiveRecordingNote(options);
+      return recordingThisEvent ? undefined : { success: false, code: "RECORDING_IN_PROGRESS" };
     }
 
     let note = this.databaseManager.getOwnNoteByCalendarEventId(event.id);

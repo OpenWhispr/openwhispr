@@ -195,9 +195,14 @@ function EventRow({ event, isNow }: { event: CalendarEvent; isNow: boolean }) {
       event.id,
       Boolean(attendeeRefusal)
     );
-    // Only an org-policy refusal carries a code; the meeting link still opened.
+    // The meeting link still opened. A recording already running in another note
+    // keeps going there (main opens that note); any other code is an org refusal.
     if (result?.success === false && result.code) {
-      toast({ title: t(meetingStartRefusalKey(result.code)), variant: "default" });
+      const title =
+        result.code === "RECORDING_IN_PROGRESS"
+          ? t("upcoming.recordingInProgress")
+          : t(meetingStartRefusalKey(result.code));
+      toast({ title, variant: "default" });
     }
   };
 

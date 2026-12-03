@@ -54,6 +54,24 @@ test("policy refusal during preparation cannot replay or restore an automatic re
   assert.deepEqual(calls, ["handled", "note-only"]);
 });
 
+test("a request refused for another note's recording keeps that recording's layout", async () => {
+  const { handleMeetingRecordingRequest } =
+    await import("../../src/helpers/meetingRecordingRequest.ts");
+  for (const trigger of [undefined, "calendar-join", "hotkey"]) {
+    const calls = [];
+    await handleMeetingRecordingRequest({
+      args: { noteId: 2, noteTitle: "Meeting", folderId: null, autoEndEligible: true },
+      trigger,
+      canAutoStart: () => true,
+      startRecording: async () => "busy",
+      restoreFromMeetingMode: () => calls.push("restore"),
+      onSuppressed: () => calls.push("note-only"),
+      onHandled: () => calls.push("handled"),
+    });
+    assert.deepEqual(calls, ["handled", "note-only"]);
+  }
+});
+
 function loadMeetingDetectionEngine() {
   const originalLoad = Module._load;
   Module._load = function loadWithMeetingMocks(request, parent, isMain) {

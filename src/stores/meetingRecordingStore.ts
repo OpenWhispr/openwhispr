@@ -1131,17 +1131,24 @@ export interface StartRecordingArgs {
   canAutoStart?: () => boolean;
 }
 
-export type StartRecordingResult = boolean | "cancelled";
+export type StartRecordingResult = boolean | "cancelled" | "busy";
 
-function acceptExistingRecording(noteId: number | null): boolean {
+function acceptExistingRecording(noteId: number | null): true | "busy" {
   if (useMeetingRecordingStore.getState().recordingNoteId === noteId) return true;
   reportMeetingError("recordingInAnotherNote");
-  return false;
+  return "busy";
 }
 
-// A different note cannot claim a recording that is already starting or live.
-// Cancellation before capture can release the request's note session without
-// restoring the layout. Setup errors are reported through the store.
+// Resolves false only when workspace policy refuses the recording, the note to
+// resume is gone, or an automatic start loses its consent. Once a start has
+// passed meeting admission, and while its recording is live, a request from its
+// own note resolves true and one from any other note resolves "busy": nothing
+// starts, and the layout stays as that recording left it. (A start still awaiting
+// admission is replaced by another note's request.) An automatic start cancelled
+// before main setup, or an explicit one cancelled before meeting admission while
+// main's admission check is available, reports "cancelled" so its note session
+// can be released without restoring the layout. Setup failures remain accepted
+// and are reported through the store.
 export async function startRecording(args: StartRecordingArgs): Promise<StartRecordingResult> {
   // An automatic request waits for an in-progress start to settle.
   if ((isRecordingFlag && !isStartingFlag) || (isStartingFlag && !args.canAutoStart)) {
@@ -1165,7 +1172,16 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
   let automaticStartCancelled = false;
   let recordingDisabled = false;
   const setup = meetingRecordingStartCoordinator.runStart(sessionId, async (startOperation) => {
-    if (isRecordingFlag || isStartingFlag) return acceptExistingRecording(args.noteId);
+    // A queued start that a newer request replaced still runs here; it reports
+    // its cancellation rather than refusing on behalf of the recording that won.
+    const acceptCurrentRecording = (): true | "busy" | undefined => {
+      if (startOperation.isCurrent()) return acceptExistingRecording(args.noteId);
+      automaticStartCancelled = Boolean(
+        args.canAutoStart || window.electronAPI?.checkMeetingRecordingStart
+      );
+      return undefined;
+    };
+    if (isRecordingFlag || isStartingFlag) return acceptCurrentRecording();
     const refresh = refreshEnterpriseIdentityForUse();
     if (refresh) {
       await refresh;
@@ -1224,7 +1240,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
       );
       return;
     }
-    if (isRecordingFlag || isStartingFlag) return acceptExistingRecording(args.noteId);
+    if (isRecordingFlag || isStartingFlag) return acceptCurrentRecording();
     if (args.canAutoStart && !args.canAutoStart()) {
       automaticStartSuppressed = true;
       return;

@@ -6368,6 +6368,7 @@
     "untitledEvent": "无标题事件",
     "joinAndTranscribe": "加入并转录",
     "takeNotes": "记笔记",
+    "recordingInProgress": "另一条笔记仍在录音。请先停止该录音，再转录此会议。",
     "noEventsToday": "今天没有会议了",
     "emptyDayDescription": "是时候去摸摸草地了",
     "touchGrass": "摸摸草地",

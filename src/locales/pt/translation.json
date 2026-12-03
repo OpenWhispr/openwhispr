@@ -6396,6 +6396,7 @@
     "untitledEvent": "Evento sem título",
     "joinAndTranscribe": "Entrar e transcrever",
     "takeNotes": "Fazer anotações",
+    "recordingInProgress": "Outra nota ainda está gravando. Pare essa gravação para transcrever esta reunião.",
     "noEventsToday": "Sem mais reuniões hoje",
     "emptyDayDescription": "Hora de tocar um pouco de grama",
     "touchGrass": "Tocar grama",

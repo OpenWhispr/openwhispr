@@ -317,28 +317,43 @@ for (const unavailable of [null, { ...NOTE, deleted_at: "2026-11-17T10:00:00Z" }
   });
 }
 
-test("returning to a recording opens its recovery copy", async (t) => {
-  const { vite } = await mount(
-    t,
-    null,
-    "automatic",
-    {},
-    { getPendingNoteNavigation: async () => ({ noteId: 8, recordingSessionId: "live" }) },
-    {
-      "/stores/meetingRecordingStore": `
-      const state = { isRecording: true, recordingNoteId: 9 };
-      export const getActiveRecordingSessionId = () => "live";
-      export const useMeetingRecordingStore = Object.assign((select) => select(state), {
-        getState: () => state,
-      });
-      export const useIsMeetingMode = () => false;
-      export const useIsNarrowWindow = () => false;
-    `,
-    }
-  );
-  const store = await vite.ssrLoadModule("/stores/noteStore.ts");
-  await until(() => store.getActiveNoteIdValue() === 9);
-});
+// Main names the recording's original note (8); the live recording moved to a
+// recovery copy (9). Only a navigation for that recording follows it. The folder
+// the recording started in (5) may be stale, since moving the note doesn't
+// update it, so no navigation switches folders.
+for (const recordingSessionId of ["live", "ended", undefined]) {
+  const follows = recordingSessionId === "live";
+  test(`a note navigation ${follows ? "follows the live recording to its recovery copy" : `for ${recordingSessionId ?? "no"} recording opens the note main named`}`, async (t) => {
+    const folderLoads = [];
+    const { vite } = await mount(
+      t,
+      null,
+      "automatic",
+      {},
+      {
+        getPendingNoteNavigation: async () => ({ noteId: 8, recordingSessionId }),
+        getNotes: async (_type, _limit, folderId) => {
+          if (folderId != null) folderLoads.push(folderId);
+          return [];
+        },
+      },
+      {
+        "/stores/meetingRecordingStore": `
+        const state = { isRecording: true, recordingNoteId: 9, recordingFolderId: 5 };
+        export const getActiveRecordingSessionId = () => "live";
+        export const useMeetingRecordingStore = Object.assign((select) => select(state), {
+          getState: () => state,
+        });
+        export const useIsMeetingMode = () => false;
+        export const useIsNarrowWindow = () => false;
+      `,
+      }
+    );
+    const store = await vite.ssrLoadModule("/stores/noteStore.ts");
+    await until(() => store.getActiveNoteIdValue() === (follows ? 9 : 8));
+    assert.deepEqual(folderLoads, []);
+  });
+}
 
 test("New chat from the menu opens a new chat, not the conversation Chat had open", async (t) => {
   const { vite } = await mount(t, null, "automatic", { agentEnabled: true });

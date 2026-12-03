@@ -1362,6 +1362,7 @@
     "untitledEvent": "Untitled Event",
     "joinAndTranscribe": "Join & transcribe",
     "takeNotes": "Take notes",
+    "recordingInProgress": "Another note is still recording. Stop it to transcribe this meeting.",
     "noEventsToday": "No more meetings today",
     "emptyDayDescription": "Time to touch some grass",
     "touchGrass": "Touch Grass",

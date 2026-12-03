@@ -6442,6 +6442,7 @@
     "untitledEvent": "Evento sin título",
     "joinAndTranscribe": "Unirse y transcribir",
     "takeNotes": "Tomar notas",
+    "recordingInProgress": "Otra nota sigue grabando. Detén esa grabación para transcribir esta reunión.",
     "noEventsToday": "Hoy no hay más reuniones",
     "emptyDayDescription": "Es hora de tocar un poco de césped",
     "touchGrass": "Tocar césped",

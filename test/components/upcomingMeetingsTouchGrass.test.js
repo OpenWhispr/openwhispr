@@ -130,6 +130,32 @@ test("a calendar join the org refuses to record explains why in the panel", asyn
   assert.deepEqual(toasts, [{ title: "notes.meeting.recordingDisabledByOrg", variant: "default" }]);
 });
 
+test("a calendar join while another note records says why this meeting isn't transcribed", async (t) => {
+  const { root, container, UpcomingMeetings, toasts } = await mountUpcomingMeetings(t);
+  globalThis.window.electronAPI.joinCalendarMeeting = async () => ({
+    success: false,
+    code: "RECORDING_IN_PROGRESS",
+  });
+  await React.act(async () =>
+    root.render(
+      React.createElement(UpcomingMeetings, {
+        isLoading: false,
+        isConnected: true,
+        onConnectCalendar: () => {},
+        events: [eventLaterToday()],
+      })
+    )
+  );
+  const takeNotes = findElement(
+    container,
+    (element) => element.tagName === "BUTTON" && element.textContent.trim() === "upcoming.takeNotes"
+  );
+  await React.act(async () =>
+    takeNotes.dispatchEvent({ type: "click", bubbles: true, button: 0, preventDefault() {} })
+  );
+  assert.deepEqual(toasts, [{ title: "upcoming.recordingInProgress", variant: "default" }]);
+});
+
 test("with meeting recording off, a linked event only joins and a link-less one says why", async (t) => {
   const { root, container, UpcomingMeetings, vite } = await mountUpcomingMeetings(t);
   const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");

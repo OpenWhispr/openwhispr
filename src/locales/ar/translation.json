@@ -3212,6 +3212,7 @@
     "untitledEvent": "حدث بدون عنوان",
     "joinAndTranscribe": "انضمام وتفريغ صوتي",
     "takeNotes": "تدوين ملاحظات",
+    "recordingInProgress": "لا تزال ملاحظة أخرى قيد التسجيل. أوقف ذلك التسجيل لتفريغ هذا الاجتماع صوتيًا.",
     "noEventsToday": "لا مزيد من الاجتماعات اليوم",
     "emptyDayDescription": "حان وقت لمس بعض العشب",
     "touchGrass": "المس العشب",

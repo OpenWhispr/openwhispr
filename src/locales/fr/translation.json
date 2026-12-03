@@ -1362,6 +1362,7 @@
     "untitledEvent": "Événement sans titre",
     "joinAndTranscribe": "Rejoindre et transcrire",
     "takeNotes": "Prendre des notes",
+    "recordingInProgress": "Un enregistrement est toujours en cours dans une autre note. Arrêtez-le pour transcrire cette réunion.",
     "noEventsToday": "Plus de réunions aujourd'hui",
     "emptyDayDescription": "L'heure d'aller toucher un peu d'herbe",
     "touchGrass": "Toucher l'herbe",
