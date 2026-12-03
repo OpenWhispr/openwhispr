@@ -7,6 +7,7 @@ import {
   TextInput,
   useWindowDimensions,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
@@ -53,7 +54,7 @@ export function NoteChatSheet({
 }: NoteChatSheetProps) {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const keyboardHeight = useKeyboardHeight(visible);
   const canSubmit = canSend && draft.trim().length > 0 && !isProcessing;
   const hasMessages = messages.length > 0;

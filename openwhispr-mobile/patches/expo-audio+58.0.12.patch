@@ -1,8 +1,8 @@
 diff --git a/node_modules/expo-audio/ios/AudioModule.swift b/node_modules/expo-audio/ios/AudioModule.swift
-index d2046b5..d7801e2 100644
+index 6d26c72..fdff8f9 100644
 --- a/node_modules/expo-audio/ios/AudioModule.swift
 +++ b/node_modules/expo-audio/ios/AudioModule.swift
-@@ -810,8 +810,18 @@ public class AudioModule: Module {
+@@ -895,8 +895,18 @@ public class AudioModule: Module {
          if !mode.shouldRouteThroughEarpiece {
            categoryOptions.insert(.defaultToSpeaker)
          }

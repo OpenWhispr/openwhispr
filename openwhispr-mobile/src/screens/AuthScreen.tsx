@@ -8,7 +8,7 @@ import {
   ScrollView,
   Platform,
   StyleSheet,
-  type TextInput as TextInputType,
+  type TextInputInstance,
 } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -139,8 +139,8 @@ export default function AuthScreen({
   const [isCheckingEmail, setIsCheckingEmail] = useState(false);
   const [isAppleAvailable, setIsAppleAvailable] = useState(false);
 
-  const passwordRef = useRef<TextInputType>(null);
-  const nameRef = useRef<TextInputType>(null);
+  const passwordRef = useRef<TextInputInstance>(null);
+  const nameRef = useRef<TextInputInstance>(null);
 
   useEffect(() => {
     AppleAuthentication.isAvailableAsync()

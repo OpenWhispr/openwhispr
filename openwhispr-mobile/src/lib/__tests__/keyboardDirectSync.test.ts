@@ -8,7 +8,14 @@ import {
 // The pure rule and the sync loop are tested here; gathering from the stores is glue the
 // device checklist covers.
 jest.mock('@/lib/keyboardDirectInputs', () => ({ gatherKeyboardDirectInputs: jest.fn() }));
-jest.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove: () => {} }) } }));
+// jest-expo's fetch setup reads Platform.select, so a bare react-native mock needs it.
+jest.mock('react-native', () => ({
+  Platform: {
+    OS: 'ios',
+    select: (options: Record<string, unknown>) => options.ios ?? options.native ?? options.default,
+  },
+  AppState: { addEventListener: () => ({ remove: () => {} }) },
+}));
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: { setItem: jest.fn(() => true) },
   APP_GROUP_KEYS: { KEYBOARD_DIRECT_CONFIG: 'keyboard_direct_config' },

@@ -6,6 +6,8 @@ import {
   StyleSheet,
   View,
   type TextInput,
+  type ScrollViewInstance,
+  type TextInputInstance,
 } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -52,9 +54,9 @@ export function ChatConversationScreen(): React.JSX.Element {
   const { id } = useLocalSearchParams<{ id: string }>();
   const conversationId = id && id !== NEW_CHAT_ID ? id : null;
   const insets = useSafeAreaInsets();
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const [draft, setDraft] = useState('');
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const focusedRef = useRef(false);
   const nearBottomRef = useRef(true);
   const wasWorkingRef = useRef(false);

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { useIsFocused } from '@react-navigation/native';
+import { useIsFocused } from 'expo-router/react-navigation';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -265,7 +265,7 @@ const styles = StyleSheet.create({
     elevation: 7,
   },
   miniActionBase: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderRadius: MINI_SIZE / 2,
     backgroundColor: 'rgba(248,248,250,0.94)',
   },
@@ -276,7 +276,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   miniActionHighlight: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderRadius: MINI_SIZE / 2,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(60,60,67,0.14)',

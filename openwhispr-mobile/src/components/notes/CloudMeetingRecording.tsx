@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type React from 'react';
 import { TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useHeaderHeight } from '@react-navigation/elements';
+import { useHeaderHeight } from 'expo-router/react-navigation';
 import { Text } from '@/components/ui/Text';
 import { Button } from '@/components/ui/Button';
 import { iosColor } from '@/config/colors';

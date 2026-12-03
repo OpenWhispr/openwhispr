@@ -20,7 +20,12 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 
 const mockAppStateListeners: ((state: string) => void)[] = [];
 
+// jest-expo's fetch setup reads Platform.select, so a bare react-native mock needs it.
 jest.mock('react-native', () => ({
+  Platform: {
+    OS: 'ios',
+    select: (options: Record<string, unknown>) => options.ios ?? options.native ?? options.default,
+  },
   AppState: {
     addEventListener: (_event: string, listener: (state: string) => void) => {
       mockAppStateListeners.push(listener);

@@ -100,7 +100,9 @@ describe('TranscriptSheet', () => {
   });
 
   it('shares the transcript text', async () => {
-    const shareSpy = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction' });
+    const shareSpy = jest
+      .spyOn(Share, 'share')
+      .mockResolvedValue({ action: 'sharedAction', activityType: undefined });
     const { getByTestId } = renderSheet();
     await act(async () => {
       fireEvent.press(getByTestId('menu-share'));

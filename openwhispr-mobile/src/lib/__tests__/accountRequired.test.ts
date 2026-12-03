@@ -80,7 +80,14 @@ describe('isAccountRequiredError', () => {
 
 // accountAccess pulls in Alert, the router and the auth store; stub those
 // surfaces so the predicates and the alert's wiring can be exercised directly.
-jest.mock('react-native', () => ({ Alert: { alert: jest.fn() } }));
+// jest-expo's fetch setup reads Platform.select, so a bare react-native mock needs it.
+jest.mock('react-native', () => ({
+  Platform: {
+    OS: 'ios',
+    select: (options: Record<string, unknown>) => options.ios ?? options.native ?? options.default,
+  },
+  Alert: { alert: jest.fn() },
+}));
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 type MockAuthState = { user: { id: string; isAnonymous: boolean } | null };
 let mockAuthStoreState: MockAuthState = { user: null };

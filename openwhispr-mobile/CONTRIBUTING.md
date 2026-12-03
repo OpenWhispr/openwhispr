@@ -13,7 +13,7 @@ All contributors need:
 
 For iOS development:
 
-- macOS with [Xcode 26.2 or newer](https://docs.expo.dev/versions/v55.0.0/)
+- macOS with [Xcode 27 or newer](https://docs.expo.dev/versions/v58.0.0/) (Expo SDK 58 builds against the iOS 27 SDK)
 - Ruby and Bundler for the locked CocoaPods dependencies
 - An iOS Simulator, or a physical device for device-only testing
 
