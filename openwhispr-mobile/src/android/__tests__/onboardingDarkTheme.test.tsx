@@ -95,8 +95,8 @@ jest.mock('../onboarding/practiceRecorder', () => ({
   practiceFailure: () => '',
   requestMicrophone: async () => 'granted',
 }));
-jest.mock('../onboarding/accountOnboarding', () => ({
-  finishedOnboardingOnAndroid: async () => false,
+jest.mock('../onboarding/onboardingMemory', () => ({
+  hasSeenTour: () => false,
 }));
 jest.mock('../auth/emailVerification', () => ({ needsEmailVerification: () => false }));
 jest.mock('../auth/backPress', () => ({ handleAuthBack: () => false }));

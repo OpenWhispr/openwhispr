@@ -35,7 +35,7 @@ import { observeBubbleRestore } from './bubbleRestore';
 import { useKeepRouteAcrossAccounts } from './useKeepRouteAcrossAccounts';
 import { observeEndedSessions } from './authLifecycle';
 import { CouldNotOpen, LaunchSplash, SignedOutSheet } from './launch/LaunchScreens';
-import { reportAndroidOnboardingDone } from './onboarding/accountOnboarding';
+import { onboardingDone, rememberTourSeen } from './onboarding/onboardingMemory';
 import { prefetchSpeakerModel } from './liveSpeakers/speakerModel';
 import { ThemeProvider, useTheme } from './ThemeProvider';
 import { logJsStart } from './lib/jsStartLog';
@@ -118,10 +118,10 @@ export default function AndroidRoot() {
   useEffect(() => {
     if (showApp || failed || slow) SplashScreen.hideAsync().catch(() => undefined);
   }, [showApp, failed, slow]);
-  // A phone that finished onboarding tells each account signed in on it, once (F2).
+  // A phone that finished onboarding before the backed-up hint existed records it now (F2).
   useEffect(() => {
-    if (ready && !accountBlocked) void reportAndroidOnboardingDone();
-  }, [ready, accountRevision, accountBlocked]);
+    if (onboardingDone()) rememberTourSeen();
+  }, []);
   // Live meeting speaker labels need the 42 MB speaker model before the first meeting starts, so
   // it comes down quietly on any network once the app is open (skipped if it was removed).
   useEffect(() => {
