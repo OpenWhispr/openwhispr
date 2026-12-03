@@ -745,7 +745,20 @@ const LEGACY_AUDIO_FILES = [
   /^ow-reencode-\d+-\d+-\d+\.(?:input|wav)$/,
 ];
 // Chunk folders: older builds' `ow-chunks-<time>-<hex>`, and this build's mkdtemp ones.
-const CHUNK_DIR = /^ow-chunks-(?:\d+-[0-9a-f]{8}|[a-zA-Z0-9]{6})$/;
+// mkdtemp folders are only ever made in a private directory, so a shared temp
+// directory's `ow-chunks-XXXXXX` is someone's own folder, never ours.
+const LEGACY_CHUNK_DIR = /^ow-chunks-\d+-[0-9a-f]{8}$/;
+const MKDTEMP_CHUNK_DIR = /^ow-chunks-[a-zA-Z0-9]{6}$/;
+
+// The system temp directory itself is this user's alone (macOS), as privateDirIn checks.
+function isOwnPrivateDir(dir) {
+  try {
+    const stat = fs.lstatSync(dir);
+    return stat.isDirectory() && stat.uid === process.getuid() && (stat.mode & 0o777) === 0o700;
+  } catch {
+    return false;
+  }
+}
 
 // Startup sweep for orphans left by crashes or windows closed mid-download;
 // live downloads are protected by the age cutoff.
@@ -761,9 +774,11 @@ function sweepStaleTempArtifacts(maxAgeMs = 24 * 60 * 60 * 1000) {
   for (const dir of dirs) {
     // On Windows, voice drafts stay in user TEMP even when native tools stage elsewhere.
     const sweepDrafts = posix || dir === systemTemp;
+    const privateDir = posix && (dir !== systemTemp || isOwnPrivateDir(dir));
     try {
       for (const f of fs.readdirSync(dir)) {
-        const chunkDir = posix && CHUNK_DIR.test(f);
+        const chunkDir =
+          posix && (LEGACY_CHUNK_DIR.test(f) || (privateDir && MKDTEMP_CHUNK_DIR.test(f)));
         if (
           !chunkDir &&
           !f.startsWith("ow-url-") &&

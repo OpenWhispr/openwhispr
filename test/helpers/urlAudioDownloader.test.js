@@ -1345,6 +1345,7 @@ test(
     ].map((name) => make(systemTemp, name));
     const chunksFile = make(systemTemp, "ow-chunks-1700000000004-abcdef12");
     const otherChunks = makeDir(systemTemp, "ow-chunks-mine");
+    const sharedMkdtempLike = makeDir(systemTemp, "ow-chunks-backup");
     const linkTarget = makeDir(systemTemp, "kept-target");
     const chunksLink = path.join(systemTemp, "ow-chunks-1700000000005-abcdef12");
     fs.symlinkSync(linkTarget, chunksLink);
@@ -1360,8 +1361,37 @@ test(
     for (const file of lookalikes) assert.equal(fs.existsSync(file), true, file);
     assert.equal(fs.existsSync(chunksFile), true, "only a chunk folder is removed");
     assert.equal(fs.existsSync(otherChunks), true);
+    assert.equal(
+      fs.existsSync(sharedMkdtempLike),
+      true,
+      "a mkdtemp-shaped folder in shared temp is not ours"
+    );
     assert.equal(fs.lstatSync(chunksLink).isSymbolicLink(), true, "a link is not ours to remove");
     assert.equal(fs.existsSync(path.join(linkTarget, "chunk-000.wav")), true);
+  }
+);
+
+test(
+  "sweepStaleTempArtifacts removes mkdtemp chunk folders when system temp is private",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const previous = process.env.TMPDIR;
+    const systemTemp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sweep-private-"));
+    fs.chmodSync(systemTemp, 0o700);
+    process.env.TMPDIR = systemTemp;
+    t.after(() => {
+      if (previous === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = previous;
+      fs.rmSync(systemTemp, { recursive: true, force: true });
+    });
+    const old = (Date.now() - 3 * 24 * 60 * 60 * 1000) / 1000;
+    const chunks = path.join(systemTemp, "ow-chunks-Ab12Cd");
+    fs.mkdirSync(chunks);
+    fs.utimesSync(chunks, old, old);
+
+    downloader.sweepStaleTempArtifacts();
+
+    assert.equal(fs.existsSync(chunks), false);
   }
 );
 
