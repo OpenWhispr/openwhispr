@@ -6602,6 +6602,7 @@
     "settings": "الإعدادات...",
     "help": "المساعدة",
     "learnMore": "معرفة المزيد",
+    "sendFeedback": "إرسال ملاحظات...",
     "file": "ملف",
     "closeWindow": "إغلاق النافذة"
   },
@@ -7046,6 +7047,10 @@
       "system": {
         "description": "التحديثات والتخزين وأدوات المطورين",
         "label": "النظام"
+      },
+      "help": {
+        "label": "الحصول على المساعدة",
+        "description": "أبلغ عن مشكلة، أو اقترح فكرة، أو ابحث عن إجابة."
       }
     },
     "title": "الإعدادات"
@@ -7057,7 +7062,7 @@
     "dictionary": "القاموس",
     "referral": "احصل على شهر مجاني",
     "settings": "الإعدادات",
-    "support": "الدعم",
+    "getHelp": "المساعدة",
     "limitReached": "تم بلوغ الحد السحابي الأسبوعي",
     "limitReachedDescription": "قم بالترقية إلى Pro أو استخدم مفتاح API الخاص بك للاستخدام غير المحدود.",
     "viewPlans": "عرض الخطط",
@@ -7067,6 +7072,13 @@
     "upgradeZeroRetention": "عدم الاحتفاظ بالبيانات",
     "upgradeEnterpriseSecurity": "أمان على مستوى المؤسسات SOC 2 Type II, HIPAA, ISO27001",
     "learnMore": "معرفة المزيد",
+    "githubStar": {
+      "title": "OpenWhispr مفتوح المصدر",
+      "body": "إذا وفّر عليك الوقت، فإن نجمة على GitHub تساعد المزيد من الناس على اكتشافه.",
+      "localTitle": "صوتك يبقى على هذا الجهاز",
+      "localBody": "OpenWhispr مفتوح المصدر. نجمة على GitHub تساعد المزيد من الناس على اكتشافه.",
+      "action": "أضف نجمة على GitHub"
+    },
     "integrations": "التكاملات",
     "defaultUser": "مستخدم",
     "accountMenu": "الحساب: {{name}}",
@@ -7295,11 +7307,76 @@
     "localModelDownloading": "لا يزال نموذج المساعد قيد التنزيل. ستعمل الدردشة عندما يصبح جاهزًا.",
     "localModelMissing": "اختر نموذجًا لـ«الدردشة» في الإعدادات للدردشة على هذا الجهاز."
   },
-  "support": {
-    "documentation": "الوثائق",
-    "joinDiscord": "انضم إلى Discord",
-    "contactSupport": "التواصل مع الدعم",
-    "submitBug": "الإبلاغ عن خطأ"
+  "help": {
+    "open": "فتح",
+    "helpCenter": {
+      "title": "مركز المساعدة",
+      "description": "أدلة وإجابات عن الأسئلة التي نسمعها أكثر من غيرها."
+    },
+    "feedback": {
+      "title": "إرسال ملاحظات",
+      "problem": {
+        "tab": "مشكلة",
+        "title": "الإبلاغ عن مشكلة",
+        "description": "أخبرنا بما حدث. يقرأ شخص حقيقي كل بلاغ ويرد عبر البريد الإلكتروني.",
+        "placeholder": "ما حدث، وما كنت تتوقعه، وما جرّبته",
+        "send": "إرسال البلاغ",
+        "sentTitle": "شكرًا، وصل بلاغك إلينا."
+      },
+      "idea": {
+        "tab": "فكرة",
+        "title": "اقتراح فكرة",
+        "description": "ما الذي سيجعل OpenWhispr أكثر فائدة؟ أخبرنا فيمَ ستستخدمه.",
+        "placeholder": "ما تودّ أن يفعله OpenWhispr وكيف سيساعدك",
+        "send": "إرسال الفكرة",
+        "sentTitle": "شكرًا، وصلت فكرتك إلينا."
+      },
+      "addScreenshot": "إضافة لقطة شاشة",
+      "pasteHint": "أو الصق واحدة في مربع النص",
+      "removeScreenshot": "إزالة {{name}}",
+      "includeDiagnostics": "تضمين إصدار التطبيق ونظام التشغيل وملخص الإعداد",
+      "diagnosticsHint": "يساعدنا على إعادة إنتاج المشكلة. لا يشمل أبدًا ملاحظاتك أو نصوصك المفرّغة أو صوتك أو مفاتيح API.",
+      "showDetails": "عرض التفاصيل",
+      "hideDetails": "إخفاء التفاصيل",
+      "details": {
+        "appVersion": "إصدار التطبيق",
+        "os": "النظام",
+        "locale": "اللغة",
+        "transcription": "تحويل الكلام إلى نص",
+        "cleanup": "تنظيف بالذكاء الاصطناعي",
+        "plan": "الخطة"
+      },
+      "replyTo": "سنرد على {{email}}",
+      "sentDescription": "سيرد عليك شخص على {{email}}، عادةً خلال يوم عمل واحد. لإضافة أي شيء، فقط رد على ذلك البريد.",
+      "sendAnother": "إرسال آخر",
+      "errors": {
+        "failed": "تعذّر علينا الإرسال. تحقق من اتصالك وحاول مرة أخرى.",
+        "rateLimited": "لقد أرسلت الكثير من الملاحظات اليوم. حاول مرة أخرى لاحقًا، أو راسلنا على support@openwhispr.com.",
+        "screenshotUnreadable": "تعذّرت قراءة تلك الصورة. جرّب PNG أو JPEG.",
+        "screenshotTooLarge": "لقطة الشاشة هذه كبيرة جدًا للإرسال. جرّب لقطة أصغر."
+      },
+      "email": {
+        "title": "راسلنا بملاحظاتك عبر البريد",
+        "description": "سجّل الدخول للإرسال من هنا، أو اكتب إلى support@openwhispr.com. يُضاف إصدار التطبيق ونظام التشغيل إلى المسودة تلقائيًا.",
+        "localOnlyDescription": "اكتب إلى support@openwhispr.com. يُضاف إصدار التطبيق ونظام التشغيل إلى المسودة تلقائيًا.",
+        "unverifiedDescription": "أكّد بريدك الإلكتروني للإرسال من هنا، أو اكتب إلى support@openwhispr.com. يُضاف إصدار التطبيق ونظام التشغيل إلى المسودة تلقائيًا.",
+        "send": "مراسلة الدعم",
+        "signIn": "تسجيل الدخول"
+      }
+    },
+    "community": {
+      "title": "المجتمع",
+      "github": {
+        "title": "فتح issue على GitHub",
+        "description": "للأخطاء التقنية مع السجلات أو الخطوات. إصدارك ونظام التشغيل مُعبّآن مسبقًا.",
+        "action": "issue جديد"
+      },
+      "discord": {
+        "title": "مجتمع Discord",
+        "description": "اطرح أسئلتك وشاهد كيف يستخدم الآخرون OpenWhispr.",
+        "action": "انضم إلى Discord"
+      }
+    }
   },
   "postMigration": {
     "title": "مرحبًا بعودتك إلى OpenWhispr",

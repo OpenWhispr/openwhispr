@@ -166,6 +166,7 @@ import WorkspaceGeneralSection from "./settings/WorkspaceGeneralSection";
 import WorkspacePeopleSection from "./settings/WorkspacePeopleSection";
 import WorkspaceTeamspacesSection from "./settings/WorkspaceTeamspacesSection";
 import WorkspaceDeveloperSection from "./settings/WorkspaceDeveloperSection";
+import HelpSection from "./settings/HelpSection";
 import type { PlansBillingRequest, SettingsSectionType } from "../lib/settingsNav";
 import { resolveBillingView, settleBillingRequest } from "../lib/plansBillingView";
 import {
@@ -2682,6 +2683,9 @@ export default function SettingsPage({
 
       case "workspaceDeveloper":
         return <WorkspaceDeveloperSection />;
+
+      case "help":
+        return <HelpSection />;
 
       case "toneStyle":
         return (

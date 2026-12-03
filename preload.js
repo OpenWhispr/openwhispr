@@ -668,6 +668,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("meeting-note-opened-without-recording", id),
   meetingNoteClosed: (id) => ipcRenderer.invoke("meeting-note-closed", id),
   getPlatform: () => process.platform,
+  getSystemInfo: () => ({
+    platform: process.platform,
+    arch: process.arch,
+    osVersion: process.getSystemVersion(),
+  }),
 
   // Cleanup function
   cleanupApp: () => ipcRenderer.invoke("cleanup-app"),

@@ -80,6 +80,7 @@
     "settings": "設定...",
     "help": "說明",
     "learnMore": "瞭解更多",
+    "sendFeedback": "傳送意見回饋...",
     "file": "檔案",
     "closeWindow": "關閉視窗"
   },
@@ -1710,6 +1711,10 @@
       "system": {
         "description": "更新、儲存與開發者工具",
         "label": "系統"
+      },
+      "help": {
+        "label": "取得協助",
+        "description": "回報問題、提出想法,或尋找答案。"
       }
     },
     "title": "設定"
@@ -4962,7 +4967,7 @@
     "dictionary": "字典",
     "referral": "獲得一個月免費",
     "settings": "設定",
-    "support": "支援",
+    "getHelp": "說明",
     "limitReached": "已達本週雲端上限",
     "limitReachedDescription": "升級至 Pro 或使用自己的 API Key 即可無限使用。",
     "viewPlans": "查看方案",
@@ -4972,6 +4977,13 @@
     "upgradeZeroRetention": "零資料保留",
     "upgradeEnterpriseSecurity": "企業級安全 SOC 2 Type II, HIPAA, ISO27001",
     "learnMore": "瞭解更多",
+    "githubStar": {
+      "title": "OpenWhispr 是開源的",
+      "body": "如果它幫你節省了時間,在 GitHub 上加顆星能讓更多人發現它。",
+      "localTitle": "你的聲音只留在這台裝置上",
+      "localBody": "OpenWhispr 是開源的。在 GitHub 上加顆星能讓更多人發現它。",
+      "action": "在 GitHub 上加星"
+    },
     "integrations": "整合",
     "defaultUser": "使用者",
     "accountMenu": "帳戶：{{name}}",
@@ -5027,11 +5039,76 @@
     "localModelDownloading": "助理模型仍在下載中。準備就緒後即可聊天。",
     "localModelMissing": "在設定中為「聊天」選擇一個模型，即可在此裝置上聊天。"
   },
-  "support": {
-    "documentation": "文件",
-    "joinDiscord": "加入 Discord",
-    "contactSupport": "聯絡支援",
-    "submitBug": "提交 Bug"
+  "help": {
+    "open": "開啟",
+    "helpCenter": {
+      "title": "說明中心",
+      "description": "最常被問到的問題的指南與解答。"
+    },
+    "feedback": {
+      "title": "傳送意見回饋",
+      "problem": {
+        "tab": "問題",
+        "title": "回報問題",
+        "description": "告訴我們發生了什麼事。每份回報都有專人閱讀,並以電子郵件回覆。",
+        "placeholder": "發生了什麼事、你預期的結果,以及你嘗試過的方法",
+        "send": "傳送回報",
+        "sentTitle": "謝謝,我們已收到你的回報。"
+      },
+      "idea": {
+        "tab": "想法",
+        "title": "提出想法",
+        "description": "怎樣能讓 OpenWhispr 更實用?告訴我們你會用它來做什麼。",
+        "placeholder": "你希望 OpenWhispr 做什麼,以及它能如何幫到你",
+        "send": "傳送想法",
+        "sentTitle": "謝謝,我們已收到你的想法。"
+      },
+      "addScreenshot": "新增螢幕截圖",
+      "pasteHint": "或直接貼到文字方塊中",
+      "removeScreenshot": "移除 {{name}}",
+      "includeDiagnostics": "包含應用程式版本、作業系統與設定摘要",
+      "diagnosticsHint": "協助我們重現問題。絕不包含你的筆記、轉錄、音訊或 API 金鑰。",
+      "showDetails": "顯示詳細資料",
+      "hideDetails": "隱藏詳細資料",
+      "details": {
+        "appVersion": "應用程式版本",
+        "os": "系統",
+        "locale": "語言",
+        "transcription": "語音轉文字",
+        "cleanup": "AI 清理",
+        "plan": "方案"
+      },
+      "replyTo": "我們會回覆到 {{email}}",
+      "sentDescription": "會有專人回覆到 {{email}},通常在一個工作日內。如需補充,直接回覆那封郵件即可。",
+      "sendAnother": "再傳一則",
+      "errors": {
+        "failed": "我們無法傳送。請檢查網路連線後再試一次。",
+        "rateLimited": "你今天傳送了很多意見回饋。請稍後再試,或寄信到 support@openwhispr.com。",
+        "screenshotUnreadable": "無法讀取該圖片。請嘗試 PNG 或 JPEG。",
+        "screenshotTooLarge": "該螢幕截圖太大,無法傳送。請嘗試較小的截圖。"
+      },
+      "email": {
+        "title": "透過電子郵件傳送意見回饋",
+        "description": "登入後可直接在這裡傳送,也可以寫信到 support@openwhispr.com。應用程式版本與作業系統會自動填入草稿。",
+        "localOnlyDescription": "請寫信到 support@openwhispr.com。應用程式版本與作業系統會自動填入草稿。",
+        "unverifiedDescription": "驗證電子郵件後可直接在這裡傳送,也可以寫信到 support@openwhispr.com。應用程式版本與作業系統會自動填入草稿。",
+        "send": "寫信給支援團隊",
+        "signIn": "登入"
+      }
+    },
+    "community": {
+      "title": "社群",
+      "github": {
+        "title": "在 GitHub 上提交 issue",
+        "description": "適用於附有記錄檔或重現步驟的技術問題。你的版本與作業系統已自動填寫。",
+        "action": "新增 issue"
+      },
+      "discord": {
+        "title": "Discord 社群",
+        "description": "提問,看看其他人是怎麼使用 OpenWhispr 的。",
+        "action": "加入 Discord"
+      }
+    }
   },
   "postMigration": {
     "title": "歡迎回到 OpenWhispr",

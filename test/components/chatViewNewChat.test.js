@@ -258,7 +258,6 @@ test("Chat navigation exposes the localized waiting marker", async (t) => {
   const vite = await createRendererServer(t, {
     mockModules: {
       "/WorkspaceSwitcher": "export default function WorkspaceSwitcher() { return null; }",
-      "/ui/SupportDropdown": "export default function SupportDropdown() { return null; }",
       "/controlPanelNav": `
         export const useControlPanelNavItems = () => [
           { id: "chat", label: "Chat", icon: () => null }

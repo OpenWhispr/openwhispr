@@ -236,10 +236,10 @@ export function PillButton({
       disabled={disabled || busy}
       aria-busy={busy || undefined}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-60",
+        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-medium outline-none transition-[opacity,background-color,color] focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-60",
         variant === "primary"
-          ? "bg-primary px-3.5 py-2 text-primary-foreground"
-          : "bg-surface-3 px-4 py-2 text-muted-foreground",
+          ? "bg-primary px-3.5 py-2 text-primary-foreground enabled:hover:bg-primary/90"
+          : "bg-surface-3 px-4 py-2 text-muted-foreground enabled:hover:text-foreground",
         className
       )}
     >
