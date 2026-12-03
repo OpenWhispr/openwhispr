@@ -32,6 +32,16 @@ import { loadAffiliateOffer, type AffiliateOffer } from '@/lib/affiliateOffer';
 import { AccountCreatorLink, type CreatorOfferResult } from '@/components/AccountCreatorLink';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 
+// The desktop row stands apart from settings rows: a card with a soft blue lift.
+const DESKTOP_ROW_STYLE = {
+  borderCurve: 'continuous',
+  shadowColor: '#0A66E8',
+  shadowOpacity: 0.12,
+  shadowRadius: 14,
+  shadowOffset: { width: 0, height: 4 },
+  elevation: 3,
+} as const;
+
 const MUTED_ICON_BG = iosColor('systemGray2');
 const SHOW_GOOGLE_CALENDAR_INTEGRATION = Platform.OS === 'ios';
 const APP_STORE_SUBSCRIPTIONS_URL = 'itms-apps://apps.apple.com/account/subscriptions';
@@ -320,6 +330,34 @@ export default function AccountScreen() {
             </View>
           </Pressable>
         )}
+
+        <Pressable
+          testID="account-desktop-row"
+          accessibilityRole="button"
+          accessibilityLabel="Get OpenWhispr on your computer"
+          onPress={() => {
+            safeHaptics('selection');
+            router.push('/(account)/desktop');
+          }}
+          style={({ pressed }) => [DESKTOP_ROW_STYLE, { opacity: pressed ? 0.85 : 1 }]}
+          className="mx-4 mb-5 flex-row items-center gap-3.5 rounded-[18px] border border-link/30 bg-secondarySystemGroupedBackground p-3.5"
+        >
+          <View
+            style={{ borderCurve: 'continuous' }}
+            className="h-[46px] w-[46px] items-center justify-center rounded-[13px] bg-link"
+          >
+            <SystemIcon name="laptopcomputer" mdName="Laptop" size={22} color="#FFFFFF" />
+          </View>
+          <View className="min-w-0 flex-1 gap-0.5">
+            <Text className="text-[16px] font-semibold text-label">
+              Get OpenWhispr on your computer
+            </Text>
+            <Text className="text-[13px] leading-[18px] text-secondaryLabel">
+              Dictate into any app and take meeting notes on Mac, Windows and Linux.
+            </Text>
+          </View>
+          <SystemIcon name="chevron.right" mdName="ChevronRight" size={13} color="tertiaryLabel" />
+        </Pressable>
 
         <PrivateWorkspaceSwitcher />
 

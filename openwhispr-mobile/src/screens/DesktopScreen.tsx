@@ -1,0 +1,147 @@
+import { useCallback, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Text } from '@/components/ui/Text';
+import { SystemIcon } from '@/components/ui/SystemIcon';
+import { readableColumn } from '@/components/ui/readableColumn';
+import { DesktopIllustration } from '@/components/features/desktopLink/DesktopIllustration';
+import { useAuthStore } from '@/store/useAuthStore';
+import { requiresRealAccount } from '@/lib/accountAccess';
+import { DESKTOP_DOWNLOAD_URL, emailDesktopLink } from '@/lib/desktopLinkApi';
+import { safeHaptics } from '@/lib/utils';
+
+type EmailState =
+  | { kind: 'idle' }
+  | { kind: 'sending' }
+  | { kind: 'sent'; email: string }
+  | { kind: 'error'; message: string };
+
+const COPIED_MS = 2000;
+
+/**
+ * Account → Get OpenWhispr on your computer: what the desktop app adds, and a way to get the link
+ * to a computer — an email to the account's address, or the link copied.
+ */
+export default function DesktopScreen() {
+  const insets = useSafeAreaInsets();
+  const user = useAuthStore((state) => state.user);
+  const canEmail = !requiresRealAccount(user) && Boolean(user?.email);
+  const [emailState, setEmailState] = useState<EmailState>({ kind: 'idle' });
+  const [copied, setCopied] = useState(false);
+
+  const handleEmail = useCallback(async () => {
+    safeHaptics('medium');
+    setEmailState({ kind: 'sending' });
+    try {
+      const result = await emailDesktopLink();
+      if (result.status === 'rate_limited') {
+        safeHaptics('warning');
+        setEmailState({
+          kind: 'error',
+          message: "We've sent a few already. Check your inbox, or try again in an hour.",
+        });
+        return;
+      }
+      safeHaptics('success');
+      setEmailState({ kind: 'sent', email: result.email });
+    } catch {
+      safeHaptics('error');
+      setEmailState({
+        kind: 'error',
+        message: "Couldn't send the email. Check your connection and try again.",
+      });
+    }
+  }, []);
+
+  const handleCopy = useCallback(async () => {
+    try {
+      await Clipboard.setStringAsync(DESKTOP_DOWNLOAD_URL);
+      safeHaptics('success');
+      setCopied(true);
+      setTimeout(() => setCopied(false), COPIED_MS);
+    } catch {
+      safeHaptics('error');
+    }
+  }, []);
+
+  const sending = emailState.kind === 'sending';
+  const sent = emailState.kind === 'sent';
+
+  return (
+    <View className="flex-1 bg-systemGroupedBackground">
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={[
+          readableColumn,
+          { flexGrow: 1, paddingHorizontal: 24, paddingTop: 12, paddingBottom: insets.bottom + 16 },
+        ]}
+      >
+        <View className="flex-1 gap-3">
+          <Text className="text-center text-[30px] font-bold leading-9 tracking-tight text-label">
+            OpenWhispr works even better on your computer
+          </Text>
+          <Text className="text-center text-[15px] leading-[22px] text-secondaryLabel">
+            Dictate into any app with a hotkey, and get notes from your video calls automatically.
+            Available for Mac, Windows and Linux.
+          </Text>
+          <View className="py-6">
+            <DesktopIllustration />
+          </View>
+        </View>
+
+        <View className="gap-3 pt-2">
+          {canEmail ? (
+            <View className="gap-2">
+              <Pressable
+                testID="desktop-email-button"
+                accessibilityRole="button"
+                accessibilityState={{ disabled: sending || sent, busy: sending }}
+                disabled={sending || sent}
+                onPress={handleEmail}
+                style={({ pressed }) => ({
+                  borderCurve: 'continuous',
+                  opacity: pressed ? 0.85 : 1,
+                })}
+                className="h-[54px] flex-row items-center justify-center gap-2 rounded-[16px] bg-[#111113]"
+              >
+                {sending ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : sent ? (
+                  <>
+                    <SystemIcon name="checkmark" mdName="Check" size={15} color="#FFFFFF" />
+                    <Text className="text-[16px] font-semibold text-white">Email sent</Text>
+                  </>
+                ) : (
+                  <Text className="text-[16px] font-semibold text-white">Email me the link</Text>
+                )}
+              </Pressable>
+              <Text
+                testID="desktop-email-note"
+                className={`text-center text-[12px] ${emailState.kind === 'error' ? 'text-systemRed' : 'text-secondaryLabel'}`}
+              >
+                {emailState.kind === 'error'
+                  ? emailState.message
+                  : sent
+                    ? `Sent to ${emailState.email}. Open it on your computer.`
+                    : `We'll send it to ${user?.email}`}
+              </Text>
+            </View>
+          ) : null}
+          <Pressable
+            testID="desktop-copy-button"
+            accessibilityRole="button"
+            onPress={handleCopy}
+            hitSlop={6}
+            className="h-11 flex-row items-center justify-center gap-1.5 active:opacity-60"
+          >
+            {copied ? <SystemIcon name="checkmark" mdName="Check" size={14} color="link" /> : null}
+            <Text className="text-[16px] font-semibold text-link">
+              {copied ? 'Link copied' : 'Copy download link'}
+            </Text>
+          </Pressable>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
