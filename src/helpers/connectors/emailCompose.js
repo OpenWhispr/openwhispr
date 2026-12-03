@@ -45,6 +45,11 @@ const EMAIL_ADDRESS_PATTERN =
 // (аррӏе) stands out.
 const IPV4_HOST = /^\d{1,3}(\.\d{1,3}){3}$/;
 const HIDDEN_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/u;
+// Right-to-left letters need no control character to reorder what's next to
+// them. These are the ranges Unicode sets aside for right-to-left scripts
+// (bidi classes R and AL, with the Arabic digits), assigned yet or not.
+const RIGHT_TO_LEFT =
+  /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 const LOOKALIKE_SCRIPTS = [
   /\p{Script=Latin}/u,
   /\p{Script=Cyrillic}/u,
@@ -54,6 +59,13 @@ const LOOKALIKE_SCRIPTS = [
 
 function mixesLookalikeScripts(label) {
   return LOOKALIKE_SCRIPTS.filter((script) => script.test(label)).length > 1;
+}
+
+// Whether text is right-to-left throughout: with its right-to-left characters
+// taken out, only ASCII digits and punctuation are left, which have no
+// direction of their own, so it's laid out as one run.
+function isRightToLeftThroughout(text) {
+  return !/[A-Za-z]|[^\x21-\x7E]/.test(text.split(RIGHT_TO_LEFT).join(""));
 }
 
 // The ASCII (punycode) form a mail server routes to, or null when the domain
@@ -85,6 +97,13 @@ export function isValidEmailAddress(value) {
   // RFC 5321 caps a local part at 64 octets. "=?" in one would be decoded as
   // an encoded word in the To header, showing the recipient something else.
   if (new TextEncoder().encode(local).length > 64 || local.includes("=?")) return false;
+  // A right-to-left character in the local part draws the "@" and what
+  // follows it into its run: josh\u05F3@1acme.com is shown as
+  // josh1@\u05F3acme.com, and a dir="auto" row reads
+  // \u05F3acme.com\u05F3@billing.team from the right, as
+  // billing.team@\u05F3acme.com\u05F3. So a local part may have one only in
+  // an address that is right-to-left throughout.
+  if (RIGHT_TO_LEFT.test(local) && !isRightToLeftThroughout(value)) return false;
   if (domain.split(".").some(mixesLookalikeScripts)) return false;
   const ascii = asciiDomain(domain);
   // The URL parser reads a numeric domain (0x7f.01) as an IPv4 address, so

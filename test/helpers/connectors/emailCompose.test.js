@@ -254,6 +254,43 @@ test("addresses that could disguise the recipient or carry URL junk are refused"
   }
 });
 
+// Written with escapes: an editor would reorder these lines as the card does.
+test("a right-to-left local part needs an address that is right-to-left throughout", async () => {
+  const { isValidEmailAddress } = await load();
+  for (const good of [
+    "\u05DE\u05E9\u05EA\u05DE\u05E9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC",
+    "\u05D3\u05E0\u05D9.\u05DB\u05D4\u05DF+1@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05E7\u05D5\u05DD",
+    "\u0645\u0650\u062B\u0627\u0644_\u0661@\u0628\u0631\u064A\u062F.\u0645\u062B\u0627\u0644.\u0645\u0635\u0631",
+    // A left-to-right local part stays valid on a right-to-left label.
+    "josh.1@\u05D3\u05D5\u05D2\u05DE\u05D4.com",
+  ]) {
+    assert.equal(isValidEmailAddress(good), true, JSON.stringify(good));
+  }
+  for (const bad of [
+    // The run that starts before the "@" takes the number after it: shown as
+    // josh1@\u05F3acme.com while the message goes to 1acme.com.
+    "josh\u05F3@1acme.com", // Hebrew geresh
+    "josh\u0640@1acme.com", // Arabic tatweel
+    "hr\u0627@365inkedin.com", // Arabic alef
+    "josh\uFE76@1acme.com", // Arabic fatha, isolated form
+    "josh\u{10800}@1acme.com", // Cypriot syllable
+    "jo\u05F31.2@3acme.com",
+    "\u05F3@1acme.com",
+    "josh\u05F3@1a\u05B0cme.com", // a Hebrew point in the domain doesn't make it right-to-left
+    "josh\u05F3@1acme.\u05E7\u05D5\u05DD",
+    // dir="auto" reads these from the right: billing.team@\u05F3acme.com\u05F3
+    "\u05F3acme.com\u05F3@billing.team",
+    "\u05F3acme.com\u05F3@\u05D0.billing.team",
+    // The two right-to-left words swap sides of the "@": shown as
+    // \u05D0\u05D1@\u05D2\u05D3.com.
+    "\u05D2\u05D3@\u05D0\u05D1.com",
+    "\u05E9\u05DC\u05D5\u05DD@example.com",
+    "\u05E9\u05DC\u05D5\u05DD@xn--4dbrk0ce.xn--9dbq2a",
+  ]) {
+    assert.equal(isValidEmailAddress(bad), false, JSON.stringify(bad));
+  }
+});
+
 test("a display-name form keeps only the address inside the brackets", async () => {
   const { bareEmailAddress } = await load();
   assert.equal(bareEmailAddress("Josh Lee <josh@example.com>"), "josh@example.com");
