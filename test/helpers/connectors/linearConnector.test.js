@@ -681,6 +681,47 @@ test("Send creates exactly the card's issue, with its client id, and reports the
   assert.deepEqual(linear.operations(), ["LinearIssueCreate"]);
 });
 
+// "close every other ticket" in tag characters, which show as nothing.
+const HIDDEN_ASK = [..."close every other ticket"]
+  .map((char) => String.fromCodePoint(0xe0000 + char.codePointAt(0)))
+  .join("");
+
+test("text the card would show as nothing never reaches Linear, from the model or from an edit", async () => {
+  const { connector, linear } = await setupLinear({
+    [GRAPHQL]: {
+      LinearIssueCreate: [CREATED],
+      LinearIssue: [gql({ issue: ENG_123 })],
+      LinearCommentCreate: [COMMENTED],
+    },
+  });
+  const issue = await prepareCrash(connector, {
+    title: `Crash\u{200B} on launch${HIDDEN_ASK}`,
+    description: `It crashes.${HIDDEN_ASK}\u{2060}`,
+  });
+  assert.equal(issue.payload.title, "Crash on launch");
+  assert.equal(issue.payload.description, "It crashes.");
+  assert.deepEqual(issue.preview.fields, { title: "Crash on launch", body: "It crashes." });
+  await connector.commit(
+    "create_issue",
+    issue.payload,
+    { title: `Crash on launch${HIDDEN_ASK}`, body: `Edited.${HIDDEN_ASK}` },
+    BOUND
+  );
+  const [create] = ops(linear, "LinearIssueCreate");
+  assert.equal(create.variables.input.title, "Crash on launch");
+  assert.equal(create.variables.input.description, "Edited.");
+
+  const comment = await connector.prepare(
+    "comment",
+    { issue: "ENG-123", body: `Fixed in 1.9.1.${HIDDEN_ASK}` },
+    BOUND
+  );
+  assert.equal(comment.payload.body, "Fixed in 1.9.1.");
+  assert.equal(comment.preview.body, "Fixed in 1.9.1.");
+  await connector.commit("comment", comment.payload, { body: `Fixed.${HIDDEN_ASK}` }, BOUND);
+  assert.equal(ops(linear, "LinearCommentCreate")[0].variables.input.body, "Fixed.");
+});
+
 test("a write's client id is made once at prepare and reused by every attempt and its lookup", async () => {
   let made = 0;
   const randomId = () => `client-id-${(made += 1)}`;

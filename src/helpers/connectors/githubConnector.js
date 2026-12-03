@@ -18,6 +18,7 @@ const {
   characterCount,
   clarify,
 } = require("./connectorText");
+const { withoutHiddenCharacters } = require("./outgoingText");
 
 const MAX_LABELS = 10;
 // GitHub's 256-character search limit counts only the words, never the
@@ -282,13 +283,14 @@ function commitFailedWith(failure) {
   return commitFailed(failure.errorCode, failure.message);
 }
 
-// The distinct names, in the order given.
+// The distinct names, in the order given, without what the card would show
+// as nothing.
 function labelList(value) {
   const seen = new Set();
   const labels = [];
   for (const raw of Array.isArray(value) ? value : []) {
     if (typeof raw !== "string") continue;
-    const label = raw.trim();
+    const label = withoutHiddenCharacters(raw).trim();
     const key = label.toLowerCase();
     if (!label || seen.has(key)) continue;
     seen.add(key);
@@ -660,13 +662,18 @@ function createGithubConnector({
   }
 
   async function prepareIssue(args, binding) {
-    // A title is one line: line breaks become spaces.
-    const title = typeof args?.title === "string" ? args.title.replace(/[\r\n]+/g, " ").trim() : "";
+    // A title is one line: line breaks become spaces. What the card would
+    // show as nothing (tag characters, zero-width spaces) is dropped, so the
+    // card shows what goes.
+    const title =
+      typeof args?.title === "string"
+        ? withoutHiddenCharacters(args.title).replace(/\n+/g, " ").trim()
+        : "";
     if (!title) return clarify("Ask the user what the issue's title should be.");
     if (characterCount(title) > MAX_TITLE_LENGTH) {
       return failed("too_long", `Keep the title to ${MAX_TITLE_LENGTH} characters or fewer.`);
     }
-    const body = typeof args?.body === "string" ? args.body : "";
+    const body = typeof args?.body === "string" ? withoutHiddenCharacters(args.body) : "";
     if (characterCount(body) > MAX_BODY_LENGTH) {
       return failed("too_long", `Keep the description to ${MAX_BODY_LENGTH} characters or fewer.`);
     }
@@ -782,7 +789,7 @@ function createGithubConnector({
     const full = parseGithubTarget(args?.target);
     const parsed = full.ok ? full : parseInstalledReference(args?.target);
     if (!parsed.ok) return failed("invalid_reference");
-    const body = typeof args?.body === "string" ? args.body : "";
+    const body = typeof args?.body === "string" ? withoutHiddenCharacters(args.body) : "";
     if (!body.trim()) return clarify("Ask the user what the comment should say.");
     if (characterCount(body) > MAX_BODY_LENGTH) {
       return failed("too_long", `Keep the comment to ${MAX_BODY_LENGTH} characters or fewer.`);
@@ -818,11 +825,16 @@ function createGithubConnector({
     };
   }
 
-  // The card's title and description, over what prepare stored.
+  // The card's title and description, over what prepare stored, without
+  // what the card shows as nothing.
   function issueEdits(payload, edits) {
     const changes = edits ?? {};
-    const rawTitle = typeof changes.title === "string" ? changes.title : payload.title;
-    const body = typeof changes.body === "string" ? changes.body : payload.body;
+    const rawTitle = withoutHiddenCharacters(
+      typeof changes.title === "string" ? changes.title : payload.title
+    );
+    const body = withoutHiddenCharacters(
+      typeof changes.body === "string" ? changes.body : payload.body
+    );
     // Every check from prepare again, before anything reaches GitHub.
     if (LINE_BREAK.test(rawTitle)) {
       return commitFailed("invalid", "The title must be a single line, so nothing was created.");
@@ -885,7 +897,9 @@ function createGithubConnector({
   }
 
   async function postComment(payload, edits, binding) {
-    const body = typeof edits?.body === "string" ? edits.body : payload.body;
+    const body = withoutHiddenCharacters(
+      typeof edits?.body === "string" ? edits.body : payload.body
+    );
     if (!body.trim())
       return commitFailed("invalid", "The comment is empty, so nothing was posted.");
     if (characterCount(body) > MAX_BODY_LENGTH) return commitFailed("too_long");
