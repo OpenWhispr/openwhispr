@@ -1151,7 +1151,7 @@ async function applySessionTokenAndRefresh(token) {
   if (!isLiveWindow(windowManager?.controlPanelWindow)) return;
 
   const tokenStore = require("./src/helpers/tokenStore");
-  tokenStore.set(token);
+  if (!tokenStore.set(token).success) return;
 
   const appUrl = DevServerManager.getAppUrl(true);
   if (appUrl) {

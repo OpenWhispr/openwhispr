@@ -87,6 +87,7 @@ Module._load = function loadWithMocks(request, parent, isMain) {
       return {
         get: () => tokenState.token,
         getState: () => ({ ...tokenState }),
+        beginDeviceErase: (generation) => generation === tokenState.generation && !tokenState.token,
         clear: () => {
           tokenState = { token: null, generation: tokenState.generation + 1 };
           handleAuthTokenChange(tokenState);
@@ -382,12 +383,7 @@ test("a failed binding write keeps the verified account eligible for cleanup", a
 
 test("remote deletion still permits matching cleanup after a guest verdict", async (t) => {
   const deleted = trackLocalAccountCleanup(t);
-  const previous = process.env.OPENWHISPR_API_URL;
-  t.after(() => {
-    if (previous === undefined) delete process.env.OPENWHISPR_API_URL;
-    else process.env.OPENWHISPR_API_URL = previous;
-  });
-  process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
+  useTestApi(t);
   tokenState = { token: "remote-deletion", generation: 106 };
   assert.deepEqual(await setScope("departing", 106), { success: true });
   t.mock.method(electronStub.net, "fetch", async () => Response.json({ success: true }));
@@ -407,6 +403,40 @@ test("remote deletion still permits matching cleanup after a guest verdict", asy
   const unverified = await handlers.get("cloud-api-request")({}, request);
   assert.equal(unverified.requestSent, false);
 });
+
+for (const change of ["credential replacement", "remote work retirement"]) {
+  test(`a dispatched deletion still respects ${change} after guest refresh`, async (t) => {
+    useTestApi(t);
+    const generation = 107;
+    tokenState = { token: "retiring-deletion", generation };
+    const deleted = trackLocalAccountCleanup(t);
+    await setScope("departing", generation);
+    let dispatched = false;
+    t.mock.method(electronStub.net, "fetch", async (url, init) => {
+      if (url.endsWith("/api/auth/delete-account")) {
+        dispatched = true;
+        await setScope(null, generation);
+        if (change === "credential replacement") {
+          tokenState = { token: "next-account", generation: generation + 1 };
+        } else {
+          fakeThis._remoteProductRetirement.abort();
+          fakeThis._remoteProductRetirement = new AbortController();
+        }
+        init.signal.throwIfAborted();
+      }
+      return Response.json({ success: true });
+    });
+    const remote = await handlers.get("cloud-api-request")(
+      {},
+      { method: "DELETE", path: "/api/auth/delete-account", expectedAuthGeneration: generation }
+    );
+    assert.equal(dispatched, true);
+    assert.equal(remote.success, false);
+    const cleanup = await handlers.get("delete-account-data")({}, "departing", generation);
+    assert.equal(cleanup.success, false);
+    assert.deepEqual(deleted, []);
+  });
+}
 
 test("account deletion is refused for an account the bearer wasn't verified for", async (t) => {
   t.after(() => {
@@ -1475,6 +1505,32 @@ test("cookie storage failure still clears the local bearer and reports the failu
   assert.deepEqual(tokenState, { token: null, generation: 105 });
   assert.equal(readBinding(), null);
   assert.equal(fakeThis.databaseManager.activeAccountId, null);
+});
+
+test("account deletion cannot clear, reset, or restart a replacement sign-in", async (t) => {
+  const { win } = await signOutUpdater(t, 204);
+  const replacement = { token: "replacement", generation: 205 };
+  win.webContents.session.clearStorageData = async () => {
+    tokenState = replacement;
+  };
+  t.mock.method(electronStub.BrowserWindow, "fromWebContents", () => win);
+  const event = { sender: {} };
+  const clear = handlers.get("auth-clear-session");
+  assert.equal((await clear(event, 204)).code, "AUTH_CONTEXT_CHANGED");
+  for (const [channel, args] of [
+    ["auth-clear-session", [204]],
+    ["db-shared-dictionary-clear", [undefined, 204]],
+    ["cleanup-app", [204]],
+  ]) {
+    assert.equal(
+      (await handlers.get(channel)(event, ...args)).code,
+      "AUTH_CONTEXT_CHANGED",
+      channel
+    );
+  }
+  // The unguarded handler would try to call app.relaunch/quit, absent in this stub.
+  await handlers.get("relaunch-app")(event, 204);
+  assert.deepEqual(tokenState, replacement);
 });
 
 test("signed-out transitions restore guest meeting detection without granting a replacement bearer guest permissions", async (t) => {
@@ -3983,9 +4039,10 @@ test("Reset App Data erases the product event store and interrupted writes", asy
   fs.copyFileSync(file, `${file}.111.tmp`);
 
   tokenState = { token: null, generation: 95 };
-  const result = await handlers.get("cleanup-app")({ sender: {} });
+  const result = await handlers.get("cleanup-app")({ sender: {} }, 95);
 
   assert.equal(result.success, true);
+  assert.equal(result.authGeneration, 96);
   assert.equal(fs.existsSync(file), false);
   assert.equal(fs.existsSync(`${file}.111.tmp`), false);
 });

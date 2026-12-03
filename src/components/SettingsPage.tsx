@@ -42,10 +42,10 @@ import {
 } from "./icons";
 import { useAuth } from "../hooks/useAuth";
 import { resetForAccountChange as resetChatForAccountChange } from "../stores/chatTurnStore";
-import { AUTH_URL, signOut } from "../lib/auth";
+import { AUTH_URL, signOut, signOutDeletedAccount } from "../lib/auth";
 import { deleteAccount } from "../lib/accountDeletionRequest";
-import { executeAccountDeletion } from "../lib/accountDeletionFlow";
-import { getValidatedAuthGeneration } from "../lib/authRequestContext";
+import { executeAccountDeletion, reloadAfterAccountDeletion } from "../lib/accountDeletionFlow";
+import { getBoundSessionGeneration, getValidatedAuthGeneration } from "../lib/authRequestContext";
 import { checkoutErrorDescriptionKey } from "../lib/billingPortalError";
 import { useBillingPortal } from "../hooks/useBillingPortal";
 import { usePersonalPlanBilling } from "../hooks/usePersonalPlanBilling";
@@ -2118,15 +2118,22 @@ export default function SettingsPage({
           }
         : { kind: proCardKind };
 
+  const deletionGeneration = useRef<number | null>(null);
   const handleDeleteAccount = useCallback(() => {
+    deletionGeneration.current = user?.id ? getBoundSessionGeneration(user.id) : null;
     setEraseDeviceData(false);
     setIsDeleteAccountDialogOpen(true);
-  }, []);
+  }, [user?.id]);
 
   const confirmDeleteAccount = useCallback(async () => {
     const accountId = user?.id;
     const authGeneration = getValidatedAuthGeneration();
-    if (!accountId || authGeneration == null) {
+    if (
+      !accountId ||
+      authGeneration == null ||
+      deletionGeneration.current !== authGeneration ||
+      getBoundSessionGeneration(accountId) !== authGeneration
+    ) {
       showAlertDialog({
         title: t("settingsPage.account.deleteAccount.failedTitle"),
         description: t("settingsPage.account.deleteAccount.failedDescription"),
@@ -2139,6 +2146,7 @@ export default function SettingsPage({
     setIsDeletingAccount(true);
     try {
       const result = await executeAccountDeletion({
+        authGeneration,
         eraseDeviceData,
         dependencies: {
           deleteRemoteAccount: deleteAccount,
@@ -2153,14 +2161,10 @@ export default function SettingsPage({
             }
             syncService.forgetAccount(accountId);
           },
-          clearWorkspaceSessionState: () => syncService.purgeTeamSpacesForSignOut(),
-          signOut,
-          eraseDeviceData: async () => {
-            const cleanup = await window.electronAPI?.cleanupApp();
-            if (!cleanup?.success) {
-              throw new Error(cleanup?.errors?.join(", ") || "Could not erase device data");
-            }
-          },
+          clearWorkspaceSessionState: (generation) =>
+            syncService.purgeTeamSpacesForSignOut(generation),
+          signOut: signOutDeletedAccount,
+          eraseDeviceData: (generation) => window.electronAPI.cleanupApp(generation),
         },
       });
 
@@ -2173,11 +2177,9 @@ export default function SettingsPage({
       });
       // cleanup-app leaves the database closed; only a relaunch reopens it.
       setTimeout(() => {
-        if (eraseDeviceData) {
-          window.electronAPI?.relaunchApp();
-        } else {
-          window.location.reload();
-        }
+        void reloadAfterAccountDeletion(result.signedOutGeneration, eraseDeviceData).catch(
+          (error) => logger.error("Could not reload after account deletion", error, "auth")
+        );
       }, 1000);
     } catch (error) {
       logger.error("Account deletion failed", error, "auth");
