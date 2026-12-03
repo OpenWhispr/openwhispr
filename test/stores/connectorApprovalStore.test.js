@@ -458,10 +458,12 @@ test("an edit keeps nothing the card would show as nothing, so Send commits what
   store.updateApprovalDraft(key("call-2c"), {
     fields: { subject: `Q3${hidden} numbers`, body: `Numbers${hidden}\u{1F44D}\uFE0F` },
   });
-  store.updateApprovalDraft(key("call-2d"), { body: `Hello${hidden} team, ZWJ\u200Dkept` });
+  store.updateApprovalDraft(key("call-2d"), {
+    body: `Hello${hidden} team, ZWJ \u{1F469}\u{200D}\u{1F4BB} kept, a\u{200D}b not`,
+  });
   assert.equal(draftOf("call-2c").fields.subject, "Q3 numbers");
   assert.equal(draftOf("call-2c").fields.body, "Numbers\u{1F44D}\uFE0F");
-  assert.equal(draftOf("call-2d").body, "Hello team, ZWJ\u200Dkept");
+  assert.equal(draftOf("call-2d").body, "Hello team, ZWJ \u{1F469}\u{200D}\u{1F4BB} kept, ab not");
 
   await store.approveAction(key("call-2c"));
   await store.approveAction(key("call-2d"));
@@ -469,7 +471,7 @@ test("an edit keeps nothing the card would show as nothing, so Send commits what
     electron.calls.commit.map((call) => [call.edits.subject, call.edits.body]),
     [
       ["Q3 numbers", "Numbers\u{1F44D}\uFE0F"],
-      [undefined, "Hello team, ZWJ\u200Dkept"],
+      [undefined, "Hello team, ZWJ \u{1F469}\u{200D}\u{1F4BB} kept, ab not"],
     ]
   );
   await Promise.all([email, message]);

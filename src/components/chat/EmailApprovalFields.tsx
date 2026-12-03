@@ -11,9 +11,10 @@ import { INLINE_FIELD } from "./interactions/cardStyles";
 import { HeaderRow } from "./interactions/HeaderRow";
 
 // A subject is one header line. A pasted line break becomes a space here,
-// so the card never shows a subject main would refuse to send.
+// so the card never shows a subject main would refuse to send; Unicode's line
+// and paragraph separators count, since main reads them as line breaks.
 function singleLine(value: string): string {
-  return value.replace(/[\r\n]+/g, " ");
+  return value.replace(/[\r\n\u{2028}\u{2029}]+/gu, " ");
 }
 
 interface EmailApprovalFieldsProps {

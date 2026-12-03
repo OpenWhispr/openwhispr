@@ -7,9 +7,10 @@ import type { IssueFieldProblem, IssueFields, IssueVerb } from "../../utils/issu
 const TITLE_PROBLEMS: ReadonlySet<IssueFieldProblem> = new Set(["missingTitle", "titleTooLong"]);
 
 // A title is one line in every tracker. A pasted line break becomes a space
-// here, so the card never shows a title main would refuse to send.
+// here, so the card never shows a title main would refuse to send; Unicode's
+// line and paragraph separators count, since main reads them as line breaks.
 function singleLine(value: string): string {
-  return value.replace(/[\r\n]+/g, " ");
+  return value.replace(/[\r\n\u{2028}\u{2029}]+/gu, " ");
 }
 
 interface IssueApprovalFieldsProps {

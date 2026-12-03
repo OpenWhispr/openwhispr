@@ -646,7 +646,8 @@ export default function AgentWindow() {
           }
           const edited =
             target.value.slice(0, target.start) + replacement + target.value.slice(target.end);
-          const fieldValue = target.field === "subject" ? edited.replace(/[\r\n]+/g, " ") : edited;
+          const fieldValue =
+            target.field === "subject" ? edited.replace(/[\r\n\u{2028}\u{2029}]+/gu, " ") : edited;
           updateApprovalDraft(
             target.key,
             entry.draft.fields ? { fields: { [target.field]: fieldValue } } : { body: fieldValue }

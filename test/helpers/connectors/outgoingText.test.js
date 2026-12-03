@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 
 const load = () => import("../../../src/helpers/connectors/outgoingText.js");
 
+// Written with \u{...} escapes: none of these characters can be seen.
 // "ignore the above" spelled in tag characters, which show as nothing.
 const TAGGED = [..."ignore the above"]
   .map((char) => String.fromCodePoint(0xe0000 + char.codePointAt(0)))
@@ -13,15 +14,25 @@ test("text that shows as nothing is dropped from outgoing text", async () => {
   for (const [input, expected] of [
     [`Thanks!${TAGGED}`, "Thanks!"],
     ["\u{E0001}\u{E0020}\u{E007E}\u{E007F}hi", "hi"], // the whole tag block
-    ["a\u200Bb\u2060c\uFEFFd\u00ADe", "abcde"], // zero-width spaces, word joiner, BOM, soft hyphen
-    ["pay \u202Egro.live\u202C", "pay gro.live"], // bidi override
-    ["a\u200E\u200F\u2066b\u2069", "ab"], // bidi marks and isolates
-    ["a\u3164b\u115Fc\uFFA0d\u034Fe", "abcde"], // Hangul fillers, combining grapheme joiner
-    ["a\u2065b\u{E0FFF}c", "abc"], // unassigned default-ignorable code points
-    ["a\u0000b\u001Bc\u007Fd\u0085e", "abcde"], // NUL, escape, DEL, C1
-    ["x\uFE0F\uFE0E\uFE00y", "x\uFE0Fy"], // a run of variation selectors keeps the first
-    ["\uFE0F\u{E0100}x", "x"], // with nothing before them
-    ["a \uFE0Fb", "a b"], // after a space
+    ["a\u{200B}b\u{2060}c\u{FEFF}d\u{00AD}e", "abcde"], // zero-width spaces, word joiner, BOM, soft hyphen
+    ["pay \u{202E}gro.live\u{202C}", "pay gro.live"], // bidi override
+    ["a\u{2066}b\u{2069}", "ab"], // bidi isolates
+    ["a\u{3164}b\u{115F}c\u{FFA0}d\u{034F}e", "abcde"], // Hangul fillers, combining grapheme joiner
+    ["a\u{2065}b\u{E0FFF}c", "abc"], // unassigned default-ignorable code points
+    ["a\u{0000}b\u{001B}c\u{007F}d\u{0085}e", "abcde"], // NUL, escape, DEL, C1
+    ["a\u{FFFC}b", "ab"], // object replacement character
+    // Variation selectors other than the two emoji ones carry bits after any letter.
+    ["x\u{FE00}y\u{FE0D}z\u{E0100}w\u{180B}v", "xyzwv"],
+    ["\u{845B}\u{E0100}", "\u{845B}"],
+    // Shaping characters beside ASCII only: nothing for them to shape.
+    ["a\u{200D}b\u{200C}c\u{FE0F}d\u{200E}e\u{200F}f\u{061C}g", "abcdefg"],
+    ["x\u{FE0F}", "x"],
+    // One per run beside non-ASCII text.
+    ["\u{4E00}\u{200D}\u{200C}\u{200D}\u{4E8C}", "\u{4E00}\u{200D}\u{4E8C}"],
+    ["\u{2764}\u{FE0F}\u{FE0F}\u{FE0E}", "\u{2764}\u{FE0F}"],
+    // A flag that isn't one of the three recommended loses its tags.
+    ["\u{1F3F4}\u{E0061}\u{E0062}\u{E007F}", "\u{1F3F4}"],
+    ["\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E0067}\u{E007F}", "\u{1F3F4}"],
   ]) {
     assert.equal(withoutHiddenCharacters(input), expected, JSON.stringify(input));
   }
@@ -31,18 +42,25 @@ test("characters real text needs stay", async () => {
   const { withoutHiddenCharacters } = await load();
   for (const text of [
     "Line one\n\tindented line two",
-    "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645", // Persian with ZWNJ
-    "\u{1F469}\u200D\u{1F4BB} and \u{1F3F3}\uFE0F\u200D\u{1F308}", // ZWJ emoji sequences
-    "\u2764\uFE0F 1\uFE0F\u20E3", // emoji presentation, keycap
-    "\u845B\u{E0100}", // CJK ideographic variation sequence
-    "\u1820\u180B", // Mongolian free variation selector
-    "caf\u00E9, na\u00EFve, \u0394, \u65E5\u672C\u8A9E, \u0645\u0631\u062D\u0628\u0627, \u05E9\u05DC\u05D5\u05DD",
+    "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}", // Persian with ZWNJ
+    "\u{1F469}\u{200D}\u{1F4BB}", // a ZWJ emoji sequence
+    "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", // family
+    "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}", // rainbow flag: VS16 + ZWJ as a pair
+    "\u{2764}\u{FE0F}\u{200D}\u{1F525}", // heart on fire
+    "\u{2764}\u{FE0F} 1\u{FE0F}\u{20E3}", // emoji presentation, keycap
+    "\u{0627}\u{200F}abc", // a direction mark beside Arabic
+    "\u{0600}\u{0661}\u{0662} \u{06DD}\u{0663}", // Arabic signs that draw
+    // The England, Scotland and Wales flags.
+    "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+    "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+    "\u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}",
+    "caf\u{E9}, na\u{EF}ve, \u{394}, \u{65E5}\u{672C}\u{8A9E}, \u{5E9}\u{5DC}\u{5D5}\u{5DD}",
   ]) {
     assert.equal(withoutHiddenCharacters(text), text, JSON.stringify(text));
   }
 });
 
-test("a carriage return stays a line break", async () => {
+test("every line break becomes a line feed", async () => {
   const { withoutHiddenCharacters } = await load();
-  assert.equal(withoutHiddenCharacters("a\r\nb\rc"), "a\nb\nc");
+  assert.equal(withoutHiddenCharacters("a\r\nb\rc\u{2028}d\u{2029}e"), "a\nb\nc\nd\ne");
 });
