@@ -806,17 +806,24 @@ test("Bedrock refuses a region that isn't one before any credential lookup", asy
 
 test("every Bedrock region the settings offer is accepted", async () => {
   const { BEDROCK_REGIONS } = await import("../../src/utils/bedrockRegions.ts");
-  for (const region of [
-    ...BEDROCK_REGIONS,
-    "us-gov-west-1",
-    "us-iso-east-1",
-    "us-isob-east-1",
-    "eusc-de-east-1",
-    "cn-northwest-1",
-  ]) {
+  for (const region of [...BEDROCK_REGIONS, "us-gov-west-1", "us-gov-east-1"]) {
     assert.equal(bedrockRegion(region), region);
   }
   assert.equal(bedrockRegion(undefined), "us-east-1");
+});
+
+// The Bedrock SDK always calls bedrock-runtime.<region>.amazonaws.com, which only the
+// aws and aws-us-gov partitions serve.
+test("Bedrock refuses regions outside the aws and aws-us-gov partitions", () => {
+  for (const region of [
+    "us-iso-east-1",
+    "us-isob-east-1",
+    "eusc-de-east-1",
+    "cn-north-1",
+    "cn-northwest-1",
+  ]) {
+    assert.throws(() => bedrockRegion(region), { code: "INVALID_CLOUD_REGION" }, region);
+  }
 });
 
 test("Vertex refuses a location that isn't one", async () => {

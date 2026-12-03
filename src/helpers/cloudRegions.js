@@ -2,10 +2,12 @@
 // carries the user's cloud credentials, and the renderer supplies it, so only
 // a region-shaped value may reach them; anything else could send those
 // credentials to another host.
-// Lowercase words and a number joined by hyphens: commercial (us-east-1), GovCloud
-// (us-gov-west-1), ISO (us-iso-east-1, us-isob-east-1) and the European Sovereign
-// Cloud (eusc-de-east-1). No dot, slash or other host character can pass.
-const BEDROCK_REGION = /^[a-z]{2,4}(?:-[a-z]+){1,3}-\d{1,2}$/;
+// The aws and aws-us-gov partitions only, the ones a managed role ARN may name
+// (enterpriseManagedConfig.mjs keeps the same rule): commercial (us-east-1) and
+// GovCloud (us-gov-west-1). The SDK builds bedrock-runtime.<region>.amazonaws.com,
+// which China (amazonaws.com.cn), ISO and the European Sovereign Cloud don't serve.
+// No dot, slash or other host character can pass.
+const BEDROCK_REGION = /^(?!cn-)[a-z]{2}(?:-gov)?-[a-z]+-\d{1,2}$/;
 // Regional locations (us-central1, northamerica-northeast1) plus the SDK's
 // global and multi-region values.
 const VERTEX_LOCATION = /^(?:global|us|eu|[a-z]+-[a-z]+\d{1,2})$/;
