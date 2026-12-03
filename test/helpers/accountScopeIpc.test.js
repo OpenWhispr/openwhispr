@@ -328,10 +328,10 @@ test("a newer guest verdict supersedes a pending lookup for the same credential"
 });
 
 test("self-hosted sign-in uses the renderer's session route", async (t) => {
-  const previous = process.env.AUTH_URL;
+  const previous = process.env.VITE_AUTH_URL;
   t.after(() => {
-    if (previous === undefined) delete process.env.AUTH_URL;
-    else process.env.AUTH_URL = previous;
+    if (previous === undefined) delete process.env.VITE_AUTH_URL;
+    else process.env.VITE_AUTH_URL = previous;
   });
   const answer = sessionOwners.answer.bind(sessionOwners);
   t.mock.method(sessionOwners, "answer", (url, init) => {
@@ -340,10 +340,33 @@ test("self-hosted sign-in uses the renderer's session route", async (t) => {
     return answer(url, init);
   });
   for (const suffix of ["", "/", "/api/auth"]) {
-    process.env.AUTH_URL = `https://auth.example.test${suffix}`;
+    process.env.VITE_AUTH_URL = `https://auth.example.test${suffix}`;
     tokenState = { token: `self-hosted-${suffix}`, generation: tokenState.generation + 1 };
     assert.deepEqual(await setScope("self-hosted", tokenState.generation), { success: true });
   }
+});
+
+test("the owner check ignores an AUTH_URL the renderer never reads", async (t) => {
+  const previous = { AUTH_URL: process.env.AUTH_URL, VITE_AUTH_URL: process.env.VITE_AUTH_URL };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const asked = [];
+  const answer = sessionOwners.answer.bind(sessionOwners);
+  t.mock.method(sessionOwners, "answer", (url, init) => {
+    if (String(url).endsWith("/get-session")) asked.push(new URL(url).origin);
+    if (new URL(url).origin === "https://other-app.example.test")
+      return new Response(null, { status: 401 });
+    return answer(url, init);
+  });
+  process.env.AUTH_URL = "https://other-app.example.test";
+  process.env.VITE_AUTH_URL = "https://auth.example.test";
+  tokenState = { token: "shell-auth-url", generation: tokenState.generation + 1 };
+  assert.deepEqual(await setScope("shell-auth-url", tokenState.generation), { success: true });
+  assert.deepEqual(asked, ["https://auth.example.test"]);
 });
 
 function trackLocalAccountCleanup(t) {

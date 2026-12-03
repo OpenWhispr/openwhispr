@@ -41,7 +41,7 @@ const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
 const tokenStore = require("./tokenStore");
 const oauthDeepLinkGuard = require("./oauthDeepLinkGuard");
 const accountScopeBinding = require("./accountScopeBinding");
-const { getSessionUrl } = require("./authSessionUrl");
+const { getSessionUrl, resolveRendererAuthUrl } = require("./authSessionUrl");
 const affiliateLinks = require("./affiliateLinks");
 const { createNoteFilesSync } = require("./noteFilesSync");
 const { registerProductHelpIpc, remoteHelpPolicyState } = require("./productHelp");
@@ -4136,7 +4136,7 @@ class IPCHandlers {
     let guestRevision = 0;
     const lookupSessionOwner = async (token) => {
       try {
-        const response = await proxyFetch(getSessionUrl(getAuthUrl()), {
+        const response = await proxyFetch(getSessionUrl(getRendererAuthUrl()), {
           headers: { Authorization: `Bearer ${token}` },
           cache: "no-store",
           signal: AbortSignal.timeout(10_000),
@@ -9200,6 +9200,26 @@ class IPCHandlers {
       process.env.VITE_AUTH_URL ||
       runtimeEnv.VITE_AUTH_URL ||
       "https://auth.openwhispr.com";
+
+    // The owner check must ask the server the renderer signed in with.
+    const readDevEnvFile = (name) => {
+      try {
+        return require("dotenv").parse(fs.readFileSync(path.join(__dirname, "..", "..", name)));
+      } catch {
+        return {};
+      }
+    };
+    const getRendererAuthUrl = () =>
+      resolveRendererAuthUrl({
+        isPackaged: app.isPackaged,
+        env: process.env,
+        runtimeEnv,
+        devEnvFiles: app.isPackaged
+          ? []
+          : [".env.development.local", ".env.development", ".env.local", ".env"].map(
+              readDevEnvFile
+            ),
+      });
 
     const getSessionCookiesFromWindow = async (win) => {
       const scopedUrls = [getAuthUrl(), getApiUrl()].filter(Boolean);
