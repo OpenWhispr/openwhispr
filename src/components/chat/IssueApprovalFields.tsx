@@ -39,8 +39,9 @@ function IssueFieldsLayout({
 }: IssueFieldsLayoutProps): ReactElement {
   const { t } = useTranslation();
   const hasTitle = verb === "issue";
+  // A comment has no title: no field, so no preview or live region either.
   const title = useApprovalText(
-    editing ? fields.title : undefined,
+    editing && hasTitle ? fields.title : undefined,
     (title) => onChange({ title }),
     singleLineOutgoingText
   );

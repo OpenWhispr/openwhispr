@@ -292,7 +292,7 @@ test("a right-to-left local part opens a compose draft, which has no card to mis
 
   assert.equal(result.state, "sent");
   assert.equal(calls.opened.length, 1);
-  assert.ok(calls.opened[0].includes(`to=${encodeURIComponent(address).replace("%40", "@")}&`));
+  assert.ok(calls.opened[0].includes(`to=${encodeURIComponent(address).replaceAll("%40", "@")}&`));
 });
 
 test("an unknown target falls back to the default mail app", async () => {

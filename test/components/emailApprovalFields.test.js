@@ -248,3 +248,63 @@ test("Cc stays out of the way unless the email has one", async (t) => {
   assert.ok(field(container, "toLabel"));
   assert.equal(field(container, "ccLabel"), null);
 });
+
+test("a dropped bidi override shows the preview in any script, since it reorders the field", async (t) => {
+  const { container, patches } = await mountEditor(t);
+  const subject = field(container, "subjectLabel");
+  await React.act(async () => type(subject, "abc‮def"));
+  assert.deepEqual(patches.at(-1), { subject: "abcdef" });
+  assert.ok(container.textContent.includes("connectors.approval.sendsAs"));
+  assert.ok(subject.getAttribute("aria-describedby"));
+
+  await React.act(async () => type(subject, "Q3 ⁧plan⁩"));
+  assert.deepEqual(patches.at(-1), { subject: "Q3 plan" });
+  assert.ok(container.textContent.includes("connectors.approval.sendsAs"));
+});
+
+test("while nothing previews, the live region is the only element and takes no layout slot", async (t) => {
+  installBrowserGlobals(t);
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-email-fields-test-",
+    noExternal: ["react-i18next"],
+    mockModules: {
+      "react-i18next": `export const useTranslation = () => ({ t: (key) => key });`,
+    },
+  });
+  const { EmailApprovalFields } = await vite.ssrLoadModule(
+    "/components/chat/EmailApprovalFields.tsx"
+  );
+  const { IssueApprovalFields } = await vite.ssrLoadModule(
+    "/components/chat/IssueApprovalFields.tsx"
+  );
+  const statuses = (markup) => markup.match(/<p[^>]*role="status"[^>]*>/g) ?? [];
+  const editing = { editing: true, problem: null, problemsId: "p", onChange() {} };
+
+  const email = renderToStaticMarkup(
+    React.createElement(EmailApprovalFields, { ...VIEW, ...editing, fields: FIELDS })
+  );
+  assert.deepEqual(statuses(email), ['<p role="status" class="sr-only">']);
+  assert.doesNotMatch(email, /my-1 min-w-0/);
+
+  const issue = renderToStaticMarkup(
+    React.createElement(IssueApprovalFields, {
+      ...editing,
+      verb: "issue",
+      fields: { title: "Bug", body: "Steps" },
+    })
+  );
+  assert.equal(statuses(issue).length, 2);
+  // Between the title and the body sits only the out-of-flow live region.
+  assert.match(issue, /<input[^>]*><p role="status" class="sr-only"><\/p><textarea/);
+
+  // A comment has no title, so no title preview or second live region.
+  const comment = renderToStaticMarkup(
+    React.createElement(IssueApprovalFields, {
+      ...editing,
+      verb: "comment",
+      fields: { title: "", body: "Thanks" },
+    })
+  );
+  assert.equal(statuses(comment).length, 1);
+  assert.match(comment, /^<div class="space-y-2"><textarea/);
+});

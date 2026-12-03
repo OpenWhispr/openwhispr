@@ -5,16 +5,24 @@ import { RIGHT_TO_LEFT } from "../../helpers/connectors/outgoingText";
 const INVISIBLE = /(?![\n\t])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 const LINE_BREAK = /\r\n?|[\u2028\u2029]/gu;
 const DIRECTION_MARKS = /[\u200E\u200F\u061C]/gu;
+// Embeddings, overrides and isolates reorder the text around them, whatever
+// script it is in.
+const BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/gu;
 
 // Whether the outgoing text would look different from what's in the field.
 // Characters that draw nothing are dropped without notice: the field already
-// looks like what is sent. What shows: a line break turned into a space, and a
-// direction mark dropped from right-to-left text, which can reorder it.
+// looks like what is sent. What shows: a line break turned into a space, a
+// dropped bidi embedding, override or isolate, and a direction mark dropped
+// from right-to-left text; each can reorder what the field draws.
 export function differsVisibly(raw: string, outgoing: string): boolean {
   const drawn = (text: string) => text.replace(LINE_BREAK, "\n").replace(INVISIBLE, "");
   if (drawn(raw) !== drawn(outgoing)) return true;
-  const marks = (text: string) => (text.match(DIRECTION_MARKS) ?? []).join("");
-  return RIGHT_TO_LEFT.test(raw) && marks(raw) !== marks(outgoing);
+  const sequence = (text: string, characters: RegExp) => (text.match(characters) ?? []).join("");
+  if (sequence(raw, BIDI_CONTROLS) !== sequence(outgoing, BIDI_CONTROLS)) return true;
+  return (
+    RIGHT_TO_LEFT.test(raw) &&
+    sequence(raw, DIRECTION_MARKS) !== sequence(outgoing, DIRECTION_MARKS)
+  );
 }
 
 // Joins the ids a field is described by, leaving out the absent ones.
@@ -53,19 +61,23 @@ export function useApprovalText(
     describedBy: shown ? previewId : undefined,
     // The label is a live region that stays mounted while the field is
     // edited, so a screen reader hears when the preview appears, once, not
-    // the whole text again on every keystroke. The field is described by the
-    // preview, so its text is read with the field.
+    // the whole text again on every keystroke. It is visually hidden and out
+    // of flow, so it takes no spacing slot in the card's layout. The field is
+    // described by the preview, so its text is read with the field.
     preview: value !== undefined && (
-      <div id={shown ? previewId : undefined} className={shown ? "my-1 min-w-0" : undefined}>
-        <p role="status" className="text-xs text-muted-foreground">
+      <>
+        <p role="status" className="sr-only">
           {shown ? t("connectors.approval.sendsAs") : null}
         </p>
         {shown && (
-          <p dir="auto" className="whitespace-pre-wrap break-words text-foreground">
-            {value}
-          </p>
+          <div id={previewId} className="my-1 min-w-0">
+            <p className="text-xs text-muted-foreground">{t("connectors.approval.sendsAs")}</p>
+            <p dir="auto" className="whitespace-pre-wrap break-words text-foreground">
+              {value}
+            </p>
+          </div>
         )}
-      </div>
+      </>
     ),
   };
 }

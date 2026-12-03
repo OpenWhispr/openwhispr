@@ -95,14 +95,19 @@ export function withoutAttendeesFence(text: string): string {
  * user or a room), and how to read "everyone" or a first name. Names come
  * from calendar invites, which anyone can write, so the list is fenced and
  * marked as data. Empty when nobody is left, so a note without attendees
- * adds nothing.
+ * adds nothing. Only Gmail send (`gmailSend`) refuses an address its card
+ * can't show faithfully; a compose window opens any contact address, so
+ * attendees are marked as needing another address only for it.
  */
-export function noteAttendeesContext(attendees: NoteAttendee[]): string {
+export function noteAttendeesContext(
+  attendees: NoteAttendee[],
+  { gmailSend = false }: { gmailSend?: boolean } = {}
+): string {
   if (attendees.length === 0) return "";
   let needsAlternate = false;
   const lines = attendees.map(({ name, email }) => {
     const person = name ? `- ${name} <${email}>` : `- ${email}`;
-    if (isValidEmailAddress(email)) return person;
+    if (!gmailSend || isValidEmailAddress(email)) return person;
     needsAlternate = true;
     return `${person} [alternate email required]`;
   });

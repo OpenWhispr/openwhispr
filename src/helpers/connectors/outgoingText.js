@@ -15,13 +15,14 @@
 // Kept: the shaping characters real text needs, one per run and only where
 // they do something, so they can't carry hidden data through ordinary text.
 // ZWNJ and ZWJ follow a letter of a script that joins or forms conjuncts
-// (Persian, Arabic, the Indic scripts); ZWJ also joins two emoji. VS15 and
-// VS16 follow an emoji (an ASCII keycap base only before the keycap). The
-// direction marks stay only on a line with right-to-left text, beside a digit,
-// punctuation or space next to non-ASCII text, where they set reading order;
-// between two letters they change nothing. Localized numeric formats keep
-// their marks on such a line, as does the VS16 + ZWJ pair in emoji like the
-// rainbow flag. Visible Arabic signs (U+0600-U+0605, U+06DD) and the England,
+// (Persian, Arabic, the Indic scripts), ZWNJ only before another letter; ZWJ
+// also joins two emoji. VS15 and VS16 follow an emoji (an ASCII keycap base
+// only before the keycap). The direction marks stay only on a line with
+// right-to-left text, beside a digit, punctuation or space next to non-ASCII
+// text, where they set reading order; between two letters they change
+// nothing. Localized numeric formats keep their marks on any line, as does
+// the VS16 + ZWJ pair in emoji like the rainbow flag. Visible Arabic signs
+// (U+0600-U+0605, U+06DD) and the England,
 // Scotland and Wales flags stay too.
 const SHAPING = "\u{FE0E}-\u{FE0F}\u{200C}-\u{200F}\u{061C}";
 const DRAWN_FORMAT = "\u{0600}-\u{0605}\u{06DD}";
@@ -45,8 +46,9 @@ const CURRENCY_PREFIX =
 const NUMBER_PREFIX = `${NUMBER_MARK.source}(?=(?:${SIGN.source})?(?:${CURRENCY_PREFIX.source})?\\p{Nd})`;
 // Arabic abbreviations end in a dot and RLM. Hebrew can wrap a
 // qualified currency symbol in LRMs after the amount's RLM.
+// A symbol after the amount takes an RLM before it (Hebrew).
 const CURRENCY_MARKS =
-  /(?<=\p{Script=Arabic}\.\p{Script=Arabic}\.)\u{200F}|(?<=\p{Nd}\p{Zs})\u{200F}\u{200E}\p{L}{1,3}\p{Sc}\u{200E}/u;
+  /(?<=\p{Script=Arabic}\.\p{Script=Arabic}\.)\u{200F}|(?<=\p{Nd}\p{Zs})\u{200F}(?:\u{200E}\p{L}{1,3}\p{Sc}\u{200E}|(?=\p{Sc}))/u;
 // A dotted Latin abbreviation (Fr. in Persian) ends with LRM on
 // either side of the amount, including inside accounting parentheses.
 const ABBREVIATION_SUFFIX = /(?<=\p{Nd}[\u{00A0}\u{202F}]\p{Script=Latin}{1,4}\.)\u{200E}/u;
@@ -63,7 +65,6 @@ const LOCALIZED = [
 const SHAPING_RUN = new RegExp(`(${LOCALIZED.join("|")})(?![${SHAPING}])|[${SHAPING}]+`, "gu");
 const EMOJI_JOIN = "\u{FE0F}\u{200D}";
 const DIRECTION_MARKS = new Set(["\u{200E}", "\u{200F}", "\u{061C}"]);
-const ANY_DIRECTION_MARK = /[\u{200E}\u{200F}\u{061C}]/gu;
 const VARIATION_SELECTORS = new Set(["\u{FE0E}", "\u{FE0F}"]);
 // Right-to-left characters (bidi classes R and AL, with the Arabic digits),
 // assigned yet or not. ALM (U+061C) sits in the Arabic block but is a mark.
@@ -138,8 +139,13 @@ function keptShaping(run, before, after, rightToLeftLine) {
     const emojiJoin = run.startsWith(EMOJI_JOIN) && after !== undefined && PICTOGRAPHIC.test(after);
     return emojiJoin ? EMOJI_JOIN : mark;
   }
-  const joinsScript = before !== undefined && JOINING_SCRIPT.test(before);
-  if (mark === "\u{200C}") return joinsScript ? mark : "";
+  // Only a letter or mark joins: punctuation the scripts share (dandas, the
+  // Arabic comma, U+202F, CJK full stops through Mongolian) doesn't.
+  const joinsScript = before !== undefined && LETTER.test(before) && JOINING_SCRIPT.test(before);
+  // ZWNJ only keeps two letters apart; ZWJ after a virama also forms a chillu
+  // at the end of a Malayalam word, so it needs no letter after it.
+  if (mark === "\u{200C}")
+    return joinsScript && after !== undefined && LETTER.test(after) ? mark : "";
   const joinsEmoji =
     before !== undefined && EMOJI.test(before) && after !== undefined && PICTOGRAPHIC.test(after);
   return joinsScript || joinsEmoji ? mark : "";
@@ -149,7 +155,9 @@ function withoutUnusedShaping(line) {
   const rightToLeftLine = RIGHT_TO_LEFT_TEXT.test(line);
   return line.replace(SHAPING_RUN, (run, localized, offset) => {
     // A localized match can hold visible text between its marks (5\u{200E}%\u{200E}).
-    if (localized) return rightToLeftLine ? localized : localized.replace(ANY_DIRECTION_MARK, "");
+    // Kept on any line: a localized amount or date can stand on a line of its
+    // own, or begin a paragraph after right-to-left text.
+    if (localized) return localized;
     const previous = offset > 0 ? lastCharacter(line, offset) : undefined;
     const next = line.codePointAt(offset + run.length);
     return keptShaping(

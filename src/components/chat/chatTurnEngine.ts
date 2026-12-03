@@ -189,12 +189,13 @@ function completedActionKeys(messages: ReadonlyArray<Message>): string[] {
 // the user (their OpenWhispr address included) and rooms with find_contact's
 // rules; a failed lookup just leaves the block out.
 async function buildNoteAttendeesContext(
-  meeting: NoteAttendeesRequest | undefined
+  meeting: NoteAttendeesRequest | undefined,
+  gmailSend: boolean
 ): Promise<string> {
   if (!meeting || !window.electronAPI?.connectorNoteAttendees) return "";
   try {
     const result = await window.electronAPI.connectorNoteAttendees(meeting);
-    return noteAttendeesContext(result?.attendees ?? []);
+    return noteAttendeesContext(result?.attendees ?? [], { gmailSend });
   } catch {
     return "";
   }
@@ -741,6 +742,7 @@ export function createChatTurnEngine(
         allowConnectors && settings.isSignedIn && connectorPlan && isConnectorsAllowed(policy);
       let registry: ToolRegistry | null = null;
       let connectorsOffered = false;
+      let draftsSendFromGmail = false;
       let interactions: InteractionToolOptions | undefined;
       if (supportsTools) {
         // The first send in a window must not miss a connector that is already connected.
@@ -786,6 +788,7 @@ export function createChatTurnEngine(
             }
           : undefined;
         connectorsOffered = connectors !== undefined;
+        draftsSendFromGmail = connectors?.emailDraftTarget === "gmailSend";
         const creatorAttached = Boolean(options?.attachedSkill?.builtin);
         const keepNotesUnchanged = !!options?.keepNotesUnchanged;
         registry = createToolRegistry({
@@ -946,7 +949,9 @@ export function createChatTurnEngine(
       // it, and search_notes still reaches them when it doesn't answer.
       const [ragContext, attendeesContext] = await Promise.all([
         groundingNote ? "" : buildRAGContext(userText, scopeSpaceIds, scope, protectNotes),
-        connectorsOffered ? buildNoteAttendeesContext(turnOptions.noteMeeting) : "",
+        connectorsOffered
+          ? buildNoteAttendeesContext(turnOptions.noteMeeting, draftsSendFromGmail)
+          : "",
       ]);
       if (cancelled()) return;
       // A transcript too long for the model is read through get_note, except

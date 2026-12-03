@@ -36,11 +36,12 @@ test("text that shows as nothing is dropped from outgoing text", async () => {
     // One per run, and only where it shapes something.
     ["\u{0645}\u{200C}\u{200D}\u{200C}\u{062E}", "\u{0645}\u{200C}\u{062E}"],
     // Direction marks: none on a line without right-to-left text, and none
-    // between two letters, where they change nothing.
-    ["x \u{200E}1 \u{200F}2 \u{061C}3 1\u{200F}/2 5\u{200E}%\u{200E}", "x 1 2 3 1/2 5%"],
+    // between two letters, where they change nothing. Localized numbers keep
+    // theirs on any line (tested below).
+    ["x\u{200E} \u{200F}! a\u{061C}. 1\u{200E}2", "x ! a. 12"],
     ["\u{4E2D}\u{200E}\u{6587} \u{E9}\u{200F}!", "\u{4E2D}\u{6587} \u{E9}!"],
     ["\u{5E9}\u{200F}\u{5DC} \u{5E9}\u{200E}A", "\u{5E9}\u{5DC} \u{5E9}A"],
-    ["\u{5E9}\u{5DC}\nx \u{200E}1", "\u{5E9}\u{5DC}\nx 1"], // only the right-to-left line counts
+    ["\u{5E9}\u{5DC}\nx \u{200E}!", "\u{5E9}\u{5DC}\nx !"], // only the right-to-left line counts
     ["\u{2764}\u{FE0F}\u{FE0F}\u{FE0E}", "\u{2764}\u{FE0F}"],
     // A flag that isn't one of the three recommended loses its tags.
     ["\u{1F3F4}\u{E0061}\u{E0062}\u{E007F}", "\u{1F3F4}"],
@@ -77,6 +78,22 @@ test("characters real text needs stay", async () => {
   }
 });
 
+test("ZWNJ and ZWJ shape only after a letter of a joining script, ZWNJ only before one", async () => {
+  const { withoutHiddenCharacters } = await load();
+  // Kept: Persian half-space, an Indic conjunct and a Malayalam chillu.
+  for (const text of ["می\u{200C}خواهم", "क्\u{200D}ष", "ന്\u{200D} ok"]) {
+    assert.equal(withoutHiddenCharacters(text), text);
+  }
+  // Dropped after punctuation the joining scripts share: the CJK full stop
+  // (Mongolian), a danda, the Arabic comma and U+202F.
+  assert.equal(withoutHiddenCharacters("你好。\u{200C}"), "你好。");
+  assert.equal(withoutHiddenCharacters("नमस्ते।\u{200C}ok"), "नमस्ते।ok");
+  assert.equal(withoutHiddenCharacters("سلام،\u{200D}x"), "سلام،x");
+  assert.equal(withoutHiddenCharacters("Bonjour\u{202F}\u{200C}!"), "Bonjour\u{202F}!");
+  // A ZWNJ with no letter after it keeps nothing apart.
+  assert.equal(withoutHiddenCharacters("سلام\u{200C} ok"), "سلام ok");
+});
+
 test("every line break becomes a line feed", async () => {
   const { withoutHiddenCharacters } = await load();
   assert.equal(withoutHiddenCharacters("a\r\nb\rc\u{2028}d\u{2029}e"), "a\nb\nc\nd\ne");
@@ -111,11 +128,18 @@ test("localized dates, percentages and amounts retain their reading order on eve
       assert.equal(prepared, text);
       assert.equal(withoutHiddenCharacters(prepared), text);
     }
-    // Alone, a value keeps its marks only when it has right-to-left
-    // characters of its own; otherwise it reads left to right without them.
-    const alone = withoutHiddenCharacters(value);
-    const rightToLeft = /[\u{0590}-\u{060B}\u{060D}-\u{08FF}]/u.test(value);
-    assert.equal(alone, rightToLeft ? value : value.replace(/[\u{200E}\u{200F}\u{061C}]/gu, ""));
+    // Alone on a line, or opening a paragraph after right-to-left text, it
+    // keeps them too: the line has no right-to-left letters, but the value is
+    // still the localized one.
+    assert.equal(withoutHiddenCharacters(value), value);
+    assert.equal(withoutHiddenCharacters(`שלום\n${value}`), `שלום\n${value}`);
+  }
+  for (const value of [
+    "\u{200F}\u{200E}-1,234.50\u{00A0}\u{200F}$", // he-IL currency, as Intl formats it
+    "4\u{200F}/3\u{200F}/2026",
+    "שלום\n\u{200F}5",
+  ]) {
+    assert.equal(withoutHiddenCharacters(value), value);
   }
   assert.equal(withoutHiddenCharacters("abc\u{200F}12 1\u{200E}2 3\u{200D}/12"), "abc12 12 3/12");
   assert.equal(withoutHiddenCharacters("\u{200E}-Rs \u{200E}item 5 \u{200E}CA$"), "-Rs item 5 CA$");
