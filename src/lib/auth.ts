@@ -237,6 +237,17 @@ export async function withSessionRefresh<T>(operation: () => Promise<T>): Promis
 
 const DESKTOP_OAUTH_CALLBACK_URL = "https://openwhispr.com/auth/desktop-callback";
 
+async function buildDesktopOAuthCallbackUrl(): Promise<string> {
+  const [protocol, attempt] = await Promise.all([
+    window.electronAPI?.getOAuthProtocol?.(),
+    window.electronAPI?.beginDesktopOAuthSignIn?.(),
+  ]);
+  const callbackUrl = new URL(DESKTOP_OAUTH_CALLBACK_URL);
+  callbackUrl.searchParams.set("protocol", protocol || "openwhispr");
+  if (attempt?.state) callbackUrl.searchParams.set("desktop_state", attempt.state);
+  return callbackUrl.toString();
+}
+
 export async function signInWithSocial(provider: SocialProvider): Promise<{ error?: Error }> {
   try {
     if (usePolicyStore.getState().localOnly)
@@ -248,9 +259,9 @@ export async function signInWithSocial(provider: SocialProvider): Promise<{ erro
       // the state cookie Better Auth sets has to land in the same cookie jar
       // that handles the /api/auth/callback/* round-trip. The shim endpoint
       // does the POST server-side and 302s with the cookies attached.
-      const protocol = (await window.electronAPI?.getOAuthProtocol?.()) || "openwhispr";
+      const callbackURL = await buildDesktopOAuthCallbackUrl();
       const url = new URL(`${AUTH_URL}/api/desktop-signin/${provider}`);
-      url.searchParams.set("callbackURL", `${DESKTOP_OAUTH_CALLBACK_URL}?protocol=${protocol}`);
+      url.searchParams.set("callbackURL", callbackURL);
       // The browser carries none of the app's headers to the shim.
       if (REGISTRATION_OS) url.searchParams.set("os", REGISTRATION_OS);
       openExternalLink(url.toString());
@@ -275,10 +286,10 @@ export async function signInWithSSO(email: string): Promise<{ error?: Error }> {
       // Same browser-handoff rationale as signInWithSocial: the SSO state cookie
       // must land in the browser's cookie jar. The /sso shim routes by work-email
       // domain and 302s to the workspace's IdP with the cookies attached.
-      const protocol = (await window.electronAPI?.getOAuthProtocol?.()) || "openwhispr";
+      const callbackURL = await buildDesktopOAuthCallbackUrl();
       const url = new URL(`${AUTH_URL}/api/desktop-signin/sso`);
       url.searchParams.set("email", email);
-      url.searchParams.set("callbackURL", `${DESKTOP_OAUTH_CALLBACK_URL}?protocol=${protocol}`);
+      url.searchParams.set("callbackURL", callbackURL);
       openExternalLink(url.toString());
       return {};
     }

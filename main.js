@@ -891,8 +891,6 @@ app.on("open-url", (event, url) => {
   }
 
   void handleOAuthDeepLink(url);
-
-  windowManager?.showControlPanel();
 });
 
 const pendingAffiliateDeepLinks = [];
@@ -1169,18 +1167,133 @@ async function applySessionTokenAndRefresh(token) {
   windowManager.showControlPanel();
 }
 
+const oauthDeepLinkGuard = require("./src/helpers/oauthDeepLinkGuard");
+
+async function fetchSessionUser(bearerToken) {
+  try {
+    const res = await net.fetch(`${resolveAuthUrl()}/api/auth/get-session`, {
+      headers: { Authorization: `Bearer ${bearerToken}` },
+      signal: AbortSignal.timeout(5000),
+      useSessionCookies: false,
+    });
+    if (res.status === 401 || res.status === 403) {
+      return { status: "invalid" };
+    }
+    if (!res.ok) {
+      return { status: "error" };
+    }
+    const data = await res.json();
+    if (!data?.user?.id) {
+      return { status: "invalid" };
+    }
+    return {
+      status: "valid",
+      user: { id: String(data.user.id), email: data.user.email || null },
+    };
+  } catch (err) {
+    if (debugLogger) {
+      debugLogger.warn("OAuth session check failed", { error: err?.message });
+    }
+    return { status: "error" };
+  }
+}
+
+async function confirmAccountSwitch({ currentEmail, incomingEmail }) {
+  const parent = isLiveWindow(windowManager?.controlPanelWindow)
+    ? windowManager.controlPanelWindow
+    : undefined;
+  const detail =
+    currentEmail && incomingEmail
+      ? `You are signed in as ${currentEmail}. Continuing will sign in as ${incomingEmail} and sync new notes and dictations to that account.`
+      : incomingEmail
+        ? `Continuing will replace your current session with ${incomingEmail} and sync new notes and dictations to that account.`
+        : "Continuing will replace your current signed-in session and sync new notes and dictations to the new account.";
+  const options = {
+    type: "warning",
+    buttons: ["Cancel", "Switch account"],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+    title: "Switch OpenWhispr account?",
+    message: "Replace your current OpenWhispr session?",
+    detail,
+  };
+  const { response } = parent
+    ? await dialog.showMessageBox(parent, options)
+    : await dialog.showMessageBox(options);
+  return response === 1;
+}
+
+async function completeDesktopOAuthSignIn({ bearerToken, signedToken, state, source }) {
+  const check = oauthDeepLinkGuard.validateCallback({ state });
+  if (!check.ok) {
+    if (debugLogger) {
+      debugLogger.warn("Rejected OAuth callback", { source, reason: check.reason });
+    }
+    return { accepted: false, reason: check.reason };
+  }
+
+  let rawToken = bearerToken || null;
+  if (!rawToken && signedToken) {
+    rawToken = await exchangeSignedTokenForRawBearer(signedToken);
+  }
+  if (!rawToken) {
+    return { accepted: false, reason: "invalid_token" };
+  }
+
+  const tokenStore = require("./src/helpers/tokenStore");
+  const decision = await oauthDeepLinkGuard.resolveSessionReplacement({
+    currentToken: tokenStore.get(),
+    incomingToken: rawToken,
+    fetchSessionUser,
+  });
+
+  if (decision.action === "reject") {
+    if (debugLogger) {
+      debugLogger.warn("Rejected OAuth callback token", { source, reason: decision.reason });
+    }
+    return { accepted: false, reason: decision.reason };
+  }
+
+  if (decision.action === "confirm") {
+    const confirmed = await confirmAccountSwitch(decision);
+    if (!confirmed) {
+      oauthDeepLinkGuard.consume(check.id);
+      if (debugLogger) {
+        debugLogger.info("User declined OAuth account switch", { source });
+      }
+      return { accepted: false, reason: "user_cancelled" };
+    }
+  }
+
+  if (!oauthDeepLinkGuard.consume(check.id)) {
+    return { accepted: false, reason: "already_consumed" };
+  }
+
+  await applySessionTokenAndRefresh(rawToken);
+  return { accepted: true };
+}
+
 async function handleOAuthDeepLink(deepLinkUrl) {
   try {
-    const parsed = new URL(deepLinkUrl);
-    const bearerToken = parsed.searchParams.get("bearer_token");
-    if (bearerToken) {
-      void applySessionTokenAndRefresh(bearerToken);
+    const verdict = oauthDeepLinkGuard.validateCallbackDeepLink(deepLinkUrl, OAUTH_PROTOCOL);
+    if (verdict.kind === "noop") {
+      windowManager?.showControlPanel();
       return;
     }
-    const signedToken = parsed.searchParams.get("token");
-    if (!signedToken) return;
-    const rawToken = await exchangeSignedTokenForRawBearer(signedToken);
-    if (rawToken) void applySessionTokenAndRefresh(rawToken);
+    if (verdict.kind !== "callback") {
+      if (debugLogger) {
+        debugLogger.warn("Ignored unexpected OAuth deep link", { reason: verdict.reason });
+      }
+      return;
+    }
+    const parsed = new URL(deepLinkUrl);
+    await completeDesktopOAuthSignIn({
+      bearerToken: parsed.searchParams.get("bearer_token") || null,
+      signedToken: parsed.searchParams.get("token") || null,
+      state: verdict.state,
+      source: "deep-link",
+    });
   } catch (err) {
     if (debugLogger) debugLogger.error("Failed to handle OAuth deep link:", err);
   }
@@ -1217,8 +1330,10 @@ function parseJsonBody(req) {
   });
 }
 
-function writeCorsHeaders(res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+function writeCorsHeaders(res, allowOrigin) {
+  if (!allowOrigin) return;
+  res.setHeader("Access-Control-Allow-Origin", allowOrigin);
+  res.setHeader("Vary", "Origin");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 }
@@ -1229,7 +1344,18 @@ function startAuthBridgeServer() {
   }
 
   authBridgeServer = http.createServer(async (req, res) => {
-    writeCorsHeaders(res);
+    const bridgeCheck = oauthDeepLinkGuard.validateAuthBridgeRequest({
+      origin: req.headers.origin,
+      secFetchSite: req.headers["sec-fetch-site"],
+      authUrl: resolveAuthUrl(),
+    });
+    if (!bridgeCheck.allowed) {
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Forbidden");
+      return;
+    }
+
+    writeCorsHeaders(res, bridgeCheck.allowOrigin);
     if (req.method === "OPTIONS") {
       res.writeHead(204);
       res.end();
@@ -1243,11 +1369,17 @@ function startAuthBridgeServer() {
       return;
     }
 
-    let token = requestUrl.searchParams.get("bearer_token") || requestUrl.searchParams.get("token");
-    if (!token && req.method === "POST") {
+    let bearerToken = requestUrl.searchParams.get("bearer_token");
+    let signedToken = requestUrl.searchParams.get("token");
+    let state =
+      requestUrl.searchParams.get("desktop_state") || requestUrl.searchParams.get("state") || null;
+
+    if (!bearerToken && !signedToken && req.method === "POST") {
       try {
         const body = await parseJsonBody(req);
-        token = body?.bearer_token || body?.token || null;
+        bearerToken = body?.bearer_token || null;
+        signedToken = body?.token || null;
+        state = body?.desktop_state || body?.state || state;
       } catch (error) {
         res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
         res.end(error.message || "Invalid request");
@@ -1255,13 +1387,24 @@ function startAuthBridgeServer() {
       }
     }
 
-    if (!token) {
+    if (!bearerToken && !signedToken) {
       res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("Missing token");
       return;
     }
 
-    void applySessionTokenAndRefresh(token);
+    const result = await completeDesktopOAuthSignIn({
+      bearerToken,
+      signedToken,
+      state,
+      source: "auth-bridge",
+    });
+
+    if (!result.accepted) {
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Sign-in request was not initiated by OpenWhispr or was declined");
+      return;
+    }
 
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     res.end(

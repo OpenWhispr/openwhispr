@@ -38,6 +38,7 @@ const { WHISPER_GPU_FAILURE_REASON_KEYS } = require("./whisperGpuFailureReason")
 const { BYOK_API_KEYS } = require("../config/secretKeys");
 const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
 const tokenStore = require("./tokenStore");
+const oauthDeepLinkGuard = require("./oauthDeepLinkGuard");
 const accountScopeBinding = require("./accountScopeBinding");
 const affiliateLinks = require("./affiliateLinks");
 const { createNoteFilesSync } = require("./noteFilesSync");
@@ -8920,8 +8921,14 @@ class IPCHandlers {
           ...tokenStore.getState(),
         };
       }
-      return tokenStore.setIfGeneration(token, expectedGeneration);
+      const result = tokenStore.setIfGeneration(token, expectedGeneration);
+      if (result.success) {
+        oauthDeepLinkGuard.clearPendingSignIn();
+      }
+      return result;
     });
+
+    ipcMain.handle("auth-begin-oauth-signin", () => oauthDeepLinkGuard.beginSignIn());
 
     // In production, VITE_* env vars aren't available in the main process because
     // Vite only inlines them into the renderer bundle at build time. Load the
