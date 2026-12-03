@@ -5,11 +5,18 @@ import { useMeetingStart } from '../meetingStart';
 const mockSheet = jest.fn((_props: Record<string, unknown>) => null);
 let mockKey: { providerId: string } | null = null;
 let mockOnDevice = false;
+let mockUser: { id: string; isAnonymous: boolean } | null = { id: 'owner', isAnonymous: false };
 jest.mock('../sheets', () => ({
   StartSheet: (props: Record<string, unknown>) => mockSheet(props),
 }));
 jest.mock('../calendar', () => ({ useTodayMeetings: () => ({ events: [], now: 0 }) }));
-jest.mock('../start', () => ({ startMeeting: jest.fn() }));
+jest.mock('../start', () => ({ startMeeting: jest.fn(), signInThenStartMeeting: jest.fn() }));
+jest.mock('@/android/store/useAuthStore', () => ({
+  useAuthStore: { getState: () => ({ user: mockUser }) },
+}));
+jest.mock('@/android/lib/accountAccess', () => ({
+  requiresRealAccount: (user: { isAnonymous: boolean } | null) => !user || user.isAnonymous,
+}));
 jest.mock('../../meetingRouting', () => ({ meetingOnDevice: () => mockOnDevice }));
 jest.mock('../../providers/liveMeeting', () => ({ meetingKey: () => mockKey }));
 jest.mock('../../settings/ownKey', () => ({
@@ -47,5 +54,44 @@ it('shows OpenWhispr Cloud with no key, and On device over a key', () => {
   expect(shownSheet({ providerId: 'openai' }, true)).toMatchObject({
     keyName: null,
     onDevice: true,
+  });
+});
+
+describe('Start recording', () => {
+  const { startMeeting, signInThenStartMeeting } = jest.requireMock('../start') as {
+    startMeeting: jest.Mock;
+    signInThenStartMeeting: jest.Mock;
+  };
+  beforeEach(() => {
+    startMeeting.mockClear();
+    signInThenStartMeeting.mockClear();
+    mockUser = { id: 'owner', isAnonymous: false };
+  });
+  const start = (key: { providerId: string } | null, onDevice = false) => {
+    const sheet = shownSheet(key, onDevice) as { onStart: () => void };
+    act(() => sheet.onStart());
+  };
+
+  it('signs a signed-out person in first for OpenWhispr Cloud, then starts the meeting', () => {
+    mockUser = null;
+    start(null);
+    expect(signInThenStartMeeting).toHaveBeenCalledTimes(1);
+    expect(startMeeting).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a key', { providerId: 'deepgram' }, false],
+    ['On device', null, true],
+  ])('starts at once when signed out with %s', (_name, key, onDevice) => {
+    mockUser = null;
+    start(key, onDevice);
+    expect(startMeeting).toHaveBeenCalledWith(expect.objectContaining({ autostart: true }));
+    expect(signInThenStartMeeting).not.toHaveBeenCalled();
+  });
+
+  it('starts at once on Cloud when signed in', () => {
+    start(null);
+    expect(startMeeting).toHaveBeenCalledTimes(1);
+    expect(signInThenStartMeeting).not.toHaveBeenCalled();
   });
 });

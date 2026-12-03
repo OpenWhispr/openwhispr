@@ -72,7 +72,10 @@ let mockUser = { id: 'a' };
 let mockMode = 'cloud';
 let mockAudioNamespace = '';
 // No key saved for meetings: OpenWhispr Cloud connects.
-jest.mock('@/android/providers/liveMeeting', () => ({ liveMeetingDeps: () => ({}) }));
+jest.mock('@/android/providers/liveMeeting', () => ({
+  liveMeetingDeps: () => ({}),
+  meetingKey: () => null,
+}));
 jest.mock('@/android/accountData', () => ({
   useAccountData: {
     getState: () => ({

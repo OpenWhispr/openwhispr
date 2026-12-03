@@ -6,6 +6,7 @@ type MockUser = { id: string; isAnonymous: boolean } | null;
 let mockUser: MockUser = null;
 let mockMode: 'private' | 'cloud' = 'private';
 let mockMeetingMode: string | undefined;
+let mockProvider: string | undefined;
 const mockLocalUnmount = jest.fn();
 const mockCloudUnmount = jest.fn();
 
@@ -22,8 +23,19 @@ jest.mock('@/android/shared/store/useProcessingModeStore', () =>
 );
 jest.mock('@/android/store/useConfigStore', () => ({
   useConfigStore: (
-    select: (state: { config: { inference: { meeting?: { mode?: string } } } }) => unknown,
-  ) => select({ config: { inference: { meeting: { mode: mockMeetingMode } } } }),
+    select: (state: {
+      config: { inference: { meeting?: { mode?: string; providerId?: string } } };
+    }) => unknown,
+  ) =>
+    select({
+      config: { inference: { meeting: { mode: mockMeetingMode, providerId: mockProvider } } },
+    }),
+}));
+jest.mock('@/android/providers/liveMeeting', () => ({
+  meetingKey: () =>
+    mockMeetingMode === 'providers' && mockProvider
+      ? { mode: 'providers', providerId: mockProvider }
+      : null,
 }));
 jest.mock('expo-router', () => ({ router: {} }));
 jest.mock('@/android/shared/lib/androidCopy', () => ({
@@ -59,6 +71,7 @@ beforeEach(() => {
   mockUser = null;
   mockMode = 'private';
   mockMeetingMode = undefined;
+  mockProvider = undefined;
 });
 
 it.each([
@@ -125,4 +138,22 @@ it('leaves the Cloud screen when Meeting recording changes to On device', () => 
   view.rerender(<MeetingRecordScreen />);
   expect(view.getByTestId('android-local')).toBeTruthy();
   expect(mockCloudUnmount).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { name: 'signed out', user: null },
+  { name: 'a guest', user: { id: 'guest', isAnonymous: true } },
+] as const)('records a key meeting live on the Cloud screen when $name', ({ user }) => {
+  mockUser = user;
+  mockMode = 'cloud';
+  mockMeetingMode = 'providers';
+  mockProvider = 'deepgram';
+  const view = render(<MeetingRecordScreen />);
+  expect(view.getByTestId('cloud')).toBeTruthy();
+});
+
+it('keeps a signed-out On device meeting on the phone', () => {
+  mockMeetingMode = 'local';
+  const view = render(<MeetingRecordScreen />);
+  expect(view.getByTestId('android-local')).toBeTruthy();
 });

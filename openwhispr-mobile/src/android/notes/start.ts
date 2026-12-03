@@ -32,3 +32,17 @@ export function startMeeting(place: Place & { eventId?: number; autostart?: bool
   if (place.autostart) params.autostart = '1';
   router.push({ pathname: '/(tabs)/(notes)/meeting-record', params });
 }
+
+/**
+ * A meeting on OpenWhispr Cloud needs an account: the sign-in screen first, which comes back to
+ * the recorder (with the start sheet's choices) and starts it once signed in.
+ */
+export function signInThenStartMeeting(place: Place & { eventId?: number }) {
+  const params: Record<string, string> = {
+    reason: 'meeting',
+    returnTo: 'meeting',
+    ...placeParams(place),
+  };
+  if (place.eventId != null) params.eventId = String(place.eventId);
+  router.push({ pathname: '/auth', params });
+}

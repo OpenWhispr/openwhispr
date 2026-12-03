@@ -1051,3 +1051,11 @@ it('does not persist an Android recording draft after its owner changes', async 
 jest.mock('@/components/notes/CloudMeetingRecording.android', () =>
   jest.requireMock('@/components/notes/CloudMeetingRecording'),
 );
+
+it('starts a meeting on this phone without the paywall gate', async () => {
+  mockMode = 'private';
+  const view = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  expect(mockRegisterGate).not.toHaveBeenCalled();
+  expect(mockDurableStart).toHaveBeenCalledTimes(1);
+});

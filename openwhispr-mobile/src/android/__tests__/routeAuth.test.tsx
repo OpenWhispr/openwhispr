@@ -96,4 +96,19 @@ describe('Android /auth route', () => {
     view.rerender(<AndroidAuthRoute />);
     expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(record)');
   });
+  it('starts the meeting it was opened from once signed in', () => {
+    mockAuthState = { user: null, isGuest: false };
+    mockParams = { reason: 'meeting', returnTo: 'meeting', folderId: '4', eventId: '9' };
+    const view = render(<AndroidAuthRoute />);
+    expect(mockReplace).not.toHaveBeenCalled();
+    mockAuthState = {
+      user: { id: 'real-user', email: 'alex@example.com', isAnonymous: false, emailVerified: true },
+      isGuest: false,
+    };
+    view.rerender(<AndroidAuthRoute />);
+    expect(mockReplace).toHaveBeenCalledWith({
+      pathname: '/(tabs)/(notes)/meeting-record',
+      params: { autostart: '1', folderId: '4', eventId: '9' },
+    });
+  });
 });

@@ -4,7 +4,9 @@ import type { GoogleCalendarEvent } from '@/data/calendarTypes';
 import { useNotesStore } from '@/android/store/useNotesStore';
 import { meetingOnDevice } from '../meetingRouting';
 import { StartSheet } from './sheets';
-import { startMeeting } from './start';
+import { signInThenStartMeeting, startMeeting } from './start';
+import { useAuthStore } from '@/android/store/useAuthStore';
+import { requiresRealAccount } from '@/android/lib/accountAccess';
 import { useTodayMeetings } from './calendar';
 
 /**
@@ -65,7 +67,16 @@ export function useMeetingStart(place: { folderId?: number; spaceId?: number }) 
         onModelsChanged={() => void checkModel()}
         onStart={() => {
           setVisible(false);
-          startMeeting({ ...place, eventId: event?.id, autostart: true });
+          // OpenWhispr Cloud needs an account; this phone and a saved key don't.
+          const { meetingKey } =
+            require('../providers/liveMeeting') as typeof import('../providers/liveMeeting');
+          if (
+            !meetingOnDevice() &&
+            !meetingKey() &&
+            requiresRealAccount(useAuthStore.getState().user)
+          )
+            signInThenStartMeeting({ ...place, eventId: event?.id });
+          else startMeeting({ ...place, eventId: event?.id, autostart: true });
         }}
       />
     ),

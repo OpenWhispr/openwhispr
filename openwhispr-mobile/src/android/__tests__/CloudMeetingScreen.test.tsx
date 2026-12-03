@@ -33,7 +33,11 @@ let mockUser = { id: 'a' };
 let mockMode = 'cloud';
 let mockAudioNamespace = '';
 // No key saved for meetings: OpenWhispr Cloud connects.
-jest.mock('@/android/providers/liveMeeting', () => ({ liveMeetingDeps: () => ({}) }));
+let mockMeetingKey: { providerId: string } | null = null;
+jest.mock('@/android/providers/liveMeeting', () => ({
+  liveMeetingDeps: () => ({}),
+  meetingKey: () => mockMeetingKey,
+}));
 jest.mock('@/android/accountData', () => ({
   useAccountData: {
     getState: () => ({
@@ -308,6 +312,7 @@ beforeEach(() => {
   mockAudioNamespace = '';
   mockParams = { folderId: '2' };
   mockFeature = undefined;
+  mockMeetingKey = null;
   mockFinalize.mockReset().mockResolvedValue(undefined);
   mockStopCloud.mockReset().mockResolvedValue(mockParts);
   mockCancelCloud.mockReset().mockResolvedValue(undefined);
@@ -715,4 +720,13 @@ it('clears setup busy state when a pending permission request is abandoned offsc
   await act(async () => grant(PermissionsAndroid.RESULTS.GRANTED));
   expect(view.getByTestId('begin')).toBeEnabled();
   expect(mockCreateNote).not.toHaveBeenCalled();
+});
+
+it('starts a meeting on a saved key without the paywall gate', async () => {
+  mockMeetingKey = { providerId: 'deepgram' };
+  const view = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  expect(mockFeature).toBeUndefined();
+  expect(mockCreateNote).toHaveBeenCalledTimes(1);
+  expect(view.getByTestId('stop')).toBeTruthy();
 });

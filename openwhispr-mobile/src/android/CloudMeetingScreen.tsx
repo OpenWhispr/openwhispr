@@ -53,6 +53,13 @@ function startMeetingRun(): string {
 }
 
 /** Android Cloud lifecycle only; the default screen continues to own Local and iOS. */
+
+/** Whether this meeting records on a key saved for meetings (loaded on use, as useCloudMeeting does). */
+function hasMeetingKey(): boolean {
+  const { meetingKey } =
+    require('./providers/liveMeeting') as typeof import('./providers/liveMeeting');
+  return !!meetingKey();
+}
 export function CloudMeetingScreen(): React.JSX.Element {
   const { t } = useTranslation('android');
   // Colours read at render, so a light/dark switch repaints in place (no remount).
@@ -230,53 +237,57 @@ export function CloudMeetingScreen(): React.JSX.Element {
         Alert.alert(t('errorTitle'), t('permissionDenied'));
         return;
       }
-      await register({
-        placement: SUPERWALL_PLACEMENTS.meetingRecordStart,
-        // `cloud`: Superwall's out-of-words audience gates only meetings that spend cloud words.
-        params: { expectedSpeakerCount: 0, cloud: true },
-        requiresAccount: false,
-        feature: () => {
-          if (!current() || launched) return;
-          launched = true;
-          let created: number | undefined;
-          try {
-            const directory = meetingAudioDirectory();
-            if (!directory) throw new Error('Meeting audio storage is unavailable.');
-            const note = useNotesStore.getState().createMeetingNote({
-              folderId: params.folderId ? Number(params.folderId) : undefined,
-              spaceId: params.spaceId ? Number(params.spaceId) : undefined,
-              diarizationEnabled: false,
-              calendarEventId: meetingContext.current?.calendarEventId ?? null,
-              title: meetingContext.current?.title ?? null,
-              participants: meetingContext.current?.participants ?? null,
-            });
-            created = note.id;
-            const sourceFile = `${directory}meeting-${note.id}.wav`;
-            notesRepository.updateNoteMeta(note.id, { sourceFile });
-            const context = createCloudMeetingContext(note.id);
-            const run = { noteId: note.id, sourceFile, context, run: startMeetingRun() };
-            dlog.info('meet', 'start', { run: run.run, cloud: true });
-            capture.current = run;
-            context.signal.addEventListener(
-              'abort',
-              () => {
-                cancel(run, false, 'context_lost').catch(Sentry.captureException);
-              },
-              { once: true },
-            );
-            lastSaved.current = note.content;
-            setRawNotes(note.content);
-            setNoteId(note.id);
-            finishing.current = false;
-            setPhase('recording');
-          } catch (error) {
-            dlog.failure('meet', 'start_failed', error, { cloud: true });
-            if (created != null && current()) markFailed(created);
-            Sentry.captureException(error);
-            if (current()) Alert.alert(t('errorTitle'), t('meetingInterrupted'));
-          }
-        },
-      });
+      const feature = () => {
+        if (!current() || launched) return;
+        launched = true;
+        let created: number | undefined;
+        try {
+          const directory = meetingAudioDirectory();
+          if (!directory) throw new Error('Meeting audio storage is unavailable.');
+          const note = useNotesStore.getState().createMeetingNote({
+            folderId: params.folderId ? Number(params.folderId) : undefined,
+            spaceId: params.spaceId ? Number(params.spaceId) : undefined,
+            diarizationEnabled: false,
+            calendarEventId: meetingContext.current?.calendarEventId ?? null,
+            title: meetingContext.current?.title ?? null,
+            participants: meetingContext.current?.participants ?? null,
+          });
+          created = note.id;
+          const sourceFile = `${directory}meeting-${note.id}.wav`;
+          notesRepository.updateNoteMeta(note.id, { sourceFile });
+          const context = createCloudMeetingContext(note.id);
+          const run = { noteId: note.id, sourceFile, context, run: startMeetingRun() };
+          dlog.info('meet', 'start', { run: run.run, cloud: true });
+          capture.current = run;
+          context.signal.addEventListener(
+            'abort',
+            () => {
+              cancel(run, false, 'context_lost').catch(Sentry.captureException);
+            },
+            { once: true },
+          );
+          lastSaved.current = note.content;
+          setRawNotes(note.content);
+          setNoteId(note.id);
+          finishing.current = false;
+          setPhase('recording');
+        } catch (error) {
+          dlog.failure('meet', 'start_failed', error, { cloud: true });
+          if (created != null && current()) markFailed(created);
+          Sentry.captureException(error);
+          if (current()) Alert.alert(t('errorTitle'), t('meetingInterrupted'));
+        }
+      };
+      // A meeting on the user's own key spends no OpenWhispr words, so no paywall stands before it.
+      if (hasMeetingKey()) feature();
+      else
+        await register({
+          placement: SUPERWALL_PLACEMENTS.meetingRecordStart,
+          // `cloud`: Superwall's out-of-words audience gates only meetings that spend cloud words.
+          params: { expectedSpeakerCount: 0, cloud: true },
+          requiresAccount: false,
+          feature,
+        });
     } catch (error) {
       Sentry.captureException(error);
       if (current()) Alert.alert(t('errorTitle'), t('meetingInterrupted'));

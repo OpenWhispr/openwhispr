@@ -12,6 +12,9 @@ export default function AuthRoute() {
     returnTo?: string;
     superwallPlacement?: string;
     reason?: string;
+    folderId?: string;
+    spaceId?: string;
+    eventId?: string;
   }>();
   const user = useAuthStore((state) => state.user);
   const rejected = useUsageStore((state) => state.sessionRejected);
@@ -33,8 +36,25 @@ export default function AuthRoute() {
       router.replace(`/(account)${placement}`);
       return;
     }
+    if (params.returnTo === 'meeting') {
+      // Signed in from Record a meeting: the meeting starts as the start sheet left it.
+      const meeting: Record<string, string> = { autostart: '1' };
+      if (params.folderId) meeting.folderId = params.folderId;
+      else if (params.spaceId) meeting.spaceId = params.spaceId;
+      if (params.eventId) meeting.eventId = params.eventId;
+      router.replace({ pathname: '/(tabs)/(notes)/meeting-record', params: meeting });
+      return;
+    }
     router.replace('/(tabs)/(record)');
-  }, [params.returnTo, params.superwallPlacement, user, sessionRejected]);
+  }, [
+    params.returnTo,
+    params.superwallPlacement,
+    params.folderId,
+    params.spaceId,
+    params.eventId,
+    user,
+    sessionRejected,
+  ]);
 
   return (
     <AuthScreen

@@ -367,6 +367,18 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     let launched = false;
     const authorize = async () => {
       if (!isCurrent()) return;
+      const feature = () => {
+        if (!isCurrent() || launched) return;
+        launched = true;
+        if (cloud) startCloudMeeting(expected);
+        else void startRecording(expected, isCurrent).catch(Sentry.captureException);
+      };
+      // Only OpenWhispr Cloud spends the account's cloud words: a meeting on this phone or on the
+      // user's own key never meets a paywall.
+      if (!cloud || meetingKey()) {
+        feature();
+        return;
+      }
       await registerSuperwallGate({
         placement: SUPERWALL_PLACEMENTS.meetingRecordStart,
         params: {
@@ -375,12 +387,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
           cloud,
         },
         requiresAccount: false,
-        feature: () => {
-          if (!isCurrent() || launched) return;
-          launched = true;
-          if (cloud) startCloudMeeting(expected);
-          else void startRecording(expected, isCurrent).catch(Sentry.captureException);
-        },
+        feature,
       });
     };
     requestBusy.current = true;

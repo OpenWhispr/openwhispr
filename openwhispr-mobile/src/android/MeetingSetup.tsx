@@ -68,7 +68,10 @@ export function MeetingSetup({
             />
           </>
         ) : requiresRealAccount(user) ? (
-          <Button label={t('signIn')} onPress={() => router.push('/auth?reason=meeting')} />
+          <Button
+            label={t('signIn')}
+            onPress={() => router.push('/auth?reason=meeting&returnTo=meeting')}
+          />
         ) : (
           <Button label={t('meetingStart')} busy={busy} onPress={onStart} />
         )}
