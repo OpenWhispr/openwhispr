@@ -27,8 +27,20 @@ test("text that shows as nothing is dropped from outgoing text", async () => {
     // Shaping characters beside ASCII only: nothing for them to shape.
     ["a\u{200D}b\u{200C}c\u{FE0F}d\u{200E}e\u{200F}f\u{061C}g", "abcdefg"],
     ["x\u{FE0F}", "x"],
-    // One per run beside non-ASCII text.
-    ["\u{4E00}\u{200D}\u{200C}\u{200D}\u{4E8C}", "\u{4E00}\u{200D}\u{4E8C}"],
+    // Joiners only after a script they shape, or between two emoji.
+    ["\u{4E00}\u{200D}\u{200C}\u{200D}\u{4E8C}", "\u{4E00}\u{4E8C}"],
+    ["\u{4E2D}\u{200D}\u{6587} caf\u{E9}\u{200C}s", "\u{4E2D}\u{6587} caf\u{E9}s"],
+    ["\u{1F600}\u{200D}a \u{1F600}\u{200D}", "\u{1F600}a \u{1F600}"],
+    // Variation selectors only after an emoji.
+    ["\u{E9}\u{FE0F} \u{4E00}\u{FE0E}", "\u{E9} \u{4E00}"],
+    // One per run, and only where it shapes something.
+    ["\u{0645}\u{200C}\u{200D}\u{200C}\u{062E}", "\u{0645}\u{200C}\u{062E}"],
+    // Direction marks: none on a line without right-to-left text, and none
+    // between two letters, where they change nothing.
+    ["x \u{200E}1 \u{200F}2 \u{061C}3 1\u{200F}/2 5\u{200E}%\u{200E}", "x 1 2 3 1/2 5%"],
+    ["\u{4E2D}\u{200E}\u{6587} \u{E9}\u{200F}!", "\u{4E2D}\u{6587} \u{E9}!"],
+    ["\u{5E9}\u{200F}\u{5DC} \u{5E9}\u{200E}A", "\u{5E9}\u{5DC} \u{5E9}A"],
+    ["\u{5E9}\u{5DC}\nx \u{200E}1", "\u{5E9}\u{5DC}\nx 1"], // only the right-to-left line counts
     ["\u{2764}\u{FE0F}\u{FE0F}\u{FE0E}", "\u{2764}\u{FE0F}"],
     // A flag that isn't one of the three recommended loses its tags.
     ["\u{1F3F4}\u{E0061}\u{E0062}\u{E007F}", "\u{1F3F4}"],
@@ -48,7 +60,12 @@ test("characters real text needs stay", async () => {
     "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}", // rainbow flag: VS16 + ZWJ as a pair
     "\u{2764}\u{FE0F}\u{200D}\u{1F525}", // heart on fire
     "\u{2764}\u{FE0F} 1\u{FE0F}\u{20E3}", // emoji presentation, keycap
-    "\u{0627}\u{200F}abc", // a direction mark beside Arabic
+    "\u{0627}\u{200F}, abc", // a direction mark between Arabic and punctuation
+    "\u{5E9}\u{5DC}\u{5D5}\u{5DD} \u{200F}(1)", // Hebrew before a parenthesised number
+    "\u{915}\u{94D}\u{200D}\u{937}", // Devanagari conjunct with ZWJ
+    "\u{D30}\u{D4D}\u{200D}", // Malayalam chillu
+    "\u{1F3C3}\u{200D}\u{2642}\u{FE0F} \u{1F469}\u{1F3FD}\u{200D}\u{1F4BB}", // gender and skin tone
+    "\u{263A}\u{FE0E} #\u{FE0F}\u{20E3} \u{A9}\u{FE0F}", // text presentation, keycap, ©
     "\u{0600}\u{0661}\u{0662} \u{06DD}\u{0663}", // Arabic signs that draw
     // The England, Scotland and Wales flags.
     "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
@@ -87,11 +104,18 @@ test("localized dates, percentages and amounts retain their reading order on eve
     "\u{200F}\u{200E}-500.00\u{00A0}د.إ.\u{200F}", // ar-AE currency suffix
     "\u{200F}\u{200E}-500.00\u{00A0}\u{200F}\u{200E}CN¥\u{200E}", // he
   ]) {
-    for (const text of [value, `التاريخ ${value}`, `השינוי הוא ${value}`, `تبدیلی ${value}`]) {
+    // Kept on a line with right-to-left text, the only place they set
+    // reading order.
+    for (const text of [`التاريخ ${value}`, `השינוי הוא ${value}`, `تبدیلی ${value}`]) {
       const prepared = withoutHiddenCharacters(text);
       assert.equal(prepared, text);
       assert.equal(withoutHiddenCharacters(prepared), text);
     }
+    // Alone, a value keeps its marks only when it has right-to-left
+    // characters of its own; otherwise it reads left to right without them.
+    const alone = withoutHiddenCharacters(value);
+    const rightToLeft = /[\u{0590}-\u{060B}\u{060D}-\u{08FF}]/u.test(value);
+    assert.equal(alone, rightToLeft ? value : value.replace(/[\u{200E}\u{200F}\u{061C}]/gu, ""));
   }
   assert.equal(withoutHiddenCharacters("abc\u{200F}12 1\u{200E}2 3\u{200D}/12"), "abc12 12 3/12");
   assert.equal(withoutHiddenCharacters("\u{200E}-Rs \u{200E}item 5 \u{200E}CA$"), "-Rs item 5 CA$");

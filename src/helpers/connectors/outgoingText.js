@@ -12,12 +12,17 @@
 // line feed: a lone CR and Unicode's line and paragraph separators may show
 // as nothing.
 //
-// Kept: the shaping characters real text needs (ZWNJ in Persian, ZWJ and the
-// emoji variation selectors in emoji, the direction marks in bidi text), one
-// per run beside non-ASCII text. Exceptions are localized numeric formats
-// and the VS16 + ZWJ pair in emoji like the rainbow flag. Visible Arabic
-// signs (U+0600-U+0605, U+06DD) and the England, Scotland and Wales flags
-// stay too.
+// Kept: the shaping characters real text needs, one per run and only where
+// they do something, so they can't carry hidden data through ordinary text.
+// ZWNJ and ZWJ follow a letter of a script that joins or forms conjuncts
+// (Persian, Arabic, the Indic scripts); ZWJ also joins two emoji. VS15 and
+// VS16 follow an emoji (an ASCII keycap base only before the keycap). The
+// direction marks stay only on a line with right-to-left text, beside a digit,
+// punctuation or space next to non-ASCII text, where they set reading order;
+// between two letters they change nothing. Localized numeric formats keep
+// their marks on such a line, as does the VS16 + ZWJ pair in emoji like the
+// rainbow flag. Visible Arabic signs (U+0600-U+0605, U+06DD) and the England,
+// Scotland and Wales flags stay too.
 const SHAPING = "\u{FE0E}-\u{FE0F}\u{200C}-\u{200F}\u{061C}";
 const DRAWN_FORMAT = "\u{0600}-\u{0605}\u{06DD}";
 const UNSEEN = `(?![\\t\\n${SHAPING}${DRAWN_FORMAT}])[\\p{Cc}\\p{Cf}\\p{Default_Ignorable_Code_Point}\\u{FFFC}]`;
@@ -57,10 +62,113 @@ const LOCALIZED = [
 ];
 const SHAPING_RUN = new RegExp(`(${LOCALIZED.join("|")})(?![${SHAPING}])|[${SHAPING}]+`, "gu");
 const EMOJI_JOIN = "\u{FE0F}\u{200D}";
+const DIRECTION_MARKS = new Set(["\u{200E}", "\u{200F}", "\u{061C}"]);
+const ANY_DIRECTION_MARK = /[\u{200E}\u{200F}\u{061C}]/gu;
+const VARIATION_SELECTORS = new Set(["\u{FE0E}", "\u{FE0F}"]);
+// Right-to-left characters (bidi classes R and AL, with the Arabic digits),
+// assigned yet or not. ALM (U+061C) sits in the Arabic block but is a mark.
+export const RIGHT_TO_LEFT =
+  /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
+const RIGHT_TO_LEFT_TEXT = new RegExp(`(?!\\u{061C})${RIGHT_TO_LEFT.source}`, "u");
+// Scripts whose letters ZWNJ and ZWJ shape: cursive joining scripts and the
+// Brahmic scripts with conjuncts. Script_Extensions covers their shared marks.
+const JOINING_SCRIPT = new RegExp(
+  `[${[
+    "Arabic",
+    "Syriac",
+    "Nko",
+    "Mandaic",
+    "Manichaean",
+    "Mongolian",
+    "Phags_Pa",
+    "Psalter_Pahlavi",
+    "Sogdian",
+    "Old_Uyghur",
+    "Adlam",
+    "Hanifi_Rohingya",
+    "Devanagari",
+    "Bengali",
+    "Gurmukhi",
+    "Gujarati",
+    "Oriya",
+    "Tamil",
+    "Telugu",
+    "Kannada",
+    "Malayalam",
+    "Sinhala",
+    "Tibetan",
+    "Myanmar",
+    "Khmer",
+    "Tirhuta",
+    "Grantha",
+    "Newa",
+    "Sharada",
+    "Kaithi",
+    "Brahmi",
+    "Balinese",
+    "Javanese",
+  ]
+    .map((script) => `\\p{scx=${script}}`)
+    .join("")}]`,
+  "u"
+);
+const EMOJI = /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u{FE0F}|\u{E007F}/u;
+const PICTOGRAPHIC = /\p{Extended_Pictographic}/u;
+const SHOWS_AS_EMOJI = /\p{Emoji}/u;
+const LETTER = /[\p{L}\p{M}]/u;
 const LINE_BREAKS = /\r\n?|[\u{2028}\u{2029}]/gu;
 
-function isNonAscii(code) {
-  return !Number.isNaN(code) && code > 0x7f;
+function isNonAscii(character) {
+  return character !== undefined && character.codePointAt(0) > 0x7f;
+}
+
+// The one shaping character a run keeps, or "" when it would do nothing.
+function keptShaping(run, before, after, rightToLeftLine) {
+  const mark = run[0];
+  if (DIRECTION_MARKS.has(mark)) {
+    const besideNonAscii = isNonAscii(before) || isNonAscii(after);
+    const besideNeutral =
+      before === undefined || after === undefined || !LETTER.test(before) || !LETTER.test(after);
+    return rightToLeftLine && besideNonAscii && besideNeutral ? mark : "";
+  }
+  if (VARIATION_SELECTORS.has(mark)) {
+    if (before === undefined || !SHOWS_AS_EMOJI.test(before)) return "";
+    // A keycap: an ASCII digit, # or * with VS16 and U+20E3.
+    if (!isNonAscii(before) && after !== "\u{20E3}") return "";
+    const emojiJoin = run.startsWith(EMOJI_JOIN) && after !== undefined && PICTOGRAPHIC.test(after);
+    return emojiJoin ? EMOJI_JOIN : mark;
+  }
+  const joinsScript = before !== undefined && JOINING_SCRIPT.test(before);
+  if (mark === "\u{200C}") return joinsScript ? mark : "";
+  const joinsEmoji =
+    before !== undefined && EMOJI.test(before) && after !== undefined && PICTOGRAPHIC.test(after);
+  return joinsScript || joinsEmoji ? mark : "";
+}
+
+function withoutUnusedShaping(line) {
+  const rightToLeftLine = RIGHT_TO_LEFT_TEXT.test(line);
+  return line.replace(SHAPING_RUN, (run, localized, offset) => {
+    // A localized match can hold visible text between its marks (5\u{200E}%\u{200E}).
+    if (localized) return rightToLeftLine ? localized : localized.replace(ANY_DIRECTION_MARK, "");
+    const previous = offset > 0 ? lastCharacter(line, offset) : undefined;
+    const next = line.codePointAt(offset + run.length);
+    return keptShaping(
+      run,
+      previous,
+      next === undefined ? undefined : String.fromCodePoint(next),
+      rightToLeftLine
+    );
+  });
+}
+
+// The whole character (a surrogate pair included) that ends before offset.
+function lastCharacter(text, offset) {
+  const low = text.charCodeAt(offset - 1);
+  if (offset >= 2 && low >= 0xdc00 && low <= 0xdfff) {
+    const high = text.charCodeAt(offset - 2);
+    if (high >= 0xd800 && high <= 0xdbff) return text.slice(offset - 2, offset);
+  }
+  return text[offset - 1];
 }
 
 /** @param {string} text */
@@ -69,14 +177,9 @@ export function withoutHiddenCharacters(text) {
   return text
     .replace(LINE_BREAKS, "\n")
     .replace(FLAG_OR_UNSEEN, (match, flag) => flag ?? "")
-    .replace(SHAPING_RUN, (run, localized, offset, whole) => {
-      if (localized) return localized;
-      const besideNonAscii =
-        isNonAscii(whole.charCodeAt(offset - 1)) ||
-        isNonAscii(whole.charCodeAt(offset + run.length));
-      if (!besideNonAscii) return "";
-      return run.startsWith(EMOJI_JOIN) ? EMOJI_JOIN : run[0];
-    });
+    .split("\n")
+    .map(withoutUnusedShaping)
+    .join("\n");
 }
 
 /** @param {string} text */

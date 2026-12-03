@@ -1,7 +1,9 @@
 // ESM like meetingJoinUrl.js: shared with the renderer (the email_draft tool
 // checks addresses) and loaded by the main-process email connector through
 // require(esm).
-import { singleLineOutgoingText, withoutHiddenCharacters } from "./outgoingText.js";
+import { RIGHT_TO_LEFT, singleLineOutgoingText, withoutHiddenCharacters } from "./outgoingText.js";
+
+export { RIGHT_TO_LEFT };
 
 export const COMPOSE_TARGETS = /** @type {const} */ ([
   "gmail",
@@ -47,10 +49,7 @@ const EMAIL_ADDRESS_PATTERN =
 const IPV4_HOST = /^\d{1,3}(\.\d{1,3}){3}$/;
 const HIDDEN_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/u;
 // Right-to-left letters need no control character to reorder what's next to
-// them. These are the ranges Unicode sets aside for right-to-left scripts
-// (bidi classes R and AL, with the Arabic digits), assigned yet or not.
-export const RIGHT_TO_LEFT =
-  /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
+// them (RIGHT_TO_LEFT, shared with outgoingText.js).
 const LOOKALIKE_SCRIPTS = [
   /\p{Script=Latin}/u,
   /\p{Script=Cyrillic}/u,
