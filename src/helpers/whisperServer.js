@@ -852,6 +852,8 @@ class WhisperServerManager extends EventEmitter {
           threadResolution: defaultThreadResolution,
         });
       }
+      // A final CPU startup timeout can leave a live child with no health monitor.
+      if (isLiveChild(this.process)) await this.stop();
       throw err;
     }
 

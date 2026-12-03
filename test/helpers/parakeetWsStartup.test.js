@@ -337,6 +337,20 @@ test("a child closing during ownership verification can restart on the next dict
   await server.stop();
 });
 
+test("a final startup timeout stops a parakeet child that never announced readiness", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { server, start, spawns } = hotwordsServer({ testContext: t });
+  delete server._waitForReady;
+  const rejected = assert.rejects(start(), /parakeet-ws failed to start within/);
+  await nextTurn();
+  assert.equal(spawns.length, 1);
+  t.mock.timers.tick(60000);
+  await rejected;
+  assert.equal(spawns[0].child.stopping, true);
+  assert.equal(server.process, null);
+  assert.equal(server.ready, false);
+});
+
 function managerFor({ server, modelDir }) {
   const manager = new ParakeetServerManager();
   manager.wsServer = server;

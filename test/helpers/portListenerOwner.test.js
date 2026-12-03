@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const net = require("node:net");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
+const { findAvailablePort, isPortAvailable } = require("../../src/utils/serverUtils");
 
 const {
   getPortListenerOwnership,
@@ -49,6 +50,27 @@ test("a port the process listens on is that process's", supported, async () => {
   } finally {
     await close(server);
   }
+});
+
+test("port selection skips an existing IPv6 loopback listener", supported, async (t) => {
+  let busy;
+  try {
+    busy = await listen("::1");
+  } catch (error) {
+    if (["EAFNOSUPPORT", "EADDRNOTAVAIL"].includes(error.code)) {
+      return t.skip("IPv6 loopback is unavailable");
+    }
+    throw error;
+  }
+  t.after(() => close(busy));
+  const { port } = busy.address();
+  assert.equal(await isPortAvailable(port), false);
+  if (port > 65515) return t.skip("no room for a candidate range above this port");
+  const selected = await findAvailablePort(port, port + 20);
+  assert.ok(selected > port);
+  const server = await listen("127.0.0.1", selected);
+  t.after(() => close(server));
+  assert.equal(await getPortListenerOwnership(selected, process.pid), "child");
 });
 
 test("a port another process listens on is not the child's", supported, async (t) => {

@@ -207,6 +207,20 @@ test("a late owner check cannot revive an exited qdrant or prevent a retry", asy
   assert.equal(manager.isReady(), true);
 });
 
+test("a final startup timeout stops qdrant even before an index is attached", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { manager, state } = loadManager();
+  t.after(() => manager.stop());
+  state.portOwner = "other";
+  const rejected = assert.rejects(manager.start(), /qdrant failed to start within/);
+  await flushPromises();
+  t.mock.timers.tick(30000);
+  await rejected;
+  assert.equal(manager.process, null);
+  assert.equal(manager.isReady(), false);
+  assert.deepEqual(state.pidFileOps.at(-1), ["clear", "qdrant"]);
+});
+
 test("a qdrant port whose listener the OS can't name is not used", async (t) => {
   const { manager, state } = loadManager();
   t.after(() => manager.stop());

@@ -525,34 +525,25 @@ class LlamaServerManager {
           options.startupSignal
         );
       } catch (err) {
-        if (err?.portOwnerUnverified) {
-          await this._killCurrentProcess();
-          throw err;
-        }
         options.startupSignal?.throwIfAborted();
+        if (err?.code === "LOCAL_MODEL_CANCELLED" || err?.portOwnerUnverified) throw err;
         if (!usedSpec) throw err;
         debugLogger.warn("Metal llama-server failed with speculative flags, retrying plain", {
           error: err.message,
         });
-        await this._killCurrentProcess();
         this.port = await this.findAvailablePort();
         const plainArgs = [
           ...this._buildBaseArgs(modelPath, this.port, options),
           "--n-gpu-layers",
           String(options.gpuLayers ?? 99),
         ];
-        try {
-          await this._startWithBinary(
-            binaryPaths.default,
-            plainArgs,
-            this._buildEnv(binaryPaths.default),
-            STARTUP_TIMEOUT_MS,
-            options.startupSignal
-          );
-        } catch (retryErr) {
-          if (retryErr?.portOwnerUnverified) await this._killCurrentProcess();
-          throw retryErr;
-        }
+        await this._startWithBinary(
+          binaryPaths.default,
+          plainArgs,
+          this._buildEnv(binaryPaths.default),
+          STARTUP_TIMEOUT_MS,
+          options.startupSignal
+        );
         usedSpec = false;
       }
       this.activeBackend = "metal";
@@ -671,10 +662,7 @@ class LlamaServerManager {
         options.startupSignal?.throwIfAborted();
         if (err?.code === "LOCAL_MODEL_CANCELLED") throw err;
         // No other backend changes a port whose listener the OS couldn't name
-        if (err?.portOwnerUnverified) {
-          await this._killCurrentProcess();
-          throw err;
-        }
+        if (err?.portOwnerUnverified) throw err;
         lastError = err;
         // A binary the OS refuses to launch (e.g. Smart App Control blocking
         // an unsigned Vulkan pack) fails the same way for every arg variant;
@@ -689,7 +677,6 @@ class LlamaServerManager {
           debugLogger.warn(`${rung.name} backend failed, falling back to ${next.name}`, {
             error: err.message,
           });
-          await this._killCurrentProcess();
           this.port = await this.findAvailablePort();
         }
       }
@@ -724,12 +711,12 @@ class LlamaServerManager {
   }
 
   _startWithBinary(binaryPath, args, env, timeoutMs, startupSignal) {
+    let child;
     return new Promise((resolve, reject) => {
       debugLogger.debug("Spawning llama-server", { binary: binaryPath, port: this.port, args });
 
       startupSignal?.throwIfAborted();
       assertLocalModelOperation(this);
-      let child;
       try {
         child = spawn(binaryPath, args, {
           stdio: ["ignore", "pipe", "pipe"],
@@ -860,6 +847,13 @@ class LlamaServerManager {
 
       // Let an asynchronous spawn error classify the launch failure before the first probe.
       setImmediate(poll);
+    }).catch(async (error) => {
+      // No idle timer is armed until startup succeeds. Reap every failed
+      // attempt, including the last backend, unless stop already owns it.
+      if (child && this.process === child && !this.stopPromise && !startupSignal?.aborted) {
+        await this._killCurrentProcess();
+      }
+      throw error;
     });
   }
 

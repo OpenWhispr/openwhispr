@@ -18,10 +18,13 @@ function tryBind(port, host) {
 }
 
 async function isPortAvailable(port) {
+  // On macOS a wildcard bind can succeed beside a loopback listener.
+  // Check both loopbacks so the ownership gate won't reject the same port on every start.
   return (
     (await tryBind(port, "0.0.0.0")) &&
     (await tryBind(port, "::")) &&
-    (await tryBind(port, "127.0.0.1"))
+    (await tryBind(port, "127.0.0.1")) &&
+    (await tryBind(port, "::1"))
   );
 }
 

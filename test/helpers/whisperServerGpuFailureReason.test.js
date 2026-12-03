@@ -404,6 +404,16 @@ test("a Linux CUDA start puts the pack's own folder first on the library path", 
   assert.equal(manager.getStatus().gpuBackend, "cuda");
 });
 
+test("a final startup timeout stops a whisper CPU child that never answered", async (t) => {
+  const manager = createManager(t);
+  behaviours.set(BINARY.cpu, { healthy: false });
+  const wait = manager.waitForReady.bind(manager);
+  manager.waitForReady = (info) => wait(info, 1);
+  await assert.rejects(manager.start(modelPath, { threads: 4 }), /failed to start within/);
+  assert.equal(manager.process, null);
+  assert.equal(manager.ready, false);
+});
+
 test("a GPU server that never answers is reported as a startup timeout", async (t) => {
   const manager = createManager(t);
   // Prints its banner and hangs

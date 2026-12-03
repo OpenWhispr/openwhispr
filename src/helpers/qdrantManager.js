@@ -179,7 +179,7 @@ class QdrantManager extends EventEmitter {
     try {
       await this._waitForReady(() => ({ stderr: stderrBuffer, lastErrorLine, exitCode }));
     } catch (error) {
-      if (error.portOwnerUnverified) await this._stopProcess();
+      if (this.process === child && !this.stopRequested) await this._stopProcess();
       throw error;
     }
     this._startHealthCheck();

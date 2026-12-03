@@ -940,6 +940,32 @@ test("stopping during the owner check cancels startup without a backend retry", 
   assert.equal(manager.process, null);
 });
 
+test("a final startup timeout stops the live llama child before a retry", async (t) => {
+  const manager = new LlamaServerManager();
+  t.after(() => manager.stop());
+  manager.port = 8221;
+  manager.checkHealth = async () => true;
+  manager.checkPortOwner = async () => "other";
+  const start = () =>
+    manager._startWithBinary(
+      process.execPath,
+      ["-e", "setInterval(() => {}, 1000)"],
+      process.env,
+      1
+    );
+
+  const pending = start();
+  const child = manager.process;
+  await assert.rejects(pending, /llama-server failed to start within/);
+  assert.ok(child.exitCode != null || child.signalCode != null);
+  assert.equal(manager.process, null);
+  assert.equal(manager.ready, false);
+
+  manager.checkPortOwner = async () => "child";
+  await start();
+  assert.equal(manager.ready, true);
+});
+
 test("a llama-server port whose listener the OS can't name is not used", async (t) => {
   const manager = new LlamaServerManager();
   manager._buildEnv = () => ({});

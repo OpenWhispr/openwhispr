@@ -406,7 +406,7 @@ class ParakeetWsServer {
           stopSignal
         );
       } catch (error) {
-        if (error.portOwnerUnverified || error.portShared) await this._stopProcess();
+        if (this.process === child && !stopSignal.aborted) await this._stopProcess();
         throw error;
       }
       stopSignal.throwIfAborted();
