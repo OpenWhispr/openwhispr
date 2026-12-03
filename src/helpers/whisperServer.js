@@ -937,14 +937,17 @@ class WhisperServerManager extends EventEmitter {
     const child = this.process;
     const port = this.port;
 
+    const stoppedOrReplaced = () =>
+      this._stopRequested || this.port !== port || (this.process && this.process !== child);
     const assertStarting = async () => {
-      if (this._stopRequested || this.port !== port || (this.process && this.process !== child)) {
-        throw startupStoppedError();
-      }
+      if (stoppedOrReplaced()) throw startupStoppedError();
       if (!isLiveChild(this.process)) {
         // Node marks the child exited at "exit"; its last stderr and the exit
         // status the caller records arrive only at "close", once stdio drains.
         if (child && this.process === child) await waitForChildClose(child, CHILD_CLOSE_WAIT_MS);
+        // A stop during that wait (its kill is often what brings "close") is a
+        // stop, not a crash to fall back from.
+        if (stoppedOrReplaced()) throw startupStoppedError();
         const info = getProcessInfo ? getProcessInfo() : {};
         // The bind error can follow a long (successful) GPU initialization log.
         const bindError = info.stderr?.match(/couldn't bind to server socket[^\r\n]*/i)?.[0];
@@ -976,6 +979,10 @@ class WhisperServerManager extends EventEmitter {
         // answer is the server's only once its listener is our child.
         lastOwner = await this.checkPortOwner();
         await assertStarting();
+        // A lookup tool that can't run at all won't run on the next poll either.
+        if (lastOwner === "unavailable") {
+          throw portOwnerUnverifiedError("whisper-server", lastOwner);
+        }
         // "unknown" (the OS could not be asked) and "other" keep polling: a
         // slow or failed netstat/lsof call may succeed on the next poll. Only
         // the startup deadline below fails the start closed.

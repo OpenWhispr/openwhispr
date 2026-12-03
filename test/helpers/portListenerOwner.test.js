@@ -234,7 +234,7 @@ test("macOS: distinguish no listener from a failed or unreadable query", async (
   const none = toolDeps("darwin", { error: Object.assign(new Error("exit 1"), { code: 1 }) });
   assert.equal(await getPortListenerOwnership(8178, 42, none.deps), "none");
   const missing = toolDeps("darwin", { error: enoent() });
-  assert.equal(await getPortListenerOwnership(8178, 42, missing.deps), "unknown");
+  assert.equal(await getPortListenerOwnership(8178, 42, missing.deps), "unavailable");
   const failed = toolDeps("darwin", { error: { code: 1 }, stderr: "access denied" });
   assert.equal(await getPortListenerOwnership(8178, 42, failed.deps), "unknown");
   const unreadable = toolDeps("darwin", { stdout: "42\nunrecognized\n" });
@@ -271,8 +271,55 @@ test("Windows: a second listener on the port, or no netstat, is not the child's"
   );
   assert.equal(
     await getPortListenerOwnership(8178, 42, toolDeps("win32", { error: enoent() }).deps),
-    "unknown"
+    "unavailable"
   );
+});
+
+// A tool that can't be run won't run on the next poll either: callers fail at
+// once rather than wait out their startup deadline. A slow or briefly failing
+// one may answer next time.
+test("a lookup tool that can't be run is unavailable; a slow or failing one is unknown", async () => {
+  const launchError = (code) => Object.assign(new Error(`spawn ${code}`), { code });
+  for (const platform of ["darwin", "win32"]) {
+    for (const code of ["ENOENT", "EACCES", "EPERM", "UNKNOWN"]) {
+      const { deps } = toolDeps(platform, { error: launchError(code) });
+      assert.equal(await getPortListenerOwnership(8178, 42, deps), "unavailable", code);
+    }
+    // spawn() throws, rather than calls back, for some launch errors
+    const throwing = {
+      ...toolDeps(platform, {}).deps,
+      execFile: () => {
+        throw launchError("UNKNOWN");
+      },
+    };
+    assert.equal(await getPortListenerOwnership(8178, 42, throwing), "unavailable");
+    const timedOut = Object.assign(new Error("timed out"), {
+      killed: true,
+      code: null,
+      signal: "SIGTERM",
+    });
+    assert.equal(
+      await getPortListenerOwnership(8178, 42, toolDeps(platform, { error: timedOut }).deps),
+      "unknown"
+    );
+    assert.equal(
+      await getPortListenerOwnership(
+        8178,
+        42,
+        toolDeps(platform, { error: launchError("EAGAIN") }).deps
+      ),
+      "unknown"
+    );
+  }
+});
+
+test("the startup error says when the lookup tool itself can't run", async () => {
+  const { portOwnerUnverifiedError } = require("../../src/utils/portListenerOwner");
+  const error = portOwnerUnverifiedError("qdrant", "unavailable");
+  assert.equal(error.portOwnerUnverified, true);
+  assert.equal(error.portOwnerToolUnavailable, true);
+  assert.match(error.message, /can't be run/);
+  assert.equal(portOwnerUnverifiedError("qdrant", "unknown").portOwnerToolUnavailable, undefined);
 });
 
 test("no child or no way to ask is never the child's", async () => {
@@ -284,9 +331,10 @@ test("the OS tool waits 5 s by default; a caller can ask for a shorter wait", as
   const { calls, deps } = toolDeps("darwin", { stdout: "42\n" });
   await getPortListenerOwnership(8178, 42, deps);
   await getPortListenerOwnership(8178, 42, { ...deps, timeoutMs: 1000 });
+  await getPortListenerOwnership(8178, 42, { ...deps, timeoutMs: undefined });
   assert.deepEqual(
     calls.map((call) => call.timeout),
-    [5000, 1000]
+    [5000, 1000, 5000]
   );
 });
 

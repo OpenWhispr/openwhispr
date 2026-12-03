@@ -497,3 +497,45 @@ test("a port-owner lookup that fails once does not fail the qdrant start", async
   assert.equal(manager.isReady(), true);
   assert.equal(state.ownerChecks.length, 2);
 });
+
+test("a qdrant port-owner lookup tool that can't run fails the start at once", async (t) => {
+  const { manager, state } = loadManager();
+  t.after(() => manager.stop());
+  // netstat blocked by policy, or lsof missing: asking again won't help
+  state.portOwner = "unavailable";
+
+  await assert.rejects(manager.start(), {
+    portOwnerUnverified: true,
+    portOwnerToolUnavailable: true,
+  });
+  assert.equal(state.ownerChecks.length, 1);
+  assert.equal(manager.isReady(), false);
+  assert.equal(manager.getStatus().running, false);
+});
+
+// An "unknown" from a poll where the port answered must not outlive that answer
+test("an early unknown port owner doesn't decide a later qdrant timeout", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { manager, state } = loadManager();
+  t.after(() => manager.stop());
+  state.portOwner = "unknown";
+  let healthChecks = 0;
+  Object.defineProperty(state, "healthy", {
+    configurable: true,
+    get: () => ++healthChecks === 1,
+  });
+
+  const failure = manager.start().then(
+    () => null,
+    (error) => error
+  );
+  // The first poll answers; the next one doesn't, then the deadline passes
+  await flushPromises();
+  t.mock.timers.tick(100);
+  await flushPromises();
+  t.mock.timers.tick(30000);
+  const error = await failure;
+  assert.ok(healthChecks >= 2);
+  assert.match(error?.message ?? "", /qdrant failed to start within/);
+  assert.equal(error.portOwnerUnverified, undefined);
+});

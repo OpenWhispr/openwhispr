@@ -188,3 +188,23 @@ test("a port-owner lookup that fails once does not fail the start", unixOnly, as
   const result = await manager.transcribe(pcm16Mono16kWav());
   assert.equal(result.text, "from the server");
 });
+
+test("a port-owner lookup tool that can't run fails the start at once", unixOnly, async (t) => {
+  const { manager, modelPath } = setUp(t);
+  manager.checkHealth = async () => true;
+  // netstat blocked by policy, or lsof missing: asking again won't help
+  manager.checkPortOwner = async () => "unavailable";
+  const fallbacks = [];
+  manager.on("gpu-fallback", (payload) => fallbacks.push(payload));
+  const startedAt = Date.now();
+
+  // The Vulkan startup deadline is 120 s; this fails long before it
+  await assert.rejects(manager.start(modelPath, { useVulkan: true }), {
+    portOwnerUnverified: true,
+    portOwnerToolUnavailable: true,
+  });
+  assert.ok(Date.now() - startedAt < 10000);
+  assert.equal(manager.ready, false);
+  assert.equal(manager.process, null);
+  assert.deepEqual(fallbacks, []);
+});

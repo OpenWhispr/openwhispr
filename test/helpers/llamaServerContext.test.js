@@ -1395,3 +1395,48 @@ test("a llama port that stays taken gives up without blaming the GPU", async () 
     [BINARIES.vulkan, BINARIES.vulkan, BINARIES.vulkan]
   );
 });
+
+test("a llama port-owner lookup tool that can't run fails the start at once", async (t) => {
+  const manager = new LlamaServerManager();
+  t.after(() => manager.stop());
+  manager.port = 8221;
+  manager.checkHealth = async () => true;
+  manager.checkPortOwner = async () => "unavailable";
+  const startedAt = Date.now();
+
+  await assert.rejects(
+    manager._startWithBinary(
+      process.execPath,
+      ["-e", "setInterval(() => {}, 1000)"],
+      process.env,
+      120000
+    ),
+    { portOwnerUnverified: true, portOwnerToolUnavailable: true }
+  );
+  assert.ok(Date.now() - startedAt < 10000);
+  assert.equal(manager.process, null);
+  assert.equal(manager.ready, false);
+});
+
+// An "unknown" from a poll where the port answered must not outlive that
+// answer: a server that then stops answering is a plain timeout, which lets
+// the ladder fall back to the next backend.
+test("an early unknown port owner doesn't decide a later llama timeout", async (t) => {
+  const manager = new LlamaServerManager();
+  t.after(() => manager.stop());
+  manager.port = 8221;
+  let healthChecks = 0;
+  manager.checkHealth = async () => ++healthChecks === 1;
+  manager.checkPortOwner = async () => "unknown";
+
+  const error = await manager
+    ._startWithBinary(process.execPath, ["-e", "setInterval(() => {}, 1000)"], process.env, 300)
+    .then(
+      () => null,
+      (err) => err
+    );
+  assert.match(error?.message ?? "", /llama-server failed to start within 300ms/);
+  assert.equal(error.portOwnerUnverified, undefined);
+  assert.ok(healthChecks >= 2);
+  assert.equal(manager.process, null);
+});

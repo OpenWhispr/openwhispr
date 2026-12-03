@@ -30,11 +30,12 @@ async function isPortAvailable(port) {
   // interface. Skip any visible listener, including one in this process.
   // This scan only chooses a candidate. Sidecar startup still requires a
   // successful ownership check after the child binds.
-  // A slow lsof answers "unknown" after a short wait and counts as free.
+  // A slow lsof answers "unknown" after a short wait and counts as free, as
+  // does one that can't run ("unavailable"): startup then fails on its own check.
   const owner = await getPortListenerOwnership(port, process.pid, {
     timeoutMs: PORT_SCAN_TOOL_TIMEOUT_MS,
   });
-  return owner === "none" || owner === "unknown";
+  return owner === "none" || owner === "unknown" || owner === "unavailable";
 }
 
 async function findAvailablePort(rangeStart, rangeEnd) {

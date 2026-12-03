@@ -136,3 +136,21 @@ test("a port-owner lookup that fails once does not fail the start", unixOnly, as
   assert.equal(checks, 2);
   assert.equal(spawns().length, 1);
 });
+
+test("a port-owner lookup tool that can't run fails the start at once", unixOnly, async (t) => {
+  const { server, modelDir, spawns } = setUp(t);
+  let checks = 0;
+  server._checkPortOwner = async () => {
+    checks++;
+    return "unavailable";
+  };
+
+  await assert.rejects(server.start("orukeet-v0.1.0", modelDir, "offline"), {
+    portOwnerUnverified: true,
+    portOwnerToolUnavailable: true,
+  });
+  assert.equal(checks, 1);
+  assert.equal(server.ready, false);
+  assert.equal(server.process, null);
+  assert.equal(spawns().length, 1);
+});

@@ -202,8 +202,10 @@ class QdrantManager extends EventEmitter {
       let owner = "none";
       if (isCurrent() && (await this._checkHealth())) {
         owner = await this._checkPortOwner(child);
-        lastOwner = owner;
       }
+      // Every poll, so an early "unknown" can't decide the deadline's error
+      // after qdrant stopped answering.
+      lastOwner = owner;
       // A late OS result must not undo a close or stop during either probe.
       if (!isCurrent()) {
         const info = getProcessInfo ? getProcessInfo() : {};
@@ -217,6 +219,8 @@ class QdrantManager extends EventEmitter {
         );
       }
 
+      // A lookup tool that can't run at all won't run on the next poll either.
+      if (owner === "unavailable") throw portOwnerUnverifiedError("qdrant", owner);
       // "unknown" keeps polling: a slow or failed netstat/lsof call may
       // succeed next time. The deadline below fails the start closed.
       if (owner === "child") {

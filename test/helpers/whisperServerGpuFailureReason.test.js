@@ -40,6 +40,8 @@ function fakeWhisperServer({
   // Like a real crash: "exit" first, then the last stderr and "close" once stdio drains
   closeDelayMs = 0,
   lateStderr = "",
+  // Called once, when something first waits for "close" with once()
+  onCloseWait = null,
 } = {}) {
   const child = new EventEmitter();
   child.pid = 4242;
@@ -56,10 +58,20 @@ function fakeWhisperServer({
     child.emit("exit", code, signal);
     child.emit("close", code, signal);
   };
+  // Set between "exit" and "close": a kill then makes "close" fire, as stop() does
+  let finishClose = null;
   child.kill = (signal = "SIGTERM") => {
     child.killed = true;
-    setImmediate(() => close(null, signal));
+    setImmediate(() => (finishClose ? finishClose() : close(null, signal)));
     return true;
+  };
+  child.once = (event, listener) => {
+    if (event === "close" && onCloseWait) {
+      const notify = onCloseWait;
+      onCloseWait = null;
+      setImmediate(notify);
+    }
+    return EventEmitter.prototype.once.call(child, event, listener);
   };
   if (launchError) {
     // What Node does when spawn fails: no pid, an "error" event, then "close"
@@ -77,10 +89,14 @@ function fakeWhisperServer({
     child.exitCode = code;
     child.signalCode = signal;
     child.emit("exit", code, signal);
-    setTimeout(() => {
+    let done = false;
+    finishClose = () => {
+      if (done) return;
+      done = true;
       if (lateStderr) child.stderr.emit("data", Buffer.from(lateStderr));
       child.emit("close", code, signal);
-    }, closeDelayMs);
+    };
+    setTimeout(finishClose, closeDelayMs);
   };
   // Output lands after _doStart attaches its handlers; then the process ends.
   setImmediate(() => {
@@ -608,4 +624,31 @@ test("a GPU crash keeps the cause line stderr delivers before close", async (t) 
 
   assert.equal(events.length, 1);
   assert.match(events[0].reason, /out of memory/i);
+});
+
+// stop() during the wait for a crashed child's "close" (its kill is what brings
+// "close") must end startup as a stop: no GPU fallback, no CPU server after it.
+test("stop while a crashed GPU child drains its close cancels startup", async (t) => {
+  const manager = createManager(t);
+  let stopping = null;
+  behaviours.set(BINARY.vulkan, {
+    stderr: "ggml_vulkan: Found 1 Vulkan devices:\n",
+    exit: { signal: "SIGSEGV" },
+    closeDelayMs: 900,
+    onCloseWait: () => {
+      stopping = manager.stop();
+    },
+  });
+  const fallbacks = [];
+  manager.on("gpu-fallback", (payload) => fallbacks.push(payload));
+
+  await assert.rejects(manager.start(modelPath, { useVulkan: true }), { isStopped: true });
+  await stopping;
+  assert.ok(stopping, "stop() ran while startup waited for close");
+  assert.deepEqual(
+    spawns.map((spawn) => spawn.binary),
+    [BINARY.vulkan]
+  );
+  assert.deepEqual(fallbacks, []);
+  assert.equal(manager.getStatus().running, false);
 });

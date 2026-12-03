@@ -510,7 +510,9 @@ class ParakeetWsServer {
     // the same port beside it (Windows lets a more specific address share a
     // wildcard listener), that process would get our loopback connections, so
     // the port must have no listener but this child.
-    if (owner === "unknown") throw portOwnerUnverifiedError("parakeet-ws");
+    if (owner === "unknown" || owner === "unavailable") {
+      throw portOwnerUnverifiedError("parakeet-ws", owner);
+    }
     if (owner !== "child") {
       debugLogger.warn("parakeet-ws port is shared with another process", { port: this.port });
       throw Object.assign(new Error("parakeet-ws shares its port with another process"), {
