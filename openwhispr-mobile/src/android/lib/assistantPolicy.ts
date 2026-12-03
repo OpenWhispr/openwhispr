@@ -66,10 +66,15 @@ export function subscribeAssistantPolicy(listener: () => void): () => void {
 
 function subscribeAssistantOff(listener: () => void): () => void {
   const stopPolicy = subscribeAssistantPolicy(listener);
-  // Loaded on use, like the policy: this file sits under the bubble's settings, which load early.
-  const { useAuthStore } =
-    require('@/android/store/useAuthStore') as typeof import('@/android/store/useAuthStore');
-  const stopAuth = useAuthStore.subscribe(listener);
+  let stopAuth = (): void => undefined;
+  try {
+    // Loaded on use, like the policy: this file sits under the bubble's settings, which load early.
+    const { useAuthStore } =
+      require('@/android/store/useAuthStore') as typeof import('@/android/store/useAuthStore');
+    stopAuth = useAuthStore.subscribe(listener);
+  } catch {
+    // Without the auth store the screen still follows saved policies.
+  }
   return (): void => {
     stopPolicy();
     stopAuth();
