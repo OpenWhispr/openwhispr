@@ -21,6 +21,11 @@ export type MeetingWork = {
   summary: boolean;
 };
 
+/** The part being decoded now: `done` windows are finished, so the phone is on the next one. */
+export function partNow(part: { done: number; total: number }): number {
+  return Math.min(part.done + 1, part.total);
+}
+
 export const useMeetingWork = create<{ jobs: Record<number, MeetingWork> }>(() => ({ jobs: {} }));
 
 const running = new Map<number, Promise<void>>();

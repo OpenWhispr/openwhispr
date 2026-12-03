@@ -1,6 +1,6 @@
 import { isManagedMeetingAudioUri } from '@/lib/transcriptAudio';
 import type { Note } from '@/android/shared/data';
-import type { MeetingWork } from './meetingWork';
+import { partNow, type MeetingWork } from './meetingWork';
 import type { NotesT } from './strings';
 
 /**
@@ -16,21 +16,24 @@ export function meetingStatusLine(
     const step =
       work.stage === 'transcribing'
         ? t(work.onPhone ? 'rowTranscribingOnPhone' : 'rowTranscribing')
-        : t(
-            work.stage === 'summary' && work.summary
-              ? 'rowWritingSummary'
-              : 'rowSeparatingSpeakers',
-          );
+        : work.stage === 'speakers'
+          ? t('rowSeparatingSpeakers')
+          : t(work.summary ? 'rowWritingSummary' : 'rowFinishing');
     const part =
       work.stage === 'transcribing' && work.part
-        ? t('partOf', { done: Math.max(1, work.part.done), total: work.part.total })
+        ? t('partOf', { done: partNow(work.part), total: work.part.total })
         : null;
     return { text: part ? `${step} · ${part}` : step, accent: true };
   }
   if (note.noteType !== 'meeting' || !isManagedMeetingAudioUri(note.id, note.sourceFile))
     return null;
   if (note.transcriptionStatus === 'idle') return { text: t('rowSavedForLater'), accent: false };
-  if (note.transcriptionStatus === 'failed')
-    return { text: t('rowCouldntTranscribe'), accent: false };
+  if (note.transcriptionStatus === 'failed') {
+    // Loaded on use, so a list row doesn't load the notes database until a meeting failed.
+    const { notesRepository } =
+      require('@/android/shared/data') as typeof import('@/android/shared/data');
+    const partial = notesRepository.getSegments(note.id).some((segment) => segment.text?.trim());
+    return { text: t(partial ? 'rowTranscriptIncomplete' : 'rowCouldntTranscribe'), accent: false };
+  }
   return null;
 }

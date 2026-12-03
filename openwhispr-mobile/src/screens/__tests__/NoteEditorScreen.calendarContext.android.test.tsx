@@ -1257,9 +1257,52 @@ describe('NoteEditorScreen body tabs', () => {
     }
   });
 
+  it('says why Transcribe now stopped before it started, on the card', async () => {
+    const originalPlatform = Platform.OS;
+    Platform.OS = 'android';
+    try {
+      mockSegments = [];
+      mockRetryMeetingTranscription.mockRejectedValueOnce(
+        new Error('Sign in to retry this meeting with Cloud.'),
+      );
+      mockNote = note({ transcriptionStatus: 'idle', sourceFile: 'managed://meeting-7.wav' });
+      mockNotesState.notes = [mockNote];
+      const { getByTestId, getByText } = render(<NoteEditorScreen />);
+      await act(async () => fireEvent.press(getByText('Transcribe now')));
+      expect(getByTestId('meeting-saved-for-later-error')).toBeTruthy();
+      expect(getByText('Sign in to retry this meeting with Cloud.')).toBeTruthy();
+    } finally {
+      Platform.OS = originalPlatform;
+    }
+  });
+
+  it('keeps the summary of a meeting whose transcript failed on the Summary tab', () => {
+    const originalPlatform = Platform.OS;
+    Platform.OS = 'android';
+    try {
+      mockSegments = [];
+      mockNote = note({
+        transcriptionStatus: 'failed',
+        sourceFile: 'managed://meeting-7.wav',
+        enhancedContent: '## Summary',
+      });
+      mockNotesState.notes = [mockNote];
+      const { getByTestId, queryByTestId } = render(<NoteEditorScreen />);
+      expect(getByTestId('template-chip')).toBeTruthy();
+      expect(queryByTestId('meeting-failed')).toBeNull();
+      fireEvent.press(getByTestId('note-tab-transcript'));
+      expect(getByTestId('meeting-failed')).toBeTruthy();
+    } finally {
+      Platform.OS = originalPlatform;
+    }
+  });
+
   it('shows the working card while a meeting is transcribed after Stop (Figma R2c)', () => {
     const originalPlatform = Platform.OS;
     Platform.OS = 'android';
+    const { useMeetingWork } = jest.requireActual(
+      '@/android/notes/meetingWork',
+    ) as typeof import('@/android/notes/meetingWork');
     try {
       mockSegments = [];
       mockNote = note({
@@ -1267,9 +1310,6 @@ describe('NoteEditorScreen body tabs', () => {
         sourceFile: 'managed://meeting-7.wav',
       });
       mockNotesState.notes = [mockNote];
-      const { useMeetingWork } = jest.requireActual(
-        '@/android/notes/meetingWork',
-      ) as typeof import('@/android/notes/meetingWork');
       act(() =>
         useMeetingWork.setState({
           jobs: {
@@ -1287,11 +1327,12 @@ describe('NoteEditorScreen body tabs', () => {
       const { getByTestId, getByText } = render(<NoteEditorScreen />);
       expect(getByTestId('meeting-work')).toBeTruthy();
       expect(getByText('Transcribing on this phone…')).toBeTruthy();
-      expect(getByText('Part 3 of 8')).toBeTruthy();
+      // Three parts are done, so the phone is on the fourth.
+      expect(getByText('Part 4 of 8')).toBeTruthy();
       fireEvent.press(getByTestId('note-tab-transcript'));
       expect(getByTestId('meeting-work-transcript')).toBeTruthy();
-      act(() => useMeetingWork.setState({ jobs: {} }));
     } finally {
+      act(() => useMeetingWork.setState({ jobs: {} }));
       Platform.OS = originalPlatform;
     }
   });
@@ -1311,8 +1352,11 @@ describe('NoteEditorScreen body tabs', () => {
         fireEvent.press(getByTestId('note-tab-transcript'));
         expect(getByText(mockSegments[0].text)).toBeTruthy();
         if (hasAudio) {
-          // A meeting with its recording: R2c's Couldn't transcribe card, with Try again.
+          // A meeting with its recording and part of its transcript: Transcript incomplete, never
+          // Couldn't transcribe above the words it did get, with Try again.
           expect(getByTestId('meeting-failed')).toBeTruthy();
+          expect(getByText('Transcript incomplete')).toBeTruthy();
+          expect(queryByText('Couldn’t transcribe this recording')).toBeNull();
           expect(getByText('Try again')).toBeTruthy();
           expect(queryByText('Retry transcription')).toBeNull();
         } else {

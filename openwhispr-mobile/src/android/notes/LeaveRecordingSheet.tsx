@@ -31,7 +31,7 @@ export function LeaveRecordingSheet({
       visible={visible}
       onClose={onKeepRecording}
       title={t('leaveTitle')}
-      body={t(onPhone ? 'leaveBodyOnPhone' : 'leaveBodyCloud')}
+      body={t(onPhone ? 'leaveBodyOnPhone' : onKeepOnlyAudio ? 'leaveBodyCloud' : 'leaveBodyKey')}
     >
       <GlassButton testID="leave-stop-save" label={t('stopAndSave')} onPress={onStopAndSave} />
       <OutlineButton

@@ -4,10 +4,11 @@ import { meetingStatusLine } from '../meetingStatusLine';
 import type { Note } from '@/android/shared/data';
 
 let mockStatus = 'transcribing';
+let mockSegments: { text: string }[] = [];
 let mockProgress: ((event: { done: number; total: number }) => void) | undefined;
 const mockRemove = jest.fn();
 jest.mock('@/android/shared/data', () => ({
-  notesRepository: { getTranscriptionStatus: () => mockStatus },
+  notesRepository: { getTranscriptionStatus: () => mockStatus, getSegments: () => mockSegments },
 }));
 jest.mock('../../../../modules/android-dictation/src', () => ({
   dictationEvents: {
@@ -27,6 +28,7 @@ const t = ((key: string, options?: Record<string, unknown>) =>
 beforeEach(() => {
   jest.useFakeTimers();
   mockStatus = 'transcribing';
+  mockSegments = [];
   mockProgress = undefined;
   mockRemove.mockClear();
   useMeetingWork.setState({ jobs: {} });
@@ -106,7 +108,8 @@ describe('meetingStatusLine (Figma R3·4)', () => {
         },
         t,
       ),
-    ).toEqual({ text: 'rowTranscribingOnPhone · partOf:{"done":3,"total":8}', accent: true });
+      // Three windows are done, so the phone is on the fourth.
+    ).toEqual({ text: 'rowTranscribingOnPhone · partOf:{"done":4,"total":8}', accent: true });
   });
   it('reads Saved for later and Couldn’t transcribe in grey', () => {
     expect(meetingStatusLine(meeting('idle'), null, t)).toEqual({
@@ -118,6 +121,13 @@ describe('meetingStatusLine (Figma R3·4)', () => {
       accent: false,
     });
     expect(meetingStatusLine(meeting('done'), null, t)).toBeNull();
+  });
+  it('reads Transcript incomplete for a failed meeting that kept part of its transcript', () => {
+    mockSegments = [{ text: 'The first half.' }];
+    expect(meetingStatusLine(meeting('failed'), null, t)).toEqual({
+      text: 'rowTranscriptIncomplete',
+      accent: false,
+    });
   });
 });
 
@@ -137,7 +147,7 @@ it('shows the summary step only when a summary will be written', async () => {
       useMeetingWork.getState().jobs[9],
       t,
     ),
-  ).toEqual({ text: 'rowSeparatingSpeakers', accent: true });
+  ).toEqual({ text: 'rowFinishing', accent: true });
   await act(async () => {
     finish();
     await done;

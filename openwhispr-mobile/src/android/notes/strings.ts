@@ -206,6 +206,9 @@ export const notesEnglish = {
     'Your recording is safe in this note. Try again to transcribe it on this phone; it takes a few minutes.',
   transcribeFailedCloud: 'Couldn’t transcribe this recording',
   transcribeFailedCloudBody: 'Your recording is safe in this note. Try again to transcribe it.',
+  transcriptIncomplete: 'Transcript incomplete',
+  transcriptIncompleteBody:
+    'Only part of the recording was transcribed. It’s safe in this note; try again to transcribe all of it.',
   savedForLater: 'Saved for later',
   savedForLaterBody:
     'The {{count}}-minute recording is kept in this note. It isn’t transcribed yet.',
@@ -215,14 +218,17 @@ export const notesEnglish = {
   rowTranscribing: 'Transcribing',
   rowSeparatingSpeakers: 'Separating speakers',
   rowWritingSummary: 'Writing the summary',
+  rowFinishing: 'Finishing the note',
   rowSavedForLater: 'Saved for later · not transcribed yet',
   rowCouldntTranscribe: 'Couldn’t transcribe',
+  rowTranscriptIncomplete: 'Transcript incomplete',
   // Recording view: starting / saving (R5·2), leaving (R3·1, R5·1)
   starting: 'Starting',
   saving: 'Saving',
   leaveTitle: 'Leave this recording?',
   leaveBodyCloud:
     'It’s still recording. Stop and save writes the transcript and summary now, or keep only the audio and transcribe it later.',
+  leaveBodyKey: 'It’s still recording. Stop and save writes the transcript and summary now.',
   leaveBodyOnPhone:
     'It’s still recording. Stop and save transcribes it on this phone now, or keep only the audio and transcribe it later.',
   keepRecording: 'Keep recording',

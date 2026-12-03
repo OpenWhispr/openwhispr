@@ -7,7 +7,7 @@ import { useReduceMotion } from '../settings/kit';
 import { GlassButton } from '../processingFable/look';
 import { Shimmer, SoftChip } from './noteParts';
 import { ProgressBar } from '../controls';
-import type { MeetingWork } from './meetingWork';
+import { partNow, type MeetingWork } from './meetingWork';
 import { useNotesLook } from './look';
 import { useNotesT } from './strings';
 import type { CloudFinishStage } from './cloudFinishStore';
@@ -174,11 +174,13 @@ function TranscribingProgress({ work }: { work: MeetingWork }) {
     <View style={{ marginLeft: 32, gap: 6 }}>
       <ProgressBar
         value={part ? part.done / part.total : undefined}
-        accessibilityLabel={part ? t('partOf', { done: part.done, total: part.total }) : undefined}
+        accessibilityLabel={
+          part ? t('partOf', { done: partNow(part), total: part.total }) : undefined
+        }
       />
       {part ? (
         <Text style={[n.rowSub, { color: n.secondary }]}>
-          {t('partOf', { done: Math.max(1, part.done), total: part.total })}
+          {t('partOf', { done: partNow(part), total: part.total })}
         </Text>
       ) : null}
     </View>
@@ -271,12 +273,15 @@ function MessageCard({
   testID,
   title,
   body,
+  error,
   action,
   onAction,
 }: {
   testID: string;
   title: string;
   body: string;
+  /** Why the last try stopped before it started (a sign-in, the audio gone). */
+  error?: string | null;
   action: string;
   onAction?: () => void;
 }) {
@@ -286,6 +291,15 @@ function MessageCard({
       <View style={{ gap: 6 }}>
         <Text style={n.rowTitle}>{title}</Text>
         <Text style={{ fontSize: 14, lineHeight: 20, color: n.secondary }}>{body}</Text>
+        {error ? (
+          <Text
+            testID={`${testID}-error`}
+            accessibilityLiveRegion="polite"
+            style={{ fontSize: 14, lineHeight: 20, color: n.error }}
+          >
+            {error}
+          </Text>
+        ) : null}
       </View>
       {onAction ? <GlassButton label={action} onPress={onAction} /> : null}
     </View>
@@ -295,17 +309,31 @@ function MessageCard({
 /** Figma R2c·4: transcribing failed; the recording stays in the note and Try again reruns it. */
 export function MeetingFailedCard({
   onPhone,
+  incomplete = false,
+  error,
   onRetry,
 }: {
   onPhone: boolean;
+  /** Part of it was transcribed (a Cloud meeting cut short): the transcript shows below. */
+  incomplete?: boolean;
+  error?: string | null;
   onRetry?: () => void;
 }) {
   const t = useNotesT();
   return (
     <MessageCard
       testID="meeting-failed"
-      title={t(onPhone ? 'transcribeFailed' : 'transcribeFailedCloud')}
-      body={t(onPhone ? 'transcribeFailedBody' : 'transcribeFailedCloudBody')}
+      title={
+        incomplete
+          ? t('transcriptIncomplete')
+          : t(onPhone ? 'transcribeFailed' : 'transcribeFailedCloud')
+      }
+      body={
+        incomplete
+          ? t('transcriptIncompleteBody')
+          : t(onPhone ? 'transcribeFailedBody' : 'transcribeFailedCloudBody')
+      }
+      error={error}
       action={t('tryAgain')}
       onAction={onRetry}
     />
@@ -315,9 +343,11 @@ export function MeetingFailedCard({
 /** Figma R3·2: only the audio was kept; Transcribe now runs it as the meeting setting says. */
 export function SavedForLaterCard({
   minutes,
+  error,
   onTranscribe,
 }: {
   minutes: number;
+  error?: string | null;
   onTranscribe?: () => void;
 }) {
   const t = useNotesT();
@@ -326,6 +356,7 @@ export function SavedForLaterCard({
       testID="meeting-saved-for-later"
       title={t('savedForLater')}
       body={minutes > 0 ? t('savedForLaterBody', { count: minutes }) : t('savedForLaterBodyShort')}
+      error={error}
       action={t('transcribeNow')}
       onAction={onTranscribe}
     />
