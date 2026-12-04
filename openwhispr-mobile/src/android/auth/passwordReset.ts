@@ -104,17 +104,12 @@ const DONE_KEY = 'android-password-reset-done';
 
 export type ResetDone = { signedIn: boolean | null; email: string | null };
 
-const doneListeners = new Set<() => void>();
-let doneVersion = 0;
-
 export function rememberResetDone(token: string, done: ResetDone, now = Date.now()): void {
   try {
     localStorage.setItem(DONE_KEY, JSON.stringify({ token, ...done, at: now }));
   } catch {
     /* only a convenience */
   }
-  doneVersion += 1;
-  doneListeners.forEach((listener) => listener());
 }
 
 export function resetDoneFor(token: string | undefined, now = Date.now()): ResetDone | null {
@@ -139,17 +134,10 @@ export function resetDoneFor(token: string | undefined, now = Date.now()): Reset
   }
 }
 
-/**
- * For useSyncExternalStore: a reopened screen hears when the sign-in it waits on finishes. The
- * snapshot is a counter, since resetDoneFor builds a new object on every read.
- */
-export function resetDoneVersion(): number {
-  return doneVersion;
-}
-
-export function subscribeResetDone(listener: () => void): () => void {
-  doneListeners.add(listener);
-  return () => {
-    doneListeners.delete(listener);
-  };
+/** The phone is signed in, as a real account, with the email the reset was for. */
+export function signedInAs(
+  user: { email: string; isAnonymous?: boolean } | null | undefined,
+  email: string | null | undefined,
+): boolean {
+  return !!user && !!email && !user.isAnonymous && user.email.toLowerCase() === email.toLowerCase();
 }

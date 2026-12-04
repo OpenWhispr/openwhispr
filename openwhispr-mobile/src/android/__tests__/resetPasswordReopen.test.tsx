@@ -145,39 +145,40 @@ describe('reset screen reopened after the new password signs in', () => {
     expect(second.onContinue).toHaveBeenCalled();
   });
 
-  it('follows the sign-in when the screen reopens before it finishes', async () => {
+  it('shows Continue when the screen reopens before the sign-in call returns', async () => {
     rememberResetEmail('alex@example.com');
+    // The real order: the store sets the user and bumps the account together, the navigator
+    // rebuilds and reopens the screen, and only then does signIn() return to the old copy.
+    let first: ReturnType<typeof renderScreen> | null = null;
     let finish: () => void = () => {};
     mockAuth.signIn.mockImplementation(
       (email: string) =>
         new Promise<void>((resolve) => {
-          finish = () => {
-            signInAs(email);
-            resolve();
-          };
+          signInAs(email);
+          first?.unmount();
+          finish = resolve;
         }),
     );
-    const first = renderScreen();
-    fireEvent.changeText(screen.getByPlaceholderText('newPasswordField'), 'a-new-password');
-    await act(async () => {
-      fireEvent.press(screen.getByText('savePassword'));
-    });
-    first.unmount();
+    first = renderScreen();
+    await savePassword();
+    expect(resetDoneFor(TOKEN)).toEqual({ signedIn: null, email: 'alex@example.com' });
 
     renderScreen();
-    expect(screen.getByText('passwordUpdatedTitle')).toBeTruthy();
-    expect(screen.getByText('passwordUpdatedSignIn')).toBeTruthy();
-    await act(async () => finish());
     expect(screen.getByText('passwordUpdatedBody')).toBeTruthy();
+    expect(screen.getByText('continue')).toBeTruthy();
+    await act(async () => finish());
+    expect(resetDoneFor(TOKEN)).toEqual({ signedIn: true, email: 'alex@example.com' });
     expect(screen.getByText('continue')).toBeTruthy();
   });
 
   it('says to sign in when the new password could not sign this phone in', async () => {
     rememberResetEmail('alex@example.com');
-    mockAuth.signIn.mockRejectedValue(new Error('offline'));
+    // The store reports a failed sign-in in its own state and resolves; the user stays out.
+    mockAuth.signIn.mockResolvedValue(undefined);
     renderScreen();
     await savePassword();
     expect(screen.getByText('passwordUpdatedSignIn')).toBeTruthy();
+    expect(screen.getByText('signIn')).toBeTruthy();
     expect(resetDoneFor(TOKEN)).toEqual({ signedIn: false, email: 'alex@example.com' });
   });
 
@@ -188,6 +189,45 @@ describe('reset screen reopened after the new password signs in', () => {
     expect(screen.getByText('passwordUpdatedSignIn')).toBeTruthy();
   });
 
+  it('says to sign in when the same link opens again signed out or as someone else', async () => {
+    rememberResetEmail('alex@example.com');
+    mockAuth.signIn.mockImplementation(async (email: string) => signInAs(email));
+    const first = renderScreen();
+    await savePassword();
+    first.unmount();
+
+    mockAuth.user = null;
+    const signedOut = renderScreen();
+    expect(screen.getByText('passwordUpdatedSignIn')).toBeTruthy();
+    signedOut.unmount();
+
+    signInAs('sam@example.com');
+    renderScreen();
+    expect(screen.getByText('passwordUpdatedSignIn')).toBeTruthy();
+    expect(screen.queryByText('continue')).toBeNull();
+  });
+
+  it('keeps Password updated on a screen left open past the link’s hour', async () => {
+    rememberResetEmail('alex@example.com');
+    mockAuth.signIn.mockImplementation(async (email: string) => signInAs(email));
+    const first = renderScreen();
+    await savePassword();
+    first.unmount();
+    renderScreen();
+    expect(screen.getByText('continue')).toBeTruthy();
+
+    const later = Date.now() + 61 * 60 * 1000;
+    const now = jest.spyOn(Date, 'now').mockReturnValue(later);
+    try {
+      // Any redraw (a new user object, a language change) after the record lapses.
+      act(() => signInAs('alex@example.com'));
+      expect(screen.getByText('passwordUpdatedBody')).toBeTruthy();
+      expect(screen.getByText('continue')).toBeTruthy();
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('still shows the form for a different link, or once the link has lapsed', async () => {
     renderScreen();
     await savePassword();
@@ -196,11 +236,22 @@ describe('reset screen reopened after the new password signs in', () => {
     expect(resetDoneFor(TOKEN, Date.now() + 61 * 60 * 1000)).toBeNull();
   });
 
-  it('keeps the form when the save failed', async () => {
+  it('shows the expired page and keeps the email when the server refuses the link', async () => {
     rememberResetEmail('alex@example.com');
     mockReset.mockResolvedValue({ status: 400, code: 'INVALID_TOKEN' });
     renderScreen();
     await savePassword();
+    expect(screen.getByText('linkExpiredTitle')).toBeTruthy();
+    expect(resetDoneFor(TOKEN)).toBeNull();
+    expect(pendingResetEmail()).toBe('alex@example.com');
+  });
+
+  it('keeps the form when the save could not reach the server', async () => {
+    rememberResetEmail('alex@example.com');
+    mockReset.mockResolvedValue({ status: null });
+    renderScreen();
+    await savePassword();
+    expect(screen.getByText('newPasswordTitle')).toBeTruthy();
     expect(resetDoneFor(TOKEN)).toBeNull();
     expect(pendingResetEmail()).toBe('alex@example.com');
   });
