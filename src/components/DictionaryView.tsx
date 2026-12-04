@@ -64,7 +64,11 @@ import {
   type SortKey,
 } from "./dictionary/dictionaryViewModel";
 import { useListsOwnerRevision } from "../hooks/useListsOwnerRevision";
-import { getSettings } from "../stores/settingsStore";
+import {
+  getSettings,
+  selectPolicyEffectiveSettings,
+  useSettingsStore,
+} from "../stores/settingsStore";
 import { useWorkspace } from "../hooks/useWorkspace";
 import { useAuth } from "../hooks/useAuth";
 import { useSharedDictionaryStore, type ListKey } from "../stores/sharedDictionaryStore";
@@ -86,7 +90,6 @@ import {
 import { getSherpaHotwordsScore, MAX_SHERPA_HOTWORDS } from "../utils/sherpaHotwords";
 import { getParakeetModelInfo } from "../models/ModelRegistry";
 import { workspaceCan } from "../lib/capabilities";
-import { selectPolicyEffectiveSettings, useSettingsStore } from "../stores/settingsStore";
 import { usePolicySnapshot } from "../hooks/usePolicy";
 import { useManagedScopeResolution } from "../stores/enterpriseIdentityStore";
 import { resolveTranscriptionRoute } from "../helpers/transcriptionRoute";

@@ -5,7 +5,7 @@ import { X } from "../icons";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 import { blurBehindOverlays } from "./overlayBlur";
-import { DialogDismissalsContext, useDismissGuard } from "./useDismissGuard";
+import { DialogDismissalsContext, useDismissGuard, useReturnFocus } from "./useDismissGuard";
 
 function Dialog(props: React.ComponentProps<typeof DialogPrimitive.Root>): React.JSX.Element {
   const dismissals = React.useContext(DialogDismissalsContext);
@@ -69,60 +69,41 @@ const DialogContent = React.forwardRef<
     const { t } = useTranslation();
     const { registerContent, shouldBlockDismiss } =
       useDismissGuard<React.ElementRef<typeof DialogPrimitive.Content>>();
+    const { trackContent, handleOpenAutoFocus, handleCloseAutoFocus } = useReturnFocus();
     const hasForwardedRef = React.useRef(Boolean(ref));
     hasForwardedRef.current = Boolean(ref);
     const [contentNode, setContentNode] = React.useState<HTMLDivElement | null>(null);
+    const contentRef = React.useRef<HTMLDivElement | null>(null);
     // Radix Presence keeps its composed ref stable across caller-ref changes.
     // Forward the committed DOM node before paint, with the caller's cleanup,
     // so replacing a resource ref really replaces its lease while still open.
     React.useLayoutEffect(() => {
-      if (!contentNode || !ref) return;
+      const node = contentNode ?? contentRef.current;
+      if (!node || !ref) return;
       const cleanup =
-        typeof ref === "function"
-          ? (ref as React.RefCallback<HTMLDivElement>)(contentNode)
-          : undefined;
-      if (typeof ref !== "function") ref.current = contentNode;
+        typeof ref === "function" ? (ref as React.RefCallback<HTMLDivElement>)(node) : undefined;
+      if (typeof ref !== "function") ref.current = node;
       return () => {
         if (typeof cleanup === "function") cleanup();
         else if (typeof ref === "function") ref(null);
         else ref.current = null;
       };
     }, [contentNode, ref]);
-    const contentRef = React.useRef<HTMLDivElement | null>(null);
-    const lastContentRef = React.useRef<HTMLDivElement | null>(null);
-    const invokerRef = React.useRef<HTMLElement | null>(null);
-    const parentDialogRef = React.useRef<HTMLElement | null>(null);
-    const captureInvoker = () => {
-      const active = document.activeElement;
-      if (
-        typeof HTMLElement === "undefined" ||
-        !(active instanceof HTMLElement) ||
-        active === document.body ||
-        contentRef.current?.contains(active)
-      )
-        return;
-      invokerRef.current = active;
-      parentDialogRef.current = active.closest<HTMLElement>('[role="dialog"]');
-    };
-    // Portal mounts its children after this commit. Capture before an input's
-    // autoFocus or Radix's FocusScope can replace the opening control.
-    React.useLayoutEffect(() => {
-      if (!contentRef.current) captureInvoker();
-    });
     const attachContent = React.useCallback(
       (node: HTMLDivElement | null) => {
         contentRef.current = node;
-        if (hasForwardedRef.current) setContentNode(node);
-        if (node) lastContentRef.current = node;
+        trackContent(node);
+        if (hasForwardedRef.current || !node) setContentNode(node);
         const cleanup = registerContent(node);
         if (!node) return;
         return () => {
           contentRef.current = null;
-          if (hasForwardedRef.current) setContentNode(null);
+          trackContent(null);
+          setContentNode(null);
           cleanup?.();
         };
       },
-      [registerContent]
+      [registerContent, trackContent]
     );
 
     return (
@@ -131,31 +112,12 @@ const DialogContent = React.forwardRef<
         <DialogPrimitive.Content
           ref={attachContent}
           onOpenAutoFocus={(event) => {
-            captureInvoker();
+            handleOpenAutoFocus();
             onOpenAutoFocus?.(event);
           }}
           onCloseAutoFocus={(event) => {
             onCloseAutoFocus?.(event);
-            if (event.defaultPrevented) return;
-            event.preventDefault();
-            const active = document.activeElement;
-            if (
-              active &&
-              active !== document.body &&
-              active.isConnected &&
-              !lastContentRef.current?.contains(active)
-            )
-              return;
-            const survives = (node: HTMLElement | null) =>
-              node?.isConnected &&
-              !node.closest('[hidden], [inert], [data-state="closed"]') &&
-              !node.matches(":disabled");
-            const target = survives(invokerRef.current)
-              ? invokerRef.current
-              : survives(parentDialogRef.current)
-                ? parentDialogRef.current
-                : null;
-            target?.focus({ preventScroll: true });
+            handleCloseAutoFocus(event);
           }}
           onInteractOutside={(event) => {
             onInteractOutside?.(event);

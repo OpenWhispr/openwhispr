@@ -86,14 +86,21 @@ test("the production host and ControlPanel isolate 150 History rows, and retry p
     cleanupProvider: "local",
     cleanupModel: "test-model",
   });
+  const { SettingsProvider } = await vite.ssrLoadModule("/hooks/useSettings.ts");
   const { SettingsHost } = await vite.ssrLoadModule("/components/SettingsHost.tsx");
   const { default: ControlPanel } = await vite.ssrLoadModule("/components/ControlPanel.tsx");
+  const reasoningService = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
+  t.after(() => reasoningService.destroy());
   let navigation;
   await render(
-    React.createElement(SettingsHost, null, (store) => {
-      navigation = store;
-      return React.createElement(ControlPanel, { settingsNavigation: store });
-    })
+    React.createElement(
+      SettingsProvider,
+      null,
+      React.createElement(SettingsHost, null, (store) => {
+        navigation = store;
+        return React.createElement(ControlPanel, { settingsNavigation: store });
+      })
+    )
   );
   assert.equal(container.querySelectorAll("[data-row]").length, 150);
   const before = seen.renders;
@@ -145,7 +152,5 @@ test("the production host and ControlPanel isolate 150 History rows, and retry p
   seen.toasts.length = 0;
   await retry();
   assert.deepEqual(seen.toasts, [{ title: "controlPanel.history.retrySuccess" }]);
-  const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
-  service.destroy();
   await render(null);
 });

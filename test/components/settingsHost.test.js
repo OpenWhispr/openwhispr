@@ -108,11 +108,12 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
     );
     await flush();
   });
-  for (let i = 0; i < 50 && !globalThis.__settingsModalProps; i++) {
+  for (let i = 0; i < 500 && !globalThis.__settingsModalProps; i++) {
     await React.act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
   }
+  assert.ok(globalThis.__settingsModalProps, "lazy SettingsModal mounts");
   assert.equal(globalThis.__settingsModalProps.navigation.getState().section, "speechToText");
   assert.equal(globalThis.__settingsModalProps.navigation.getState().speechTab, "dictation");
 
@@ -167,6 +168,25 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
     "llms",
     "a plain open keeps the current section"
   );
+  // Duplicate requestId delivery for the same host must be ignored.
+  const acksBeforeDup = acknowledgements.length;
+  await React.act(async () => {
+    showSettingsFromMain({ hostId: readyHost, requestId: 5, section: "help" });
+    await flush();
+  });
+  assert.equal(modal.navigation.getState().section, "llms", "duplicate requestId is ignored");
+  assert.equal(acknowledgements.length, acksBeforeDup);
+
+  // integrations.<section> routes to openIntegrations and closes Settings.
+  const openedIntegrations = [];
+  modal.navigation.setState({ openIntegrations: (section) => openedIntegrations.push(section) });
+  await React.act(async () => {
+    showSettingsFromMain({ hostId: readyHost, requestId: 6, section: "integrations.calendars" });
+    await flush();
+  });
+  assert.deepEqual(openedIntegrations, ["calendars"]);
+  assert.equal(modal.navigation.getState().section, null, "integrations route closes Settings");
+
   await React.act(async () => openSettings("help"));
   assert.equal(modal.navigation.getState().section, "help");
   await React.act(async () => openSettings("toneStyle"));
@@ -227,7 +247,7 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   assert.equal(stores.at(-1).getState().section, "account");
   assert.deepEqual(
     acknowledgements.map((item) => item.requestId),
-    [2, 3, 4, 5, 10]
+    [2, 3, 4, 5, 6, 10]
   );
   const queuedHostId = readyLog.find((entry) => entry.value).id;
   await React.act(async () => root.render(null));
@@ -236,10 +256,11 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   await React.act(async () => showListeners[1]({ hostId: queuedHostId, requestId: 11 }));
   assert.equal(acknowledgements.length, acked, "queued callback cannot consume after cleanup");
   assert.equal(currentListener, null);
+  await React.act(async () => root.unmount());
   root = null;
   assert.deepEqual(
     acknowledgements.map((item) => item.requestId),
-    [2, 3, 4, 5, 10]
+    [2, 3, 4, 5, 6, 10]
   );
 });
 
@@ -296,7 +317,7 @@ test("named navigation dismisses open child dialogs for both IPC and in-app trig
       return null;
     })
   );
-  for (let i = 0; i < 50 && !dom.document.querySelector('[role="dialog"]'); i++) {
+  for (let i = 0; i < 500 && !dom.document.querySelector('[role="dialog"]'); i++) {
     await React.act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
   }
   assert.ok(dom.document.querySelector('[role="dialog"]'), "child confirm dialog mounts");

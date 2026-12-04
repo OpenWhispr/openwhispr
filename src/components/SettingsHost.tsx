@@ -66,10 +66,17 @@ export function SettingsHost({
     const hostId = crypto.randomUUID();
     let disposed = false;
     let documentId: number | null = null;
+    let lastRequestId: number | null = null;
     const dispose = window.electronAPI?.onShowSettings?.((request) => {
-      if (disposed || request?.hostId !== hostId || !Number.isSafeInteger(request.requestId))
+      if (
+        disposed ||
+        request?.hostId !== hostId ||
+        !Number.isSafeInteger(request.requestId) ||
+        request.requestId === lastRequestId
+      )
         return;
       if (request.section !== undefined && typeof request.section !== "string") return;
+      lastRequestId = request.requestId;
       if (request.section?.startsWith(INTEGRATIONS_TARGET_PREFIX)) {
         // Integrations is a view, not a Settings section.
         const { openIntegrations, setSettingsOpen } = navigation.getState();

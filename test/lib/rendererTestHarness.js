@@ -49,10 +49,18 @@ function installBrowserGlobals(
     electronAPI: {},
     ...windowProps,
   };
+  if (windowInstance) {
+    Object.assign(browserWindow, windowProps);
+    if (browserWindow.localStorage) {
+      for (const [key, value] of Object.entries(initialStorage)) {
+        browserWindow.localStorage.setItem(key, String(value));
+      }
+    }
+  }
   install("window", browserWindow);
   install("localStorage", browserWindow.localStorage ?? storage);
   for (const [name, value] of Object.entries(globals)) install(name, value);
-  t.after(() => {
+  addTeardown(t, () => {
     for (const [name, descriptor] of saved.reverse()) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else delete globalThis[name];

@@ -8,14 +8,14 @@ const translate = (dict, key) => key.split(".").reduce((s, k) => s?.[k], dict) ?
 
 test("real triggerless nested dialogs restore surviving invokers, fallback and overrides without stealing focus", async (t) => {
   globalThis.__dialogT = (key) => translate(en, key);
-  t.after(() => {
-    delete globalThis.__dialogT;
-    delete globalThis.__dialogControls;
-  });
   const { dom, container, render, vite, settle } = await mountDialogFixture(t, {
     mockModules: {
       "react-i18next": `export const useTranslation = () => ({t: globalThis.__dialogT});`,
     },
+  });
+  t.after(() => {
+    delete globalThis.__dialogT;
+    delete globalThis.__dialogControls;
   });
   const { Dialog, DialogContent, DialogTitle, ConfirmDialog, AlertDialog } =
     await vite.ssrLoadModule("/components/ui/dialog.tsx");
@@ -175,6 +175,20 @@ test("real triggerless nested dialogs restore surviving invokers, fallback and o
   await settle();
   assert.equal(dom.document.activeElement, start);
 
+  // Reopening while activeElement is body must not retain the prior session's invoker.
+  await React.act(async () => {
+    start.blur();
+    globalThis.__dialogControls.setParent(true);
+  });
+  await settle();
+  await React.act(async () => globalThis.__dialogControls.setParent(false));
+  await settle();
+  assert.notEqual(
+    dom.document.activeElement,
+    start,
+    "stale invoker from an earlier session must not be refocused"
+  );
+
   await render(
     React.createElement(AlertDialog, { open: true, onOpenChange() {}, title: "Alert", onOk() {} })
   );
@@ -197,5 +211,72 @@ test("real triggerless nested dialogs restore surviving invokers, fallback and o
   );
   assert.ok(
     [...dom.document.querySelectorAll("button")].some((button) => button.textContent === "Kept")
+  );
+});
+
+test("SidebarModal shares return-focus guards for surviving and disabled openers", async (t) => {
+  globalThis.__sidebarDialogT = (key) => translate(en, key);
+  const { dom, container, render, vite, settle } = await mountDialogFixture(t, {
+    mockModules: {
+      "react-i18next": `export const useTranslation = () => ({t: globalThis.__sidebarDialogT});`,
+    },
+  });
+  t.after(() => {
+    delete globalThis.__sidebarDialogT;
+    delete globalThis.__sidebarControls;
+  });
+  const { default: SidebarModal } = await vite.ssrLoadModule("/components/ui/SidebarModal.tsx");
+  const Icon = () => null;
+  function Host() {
+    const [open, setOpen] = React.useState(false);
+    const [disabled, setDisabled] = React.useState(false);
+    globalThis.__sidebarControls = { setOpen, setDisabled };
+    return React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(
+        "button",
+        { id: "open-settings", disabled, onClick: () => setOpen(true) },
+        "Settings"
+      ),
+      React.createElement(
+        SidebarModal,
+        {
+          open,
+          onOpenChange: setOpen,
+          title: "Settings",
+          sidebarItems: [{ id: "general", label: "General", icon: Icon }],
+          activeSection: "general",
+          onSectionChange() {},
+        },
+        React.createElement("input", { autoFocus: true, "aria-label": "Filter" })
+      )
+    );
+  }
+  await render(React.createElement(Host));
+  const trigger = container.querySelector("#open-settings");
+  await React.act(async () => {
+    trigger.focus();
+    trigger.click();
+  });
+  await settle();
+  await React.act(async () => globalThis.__sidebarControls.setOpen(false));
+  await settle();
+  assert.equal(dom.document.activeElement, trigger, "surviving opener receives focus back");
+
+  await React.act(async () => {
+    trigger.focus();
+    trigger.click();
+  });
+  await settle();
+  await React.act(async () => {
+    globalThis.__sidebarControls.setDisabled(true);
+    globalThis.__sidebarControls.setOpen(false);
+  });
+  await settle();
+  assert.notEqual(
+    dom.document.activeElement,
+    trigger,
+    "disabled opener is not refocused when SidebarModal closes"
   );
 });

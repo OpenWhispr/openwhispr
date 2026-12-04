@@ -40,8 +40,8 @@ test("a TabPanel hides its panel, and a nested one shows only while all are acti
     );
   assert.equal(renderToStaticMarkup(React.createElement(Probe)), "<i>shown</i>");
   assert.equal(nest(true, true), "<div><div><i>shown</i></div></div>");
-  assert.equal(nest(true, false), '<div><div class="hidden"><i>held</i></div></div>');
-  assert.equal(nest(false, true), '<div class="hidden"><div><i>held</i></div></div>');
+  assert.equal(nest(true, false), '<div><div hidden=""><i>held</i></div></div>');
+  assert.equal(nest(false, true), '<div hidden=""><div><i>held</i></div></div>');
 });
 
 test("the announcer is there from the start and says only what the check found", async (t) => {

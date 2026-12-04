@@ -73,6 +73,7 @@ class WindowManager {
     this.controlPanelWindow = null;
     this._settingsHost = null;
     this._pendingSettingsOpen = null;
+    this._pendingSettingsSection = null;
     this._settingsBlocked = false;
     this._settingsRequestId = 0;
     this._settingsDocumentId = 0;
@@ -132,7 +133,6 @@ class WindowManager {
     this._dictationAttempt = null;
     this._pendingMeetingNoteNavigation = null;
     this._pendingNoteNavigation = null;
-    this._pendingSettingsSection = null;
 
     app.on("before-quit", () => {
       this.isQuitting = true;
@@ -1451,6 +1451,8 @@ class WindowManager {
       this.endOnboardingDemo();
       this.controlPanelWindow = null;
       this._settingsHost = null;
+      this._pendingSettingsOpen = null;
+      this._pendingSettingsSection = null;
       this._settingsBlocked = false;
       this._settingsDocumentId++;
       this._onboardingActive = true;
@@ -1466,16 +1468,12 @@ class WindowManager {
     );
 
     // Committed main-frame documents only: will-navigate can still block a started navigation.
+    // The initial load may already own a queued note; only release a replaced document's session.
+    let controlPanelDocumentLoaded = false;
     this.controlPanelWindow.webContents.on("did-navigate", () => {
       this._settingsHost = null;
       this._settingsBlocked = false;
       this._settingsDocumentId++;
-    });
-
-    // The initial load may already own a queued note; only release a replaced document's session.
-    // On commit, not on start: a navigation will-navigate blocks leaves the document in place.
-    let controlPanelDocumentLoaded = false;
-    this.controlPanelWindow.webContents.on("did-navigate", () => {
       if (!controlPanelDocumentLoaded) return;
       controlPanelDocumentLoaded = false;
       this.meetingDetectionEngine?.closeCurrentMeetingNote?.();
@@ -1508,6 +1506,9 @@ class WindowManager {
     );
 
     this.controlPanelWindow.webContents.on("render-process-gone", (_event, details) => {
+      this._settingsHost = null;
+      this._settingsBlocked = false;
+      this._settingsDocumentId++;
       this.meetingDetectionEngine?.closeCurrentMeetingNote?.();
       if (details.reason === "crashed" || details.reason === "killed" || details.reason === "oom") {
         debugLogger.error(
@@ -2535,7 +2536,7 @@ class WindowManager {
     )
       return;
     if (ready) {
-      this._settingsHost = { id: hostId, frame: event.senderFrame };
+      this._settingsHost = { id: hostId, frame: event.senderFrame, deliveredRequestId: null };
       this._deliverPendingSettingsOpen();
     } else if (this._settingsHost?.id === hostId) {
       this._settingsHost = null;
@@ -2571,9 +2572,11 @@ class WindowManager {
       win.isDestroyed() ||
       !this._settingsHost ||
       this._settingsHost.frame !== win.webContents.mainFrame ||
-      this._pendingSettingsOpen === null
+      this._pendingSettingsOpen === null ||
+      this._settingsHost.deliveredRequestId === this._pendingSettingsOpen
     )
       return;
+    this._settingsHost.deliveredRequestId = this._pendingSettingsOpen;
     win.webContents.send("show-settings", {
       hostId: this._settingsHost.id,
       requestId: this._pendingSettingsOpen,

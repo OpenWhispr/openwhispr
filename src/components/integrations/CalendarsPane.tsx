@@ -7,6 +7,7 @@ import { Badge } from "../ui/badge";
 import { SettingsPanel, SettingsPanelRow, SettingsRow } from "../ui/SettingsSection";
 import { Toggle } from "../ui/toggle";
 import { AlertDialog, ConfirmDialog } from "../ui/dialog";
+import { useShallow } from "zustand/react/shallow";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useSystemAudioPermission } from "../../hooks/useSystemAudioPermission";
 import { canManageSystemAudioInApp } from "../../utils/systemAudioAccess";
@@ -153,7 +154,20 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
     setMcalPrimaryOnly,
     appleCalendarConnected,
     setAppleCalendarConnected,
-  } = useSettingsStore();
+  } = useSettingsStore(
+    useShallow((settings) => ({
+      gcalAccounts: settings.gcalAccounts,
+      setGcalAccounts: settings.setGcalAccounts,
+      gcalPrimaryOnly: settings.gcalPrimaryOnly,
+      setGcalPrimaryOnly: settings.setGcalPrimaryOnly,
+      mcalAccounts: settings.mcalAccounts,
+      setMcalAccounts: settings.setMcalAccounts,
+      mcalPrimaryOnly: settings.mcalPrimaryOnly,
+      setMcalPrimaryOnly: settings.setMcalPrimaryOnly,
+      appleCalendarConnected: settings.appleCalendarConnected,
+      setAppleCalendarConnected: settings.setAppleCalendarConnected,
+    }))
+  );
   const [isConnecting, setIsConnecting] = useState(false);
   const [disconnectingEmail, setDisconnectingEmail] = useState<string | null>(null);
   const [confirmDisconnectEmail, setConfirmDisconnectEmail] = useState<string | null>(null);

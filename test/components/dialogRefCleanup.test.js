@@ -29,12 +29,17 @@ test("real DialogContent composes caller cleanup on ref replacement and unmount"
         React.createElement(DialogTitle, null, "fake title")
       )
     );
+  await render(node(undefined));
+  await settle();
   await render(node(one));
   await settle();
-  assert.deepEqual(attached, ["one"]);
+  assert.deepEqual(attached, ["one"], "attaches a ref added after opening");
   await render(node(two));
   await settle();
   assert.deepEqual(cleaned, ["one"]);
+  await render(node(null));
+  await settle();
+  assert.deepEqual(cleaned, ["one", "two"], "clearing ref while open runs cleanup");
   await render(null);
   assert.deepEqual(cleaned, ["one", "two"]);
 });

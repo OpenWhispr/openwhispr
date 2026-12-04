@@ -1,6 +1,6 @@
 const React = require("react");
 const { createRoot } = require("react-dom/client");
-const { installBrowserGlobals } = require("./rendererTestHarness");
+const { addTeardown, installBrowserGlobals } = require("./rendererTestHarness");
 
 // happy-dom globals over installBrowserGlobals so audit mounts get real markup, events and selectors.
 function installAuditDomGlobals(t, dom) {
@@ -38,7 +38,7 @@ async function mountAuditDom(t) {
   let root = null;
   // Register unmount BEFORE installAuditDomGlobals so it runs first (node:test t.after is FIFO)
   // while the happy-dom globals are still installed, then installBrowserGlobals restores originals.
-  t.after(async () => {
+  addTeardown(t, async () => {
     if (root) await React.act(async () => root.unmount());
     // Radix dispatches its unmount autofocus event from a zero-delay timer.
     await React.act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
@@ -52,12 +52,7 @@ async function mountAuditDom(t) {
 }
 
 function deferred() {
-  let resolve, reject;
-  const promise = new Promise((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
+  return Promise.withResolvers();
 }
 
 module.exports = { mountAuditDom, deferred };

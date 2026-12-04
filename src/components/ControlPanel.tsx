@@ -1432,7 +1432,10 @@ export default function ControlPanel({
                   </div>
                 </div>
               )}
-              {activeView === "home" && <GpuAccelerationBanner navigation={settingsNavigation} />}
+              <GpuAccelerationBanner
+                navigation={settingsNavigation}
+                visible={activeView === "home"}
+              />
               {activeView === "home" && (
                 <HistoryView
                   history={history}

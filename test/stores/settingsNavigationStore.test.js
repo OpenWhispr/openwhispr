@@ -183,3 +183,39 @@ test("ordinary page navigation does not clobber inactive preferences; banner dis
   assert.equal(navigation.getState().gpuBannerDismissed, true);
   assert.equal(createSettingsNavigationStore().getState().gpuBannerDismissed, true);
 });
+
+test("explicit sub-tab requests, user sub-tab persistence across visits, and repeat deep links stay in sync", (t) => {
+  const { storage } = installBrowserGlobals(t);
+  const navigation = createSettingsNavigationStore();
+
+  // User picks Upload under Speech-to-Text, visits General, and returns: preference is preserved.
+  navigation.getState().openSettings("speechToText");
+  navigation.getState().selectSpeechTab("upload");
+  assert.equal(storage.getItem("settings.speechToTextTab"), JSON.stringify("upload"));
+  navigation.getState().openSettings("general");
+  navigation.getState().openSettings("speechToText");
+  assert.equal(navigation.getState().speechTab, "upload");
+  assert.equal(storage.getItem("settings.speechToTextTab"), JSON.stringify("upload"));
+
+  // Tone & Style -> LLMs explicit dictationCleanup sub-tab overrides prior Note Formatting tab.
+  navigation.getState().openSettings("llms");
+  navigation.getState().selectLlmTab("noteFormatting");
+  navigation.getState().openSettings("toneStyle");
+  navigation.getState().openSettings("llms", "dictationCleanup");
+  assert.equal(navigation.getState().section, "llms");
+  assert.equal(navigation.getState().llmTab, "dictationCleanup");
+  assert.equal(navigation.getState().requestedSubTab, "dictationCleanup");
+
+  // Repeat named deep-link restores the requested sub-tab after user switches tabs manually.
+  navigation.getState().openSettings("meetings");
+  assert.equal(navigation.getState().llmTab, "noteFormatting");
+  navigation.getState().selectLlmTab("dictationCleanup");
+  assert.equal(navigation.getState().llmTab, "dictationCleanup");
+  navigation.getState().openSettings("meetings");
+  assert.equal(navigation.getState().llmTab, "noteFormatting");
+
+  // Explicit workspacePeople sub-tab passes through requestedSubTab.
+  navigation.getState().openSettings("workspacePeople", "members");
+  assert.equal(navigation.getState().section, "workspacePeople");
+  assert.equal(navigation.getState().requestedSubTab, "members");
+});

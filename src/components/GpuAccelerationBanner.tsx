@@ -15,7 +15,13 @@ import { Zap } from "./icons";
 
 const platform = getCachedPlatform();
 
-export function GpuAccelerationBanner({ navigation }: { navigation: SettingsNavigationStore }) {
+export function GpuAccelerationBanner({
+  navigation,
+  visible = true,
+}: {
+  navigation: SettingsNavigationStore;
+  visible?: boolean;
+}) {
   const { t } = useTranslation();
   const openSettings = useStore(navigation, (state) => state.openSettings);
   const settingsOpen = useStore(navigation, (state) => state.section !== null);
@@ -44,7 +50,7 @@ export function GpuAccelerationBanner({ navigation }: { navigation: SettingsNavi
     settingsOpen,
     platform,
   });
-  if (dismissed || (!banner.transcription && !banner.intelligence)) return null;
+  if (!visible || dismissed || (!banner.transcription && !banner.intelligence)) return null;
 
   return (
     <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 mb-3")}>

@@ -81,7 +81,7 @@ interface NavigationState {
   setBillingRequest: (request: PlansBillingRequest) => void;
   gpuBannerDismissed: boolean;
   dismissGpuBanner: () => void;
-  openSettings: (section?: string) => void;
+  openSettings: (section?: string, subTab?: string) => void;
   setSettingsOpen: (open: boolean) => void;
   selectSpeechTab: (tab: string) => void;
   selectLlmTab: (tab: string) => void;
@@ -111,26 +111,30 @@ export function createSettingsNavigationStore(
     llmTab: null,
     billingRequest: PERSONAL_BILLING,
   };
-  const prepare = (current: typeof initial, request: string): typeof initial => {
+  const prepare = (
+    current: typeof initial,
+    request: string,
+    explicitSubTab?: string
+  ): typeof initial => {
     const billingTarget = parsePlansBillingTarget(request);
     const section = billingTarget ? "plansBilling" : resolve(request);
-    const aliasSubTab = ALIAS_TABS[request] ?? null;
+    const requestedSub = explicitSubTab ?? ALIAS_TABS[request] ?? null;
     const nextSpeechTab =
       section === "speechToText"
-        ? speechTab(aliasSubTab ?? current.speechTab ?? readTab(SPEECH_KEY))
+        ? speechTab(requestedSub ?? current.speechTab ?? readTab(SPEECH_KEY))
         : current.speechTab;
     const nextLlmTab =
       section === "llms"
-        ? llmTab(aliasSubTab ?? current.llmTab ?? readTab(LLM_KEY), readAgentAllowed())
+        ? llmTab(requestedSub ?? current.llmTab ?? readTab(LLM_KEY), readAgentAllowed())
         : current.llmTab;
     return {
       section,
       requestedSubTab:
-        section === "speechToText" && aliasSubTab
+        section === "speechToText" && requestedSub
           ? nextSpeechTab
-          : section === "llms" && aliasSubTab
+          : section === "llms" && requestedSub
             ? nextLlmTab
-            : aliasSubTab,
+            : requestedSub,
       billingRequest: billingTarget ?? PERSONAL_BILLING,
       speechTab: nextSpeechTab,
       llmTab: nextLlmTab,
@@ -157,11 +161,11 @@ export function createSettingsNavigationStore(
         console.error('Error setting localStorage key "gpuBannerDismissedUnified":', error);
       }
     },
-    openSettings: (request) => {
+    openSettings: (request, subTab) => {
       const current = get();
       if (!request && current.section !== null) return;
       if (request) onNamedNavigation?.();
-      set(prepare(current, request || "account"));
+      set(prepare(current, request || "account", subTab));
       get().persistCurrentTab();
     },
     setSettingsOpen: (open) => {

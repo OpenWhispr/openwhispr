@@ -80,3 +80,81 @@ export function useDismissGuard<T extends HTMLElement>() {
 
   return { registerContent, shouldBlockDismiss };
 }
+
+function survivesFocusTarget(node: HTMLElement | null): node is HTMLElement {
+  return Boolean(
+    node?.isConnected &&
+    !node.closest('[hidden], [inert], [data-state="closed"]') &&
+    !node.matches(":disabled")
+  );
+}
+
+/**
+ * Captures the control that opened a triggerless Radix dialog and restores
+ * focus to it (or its surviving parent dialog) on close without stealing focus
+ * from another dialog or an explicit handoff.
+ */
+export function useReturnFocus() {
+  const contentRef = React.useRef<HTMLElement | null>(null);
+  const lastContentRef = React.useRef<HTMLElement | null>(null);
+  const invokerRef = React.useRef<HTMLElement | null>(null);
+  const parentDialogRef = React.useRef<HTMLElement | null>(null);
+
+  const captureInvoker = React.useCallback((clearWhenEmpty: boolean) => {
+    const active = document.activeElement;
+    if (contentRef.current?.contains(active)) return;
+    if (
+      typeof HTMLElement === "undefined" ||
+      !(active instanceof HTMLElement) ||
+      active === document.body
+    ) {
+      if (clearWhenEmpty) {
+        invokerRef.current = null;
+        parentDialogRef.current = null;
+      }
+      return;
+    }
+    invokerRef.current = active;
+    parentDialogRef.current = active.closest<HTMLElement>('[role="dialog"]');
+  }, []);
+
+  // Portal mounts its children after this commit. Capture before an input's
+  // autoFocus or Radix's FocusScope can replace the opening control.
+  React.useLayoutEffect(() => {
+    if (!contentRef.current) captureInvoker(true);
+  });
+
+  const trackContent = React.useCallback((node: HTMLElement | null) => {
+    contentRef.current = node;
+    if (node) lastContentRef.current = node;
+  }, []);
+
+  const handleOpenAutoFocus = React.useCallback(() => {
+    captureInvoker(false);
+  }, [captureInvoker]);
+
+  const handleCloseAutoFocus = React.useCallback((event: Event) => {
+    const invoker = invokerRef.current;
+    const parentDialog = parentDialogRef.current;
+    invokerRef.current = null;
+    parentDialogRef.current = null;
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    const active = document.activeElement;
+    if (
+      active &&
+      active !== document.body &&
+      active.isConnected &&
+      !lastContentRef.current?.contains(active)
+    )
+      return;
+    const target = survivesFocusTarget(invoker)
+      ? invoker
+      : survivesFocusTarget(parentDialog)
+        ? parentDialog
+        : null;
+    target?.focus({ preventScroll: true });
+  }, []);
+
+  return { trackContent, handleOpenAutoFocus, handleCloseAutoFocus };
+}

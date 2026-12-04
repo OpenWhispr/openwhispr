@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const path = require("node:path");
 const vm = require("node:vm");
 const { EventEmitter } = require("node:events");
 const { deferred } = require("../lib/settingsAuditHarness");
@@ -48,14 +49,20 @@ function loadWindowManager() {
     "./externalUrlOpener": {},
     "./hotkeyManager": Stub,
     "./dragManager": Stub,
-    "./mainWindowPlacementCoordinator": Stub,
+    "./mainWindowPlacementCoordinator": class {
+      cancelPending() {}
+    },
     "./plasmaWorkAreas": { plasmaWorkAreas: {} },
     "./menuManager": { setupControlPanelMenu() {} },
     "./devServerManager": {},
     "./navigationGuard": {},
     "./dockManager": { setControlPanelVisible() {} },
     "./i18nMain": { i18nMain: { t: (key) => key } },
-    "./notificationTimer": { NotificationDismissTimer: Stub },
+    "./notificationTimer": {
+      NotificationDismissTimer: class {
+        cancel() {}
+      },
+    },
     "./dictationLifecycle": {
       DICTATION_LIFECYCLE: { IDLE: "idle" },
       DICTATION_INPUT_KIND: { DICTATION: "dictation" },
@@ -71,16 +78,19 @@ function loadWindowManager() {
     url: require("node:url"),
   };
   const module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync("src/helpers/windowManager.js", "utf8"), {
-    require: (name) => {
-      assert.ok(name in mocks, name);
-      return mocks[name];
-    },
-    module,
-    process,
-    setTimeout: () => 1,
-    clearTimeout() {},
-  });
+  vm.runInNewContext(
+    fs.readFileSync(path.resolve(__dirname, "../../src/helpers/windowManager.js"), "utf8"),
+    {
+      require: (name) => {
+        assert.ok(name in mocks, name);
+        return mocks[name];
+      },
+      module,
+      process,
+      setTimeout: () => 1,
+      clearTimeout() {},
+    }
+  );
   return { WindowManager: module.exports, sends };
 }
 
@@ -171,4 +181,41 @@ test("a Settings request made while the panel shows onboarding or sign-in is dro
     [],
     "neither the cold-start nor the onboarding request opens Settings once the host mounts"
   );
+});
+
+test("cold-start readiness before load resolves does not duplicate show-settings, and crash/close clear stale state", async () => {
+  const { WindowManager, sends } = loadWindowManager();
+  const manager = new WindowManager();
+  const loading = deferred();
+  manager.loadWindowContent = () => loading.promise;
+
+  const opening = manager.openSettings("llms");
+  const contents = manager.controlPanelWindow.webContents;
+  const event = () => ({ sender: contents, senderFrame: contents.mainFrame });
+  const docId = manager.getSettingsDocumentId(event());
+
+  // Host becomes ready before loadWindowContent resolves.
+  manager.setSettingsHostReady(event(), "early-host", true, docId);
+  assert.equal(sends.length, 1);
+  loading.resolve();
+  await opening;
+  assert.equal(
+    sends.length,
+    1,
+    "finishing window load must not resend the same requestId to the same host"
+  );
+
+  // Renderer crash resets host, blocked flag, and document id.
+  manager.setSettingsBlocked(event(), true);
+  contents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+  assert.equal(manager._settingsHost, null);
+  assert.equal(manager._settingsBlocked, false);
+  assert.notEqual(manager.getSettingsDocumentId(event()), docId);
+
+  // Window close clears unacknowledged pending open intents so later opens don't inherit them.
+  await manager.openSettings("privacyData");
+  assert.notEqual(manager._pendingSettingsOpen, null);
+  manager.controlPanelWindow.emit("closed");
+  assert.equal(manager._pendingSettingsOpen, null);
+  assert.equal(manager._pendingSettingsSection, null);
 });

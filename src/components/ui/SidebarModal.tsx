@@ -7,7 +7,7 @@ import { blurBehindOverlays } from "./overlayBlur";
 import { InfoBox } from "./InfoBox";
 import { SettingsLayoutProvider } from "./useSettingsLayout";
 import { escapeClearsTarget } from "./escapeClears";
-import { useDismissGuard } from "./useDismissGuard";
+import { useDismissGuard, useReturnFocus } from "./useDismissGuard";
 
 export interface SidebarItem<T extends string> {
   id: T;
@@ -61,21 +61,23 @@ export default function SidebarModal<T extends string>({
 }: SidebarModalProps<T>) {
   const { t } = useTranslation();
   const { registerContent, shouldBlockDismiss } = useDismissGuard<HTMLDivElement>();
+  const { trackContent, handleOpenAutoFocus, handleCloseAutoFocus } = useReturnFocus();
 
   const [isCompact, setIsCompact] = React.useState(false);
   const layoutValue = React.useMemo(() => ({ isCompact }), [isCompact]);
-  const previousFocusRef = React.useRef<HTMLElement | null>(null);
-  // Never cleared, so the closing handler can tell whether focus is still inside
-  // this dialog's own (already detached) content.
-  const lastContentRef = React.useRef<HTMLElement | null>(null);
   const observerRef = React.useRef<ResizeObserver | null>(null);
 
   const attachContent = React.useCallback(
     (node: HTMLDivElement | null) => {
-      if (node) lastContentRef.current = node;
-      return registerContent(node);
+      trackContent(node);
+      const cleanup = registerContent(node);
+      if (!node) return;
+      return () => {
+        trackContent(null);
+        cleanup?.();
+      };
     },
-    [registerContent]
+    [registerContent, trackContent]
   );
 
   const containerRef = React.useCallback((el: HTMLDivElement | null) => {
@@ -143,36 +145,11 @@ export default function SidebarModal<T extends string>({
           // Radix focuses the first tabbable on open, which is the close button;
           // focus the dialog itself so the X doesn't open wearing a focus ring.
           onOpenAutoFocus={(e) => {
-            previousFocusRef.current = document.activeElement as HTMLElement | null;
+            handleOpenAutoFocus();
             e.preventDefault();
             (e.currentTarget as HTMLElement).focus();
           }}
-          onCloseAutoFocus={(e) => {
-            // Radix has no Trigger to restore to, but a dialog opened from inside
-            // this one (or an explicit handoff) already owns focus. Suppressing
-            // restoration is what keeps it there.
-            const active = document.activeElement;
-            if (
-              active &&
-              active !== document.body &&
-              active.isConnected &&
-              !lastContentRef.current?.contains(active)
-            ) {
-              e.preventDefault();
-              return;
-            }
-            const previous = previousFocusRef.current;
-            if (
-              previous &&
-              previous !== document.body &&
-              previous.isConnected &&
-              !previous.closest('[hidden], [inert], [data-state="closed"]') &&
-              !previous.matches(":disabled")
-            ) {
-              e.preventDefault();
-              previous.focus({ preventScroll: true });
-            }
-          }}
+          onCloseAutoFocus={handleCloseAutoFocus}
           onEscapeKeyDown={(e) => {
             if (document.querySelector("[data-capturing]") || escapeClearsTarget(e)) {
               e.preventDefault();
