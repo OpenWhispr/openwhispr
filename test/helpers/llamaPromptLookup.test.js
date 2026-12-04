@@ -81,7 +81,7 @@ test("draftModelPath takes precedence over speculativePromptLookup", async () =>
     });
     assert.equal(spawnedArgs.length, 1);
     assert.ok(spawnedArgs[0].includes("draft-mtp"));
-    assert.ok(!spawnedArgs[0].includes("ngram-simple"));
+    assert.ok(!spawnedArgs[0].includes("ngram-cache"));
     assert.equal(manager.activeDraftModelPath, "/models/draft.gguf");
     assert.equal(manager.activeSpeculativePromptLookup, false);
   } finally {
@@ -89,7 +89,7 @@ test("draftModelPath takes precedence over speculativePromptLookup", async () =>
   }
 });
 
-test("prompt-lookup passes ngram-simple flags and retries plain if binary rejects them", async () => {
+test("prompt-lookup passes ngram-cache flags and retries plain if binary rejects them", async () => {
   const LlamaServerManager = loadLlamaServer();
   const manager = new LlamaServerManager();
   const tmpFile = path.join(os.tmpdir(), `ow-spec-fallback-${Date.now()}.gguf`);
@@ -103,7 +103,7 @@ test("prompt-lookup passes ngram-simple flags and retries plain if binary reject
   manager.startHealthCheck = () => {};
   manager.resetIdleTimer = () => {};
   manager._startWithBinary = async (_bin, args) => {
-    const hasLookup = args.includes("ngram-simple");
+    const hasLookup = args.includes("ngram-cache");
     attempts.push({ hasLookup, args });
     if (hasLookup) throw new Error("error: invalid argument: --spec-type");
   };
@@ -112,7 +112,7 @@ test("prompt-lookup passes ngram-simple flags and retries plain if binary reject
     await manager._doStart(tmpFile, { speculativePromptLookup: true });
     assert.equal(attempts.length, 2);
     assert.equal(attempts[0].hasLookup, true);
-    assert.ok(attempts[0].args.includes("--spec-ngram-simple-size-n"));
+    assert.ok(attempts[0].args.includes("--spec-draft-n-max"));
     assert.equal(attempts[1].hasLookup, false);
     assert.equal(manager.speculativePromptLookup, true);
     assert.equal(manager.activeSpeculativePromptLookup, false);
