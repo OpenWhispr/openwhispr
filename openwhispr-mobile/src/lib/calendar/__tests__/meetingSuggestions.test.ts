@@ -8,6 +8,7 @@ import { getMeetingCalendarEventSuggestions } from '../meetingSuggestions';
 const account = (overrides: Partial<GoogleCalendarAccount>): GoogleCalendarAccount =>
   ({
     id: 1,
+    ownerUserId: 'user-1',
     googleSubject: `google-sub-${overrides.id ?? 1}`,
     email: null,
     displayName: null,

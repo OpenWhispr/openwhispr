@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect } from 'react';
 import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, View } from 'react-native';
-import * as WebBrowser from 'expo-web-browser';
 import { router } from 'expo-router';
 import { Text } from '@/components/ui/Text';
 import { SettingsScreen } from '@/components/ui/SettingsScreen';
@@ -13,14 +12,10 @@ import { confirmDestructive } from '@/lib/alerts';
 import { cn, getErrorMessage, safeHaptics } from '@/lib/utils';
 import { BRAND, iosColor } from '@/config/colors';
 import {
-  GOOGLE_AUTH_DISCOVERY,
   getGoogleCalendarClientId,
   getGoogleCalendarRedirectUri,
 } from '@/services/calendar/googleCalendarConfig';
-import { buildGoogleCalendarAuthRequest } from '@/services/calendar/googleCalendarAuth';
-import { captureGoogleCalendarException } from '@/services/calendar/googleCalendarTelemetry';
-
-WebBrowser.maybeCompleteAuthSession();
+import { useGoogleCalendarConnect } from '@/hooks/useGoogleCalendarConnect';
 
 const IS_IOS = Platform.OS === 'ios';
 
@@ -382,11 +377,9 @@ export default function GoogleCalendarIntegrationScreen() {
   const togglingCalendarIds = useGoogleCalendarStore((state) => state.togglingCalendarIds);
   const error = useGoogleCalendarStore((state) => state.error);
   const load = useGoogleCalendarStore((state) => state.load);
-  const connect = useGoogleCalendarStore((state) => state.connect);
   const refresh = useGoogleCalendarStore((state) => state.refresh);
   const disconnect = useGoogleCalendarStore((state) => state.disconnect);
   const setCalendarSelected = useGoogleCalendarStore((state) => state.setCalendarSelected);
-  const setAuthSessionActive = useGoogleCalendarStore((state) => state.setAuthSessionActive);
 
   useEffect(() => {
     if (user) {
@@ -394,72 +387,10 @@ export default function GoogleCalendarIntegrationScreen() {
     }
   }, [load, user]);
 
-  const handleConnect = useCallback(async () => {
-    if (!user) {
-      Alert.alert('Sign in required', 'Sign in to connect Google Calendar.');
-      return;
-    }
-    if (!IS_IOS) {
-      Alert.alert('Not available', 'Google Calendar integration is available on iOS.');
-      return;
-    }
-
-    const clientId = getGoogleCalendarClientId();
-    if (!clientId) {
-      Alert.alert(
-        'Google Calendar unavailable',
-        'Google Calendar OAuth is not configured for this build.',
-      );
-      return;
-    }
-
-    const request = buildGoogleCalendarAuthRequest(clientId);
-    try {
-      setAuthSessionActive(true);
-      const result = await request.promptAsync(GOOGLE_AUTH_DISCOVERY);
-      if (result.type === 'cancel' || result.type === 'dismiss') return;
-      if (result.type === 'locked') {
-        Alert.alert('Google Calendar', 'Another sign-in flow is already in progress.');
-        return;
-      }
-      if (result.type === 'error') {
-        captureGoogleCalendarException(
-          result.error ?? new Error('Google Calendar authorization failed'),
-          'oauth_prompt',
-        );
-        Alert.alert(
-          'Google Calendar',
-          result.error?.message || 'Google Calendar authorization failed.',
-        );
-        return;
-      }
-      if (result.type !== 'success') {
-        Alert.alert('Google Calendar', 'Google Calendar authorization did not complete.');
-        return;
-      }
-      const code = result.params.code;
-      if (!code || !request.codeVerifier) {
-        Alert.alert('Google Calendar', 'Google did not return an authorization code.');
-        return;
-      }
-
-      await connect({
-        clientId,
-        code,
-        codeVerifier: request.codeVerifier,
-        redirectUri: request.redirectUri,
-      });
-      safeHaptics('success');
-    } catch (connectError) {
-      captureGoogleCalendarException(connectError, 'oauth_connect_ui');
-      Alert.alert(
-        'Google Calendar',
-        getErrorMessage(connectError, 'Unable to connect Google Calendar.'),
-      );
-    } finally {
-      setAuthSessionActive(false);
-    }
-  }, [connect, setAuthSessionActive, user]);
+  const { connect: connectGoogle } = useGoogleCalendarConnect();
+  const handleConnect = useCallback(() => {
+    connectGoogle().catch(() => undefined);
+  }, [connectGoogle]);
 
   const handleRefresh = useCallback(
     async (account: GoogleCalendarAccount) => {

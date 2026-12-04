@@ -55,6 +55,11 @@ const PERSISTED_KEYS = [
   "OPENWHISPR_MODEL_REGISTRY_MODE",
 ];
 
+// .env holds one KEY=value line per setting. dotenv starts a new line at CR,
+// LF, U+2028 and U+2029, so a value holding one would add variables of its
+// sender's choosing; NUL can't be held by an environment variable at all.
+const ENV_UNSAFE_VALUE = /[\r\n\u2028\u2029\0]/;
+
 // Module-level so writes are serialized across all instances — hotkeyManager
 // creates its own EnvironmentManager alongside the main.js singleton.
 let envWriteQueue = Promise.resolve();
@@ -229,13 +234,19 @@ class EnvironmentManager {
     let envContent = "# OpenWhispr Environment Variables\n";
     for (const key of PERSISTED_KEYS) {
       if (stripSecrets && SECRET_KEY_SET.has(key)) continue;
-      if (process.env[key]) {
-        const value =
-          key === "SELF_HOSTED_STT_HEADERS" && !process.env[key].startsWith("base64:")
-            ? `base64:${Buffer.from(process.env[key], "utf8").toString("base64")}`
-            : process.env[key];
-        envContent += `${key}=${value}\n`;
+      if (!process.env[key]) continue;
+      let value =
+        key === "SELF_HOSTED_STT_HEADERS" && !process.env[key].startsWith("base64:")
+          ? `base64:${Buffer.from(process.env[key], "utf8").toString("base64")}`
+          : process.env[key];
+      // A trailing line break (a pasted key) was always dropped when read back.
+      value = value.replace(/[\r\n]+$/, "");
+      if (!value) continue;
+      if (ENV_UNSAFE_VALUE.test(value)) {
+        debugLogger.warn("Not persisting a .env value with a line break", { key }, "environment");
+        continue;
       }
+      envContent += `${key}=${value}\n`;
     }
     const tmpPath = `${envPath}.tmp`;
     await fsPromises.writeFile(tmpPath, envContent, "utf8");
@@ -499,7 +510,7 @@ class EnvironmentManager {
   }
 
   saveFloatingIconAutoHide(enabled) {
-    const result = this._saveKey("FLOATING_ICON_AUTO_HIDE", String(enabled));
+    const result = this._saveKey("FLOATING_ICON_AUTO_HIDE", String(enabled === true));
     this.saveAllKeysToEnvFile().catch(() => {});
     return result;
   }
@@ -509,7 +520,7 @@ class EnvironmentManager {
   }
 
   saveStartMinimized(enabled) {
-    const result = this._saveKey("START_MINIMIZED", String(enabled));
+    const result = this._saveKey("START_MINIMIZED", String(enabled === true));
     this.saveAllKeysToEnvFile().catch(() => {});
     return result;
   }
@@ -521,7 +532,10 @@ class EnvironmentManager {
   }
 
   savePanelStartPosition(position) {
-    const result = this._saveKey("PANEL_START_POSITION", position);
+    const valid = ["bottom-right", "center", "bottom-left"].includes(position)
+      ? position
+      : "bottom-right";
+    const result = this._saveKey("PANEL_START_POSITION", valid);
     this.saveAllKeysToEnvFile().catch(() => {});
     return result;
   }

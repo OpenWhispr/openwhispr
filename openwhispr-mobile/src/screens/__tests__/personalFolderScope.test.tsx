@@ -78,6 +78,18 @@ jest.mock('@react-native-menu/menu', () =>
   require('../../components/notes/__tests__/menuViewMock'),
 );
 jest.mock('@/components/notes/SyncStatusLabel', () => ({ SyncStatusLabel: () => null }));
+jest.mock('@/hooks/useCalendarConnectCard', () => ({
+  useCalendarConnectCard: () => ({ visible: false, dismiss: jest.fn() }),
+}));
+jest.mock('@/hooks/useTodaysMeetings', () => ({
+  useTodaysMeetings: () => ({ connected: false, meetings: [], now: new Date() }),
+}));
+jest.mock('@/hooks/useOpenMeetingNote', () => ({
+  useOpenMeetingNote: () => jest.fn(),
+}));
+jest.mock('@/components/notes/GoogleCalendarConnectSheet', () => ({
+  GoogleCalendarConnectSheet: () => null,
+}));
 jest.mock('@/components/ui/Fab', () => ({
   Fab: () => null,
   FAB_BOTTOM_PADDING: 0,

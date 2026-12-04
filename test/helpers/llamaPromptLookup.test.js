@@ -139,3 +139,89 @@ test("stop() resets both requested and active prompt-lookup state", async () => 
   assert.equal(manager.speculativePromptLookup, false);
   assert.equal(manager.activeSpeculativePromptLookup, false);
 });
+
+test("macOS Metal does not strip speculative flags on port conflict, cancellation, or stop", async (t) => {
+  const origPlatform = process.platform;
+  Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+  t.after(() => {
+    Object.defineProperty(process, "platform", { value: origPlatform, configurable: true });
+  });
+
+  const LlamaServerManager = loadLlamaServer();
+  const tmpFile = path.join(os.tmpdir(), `ow-spec-metal-guard-${Date.now()}.gguf`);
+  fs.writeFileSync(tmpFile, "stub");
+  t.after(() => fs.rmSync(tmpFile, { force: true }));
+
+  const createManager = () => {
+    const manager = new LlamaServerManager();
+    manager.getServerBinaryPaths = () => ({ default: "/bin/llama-server" });
+    manager.findAvailablePort = async () => 8221;
+    manager._buildEnv = () => ({});
+    manager.startHealthCheck = () => {};
+    manager.resetIdleTimer = () => {};
+    return manager;
+  };
+
+  // 1) portTaken must propagate without retrying plain
+  {
+    const manager = createManager();
+    let attempts = 0;
+    manager._startWithBinary = async () => {
+      attempts++;
+      throw Object.assign(new Error("port taken"), { portTaken: true });
+    };
+    await assert.rejects(manager._doStart(tmpFile, { speculativePromptLookup: true }), {
+      portTaken: true,
+    });
+    assert.equal(attempts, 1);
+  }
+
+  // 2) LOCAL_MODEL_CANCELLED must propagate without retrying plain
+  {
+    const manager = createManager();
+    let attempts = 0;
+    manager._startWithBinary = async () => {
+      attempts++;
+      throw Object.assign(new Error("cancelled"), { code: "LOCAL_MODEL_CANCELLED" });
+    };
+    await assert.rejects(manager._doStart(tmpFile, { speculativePromptLookup: true }), {
+      code: "LOCAL_MODEL_CANCELLED",
+    });
+    assert.equal(attempts, 1);
+  }
+
+  // 3) stop() during initial attempt (stopGeneration bumped) must not retry plain
+  {
+    const manager = createManager();
+    let attempts = 0;
+    manager._startWithBinary = async () => {
+      attempts++;
+      await manager.stop();
+      throw new Error("process killed");
+    };
+    await assert.rejects(manager._doStart(tmpFile, { speculativePromptLookup: true }), {
+      code: "LOCAL_MODEL_CANCELLED",
+    });
+    assert.equal(attempts, 1);
+  }
+
+  // 4) stop() during retry port scan must not launch plain retry
+  {
+    const manager = createManager();
+    let attempts = 0;
+    let portScans = 0;
+    manager.findAvailablePort = async () => {
+      portScans++;
+      if (portScans === 2) await manager.stop();
+      return 8220 + portScans;
+    };
+    manager._startWithBinary = async () => {
+      attempts++;
+      throw new Error("error: invalid argument: --spec-type");
+    };
+    await assert.rejects(manager._doStart(tmpFile, { speculativePromptLookup: true }), {
+      code: "LOCAL_MODEL_CANCELLED",
+    });
+    assert.equal(attempts, 1);
+  }
+});

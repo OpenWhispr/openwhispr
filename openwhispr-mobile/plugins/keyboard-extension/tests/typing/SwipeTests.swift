@@ -3,7 +3,8 @@ import Foundation
 extension TypingTests {
   static func runSwipeTests(plugin: URL) {
     runSwipeClassifierTests()
-    for (language, layout) in [(TypingLanguage.english, KeyLayoutKind.qwerty), (.german, .qwertz)] {
+    for language in TypingLanguage.allCases {
+      let layout = language.defaultLayout
       let environment = BenchEnvironment(plugin: plugin, language: language, layout: layout, split: "dev")
       runSwipeDecoderTests(environment)
     }
@@ -58,11 +59,17 @@ extension TypingTests {
     var generator = SeededGenerator(seed: 11)
 
     // Repeated letters, a word along one row, a word that doubles back, umlauts and ß.
-    let words = environment.language == .german
-      ? ["hallo", "schön", "straße", "zwischen", "können", "für"]
-      : ["hello", "people", "there", "were", "letter", "quite"]
+    // Spanish and French: accented letters are swiped over their plain keys, ñ over its own.
+    let words: [String]
+    switch environment.language {
+    case .english: words = ["hello", "people", "there", "were", "letter", "quite"]
+    case .german: words = ["hallo", "schön", "straße", "zwischen", "können", "für"]
+    case .spanish: words = ["hola", "gracias", "también", "mañana", "pequeño", "tiempo"]
+    case .french: words = ["bonjour", "merci", "voilà", "français", "déjà", "aujourd'hui"]
+    }
+    let folding = lexicon.foldsAccents
     for word in words {
-      guard let path = SwipeSimulator.path(for: word, geometry: geometry, noise: 0, generator: &generator) else {
+      guard let path = SwipeSimulator.path(for: word, geometry: geometry, noise: 0, folding: folding, generator: &generator) else {
         check("\(name): \(word) has a path", false)
         continue
       }
@@ -82,8 +89,8 @@ extension TypingTests {
         ))
       }
       for word in decoder.decode(path: path, limit: 5) {
-        let known = lexicon.ids(forKey: TypingLexicon.key(of: word)).contains { lexicon.word($0) == word }
-        if !known || TypingLexicon.key(of: word).count < 2 { onlyWords = false }
+        let known = lexicon.ids(forKey: lexicon.key(of: word)).contains { lexicon.word($0) == word }
+        if !known || lexicon.key(of: word).count < 2 { onlyWords = false }
       }
     }
     check("\(name): a swipe only ever gives lexicon words", onlyWords)
@@ -92,7 +99,7 @@ extension TypingTests {
       path: [CGPoint(x: -400, y: -400), CGPoint(x: -300, y: -400)]
     ).isEmpty)
     check("\(name): asking for one word gives one", decoder.decode(
-      path: SwipeSimulator.path(for: words[0], geometry: geometry, noise: 0, generator: &generator) ?? [], limit: 1
+      path: SwipeSimulator.path(for: words[0], geometry: geometry, noise: 0, folding: folding, generator: &generator) ?? [], limit: 1
     ).count == 1)
   }
 }

@@ -2,8 +2,10 @@ const fs = require("fs");
 const fsPromises = require("fs").promises;
 const path = require("path");
 const { spawn } = require("child_process");
+const { pipeline } = require("node:stream/promises");
 const debugLogger = require("./debugLogger");
 const { runSystemTar } = require("./systemTar");
+const { removeExtractDir, resetExtractDir } = require("./extractDirReset");
 const { downloadFile, createDownloadSignal, checkDiskSpace } = require("./downloadUtils");
 const { resolveBinaryPath, gracefulStopProcess } = require("../utils/serverUtils");
 const { getModelsDirForService } = require("./modelDirUtils");
@@ -127,6 +129,11 @@ class DiarizationManager {
     const modelsDir = this.getModelsDir();
     await fsPromises.mkdir(modelsDir, { recursive: true });
 
+    const segArchivePath = path.join(modelsDir, `${SEGMENTATION_DIR}.tar.bz2`);
+    const segModelPath = path.join(modelsDir, SEGMENTATION_ONNX);
+    // A previous run may have quit after moving the model but before deleting its archive.
+    if (fs.existsSync(segModelPath)) await fsPromises.unlink(segArchivePath).catch(() => {});
+
     const modelsReady = this.isModelDownloaded();
     const vadReady = this.isVadModelDownloaded();
 
@@ -148,9 +155,6 @@ class DiarizationManager {
 
     try {
       // Download segmentation model (tar.bz2)
-      const segArchivePath = path.join(modelsDir, `${SEGMENTATION_DIR}.tar.bz2`);
-      const segModelPath = path.join(modelsDir, SEGMENTATION_ONNX);
-
       if (!fs.existsSync(segModelPath)) {
         await downloadFile(SEGMENTATION_MODEL_URL, segArchivePath, {
           timeout: 600000,
@@ -222,7 +226,7 @@ class DiarizationManager {
           });
         } catch (error) {
           if (error.isAbort) {
-            throw new Error("Download interrupted by user");
+            throw new Error("Download interrupted by user", { cause: error });
           }
           debugLogger.warn("Silero VAD model download failed", {
             error: error.message,
@@ -239,7 +243,7 @@ class DiarizationManager {
       return { success: true, path: modelsDir };
     } catch (error) {
       if (error.isAbort) {
-        throw new Error("Download interrupted by user");
+        throw new Error("Download interrupted by user", { cause: error });
       }
       if (progressCallback) {
         progressCallback({ type: "error", error: error.message });
@@ -250,18 +254,40 @@ class DiarizationManager {
     }
   }
 
+  // Unpacks into an emptied directory beside the models and moves its top-level
+  // files and directories into destDir. System tar follows links it finds on disk, so
+  // it never runs over destDir itself or over what an earlier attempt left behind.
   async _extractTarBz2(archivePath, destDir) {
+    const extractDir = path.join(destDir, "temp-extract-diarization");
     try {
-      await this._runSystemTar(archivePath, destDir);
-      return;
-    } catch (err) {
-      debugLogger.debug("System tar failed, falling back to JS extraction", {
-        error: err.message,
+      await resetExtractDir(extractDir);
+      try {
+        await this._runSystemTar(archivePath, extractDir);
+      } catch (err) {
+        debugLogger.debug("System tar failed, falling back to JS extraction", {
+          error: err.message,
+        });
+        await resetExtractDir(extractDir);
+        const { extractBzip2Tar } = require("./bzip2Tar");
+        await extractBzip2Tar(archivePath, extractDir);
+      }
+
+      for (const entry of await fsPromises.readdir(extractDir)) {
+        const from = path.join(extractDir, entry);
+        const stat = await fsPromises.lstat(from);
+        if (!stat.isDirectory() && !stat.isFile()) continue;
+        const to = path.join(destDir, entry);
+        await removeExtractDir(to);
+        await fsPromises.rename(from, to);
+      }
+    } finally {
+      await removeExtractDir(extractDir).catch((cleanupError) => {
+        debugLogger.warn("Could not remove diarization extract directory", {
+          extractDir,
+          error: cleanupError.message,
+        });
       });
     }
-
-    const { extractBzip2Tar } = require("./bzip2Tar");
-    await extractBzip2Tar(archivePath, destDir);
   }
 
   _runSystemTar(archivePath, destDir) {
@@ -569,20 +595,20 @@ class DiarizationManager {
     const inputWavPath = path.join(tempDir, `ow-diarize-${runId}-input.wav`);
     const wavPath = path.join(tempDir, `ow-diarize-${runId}.wav`);
 
-    // Stream: write 44-byte WAV header, then pipe raw PCM — avoids loading entire file into memory
     const header = this._createWavHeader(stat.size, inputSampleRate, 1);
-    await new Promise((resolve, reject) => {
-      const out = fs.createWriteStream(inputWavPath);
-      out.write(header);
-      const pcmStream = fs.createReadStream(rawPcmPath);
-      pcmStream.pipe(out);
-      out.on("finish", resolve);
-      out.on("error", reject);
-      pcmStream.on("error", reject);
-    });
-
     try {
+      await pipeline(
+        fs.createReadStream(rawPcmPath),
+        async function* (pcm) {
+          yield header;
+          yield* pcm;
+        },
+        fs.createWriteStream(inputWavPath, { mode: 0o600 })
+      );
       await convertToWav(inputWavPath, wavPath, { sampleRate: 16000, channels: 1 });
+    } catch (error) {
+      await fsPromises.unlink(wavPath).catch(() => {});
+      throw error;
     } finally {
       await fsPromises.unlink(inputWavPath).catch(() => {});
     }

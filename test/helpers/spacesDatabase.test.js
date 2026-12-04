@@ -3849,6 +3849,39 @@ test("a pulled delete leaves other accounts' notes unforked and undeleted", (t) 
   assert.ok(!result.noteIds.includes(theirs.id));
 });
 
+test("relocating a revoked folder leaves other accounts' notes unforked and undeleted", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const folder = db.createFolder("Shared device").folder;
+  db.markFolderSynced(folder.id, "cloud-shared-device-relocate");
+  const theirsDirty = syncedNote(db, "TheirsDirty", folder.id, {
+    sync_status: "pending",
+    account_id: "other-account",
+  });
+  const theirsClean = syncedNote(db, "TheirsClean", folder.id, { account_id: "other-account" });
+  const mine = syncedNote(db, "MineDirty", folder.id, { sync_status: "pending" });
+
+  const result = db.relocateRevokedFolder(folder.id, db.getPrivateSpaceId(), false);
+
+  assert.equal(result.success, true);
+  assert.deepEqual(
+    result.relocatedNotes.map((note) => note.title),
+    [mine.title]
+  );
+  assert.ok(!result.deletedNoteIds.includes(theirsClean.id));
+  assert.deepEqual(
+    result.releasedNotes.map((note) => note.id).sort(),
+    [theirsDirty.id, theirsClean.id].sort()
+  );
+  for (const theirs of [theirsDirty, theirsClean]) {
+    const released = rawNote(db, theirs.id);
+    assert.equal(released.folder_id, null);
+    assert.equal(released.account_id, "other-account");
+    assert.equal(released.client_note_id, theirs.client_note_id);
+    assert.equal(released.cloud_id, theirs.cloud_id);
+  }
+});
+
 test("a pulled folder delete needs no Private space to keep unsent notes", (t) => {
   const db = createDb(t);
   if (!db) return;

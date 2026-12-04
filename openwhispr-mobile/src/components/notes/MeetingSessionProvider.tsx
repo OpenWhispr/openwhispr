@@ -3,7 +3,7 @@ import type React from 'react';
 import * as FileSystem from 'expo-file-system/legacy';
 import { notesRepository } from '@/data';
 import type { Note } from '@/data/types';
-import { LiveMeetingNoteContext } from '@/components/notes/liveMeetingNote';
+import { LiveMeetingNoteContext, MeetingOpenContext } from '@/components/notes/liveMeetingNote';
 import { useAudioRecording } from '@/hooks/useAudioRecording';
 import {
   useCloudMeeting,
@@ -14,6 +14,7 @@ import { useMeetingLiveActivity, type MeetingActivityPhase } from '@/hooks/useMe
 import { useMeetingRecorderHealth } from '@/hooks/useMeetingRecorderHealth';
 import type { buildCalendarMeetingContext } from '@/lib/calendar/meetingContext';
 import { alertMeetingStartFailed } from '@/lib/alerts';
+import { MEETING_NOTE_UNAVAILABLE } from '@/lib/notes/meetingNote';
 import { canTransition } from '@/lib/diarization/transcriptionStatus';
 import {
   alertCloudMeetingCapture,
@@ -44,6 +45,11 @@ export interface MeetingStartInput {
   folderId?: number;
   spaceId?: number;
   context: ReturnType<typeof buildCalendarMeetingContext> | null;
+  /**
+   * A meeting note that exists but hasn't been recorded (opened from Coming up): the meeting
+   * records into it instead of creating one. Its own calendar context stands.
+   */
+  noteId?: number;
 }
 
 export interface MeetingSession {
@@ -121,6 +127,10 @@ export function MeetingSessionProvider({
 
   const updateNote = useNotesStore((s) => s.updateNote);
   const createMeetingNote = useNotesStore((s) => s.createMeetingNote);
+  const beginMeetingInNote = useNotesStore((s) => s.beginMeetingInNote);
+  // Whether the live meeting records into a note the user made beforehand, which a refused start
+  // must leave in place rather than delete.
+  const existingNoteRef = useRef(false);
   const transitionStatus = useNotesStore((s) => s.transitionStatus);
   const deleteNote = useNotesStore((s) => s.deleteNote);
   const runMeetingPipeline = useNotesStore((s) => s.runMeetingPipeline);
@@ -254,6 +264,7 @@ export function MeetingSessionProvider({
     lastSavedRawNotesRef.current = note.content;
     noteIdRef.current = note.id;
     setNoteId(note.id);
+    existingNoteRef.current = input.noteId != null;
     meetingStartedAtRef.current = Date.now();
     expectedSpeakerCountRef.current = input.expectedSpeakerCount;
     accountFenceRef.current = captureMeetingAccount();
@@ -282,14 +293,25 @@ export function MeetingSessionProvider({
       const context = input.context;
       let note: Note;
       try {
-        note = createMeetingNote({
-          folderId: input.folderId,
-          spaceId: input.spaceId,
-          expectedSpeakerCount: input.expectedSpeakerCount,
-          calendarEventId: context?.calendarEventId ?? null,
-          title: context?.title ?? null,
-          participants: context?.participants ?? null,
-        });
+        const created =
+          input.noteId != null
+            ? beginMeetingInNote(input.noteId, {
+                expectedSpeakerCount: input.expectedSpeakerCount,
+              })
+            : createMeetingNote({
+                folderId: input.folderId,
+                spaceId: input.spaceId,
+                expectedSpeakerCount: input.expectedSpeakerCount,
+                calendarEventId: context?.calendarEventId ?? null,
+                title: context?.title ?? null,
+                participants: context?.participants ?? null,
+              });
+        if (!created) {
+          await recording.cancelRecording().catch(Sentry.captureException);
+          alertMeetingStartFailed(MEETING_NOTE_UNAVAILABLE);
+          return false;
+        }
+        note = created;
       } catch (error) {
         Sentry.captureException(error, {
           tags: {
@@ -336,15 +358,27 @@ export function MeetingSessionProvider({
     const context = input.context;
     let note: Note;
     try {
-      note = createMeetingNote({
-        folderId: input.folderId,
-        spaceId: input.spaceId,
-        expectedSpeakerCount: input.expectedSpeakerCount,
-        calendarEventId: context?.calendarEventId ?? null,
-        title: context?.title ?? null,
-        participants: context?.participants ?? null,
-        diarizationEnabled: false, // cloud realtime returns a flat transcript (no speakers)
-      });
+      // Cloud realtime returns a flat transcript (no speakers).
+      const created =
+        input.noteId != null
+          ? beginMeetingInNote(input.noteId, {
+              expectedSpeakerCount: input.expectedSpeakerCount,
+              diarizationEnabled: false,
+            })
+          : createMeetingNote({
+              folderId: input.folderId,
+              spaceId: input.spaceId,
+              expectedSpeakerCount: input.expectedSpeakerCount,
+              calendarEventId: context?.calendarEventId ?? null,
+              title: context?.title ?? null,
+              participants: context?.participants ?? null,
+              diarizationEnabled: false,
+            });
+      if (!created) {
+        alertMeetingStartFailed(MEETING_NOTE_UNAVAILABLE);
+        return false;
+      }
+      note = created;
     } catch (error) {
       Sentry.captureException(error, {
         tags: {
@@ -395,6 +429,46 @@ export function MeetingSessionProvider({
       });
     }
   };
+  // A refused start in a note made beforehand: it goes back to waiting for its recording. Never
+  // throws, for the same reason as failNoteSafely.
+  const resetNoteToUnrecorded = (id: number): void => {
+    try {
+      if (notesRepository.getTranscriptionStatus(id) === 'recording') transitionStatus(id, 'idle');
+    } catch (resetError) {
+      Sentry.captureException(resetError, {
+        tags: { feature: 'meeting-session', operation: 'reset_unrecorded_note' },
+      });
+      failNoteSafely(id);
+    }
+  };
+  // A finish that captured nothing. A note made beforehand (from Coming up) goes back to waiting
+  // for its recording, so Record meeting can try again: a failed note without audio could only
+  // offer a Retry with nothing to retry. Any other note is marked failed. Never throws.
+  const failOrReleaseNote = (
+    id: number,
+    existingNote: boolean,
+    fence: MeetingAccountFence | null,
+  ): void => {
+    let release = false;
+    try {
+      release =
+        existingNote &&
+        isOwnAccount(fence) &&
+        notesRepository.getTranscriptionStatus(id) === 'recording' &&
+        !notesRepository.getNoteById(id)?.sourceFile &&
+        notesRepository.getSegments(id).length === 0;
+    } catch (readError) {
+      Sentry.captureException(readError, {
+        tags: { feature: 'meeting-session', operation: 'read_unrecorded_note' },
+      });
+    }
+    if (!release) {
+      failNoteSafely(id);
+      return;
+    }
+    resetNoteToUnrecorded(id);
+    alertMeetingStartFailed('Nothing was recorded. Tap Record meeting to try again.');
+  };
   // Reports a failed finish as a fixed message and a code: the error itself can carry a file path.
   const reportFinishFailure = (message: string, error: unknown): void => {
     Sentry.captureMessage(message, {
@@ -406,6 +480,7 @@ export function MeetingSessionProvider({
   const finish = async (onCaptureStopped: () => void): Promise<void> => {
     const finishingNoteId = noteIdRef.current;
     const finishingSpeakerCount = expectedSpeakerCountRef.current;
+    const finishingExistingNote = existingNoteRef.current;
     const generation = generationRef.current;
     const fence = accountFenceRef.current;
     // After any await below, the session may have moved on without this finish.
@@ -425,7 +500,9 @@ export function MeetingSessionProvider({
       onCaptureStopped();
       if (!uri || finishingNoteId == null) {
         saveRawNotesNow();
-        if (finishingNoteId != null) failNoteSafely(finishingNoteId);
+        if (finishingNoteId != null) {
+          failOrReleaseNote(finishingNoteId, finishingExistingNote, fence);
+        }
         settleIdle();
         return;
       }
@@ -451,7 +528,9 @@ export function MeetingSessionProvider({
       setFinishedNoteId(finishingNoteId);
       alertIfPartialCapture(coverage);
     } catch (error) {
-      if (finishingNoteId != null) failNoteSafely(finishingNoteId);
+      if (finishingNoteId != null) {
+        failOrReleaseNote(finishingNoteId, finishingExistingNote, fence);
+      }
       reportFinishFailure('meeting-local-finish-failed', error);
       settleIdle();
     }
@@ -468,6 +547,7 @@ export function MeetingSessionProvider({
       elapsedMs,
     );
     const finishingNoteId = noteIdRef.current;
+    const finishingExistingNote = existingNoteRef.current;
     const hadError = cloudMeeting.status === 'error';
     const { interruptions, reconnects, droppedSeconds } = cloudMeeting;
     const generation = generationRef.current;
@@ -494,7 +574,7 @@ export function MeetingSessionProvider({
       // A failed session with nothing transcribed and no recording shouldn't become a done,
       // empty note. With a recording the store tries the file and decides done or failed.
       if (hadError && result.utterances.length === 0 && !result.recordingUri) {
-        failNoteSafely(finishingNoteId);
+        failOrReleaseNote(finishingNoteId, finishingExistingNote, fence);
         settleIdle();
         return;
       }
@@ -532,7 +612,7 @@ export function MeetingSessionProvider({
     } catch (error) {
       if (finishingNoteId != null) {
         if (!recordingLinked) await linkManagedRecording(finishingNoteId);
-        failNoteSafely(finishingNoteId);
+        failOrReleaseNote(finishingNoteId, finishingExistingNote, fence);
       }
       reportFinishFailure('meeting-finalize-failed', error);
       settleIdle();
@@ -565,7 +645,8 @@ export function MeetingSessionProvider({
     handledStartFailureRef.current = failure;
     const id = noteIdRef.current;
     const fence = accountFenceRef.current;
-    const keepNote = rawNotesRef.current.trim() !== '';
+    const existingNote = existingNoteRef.current;
+    const keepNote = existingNote || rawNotesRef.current.trim() !== '';
     // Before the session lets go of the note: the debounce stops with the meeting.
     if (keepNote) saveRawNotesNow();
     // First, so the store no longer refuses to delete the live meeting's note.
@@ -575,7 +656,10 @@ export function MeetingSessionProvider({
     // or the launch repair would link it to a kept note for a Retry the org refuses again.
     FileSystem.deleteAsync(meetingRecordingUri(id), { idempotent: true }).catch(() => undefined);
     // Another account's note is never deleted from here, and nothing about it is shown.
-    if (keepNote || !isOwnAccount(fence)) {
+    if (existingNote && isOwnAccount(fence)) {
+      // The note was there before the meeting: it goes back to waiting for a recording.
+      resetNoteToUnrecorded(id);
+    } else if (keepNote || !isOwnAccount(fence)) {
       failNoteSafely(id);
     } else {
       try {
@@ -761,7 +845,9 @@ export function MeetingSessionProvider({
   return (
     <MeetingSessionContext.Provider value={value}>
       <LiveMeetingNoteContext.Provider value={liveMeetingNoteId}>
-        {children}
+        <MeetingOpenContext.Provider value={phase !== 'idle'}>
+          {children}
+        </MeetingOpenContext.Provider>
       </LiveMeetingNoteContext.Provider>
     </MeetingSessionContext.Provider>
   );

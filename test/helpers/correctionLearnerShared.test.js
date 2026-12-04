@@ -1,4 +1,5 @@
 const { withDevicePolicy } = require("./harness/devicePolicy");
+const { createSessionOwners } = require("./harness/sessionOwners");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -17,6 +18,7 @@ const { createRendererServer, installBrowserGlobals } = require("../lib/renderer
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const originalLoad = Module._load;
 const handlers = new Map();
+const sessionOwners = createSessionOwners();
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-dictionary-hints-"));
 let tokenState = { token: null, generation: 0 };
 
@@ -30,11 +32,18 @@ const electronStub = {
     requestSingleInstanceLock: () => true,
   },
   ipcMain: {
-    handle: (channel, fn) => handlers.set(channel, fn),
+    handle: (channel, fn) =>
+      handlers.set(
+        channel,
+        sessionOwners.trusting(channel, fn, () => tokenState.token)
+      ),
     on: () => {},
     removeHandler: () => {},
   },
-  net: { fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }) },
+  net: {
+    fetch: async (url, init) =>
+      sessionOwners.answer(url, init) ?? { ok: true, status: 200, json: async () => ({}) },
+  },
   BrowserWindow: class BrowserWindow {
     static getAllWindows() {
       return [];

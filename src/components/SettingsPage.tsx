@@ -42,10 +42,10 @@ import {
 } from "./icons";
 import { useAuth } from "../hooks/useAuth";
 import { resetForAccountChange as resetChatForAccountChange } from "../stores/chatTurnStore";
-import { AUTH_URL, signOut } from "../lib/auth";
+import { AUTH_URL, signOut, signOutDeletedAccount } from "../lib/auth";
 import { deleteAccount } from "../lib/accountDeletionRequest";
-import { executeAccountDeletion } from "../lib/accountDeletionFlow";
-import { getValidatedAuthGeneration } from "../lib/authRequestContext";
+import { executeAccountDeletion, reloadAfterAccountDeletion } from "../lib/accountDeletionFlow";
+import { getBoundSessionGeneration, getValidatedAuthGeneration } from "../lib/authRequestContext";
 import { checkoutErrorDescriptionKey } from "../lib/billingPortalError";
 import { useBillingPortal } from "../hooks/useBillingPortal";
 import { usePersonalPlanBilling } from "../hooks/usePersonalPlanBilling";
@@ -85,7 +85,13 @@ import { ProviderTabs } from "./ui/ProviderTabs";
 import { HotkeyListInput } from "./ui/HotkeyListInput";
 import { useHotkeyRegistration } from "../hooks/useHotkeyRegistration";
 import { useHotkeyModeInfo } from "../hooks/useHotkeyModeInfo";
-import { useLocalStorage } from "../hooks/useLocalStorage";
+import {
+  AGENT_LLM_TABS,
+  LLM_TABS,
+  SPEECH_TABS,
+  type LlmTab,
+  type SpeechTab,
+} from "../stores/settingsNavigationStore";
 import { validateHotkeyForSlot } from "../utils/hotkeyValidation";
 import { getPlatform, getCachedPlatform } from "../utils/platform";
 import { formatHotkeyLabel } from "../utils/hotkeys";
@@ -207,6 +213,10 @@ interface SettingsPageProps {
   onNavigateToSection?: (section: SettingsSectionType, subTab?: string) => void;
   /** When a legacy section ID was used (e.g. `meetings`), land on the matching sub-tab. */
   initialSubTab?: string;
+  speechTab?: SpeechTab;
+  onSpeechTabChange?: (tab: SpeechTab) => void;
+  llmTab?: LlmTab;
+  onLlmTabChange?: (tab: LlmTab) => void;
   /** Takes the user to a teamspace in Notes (owned by the control panel, which closes Settings). */
   onOpenTeamspace?: (localSpaceId: number) => void;
   /** Which plan Plans & Billing shows; owned by the modal so a link can name it. */
@@ -914,32 +924,42 @@ function AiModelsSection({ useCleanupModel, setUseCleanupModel, toast }: AiModel
   );
 }
 
-type SpeechTab = "dictation" | "noteRecording" | "upload";
-type LlmTab =
-  | "dictationCleanup"
-  | "dictationAgent"
-  | "dictationTranslation"
-  | "noteFormatting"
-  | "chatIntelligence";
-
-const SPEECH_TABS: SpeechTab[] = ["dictation", "noteRecording", "upload"];
-const LLM_TABS: LlmTab[] = [
-  "dictationCleanup",
-  "dictationAgent",
-  "dictationTranslation",
-  "noteFormatting",
-  "chatIntelligence",
-];
-const AGENT_LLM_TABS = new Set<LlmTab>(["dictationAgent", "chatIntelligence"]);
-
-function useSubTab<T extends string>(storageKey: string, options: readonly T[], initial?: T) {
-  const [tab, setTab] = useLocalStorage<T>(storageKey, initial ?? options[0]);
+function useSubTab<T extends string>(
+  storageKey: string,
+  options: readonly T[],
+  initial?: T,
+  controlled?: T,
+  onSelect?: (tab: T) => void
+) {
+  const isControlled = controlled !== undefined && onSelect !== undefined;
+  const [localTab, setLocalTab] = useState<T>(() => {
+    if (isControlled) return options[0];
+    try {
+      const stored = localStorage.getItem(storageKey);
+      if (stored !== null) return JSON.parse(stored) as T;
+    } catch {
+      // fall through to default
+    }
+    return initial ?? options[0];
+  });
+  const setUncontrolledTab = useCallback(
+    (next: T) => {
+      setLocalTab(next);
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch (error) {
+        console.error(`Error setting localStorage key "${storageKey}":`, error);
+      }
+    },
+    [storageKey]
+  );
   useEffect(() => {
-    if (initial && initial !== tab) setTab(initial);
+    if (!isControlled && initial && initial !== localTab) setUncontrolledTab(initial);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initial]);
-  const safeTab = options.includes(tab) ? tab : options[0];
-  return [safeTab, setTab] as const;
+  }, [initial, isControlled]);
+  const rawTab = isControlled ? controlled : localTab;
+  const safeTab = options.includes(rawTab) ? rawTab : options[0];
+  return [safeTab, isControlled ? onSelect : setUncontrolledTab] as const;
 }
 
 function VADLabelWithInfo({ label, description }: { label: string; description: string }) {
@@ -1004,17 +1024,27 @@ export function AccountAvatar({ image, name }: { image?: string | null; name: st
 
 function SpeechToTextTabs({
   initialTab,
+  selectedTab,
+  onSelectTab,
   renderDictation,
   renderNoteRecording,
   renderUpload,
 }: {
   initialTab?: SpeechTab;
+  selectedTab?: SpeechTab;
+  onSelectTab?: (tab: SpeechTab) => void;
   renderDictation: () => React.ReactNode;
   renderNoteRecording: () => React.ReactNode;
   renderUpload: () => React.ReactNode;
 }) {
   const { t } = useTranslation();
-  const [tab, setTab] = useSubTab<SpeechTab>("settings.speechToTextTab", SPEECH_TABS, initialTab);
+  const [tab, setTab] = useSubTab<SpeechTab>(
+    "settings.speechToTextTab",
+    SPEECH_TABS,
+    initialTab,
+    selectedTab,
+    onSelectTab
+  );
 
   const subTabs = [
     { id: "dictation", name: t("settingsPage.speechToText.tabs.dictation") },
@@ -1052,6 +1082,8 @@ function SpeechToTextTabs({
 
 function LlmsTabs({
   initialTab,
+  selectedTab,
+  onSelectTab,
   renderDictationCleanup,
   renderDictationAgent,
   renderDictationTranslation,
@@ -1059,6 +1091,8 @@ function LlmsTabs({
   renderChatIntelligence,
 }: {
   initialTab?: LlmTab;
+  selectedTab?: LlmTab;
+  onSelectTab?: (tab: LlmTab) => void;
   renderDictationCleanup: () => React.ReactNode;
   renderDictationAgent: () => React.ReactNode;
   renderDictationTranslation: () => React.ReactNode;
@@ -1070,7 +1104,13 @@ function LlmsTabs({
   const visibleTabIds = agentAllowed
     ? LLM_TABS
     : LLM_TABS.filter((tabId) => !AGENT_LLM_TABS.has(tabId));
-  const [tab, setTab] = useSubTab<LlmTab>("settings.llmsTab", visibleTabIds, initialTab);
+  const [tab, setTab] = useSubTab<LlmTab>(
+    "settings.llmsTab",
+    visibleTabIds,
+    initialTab,
+    selectedTab,
+    onSelectTab
+  );
 
   const subTabs = [
     { id: "dictationCleanup", name: t("settingsPage.llms.tabs.dictationCleanup") },
@@ -1180,6 +1220,10 @@ export default function SettingsPage({
   activeSection = "general",
   onNavigateToSection,
   initialSubTab,
+  speechTab,
+  onSpeechTabChange,
+  llmTab,
+  onLlmTabChange,
   onOpenTeamspace,
   billingRequest = PERSONAL_BILLING_REQUEST,
   onBillingRequestChange,
@@ -2137,15 +2181,22 @@ export default function SettingsPage({
           }
         : { kind: proCardKind };
 
+  const deletionGeneration = useRef<number | null>(null);
   const handleDeleteAccount = useCallback(() => {
+    deletionGeneration.current = user?.id ? getBoundSessionGeneration(user.id) : null;
     setEraseDeviceData(false);
     setIsDeleteAccountDialogOpen(true);
-  }, []);
+  }, [user?.id]);
 
   const confirmDeleteAccount = useCallback(async () => {
     const accountId = user?.id;
     const authGeneration = getValidatedAuthGeneration();
-    if (!accountId || authGeneration == null) {
+    if (
+      !accountId ||
+      authGeneration == null ||
+      deletionGeneration.current !== authGeneration ||
+      getBoundSessionGeneration(accountId) !== authGeneration
+    ) {
       showAlertDialog({
         title: t("settingsPage.account.deleteAccount.failedTitle"),
         description: t("settingsPage.account.deleteAccount.failedDescription"),
@@ -2158,6 +2209,7 @@ export default function SettingsPage({
     setIsDeletingAccount(true);
     try {
       const result = await executeAccountDeletion({
+        authGeneration,
         eraseDeviceData,
         dependencies: {
           deleteRemoteAccount: deleteAccount,
@@ -2172,14 +2224,10 @@ export default function SettingsPage({
             }
             syncService.forgetAccount(accountId);
           },
-          clearWorkspaceSessionState: () => syncService.purgeTeamSpacesForSignOut(),
-          signOut,
-          eraseDeviceData: async () => {
-            const cleanup = await window.electronAPI?.cleanupApp();
-            if (!cleanup?.success) {
-              throw new Error(cleanup?.errors?.join(", ") || "Could not erase device data");
-            }
-          },
+          clearWorkspaceSessionState: (generation) =>
+            syncService.purgeTeamSpacesForSignOut(generation),
+          signOut: signOutDeletedAccount,
+          eraseDeviceData: (generation) => window.electronAPI.cleanupApp(generation),
         },
       });
 
@@ -2192,11 +2240,9 @@ export default function SettingsPage({
       });
       // cleanup-app leaves the database closed; only a relaunch reopens it.
       setTimeout(() => {
-        if (eraseDeviceData) {
-          window.electronAPI?.relaunchApp();
-        } else {
-          window.location.reload();
-        }
+        void reloadAfterAccountDeletion(result.signedOutGeneration, eraseDeviceData).catch(
+          (error) => logger.error("Could not reload after account deletion", error, "auth")
+        );
       }, 1000);
     } catch (error) {
       logger.error("Account deletion failed", error, "auth");
@@ -4744,6 +4790,8 @@ EOF`,
                 ? (initialSubTab as SpeechTab | undefined)
                 : undefined
             }
+            selectedTab={speechTab}
+            onSelectTab={onSpeechTabChange}
             renderDictation={() => (
               <div className="space-y-6">
                 <TranscriptionSection
@@ -4805,6 +4853,8 @@ EOF`,
             initialTab={
               activeSection === "llms" ? (initialSubTab as LlmTab | undefined) : undefined
             }
+            selectedTab={llmTab}
+            onSelectTab={onLlmTabChange}
             renderChatIntelligence={() => <ChatAgentSettings />}
             renderDictationCleanup={() => (
               <div className="space-y-6">

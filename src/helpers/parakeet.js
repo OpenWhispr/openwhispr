@@ -12,6 +12,7 @@ const path = require("path");
 const debugLogger = require("./debugLogger");
 const { listSpeechModelInventory } = require("./localTranscriptionModels");
 const { runSystemTar } = require("./systemTar");
+const { removeExtractDir, resetExtractDir } = require("./extractDirReset");
 const {
   downloadFile,
   verifyFileSha256,
@@ -842,8 +843,9 @@ class ParakeetManager {
     const extractDir = path.join(modelsDir, `temp-extract-${modelName}`);
 
     try {
-      if (modelConfig.sha256) await fsPromises.rm(extractDir, { recursive: true, force: true });
-      await fsPromises.mkdir(extractDir, { recursive: true });
+      // Never unpack over what an earlier attempt left behind: system tar follows a
+      // link it finds on disk. If it can't be removed, the attempt fails.
+      await resetExtractDir(extractDir);
       debugLogger.info("Extracting parakeet archive", { archivePath, extractDir });
       assertLocalModelOperation(this);
       await this._runTarExtract(archivePath, extractDir);
@@ -900,14 +902,14 @@ class ParakeetManager {
         throw new Error(`Extracted model is missing required files: ${missing.join(", ")}`);
       }
 
-      await fsPromises.rm(extractDir, { recursive: true, force: true });
-
       debugLogger.info("Parakeet model extracted", { modelName, targetDir });
-    } catch (error) {
-      try {
-        await fsPromises.rm(extractDir, { recursive: true, force: true });
-      } catch {}
-      throw error;
+    } finally {
+      await removeExtractDir(extractDir).catch((cleanupError) => {
+        debugLogger.warn("Could not remove parakeet extract directory", {
+          extractDir,
+          error: cleanupError.message,
+        });
+      });
     }
   }
 
@@ -922,6 +924,8 @@ class ParakeetManager {
       });
     }
 
+    // Start the fallback from an empty directory too, not from what tar left.
+    await resetExtractDir(extractDir);
     try {
       await extractModelArchive(archivePath, extractDir, localModelOperationSignal(this));
     } catch (err) {

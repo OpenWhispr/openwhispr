@@ -5828,6 +5828,8 @@
         "addressHint": "Separa las direcciones con comas.",
         "invalidAddress": "{{address}} no es una dirección de correo completa como nombre@ejemplo.com.",
         "invalidAddressAnnouncement": "Una de las direcciones no es una dirección de correo completa.",
+        "mixedDirectionAddress": "No se puede enviar a {{address}} desde aquí: mezcla texto de derecha a izquierda y de izquierda a derecha, por lo que podría no mostrarse tal como está escrita. Usa otra dirección.",
+        "mixedDirectionAddressAnnouncement": "Una de las direcciones mezcla texto de derecha a izquierda y de izquierda a derecha. Usa otra dirección.",
         "sendsTo": "Se envía a {{addresses}}",
         "missingTo": "Agrega al menos una dirección en Para.",
         "tooManyRecipients": "Un correo puede ir a {{max}} direcciones como máximo, entre Para y CC.",

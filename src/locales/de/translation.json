@@ -6114,6 +6114,8 @@
         "addressHint": "Adressen mit Kommas trennen.",
         "invalidAddress": "{{address}} ist keine vollständige E-Mail-Adresse wie name@example.com.",
         "invalidAddressAnnouncement": "Eine der Adressen ist keine vollständige E-Mail-Adresse.",
+        "mixedDirectionAddress": "Senden an {{address}} ist hier nicht möglich: Die Adresse mischt Text von rechts nach links und von links nach rechts und wird daher eventuell nicht so angezeigt, wie sie geschrieben ist. Verwende eine andere Adresse.",
+        "mixedDirectionAddressAnnouncement": "Eine der Adressen mischt Text von rechts nach links und von links nach rechts. Verwende eine andere Adresse.",
         "sendsTo": "Geht an {{addresses}}",
         "missingTo": "Füge unter „An“ mindestens eine Adresse hinzu.",
         "tooManyRecipients": "Eine E-Mail kann an höchstens {{max}} Adressen gehen, An und Cc zusammen.",

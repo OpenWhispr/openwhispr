@@ -267,10 +267,19 @@ test("Chat navigation exposes the localized waiting marker", async (t) => {
   });
   await (await vite.ssrLoadModule("/i18n.ts")).default.changeLanguage("en");
   const { default: Sidebar } = await vite.ssrLoadModule("/components/ControlPanelSidebar.tsx");
+  const { createSettingsNavigationStore } = await vite.ssrLoadModule(
+    "/stores/settingsNavigationStore.ts"
+  );
   const { renderToStaticMarkup } = require("react-dom/server");
+  const settingsNavigation = createSettingsNavigationStore();
   const render = (chatNeedsAttention) =>
     renderToStaticMarkup(
-      React.createElement(Sidebar, { activeView: "home", upsell: "hide", chatNeedsAttention })
+      React.createElement(Sidebar, {
+        activeView: "home",
+        upsell: "hide",
+        chatNeedsAttention,
+        settingsNavigation,
+      })
     );
   assert.match(render(true), /role="status" aria-label="Waiting for answer"/);
   assert.doesNotMatch(render(false), /role="status"/);

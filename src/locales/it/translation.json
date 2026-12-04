@@ -5776,6 +5776,8 @@
         "addressHint": "Separa gli indirizzi con una virgola.",
         "invalidAddress": "{{address}} non è un indirizzo email completo come nome@esempio.com.",
         "invalidAddressAnnouncement": "Uno degli indirizzi non è un indirizzo email completo.",
+        "mixedDirectionAddress": "Impossibile inviare a {{address}} da qui: mescola testo da destra a sinistra e da sinistra a destra, quindi potrebbe non apparire come è scritto. Usa un altro indirizzo.",
+        "mixedDirectionAddressAnnouncement": "Uno degli indirizzi mescola testo da destra a sinistra e da sinistra a destra. Usa un altro indirizzo.",
         "sendsTo": "Invio a {{addresses}}",
         "missingTo": "Aggiungi almeno un indirizzo in A.",
         "tooManyRecipients": "Un'email può andare al massimo a {{max}} indirizzi, tra A e Cc.",

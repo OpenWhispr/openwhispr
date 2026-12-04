@@ -5754,6 +5754,8 @@
         "addressHint": "多个地址请用逗号分隔。",
         "invalidAddress": "{{address}} 不是完整的电子邮件地址（例如 name@example.com）。",
         "invalidAddressAnnouncement": "有一个地址不是完整的电子邮件地址。",
+        "mixedDirectionAddress": "无法从这里发送到 {{address}}：该地址混合了从右到左和从左到右的文字，可能无法按原样显示。请使用其他地址。",
+        "mixedDirectionAddressAnnouncement": "其中一个地址混合了从右到左和从左到右的文字。请使用其他地址。",
         "sendsTo": "发送至 {{addresses}}",
         "missingTo": "请在收件人中至少添加一个地址。",
         "tooManyRecipients": "一封邮件最多可发送给 {{max}} 个地址（收件人和抄送合计）。",

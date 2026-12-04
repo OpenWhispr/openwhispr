@@ -1152,7 +1152,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       ? KeyRows.swissFrenchLetters(layout: typingSettings.layout)
       : KeyRows.letters(language: typingSettings.language, layout: typingSettings.layout)
   }
-  /// Keys in the widest letter row: ten, or eleven with the German umlaut keys.
+  /// Keys in the widest letter row: ten (Spanish's ñ and AZERTY's m make the home row ten
+  /// too), or eleven with the German umlaut keys.
   private var letterColumns: Int { letterRows.map(\.count).max() ?? 10 }
 
   // Typing help: the lexicon, corrector and session for the typing language. Nil until the
@@ -1568,7 +1569,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       isAgentRecordingActive = KeyboardHandoffProvider.shared.hasAgentJobForCurrentRecording()
       enterRecordingMode()
     } else if !consumedPendingTranscript && !resumeFreshHandoffState() {
-      refreshRecordButton()
+      // Launch can reset shared status before the app starts regenerating.
+      if isAgentGenerating, agentActionMinUpdatedAtMs != nil {
+        enterAgentGenerating()
+      } else {
+        refreshRecordButton()
+      }
     }
     logRecordMarker("viewDidAppear", extra: "consumedPending=\(consumedPendingTranscript)")
     startHandoffObservers()
@@ -2219,8 +2225,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   ///     its cold-start `runAgentAction` replay; the gesture writes the action
   ///     + at-ms twin first (NO recording is started for a regenerate wake).
   private func setupAgentReviewWakeLinks() {
-    guard let regenerateURL = makeReviewWakeURL(intent: "agent-action"),
-          let followUpURL = makeReviewWakeURL(intent: nil) else { return }
+    guard let regenerateURL = makeKeyboardWakeURL(intent: "agent-action"),
+          let followUpURL = makeKeyboardWakeURL(intent: "agent-recording") else { return }
 
     agentReviewRegenerateWakeLink = installWakeLink(url: regenerateURL, over: agentReviewRegenerateButton)
     agentReviewFollowUpWakeLink = installWakeLink(url: followUpURL, over: agentReviewFollowUpButton)
@@ -2244,21 +2250,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     agentReviewFollowUpButton.addGestureRecognizer(followUpPress)
   }
 
-  /// Builds a keyboard-dictation wake URL carrying the host return info. `intent`
-  /// (e.g. "agent-action") lets the app's URL handler route the wake to a
-  /// non-recording path; nil is the normal recording handoff.
-  private func makeReviewWakeURL(intent: String?) -> URL? {
+  private func makeKeyboardWakeURL(intent: String) -> URL? {
     let provider = KeyboardHandoffProvider.shared
     var components = URLComponents(string: "\(Self.appUrlScheme)://keyboard-dictation")!
-    components.queryItems = [URLQueryItem(name: "source", value: "keyboard")]
-    if let intent {
-      components.queryItems?.append(URLQueryItem(name: "intent", value: intent))
-    }
+    components.queryItems = [
+      URLQueryItem(name: "source", value: "keyboard"),
+      URLQueryItem(name: "intent", value: intent)
+    ]
     if let scheme = provider.hostUrlScheme(from: self) {
       components.queryItems?.append(URLQueryItem(name: "returnScheme", value: scheme))
     }
     if let bundle = provider.detectHostBundleID(from: self) {
       components.queryItems?.append(URLQueryItem(name: "hostBundle", value: bundle))
+      if intent == "dictation" { hostIsOwnApp = provider.isContainingAppBundle(bundle) }
     }
     return components.url
   }
@@ -2270,7 +2274,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard gesture.state == .ended,
           agentReviewRegenerateWakeLink?.view.isUserInteractionEnabled == true,
           !agentReviewSessionId.isEmpty else { return }
-    KeyboardHandoffProvider.shared.writeAgentRegenerateAction(sessionId: agentReviewSessionId)
+    let atMs = KeyboardHandoffProvider.shared.writeAgentRegenerateAction(sessionId: agentReviewSessionId)
+    enterAgentRegenerating(minUpdatedAtMs: atMs)
     logRecordMarker("handleRegenerateWakePress", extra: "session=\(agentReviewSessionId)")
   }
 
@@ -2282,6 +2287,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
           agentReviewFollowUpWakeLink?.view.isUserInteractionEnabled == true,
           !agentReviewSessionId.isEmpty else { return }
     KeyboardHandoffProvider.shared.writeAgentFollowUpRequest(sessionId: agentReviewSessionId)
+    KeyboardHandoffProvider.shared.markHandoffIntent(agent: true)
+    isAgentActionInFlight = true
     isAgentRecordingActive = true
     logRecordMarker("handleFollowUpWakePress", extra: "session=\(agentReviewSessionId)")
     hideAgentReviewCard(clearState: false)
@@ -2808,6 +2815,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     if keysChanged {
       typingEngine = nil
       didLoadTypingEngine = false
+      emojiPanel?.language = typingSettings.language
       if didBuildKeyboard { rebuildKeyboard() }
     }
     if barChanged { applySuggestionBarStyle() }
@@ -2846,7 +2854,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     )
     guard let engine = typingEngine else { return nil }
     attachTypingSession(engine.session)
-    suggestionBar.quotes = typingSettings.language == .german ? ("\u{201E}", "\u{201C}") : ("\u{201C}", "\u{201D}")
+    suggestionBar.quotes = typingSettings.language.quotes
     let language = typingSettings.language
     engine.session.emojiForWord = { [weak self] word in
       guard let self, let catalog = self.loadedEmojiCatalog(),
@@ -3323,20 +3331,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     showIssueState(title: "Open OpenWhispr")
   }
 
-  /// The dictation deep link the agent button hands off with when the background
-  /// session isn't ready — identical to the record button's, since the app keys
-  /// the agent path off the presence of keyboard_agent_request, not the URL.
   private func setupAgentLink() {
-    let provider = KeyboardHandoffProvider.shared
-    var components = URLComponents(string: "\(Self.appUrlScheme)://keyboard-dictation")!
-    components.queryItems = [URLQueryItem(name: "source", value: "keyboard")]
-    if let scheme = provider.hostUrlScheme(from: self) {
-      components.queryItems?.append(URLQueryItem(name: "returnScheme", value: scheme))
-    }
-    if let bundle = provider.detectHostBundleID(from: self) {
-      components.queryItems?.append(URLQueryItem(name: "hostBundle", value: bundle))
-    }
-    guard let url = components.url else { return }
+    guard let url = makeKeyboardWakeURL(intent: "agent-recording") else { return }
 
     let hosting = UIHostingController(rootView: DictationLinkView(url: url))
     hosting.view.backgroundColor = .clear
@@ -3396,17 +3392,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let provider = KeyboardHandoffProvider.shared
     provider.storeHostReturnInfo(from: self)
 
-    var components = URLComponents(string: "\(Self.appUrlScheme)://keyboard-dictation")!
-    components.queryItems = [URLQueryItem(name: "source", value: "keyboard")]
-    if let scheme = provider.hostUrlScheme(from: self) {
-      components.queryItems?.append(URLQueryItem(name: "returnScheme", value: scheme))
-    }
-    if let bundle = provider.detectHostBundleID(from: self) {
-      components.queryItems?.append(URLQueryItem(name: "hostBundle", value: bundle))
-      hostIsOwnApp = provider.isContainingAppBundle(bundle)
-    }
-
-    guard let url = components.url else { return }
+    guard let url = makeKeyboardWakeURL(intent: "dictation") else { return }
 
     let hosting = UIHostingController(rootView: DictationLinkView(url: url) { [weak self] openURL in
       self?.openURLAction = openURL
@@ -3487,7 +3473,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       layoutMode == .letters, !isNumberPadShown, let engine = loadedTypingEngine(),
       engine.session.policy.suggests, swipeDecoder != nil,
       let key = keyboardRowsStack.hitTest(point, with: nil) as? KeyButton,
-      let code = key.output?.utf16.first, letterButtonsByCode[code] === key
+      let code = key.output?.utf16.first, code != 0x27, letterButtonsByCode[code] === key
     else { return nil }
     return engine.corrector.geometry.pitch
   }
@@ -3564,7 +3550,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let context = engine.session.nextLetterContext()
     let previous = context.sentenceStart
       ? TypingLexicon.sentenceStart : context.previous.flatMap { engine.lexicon.id(of: $0) }
-    guard let letter = model.letter(at: point, prefix: TypingLexicon.key(of: context.prefix), previousID: previous)
+    guard let letter = model.letter(at: point, prefix: engine.lexicon.key(of: context.prefix), previousID: previous)
     else { return nil }
     return letterButtonsByCode[letter]
   }
@@ -3574,8 +3560,20 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func letterAccents(for letter: Character) -> [Character] {
     KeyRows.accents(
       for: letter,
-      hasDedicatedUmlauts: typingSettings.language == .german && !typingSettings.swissFrenchKeys
+      hasDedicatedUmlauts: typingSettings.language == .german && !typingSettings.swissFrenchKeys,
+      language: typingSettings.swissFrenchKeys ? nil : typingSettings.language
     )
+  }
+
+  /// What holding a symbol key offers: the marks Spanish opens a question or an exclamation
+  /// with, and the quotation marks Spanish and French use.
+  private func symbolAlternates(for output: String) -> [String] {
+    switch (typingSettings.language, output) {
+    case (.spanish, "?"): return ["\u{00BF}"]
+    case (.spanish, "!"): return ["\u{00A1}"]
+    case (.spanish, "\""), (.french, "\""): return ["\u{00AB}", "\u{00BB}"]
+    default: return []
+    }
   }
 
   @objc private func handleAccentHold(_ gesture: UILongPressGestureRecognizer) {
@@ -3630,7 +3628,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func typeAccent(_ text: String) {
     playKeyClick()
     typeText(text)
-    if !isCapsLocked, !isNumberPadShown {
+    if layoutMode != .letters {
+      typedOnSymbolPage = true
+    } else if !isCapsLocked, !isNumberPadShown {
       let shiftStaysOn = fieldCapitalization == .allCharacters
       if shiftStaysOn != isShiftEnabled {
         isShiftEnabled = shiftStaysOn
@@ -3767,8 +3767,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func typingLanguageMenu() -> UIMenu {
-    let languages: [(TypingLanguage, String)] = [(.english, "English"), (.german, "Deutsch")]
-    let layouts: [(KeyLayoutKind, String)] = [(.qwerty, "QWERTY"), (.qwertz, "QWERTZ")]
+    let languages: [(TypingLanguage, String)] = [
+      (.english, "English"), (.german, "Deutsch"), (.spanish, "Español"), (.french, "Français"),
+    ]
+    let layouts: [(KeyLayoutKind, String)] = [(.qwerty, "QWERTY"), (.qwertz, "QWERTZ"), (.azerty, "AZERTY")]
     let hasHelp = typingSettings.typingHelpEnabled
     var languageActions = languages.map { language, title in
       UIAction(title: title, state: hasHelp && language == typingSettings.language ? .on : .off) { [weak self] _ in
@@ -4401,6 +4403,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
           hold.minimumPressDuration = 0.4
           button.addGestureRecognizer(hold)
         }
+      } else {
+        let alternates = symbolAlternates(for: key.output)
+        if !alternates.isEmpty {
+          button.alternates = alternates
+          let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleAccentHold(_:)))
+          hold.minimumPressDuration = 0.4
+          button.addGestureRecognizer(hold)
+        }
       }
       stack.addArrangedSubview(button)
     }
@@ -4444,14 +4454,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       item.topAnchor.constraint(equalTo: rowContainer.topAnchor).isActive = true
       item.bottomAnchor.constraint(equalTo: rowContainer.bottomAnchor).isActive = true
     }
+    let span = isLetters ? CGFloat(keys.arrangedSubviews.count) : 7
     NSLayoutConstraint.activate([
       leadingKey.leadingAnchor.constraint(equalTo: rowContainer.leadingAnchor),
       widthOfKeys(leadingKey, keys: metrics.functionKeys),
       backspace.trailingAnchor.constraint(equalTo: rowContainer.trailingAnchor),
       widthOfKeys(backspace, keys: metrics.functionKeys),
       keys.centerXAnchor.constraint(equalTo: rowContainer.centerXAnchor),
-      // The symbol pages' five keys span seven ten-key widths; letters use their own width.
-      widthOfKeys(keys, keys: 7, gaps: 6, letters: isLetters),
+      // The symbol pages' five keys span seven ten-key widths; letter rows match their key count.
+      widthOfKeys(keys, keys: span, gaps: span - 1, letters: isLetters),
     ])
   }
 
@@ -4613,10 +4624,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     for button in characterButtons {
       guard let output = button.output else { continue }
-      button.setTitle(isShiftEnabled ? output.uppercased() : output, for: .normal)
-      button.titleLabel?.font = isShiftEnabled ? metrics.keycaps.uppercase : metrics.keycaps.lowercase
+      let isLetter = output.first?.isLetter == true
+      button.setTitle(isShiftEnabled && isLetter ? output.uppercased() : output, for: .normal)
+      button.titleLabel?.font = (isShiftEnabled || !isLetter) ? metrics.keycaps.uppercase : metrics.keycaps.lowercase
       button.titleBaselineFromCenter =
-        KeyFont.characterBaseline + (isShiftEnabled ? 0 : metrics.keycaps.lowercaseBaselineShift)
+        KeyFont.characterBaseline + (isShiftEnabled || !isLetter ? 0 : metrics.keycaps.lowercaseBaselineShift)
     }
 
     // Apple changes only the glyph; the key keeps its colour.
@@ -4961,7 +4973,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
          let updatedAtMs = result.updatedAtMs,
          Date().timeIntervalSince1970 * 1000 - updatedAtMs < 600_000 {
         logRecordMarker("viewDidAppear.resumedStatus", extra: "status=agent_ready")
-        showAgentReviewCard(result)
+        guard agentResultSatisfiesAction(result) else {
+          enterAgentGenerating()
+          return true
+        }
+        handleAgentReady(result)
         return true
       }
       provider.clearAgentResult()
@@ -5320,7 +5336,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // the app can recover the handoff when the deep link never reaches JS
       // (cold-launch getInitialURL races deliver null and the tap dies).
       if dictationLinkHosting?.view.isUserInteractionEnabled == true {
-        KeyboardHandoffProvider.shared.markHandoffIntent()
+        isAgentRecordingActive = false
+        KeyboardHandoffProvider.shared.markHandoffIntent(agent: false)
       }
     case .cancelled, .failed:
       setRecordButtonPressed(false)
@@ -5437,7 +5454,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // recording that follows becomes an agent job because the request is set.
       isAgentRecordingActive = true
       logRecordMarker("handleAgentButtonTapped.handoff")
-      provider.markHandoffIntent()
+      provider.markHandoffIntent(agent: true)
     }
   }
 
@@ -5957,6 +5974,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // Capture waits for the page to load.
     direct.attach(to: view)
     let before = direct.state
+    KeyboardHandoffProvider.shared.clearAgentRequest()
+    isAgentRecordingActive = false
     direct.start()
     // A start that changed nothing (the snapshot changed since the pill was drawn, or it failed
     // the same way again) sends no state change: put the pill back rather than leave it dead.
@@ -5974,6 +5993,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     recordButton.removeTarget(self, action: #selector(handleDarwinRecordTapped), for: .touchUpInside)
     recordButton.removeTarget(self, action: #selector(handleStopRecordingTapped), for: .touchUpInside)
 
+    KeyboardHandoffProvider.shared.clearAgentRequest()
+    isAgentRecordingActive = false
     cancelledProcessingJobId = nil
     isRemoteRecordingActive = false
     didRequestStopForCurrentSession = false
@@ -6075,8 +6096,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// instruction and generating a reply. Shows the purple "Writing" pill with a
   /// cancel X and polls for the result.
   private func enterAgentGenerating() {
+    // Reappearing mid-regeneration must retain the action's rejection threshold.
+    if !isAgentGenerating { agentActionMinUpdatedAtMs = nil }
     isAgentGenerating = true
-    agentActionMinUpdatedAtMs = nil
     showAgentWritingState()
     waitForAgentResult()
   }
@@ -6149,17 +6171,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             self.handleAgentReady(result)
             return
           }
-          // Action wait only: the readable result is the pre-action one the app
-          // hasn't rewritten yet. Keep waiting (the app-death/timeout guards
-          // below still apply) rather than treating this as a missing result.
+          // A pre-action result must still reach the timeout check below.
+        } else {
+          // Allow a few ticks for the result write to catch up with the status.
+          if attempts > 8 { self.handleAgentError(detail: nil) }
           return
         }
-        // Status says ready but no readable result; keep polling a few ticks
-        // (Darwin/write races), then give up.
-        if attempts > 8 {
-          self.handleAgentError(detail: nil)
-        }
-        return
       }
 
       if status == "agent_error" {
@@ -7258,10 +7275,13 @@ private struct KeyboardHandoffProvider {
 
   /// Stamped on every Activate tap so the main app can recover the handoff if
   /// the deep link itself never arrives (cold-launch getInitialURL race).
-  func markHandoffIntent() {
+  func markHandoffIntent(agent: Bool) {
     guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
     defaults.removeObject(forKey: cancelRequestedKey)
-    defaults.set(String(Int(Date().timeIntervalSince1970 * 1000)), forKey: handoffIntentAtMsKey)
+    if !agent { defaults.removeObject(forKey: agentRequestKey) }
+    // Keep the tap kind and timestamp together even if launch cleanup drops the request.
+    let stamp = String(Int(Date().timeIntervalSince1970 * 1000))
+    defaults.set(agent ? "agent:" + stamp : stamp, forKey: handoffIntentAtMsKey)
     defaults.synchronize()
     KeyboardLog.echo("MARKER provider.markHandoffIntent")
   }

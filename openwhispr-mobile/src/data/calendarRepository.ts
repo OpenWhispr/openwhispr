@@ -1,10 +1,15 @@
 import { LocalCalendarRepository } from './local/calendarRepository';
 import type { CalendarRepository } from './calendarTypes';
 
-let defaultCalendarRepository: CalendarRepository | null = null;
+let defaultCalendarRepository: LocalCalendarRepository | null = null;
 
 export function getCalendarRepository(): CalendarRepository {
-  defaultCalendarRepository ??= new LocalCalendarRepository();
+  const { useAuthStore } = require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');
+
+  const ownerUserId = useAuthStore.getState().user?.id ?? null;
+  if (defaultCalendarRepository?.ownerUserId !== ownerUserId) {
+    defaultCalendarRepository = new LocalCalendarRepository(undefined, ownerUserId);
+  }
   return defaultCalendarRepository;
 }
 

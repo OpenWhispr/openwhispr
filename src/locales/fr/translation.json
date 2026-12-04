@@ -6142,6 +6142,8 @@
         "addressHint": "Séparez les adresses par des virgules.",
         "invalidAddress": "{{address}} n'est pas une adresse e-mail complète comme nom@exemple.com.",
         "invalidAddressAnnouncement": "L'une des adresses n'est pas une adresse e-mail complète.",
+        "mixedDirectionAddress": "Impossible d'envoyer à {{address}} depuis ici : elle mélange du texte de droite à gauche et de gauche à droite, et risque de ne pas s'afficher telle qu'elle est écrite. Utilisez une autre adresse.",
+        "mixedDirectionAddressAnnouncement": "L'une des adresses mélange du texte de droite à gauche et de gauche à droite. Utilisez une autre adresse.",
         "sendsTo": "Envoi à {{addresses}}",
         "missingTo": "Ajoutez au moins une adresse dans À.",
         "tooManyRecipients": "Un e-mail peut être envoyé à {{max}} adresses au maximum, À et Cc compris.",

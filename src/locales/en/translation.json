@@ -6114,6 +6114,8 @@
         "addressHint": "Separate addresses with commas.",
         "invalidAddress": "{{address}} isn't a full email address like name@example.com.",
         "invalidAddressAnnouncement": "One of the addresses isn't a full email address.",
+        "mixedDirectionAddress": "Can't send to {{address}} from here: it mixes right-to-left and left-to-right text, so it may not appear as written. Use a different address.",
+        "mixedDirectionAddressAnnouncement": "One of the addresses mixes right-to-left and left-to-right text. Use a different address.",
         "sendsTo": "Sends to {{addresses}}",
         "missingTo": "Add at least one address to To.",
         "tooManyRecipients": "An email can go to at most {{max}} addresses, To and Cc together.",

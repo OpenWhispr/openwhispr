@@ -57,6 +57,8 @@ export interface UpsertGoogleCalendarEventInput {
   attendees?: CalendarParticipant[] | null;
   updated?: string | null;
   htmlLink?: string | null;
+  eventType?: string | null;
+  transparency?: string | null;
 }
 
 export interface ReplaceGoogleCalendarEventsWindowInput {

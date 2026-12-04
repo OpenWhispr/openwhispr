@@ -4,6 +4,7 @@ const {
   getEnterpriseAIModel,
   toAzureOpenAIBaseUrl,
 } = require("../../src/helpers/enterpriseAiProviders.js");
+const { bedrockRegion, vertexLocation } = require("../../src/helpers/cloudRegions.js");
 const { mapEnterpriseError } = require("../../src/helpers/enterpriseProviderErrors.js");
 
 const bedrockPrompt = [{ role: "user", content: [{ type: "text", text: "Hello" }] }];
@@ -770,4 +771,87 @@ test("workspace Anthropic resets stream idle timer on raw SSE bytes including pi
   assert.ok(parts.some((part) => part.type === "text-delta" && part.delta === "Done"));
   assert.ok(activityCalls >= sse.length, "every raw SSE frame including ping refreshes activity");
   assert.equal(Number.isNaN(capturedBody.max_tokens), false);
+});
+
+test("Bedrock refuses a region that isn't one before any credential lookup", async () => {
+  for (const region of [
+    "attacker.example/x?",
+    "us-east-1.attacker.example",
+    "us-east-1/",
+    "US-EAST-1",
+    "us-east-1\n",
+    "us-east",
+    "east-1",
+    "us--east-1",
+    "us-east-1-",
+    "us.east-1",
+    "u-east-1",
+    42,
+  ]) {
+    let credentialsRequested = false;
+    await assert.rejects(
+      getEnterpriseAIModel("bedrock", "anthropic.claude-haiku", "", {
+        bedrockRegion: region,
+        managedCredentialProvider: async () => {
+          credentialsRequested = true;
+          return { accessKeyId: "AKIAEXAMPLE", secretAccessKey: "example-secret" };
+        },
+      }),
+      { code: "INVALID_CLOUD_REGION" },
+      JSON.stringify(region)
+    );
+    assert.equal(credentialsRequested, false);
+  }
+});
+
+test("every Bedrock region the settings offer is accepted", async () => {
+  const { BEDROCK_REGIONS } = await import("../../src/utils/bedrockRegions.ts");
+  for (const region of [...BEDROCK_REGIONS, "us-gov-west-1", "us-gov-east-1"]) {
+    assert.equal(bedrockRegion(region), region);
+  }
+  assert.equal(bedrockRegion(undefined), "us-east-1");
+});
+
+// The Bedrock SDK always calls bedrock-runtime.<region>.amazonaws.com, which only the
+// aws and aws-us-gov partitions serve.
+test("Bedrock refuses regions outside the aws and aws-us-gov partitions", () => {
+  for (const region of [
+    "us-iso-east-1",
+    "us-isob-east-1",
+    "eusc-de-east-1",
+    "cn-north-1",
+    "cn-northwest-1",
+  ]) {
+    assert.throws(() => bedrockRegion(region), { code: "INVALID_CLOUD_REGION" }, region);
+  }
+});
+
+test("Vertex refuses a location that isn't one", async () => {
+  for (const location of [
+    "attacker.example/x?",
+    "attacker.example#",
+    "us-central1.attacker.example",
+    "us-central1/",
+    "US-CENTRAL1",
+  ]) {
+    await assert.rejects(
+      getEnterpriseAIModel("vertex", "gemini-2.5-flash", "", {
+        vertexProject: "project",
+        vertexLocation: location,
+      }),
+      { code: "INVALID_CLOUD_REGION" },
+      location
+    );
+  }
+  for (const location of [
+    "us-central1",
+    "northamerica-northeast1",
+    "europe-west12",
+    "global",
+    "eu",
+    "us",
+  ]) {
+    assert.equal(vertexLocation(location), location);
+  }
+  assert.equal(vertexLocation(undefined), "us-central1");
 });

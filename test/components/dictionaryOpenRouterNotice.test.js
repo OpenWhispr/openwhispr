@@ -33,8 +33,8 @@ function textsOf(node, found = []) {
 
 // Mounts DictionaryView under React's client lifecycle, so the settings and
 // enterprise stores update it live; the returned element tree is the boundary.
-// Words come from useSettings (stubbed); the dictation route comes from the
-// real settings store, exactly as the page reads it.
+// Words and the dictation route both come from the real settings store, exactly
+// as the page reads them.
 async function mountDictionary(t) {
   let unmount = async () => {};
   t.after(() => unmount());
@@ -52,15 +52,6 @@ async function mountDictionary(t) {
           return { t, i18n: { language: "en", dir: () => "ltr" } };
         }
         export const initReactI18next = { type: "3rdParty", init() {} };
-      `,
-      "/hooks/useSettings": `
-        export function useSettings() {
-          return {
-            customDictionary: globalThis.__dictionaryWords,
-            updateCustomDictionary() {},
-            snippets: [],
-          };
-        }
       `,
       "/SnippetsView": "export default function SnippetsView() { return null; }",
       "/ui/useToast": "export function useToast() { return { toast() {} }; }",
@@ -90,10 +81,6 @@ async function mountDictionary(t) {
       `,
     },
   });
-  globalThis.__dictionaryWords = [];
-  t.after(() => {
-    delete globalThis.__dictionaryWords;
-  });
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
     "/stores/enterpriseIdentityStore.ts"
@@ -119,9 +106,9 @@ async function mountDictionary(t) {
   };
 
   const notices = async (dictation, words = ["Kubernetes"]) => {
-    globalThis.__dictionaryWords = words;
     await React.act(async () => {
       useSettingsStore.setState({
+        customDictionary: words,
         useLocalWhisper: false,
         cloudTranscriptionMode: "byok",
         transcriptionMode: "providers",

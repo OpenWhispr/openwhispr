@@ -38,6 +38,8 @@ final class HitTargetModel {
   private let codes: [UInt16]
   private let xs: [Double]
   private let ys: [Double]
+  private let hasApostropheKey: Bool
+  private static let apostrophe: UInt8 = 0x27
 
   init(lexicon: TypingLexicon, geometry: KeyGeometry) {
     self.lexicon = lexicon
@@ -46,6 +48,7 @@ final class HitTargetModel {
     codes = keys.map(\.key)
     xs = keys.map { Double($0.value.x) }
     ys = keys.map { Double($0.value.y) }
+    hasApostropheKey = geometry.centresByCode[UInt16(HitTargetModel.apostrophe)] != nil
   }
 
   /// The key whose centre is nearest: what a keyboard without this model types.
@@ -55,7 +58,7 @@ final class HitTargetModel {
 
   /// The letter key a tap means.
   ///
-  /// - prefix: the lower-case key (`TypingLexicon.key`) of the word typed so far; empty at
+  /// - prefix: the key (`lexicon.key(of:)`) of the word typed so far; empty at
   ///   the start of a word; nil when there is no word to go on (right after a digit or a
   ///   symbol), which gives the fixed targets.
   /// - previousID: the lexicon id of the word before, `TypingLexicon.sentenceStart` at the
@@ -73,7 +76,15 @@ final class HitTargetModel {
     // Only letters typed next count: the words that end here are a tap on space instead.
     let under = lexicon.words(under: node), ending = lexicon.terminals(of: node)
     let continuing = lexicon.probability(ofWordsIn: ending.upperBound..<under.upperBound, after: previousID)
-    let total = continuing + parameters.unknownMass
+    // French AZERTY has an apostrophe key among the letters: what it types next are the
+    // elisions that end here ("l" → "l'").
+    var elided = 0.0
+    if hasApostropheKey {
+      for id in ending where lexicon.utf8(id).last == HitTargetModel.apostrophe {
+        elided += lexicon.probability(ofWordsIn: id..<(id + 1), after: previousID)
+      }
+    }
+    let total = continuing + elided + parameters.unknownMass
     guard total > 0 else { return codes[nearest] }
 
     let sigma = parameters.sigma * Double(geometry.pitch)
@@ -88,7 +99,7 @@ final class HitTargetModel {
     for index in codes.indices {
       let squared = squaredDistance(index, x, y)
       guard squared <= reach else { continue }
-      var mass = 0.0
+      var mass = codes[index] == UInt16(HitTargetModel.apostrophe) ? elided : 0.0
       if let child = lexicon.child(of: node, character: codes[index]) {
         mass = lexicon.probability(ofWordsIn: lexicon.words(under: child), after: previousID)
       }

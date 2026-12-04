@@ -30,6 +30,18 @@ EnvironmentManager.prototype.loadEnvironmentVariables = () => {};
 const writeEnvFileAtomic = EnvironmentManager.prototype._writeEnvFileAtomic;
 EnvironmentManager.prototype._writeEnvFileAtomic = async () => {};
 
+test("device erasure only starts signed out and stops new credentials until relaunch", () => {
+  const store = require("../../src/helpers/tokenStore");
+  const active = store.set("synthetic-session");
+  assert.equal(store.beginDeviceErase(active.generation), false);
+  const guest = store.clear();
+  assert.equal(store.beginDeviceErase(active.generation), false);
+  assert.equal(store.beginDeviceErase(guest.generation), true);
+  assert.equal(store.set("late-browser-callback").success, false);
+  assert.equal(store.setIfGeneration("late-rotation", guest.generation).success, false);
+  assert.equal(store.get(), null);
+});
+
 test("manifest entries are unique and complete", () => {
   const seen = { base: new Set(), env: new Set(), storeKey: new Set() };
   for (const k of BYOK_API_KEYS) {
