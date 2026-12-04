@@ -95,3 +95,61 @@ export function forgetResetEmail(): void {
     /* only a convenience */
   }
 }
+
+// A link whose reset went through, so a second copy of its screen shows Password updated rather
+// than an empty form. Root rebuilds the navigator when the new password signs the phone in and
+// reopens this screen with the same token (accountRoute.ts); the copy that saved is gone by then.
+// `signedIn` is null while that sign-in is still running. Kept no longer than the link lives.
+const DONE_KEY = 'android-password-reset-done';
+
+export type ResetDone = { signedIn: boolean | null; email: string | null };
+
+const doneListeners = new Set<() => void>();
+let doneVersion = 0;
+
+export function rememberResetDone(token: string, done: ResetDone, now = Date.now()): void {
+  try {
+    localStorage.setItem(DONE_KEY, JSON.stringify({ token, ...done, at: now }));
+  } catch {
+    /* only a convenience */
+  }
+  doneVersion += 1;
+  doneListeners.forEach((listener) => listener());
+}
+
+export function resetDoneFor(token: string | undefined, now = Date.now()): ResetDone | null {
+  if (!token) return null;
+  try {
+    const raw = localStorage.getItem(DONE_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as {
+      token?: unknown;
+      signedIn?: unknown;
+      email?: unknown;
+      at?: unknown;
+    };
+    if (value.token !== token || typeof value.at !== 'number') return null;
+    if (now - value.at > LINK_LIFETIME_MS) return null;
+    return {
+      signedIn: typeof value.signedIn === 'boolean' ? value.signedIn : null,
+      email: typeof value.email === 'string' ? value.email : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * For useSyncExternalStore: a reopened screen hears when the sign-in it waits on finishes. The
+ * snapshot is a counter, since resetDoneFor builds a new object on every read.
+ */
+export function resetDoneVersion(): number {
+  return doneVersion;
+}
+
+export function subscribeResetDone(listener: () => void): () => void {
+  doneListeners.add(listener);
+  return () => {
+    doneListeners.delete(listener);
+  };
+}

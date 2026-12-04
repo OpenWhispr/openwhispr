@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { KeyboardAvoidingView, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -22,6 +22,10 @@ import {
   forgetResetEmail,
   pendingResetEmail,
   readResetOutcome,
+  rememberResetDone,
+  resetDoneFor,
+  resetDoneVersion,
+  subscribeResetDone,
 } from './passwordReset';
 import { rememberSignInMethod } from './authErrors';
 import { useAuthT } from './strings';
@@ -48,13 +52,26 @@ export function ResetPasswordScreen({
   const t = useAuthT();
   const insets = useSafeAreaInsets();
   const signIn = useAuthStore((state) => state.signIn);
+  const user = useAuthStore((state) => state.user);
   const [email] = useState(() => pendingResetEmail());
-  const [stage, setStage] = useState<Stage>(invalid || !token ? 'expired' : 'form');
+  // Signing in rebuilds the navigator, which reopens this screen for the same link: the copy
+  // that saved is gone, so the outcome lives outside it (passwordReset.ts).
+  useSyncExternalStore(subscribeResetDone, resetDoneVersion);
+  const done = resetDoneFor(token);
+  const [stage, setStage] = useState<Stage>(() =>
+    done ? 'done' : invalid || !token ? 'expired' : 'form',
+  );
   const [password, setPassword] = useState('');
   const [shown, setShown] = useState(false);
   const [tooShort, setTooShort] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [signedIn, setSignedIn] = useState(false);
+  // While the new password's sign-in is still running, go by who is signed in now.
+  const signedIn =
+    done?.signedIn ??
+    (!!done?.email &&
+      !!user &&
+      !user.isAnonymous &&
+      user.email.toLowerCase() === done.email.toLowerCase());
   const mounted = useRef(true);
   useEffect(
     () => () => {
@@ -77,6 +94,11 @@ export function ResetPasswordScreen({
     } catch {
       outcome = { kind: 'network' as const };
     }
+    if (outcome.kind === 'saved') {
+      // Before the sign-in, which unmounts this screen: the link is spent either way.
+      forgetResetEmail();
+      rememberResetDone(token, { signedIn: email ? null : false, email });
+    }
     if (outcome.kind === 'saved' && email) {
       // No second sign-in: the new password signs this phone in.
       try {
@@ -84,19 +106,18 @@ export function ResetPasswordScreen({
       } catch {
         useAuthStore.setState({ isLoading: false });
       }
-      const user = useAuthStore.getState().user;
-      const ok = !!user && !user.isAnonymous && user.email.toLowerCase() === email.toLowerCase();
+      const current = useAuthStore.getState().user;
+      const ok =
+        !!current && !current.isAnonymous && current.email.toLowerCase() === email.toLowerCase();
       if (ok) rememberSignInMethod(email, 'email');
       // The sign-in's own error has nowhere to show here; the success screen says what to do.
       useAuthStore.getState().clearError();
-      if (mounted.current) setSignedIn(ok);
+      rememberResetDone(token, { signedIn: ok, email });
     }
     if (!mounted.current) return;
     setSaving(false);
-    if (outcome.kind === 'saved') {
-      forgetResetEmail();
-      setStage('done');
-    } else if (outcome.kind === 'invalidToken') setStage('expired');
+    if (outcome.kind === 'saved') setStage('done');
+    else if (outcome.kind === 'invalidToken') setStage('expired');
     else if (outcome.kind === 'tooShort') setTooShort(true);
     else
       showToast(
