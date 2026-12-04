@@ -106,13 +106,11 @@ export default function DesktopScreen() {
   return (
     <View className="flex-1 bg-systemGroupedBackground">
       <ScrollView
+        className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={[
-          readableColumn,
-          { flexGrow: 1, paddingHorizontal: 24, paddingTop: 12, paddingBottom: insets.bottom + 16 },
-        ]}
+        contentContainerStyle={[readableColumn, { paddingHorizontal: 24, paddingTop: 12 }]}
       >
-        <View className="flex-1 gap-3">
+        <View className="gap-3">
           <Text className="text-center text-[30px] font-bold leading-9 tracking-tight text-label">
             OpenWhispr works even better on your computer
           </Text>
@@ -124,61 +122,67 @@ export default function DesktopScreen() {
             <DesktopIllustration />
           </View>
         </View>
-
-        <View className="gap-3 pt-2">
-          {canEmail ? (
-            <View className="gap-2">
-              <Pressable
-                testID="desktop-email-button"
-                accessibilityRole="button"
-                accessibilityState={{ disabled: sending || sent, busy: sending }}
-                disabled={sending || sent}
-                onPress={handleEmail}
-                style={({ pressed }) => ({
-                  borderCurve: 'continuous',
-                  opacity: pressed ? 0.85 : 1,
-                })}
-                className="h-[54px] flex-row items-center justify-center gap-2 rounded-[16px] bg-[#111113]"
-              >
-                {sending ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : sent ? (
-                  <>
-                    <SystemIcon name="checkmark" mdName="Check" size={15} color="#FFFFFF" />
-                    <Text className="text-[16px] font-semibold text-white">Email sent</Text>
-                  </>
-                ) : (
-                  <Text className="text-[16px] font-semibold text-white">Email me the link</Text>
-                )}
-              </Pressable>
-              <Text
-                testID="desktop-email-note"
-                className={`text-center text-[12px] ${emailState.kind === 'error' ? 'text-systemRed' : 'text-secondaryLabel'}`}
-              >
-                {emailState.kind === 'error'
-                  ? emailState.message
-                  : sent
-                    ? emailState.email
-                      ? `Sent to ${emailState.email}. Open it on your computer.`
-                      : 'Sent. Open it on your computer.'
-                    : `We'll send it to ${user?.email}`}
-              </Text>
-            </View>
-          ) : null}
-          <Pressable
-            testID="desktop-copy-button"
-            accessibilityRole="button"
-            onPress={handleCopy}
-            hitSlop={6}
-            className="h-11 flex-row items-center justify-center gap-1.5 active:opacity-60"
-          >
-            {copied ? <SystemIcon name="checkmark" mdName="Check" size={14} color="link" /> : null}
-            <Text className="text-[16px] font-semibold text-link">
-              {copied ? 'Link copied' : 'Copy download link'}
-            </Text>
-          </Pressable>
-        </View>
       </ScrollView>
+
+      {/* Outside the scroll view, so the buttons sit above the home indicator on every screen
+          size instead of below the fold: a flex-grown scroll view with automatic insets is
+          taller than the screen by the header's height. */}
+      <View
+        style={[readableColumn, { paddingHorizontal: 24, paddingBottom: insets.bottom + 8 }]}
+        className="gap-1 pt-3"
+      >
+        {canEmail ? (
+          <View className="gap-2">
+            <Pressable
+              testID="desktop-email-button"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: sending || sent, busy: sending }}
+              disabled={sending || sent}
+              onPress={handleEmail}
+              style={({ pressed }) => ({
+                borderCurve: 'continuous',
+                opacity: pressed ? 0.85 : 1,
+              })}
+              className="h-[54px] flex-row items-center justify-center gap-2 rounded-[16px] bg-[#111113]"
+            >
+              {sending ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : sent ? (
+                <>
+                  <SystemIcon name="checkmark" mdName="Check" size={15} color="#FFFFFF" />
+                  <Text className="text-[16px] font-semibold text-white">Email sent</Text>
+                </>
+              ) : (
+                <Text className="text-[16px] font-semibold text-white">Email me the link</Text>
+              )}
+            </Pressable>
+            <Text
+              testID="desktop-email-note"
+              className={`text-center text-[12px] ${emailState.kind === 'error' ? 'text-systemRed' : 'text-secondaryLabel'}`}
+            >
+              {emailState.kind === 'error'
+                ? emailState.message
+                : sent
+                  ? emailState.email
+                    ? `Sent to ${emailState.email}. Open it on your computer.`
+                    : 'Sent. Open it on your computer.'
+                  : `We'll send it to ${user?.email}`}
+            </Text>
+          </View>
+        ) : null}
+        <Pressable
+          testID="desktop-copy-button"
+          accessibilityRole="button"
+          onPress={handleCopy}
+          hitSlop={6}
+          className="h-11 flex-row items-center justify-center gap-1.5 active:opacity-60"
+        >
+          {copied ? <SystemIcon name="checkmark" mdName="Check" size={14} color="link" /> : null}
+          <Text className="text-[16px] font-semibold text-link">
+            {copied ? 'Link copied' : 'Copy download link'}
+          </Text>
+        </Pressable>
+      </View>
     </View>
   );
 }

@@ -31,16 +31,11 @@ import { getAffiliateClientConfig } from '@/lib/affiliateLink';
 import { loadAffiliateOffer, type AffiliateOffer } from '@/lib/affiliateOffer';
 import { AccountCreatorLink, type CreatorOfferResult } from '@/components/AccountCreatorLink';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
+import { CARD_SHADOW } from '@/components/ui/cardShadow';
+import { LaptopWaveIcon } from '@/components/features/desktopLink/LaptopWaveIcon';
 
-// The desktop row stands apart from settings rows: a card with a soft blue lift.
-const DESKTOP_ROW_STYLE = {
-  borderCurve: 'continuous',
-  shadowColor: '#0A66E8',
-  shadowOpacity: 0.12,
-  shadowRadius: 14,
-  shadowOffset: { width: 0, height: 4 },
-  elevation: 3,
-} as const;
+// The desktop row stands apart from settings rows: a card edged with the app's soft shadow.
+const DESKTOP_ROW_STYLE = { ...CARD_SHADOW, borderCurve: 'continuous' } as const;
 
 const MUTED_ICON_BG = iosColor('systemGray2');
 const SHOW_GOOGLE_CALENDAR_INTEGRATION = Platform.OS === 'ios';
@@ -340,13 +335,10 @@ export default function AccountScreen() {
             router.push('/(account)/desktop');
           }}
           style={({ pressed }) => [DESKTOP_ROW_STYLE, { opacity: pressed ? 0.85 : 1 }]}
-          className="mx-4 mb-5 flex-row items-center gap-3.5 rounded-[18px] border border-link/30 bg-secondarySystemGroupedBackground p-3.5"
+          className="mx-4 mb-5 flex-row items-center gap-3.5 rounded-[18px] bg-secondarySystemGroupedBackground p-3.5"
         >
-          <View
-            style={{ borderCurve: 'continuous' }}
-            className="h-[46px] w-[46px] items-center justify-center rounded-[13px] bg-link"
-          >
-            <SystemIcon name="laptopcomputer" mdName="Laptop" size={22} color="#FFFFFF" />
+          <View className="h-[46px] w-[46px] items-center justify-center">
+            <LaptopWaveIcon size={42} />
           </View>
           <View className="min-w-0 flex-1 gap-0.5">
             <Text className="text-[16px] font-semibold text-label">
