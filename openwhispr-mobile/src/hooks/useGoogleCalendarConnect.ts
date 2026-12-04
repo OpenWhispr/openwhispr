@@ -76,6 +76,7 @@ export function useGoogleCalendarConnect(): {
         return false;
       }
 
+      if (useAuthStore.getState().user?.id !== user.id) return false;
       await connectAccount({
         clientId,
         code,

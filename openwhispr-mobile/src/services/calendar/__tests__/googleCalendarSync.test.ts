@@ -24,6 +24,7 @@ const createCalendarRepo = () => {
     db,
     repo: new LocalCalendarRepository(
       db as unknown as ConstructorParameters<typeof LocalCalendarRepository>[0],
+      'user-1',
     ),
   };
 };

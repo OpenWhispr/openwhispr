@@ -256,6 +256,7 @@ export const googleCalendarAccounts = sqliteTable(
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
     googleSubject: text('google_subject').notNull(),
+    ownerUserId: text('owner_user_id'),
     email: text('email'),
     displayName: text('display_name'),
     grantedScopes: text('granted_scopes'),

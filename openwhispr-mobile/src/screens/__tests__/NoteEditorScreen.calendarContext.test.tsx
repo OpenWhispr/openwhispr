@@ -1051,6 +1051,35 @@ describe('NoteEditorScreen recording note', () => {
       expect(fromDesktop.getByLabelText('Start dictation')).toBeTruthy();
     });
 
+    it('hides Record meeting on somebody else’s synced note', () => {
+      mockSegments = [];
+      mockNote = note({
+        transcriptionStatus: 'idle',
+        calendarEventId: JSON.stringify({ calendarId: 'primary', eventId: 'evt-1' }),
+        remoteId: 'r1',
+        ownerUserId: 'another-user',
+      });
+      mockNotesState.notes = [mockNote];
+      const view = render(<NoteEditorScreen />);
+      expect(view.queryByTestId('record-meeting-capsule')).toBeNull();
+      expect(view.getByLabelText('Start dictation')).toBeTruthy();
+    });
+
+    it('only offers to start another meeting once the current one has closed', () => {
+      mockSegments = [];
+      mockNote = note({
+        transcriptionStatus: 'idle',
+        calendarEventId: JSON.stringify({ calendarId: 'primary', eventId: 'evt-1' }),
+      });
+      mockNotesState.notes = [mockNote];
+      mockMeetingSession.open = true;
+      const view = render(<NoteEditorScreen />);
+      expect(view.queryByTestId('record-meeting-capsule')).toBeNull();
+      mockMeetingSession.open = false;
+      view.rerender(<NoteEditorScreen />);
+      expect(view.getByTestId('record-meeting-capsule')).toBeTruthy();
+    });
+
     it('stacks the capsule above the meeting bar while a meeting is open', () => {
       mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
       mockNotesState.notes = [mockNote];

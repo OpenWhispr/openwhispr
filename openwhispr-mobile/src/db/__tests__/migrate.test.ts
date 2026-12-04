@@ -256,6 +256,19 @@ describe('runMigrations — spaces', () => {
     ).not.toThrow();
   });
 
+  it('does not assign legacy calendar connections to the next signed-in user', () => {
+    raw.exec(`
+      CREATE TABLE google_calendar_accounts (id INTEGER PRIMARY KEY, google_subject TEXT NOT NULL);
+      INSERT INTO google_calendar_accounts VALUES (1, 'old');
+    `);
+    const { runMigrations } = loadMigrate();
+    runMigrations();
+    runMigrations();
+    expect(raw.prepare('SELECT owner_user_id FROM google_calendar_accounts').get()).toEqual({
+      owner_user_id: null,
+    });
+  });
+
   it('adds event type and transparency to stored calendar events, leaving old rows included', () => {
     raw.exec(`
       CREATE TABLE google_calendar_events (

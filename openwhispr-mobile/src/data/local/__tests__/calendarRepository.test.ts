@@ -14,6 +14,7 @@ const createCalendarRepo = () => {
     db,
     repo: new LocalCalendarRepository(
       db as unknown as ConstructorParameters<typeof LocalCalendarRepository>[0],
+      'user-1',
     ),
   };
 };
@@ -345,4 +346,26 @@ describe('LocalCalendarRepository', () => {
     expect(db.select().from(googleCalendarEvents).all()).toEqual([]);
     expect(db.select().from(googleCalendarSyncState).all()).toEqual([]);
   });
+});
+
+it('hides legacy connections until reauthorized and keeps them scoped across account switches', () => {
+  const { repo, db } = createCalendarRepo();
+  const legacy = db
+    .insert(googleCalendarAccounts)
+    .values({ googleSubject: 'legacy' })
+    .returning()
+    .get();
+  expect(repo.getAccounts()).toEqual([]);
+  expect(repo.getAccountById(legacy.id)).toBeNull();
+  const claimed = repo.upsertAccount({ googleSubject: 'legacy' });
+  expect(claimed.ownerUserId).toBe('user-1');
+  const other = new LocalCalendarRepository(
+    db as unknown as ConstructorParameters<typeof LocalCalendarRepository>[0],
+    'user-2',
+  );
+  expect(other.getAccounts()).toEqual([]);
+  expect(other.getAccountByGoogleSubject('legacy')).toBeNull();
+  expect(other.getAccountById(claimed.id)).toBeNull();
+  expect(() => other.upsertAccount({ googleSubject: 'legacy' })).toThrow();
+  expect(repo.getAccounts()).toEqual([claimed]);
 });

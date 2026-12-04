@@ -44,6 +44,7 @@ import type { RealtimeUtterance } from '@/services/transcription/realtimeEvents'
 import type { CloudMeetingResult } from '@/hooks/useCloudMeeting';
 import type { AudioWindow } from '@/services/transcription/realtimeReconnect';
 import { assertTransition, canTransition } from '@/lib/diarization/transcriptionStatus';
+import { canRecordIntoMeetingNote } from '@/lib/notes/meetingNote';
 import { formatTranscriptForExport } from '@/lib/diarization/transcriptDisplay';
 import { assignSpeakersToSegments } from '@/lib/diarization/assignSpeakers';
 import { diarizationToTurns, speakerLabelFor } from '@/lib/diarization/diarizationBridge';
@@ -1222,14 +1223,26 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
 
   beginMeetingInNote: (noteId, options) => {
     const note = notesRepository.getNoteById(noteId);
-    if (!note || note.deletedAt != null || note.noteType !== 'meeting') return null;
-    if (notesRepository.getTranscriptionStatus(noteId) !== 'idle') return null;
+    if (
+      !note ||
+      !canRecordIntoMeetingNote(
+        note,
+        useAuthStore.getState().user?.id,
+        note.spaceId == null || note.spaceId === spacesRepository.getPrivateSpace().id,
+        notesRepository.getSegments(noteId).length > 0,
+      )
+    )
+      return null;
     // Privacy follows the mode the meeting is recorded in, as for a meeting started from scratch:
     // a Private-mode meeting is a private note, so one in a team space can't be recorded, and a
     // note made earlier in Cloud mode becomes private (its cloud copy goes) before audio lands.
     if (meetingNoteBlockedByPrivateMode(note)) return null;
-    if (useProcessingModeStore.getState().activeMode === 'private' && note.isPrivate !== 1) {
-      // The local flag is written before the first await, so nothing below can sync the note.
+    const privateMode = useProcessingModeStore.getState().activeMode === 'private';
+    // Only the cloud recorder requests a flat transcript.
+    if (options.diarizationEnabled === false && (privateMode || note.isPrivate === 1)) return null;
+    if (privateMode && note.isPrivate !== 1) {
+      // Remote cleanup can be retried. Require the synchronous local opt-out to have
+      // actually succeeded before continuing, even if the async setter handled an error.
       get()
         .setNotePrivacy(noteId, true)
         .catch((error) => {
@@ -1237,6 +1250,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
             tags: { feature: 'meeting-session', operation: 'privatize_premade_meeting_note' },
           });
         });
+      if (notesRepository.getNoteById(noteId)?.isPrivate !== 1) return null;
     }
     notesRepository.updateNoteMeta(noteId, {
       diarizationEnabled: options.diarizationEnabled === false ? 0 : 1,

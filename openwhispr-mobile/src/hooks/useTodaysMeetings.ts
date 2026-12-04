@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { calendarRepository } from '@/data/calendarRepository';
 import { notesRepository } from '@/data';
 import type { GoogleCalendarAccount, GoogleCalendarEvent } from '@/data/calendarTypes';
-import type { CalendarLinkedNote } from '@/data/types';
+import { useAuthStore } from '@/store/useAuthStore';
 import {
   createMeetingNoteFinder,
   getTodaysCalendarEvents,
@@ -44,7 +44,12 @@ export function useTodaysMeetings(): {
   meetings: TodaysMeeting[];
   now: Date;
 } {
-  const accounts = useGoogleCalendarStore((state) => state.accounts);
+  const userId = useAuthStore((state) => state.user?.id);
+  const storedAccounts = useGoogleCalendarStore((state) => state.accounts);
+  const accounts = useMemo(
+    () => storedAccounts.filter((account) => !!userId && account.ownerUserId === userId),
+    [storedAccounts, userId],
+  );
   const load = useGoogleCalendarStore((state) => state.load);
   const refresh = useGoogleCalendarStore((state) => state.refresh);
   // Notes change when a meeting note is made or deleted, which moves the has-note marker.
@@ -53,12 +58,14 @@ export function useTodaysMeetings(): {
 
   const refreshStale = useCallback(() => {
     const current = useGoogleCalendarStore.getState();
+    if (!userId || userId !== useAuthStore.getState().user?.id) return;
     const at = Date.now();
     for (const account of current.accounts) {
+      if (account.ownerUserId !== userId) continue;
       if (account.status !== 'connected' || current.refreshingAccountIds[account.id]) continue;
       if (isStale(account, at)) refresh(account.id).catch(() => undefined);
     }
-  }, [refresh]);
+  }, [refresh, userId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -95,14 +102,17 @@ export function useTodaysMeetings(): {
     }
   }, [accounts, minute]);
 
-  const [linkedNotes, setLinkedNotes] = useState<CalendarLinkedNote[]>([]);
-  useEffect(() => {
+  const linkedNotes = useMemo(() => {
+    if (!userId || !accounts.length) return [];
     try {
-      setLinkedNotes(notesRepository.getCalendarLinkedNotes());
+      return notesRepository.getCalendarLinkedNotes(userId);
     } catch (error) {
       Sentry.captureException(error, { tags: { feature: 'coming-up' } });
+      return [];
     }
-  }, [notes]);
+    // The notes list is replaced after each write or pull.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, accounts.length, notes]);
 
   const meetings = useMemo(() => {
     const accountsById = new Map(accounts.map((account) => [account.id, account]));

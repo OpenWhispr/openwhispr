@@ -18,7 +18,9 @@ export function calendarCardDismissedKey(userId: string): string {
  */
 export function useCalendarConnectCard(): { visible: boolean; dismiss: () => void } {
   const userId = useAuthStore((state) => state.user?.id ?? null);
-  const accountCount = useGoogleCalendarStore((state) => state.accounts.length);
+  const accountCount = useGoogleCalendarStore(
+    (state) => state.accounts.filter((account) => account.ownerUserId === userId).length,
+  );
   const load = useGoogleCalendarStore((state) => state.load);
   const [accountsRead, setAccountsRead] = useState(false);
   const [dismissedFor, setDismissedFor] = useState<{ userId: string; dismissed: boolean } | null>(

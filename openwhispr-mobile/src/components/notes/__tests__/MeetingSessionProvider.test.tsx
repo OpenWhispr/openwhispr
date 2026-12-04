@@ -755,6 +755,18 @@ describe('MeetingSessionProvider', () => {
       });
       expect(started).toBe(false);
       expect(mockRecording.cancelRecording).toHaveBeenCalled();
+      expect(alertMeetingStartFailed).toHaveBeenCalled();
+      expect(session.phase).toBe('idle');
+    });
+
+    it('explains a refused cloud target without starting a second note', () => {
+      mockState.beginMeetingInNote.mockReturnValue(null);
+      renderProvider();
+      act(() => {
+        expect(session.startCloud(existing)).toBe(false);
+      });
+      expect(alertMeetingStartFailed).toHaveBeenCalled();
+      expect(mockState.createMeetingNote).not.toHaveBeenCalled();
       expect(session.phase).toBe('idle');
     });
 

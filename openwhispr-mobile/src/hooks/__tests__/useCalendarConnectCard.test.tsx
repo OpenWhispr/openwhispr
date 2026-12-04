@@ -37,7 +37,7 @@ it('shows to a signed-in user with no calendar once everything is read', async (
 });
 
 it('stays hidden while a Google account is connected', async () => {
-  mockAccounts = [{ id: 1 }];
+  mockAccounts = [{ id: 1, ownerUserId: 'user-1' }];
   const { result } = renderHook(() => useCalendarConnectCard());
   await waitFor(() => expect(mockLoad).toHaveBeenCalled());
   await act(async () => undefined);

@@ -500,7 +500,8 @@ describe('MeetingRecordScreen', () => {
     });
   });
 
-  it('creates a new note when the one it was opened from has been recorded since', async () => {
+  it('refuses a stale recording target instead of silently creating another note', async () => {
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     mockCloudMeeting = true;
     mockParams = { noteId: '11' };
     mockNotesState.getNoteById.mockReturnValue({
@@ -514,9 +515,10 @@ describe('MeetingRecordScreen', () => {
     fireEvent.press(screen.getByTestId('speaker-count-submit'));
     await flush();
 
-    expect(mockSession.startCloud).toHaveBeenCalledWith(
-      expect.not.objectContaining({ noteId: expect.anything() }),
-    );
+    expect(mockSession.startCloud).not.toHaveBeenCalled();
+    expect(mockSession.startLocal).not.toHaveBeenCalled();
+    expect(alertSpy).toHaveBeenCalledWith("Recording didn't start", expect.any(String));
+    alertSpy.mockRestore();
   });
 
   it('records a private note on this device even in Cloud mode', async () => {

@@ -14,6 +14,7 @@ import { useMeetingLiveActivity, type MeetingActivityPhase } from '@/hooks/useMe
 import { useMeetingRecorderHealth } from '@/hooks/useMeetingRecorderHealth';
 import type { buildCalendarMeetingContext } from '@/lib/calendar/meetingContext';
 import { alertMeetingStartFailed } from '@/lib/alerts';
+import { MEETING_NOTE_UNAVAILABLE } from '@/lib/notes/meetingNote';
 import { canTransition } from '@/lib/diarization/transcriptionStatus';
 import {
   alertCloudMeetingCapture,
@@ -307,6 +308,7 @@ export function MeetingSessionProvider({
               });
         if (!created) {
           await recording.cancelRecording().catch(Sentry.captureException);
+          alertMeetingStartFailed(MEETING_NOTE_UNAVAILABLE);
           return false;
         }
         note = created;
@@ -372,7 +374,10 @@ export function MeetingSessionProvider({
               participants: context?.participants ?? null,
               diarizationEnabled: false,
             });
-      if (!created) return false;
+      if (!created) {
+        alertMeetingStartFailed(MEETING_NOTE_UNAVAILABLE);
+        return false;
+      }
       note = created;
     } catch (error) {
       Sentry.captureException(error, {

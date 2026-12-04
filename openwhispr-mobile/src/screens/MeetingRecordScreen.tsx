@@ -22,6 +22,8 @@ import type { GoogleCalendarEvent } from '@/data/calendarTypes';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { canRunCloudMeeting } from '@/lib/accountAccess';
+import { alertMeetingStartFailed } from '@/lib/alerts';
+import { MEETING_NOTE_UNAVAILABLE } from '@/lib/notes/meetingNote';
 import {
   buildCalendarMeetingContext,
   getSpeakerCountSuggestion,
@@ -107,7 +109,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     spaceId: params.spaceId ? Number(params.spaceId) : undefined,
   };
   // A meeting note made from Coming up records into itself, with its own meeting's title and
-  // attendees; there's no event to pick. One that has been recorded since is ignored.
+  // attendees. A stale route must never silently start a different meeting.
   const getNoteById = useNotesStore((s) => s.getNoteById);
   const targetNote = useMemo(() => {
     const id = params.noteId ? Number(params.noteId) : NaN;
@@ -243,6 +245,10 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     // A meeting already running is shown instead of the prompt; never start a second one.
     if (sessionRef.current.phase !== 'idle') return;
     const target = targetNote ? getNoteById(targetNote.id) : null;
+    if (params.noteId != null && !target) {
+      alertMeetingStartFailed(MEETING_NOTE_UNAVAILABLE);
+      return;
+    }
     if (target && meetingNoteBlockedByPrivateMode(target)) {
       Alert.alert(
         'Switch to Cloud mode to record',
@@ -311,7 +317,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     return (
       <SpeakerCountPrompt
         eventSlot={
-          !targetNote && calendarEvents.length > 0 ? (
+          params.noteId == null && calendarEvents.length > 0 ? (
             <CalendarEventPicker
               events={calendarEvents}
               selectedEventId={selectedCalendarEventId}

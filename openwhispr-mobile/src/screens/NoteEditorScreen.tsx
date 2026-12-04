@@ -112,11 +112,9 @@ import {
   getHumanParticipants,
   parseCalendarParticipants,
 } from '@/lib/calendar/meetingContext';
-import {
-  calendarEventKeyFromNote,
-  findTodaysLinkedEvent,
-  formatMeetingTimeRange,
-} from '@/lib/calendar/upcomingMeetings';
+import { findTodaysLinkedEvent, formatMeetingTimeRange } from '@/lib/calendar/upcomingMeetings';
+import { isTranscriptionInProgress } from '@/lib/diarization/transcriptionStatus';
+import { canRecordIntoMeetingNote } from '@/lib/notes/meetingNote';
 import { calendarRepository } from '@/data/calendarRepository';
 import { MeetingNoteHeader } from '@/components/notes/MeetingNoteHeader';
 import { RecordMeetingCapsule } from '@/components/notes/RecordMeetingCapsule';
@@ -519,13 +517,15 @@ export default function NoteEditorScreen({
   // invited, and a capsule to record it. Only this app's calendar link counts: a note desktop
   // linked to an event (a notes-only join, a manual start) keeps the usual editor and dictation.
   const isUnrecordedMeeting =
-    note?.noteType === 'meeting' &&
-    calendarEventKeyFromNote(note.calendarEventId ?? null) != null &&
-    !note.sourceFile &&
-    transcriptStatus === 'idle' &&
-    transcriptSegments.length === 0;
+    note != null &&
+    canRecordIntoMeetingNote(
+      note,
+      user?.id,
+      note.spaceId == null || noteSpace?.kind === 'private',
+      hasTranscriptSegments,
+    );
   const linkedEvent = useMemo(() => {
-    if (!isUnrecordedMeeting) return null;
+    if (!isUnrecordedMeeting || !user?.id) return null;
     try {
       return findTodaysLinkedEvent(
         note?.calendarEventId ?? null,
@@ -535,7 +535,7 @@ export default function NoteEditorScreen({
     } catch {
       return null;
     }
-  }, [isUnrecordedMeeting, note?.calendarEventId]);
+  }, [isUnrecordedMeeting, note?.calendarEventId, user?.id]);
   const meetingAttendeeChips = useMemo(() => getHumanParticipants(attendees), [attendees]);
   const recordMeeting = useCallback((): void => {
     router.push(`/(tabs)/(notes)/meeting-record?noteId=${noteId}` as Href);
@@ -595,9 +595,7 @@ export default function NoteEditorScreen({
       (suggestion) => suggestion.label.trim().toLowerCase() !== currentName,
     );
   }, [activeSpeakerName, calendarParticipants]);
-  const isTranscriptInProgress = ['recording', 'transcribing', 'diarizing'].includes(
-    transcriptStatus,
-  );
+  const isTranscriptInProgress = isTranscriptionInProgress(transcriptStatus);
   const shouldShowTranscriptStatus =
     isAudioTranscript && !hasTranscriptSegments && isTranscriptInProgress;
   const shouldShowTranscriptFailed =
@@ -1552,7 +1550,7 @@ export default function NoteEditorScreen({
             />
           )}
 
-          {conflict ? (
+          {conflict && !isTranscriptInProgress ? (
             <ConflictBanner
               canUseServerCopy={conflict.conflictServerNote != null}
               onKeepMine={handleKeepMine}
@@ -1736,7 +1734,7 @@ export default function NoteEditorScreen({
         </ScrollView>
       </KeyboardAvoidingView>
       {isUnrecordedMeeting ? (
-        keyboardHeight > 0 ? null : (
+        keyboardHeight > 0 || meetingOpen ? null : (
           <View
             pointerEvents="box-none"
             style={{

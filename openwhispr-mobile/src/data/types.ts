@@ -481,7 +481,7 @@ export interface NotesRepository {
   /** Update selected calendar context; public notes mark pending sync, private notes stay local-only. */
   updateNoteCalendarContext(noteId: number, updates: MeetingCalendarContextUpdate): void;
   /** Every live note linked to a calendar event, with the link as stored. */
-  getCalendarLinkedNotes(): CalendarLinkedNote[];
+  getCalendarLinkedNotes(userId: string): CalendarLinkedNote[];
 }
 
 export type CalendarLinkedNote = Pick<Note, 'id' | 'calendarEventId'>;

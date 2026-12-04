@@ -395,7 +395,7 @@ export class SyncedNotesRepository implements NotesRepository {
     if (note && note.isPrivate !== 1) requestSync('after-write');
   }
 
-  getCalendarLinkedNotes(): CalendarLinkedNote[] {
-    return this.local.getCalendarLinkedNotes();
+  getCalendarLinkedNotes(userId: string): CalendarLinkedNote[] {
+    return this.local.getCalendarLinkedNotes(userId);
   }
 }

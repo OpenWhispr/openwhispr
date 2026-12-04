@@ -34,6 +34,7 @@ import {
   spaces,
 } from '@/db/schema';
 import { isTranscriptionStatus } from '@/lib/diarization/diarizer';
+import { isTranscriptionInProgress } from '@/lib/diarization/transcriptionStatus';
 import {
   decodeEmbedding,
   encodeEmbedding,
@@ -1191,6 +1192,19 @@ export class LocalNotesRepository implements NotesRepository {
       return;
     }
 
+    // Live segments are intentionally clean until the final replacement. A concurrent
+    // transcript must not overwrite them or become the base for that replacement.
+    // A late content-only push can also clear the parent flag while segments remain dirty.
+    if (
+      remote.transcript != null &&
+      remote.transcript !== local.transcript &&
+      (isTranscriptionInProgress(local.transcriptionStatus) ||
+        (local.pendingSync !== 1 && this.hasDirtyTranscript(local.id)))
+    ) {
+      this.parkNoteConflict(local.id, remote);
+      return;
+    }
+
     // Pending local change → skip apply. Preserves local delete vs remote edit.
     if (local.pendingSync === 1) return;
 
@@ -1511,7 +1525,7 @@ export class LocalNotesRepository implements NotesRepository {
 
   resolveConflictUseServer(noteId: number): void {
     const local = this.database.select().from(notes).where(eq(notes.id, noteId)).get();
-    if (!local?.conflictServerNote) return;
+    if (!local?.conflictServerNote || isTranscriptionInProgress(local.transcriptionStatus)) return;
     const remote = this.parseStoredConflictNote(local.conflictServerNote);
     // Corrupt stashed JSON: unlike keep-mine, there is no local-only fallback
     // here — "use server" has nothing to apply, so leave the row parked rather
@@ -2154,11 +2168,25 @@ export class LocalNotesRepository implements NotesRepository {
       .run();
   }
 
-  getCalendarLinkedNotes(): CalendarLinkedNote[] {
+  getCalendarLinkedNotes(userId: string): CalendarLinkedNote[] {
     return this.database
       .select({ id: notes.id, calendarEventId: notes.calendarEventId })
       .from(notes)
-      .where(and(isNotNull(notes.calendarEventId), isNull(notes.deletedAt)))
+      .leftJoin(spaces, eq(spaces.id, notes.spaceId))
+      .where(
+        and(
+          isNotNull(notes.calendarEventId),
+          isNull(notes.deletedAt),
+          eq(notes.leftTeam, 0),
+          or(
+            eq(notes.ownerUserId, userId),
+            and(
+              isNull(notes.ownerUserId),
+              or(isNull(notes.remoteId), isNull(notes.spaceId), eq(spaces.kind, 'private')),
+            ),
+          ),
+        ),
+      )
       .all();
   }
 }

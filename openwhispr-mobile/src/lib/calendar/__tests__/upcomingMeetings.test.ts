@@ -22,6 +22,7 @@ import {
 const account = (overrides: Partial<GoogleCalendarAccount> = {}): GoogleCalendarAccount =>
   ({
     id: 1,
+    ownerUserId: 'user-1',
     googleSubject: `sub-${overrides.id ?? 1}`,
     status: 'connected',
     ...overrides,
