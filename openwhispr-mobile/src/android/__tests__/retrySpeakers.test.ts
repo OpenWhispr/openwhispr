@@ -59,44 +59,6 @@ describe('a retry with the provider’s speaker turns (Deepgram, AssemblyAI)', (
   });
 });
 
-describe('a retry sent in 2-minute parts (a long meeting on an OpenAI key)', () => {
-  it('matches each part’s speakers on their own and leaves the unmatched ones to the pass', () => {
-    const lines = retryLines({
-      noteId: 7,
-      text: 'unused',
-      durationMs: 240000,
-      turnsInParts: true,
-      turns: [
-        { text: 'First half, me.', startMs: 1000, endMs: 5000, speaker: '0:A' },
-        { text: 'First half, you.', startMs: 6000, endMs: 9000, speaker: '0:B' },
-        // The next part calls the same two people A and B again, the other way round.
-        { text: 'Second half, you.', startMs: 121000, endMs: 125000, speaker: '1:A' },
-        { text: 'Second half, me.', startMs: 126000, endMs: 129000, speaker: '1:B' },
-        {
-          text: 'Someone the live transcript missed.',
-          startMs: 130000,
-          endMs: 133000,
-          speaker: '1:C',
-        },
-      ],
-      saved: [
-        line('First half, me.', 1000, 5000, 'speaker_1'),
-        line('First half, you.', 6000, 9000, 'speaker_2'),
-        line('Second half, you.', 121000, 125000, 'speaker_2'),
-        line('Second half, me.', 126000, 129000, 'speaker_1'),
-      ],
-    });
-    expect(Object.values(lines.result.labels)).toEqual([
-      'speaker_1',
-      'speaker_2',
-      'speaker_2',
-      'speaker_1',
-    ]);
-    expect(lines.result.labels[lines.utterances[4].itemId]).toBeUndefined();
-    expect(lines.result.providerLabelled).toBe(false);
-  });
-});
-
 describe('a retry with text only (Cloud, OpenAI, Gemini)', () => {
   const live = [
     line('So what does the plan cost?', 0, 3000, 'speaker_1'),

@@ -18,7 +18,6 @@ import {
   providerDisplayName,
   type InferenceRoute,
   type PlatformTranscription,
-  type SpeakerTurn,
 } from '@/android/providers/mobileProviders';
 import {
   getProviderCredential,
@@ -489,62 +488,32 @@ async function transcribe(
       signal: input.signal,
     });
   }
+  const parameters: Record<string, string> = { model: route.modelId };
+  if (input.language && input.language !== 'auto') parameters.language = input.language;
+  if (input.prompt) parameters.prompt = input.prompt;
   const url = buildApiUrl(endpoint, '/audio/transcriptions');
-  const send = async (parameters: Record<string, string>): Promise<unknown> => {
-    let response: Response;
-    try {
-      response = await dependencies.requestFile({
-        url,
-        fileUri: input.audioUri,
-        fileFieldName: 'file',
-        fileMimeType: input.mimeType || 'audio/m4a',
-        // The native multipart writer refuses quotes, backslashes and line breaks here.
-        fileName: (input.fileName || input.audioUri.split('/').pop() || 'recording.m4a').replace(
-          /["\\\r\n]/g,
-          '_',
-        ),
-        parameters,
-        headers: authHeaders(apiKey),
-        routeSnapshot: input.routeSnapshot,
-        recoveryAudioUri: input.audioUri,
-        signal: input.signal,
-      });
-    } catch (error) {
-      throw normalizeTransportFailure(error, route.providerId);
-    }
-    return parseJson(checkResponse(route, url, response), route.providerId);
-  };
-  const language =
-    input.language && input.language !== 'auto' ? { language: input.language } : undefined;
-
-  // A saved meeting on an OpenAI key: OpenAI's speaker-labelling model, so Try again keeps who
-  // said what. Anything but a refused key or a cancel falls back to the usual model below (the
-  // model is due to shut down on 26 Feb 2027; the retry then keeps speakers by text instead).
-  if (input.speakerTurns && route.providerId === 'openai') {
-    try {
-      const payload = await send({
-        model: OPENAI_DIARIZE_MODEL,
-        response_format: 'diarized_json',
-        // Required past 30 s of audio. The model takes no prompt.
-        chunking_strategy: 'auto',
-        ...language,
-      });
-      const diarized = diarizedTranscription(payload);
-      if (diarized) return diarized;
-    } catch (error) {
-      if (
-        (error instanceof Error && error.name === 'AbortError') ||
-        (error instanceof ProviderExecutionError && error.code === 'INVALID_CREDENTIAL')
-      )
-        throw error;
-    }
+  let response: Response;
+  try {
+    response = await dependencies.requestFile({
+      url,
+      fileUri: input.audioUri,
+      fileFieldName: 'file',
+      fileMimeType: input.mimeType || 'audio/m4a',
+      // The native multipart writer refuses quotes, backslashes and line breaks here.
+      fileName: (input.fileName || input.audioUri.split('/').pop() || 'recording.m4a').replace(
+        /["\\\r\n]/g,
+        '_',
+      ),
+      parameters,
+      headers: authHeaders(apiKey),
+      routeSnapshot: input.routeSnapshot,
+      recoveryAudioUri: input.audioUri,
+      signal: input.signal,
+    });
+  } catch (error) {
+    throw normalizeTransportFailure(error, route.providerId);
   }
-
-  const payload = await send({
-    model: route.modelId,
-    ...language,
-    ...(input.prompt ? { prompt: input.prompt } : {}),
-  });
+  const payload = await parseJson(checkResponse(route, url, response), route.providerId);
   const text = objectValue(payload)?.text;
   // Silence comes back as an empty transcript; report it the way Cloud does.
   if (typeof text === 'string' && !text.trim()) {
@@ -554,39 +523,6 @@ async function transcribe(
     text: requireText(nonEmptyText(text), route.providerId),
     duration: transcriptionDuration(payload),
   };
-}
-
-/** OpenAI's model that labels speakers in a file (`diarized_json`). */
-export const OPENAI_DIARIZE_MODEL = 'gpt-4o-transcribe-diarize';
-
-/**
- * A `diarized_json` answer as text and speaker turns. Null when it isn't one, has no text, or a
- * segment names no speaker, so the caller asks the usual model instead.
- */
-function diarizedTranscription(payload: unknown): PlatformTranscription | null {
-  const body = objectValue(payload);
-  const text = nonEmptyText(body?.text);
-  const segments = Array.isArray(body?.segments) ? body.segments : [];
-  if (!text) return null;
-  const turns: SpeakerTurn[] = [];
-  for (const entry of segments) {
-    const segment = objectValue(entry);
-    const segmentText = nonEmptyText(segment?.text);
-    if (!segmentText) continue;
-    const speaker = nonEmptyText(segment?.speaker);
-    const start = typeof segment?.start === 'number' ? segment.start : null;
-    const end = typeof segment?.end === 'number' ? segment.end : null;
-    if (!speaker || start === null || end === null) return null;
-    const startMs = Math.round(start * 1000);
-    turns.push({
-      text: segmentText,
-      startMs,
-      endMs: Math.max(startMs, Math.round(end * 1000)),
-      speaker,
-    });
-  }
-  if (!turns.length) return null;
-  return { text, duration: transcriptionDuration(payload), turns };
 }
 
 async function discoverModels(
