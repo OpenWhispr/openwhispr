@@ -287,13 +287,11 @@ final class Autocorrector {
       // An elision is typed with its apostrophe: "m" is never "m'".
       if apostrophes == 0, lexicon.utf8(id).last == 0x27 { continue }
       let keepsTypedAccents = typedAccents.isEmpty || holds(typedAccents, in: accentedLetters(of: lexicon.word(id).lowercased()))
-      // The same letters without an accent that was typed ("Río" → "Rio") is no correction.
-      if !keepsTypedAccents, hit.edits == 0 { continue }
       // Two typed letters dropped is not a slip: it is usually a missed space ("Kimis" is
       // "Kim is", not "Kim"), which the split below handles.
       if hit.edits >= 2, key.count - lexicon.key(of: lexicon.word(id)).count >= 2 { continue }
       var score = lexicon.log10Probability(of: id, after: previousID) - hit.cost
-      if !keepsTypedAccents { score -= parameters.droppedAccent }
+      if !keepsTypedAccents { score -= hit.edits == 0 ? parameters.droppedAccent / 2 : parameters.droppedAccent }
       // How the word was capitalised says what kind of word was meant.
       if capitalisedMidSentence {
         if hit.edits > 0, !hasCapital(id) { score -= parameters.lowerCaseForCapitalised }

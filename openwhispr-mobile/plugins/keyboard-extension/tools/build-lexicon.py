@@ -71,6 +71,7 @@ CONFIG = {
         "tatoeba": "tatoeba-spa",
         "single_letter_words": {"a", "e", "o", "u", "y"},
         "max_words": 140_000,
+        "min_count": 6,
         "fold": True,
     },
     "fr": {
@@ -79,6 +80,7 @@ CONFIG = {
         "tatoeba": "tatoeba-fra",
         "single_letter_words": {"a", "à", "y"},
         "max_words": 140_000,
+        "min_count": 6,
         "fold": True,
         # Written before a vowel with an apostrophe in place of their last letter. Kept in step
         # with TypingLanguage.elisions (ios/KeyGeometry.swift).
@@ -241,7 +243,7 @@ def choose_vocabulary(language, config):
         if len(key) > 28 or not key:
             continue
         for form, count in kept.items():
-            if count >= MIN_COUNT:
+            if count >= config.get("min_count", MIN_COUNT):
                 counts[form] = count
 
     counts = drop_likely_typos(counts, config, web, edited, curated, totals)
