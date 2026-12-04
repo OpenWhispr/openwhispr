@@ -194,6 +194,8 @@ function providerCredential(provider: string, store: ReturnType<typeof useSettin
       return { value: store.assemblyaiApiKey, set: store.setAssemblyaiApiKey };
     case "elevenlabs":
       return { value: store.elevenlabsApiKey, set: store.setElevenlabsApiKey };
+    case "soniox":
+      return { value: store.sonioxApiKey, set: store.setSonioxApiKey };
     default:
       return { value: "", set: (_value: string) => undefined };
   }

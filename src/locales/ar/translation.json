@@ -328,7 +328,8 @@
         "openrouter_elevenlabs_scribe_v2": "تفريغ دقيق من ElevenLabs بأكثر من 90 لغة",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "نموذج التفريغ الأكبر متعدد اللغات من Mistral",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "تفريغ منخفض التكلفة من NVIDIA للغات الأوروبية",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "أقل تفريغ متعدد اللغات تكلفةً من NVIDIA"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "أقل تفريغ متعدد اللغات تكلفةً من NVIDIA",
+        "soniox_stt_rt_v6": "بث فوري للكلام متعدد اللغات"
       },
       "cloud": {
         "openai_gpt_5_2": "نموذج استنتاج قوي",
@@ -6859,6 +6860,12 @@
     },
     "elevenlabs": {
       "keytermsNote": "يُرسل OpenWhispr الكلمات المؤهلة من قاموسك إلى ElevenLabs. وتزيد رسوم ElevenLabs بنسبة 20٪ عند تضمين هذه الكلمات."
+    },
+    "soniox": {
+      "languageHints": "تلميحات اللغة",
+      "keepAlive": "البقاء متصلاً بعد الإملاء",
+      "keepAliveOff": "إيقاف",
+      "note": "تلميحات اللغة هي رموز لغات، مثل vi, en. البقاء متصلاً يجعل الإملاء التالي يبدأ فوراً، لكن Soniox تحتسب الوقت الذي يبقى فيه الاتصال مفتوحاً."
     }
   },
   "cleanupPrompt": "التنظيف",

@@ -320,6 +320,7 @@ const CLOUD_PROVIDER_TABS = [
   { id: "deepgram", name: "Deepgram" },
   { id: "assemblyai", name: "AssemblyAI" },
   { id: "elevenlabs", name: "ElevenLabs" },
+  { id: "soniox", name: "Soniox" },
   { id: "openrouter", name: "OpenRouter" },
   { id: "custom", name: "Custom" },
 ];
@@ -357,11 +358,14 @@ interface ProviderCredentialField {
     | "deepgramApiKey"
     | "assemblyaiApiKey"
     | "elevenlabsApiKey"
+    | "sonioxApiKey"
+    | "sonioxLanguageHints"
+    | "sonioxKeepAliveSeconds"
     | "openrouterApiKey";
   input: "secret" | "text" | "select";
   labelKey?: string;
   placeholder?: string;
-  options?: Array<{ value: string; label: string }>;
+  options?: Array<{ value: string; label: string; labelKey?: string }>;
 }
 
 const PROVIDER_CREDENTIALS: Record<
@@ -429,6 +433,30 @@ const PROVIDER_CREDENTIALS: Record<
   elevenlabs: {
     consoleUrl: "https://elevenlabs.io/app/settings/api-keys",
     fields: [{ key: "elevenlabsApiKey", input: "secret" }],
+  },
+  soniox: {
+    consoleUrl: "https://console.soniox.com/",
+    fields: [
+      { key: "sonioxApiKey", input: "secret" },
+      {
+        key: "sonioxLanguageHints",
+        input: "text",
+        labelKey: "transcription.soniox.languageHints",
+        placeholder: "vi, en",
+      },
+      {
+        key: "sonioxKeepAliveSeconds",
+        input: "select",
+        labelKey: "transcription.soniox.keepAlive",
+        options: [
+          { value: "0", label: "Off", labelKey: "transcription.soniox.keepAliveOff" },
+          { value: "30", label: "30 s" },
+          { value: "60", label: "60 s" },
+          { value: "120", label: "120 s" },
+          { value: "300", label: "300 s" },
+        ],
+      },
+    ],
   },
   openrouter: {
     consoleUrl: "https://openrouter.ai/keys",
@@ -585,6 +613,12 @@ export default function TranscriptionModelPicker({
   const setAssemblyaiApiKey = useSettingsStore((s) => s.setAssemblyaiApiKey);
   const elevenlabsApiKey = useSettingsStore((s) => s.elevenlabsApiKey);
   const setElevenlabsApiKey = useSettingsStore((s) => s.setElevenlabsApiKey);
+  const sonioxApiKey = useSettingsStore((s) => s.sonioxApiKey);
+  const setSonioxApiKey = useSettingsStore((s) => s.setSonioxApiKey);
+  const sonioxLanguageHints = useSettingsStore((s) => s.sonioxLanguageHints);
+  const setSonioxLanguageHints = useSettingsStore((s) => s.setSonioxLanguageHints);
+  const sonioxKeepAliveSeconds = useSettingsStore((s) => s.sonioxKeepAliveSeconds);
+  const setSonioxKeepAliveSeconds = useSettingsStore((s) => s.setSonioxKeepAliveSeconds);
   const openrouterApiKey = useSettingsStore((s) => s.openrouterApiKey);
   const setOpenrouterApiKey = useSettingsStore((s) => s.setOpenrouterApiKey);
   const customTranscriptionApiKey = useSettingsStore((s) => s.customTranscriptionApiKey);
@@ -1407,6 +1441,9 @@ export default function TranscriptionModelPicker({
     deepgramApiKey: keyDraft.value("deepgramApiKey", deepgramApiKey),
     assemblyaiApiKey: keyDraft.value("assemblyaiApiKey", assemblyaiApiKey),
     elevenlabsApiKey: keyDraft.value("elevenlabsApiKey", elevenlabsApiKey),
+    sonioxApiKey: keyDraft.value("sonioxApiKey", sonioxApiKey),
+    sonioxLanguageHints: keyDraft.value("sonioxLanguageHints", sonioxLanguageHints),
+    sonioxKeepAliveSeconds,
     openrouterApiKey: keyDraft.value("openrouterApiKey", openrouterApiKey),
   };
   const customKey = keyDraft.value("customTranscriptionApiKey", customTranscriptionApiKey);
@@ -1425,6 +1462,9 @@ export default function TranscriptionModelPicker({
     deepgramApiKey: setDeepgramApiKey,
     assemblyaiApiKey: setAssemblyaiApiKey,
     elevenlabsApiKey: setElevenlabsApiKey,
+    sonioxApiKey: setSonioxApiKey,
+    sonioxLanguageHints: setSonioxLanguageHints,
+    sonioxKeepAliveSeconds: setSonioxKeepAliveSeconds,
     openrouterApiKey: setOpenrouterApiKey,
   };
 
@@ -1847,7 +1887,7 @@ export default function TranscriptionModelPicker({
                             <SelectContent>
                               {field.options?.map((option) => (
                                 <SelectItem key={option.value} value={option.value}>
-                                  {option.label}
+                                  {option.labelKey ? t(option.labelKey) : option.label}
                                 </SelectItem>
                               ))}
                             </SelectContent>
@@ -1917,6 +1957,11 @@ export default function TranscriptionModelPicker({
                       onModelSelect={handleCloudModelSelect}
                       colorScheme="purple"
                     />
+                    {displayedCloudProvider === "soniox" && (
+                      <p className="text-xs text-muted-foreground/70">
+                        {t("transcription.soniox.note")}
+                      </p>
+                    )}
                     {displayedCloudProvider === "tinfoil" && (
                       <p className="text-xs text-muted-foreground/70">
                         {t("transcription.tinfoil.transportNote")}{" "}

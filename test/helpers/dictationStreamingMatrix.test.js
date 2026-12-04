@@ -24,11 +24,12 @@ const RENDERER_STREAMING_PROVIDERS = [
   "sarvam",
   "corti",
   "tinfoil-realtime",
+  "soniox",
 ];
 
 // Providers that share the dictation-realtime-* IPC channels and therefore
-// need a fetchRealtimeToken entry under exactly their renderer name.
-const SHARED_CHANNEL_PROVIDERS = ["openai-realtime", "tinfoil-realtime"];
+// need a fetchRealtimeToken entry under their main-process provider name.
+const SHARED_CHANNEL_PROVIDERS = ["openai-realtime", "tinfoil-realtime", "soniox-realtime"];
 
 const SETTINGS_DEFAULTS = {
   cloudTranscriptionProvider: "openai",
@@ -138,6 +139,33 @@ const RESOLUTION_MATRIX = [
     "openai-realtime",
   ],
   [
+    "soniox byok routes to soniox streaming",
+    {
+      settings: settingsWith({
+        cloudTranscriptionProvider: "soniox",
+        cloudTranscriptionModel: "stt-rt-v6",
+        cloudTranscriptionMode: "byok",
+      }),
+    },
+    "soniox",
+  ],
+  [
+    "a stale OpenAI realtime model cannot hijack soniox byok",
+    {
+      settings: settingsWith({
+        cloudTranscriptionProvider: "soniox",
+        cloudTranscriptionModel: "gpt-4o-mini-transcribe",
+        cloudTranscriptionMode: "byok",
+      }),
+    },
+    "soniox",
+  ],
+  [
+    "soniox on openwhispr cloud stays on the managed path",
+    { settings: settingsWith({ cloudTranscriptionProvider: "soniox" }) },
+    "openai-realtime",
+  ],
+  [
     "batch model in notes context defaults to deepgram",
     { settings: settingsWith({ cloudTranscriptionModel: "whisper-1" }), context: "notes" },
     "deepgram",
@@ -230,6 +258,18 @@ const METERING_MATRIX = [
       }),
     },
     "deepgram",
+    false,
+  ],
+  [
+    "soniox on the user's key",
+    {
+      settings: settingsWith({
+        cloudTranscriptionProvider: "soniox",
+        cloudTranscriptionModel: "stt-rt-v6",
+        cloudTranscriptionMode: "byok",
+      }),
+    },
+    "soniox",
     false,
   ],
   [
@@ -454,4 +494,36 @@ test("options: sarvam resolves a model left by another provider before connectin
   const v3 = build("saaras:v3");
   assert.equal(v3.model, "saaras:v3");
   assert.equal(v3.keyterms, undefined);
+});
+
+test("options: soniox resolves stale models, sanitizes hints, and normalizes keepAliveSeconds", async () => {
+  const { buildStreamingSessionOptions } = await loadRouting();
+  const options = buildStreamingSessionOptions({
+    providerName: "soniox",
+    settings: settingsWith({
+      cloudTranscriptionProvider: "soniox",
+      cloudTranscriptionMode: "byok",
+      cloudTranscriptionModel: "gpt-4o-mini-transcribe",
+      sonioxLanguageHints: "vi,\nen",
+      sonioxKeepAliveSeconds: "60",
+    }),
+    language: "auto",
+    keyterms: ["OpenWhispr"],
+  });
+  assert.equal(options.provider, "soniox");
+  assert.equal(options.model, "stt-rt-v6");
+  assert.equal(options.languageHints, "vi, en");
+  assert.equal(options.keepAliveSeconds, 60);
+  assert.deepEqual(options.keyterms, ["OpenWhispr"]);
+
+  const invalidKeepAlive = buildStreamingSessionOptions({
+    providerName: "soniox",
+    settings: settingsWith({
+      cloudTranscriptionProvider: "soniox",
+      cloudTranscriptionMode: "byok",
+      sonioxKeepAliveSeconds: "9999",
+    }),
+    language: "en",
+  });
+  assert.equal(invalidKeepAlive.keepAliveSeconds, 0);
 });

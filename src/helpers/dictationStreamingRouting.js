@@ -235,10 +235,11 @@ export function resolveStreamingProviderName({ settings, context, sttConfig, lan
   return sttConfig?.streamingProvider || defaultStreamingProviderName(context);
 }
 
-// Tinfoil and Corti stream on the user's own credentials in either mode (see
+// Tinfoil, Corti, and Soniox stream on the user's own credentials in either mode (see
 // realtimeTokenProviders.js), so only the other providers' managed sessions
 // draw on the OpenWhispr Cloud word allowance.
-const OWN_CREDENTIAL_STREAMING_PROVIDERS = new Set(["tinfoil-realtime", "corti"]);
+const OWN_CREDENTIAL_STREAMING_PROVIDERS = new Set(["tinfoil-realtime", "corti", "soniox"]);
+const SONIOX_KEEP_ALIVE_SECONDS = new Set([0, 30, 60, 120, 300]);
 
 export function isCloudMeteredStream({ provider, mode }) {
   return mode === "openwhispr" && !OWN_CREDENTIAL_STREAMING_PROVIDERS.has(provider);
@@ -276,6 +277,17 @@ export function buildStreamingSessionOptions({
   // assistant voice skips it because the agent window owns that surface.
   if (providerName === "tinfoil-realtime" && !voiceAgentRequested) {
     options.preview = true;
+  }
+  // Soniox fixes its hints and context terms when the session opens, and bills
+  // an open socket, so the user chooses how long it stays warm.
+  if (providerName === "soniox") {
+    options.model = resolveByokModel("soniox", options.model);
+    options.languageHints = String(settings.sonioxLanguageHints || "").replace(
+      /[\r\n\u2028\u2029\0]+/g,
+      " "
+    );
+    const keepAlive = Number(settings.sonioxKeepAliveSeconds);
+    options.keepAliveSeconds = SONIOX_KEEP_ALIVE_SECONDS.has(keepAlive) ? keepAlive : 0;
   }
   if (providerName === "orukeet") {
     options.model = ORUKEET_MODEL;

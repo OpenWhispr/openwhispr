@@ -112,7 +112,7 @@ export function batchTranscriptionHttpError(
 // realtime too, yet it batches through the proxy. Audio Upload's list and selector
 // read this set; dictation and voice takes ask isStreamingOnlySelection, which
 // knows the one exception.
-export const STREAMING_ONLY_PROVIDERS = new Set(["deepgram", "assemblyai"]);
+export const STREAMING_ONLY_PROVIDERS = new Set(["deepgram", "assemblyai", "soniox"]);
 
 // AssemblyAI's Dictation API is the one batch model on a realtime-only provider:
 // it transcribes and cleans up a finished recording in one request, through
@@ -315,7 +315,8 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
       (provider === "assemblyai" &&
         (trimmed.startsWith("universal-") ||
           trimmed.startsWith("slam-") ||
-          trimmed === ASSEMBLYAI_DICTATION_MODEL));
+          trimmed === ASSEMBLYAI_DICTATION_MODEL)) ||
+      (provider === "soniox" && trimmed.startsWith("stt-rt-"));
     if (matchesProvider) return trimmed;
   }
   if (provider === "groq") return "whisper-large-v3-turbo";
@@ -327,6 +328,7 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
   if (provider === "elevenlabs") return "scribe_v3";
   if (provider === "deepgram") return "nova-3";
   if (provider === "assemblyai") return "universal-3-6-pro";
+  if (provider === "soniox") return "stt-rt-v6";
   if (provider === "openrouter") return "mistralai/voxtral-mini-transcribe-3-0";
   return "gpt-transcribe";
 }
