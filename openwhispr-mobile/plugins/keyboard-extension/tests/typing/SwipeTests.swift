@@ -101,5 +101,9 @@ extension TypingTests {
     check("\(name): asking for one word gives one", decoder.decode(
       path: SwipeSimulator.path(for: words[0], geometry: geometry, noise: 0, folding: folding, generator: &generator) ?? [], limit: 1
     ).count == 1)
+    decoder.releaseIndex()
+    if let path = SwipeSimulator.path(for: words[0], geometry: geometry, noise: 0, folding: folding, generator: &generator) {
+      check("\(name): decoding still works after releaseIndex()", decoder.decode(path: path).first?.lowercased() == words[0])
+    }
   }
 }

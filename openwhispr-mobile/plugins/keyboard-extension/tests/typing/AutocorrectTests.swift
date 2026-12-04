@@ -163,6 +163,94 @@ extension TypingTests {
     // …while a capitalised word a slip from a known one is mended.
     expect("Lodnon", "London", "flew to")
     expect("Hixden", "Hidden", "to")
+    // Sound-alike, doubled-letter, and lowercase-name misspellings with no usable context.
+    expect("dispence", "dispense", "1")
+    expect("hyjack", "hijack", "1")
+    expect("cynik", "cynic", "1")
+    expect("wass", "was", "1")
+    expect("ned", "need", "1")
+    // Same-key apostrophe forms stay preferred over 1-edit words when an acronym shares the key.
+    expect("doh", "D'oh", "1")
+    expect("kod", "KO'd", "1")
+    // A lexicon entry that is far rarer than the word one swap away gives way to it.
+    expect("teh", "the", "1")
+    // A regular ending the spelling rules do not allow does not protect the word.
+    expect("lazyness", "laziness", "1")
+    expect("automaticly", "automatically", "1")
+    expect("interchangable", "interchangeable", "1")
+    // Inflected ceiling keeps unlikely regular forms from beating a common correction.
+    expect("arguement", "argument", "1")
+    // Valid regular forms the lexicon lacks stay as typed (soft c/g + -able, monosyllabic y, i → y).
+    let lexicon = environment.lexicon()
+    check("en: \"renames\" is not in the lexicon", lexicon.ids(forKey: lexicon.key(of: "renames")).isEmpty)
+    expect("renames", "renames", "he")
+    expect("bridgeable", "bridgeable", "a")
+    expect("pronounceable", "pronounceable", "is")
+    expect("placeable", "placeable", "a")
+    expect("slyness", "slyness", "the")
+    expect("shyest", "shyest", "the")
+    expect("fussiness", "fussiness", "his")
+    expect("crankily", "crankily", "spoke")
+    // A syllable typed twice (including with a second edit); whole-word reduplications stay.
+    expect("oppositition", "opposition", "1")
+    expect("opposititoin", "opposition", "1")
+    expect("dodo", "dodo", "a")
+    expect("hehe", "hehe", "1")
+    expect("bonbon", "bonbon", "a")
+    // Two vowels swapped, and two letters swapped around a third.
+    expect("peice", "piece", "1")
+    expect("prevelant", "prevalent", "1")
+    expect("precedessor", "predecessor", "1")
+    expect("probalibity", "probability", "1")
+    // A real word gives way without bigram support when beaten clearly, and a capitalised one
+    // only when the word before vouches for the correction.
+    expect("mya", "may", "1")
+    expect("Untied", "United", "in the")
+    expect("Untied", "Untied", "1")
+    // Words added by the larger word list, and doubled-letter misspellings excluded from it.
+    for word in ["gerbil", "liquefy", "parakeets", "griddles"] {
+      check("en: larger lexicon contains \"\(word)\"", lexicon.id(of: word) != nil)
+    }
+    expect("parrakeets", "parakeets", "two")
+    expect("gridles", "griddles", "the")
+    expect("occassion", "occasion", "1")
+    expect("harrassment", "harassment", "1")
+    expect("embarassing", "embarrassing", "1")
+    expect("accomodation", "accommodation", "1")
+    expect("targetting", "targeting", "1")
+    expect("recommmendations", "recommendations", "1")
+    // Unknown names stay at sentence start and mid-sentence (except obvious triple letters).
+    expect("Jarek", "Jarek", "")
+    expect("Masoud", "Masoud", "in")
+    expect("Mattt", "Matt", "ask")
+    // Direct checks on differByADoubledLetter (including triple-letter rejection).
+    let key = lexicon.key(of:)
+    check("differByADoubledLetter matches doubled consonant", Autocorrector.differByADoubledLetter(key("Masoud"), key("Massoud")))
+    check("differByADoubledLetter matches leading double", Autocorrector.differByADoubledLetter(key("Arons"), key("Aarons")))
+    check("differByADoubledLetter rejects triple letters", !Autocorrector.differByADoubledLetter(key("Matt"), key("Mattt")))
+    check("differByADoubledLetter rejects unrelated insertion", !Autocorrector.differByADoubledLetter(key("Masoud"), key("Masound")))
+    check("differByADoubledLetter rejects equal keys", !Autocorrector.differByADoubledLetter(key("Masoud"), key("Masoud")))
+    // User contacts / learned words are never overridden by the new English real-word or name gates.
+    let learnedCorrector = environment.corrector()
+    for contact in ["Teo", "Mya", "teh"] { learnedCorrector.learned.insert(contact) }
+    check("learned contact stays mid-sentence with context", learnedCorrector.correct("Teo", previous: "ask", sentenceStart: false).replacement == nil)
+    check("learned contact stays in lower case", learnedCorrector.correct("teo", previous: "hi", sentenceStart: false).replacement == nil)
+    check("learned contact stays against unsupported real-word margin", learnedCorrector.correct("Mya", previous: "with", sentenceStart: false).replacement == nil)
+    check("learned word stays against rare/unsupported real-word gates", learnedCorrector.correct("teh", previous: "1", sentenceStart: false).replacement == nil)
+    // Non-English languages disable every English-only parameter and keep their sound-alike cost.
+    for language: TypingLanguage in [.german, .spanish, .french] {
+      let params = AutocorrectParameters(language: language)
+      let unchanged = params.soundAlikeSubstitution == 1.4
+        && params.inflectedFormMargin == 0
+        && params.lowerCaseNameMargin == .infinity
+        && params.nameDoubleLetter == 0
+        && params.unsupportedRealWordMargin == .infinity
+        && params.nameRealWordMargin == .infinity
+        && params.repeatedChunk == .infinity
+        && params.vowelTransposition == .infinity
+        && params.distantTransposition == .infinity
+      check("\(language.rawValue): English-only parameters remain disabled", unchanged)
+    }
   }
 
   private static func runGermanAutocorrectTests(_ environment: BenchEnvironment) {
