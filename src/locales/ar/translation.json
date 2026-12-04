@@ -5757,10 +5757,15 @@
         "title": "الميكروفون"
       },
       "soundEffects": {
+        "delayUnitMs": "ملي ثانية",
         "dictationSounds": "أصوات الإملاء",
         "dictationSoundsDescription": "تشغيل نغمة عند بدء التسجيل وإيقافه",
         "pauseMedia": "إيقاف مؤقت للوسائط",
         "pauseMediaDescription": "إيقاف الموسيقى مؤقتًا تلقائيًا عند بدء الإملاء",
+        "pauseMediaResumeDelay": "تأخير الاستئناف",
+        "pauseMediaResumeDelayDescription": "الانتظار قبل استئناف الوسائط بعد إيقاف الإملاء",
+        "pauseMediaStartDelay": "تأخير البدء",
+        "pauseMediaStartDelayDescription": "الانتظار بعد إيقاف الوسائط مؤقتًا قبل بدء الإملاء لتجنب تسرب الصوت",
         "title": "المؤثرات الصوتية"
       },
       "notifications": {

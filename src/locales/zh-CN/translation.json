@@ -2074,10 +2074,15 @@
         "title": "麦克风"
       },
       "soundEffects": {
+        "delayUnitMs": "毫秒",
         "dictationSounds": "听写音效",
         "dictationSoundsDescription": "在录音开始和停止时播放提示音",
         "pauseMedia": "暂停媒体",
         "pauseMediaDescription": "开始听写时自动暂停音乐",
+        "pauseMediaResumeDelay": "恢复延迟",
+        "pauseMediaResumeDelayDescription": "听写停止后等待一段时间再恢复媒体播放",
+        "pauseMediaStartDelay": "开始延迟",
+        "pauseMediaStartDelayDescription": "暂停媒体后等待一段时间再开始听写，以避免残留音频串入",
         "title": "音效"
       },
       "notifications": {
