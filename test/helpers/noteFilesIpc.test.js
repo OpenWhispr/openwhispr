@@ -1,6 +1,8 @@
 // Drives the real IPC handlers and the real mirror against a temp directory.
 // Most cases use an in-memory stand-in; deletion-result coverage also runs the
 // real SQLite database so tombstones and relocated rows follow production rules.
+const { createSessionOwners } = require("./harness/sessionOwners");
+const { withDevicePolicy } = require("./harness/devicePolicy");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -11,12 +13,14 @@ const Module = require("node:module");
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const originalLoad = Module._load;
 const handlers = new Map();
+const sessionOwners = createSessionOwners();
 const openedPaths = [];
 const tokenState = { token: "test-token", generation: 1 };
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-note-files-scope-"));
 
 const electronStub = {
   app: {
-    getPath: () => os.tmpdir(),
+    getPath: () => userData,
     getName: () => "test",
     getVersion: () => "0.0.0",
     isPackaged: false,
@@ -24,11 +28,18 @@ const electronStub = {
     requestSingleInstanceLock: () => true,
   },
   ipcMain: {
-    handle: (channel, handler) => handlers.set(channel, handler),
+    handle: (channel, handler) =>
+      handlers.set(
+        channel,
+        sessionOwners.trusting(channel, handler, () => tokenState.token)
+      ),
     on: () => {},
     removeHandler: () => {},
   },
-  net: { fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }) },
+  net: {
+    fetch: async (url, init) =>
+      sessionOwners.answer(url, init) ?? { ok: true, status: 200, json: async () => ({}) },
+  },
   BrowserWindow: class BrowserWindow {
     static getAllWindows() {
       return [];
@@ -63,14 +74,6 @@ Module._load = function loadWithElectronStub(request, parent, isMain) {
       get: () => tokenState.token,
       getState: () => ({ ...tokenState }),
       subscribe: () => () => {},
-    };
-  }
-  if (parent?.filename === handlersModulePath && request === "./accountScopeBinding") {
-    return {
-      ...originalLoad.call(this, request, parent, isMain),
-      read: () => null,
-      persist: () => {},
-      clear: () => {},
     };
   }
   if (request === "./debugLogger" || request === "../helpers/debugLogger") {
@@ -163,7 +166,7 @@ function makeDatabase() {
     getNotesForMirror: (ids) =>
       state.notes.filter((note) => ids.includes(note.id) && inScope(note)),
     getLegacyMirrorFolderNames: () => state.folders.map((row) => row.name),
-    getNotesForMirrorDeletion: (filter) =>
+    getNotesForMirrorDeletion: ({ remoteDeletionConfirmed: _confirmed, ...filter }) =>
       state.notes.filter(
         (note) =>
           inScope(note) && Object.entries(filter).every(([field, value]) => note[field] === value)
@@ -238,12 +241,17 @@ test.before(() => {
   const handlersModule = require(handlersModulePath);
   IPCHandlers = handlersModule.default || handlersModule;
   target = Object.create(IPCHandlers.prototype);
+  // Device policy and outside any product request, as set-active-account-scope
+  // runs in the app, so it can ask the auth server whose bearer this is.
+  withDevicePolicy(target);
+  target._productRequestContext = new (require("node:async_hooks").AsyncLocalStorage)();
   target._buildSpeakerMappings = () => ({});
   registerHandlers();
 });
 
 test.after(() => {
   Module._load = originalLoad;
+  fs.rmSync(userData, { recursive: true, force: true });
 });
 
 function registerHandlers() {
@@ -259,6 +267,7 @@ function registerHandlers() {
 }
 
 test.beforeEach(() => {
+  require("../../src/helpers/accountScopeBinding").clear();
   basePath = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-note-files-ipc-"));
   target.databaseManager = makeDatabase();
   target._noteFilesSync = undefined;
@@ -1310,6 +1319,7 @@ for (const channel of [
     }));
     db.activeAccountId = "account-a";
     if (channel === "delete-account-data") {
+      require("../../src/helpers/accountScopeBinding").persist("account-a", tokenState.token);
       for (const note of db.state.notes) note.account_id = "account-a";
     }
     const lastNote = db.state.notes.at(-1);
@@ -1352,6 +1362,7 @@ for (const channel of [
     db.deleteAccountData = () => ({
       deletedNoteIds: removeFolder().noteIds,
       deletedTranscriptionIds: [],
+      relocatedNotes: [],
     });
     db.deleteFolder = removeFolder;
     db.hardDeleteFolder = removeFolder;
@@ -1362,9 +1373,10 @@ for (const channel of [
       return { ...result, deletedNoteIds: result.noteIds };
     };
     await invoke("note-files-set-enabled", true, basePath, { skipRebuild: true });
-    if (channel === "delete-account-data")
-      await invoke(channel, "account-a", tokenState.generation);
-    else
+    if (channel === "delete-account-data") {
+      const result = await invoke(channel, "account-a", tokenState.generation);
+      assert.equal(result.success, true, result.error);
+    } else
       await invoke(channel, channel.includes("note") ? 51 : channel === "db-purge-space" ? 2 : 10);
     await settle();
     assert.equal(fs.existsSync(oldFile), false);
@@ -1942,5 +1954,47 @@ for (const [firstName, secondName] of [
       "second image"
     );
     assert.equal(fs.existsSync(secondDir), false);
+  });
+}
+
+for (const timing of ["before", "after"]) {
+  test(`guest refresh ${timing} deletion confirmation removes the note from SQLite and the mirror`, async (t) => {
+    const db = useRealDatabase(t);
+    if (!db) return;
+    const previous = process.env.OPENWHISPR_API_URL;
+    t.after(() => {
+      if (previous === undefined) delete process.env.OPENWHISPR_API_URL;
+      else process.env.OPENWHISPR_API_URL = previous;
+    });
+    process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
+    const generation = tokenState.generation;
+    assert.equal((await invoke("set-active-account-scope", "departing", generation)).success, true);
+    const note = db.saveNote("My note", "local body", "personal").note;
+    await enableMirror();
+    const file = fileOf(note.id);
+    const refreshAsGuest = async () => {
+      assert.equal((await invoke("set-active-account-scope", null, generation)).success, true);
+    };
+    t.mock.method(electronStub.net, "fetch", async (url, init) => {
+      if (url.endsWith("/api/auth/delete-account") && timing === "before") {
+        await refreshAsGuest();
+        await target.refreshEffectivePolicy();
+        init.signal.throwIfAborted();
+      }
+      return Response.json({ success: true });
+    });
+    const remote = await invoke("cloud-api-request", {
+      path: "/api/auth/delete-account",
+      method: "DELETE",
+      expectedAuthGeneration: generation,
+    });
+    assert.equal(remote.success, true, remote.error);
+    if (timing === "after") await refreshAsGuest();
+    const result = await invoke("delete-account-data", "departing", generation);
+    assert.equal(result.success, true, result.error);
+    await settle();
+    assert.equal(db.activeAccountId, null);
+    assert.deepEqual(db.getExistingNoteIds([note.id]), []);
+    assert.equal(fs.existsSync(file), false);
   });
 }

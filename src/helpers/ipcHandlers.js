@@ -42,6 +42,11 @@ const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
 const tokenStore = require("./tokenStore");
 const oauthDeepLinkGuard = require("./oauthDeepLinkGuard");
 const accountScopeBinding = require("./accountScopeBinding");
+const {
+  getAuthBasePath,
+  getRendererAuthUrl: getRendererAuthUrlFor,
+  getSessionUrl,
+} = require("./authSessionUrl");
 const affiliateLinks = require("./affiliateLinks");
 const { createNoteFilesSync } = require("./noteFilesSync");
 const { registerProductHelpIpc, remoteHelpPolicyState } = require("./productHelp");
@@ -148,6 +153,49 @@ function assertAnalyticsSyncContext(context) {
   return context.accountId;
 }
 const STALE_SYNC_ACK = { success: false, changes: 0, stale: true };
+const AUTH_CONTEXT_CHANGED = { success: false, code: "AUTH_CONTEXT_CHANGED" };
+
+function generationChanged(expectedGeneration) {
+  return (
+    expectedGeneration !== undefined && expectedGeneration !== tokenStore.getState().generation
+  );
+}
+
+function normalizeCloudApiPath(rawPath) {
+  if (typeof rawPath !== "string") return "";
+  let pathname;
+  try {
+    pathname = new URL(rawPath, "https://api.example.test").pathname;
+  } catch {
+    return "";
+  }
+  try {
+    pathname = decodeURIComponent(pathname);
+  } catch {
+    // Keep the undecoded pathname when percent-encoding is malformed.
+  }
+  return pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
+}
+
+// Folder and account deletes hand main the rows of other local accounts' notes
+// they released, for the Markdown mirror; those rows never go to the renderer.
+function withoutOtherAccountsNotes(result, field = "relocatedNotes") {
+  if (!result || typeof result !== "object") return result;
+  const reply = { ...result };
+  delete reply[field];
+  return reply;
+}
+
+// Mirrors include inactive accounts; their speaker names need the same scope.
+function mirrorSpeakerMappings(db, noteId) {
+  return Object.fromEntries(
+    db
+      .prepare("SELECT speaker_id, display_name FROM speaker_mappings WHERE note_id = ?")
+      .all(noteId)
+      .map((mapping) => [mapping.speaker_id, mapping.display_name])
+  );
+}
+
 // The account each sign-in (token generation) was scoped to. A chat ack names
 // the account it was sent as, and main accepts that only when it is the one
 // the push's sign-in was scoped to, so a window left over from another sign-in
@@ -1601,14 +1649,7 @@ class IPCHandlers {
   get noteFiles() {
     this._noteFilesSync ??= createNoteFilesSync({
       getDatabase: () => this.databaseManager,
-      // Mirrors include inactive accounts; their speaker names need the same scope.
-      getSpeakerMappings: (noteId) =>
-        Object.fromEntries(
-          this.databaseManager.db
-            .prepare("SELECT speaker_id, display_name FROM speaker_mappings WHERE note_id = ?")
-            .all(noteId)
-            .map((mapping) => [mapping.speaker_id, mapping.display_name])
-        ),
+      getSpeakerMappings: (noteId) => mirrorSpeakerMappings(this.databaseManager.db, noteId),
     });
     return this._noteFilesSync;
   }
@@ -1635,7 +1676,9 @@ class IPCHandlers {
         note.id,
         {
           note,
-          speakerMappings: this._buildSpeakerMappings(note.id),
+          speakerMappings: filter.remoteDeletionConfirmed
+            ? mirrorSpeakerMappings(this.databaseManager.db, note.id)
+            : this._buildSpeakerMappings(note.id),
         },
       ])
     );
@@ -2455,7 +2498,7 @@ class IPCHandlers {
           startedPolicy.workspaceRequired === false &&
           operation.accountId === null &&
           ["transcribe-local-whisper", "transcribe-local-parakeet"].includes(channel);
-        operation.preserveCreateReceipt =
+        operation.preserveReceipt =
           channel === "cloud-api-request" &&
           !args[0]?.public &&
           args[0]?.method?.toUpperCase() === "POST" &&
@@ -2523,8 +2566,8 @@ class IPCHandlers {
           const result = await this._productRequestContext.run(operation, () =>
             handler(event, ...args)
           );
-          // The sender-bound acknowledgement must learn which cloud copy now exists.
-          if (operation.preserveCreateReceipt && result?.success) return result;
+          // The sender still needs to reconcile a committed create or account deletion.
+          if (operation.preserveReceipt && result?.success) return result;
           let snapshot = this.effectivePolicyManager.getCurrent();
           if (
             !signal.aborted &&
@@ -3213,7 +3256,11 @@ class IPCHandlers {
     ipcMain.handle("get-audio-buffer", async (event, id) => {
       if (!this.databaseManager.getTranscriptionById(id)) return null;
       const buffer = this.audioStorageManager.getAudioBuffer(id);
-      return buffer ? buffer.buffer : null;
+      // Sliced like merge-audio-segments: a small file is read into Node's
+      // shared Buffer pool, whose .buffer also holds other Buffers' bytes.
+      return buffer
+        ? buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
+        : null;
     });
 
     ipcMain.handle("delete-transcription-audio", async (event, id) => {
@@ -3512,10 +3559,14 @@ class IPCHandlers {
       return this.databaseManager.replaceSharedDictionaryHides(workspaceId, hidden);
     });
 
-    ipcMain.handle("db-shared-dictionary-clear", async (_event, workspaceId) => {
-      if (workspaceId != null) requireWorkspaceId(workspaceId);
-      return this.databaseManager.clearSharedDictionary(workspaceId);
-    });
+    ipcMain.handle(
+      "db-shared-dictionary-clear",
+      async (_event, workspaceId, expectedGeneration) => {
+        if (generationChanged(expectedGeneration)) return { ...AUTH_CONTEXT_CHANGED, changed: 0 };
+        if (workspaceId != null) requireWorkspaceId(workspaceId);
+        return this.databaseManager.clearSharedDictionary(workspaceId);
+      }
+    );
 
     ipcMain.handle("db-shared-dictionary-prune", async (_event, keepWorkspaceIds) => {
       if (!Array.isArray(keepWorkspaceIds)) throw new Error("keepWorkspaceIds must be an array");
@@ -3950,7 +4001,7 @@ class IPCHandlers {
           }
         });
       }
-      return result;
+      return withoutOtherAccountsNotes(result);
     });
 
     ipcMain.handle("db-rename-folder", async (event, id, name) => {
@@ -4101,8 +4152,35 @@ class IPCHandlers {
       }
     );
 
+    // The account the auth server says a bearer belongs to, asked the way the
+    // renderer resolves its own session: null when the bearer has no session,
+    // undefined when there was no usable answer. Every window scopes the
+    // account as its session resolves, so requests for one bearer share a lookup.
+    let pendingOwner = null;
+    let guestRevision = 0;
+    const lookupSessionOwner = async (token) => {
+      try {
+        const response = await proxyFetch(getSessionUrl(getRendererAuthUrl()), {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (response.status === 401) return null;
+        if (!response.ok) return undefined;
+        const answer = await response.json();
+        if (answer === null || answer?.user === null) return null;
+        const userId = answer?.user?.id;
+        return typeof userId === "string" && userId ? userId : undefined;
+      } catch (error) {
+        debugLogger.warn("Could not look up the signed-in account", {
+          error: error?.message,
+        });
+        return undefined;
+      }
+    };
+
     ipcMain.handle("set-active-account-scope", async (_event, accountId, expectedGeneration) => {
-      const state = tokenStore.getState();
+      let state = tokenStore.getState();
       const verdict = accountScopeBinding.evaluateScopeRequest({
         accountId,
         expectedGeneration,
@@ -4119,10 +4197,61 @@ class IPCHandlers {
               : "Authentication context changed before account scoping",
         };
       }
+      // A no-session answer can leave the bearer and generation unchanged.
+      // Even a repeated guest verdict supersedes outstanding owner checks.
+      if (accountId === null) {
+        guestRevision++;
+        pendingOwner = null;
+      }
+      // The renderer names the account; only the auth server knows whose bearer
+      // this is. A binding that already pairs this bearer with the account was
+      // checked when it was written, so this asks once per sign-in or rotation.
+      if (
+        accountId !== null &&
+        accountScopeBinding.resolveBootAccountScope({
+          token: state.token,
+          binding: accountScopeBinding.read(),
+        }) !== accountId
+      ) {
+        const revision = guestRevision;
+        if (pendingOwner?.token !== state.token || pendingOwner.generation !== state.generation) {
+          pendingOwner = { ...state, promise: lookupSessionOwner(state.token) };
+        }
+        const lookup = pendingOwner;
+        const owner = await lookup.promise;
+        if (pendingOwner === lookup) pendingOwner = null;
+        const current = tokenStore.getState();
+        if (
+          revision !== guestRevision ||
+          current.token !== state.token ||
+          current.generation !== state.generation
+        ) {
+          return {
+            success: false,
+            code: "AUTH_CONTEXT_CHANGED",
+            error: "Authentication context changed before account scoping",
+          };
+        }
+        if (owner !== accountId) {
+          return owner === undefined
+            ? {
+                success: false,
+                code: "ACCOUNT_UNVERIFIED",
+                error: "Could not verify the account of the signed-in credential",
+              }
+            : {
+                success: false,
+                code: "ACCOUNT_MISMATCH",
+                error: "The signed-in credential does not belong to this account",
+              };
+        }
+        state = current;
+      }
       const previousScope = accountScopeBinding.resolveActiveAccountScope({
         ...state,
         binding: accountScopeBinding.read(),
       });
+      if ((previousScope?.accountId ?? null) === accountId) accountScopeBinding.retryPendingWrite();
       affiliateLinks.setAccountScope(accountId, state.generation);
       const accountChanged = this.databaseManager.activeAccountId !== accountId;
       // Every window asks again whenever its auth state moves, so most calls repeat the scope
@@ -4159,6 +4288,14 @@ class IPCHandlers {
         for (const operation of this._productRequests.values()) {
           if (operation.guestLocalDictation && operation.accountId === null)
             operation.accountId = accountId;
+        }
+      }
+      // Deletion itself ends the session. If a refresh sees that first, let the
+      // dispatched DELETE receive its answer under the guest's device policy.
+      // The cloud request and local cleanup still check the original credential.
+      if (leftAccount && accountId === null && state.token) {
+        for (const operation of this._productRequests.values()) {
+          if (operation.deletionGeneration === state.generation) operation.accountId = null;
         }
       }
       if (leftAccount) this._localModelPolicy?.cancelJobs();
@@ -4252,6 +4389,9 @@ class IPCHandlers {
     // taking its baseline from the binding reads that re-scope as a change.
     ipcMain.handle("get-database-account-scope", () => this.databaseManager.getAccountScope());
 
+    // A successful remote deletion ends the server session. Another window
+    // may clear the binding before Settings asks for the matching local cleanup.
+    let completedDeletion = null;
     ipcMain.handle(
       "delete-account-data",
       async (_event, accountId, expectedGeneration, options) => {
@@ -4268,29 +4408,44 @@ class IPCHandlers {
             error: "Authentication context changed before local account cleanup",
           };
         }
+        const remoteDeletionConfirmed = completedDeletion?.generation === state.generation;
+        const binding = remoteDeletionConfirmed
+          ? completedDeletion.binding
+          : accountScopeBinding.read();
+        if (
+          accountScopeBinding.resolveBootAccountScope({ token: state.token, binding }) !== accountId
+        ) {
+          return {
+            success: false,
+            code: "ACCOUNT_MISMATCH",
+            error: "Local account cleanup must match the signed-in account",
+          };
+        }
         try {
+          const fence = captureAuthFence(tokenStore, expectedGeneration);
           // cleanup-app revokes the remaining logins after this account's
           // rows are gone. Ordinary account deletion only removes them locally.
           if (options?.erasingDevice === true) {
             await this.googleCalendarManager?.revokeTokens(accountId);
-            const current = tokenStore.getState();
-            if (!current.token || current.generation !== expectedGeneration) {
-              return {
-                success: false,
-                code: "AUTH_CONTEXT_CHANGED",
-                error: "Authentication context changed during calendar cleanup",
-              };
-            }
+            fence.assertCurrent();
           }
           // Best effort; each revoke has a 5s deadline (connectorManager.js).
           // Erasing the device takes the calendar logins with it, so a grant
           // Gmail shares with a calendar is revoked too: cleanup-app runs
           // after this and finds no Gmail login left to revoke.
-          await this.connectorManager?.disconnectAll({
-            erasingDevice: options?.erasingDevice === true,
+          await this.connectorManager?.disconnectAll(
+            { erasingDevice: options?.erasingDevice === true },
+            accountId
+          );
+          fence.assertCurrent();
+          const snapshots = this._captureMirrorDeletionNotes({
+            account_id: accountId,
+            remoteDeletionConfirmed,
           });
-          const snapshots = this._captureMirrorDeletionNotes({ account_id: accountId });
-          const result = this.databaseManager.deleteAccountData(accountId);
+          const result = this.databaseManager.deleteAccountData(accountId, {
+            remoteDeletionConfirmed,
+          });
+          if (completedDeletion?.generation === state.generation) completedDeletion = null;
           let productEventsFailure;
           try {
             this.productEvents?.purge(accountId);
@@ -4318,9 +4473,16 @@ class IPCHandlers {
             });
           }
           if (productEventsFailure) throw productEventsFailure;
-          return { success: true, ...result };
+          return { success: true, ...withoutOtherAccountsNotes(result) };
         } catch (error) {
-          return { success: false, code: "LOCAL_ACCOUNT_CLEANUP_FAILED", error: error.message };
+          return {
+            success: false,
+            code:
+              error?.code === "AUTH_CONTEXT_CHANGED"
+                ? "AUTH_CONTEXT_CHANGED"
+                : "LOCAL_ACCOUNT_CLEANUP_FAILED",
+            error: error.message,
+          };
         }
       }
     );
@@ -4949,7 +5111,7 @@ class IPCHandlers {
           broadcastToWindows("folder-deleted", { id, noteIds: result.noteIds ?? [] });
         });
       }
-      return result;
+      return withoutOtherAccountsNotes(result);
     });
     // A private folder that left a team keeps the team's cloud identity until
     // sync detaches it, so the team's row stays the team's (D8).
@@ -4971,6 +5133,10 @@ class IPCHandlers {
         for (const noteId of result.deletedNoteIds ?? []) {
           this._asyncMirrorDelete(noteId, snapshots);
         }
+        // Other accounts' notes released to their space's top level.
+        for (const note of result.releasedNotes ?? []) {
+          if (!note.deleted_at) this._asyncMirrorWrite(note);
+        }
         setImmediate(() => {
           if (result.folder) broadcastToWindows("folder-synced", result.folder);
           else broadcastToWindows("folder-deleted", { id });
@@ -4982,7 +5148,7 @@ class IPCHandlers {
           }
         });
       }
-      return result;
+      return withoutOtherAccountsNotes(result, "releasedNotes");
     });
 
     // Renderer-side sync events (conflicts, revocation toasts, …) happen in
@@ -6456,7 +6622,12 @@ class IPCHandlers {
 
     // Under `npm run dev` the Vite server dies with Electron, so a relaunched dev
     // instance would have no renderer: just quit there.
-    ipcMain.handle("relaunch-app", async () => {
+    ipcMain.handle("relaunch-app", async (_event, expectedGeneration) => {
+      if (
+        expectedGeneration !== undefined &&
+        (generationChanged(expectedGeneration) || tokenStore.get())
+      )
+        return;
       if (process.env.NODE_ENV === "development") return app.quit();
       // Once Squirrel.Mac holds a downloaded update it installs it on this quit regardless
       // of any flag, so the updater owns that restart instead of racing app.relaunch().
@@ -6488,7 +6659,9 @@ class IPCHandlers {
       app.quit();
     });
 
-    ipcMain.handle("cleanup-app", async (event) => {
+    ipcMain.handle("cleanup-app", async (event, expectedGeneration) => {
+      if (expectedGeneration !== undefined && !tokenStore.beginDeviceErase(expectedGeneration))
+        return AUTH_CONTEXT_CHANGED;
       const fs = require("fs");
       const os = require("os");
       const errors = [];
@@ -6655,6 +6828,11 @@ class IPCHandlers {
         errors.push(`Enterprise settings: ${e.message}`);
       }
       try {
+        accountScopeBinding.clear();
+      } catch (e) {
+        errors.push(`Account scope binding: ${e.message}`);
+      }
+      try {
         for (const fileName of [
           "workspace-policy.json",
           "managed-enterprise-config.json",
@@ -6730,7 +6908,12 @@ class IPCHandlers {
         debugLogger.warn("Cleanup completed with errors", { errors }, "cleanup");
       }
 
-      return { success: errors.length === 0, message: "Cleanup completed", errors };
+      return {
+        success: errors.length === 0,
+        message: "Cleanup completed",
+        errors,
+        authGeneration: tokenStore.getState().generation,
+      };
     });
 
     ipcMain.handle("update-hotkey", async (event, hotkey) => {
@@ -8065,7 +8248,7 @@ class IPCHandlers {
         } = require("@aws-sdk/client-bedrock");
         const { normalizeBedrockCatalog } = require("./bedrockCatalog");
 
-        const region = runtime.enterprise.bedrockRegion || "us-east-1";
+        const region = require("./cloudRegions").bedrockRegion(runtime.enterprise.bedrockRegion);
         let credentials;
         if (runtime.enterprise.managedCredentialProvider) {
           credentials = runtime.enterprise.managedCredentialProvider;
@@ -8967,21 +9150,30 @@ class IPCHandlers {
       });
     });
 
-    ipcMain.handle("auth-clear-session", async (event) => {
+    ipcMain.handle("auth-clear-session", async (event, expectedGeneration) => {
+      if (generationChanged(expectedGeneration)) return AUTH_CONTEXT_CHANGED;
       try {
         await Promise.race([
           this.metaActivation?.close(),
           new Promise((resolve) => setTimeout(resolve, 1500)),
         ]).catch(() => {});
-        let tokenState;
+        if (generationChanged(expectedGeneration)) return AUTH_CONTEXT_CHANGED;
+        let cookieError;
         try {
           const win = BrowserWindow.fromWebContents(event.sender);
           if (win) {
             await win.webContents.session.clearStorageData({ storages: ["cookies"] });
           }
-        } finally {
-          // Retire cookie-authorized requests after cookie storage has settled.
-          tokenState = tokenStore.clear();
+        } catch (error) {
+          cookieError = error;
+        }
+        // Retire cookie-authorized work even if cookie removal failed, but
+        // never clear a replacement sign-in that arrived while waiting.
+        if (generationChanged(expectedGeneration)) return AUTH_CONTEXT_CHANGED;
+        const tokenState = tokenStore.clear();
+        if (cookieError) {
+          if (expectedGeneration === undefined) throw cookieError;
+          return { success: false, error: cookieError.message, tokenState };
         }
         return {
           success: tokenState.success,
@@ -9036,14 +9228,13 @@ class IPCHandlers {
       runtimeEnv.VITE_OPENWHISPR_API_URL ||
       "";
 
-    const getAuthUrl = () =>
-      process.env.AUTH_URL ||
-      process.env.VITE_AUTH_URL ||
-      runtimeEnv.VITE_AUTH_URL ||
-      "https://auth.openwhispr.com";
+    // Every main-process auth request (owner check, cookies, the control plane a
+    // managed device still reaches) goes to the server the renderer signed in with.
+    const getRendererAuthUrl = () =>
+      getRendererAuthUrlFor({ appRoot: path.join(__dirname, "..", "..") });
 
     const getSessionCookiesFromWindow = async (win) => {
-      const scopedUrls = [getAuthUrl(), getApiUrl()].filter(Boolean);
+      const scopedUrls = [getRendererAuthUrl(), getApiUrl()].filter(Boolean);
       const cookiesByName = new Map();
 
       for (const url of scopedUrls) {
@@ -9111,9 +9302,16 @@ class IPCHandlers {
     // Honors system proxy via Electron's net stack. useSessionCookies:false so
     // Electron doesn't auto-attach jar cookies on top of our explicit headers.
     const controlOrigins = () =>
-      [getApiUrl(), getAuthUrl()].filter(Boolean).map((url) => new URL(url).origin);
-    const networkAllowed = (url) =>
-      devicePolicyNetworkAllowed(this.effectivePolicyManager.getCurrent(), url, controlOrigins());
+      [getApiUrl(), getRendererAuthUrl()].filter(Boolean).map((url) => new URL(url).origin);
+    const networkAllowed = (url) => {
+      const authUrl = getRendererAuthUrl();
+      return devicePolicyNetworkAllowed(
+        this.effectivePolicyManager.getCurrent(),
+        url,
+        controlOrigins(),
+        authUrl ? getAuthBasePath(authUrl) : null
+      );
+    };
     this.isProductNetworkAllowed = networkAllowed;
     const proxyFetch = async (url, init = {}) => {
       const operation = this._productRequestContext.getStore();
@@ -9144,7 +9342,7 @@ class IPCHandlers {
         useSessionCookies: false,
         signal: signals.length ? AbortSignal.any(signals) : undefined,
       });
-      if (!operation?.preserveCreateReceipt || !response.ok) assertAllowed();
+      if (!operation?.preserveReceipt || !response.ok) assertAllowed();
       return response;
     };
     const withPolicyHeaders = (headers) => withPolicyRequestHeaders(headers, app.getVersion());
@@ -15466,6 +15664,30 @@ class IPCHandlers {
 
     handleRemoteProduct("cloud-api-request", async (_event, opts) => {
       const operation = this._productRequestContext.getStore();
+      if (
+        opts?.method?.toUpperCase() === "DELETE" &&
+        normalizeCloudApiPath(opts.path) === "/api/auth/delete-account"
+      ) {
+        const state = tokenStore.getState();
+        const binding = accountScopeBinding.read();
+        if (
+          opts.public ||
+          !accountScopeBinding.resolveBootAccountScope({ token: state.token, binding })
+        ) {
+          return {
+            success: false,
+            code: "AUTH_CONTEXT_UNVALIDATED",
+            error: "Account deletion requires a verified account",
+            requestSent: false,
+          };
+        }
+        // handleCloudApiRequest checks the credential generation before and after dispatch.
+        operation.preserveReceipt = true;
+        operation.deletionGeneration = state.generation;
+        const result = await handleCloudApiRequest(opts);
+        if (result.success) completedDeletion = { generation: state.generation, binding };
+        return result;
+      }
       if (operation.args[1]?.resolvingShareVisibility) {
         const path = new URL(opts.path, "https://api.example.test").pathname.replace(
           /\/rotate-token\/?$/,
@@ -18103,7 +18325,9 @@ class IPCHandlers {
           canceled: false,
           success: true,
           fileName: path.basename(filePath),
-          bytes: fs.readFileSync(filePath),
+          // Copied to an allocation of its own: a small file is read into
+          // Node's shared Buffer pool, and IPC would send the whole pool slab.
+          bytes: new Uint8Array(fs.readFileSync(filePath)),
         };
       } catch (error) {
         debugLogger.error("Dragon import failed", { error: error.message }, "dragon-import");

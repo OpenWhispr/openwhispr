@@ -1,5 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
 const {
   PENDING_SIGN_IN_TTL_MS,
   validateCallbackDeepLink,
@@ -206,4 +209,133 @@ test("auth bridge validation rejects untrusted origins and cross-site requests",
     }),
     { allowed: true, reason: null, allowOrigin: "https://openwhispr.com" }
   );
+});
+
+function loadMainOAuthFunctions({ authUrl, netFetch, tokenStore, windowManager, gate }) {
+  const source = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+  const start = source.indexOf("async function applySessionTokenAndRefresh(token) {");
+  const end = source.indexOf("\nasync function handleOAuthDeepLink(", start);
+  assert.ok(start >= 0 && end > start, "main.js OAuth functions must be present");
+
+  const authSessionUrl = require("../../src/helpers/authSessionUrl");
+  const context = {
+    resolveAuthUrl: () => authUrl,
+    net: { fetch: netFetch },
+    AbortSignal,
+    isLiveWindow: (win) => Boolean(win && !win.isDestroyed?.()),
+    windowManager,
+    DevServerManager: {
+      getAppUrl: () => "http://localhost:5173?panel=true",
+      getAppFilePath: () => null,
+    },
+    APP_CHANNEL: "production",
+    OAUTH_PROTOCOL: "openwhispr",
+    debugLogger: null,
+    dialog: { showMessageBox: async () => ({ response: 1 }) },
+    require: (request) => {
+      if (request === "./src/helpers/authSessionUrl") return authSessionUrl;
+      if (request === "./src/helpers/tokenStore") return tokenStore;
+      if (request === "./src/helpers/oauthDeepLinkGuard") {
+        return { ...gate, resolveSessionReplacement };
+      }
+      return require(request);
+    },
+  };
+  return vm.runInNewContext(
+    `${source.slice(start, end)}\n({ applySessionTokenAndRefresh, fetchSessionUser, completeDesktopOAuthSignIn })`,
+    context
+  );
+}
+
+test("main.js fetchSessionUser uses getSessionUrl for path-prefixed auth servers", async () => {
+  const requestedUrls = [];
+  const { fetchSessionUser } = loadMainOAuthFunctions({
+    authUrl: "https://auth.example.com/tenant/api/auth/",
+    netFetch: async (url, init) => {
+      requestedUrls.push({ url, auth: init.headers.Authorization });
+      return Response.json({ user: { id: "user-1", email: "user@example.com" } });
+    },
+    tokenStore: { get: () => null, set: () => ({ success: true }) },
+    windowManager: null,
+    gate: createOAuthSignInGate(),
+  });
+
+  const result = await fetchSessionUser("tok-1");
+  assert.deepEqual(structuredClone(result), {
+    status: "valid",
+    user: { id: "user-1", email: "user@example.com" },
+  });
+  assert.deepEqual(requestedUrls, [
+    { url: "https://auth.example.com/tenant/api/auth/get-session", auth: "Bearer tok-1" },
+  ]);
+});
+
+test("main.js completeDesktopOAuthSignIn refuses when tokenStore.set or window refresh fails", async () => {
+  const gate = createOAuthSignInGate({ randomState: () => "state-1" });
+  let setResult = { success: false };
+  let loadedUrls = [];
+  let shown = 0;
+  const controlPanelWindow = {
+    isDestroyed: () => false,
+    loadURL: (url) => loadedUrls.push(url),
+  };
+  const windowManager = {
+    controlPanelWindow,
+    showControlPanel: () => {
+      shown += 1;
+    },
+  };
+  const { completeDesktopOAuthSignIn } = loadMainOAuthFunctions({
+    authUrl: "https://auth.example.com",
+    netFetch: async () => Response.json({ user: { id: "user-1", email: "user@example.com" } }),
+    tokenStore: { get: () => null, set: () => setResult },
+    windowManager,
+    gate,
+  });
+
+  const { state: firstState } = gate.beginSignIn();
+  assert.deepEqual(
+    structuredClone(
+      await completeDesktopOAuthSignIn({
+        bearerToken: "tok-1",
+        signedToken: null,
+        state: firstState,
+        source: "deep-link",
+      })
+    ),
+    { accepted: false, reason: "token_store_failed" }
+  );
+  assert.deepEqual(loadedUrls, []);
+  assert.equal(shown, 0);
+
+  setResult = { success: true };
+  windowManager.controlPanelWindow = null;
+  const { state: secondState } = gate.beginSignIn();
+  assert.deepEqual(
+    structuredClone(
+      await completeDesktopOAuthSignIn({
+        bearerToken: "tok-2",
+        signedToken: null,
+        state: secondState,
+        source: "deep-link",
+      })
+    ),
+    { accepted: false, reason: "token_store_failed" }
+  );
+
+  windowManager.controlPanelWindow = controlPanelWindow;
+  const { state: thirdState } = gate.beginSignIn();
+  assert.deepEqual(
+    structuredClone(
+      await completeDesktopOAuthSignIn({
+        bearerToken: "tok-3",
+        signedToken: null,
+        state: thirdState,
+        source: "deep-link",
+      })
+    ),
+    { accepted: true }
+  );
+  assert.deepEqual(loadedUrls, ["http://localhost:5173?panel=true"]);
+  assert.equal(shown, 1);
 });

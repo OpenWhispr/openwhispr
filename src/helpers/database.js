@@ -992,8 +992,8 @@ class DatabaseManager {
 
   // Another local account has used this device if it signed in here or owns
   // anything here.
-  hasOtherAccountRows() {
-    if (!this.activeAccountId) return false;
+  hasOtherAccountRows(accountId = this.activeAccountId) {
+    if (!accountId) return false;
     const tables = [...ACCOUNT_OWNED_TABLES, "device_accounts"];
     return Boolean(
       this.db
@@ -1002,7 +1002,7 @@ class DatabaseManager {
             .map((table) => `SELECT 1 FROM ${table} WHERE account_id != ?`)
             .join(" UNION ALL ")} LIMIT 1`
         )
-        .get(...tables.map(() => this.activeAccountId))
+        .get(...tables.map(() => accountId))
     );
   }
 
@@ -6600,9 +6600,17 @@ class DatabaseManager {
     }
   }
 
-  deleteAccountData(accountId) {
+  // Remote deletion can sign the user out before local cleanup runs.
+  _signedOutAfterDeletion(remoteDeletionConfirmed) {
+    return remoteDeletionConfirmed === true && this.activeAccountId === null;
+  }
+
+  deleteAccountData(accountId, { remoteDeletionConfirmed = false } = {}) {
     if (!this.db) throw new Error("Database not initialized");
-    if (!accountId || accountId !== this.activeAccountId) {
+    if (
+      !accountId ||
+      (accountId !== this.activeAccountId && !this._signedOutAfterDeletion(remoteDeletionConfirmed))
+    ) {
       throw new Error("Account deletion must match the active account scope");
     }
 
@@ -6636,7 +6644,7 @@ class DatabaseManager {
     // The account's own history, chats, words and snippets, in every space. Rows
     // from before attribution are the account's too if nobody else used this
     // device; otherwise they may be someone else's, and stay.
-    const legacyRowsAreOwned = !this.hasOtherAccountRows();
+    const legacyRowsAreOwned = !this.hasOtherAccountRows(accountId);
     const owned = (tableName) =>
       legacyRowsAreOwned
         ? `(account_id = ? OR (account_id IS NULL AND ${tableName}.legacy_unattributed != 0))`
@@ -8468,6 +8476,14 @@ class DatabaseManager {
     if (!this.db) throw new Error("Database not initialized");
     const field = ["folder_id", "space_id", "account_id"].find((key) => key in filter);
     if (!field) throw new Error("Missing note deletion scope");
+    if (field === "account_id" && this._signedOutAfterDeletion(filter.remoteDeletionConfirmed)) {
+      return this.db
+        .prepare(
+          `SELECT notes.* FROM notes JOIN spaces ON spaces.id = notes.space_id
+           WHERE spaces.kind = 'private' AND notes.account_id = ?`
+        )
+        .all(filter.account_id);
+    }
     const accountScope = this._accountScopeCondition("notes");
     return this.db
       .prepare(`SELECT notes.* FROM notes WHERE notes.${field} = ? AND ${accountScope.sql}`)
@@ -13346,6 +13362,8 @@ class DatabaseManager {
       const serverOwnedChildren =
         "SELECT id FROM notes WHERE folder_id = ? AND (deleted_at IS NOT NULL OR (sync_status = 'synced' AND cloud_id IS NOT NULL))";
       const result = this.db.transaction(() => {
+        // Other accounts' notes are not this account's to fork or delete.
+        const releasedNotes = this._releaseOutOfScopeChildNotes(id);
         const unfiledNotes = this._unfileNotesWithoutFolderLink(folder);
         const preservedIds = this.db
           .prepare(`SELECT id FROM notes WHERE folder_id = ? AND ${NOTE_HAS_UNSENT_WORK}`)
@@ -13406,6 +13424,7 @@ class DatabaseManager {
           relocatedNotes,
           unfiledNotes,
           deletedNoteIds,
+          releasedNotes,
         };
       })();
       return { success: true, ...result };
