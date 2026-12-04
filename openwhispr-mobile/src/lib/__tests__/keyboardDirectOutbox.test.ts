@@ -564,15 +564,29 @@ describe('drainKeyboardDirectOutbox', () => {
         record({ jobId: 'job-2', engine: 'assistant', status: 'failed', text: null }),
       ),
       'job-2.pcm': 'raw',
+      'job-3.json': JSON.stringify(
+        record({ jobId: 'job-3', engine: 'assistant', status: 'completed', text: 'rewrite it' }),
+      ),
+      'job-4.json': JSON.stringify(
+        record({
+          jobId: 'job-4',
+          engine: 'assistant',
+          status: 'pending',
+          startedAtMs: NOW - 2 * MINUTE,
+          text: null,
+          originalText: null,
+        }),
+      ),
+      'job-4.m4a': 'in-flight',
     });
     expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({
       completed: 0,
       failed: 0,
-      dropped: 2,
+      dropped: 3,
     });
     expect(h.added).toEqual([]);
     expect(h.failed).toEqual([]);
-    expect(h.disk).toEqual({});
+    expect(Object.keys(h.disk).sort()).toEqual(['job-4.json', 'job-4.m4a']);
   });
 
   it('treats an engine it does not know as local, never as cloud', async () => {

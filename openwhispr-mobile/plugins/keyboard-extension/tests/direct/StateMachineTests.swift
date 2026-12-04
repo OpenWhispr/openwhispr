@@ -56,8 +56,9 @@ final class FakeTransport: DirectTransport {
   static func parseStream(status: Int, body: Data) -> DirectAssistantOutcome {
     if let failure = DirectAssistantRequests.refusal(status: status) { return failure }
     var stream = DirectAssistantRequests.Stream()
-    for line in String(decoding: body, as: UTF8.self).split(whereSeparator: \.isNewline) {
-      if let outcome = stream.consume(String(line)) { return outcome }
+    for line in String(decoding: body, as: UTF8.self).split(separator: "\n") {
+      let trimmed = line.hasSuffix("\r") ? String(line.dropLast()) : String(line)
+      if let outcome = stream.consume(trimmed) { return outcome }
     }
     return .retryable
   }
@@ -179,6 +180,7 @@ final class Harness {
   var translationReads = 0
   /// The audio route's port types, as `readRoutePortTypes` reports them.
   var routePortTypes = ["Speaker"]
+  var tone = "default"
   /// Runs after each `readTranslation`, to change the target between two reads.
   var afterTranslationRead: (() -> Void)?
   /// The App Group the capture-lease heartbeat is read from; nil reads as no meeting.
@@ -205,7 +207,7 @@ final class Harness {
       store: store,
       readConfigJSON: { [unowned self] in self.configJSON },
       readCookie: { [unowned self] userId in userId == self.cookieUser ? self.cookie : nil },
-      readTone: { "default" },
+      readTone: { [unowned self] in self.tone },
       readTranslation: { [unowned self] in
         self.translationReads += 1
         defer { self.afterTranslationRead?() }

@@ -52,18 +52,19 @@ function overWordLimit(): boolean {
 
 // The voice assistant's route as the app would run it: the keyboard can only send it to
 // OpenWhispr Cloud, which takes the assistant from a signed-in account only.
-function assistantInputs(guest: boolean): KeyboardDirectInputs['assistant'] {
-  const config = useConfigStore.getState().config;
-  const { activeMode } = useProcessingModeStore.getState();
-  const cloudAccess = cloudAccessFor(useAuthStore.getState().user);
+function assistantInputs(
+  config: ReturnType<typeof useConfigStore.getState>['config'],
+  user: ReturnType<typeof useAuthStore.getState>['user'],
+  activeMode: ReturnType<typeof useProcessingModeStore.getState>['activeMode'],
+): KeyboardDirectInputs['assistant'] {
+  const cloudAccess = cloudAccessFor(user);
   const onCloud =
-    !guest &&
     !!config &&
     !workflowSwitchedOff(config, 'agent') &&
     cloudAccess === 'account' &&
     workflowSelection(config, 'agent', activeMode, cloudAccess).mode === 'openwhispr';
   // As AgentComposerService: no snippet triggers, and a language only when exactly one is set.
-  const words = buildLlmDictionary(false);
+  const words = onCloud ? buildLlmDictionary(false) : { personal: [], shared: [] };
   const languages = config?.languages;
   return {
     onCloud,
@@ -75,6 +76,7 @@ function assistantInputs(guest: boolean): KeyboardDirectInputs['assistant'] {
 export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   const config = useConfigStore.getState().config;
   const { user, sessionCookie } = useAuthStore.getState();
+  const { activeMode } = useProcessingModeStore.getState();
   const cleanupEnabled = config?.cleanupEnabled ?? true;
   const snippetState = useSnippetsStore.getState();
   const llm = buildLlmDictionary(INCLUDE_SNIPPET_TRIGGERS);
@@ -95,7 +97,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     apiBaseUrl: API_ENDPOINTS.OPENWHISPR_API,
     appVersion: getClientVersionHeader()['x-openwhispr-version'] ?? null,
     language,
-    toneApplies: isToneApplicable(useProcessingModeStore.getState().activeMode, cleanupEnabled),
+    toneApplies: isToneApplicable(activeMode, cleanupEnabled),
     dictionary: {
       personal: llm.personal,
       shared: llm.shared,
@@ -112,7 +114,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
       cleanupUnavailable: route?.cleanupUnavailable ?? false,
       guest,
     }),
-    assistant: assistantInputs(guest),
+    assistant: assistantInputs(config, user, activeMode),
   };
 }
 

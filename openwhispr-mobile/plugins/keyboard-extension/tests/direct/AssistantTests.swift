@@ -40,6 +40,7 @@ extension DirectDictationTests {
     assistantReviewRecovery()
     assistantDeadline()
     assistantNeedsItsBlock()
+    assistantEdgeCases()
   }
 
   static func assistantConfigDecodes() {
@@ -138,23 +139,30 @@ extension DirectDictationTests {
   }
 
   /// The server sent a complete answer but hasn't closed the response. Also split a
-  /// multi-byte character across chunks to exercise URLSession's incremental decoder.
+  /// multi-byte character and Unicode line/paragraph separators across chunks.
   private final class OpenAssistantStream: URLProtocol {
+    static var status = 200
+    static var body = ""
+    static var closeConnection = false
+    static var stopped = false
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+      Self.stopped = false
       let response = HTTPURLResponse(
-        url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+        url: request.url!, statusCode: Self.status, httpVersion: "HTTP/1.1",
         headerFields: ["Content-Type": "application/x-ndjson"]
       )!
       client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-      for byte in DirectDictationTests.stream(["café"]).utf8 {
+      for byte in Self.body.utf8 {
         client?.urlProtocol(self, didLoad: Data([byte]))
       }
+      if Self.closeConnection { client?.urlProtocolDidFinishLoading(self) }
     }
 
-    override func stopLoading() {}
+    override func stopLoading() { Self.stopped = true }
   }
 
   static func testOpenAssistantStream() async {
@@ -170,18 +178,45 @@ extension DirectDictationTests {
       timeout.cancel()
       session.invalidateAndCancel()
     }
+
+    OpenAssistantStream.status = 200
+    OpenAssistantStream.closeConnection = false
+    OpenAssistantStream.body = DirectDictationTests.stream(["café\u{2028}line\u{2029}para"])
     let outcome = await DirectAssistantRequests.stream(request, using: session)
-    expect(outcome, .text("café"), "done completes an open stream")
+    expect(outcome, .text("café\u{2028}line\u{2029}para"), "done completes an open stream with U+2028/U+2029 intact")
+
+    // Final done event without a trailing newline at EOF.
+    OpenAssistantStream.status = 200
+    OpenAssistantStream.closeConnection = true
+    OpenAssistantStream.body = #"{"type":"content","text":"tail"}"# + "\n" + #"{"type":"done"}"#
+    let eofOutcome = await DirectAssistantRequests.stream(request, using: session)
+    expect(eofOutcome, .text("tail"), "done at EOF without trailing newline completes")
+
+    // Non-2xx refusal stops immediately without reading an open body.
+    OpenAssistantStream.status = 403
+    OpenAssistantStream.closeConnection = false
+    OpenAssistantStream.body = ""
+    let refused = await DirectAssistantRequests.stream(request, using: session)
+    expect(refused, .policyBlocked, "403 returns policyBlocked on open stream")
+
+    // Mid-stream error line returns retryable on an open stream.
+    OpenAssistantStream.status = 200
+    OpenAssistantStream.closeConnection = false
+    OpenAssistantStream.body = #"{"type":"content","text":"half"}"# + "\n" + #"{"type":"error","message":"boom"}"# + "\n"
+    let errored = await DirectAssistantRequests.stream(request, using: session)
+    expect(errored, .retryable, "mid-stream error returns retryable on open stream")
   }
 
-  /// A harness whose snapshot carries the assistant, collecting the cards it would show.
+  /// A harness whose snapshot carries the assistant, collecting the cards and deferred failures.
   final class AssistantHarness {
     let h = Harness()
     var results: [DirectAssistantResult] = []
+    var deferredFailures: [DirectFailure] = []
 
     init(config: String = DirectDictationTests.assistantConfig) {
       h.configJSON = config
       h.dictation.onAssistantResult = { [unowned self] in self.results.append($0) }
+      h.dictation.onAssistantFailure = { [unowned self] in self.deferredFailures.append($0) }
     }
 
     /// Speaks an instruction and answers its transcription.
@@ -235,7 +270,12 @@ extension DirectDictationTests {
     let a = AssistantHarness()
     let h = a.h
     defer { h.cleanup() }
+    h.tone = "formal"
     a.instruct("write a hello", field: DirectAssistantField(contextBefore: "Hi Sam"))
+    expect(
+      (sentJSON(h.transport.sends.last)["systemPrompt"] as? String)?.contains("Be formal."), true,
+      "assistant compose: includes active tone"
+    )
     h.transport.sends.last?.complete(200, stream(["v1"]))
     let sessionId = a.results.last?.sessionId ?? ""
 
@@ -247,14 +287,19 @@ extension DirectDictationTests {
            ["user|write a hello", "assistant|v1", "user|Write a different version of the same request."],
            "assistant regenerate: history then the regenerate instruction")
     expect(sentJSON(h.transport.sends.last)["systemPrompt"] as? String, "BASE\n\nOutput in language code: en",
-           "assistant regenerate: prompt without the field")
+           "assistant regenerate: prompt without the tone or field")
     expect(sentJSON(h.transport.sends.last)["sessionId"] as? String, sessionId, "assistant regenerate: same session")
     h.transport.sends.last?.complete(200, stream(["v2"]))
     expect(a.results.last?.versions, ["v1", "v2"], "assistant regenerate: both versions")
     expect(a.results.last?.activeIndex, 1, "assistant regenerate: newest selected")
 
-    // A spoken change.
+    // A spoken change keeps the tone and drops the field.
     a.instruct("make it shorter", followUpOf: sessionId)
+    expect(
+      sentJSON(h.transport.sends.last)["systemPrompt"] as? String,
+      "BASE\n\nBe formal.\n\nOutput in language code: en",
+      "assistant follow-up: keeps tone and drops field"
+    )
     expect(sentMessages(h.transport.sends.last).last, "user|Revise your latest version: make it shorter",
            "assistant follow-up: the change")
     expect(sentMessages(h.transport.sends.last).count, 5, "assistant follow-up: whole history sent")
@@ -550,6 +595,142 @@ extension DirectDictationTests {
       a.h.cookie = "session=other"
       a.h.transport.sends.last?.complete(401)
       expect(a.h.dictation.isEligible, true, "New user's dictation unaffected by old response")
+    }
+  }
+
+  static func assistantEdgeCases() {
+    // Active follow-up across the 10-minute restore window is not wiped by keyboardDidAppear.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("compose")
+      a.h.transport.sends.last?.complete(200, stream(["v1"]))
+      let sessionId = a.results.last?.sessionId ?? ""
+      a.h.clock.advance(seconds: 9 * 60 + 50)
+      expect(a.h.dictation.startAssistant(field: .empty, followUpOf: sessionId) == nil, true, "follow-up starts before 10m")
+      a.h.capture.started()
+      a.h.feed(a.h.loud(seconds: 1))
+      a.h.dictation.confirm()
+      a.h.dictation.keyboardWillDisappear()
+      a.h.clock.advance(seconds: 20)
+      a.h.dictation.keyboardDidAppear()
+      a.h.transport.uploads.last?.complete(200, #"{"text":"shorter"}"#)
+      expect(a.h.state, .writing, "active follow-up survives 10m restore boundary on reappear")
+      a.h.transport.sends.last?.complete(200, stream(["v2"]))
+      expect(a.results.last?.versions, ["v1", "v2"], "active follow-up appends v2")
+    }
+
+    // Overdue generation deadline after device sleep fails immediately on keyboardDidAppear.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("compose")
+      let call = a.h.transport.sends.last
+      a.h.dictation.keyboardWillDisappear()
+      a.h.clock.advance(seconds: 60)
+      a.h.dictation.keyboardDidAppear()
+      expect(call?.cancelled, true, "overdue generation cancelled on reappear")
+      expect(a.h.state, .failed(.tryAgain), "overdue generation fails on reappear")
+    }
+
+    // 403 refusal expires after assistantRefusalWindowMs so server-side plan/policy unblock recovers.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("compose")
+      a.h.transport.sends.last?.complete(403)
+      expect(a.h.dictation.assistantNeedsSetup, true, "403 sets assistantNeedsSetup")
+      a.h.clock.advance(seconds: 9 * 60 + 59)
+      expect(a.h.dictation.assistantNeedsSetup, true, "403 still blocked before 10m cooldown")
+      a.h.clock.advance(seconds: 1)
+      expect(a.h.dictation.assistantNeedsSetup, false, "403 refusal clears after 10m cooldown")
+      expect(a.h.dictation.canAssist, true, "canAssist recovers after 10m cooldown")
+    }
+
+    // 401 on regenerate/follow-up reports signInAgain (not tryAgain) on subsequent card taps.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("compose")
+      a.h.transport.sends.last?.complete(200, stream(["v1"]))
+      let sessionId = a.results.last?.sessionId ?? ""
+      expect(a.h.dictation.regenerateAssistant(sessionId: sessionId) == nil, true, "regenerate starts")
+      a.h.transport.sends.last?.complete(401)
+      expect(a.h.state, .failed(.signInAgain), "401 fails with signInAgain")
+      expect(a.h.dictation.assistantNeedsSignIn, true, "401 sets assistantNeedsSignIn")
+      expect(a.h.dictation.regenerateAssistant(sessionId: sessionId), .signInAgain, "repeat regenerate returns signInAgain")
+      expect(a.h.dictation.startAssistant(field: .empty, followUpOf: sessionId), .signInAgain, "repeat follow-up returns signInAgain")
+    }
+
+    // Failures arriving while hidden surface on return within 15s and expire after 15s or account switch.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("compose")
+      a.h.dictation.keyboardWillDisappear()
+      a.h.transport.sends.last?.complete(429)
+      expect(a.deferredFailures, [], "hidden failure waits for return")
+      a.h.clock.advance(seconds: 14)
+      a.h.dictation.keyboardDidAppear()
+      expect(a.deferredFailures, [.limitReached], "hidden 429 surfaces within 15s")
+      a.h.dictation.keyboardWillDisappear()
+      a.h.dictation.keyboardDidAppear()
+      expect(a.deferredFailures, [.limitReached], "deferred failure delivered once")
+
+      a.instruct("compose again")
+      a.h.dictation.keyboardWillDisappear()
+      a.h.transport.sends.last?.complete(429)
+      a.h.clock.advance(seconds: 15)
+      a.h.dictation.keyboardDidAppear()
+      expect(a.deferredFailures, [.limitReached], "hidden failure older than 15s is dropped")
+    }
+
+    // Restoring an assistant card skips deliverWaitingTakes, and insertHeld is blocked mid-turn.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.h.record()
+      a.h.dictation.confirm()
+      a.h.dictation.keyboardWillDisappear()
+      a.h.transport.uploads.last?.complete(200, #"{"text":"held words","cleanupApplied":true}"#)
+      expect(a.h.dictation.hasHeldDictation, true, "held dictation waits")
+      expect(a.h.dictation.startAssistant(field: .empty, followUpOf: nil) == nil, true, "assistant starts beside held")
+      a.h.dictation.insertHeld()
+      expect(a.h.texts, [], "insertHeld blocked while assistant turn is starting")
+      a.h.capture.started()
+      a.h.feed(a.h.loud(seconds: 1))
+      a.h.dictation.confirm()
+      a.h.dictation.keyboardWillDisappear()
+      a.h.transport.uploads.last?.complete(200, #"{"text":"write something"}"#)
+      a.h.transport.sends.last?.complete(200, stream(["draft"]))
+      a.h.dictation.keyboardDidAppear()
+      expect(a.results.map { $0.versions }, [["draft"]], "assistant card restored on return")
+      expect(a.h.texts, [], "held dictation not auto-typed underneath restored card")
+    }
+
+    // Restore window boundary (9m59s restores, 10m00s expires) and backward clock step expires safely.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("compose")
+      a.h.dictation.keyboardWillDisappear()
+      a.h.transport.sends.last?.complete(200, stream(["v1"]))
+      a.h.clock.advance(seconds: 9 * 60 + 59)
+      a.h.dictation.keyboardDidAppear()
+      expect(a.results.count, 1, "restores at 9m59s")
+      a.h.dictation.keyboardWillDisappear()
+      a.h.clock.advance(seconds: 1)
+      a.h.dictation.keyboardDidAppear()
+      expect(a.results.count, 1, "expired at exact 10m00s")
+
+      a.instruct("clock back")
+      a.h.transport.sends.last?.complete(200, stream(["v2"]))
+      let sessionId = a.results.last?.sessionId ?? ""
+      a.h.clock.ms -= 1_000
+      expect(a.h.dictation.regenerateAssistant(sessionId: sessionId), .sessionExpired, "negative age expires revision session")
+      a.h.dictation.keyboardWillDisappear()
+      a.h.dictation.keyboardDidAppear()
+      expect(a.h.dictation.assistantResult == nil, true, "negative age drops restore draft")
     }
   }
 }

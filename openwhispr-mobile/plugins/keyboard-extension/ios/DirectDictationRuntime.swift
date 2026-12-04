@@ -41,9 +41,12 @@ protocol DirectDictationControlling: AnyObject {
   var canAssistHere: Bool { get }
   /// Every version the assistant has written in its session, for the review card.
   var onAssistantResult: ((DirectAssistantResult) -> Void)? { get set }
+  /// An assistant failure that happened while the keyboard was hidden, surfaced on return.
+  var onAssistantFailure: ((DirectFailure) -> Void)? { get set }
   /// The take or request in progress is the assistant's.
   var isAssistantTurn: Bool { get }
   var assistantNeedsSetup: Bool { get }
+  var assistantNeedsSignIn: Bool { get }
   var assistantResult: DirectAssistantResult? { get }
   func selectAssistantVersion(_ index: Int, sessionId: String)
   func dismissAssistant(sessionId: String)
@@ -245,9 +248,15 @@ extension DirectDictationRuntime: DirectDictationControlling {
     set { dictation.onAssistantResult = newValue }
   }
 
+  var onAssistantFailure: ((DirectFailure) -> Void)? {
+    get { dictation.onAssistantFailure }
+    set { dictation.onAssistantFailure = newValue }
+  }
+
   var isAssistantTurn: Bool { dictation.isAssistantTurn }
 
   var assistantNeedsSetup: Bool { dictation.assistantNeedsSetup }
+  var assistantNeedsSignIn: Bool { dictation.assistantNeedsSignIn }
   var assistantResult: DirectAssistantResult? { dictation.assistantResult }
 
   func selectAssistantVersion(_ index: Int, sessionId: String) {

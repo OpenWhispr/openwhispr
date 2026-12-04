@@ -1,5 +1,7 @@
 import { DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
 import { buildComposerSystemPrompt } from '@/services/agent/composerPrompt';
+import * as fs from 'fs';
+import * as path from 'path';
 import {
   buildKeyboardDirectConfig,
   startKeyboardDirectSync,
@@ -92,20 +94,44 @@ describe('buildKeyboardDirectConfig', () => {
     it('carries the composer prompt parts when the assistant runs on Cloud', () => {
       const { assistant } = buildKeyboardDirectConfig(inputs({ assistant: onCloud }));
       expect(assistant).not.toBeNull();
+      expect(assistant!.prompt.tones).not.toHaveProperty('default');
       const options = {
         customDictionary: ['Kubernetes'],
         sharedDictionary: ['Gizmo'],
         language: 'en',
       };
       expect(assemble(assistant!.prompt, 'default', [])).toBe(buildComposerSystemPrompt(options));
-      expect(assemble(assistant!.prompt, 'formal', [])).toBe(
-        buildComposerSystemPrompt({ ...options, tone: 'formal' }),
-      );
+      for (const tone of ['formal', 'casual', 'very_casual', 'excited'] as const) {
+        expect(assemble(assistant!.prompt, tone, [])).toBe(
+          buildComposerSystemPrompt({ ...options, tone }),
+        );
+      }
       expect(
         assemble(assistant!.prompt, 'casual', [
-          "FIELD CONTEXT:\nThe following is text near the cursor — match its tone and thread, don't repeat it.\nBefore cursor: Hi Sam",
+          'REWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. The instruction says how to transform it.\n\nOld draft',
+          "FIELD CONTEXT:\nThe following is text near the cursor — match its tone and thread, don't repeat it.\nBefore cursor: Hi Sam\nAfter cursor: Thanks",
         ]),
-      ).toBe(buildComposerSystemPrompt({ ...options, tone: 'casual', contextBefore: ' Hi Sam ' }));
+      ).toBe(
+        buildComposerSystemPrompt({
+          ...options,
+          tone: 'casual',
+          selectedText: ' Old draft ',
+          contextBefore: ' Hi Sam ',
+          contextAfter: ' Thanks ',
+        }),
+      );
+      const swift = fs.readFileSync(
+        path.resolve(__dirname, '../../../plugins/keyboard-extension/ios/DirectAssistant.swift'),
+        'utf8',
+      );
+      expect(swift).toContain(
+        'REWRITE TARGET:\\nThe following text is selected in the field — your output replaces it exactly. The instruction says how to transform it.\\n\\n\\(selectedText)',
+      );
+      expect(swift).toContain(
+        "The following is text near the cursor — match its tone and thread, don't repeat it.",
+      );
+      expect(swift).toContain('Before cursor: \\(contextBefore)');
+      expect(swift).toContain('After cursor: \\(contextAfter)');
     });
 
     it('has no suffix without words or a language', () => {

@@ -116,8 +116,29 @@ enum DirectAssistantRequests {
       defer { bytes.task.cancel() }
       if let failure = refusal(status: (response as? HTTPURLResponse)?.statusCode ?? 0) { return failure }
       var stream = Stream()
-      for try await line in bytes.lines {
-        if let outcome = stream.consume(line) { return outcome }
+      var line = Data()
+      // Match AgentStreamClient.ts: split strictly on '\n', not AsyncLineSequence
+      // (which splits on U+2028/U+2029 emitted unescaped by JSON.stringify).
+      for try await byte in bytes {
+        if byte == 0x0A {
+          if line.last == 0x0D { line.removeLast() }
+          if let text = String(data: line, encoding: .utf8),
+            let outcome = stream.consume(text)
+          {
+            return outcome
+          }
+          line.removeAll(keepingCapacity: true)
+        } else {
+          line.append(byte)
+        }
+      }
+      if !line.isEmpty {
+        if line.last == 0x0D { line.removeLast() }
+        if let text = String(data: line, encoding: .utf8),
+          let outcome = stream.consume(text)
+        {
+          return outcome
+        }
       }
     } catch {
       return .retryable

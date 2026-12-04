@@ -57,9 +57,13 @@ private final class FakeDirectDictation: DirectDictationControlling {
   var canRecordHere = true
   var canAssistHere = false
   var assistantNeedsSetup = false
+  var assistantNeedsSignIn = false
   var isAssistantTurn = false
   var assistantResult: DirectAssistantResult?
   var onAssistantResult: ((DirectAssistantResult) -> Void)?
+  var onAssistantFailure: ((DirectFailure) -> Void)?
+  var nextRegenerateFailure: DirectFailure?
+  var nextStartAssistantFailure: DirectFailure?
   func selectAssistantVersion(_ index: Int, sessionId: String) {
     guard let result = assistantResult, result.sessionId == sessionId else { return }
     assistantResult = DirectAssistantResult(sessionId: sessionId, versions: result.versions, activeIndex: index)
@@ -68,11 +72,19 @@ private final class FakeDirectDictation: DirectDictationControlling {
     if assistantResult?.sessionId == sessionId { assistantResult = nil }
   }
   func startAssistant(field: DirectAssistantField, followUpOf sessionId: String?) -> DirectFailure? {
+    if let failure = nextStartAssistantFailure {
+      nextStartAssistantFailure = nil
+      return failure
+    }
     isAssistantTurn = true
     push(.recording)
     return nil
   }
   func regenerateAssistant(sessionId: String) -> DirectFailure? {
+    if let failure = nextRegenerateFailure {
+      nextRegenerateFailure = nil
+      return failure
+    }
     isAssistantTurn = true
     push(.writing)
     return nil
@@ -1723,25 +1735,69 @@ private extension KeyboardViewController {
     direct.assistantNeedsSetup = true
     keyboard.refreshAgentButton()
     checks.check("policy refusal: no recording link", !linkEnabled())
+    // When OpenWhispr is alive (recordsInPlace), assistantNeedsSetup does not hijack the wand.
+    keyboard.touchTestSetHostIsOwnApp(true)
+    keyboard.refreshAgentButton()
+    checks.check("policy refusal: live app keeps assistant accessibility label",
+      keyboard.agentButton.accessibilityLabel == "Ask the voice assistant")
+    keyboard.touchTestSetHostIsOwnApp(false)
     direct.assistantNeedsSetup = false
+
+    // Wand drawn direct, then audio starts before touch-up: must NOT write keyboard_agent_request
+    // or set isAgentRecordingActive because the Link was not armed at touch-down.
+    direct.canAssistHere = true
+    keyboard.refreshAgentButton()
+    direct.canAssistHere = false
+    let press = TestLongPress(target: nil, action: nil)
+    press.state = .began
+    keyboard.handleAgentButtonPress(press)
+    press.state = .ended
+    keyboard.handleAgentButtonPress(press)
+    checks.check("wand route flip mid-press: does not poison handoff request",
+      defaults.string(forKey: "keyboard_agent_request") == nil && !keyboard.touchTestAgentRecordingActive && linkEnabled())
+
     direct.canAssistHere = true
     keyboard.refreshAgentButton()
     keyboard.handleAgentButtonTapped()
     checks.check("direct wand: records here", !linkEnabled() && direct.state == .recording)
     direct.push(.transcribing)
-    checks.check("direct wand: writing", keyboard.touchTestPillTitle == "Writing")
+    checks.check("direct wand: writing clears stale pill targets",
+      keyboard.touchTestPillTitle == "Writing" && keyboard.touchTestPillActions.isEmpty)
     let result = DirectAssistantResult(sessionId: "direct", versions: ["first", "second"], activeIndex: 1)
     direct.assistantResult = result
     direct.onAssistantResult?(result)
     direct.push(.idle)
     keyboard.handleAgentReviewPagerPrevTapped()
+    // Synchronous sessionExpired keeps the card open without hiding and flashes "Start over".
+    direct.nextRegenerateFailure = .sessionExpired
     keyboard.handleAgentReviewRegenerateTapped()
+    checks.check("direct wand: sync expired keeps card and flashes Start over",
+      keyboard.isAgentReviewShown && keyboard.touchTestReviewNote == "Start over")
+
+    keyboard.handleAgentReviewRegenerateTapped()
+    checks.check("direct regenerate: writing clears stale pill targets",
+      keyboard.touchTestPillTitle == "Writing" && keyboard.touchTestPillActions.isEmpty)
     direct.push(.idle)
     checks.check("direct wand: cancel restores the selected page",
       keyboard.isAgentReviewShown && keyboard.agentReviewTextView.text == "first")
+    // Direct follow-up starts recording and keeps recording canvas unobstructed.
+    keyboard.handleAgentReviewFollowUpTapped()
+    checks.check("direct follow-up: records here with canvas up",
+      direct.state == .recording && keyboard.touchTestCanvasShown && !keyboard.isAgentReviewShown)
+    direct.push(.idle)
+    checks.check("direct follow-up: cancel restores the review card", keyboard.isAgentReviewShown)
+
     keyboard.handleAgentReviewInsertTapped()
     checks.check("direct wand: explicit insert consumes the draft",
       TestEnvironment.proxy.inserted == ["first"] && direct.assistantResult == nil)
+
+    // An app-backed review card is not clobbered by a late direct assistant result.
+    keyboard.touchTestShowAgentResult()
+    direct.assistantResult = result
+    direct.onAssistantResult?(result)
+    checks.check("app review card: not clobbered by direct result",
+      keyboard.isAgentReviewShown && !keyboard.isDirectReview && keyboard.agentReviewTextView.text == "Hi")
+    keyboard.handleAgentReviewDismissTapped()
 
     direct.assistantResult = result
     direct.onAssistantResult?(result)
@@ -1753,4 +1809,10 @@ private extension KeyboardViewController {
 }
 
 /// A long press whose state a test can set.
-final class TestLongPress: UILongPressGestureRecognizer {}
+final class TestLongPress: UILongPressGestureRecognizer {
+  private var forcedState: UIGestureRecognizer.State = .possible
+  override var state: UIGestureRecognizer.State {
+    get { forcedState }
+    set { forcedState = newValue }
+  }
+}
