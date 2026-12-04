@@ -2086,7 +2086,7 @@ declare global {
       getAudioBuffer: (id: number) => Promise<ArrayBuffer | null>;
       deleteTranscriptionAudio: (id: number) => Promise<{ success: boolean }>;
       getAudioStorageUsage: () => Promise<{ fileCount: number; totalBytes: number }>;
-      deleteAllAudio: () => Promise<{ deleted: number }>;
+      deleteAllAudio: () => Promise<{ deleted: number; failed: boolean }>;
       syncRetentionSettings?: (settings: {
         audioRetentionDays: number;
         transcriptRetentionDays: number;
@@ -2625,6 +2625,9 @@ declare global {
       saveUiLanguage: (language: string) => Promise<{ success: boolean; language: string }>;
       setUiLanguage: (language: string) => Promise<{ success: boolean; language: string }>;
       saveAllKeysToEnv: () => Promise<{ success: boolean; path: string }>;
+      onSecretKeyChanged?: (
+        callback: (metadata: { key: string; version: number }) => void
+      ) => () => void;
       syncStartupPreferences: (
         prefs: LocalServerPrefs & {
           useLocalWhisper: boolean;
@@ -3051,7 +3054,6 @@ declare global {
       onHotkeyRegistrationFailed?: (
         callback: (data: { hotkey: string; error: string; suggestions: string[] }) => void
       ) => () => void;
-      onApiKeyUpdated?: (callback: (storeKey: string) => void) => () => void;
       onSettingUpdated?: (
         callback: (data: { key: string; value: unknown; persist?: boolean }) => void
       ) => () => void;

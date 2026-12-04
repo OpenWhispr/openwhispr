@@ -69,7 +69,7 @@ import { getSettings } from "../stores/settingsStore";
 import { useWorkspace } from "../hooks/useWorkspace";
 import { useAuth } from "../hooks/useAuth";
 import { useSharedDictionaryStore, type ListKey } from "../stores/sharedDictionaryStore";
-import { getAgentName } from "../utils/agentName";
+import { useAgentName } from "../utils/agentName";
 import { parseDictionaryImportText } from "../helpers/dictionaryImport";
 import {
   DICTIONARY_MAX_WORDS,
@@ -209,7 +209,7 @@ function DictionaryPage({
   );
   const currentSharingScope = useRef(sharingScope);
   currentSharingScope.current = sharingScope;
-  const agentName = getAgentName();
+  const { agentName } = useAgentName();
   const { toast } = useToast();
 
   const status = useSharedDictionaryStore((state) => state.status);

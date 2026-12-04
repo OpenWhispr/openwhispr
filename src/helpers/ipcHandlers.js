@@ -3006,19 +3006,15 @@ class IPCHandlers {
         options,
         options.provider === "sarvam-realtime" ? sarvamKeyGeneration : credentialGeneration
       );
-    const saveSecretKey = (getter, saver, storeKey) => (event, key) => {
+    // Renderers learn of a change from the environment manager's secret-key-changed event.
+    const saveSecretKey = (getter, saver, storeKey) => (_event, key) => {
       if (typeof key !== "string") throw new TypeError("API key must be a string");
       // Committing an unedited key field saves the same value again.
       const changed = this.environmentManager[getter]() !== key;
       const result = this.environmentManager[saver](key);
-      if (!changed) return result;
-      credentialGeneration += 1;
-      if (storeKey === "sarvamApiKey") sarvamKeyGeneration += 1;
-      // Notify peers by setting name only; leave the editor's pending input alone.
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed() && win.webContents.id !== event.sender.id) {
-          win.webContents.send("api-key-updated", storeKey);
-        }
+      if (changed) {
+        credentialGeneration += 1;
+        if (storeKey === "sarvamApiKey") sarvamKeyGeneration += 1;
       }
       return result;
     };
@@ -3256,16 +3252,27 @@ class IPCHandlers {
       const result = this.audioStorageManager.deleteAllAudio({
         exceptTranscriptionIds: this.databaseManager.getOtherAccountTranscriptionIds(),
       });
+      // Only a failed directory listing fails without an ID, and it deleted nothing.
+      if (result.failed && result.failedIds.length === 0) {
+        return { deleted: result.deleted, failed: true };
+      }
       try {
-        this.databaseManager.clearAudioFlags(this.databaseManager.getTranscriptionIdsWithAudio());
+        // Files that were already missing still clear their flags; failed deletes keep theirs.
+        const ids = this.databaseManager
+          .getTranscriptionIdsWithAudio()
+          .filter((id) => !result.failedIds.includes(String(id)));
+        if (ids.length > 0) {
+          this.databaseManager.clearAudioFlags(ids);
+        }
       } catch (error) {
         debugLogger.error(
           "Failed to clear audio flags after delete-all",
           { error: error.message },
           "audio-storage"
         );
+        return { deleted: result.deleted, failed: true };
       }
-      return result;
+      return { deleted: result.deleted, failed: result.failed };
     });
 
     ipcMain.handle("get-transcription-by-id", async (event, id) => {
@@ -6575,7 +6582,9 @@ class IPCHandlers {
 
       // Delete audio files
       try {
-        this.audioStorageManager.deleteAllAudio();
+        if (this.audioStorageManager.deleteAllAudio().failed) {
+          errors.push("Audio delete: some files could not be removed");
+        }
       } catch (e) {
         errors.push(`Audio delete: ${e.message}`);
       }
@@ -6589,7 +6598,10 @@ class IPCHandlers {
         errors.push(`Whisper models: ${e.message}`);
       }
       try {
-        await this.parakeetManager?.deleteAllParakeetModels();
+        const result = await this.parakeetManager?.deleteAllParakeetModels();
+        if (result && result.success === false) {
+          errors.push("Parakeet models: some files could not be removed");
+        }
       } catch (e) {
         errors.push(`Parakeet models: ${e.message}`);
       }
@@ -16250,10 +16262,7 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("get-ydotool-status", () => {
-      const { getYdotoolStatus } = require("./ensureYdotool");
-      return getYdotoolStatus();
-    });
+    ipcMain.handle("get-ydotool-status", () => require("./ensureYdotool").getYdotoolStatus());
 
     ipcMain.handle("get-debug-state", async () => {
       try {
@@ -17930,6 +17939,9 @@ class IPCHandlers {
     });
 
     ipcMain.handle("granola-import-pick-and-preview", async (event) => {
+      // A canceled or superseded picker must not leave an earlier preview runnable.
+      const request = (this._granolaImportRequest = (this._granolaImportRequest || 0) + 1);
+      this._granolaImportPending = null;
       try {
         const { dialog } = require("electron");
         // Parent the dialog so it opens as a sheet on the settings window —
@@ -17944,6 +17956,7 @@ class IPCHandlers {
         const result = parentWindow
           ? await dialog.showOpenDialog(parentWindow, dialogOptions)
           : await dialog.showOpenDialog(dialogOptions);
+        if (request !== this._granolaImportRequest) return { canceled: true };
         if (result.canceled || !result.filePaths.length) {
           return { canceled: true };
         }
@@ -17979,7 +17992,8 @@ class IPCHandlers {
         const freshNotes = notes.filter((n) => !existing.has(n.clientNoteId));
         // The run handler only ever imports what this preview parsed — the
         // renderer never sends a file path across the bridge.
-        this._granolaImportPending = { notes };
+        if (request !== this._granolaImportRequest) return { canceled: true };
+        this._granolaImportPending = { notes, sender: event.sender };
         return {
           canceled: false,
           success: true,
@@ -18000,10 +18014,12 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("granola-import-run", async () => {
+    ipcMain.handle("granola-import-run", async (event) => {
       const pending = this._granolaImportPending;
+      if (!pending || pending.sender !== event.sender) {
+        return { success: false, error: "NO_PENDING_IMPORT" };
+      }
       this._granolaImportPending = null;
-      if (!pending) return { success: false, error: "NO_PENDING_IMPORT" };
       try {
         const result = this.databaseManager.importNotes(pending.notes);
         if (result.imported > 0) {

@@ -52,10 +52,10 @@ const registerListener = (channel, handlerFactory) => {
       return () => {};
     }
 
-    const listener =
-      typeof handlerFactory === "function"
-        ? handlerFactory(callback)
-        : (event, ...args) => callback(event, ...args);
+    const handler = typeof handlerFactory === "function" ? handlerFactory(callback) : callback;
+    // Preserve the legacy two-argument payload ABI, never the native event/sender.
+    // Custom adapters discard this inert slot to expose their named payload only.
+    const listener = (_event, ...args) => handler(undefined, ...args);
 
     ipcRenderer.on(channel, listener);
     return () => {
@@ -524,6 +524,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // BYOK API keys (get/save for every provider in the secretKeys manifest)
   ...secretKeyApi,
+  onSecretKeyChanged: registerListener(
+    "secret-key-changed",
+    (callback) => (_event, metadata) => callback(metadata)
+  ),
 
   // Clipboard functions
   checkAccessibilityPermission: (silent) =>
@@ -1229,10 +1233,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on("hotkey-registration-failed", listener);
     return () => ipcRenderer.removeListener("hotkey-registration-failed", listener);
   },
-  onApiKeyUpdated: registerListener(
-    "api-key-updated",
-    (callback) => (_event, storeKey) => callback(storeKey)
-  ),
   onSettingUpdated: (callback) => {
     const listener = (_event, data) => callback?.(data);
     ipcRenderer.on("setting-updated", listener);
