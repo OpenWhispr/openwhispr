@@ -250,8 +250,8 @@ describe('snapshotKeyboardAgentRequest', () => {
     expect(store.keyboard_agent_request).toBeUndefined();
   });
 
-  it('returns null and clears a stale request (>15s old)', () => {
-    const oldMs = Date.now() - 16_000;
+  it.each([-16_000, 60_000])('drops a request with timestamp offset %i ms', (offset) => {
+    const oldMs = Date.now() + offset;
     store.keyboard_agent_request = JSON.stringify({
       kind: 'compose',
       requestedAtMs: oldMs,
@@ -583,8 +583,8 @@ describe('consumeKeyboardAgentAction', () => {
     expect(store.keyboard_agent_action_at_ms).toBeUndefined();
   });
 
-  it('drops and clears a stale action (>15s per the at-ms twin)', () => {
-    const oldMs = Date.now() - 16_000;
+  it.each([-16_000, 60_000])('drops a action with timestamp offset %i ms', (offset) => {
+    const oldMs = Date.now() + offset;
     store.keyboard_agent_action = JSON.stringify({
       type: 'regenerate',
       sessionId: 'sess-1',

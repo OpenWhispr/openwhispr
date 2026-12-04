@@ -386,7 +386,7 @@ public class AppGroupStorageModule: Module {
   private func clearStaleAgentOneShots(_ defaults: UserDefaults) {
     let nowMs = Date().timeIntervalSince1970 * 1000
     func isFresh(_ atMs: Double?) -> Bool {
-      guard let atMs = atMs, atMs > 0 else { return false }
+      guard let atMs = atMs, atMs > 0, atMs <= nowMs else { return false }
       return nowMs - atMs <= Self.agentOneShotFreshMs
     }
 

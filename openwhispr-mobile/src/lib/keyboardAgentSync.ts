@@ -16,6 +16,11 @@ const MAX_PAYLOAD_CHARS = 8_000; // ~8 KB total safety budget
 
 const FRESH_REQUEST_TTL_MS = 15_000;
 
+function isFresh(atMs: number): boolean {
+  const age = Date.now() - atMs;
+  return Number.isFinite(atMs) && atMs > 0 && age >= 0 && age <= FRESH_REQUEST_TTL_MS;
+}
+
 // A deadline rather than a flag, so a step the app never left (killed mid-onboarding) stops
 // hiding the keyboard's example instructions on its own.
 const AGENT_HINTS_HIDDEN_TTL_MS = 15 * 60_000;
@@ -129,7 +134,7 @@ export function snapshotKeyboardAgentRequest(jobId: string): KeyboardAgentJob | 
     return null;
   }
 
-  if (!request.requestedAtMs || Date.now() - request.requestedAtMs > FRESH_REQUEST_TTL_MS) {
+  if (!isFresh(request?.requestedAtMs)) {
     AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_AGENT_REQUEST);
     return null;
   }
@@ -179,7 +184,7 @@ export function consumeKeyboardAgentAction(): KeyboardAgentAction | null {
 
   const atMsRaw = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_AGENT_ACTION_AT_MS);
   const atMs = Number(atMsRaw);
-  if (!Number.isFinite(atMs) || atMs <= 0 || Date.now() - atMs > FRESH_REQUEST_TTL_MS) {
+  if (!isFresh(atMs)) {
     clear();
     return null;
   }
