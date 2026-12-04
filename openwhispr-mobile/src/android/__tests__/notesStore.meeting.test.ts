@@ -1961,7 +1961,7 @@ describe('Android Cloud meeting ownership', () => {
       await pending;
       expect(finalize).toHaveBeenCalledWith(
         7,
-        [{ itemId: 'recovered-7', text: 'Saved speech', startMs: 0, endMs: 1000 }],
+        [{ itemId: 'recovered-7-0', text: 'Saved speech', startMs: 0, endMs: 1000 }],
         1,
       );
     } finally {

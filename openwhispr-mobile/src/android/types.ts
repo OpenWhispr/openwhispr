@@ -4,6 +4,7 @@ import type {
   InferenceSelection,
   InferenceRoute,
   MobileInferenceScope,
+  SpeakerTurn,
 } from '@/android/providers/mobileProviders';
 
 export type ProcessingMode = 'cloud' | 'private' | 'providers';
@@ -266,6 +267,8 @@ export interface TranscriptionResponse extends CleanupInferenceSnapshot {
   serverTiming?: Record<string, string | number | boolean | null>;
   /** Present only when word timestamps were requested (meeting path). t0/t1 in centiseconds. */
   segments?: WhisperSegment[];
+  /** A saved meeting sent whole to a key whose provider labels speakers (Deepgram, AssemblyAI). */
+  turns?: SpeakerTurn[];
 }
 
 /** Raw whisper.rn segment. t0/t1 are CENTISECONDS (hundredths of a second). */

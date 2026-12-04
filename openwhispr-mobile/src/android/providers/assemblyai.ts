@@ -1,4 +1,7 @@
-import type { PlatformTranscriptionProvider } from '@/android/providers/mobileProviders';
+import type {
+  PlatformTranscriptionProvider,
+  SpeakerTurn,
+} from '@/android/providers/mobileProviders';
 import { ProviderExecutionError } from '@/android/providers/ProviderExecutionError';
 import { liveAdapter } from './liveAdapter';
 import { noSpeech, promptTerms, requestJson, uploadFile } from './http';
@@ -17,6 +20,23 @@ const wait = (ms: number, signal?: AbortSignal) =>
     });
   });
 
+type AssemblyUtterance = { start?: number; end?: number; text?: string; speaker?: string };
+
+/** Pre-recorded utterances (times in ms) as speaker turns; none unless every one names its speaker. */
+export function utteranceTurns(utterances: AssemblyUtterance[]): SpeakerTurn[] {
+  const spoken = utterances.filter((utterance) => utterance.text?.trim());
+  if (!spoken.length || spoken.some((utterance) => !utterance.speaker)) return [];
+  return spoken.map((utterance) => {
+    const startMs = Math.round(utterance.start ?? 0);
+    return {
+      text: utterance.text!.trim(),
+      startMs,
+      endMs: Math.max(startMs, Math.round(utterance.end ?? 0)),
+      speaker: utterance.speaker!,
+    };
+  });
+}
+
 /** AssemblyAI pre-recorded (Universal): upload the file, ask for a transcript, poll until done. */
 export const assemblyAiProvider: PlatformTranscriptionProvider = {
   id: 'assemblyai',
@@ -27,7 +47,7 @@ export const assemblyAiProvider: PlatformTranscriptionProvider = {
     { id: 'assemblyai-stt-3-7', name: 'AssemblyAI STT 3.7' },
     { id: 'universal-2', name: 'Universal-2' },
   ],
-  async transcribe({ apiKey, modelId, audioUri, language, prompt, signal }) {
+  async transcribe({ apiKey, modelId, audioUri, language, prompt, speakerTurns, signal }) {
     const auth = { Authorization: apiKey };
     const { upload_url: audioUrl } = (await uploadFile(
       NAME,
@@ -51,6 +71,8 @@ export const assemblyAiProvider: PlatformTranscriptionProvider = {
           ? { language_code: language }
           : { language_detection: true }),
         ...(terms.length ? { keyterms_prompt: terms } : {}),
+        // A saved meeting: who spoke when (the add-on the live meeting already pays for).
+        ...(speakerTurns ? { speaker_labels: true } : {}),
       }),
       signal,
     })) as { id: string };
@@ -59,11 +81,22 @@ export const assemblyAiProvider: PlatformTranscriptionProvider = {
       const transcript = (await requestJson(NAME, `${API}/transcript/${id}`, {
         headers: auth,
         signal,
-      })) as { status: string; text?: string | null; audio_duration?: number; error?: string };
+      })) as {
+        status: string;
+        text?: string | null;
+        audio_duration?: number;
+        error?: string;
+        utterances?: AssemblyUtterance[] | null;
+      };
       if (transcript.status === 'completed') {
         const text = transcript.text?.trim() ?? '';
         if (!text) throw noSpeech();
-        return { text, duration: transcript.audio_duration ?? 0 };
+        const turns = speakerTurns ? utteranceTurns(transcript.utterances ?? []) : [];
+        return {
+          text,
+          duration: transcript.audio_duration ?? 0,
+          ...(turns.length ? { turns } : {}),
+        };
       }
       if (transcript.status === 'error')
         throw new ProviderExecutionError(

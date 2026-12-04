@@ -225,6 +225,64 @@ describe('Deepgram', () => {
     expect(options.headers.Authorization).toBe('Token dg-key');
   });
 
+  it('asks for speaker turns only for a saved meeting, and returns them', async () => {
+    mockUpload.mockResolvedValue({
+      status: 200,
+      body: JSON.stringify({
+        metadata: { duration: 9 },
+        results: {
+          channels: [{ alternatives: [{ transcript: 'How much is it? Twelve a month.' }] }],
+          utterances: [
+            { start: 0.2, end: 1.9, transcript: 'How much is it?', speaker: 0 },
+            { start: 2.4, end: 4.1, transcript: 'Twelve a month.', speaker: 1 },
+          ],
+        },
+      }),
+    });
+    const meeting = await deepgramProvider.transcribe({
+      apiKey: 'dg-key',
+      modelId: 'nova-3',
+      audioUri: 'file:///m.wav',
+      speakerTurns: true,
+    });
+    expect(mockUpload.mock.calls[0][0]).toContain('diarize=true');
+    expect(mockUpload.mock.calls[0][0]).toContain('utterances=true');
+    expect(meeting.turns).toEqual([
+      { text: 'How much is it?', startMs: 200, endMs: 1900, speaker: '0' },
+      { text: 'Twelve a month.', startMs: 2400, endMs: 4100, speaker: '1' },
+    ]);
+
+    const upload = await deepgramProvider.transcribe({
+      apiKey: 'dg-key',
+      modelId: 'nova-3',
+      audioUri: 'file:///a.wav',
+    });
+    expect(mockUpload.mock.calls[1][0]).not.toContain('diarize');
+    expect(upload.turns).toBeUndefined();
+  });
+
+  it('returns no turns when an utterance has no speaker', async () => {
+    mockUpload.mockResolvedValue({
+      status: 200,
+      body: JSON.stringify({
+        results: {
+          channels: [{ alternatives: [{ transcript: 'Hi. There.' }] }],
+          utterances: [
+            { start: 0, end: 1, transcript: 'Hi.', speaker: 0 },
+            { start: 1, end: 2, transcript: 'There.' },
+          ],
+        },
+      }),
+    });
+    const result = await deepgramProvider.transcribe({
+      apiKey: 'dg-key',
+      modelId: 'nova-3',
+      audioUri: 'file:///m.wav',
+      speakerTurns: true,
+    });
+    expect(result).toEqual({ text: 'Hi. There.', duration: 0 });
+  });
+
   it('reports a refused key the way the other providers do', async () => {
     mockUpload.mockResolvedValue({ status: 401, body: '{}' });
     await expect(
@@ -288,6 +346,52 @@ describe('AssemblyAI', () => {
       speech_models: ['assemblyai-stt-3-7', 'universal-2'],
       language_code: 'en',
     });
+    expect(create.speaker_labels).toBeUndefined();
+    jest.useRealTimers();
+  });
+});
+
+describe('AssemblyAI speaker turns', () => {
+  it('asks for speaker labels for a saved meeting and returns its utterances as turns', async () => {
+    jest.useFakeTimers();
+    mockUpload.mockResolvedValue({
+      status: 200,
+      body: JSON.stringify({ upload_url: 'https://cdn/m' }),
+    });
+    const responses = [
+      { id: 't2' },
+      {
+        status: 'completed',
+        text: 'Ready? Yes.',
+        audio_duration: 4,
+        utterances: [
+          { speaker: 'A', start: 100, end: 900, text: 'Ready?' },
+          { speaker: 'B', start: 1200, end: 1800, text: 'Yes.' },
+        ],
+      },
+    ];
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => responses.shift(),
+    })) as never;
+    const result = assemblyAiProvider.transcribe({
+      apiKey: 'aai-key',
+      modelId: 'assemblyai-stt-3-7',
+      audioUri: 'file:///m.wav',
+      speakerTurns: true,
+    });
+    await jest.advanceTimersByTimeAsync(1500);
+    await expect(result).resolves.toEqual({
+      text: 'Ready? Yes.',
+      duration: 4,
+      turns: [
+        { text: 'Ready?', startMs: 100, endMs: 900, speaker: 'A' },
+        { text: 'Yes.', startMs: 1200, endMs: 1800, speaker: 'B' },
+      ],
+    });
+    const create = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(create.speaker_labels).toBe(true);
     jest.useRealTimers();
   });
 });

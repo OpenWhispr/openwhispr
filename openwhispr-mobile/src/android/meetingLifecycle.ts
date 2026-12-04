@@ -75,25 +75,59 @@ export const androidMeetingLifecycle: MeetingLifecycle = {
       });
       context?.checkpoint();
       if (!result.text.trim()) throw new Error('No speech found in the recording.');
-      await get().finalizeCloudMeeting(
+      // The saved lines' speakers carry over to the new transcript (retrySpeakers.ts).
+      const { retryLines } =
+        require('./liveSpeakers/retrySpeakers') as typeof import('./liveSpeakers/retrySpeakers');
+      const { saveLiveSpeakers, runSpeakerPass } =
+        require('./liveSpeakers/session') as typeof import('./liveSpeakers/session');
+      const { whenLinesSaved, forgetLinesSaved } =
+        require('./liveSpeakers/whenSaved') as typeof import('./liveSpeakers/whenSaved');
+      const lines = retryLines({
         noteId,
-        [
-          {
-            itemId: `recovered-${noteId}`,
-            text: result.text,
-            startMs: 0,
-            endMs: Math.max(0, result.duration * 1000),
-          },
-        ],
-        result.duration,
+        text: result.text,
+        durationMs: Math.max(0, result.duration * 1000),
+        turns: result.turns,
+        saved: notesRepository.getSegments(noteId),
+        knownLabels: notesRepository.getSpeakers(noteId).map((speaker) => speaker.speakerLabel),
+      });
+      const seconds =
+        Math.max(0, ...lines.utterances.map((utterance) => utterance.endMs ?? 0)) / 1000;
+      whenLinesSaved(noteId, () =>
+        saveLiveSpeakers(noteId, lines.utterances, seconds, lines.result),
       );
+      try {
+        await get().finalizeCloudMeeting(noteId, lines.utterances, seconds);
+      } finally {
+        forgetLinesSaved(noteId);
+      }
       dlog.info('meet', 'save', {
         run,
         ok: true,
-        segments: 1,
-        seconds: Math.round(result.duration),
+        segments: lines.utterances.length,
+        labelled: Object.keys(lines.result.labels).length,
+        turns: result.turns?.length ?? 0,
+        seconds: Math.round(seconds),
         ms: elapsed(),
       });
+      // Lines the saved transcript missed get their speaker from the recording, after the note
+      // opens (minutes for a long meeting), as a live meeting's do. Not when no line has a time
+      // of its own (nothing was saved before): guessed times would guess the speakers too.
+      const placed = Object.values(lines.result.spans).some((span) => !span.estimated);
+      if (placed)
+        runSpeakerPass(
+          { noteId, utterances: lines.utterances, elapsedSeconds: seconds, result: lines.result },
+          {
+            isCurrent: () => {
+              const current = notesRepository.getNoteById(noteId);
+              return (
+                latestRetryAttempts.get(attemptKey) === attempt &&
+                (useAuthStore.getState().user?.id ?? null) === (user?.id ?? null) &&
+                !!current &&
+                !current.deletedAt
+              );
+            },
+          },
+        ).catch((error: unknown) => dlog.failure('meet', 'speakers', error, { run }));
     } catch (error) {
       dlog.failure('meet', 'save', error, { run, ok: false, ms: elapsed() });
       const restoreRetry = () => {

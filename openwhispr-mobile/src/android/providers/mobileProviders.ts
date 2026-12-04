@@ -75,7 +75,25 @@ export interface PlatformTranscriptionInput {
   language?: string;
   /** Dictionary hints, as the OpenAI-compatible prompt carries them. */
   prompt?: string;
+  /** A saved meeting: ask for who spoke when, where the provider can tell (`turns`). */
+  speakerTurns?: boolean;
   signal?: AbortSignal;
+}
+
+/** One speaker's stretch of a transcribed file, on the file's clock. */
+export interface SpeakerTurn {
+  text: string;
+  startMs: number;
+  endMs: number;
+  /** The provider's own speaker ("0", "A"…). */
+  speaker: string;
+}
+
+export interface PlatformTranscription {
+  text: string;
+  duration: number;
+  /** Only when `speakerTurns` was asked for and the provider labelled every stretch. */
+  turns?: SpeakerTurn[];
 }
 
 /**
@@ -85,7 +103,7 @@ export interface PlatformTranscriptionInput {
 export interface PlatformTranscriptionProvider extends ProviderDefinition {
   /** A lower size limit than the usual 25 MB, for a provider that takes the audio inline. */
   maxAudioBytes?: number;
-  transcribe(input: PlatformTranscriptionInput): Promise<{ text: string; duration: number }>;
+  transcribe(input: PlatformTranscriptionInput): Promise<PlatformTranscription>;
 }
 
 /** What a platform text client gets for one request: the conversation ends with the user's text. */

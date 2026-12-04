@@ -1,4 +1,7 @@
-import type { PlatformTranscriptionProvider } from '@/android/providers/mobileProviders';
+import type {
+  PlatformTranscriptionProvider,
+  SpeakerTurn,
+} from '@/android/providers/mobileProviders';
 import { liveAdapter } from './liveAdapter';
 import { noSpeech, promptTerms, uploadFile } from './http';
 
@@ -21,9 +24,23 @@ export const deepgramProvider: PlatformTranscriptionProvider = {
     // Deepgram's pick for languages Nova-3 doesn't cover.
     { id: 'nova-2', name: 'Nova-2' },
   ],
-  async transcribe({ apiKey, modelId, audioUri, mimeType, language, prompt, signal }) {
+  async transcribe({
+    apiKey,
+    modelId,
+    audioUri,
+    mimeType,
+    language,
+    prompt,
+    speakerTurns,
+    signal,
+  }) {
     const model = modelId || MODEL;
     const params = new URLSearchParams({ model, smart_format: 'true', punctuate: 'true' });
+    // A saved meeting: who spoke when (the add-on the live meeting already pays for).
+    if (speakerTurns) {
+      params.set('diarize', 'true');
+      params.set('utterances', 'true');
+    }
     // Nova-3 takes "multi" to detect the language; older models detect it with detect_language.
     if (language && language !== 'auto') params.set('language', language);
     else if (model.startsWith('nova-3')) params.set('language', 'multi');
@@ -37,13 +54,35 @@ export const deepgramProvider: PlatformTranscriptionProvider = {
       signal,
     )) as {
       metadata?: { duration?: number };
-      results?: { channels?: { alternatives?: { transcript?: string }[] }[] };
+      results?: {
+        channels?: { alternatives?: { transcript?: string }[] }[];
+        utterances?: DeepgramUtterance[];
+      };
     };
     const text = body.results?.channels?.[0]?.alternatives?.[0]?.transcript?.trim() ?? '';
     if (!text) throw noSpeech();
-    return { text, duration: body.metadata?.duration ?? 0 };
+    const turns = speakerTurns ? utteranceTurns(body.results?.utterances ?? []) : [];
+    return { text, duration: body.metadata?.duration ?? 0, ...(turns.length ? { turns } : {}) };
   },
 };
+
+type DeepgramUtterance = { start?: number; end?: number; transcript?: string; speaker?: number };
+
+/** Pre-recorded utterances as speaker turns; none unless every one names its speaker. */
+export function utteranceTurns(utterances: DeepgramUtterance[]): SpeakerTurn[] {
+  const spoken = utterances.filter((utterance) => utterance.transcript?.trim());
+  if (!spoken.length || spoken.some((utterance) => typeof utterance.speaker !== 'number'))
+    return [];
+  return spoken.map((utterance) => {
+    const startMs = Math.round((utterance.start ?? 0) * 1000);
+    return {
+      text: utterance.transcript!.trim(),
+      startMs,
+      endMs: Math.max(startMs, Math.round((utterance.end ?? 0) * 1000)),
+      speaker: String(utterance.speaker),
+    };
+  });
+}
 
 type DeepgramMessage = {
   type?: string;

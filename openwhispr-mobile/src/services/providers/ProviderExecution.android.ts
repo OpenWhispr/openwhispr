@@ -17,6 +17,7 @@ import {
   platformTranscriptionProvider,
   providerDisplayName,
   type InferenceRoute,
+  type PlatformTranscription,
 } from '@/android/providers/mobileProviders';
 import {
   getProviderCredential,
@@ -57,6 +58,8 @@ export interface ProviderTranscriptionInput {
   language?: string;
   prompt?: string;
   routeSnapshot?: string;
+  /** A saved meeting: a provider that labels speakers returns its turns too. */
+  speakerTurns?: boolean;
   signal?: AbortSignal;
 }
 
@@ -82,9 +85,7 @@ export interface ProviderExecutionDependencies {
 
 export interface ProviderExecution {
   processProviderText(input: ProviderTextInput): Promise<{ text: string; model: string }>;
-  transcribeWithProvider(
-    input: ProviderTranscriptionInput,
-  ): Promise<{ text: string; duration: number }>;
+  transcribeWithProvider(input: ProviderTranscriptionInput): Promise<PlatformTranscription>;
   discoverProviderModels(input: ProviderSetupInput): Promise<ProviderModelDiscovery>;
   testProviderConnection(input: ProviderSetupInput): Promise<ProviderConnectionResult>;
 }
@@ -466,7 +467,7 @@ async function requestChat(
 async function transcribe(
   dependencies: ProviderExecutionDependencies,
   input: ProviderTranscriptionInput,
-): Promise<{ text: string; duration: number }> {
+): Promise<PlatformTranscription> {
   const { route } = input;
   const { endpoint, apiKey } = await prepareRoute(route, dependencies.getCredential);
   // A provider with its own client (registered by the platform) takes the file itself.
@@ -483,6 +484,7 @@ async function transcribe(
       mimeType: input.mimeType,
       language: input.language,
       prompt: input.prompt,
+      speakerTurns: input.speakerTurns,
       signal: input.signal,
     });
   }
