@@ -747,10 +747,7 @@ describe('ProviderExecution setup checks', () => {
     const init = requests[1]!.init;
     expect(init.method).toBe('POST');
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer typed-key');
-    expect(new Headers(init.headers).get('Content-Type')).toMatch(
-      /^multipart\/form-data; boundary=/,
-    );
-    expect(init.body).toContain('name="model"\r\n\r\nwhisper-1');
+    expect(JSON.parse(init.body as string)).toEqual({ model: 'whisper-1' });
   });
 
   test('a server whose transcription address never answers is no speech server', async () => {

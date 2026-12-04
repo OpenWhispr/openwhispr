@@ -285,27 +285,29 @@ export type ServerCheck = KeyCheckResult & {
 export async function checkCustomServer(endpoint: string, apiKey?: string): Promise<ServerCheck> {
   const { discoverProviderModels, probeTranscriptionEndpoint } = providerExecution();
   const key = apiKey?.trim() || undefined;
-  let credentialRef: string | undefined;
-  const route = (base: string, modelId: string) => ({
-    route: {
-      mode: 'providers' as const,
-      scope: 'cleanup' as const,
-      providerId: 'custom',
-      modelId,
-      endpoint: base,
-      ...(credentialRef ? { credentialRef } : {}),
-    },
-    apiKey: key,
-  });
+  // The shared execution only sends a typed key on a route that names where it'd be stored, and
+  // that reference is per address: the /v1 base a bare address resolves to has its own.
+  const route = async (base: string, modelId: string) => {
+    const credentialRef = key ? await getProviderCredentialReference('custom', base) : undefined;
+    return {
+      route: {
+        mode: 'providers' as const,
+        scope: 'cleanup' as const,
+        providerId: 'custom',
+        modelId,
+        endpoint: base,
+        ...(credentialRef ? { credentialRef } : {}),
+      },
+      apiKey: key,
+    };
+  };
   // A speech server that lists no speech model, or no models at all, can still transcribe: its
   // transcription address answers a request with no audio (desktop's check). It then runs on
   // OpenAI's speech model name.
-  const transcribesAt = (base: string) =>
-    probeTranscriptionEndpoint(route(base, DEFAULT_SERVER_SPEECH_MODEL)).catch(() => null);
+  const transcribesAt = async (base: string) =>
+    probeTranscriptionEndpoint(await route(base, DEFAULT_SERVER_SPEECH_MODEL)).catch(() => null);
   try {
-    // The shared discovery only sends a typed key for a route that names where it'd be stored.
-    if (key) credentialRef = await getProviderCredentialReference('custom', endpoint);
-    const found = await discoverProviderModels(route(endpoint, 'check'));
+    const found = await discoverProviderModels(await route(endpoint, 'check'));
     const base = found.endpoint ?? endpoint;
     const { speech, text } = splitModels(found.models);
     if (!speech.length && (await transcribesAt(base)))

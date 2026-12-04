@@ -583,8 +583,8 @@ async function listModels(
 // A speech server may list no speech model (faster-whisper servers that load a model on use,
 // or name it `large-v3`), or no models at all. Like desktop's check, a transcription request
 // with no audio proves the address without transcribing anything: 400 or 422 means something
-// there takes transcriptions. The model is not checked.
-const PROBE_BOUNDARY = 'openwhispr-probe';
+// there takes transcriptions. The model is not checked. The native transport sends every body
+// as JSON, so the request is JSON too.
 async function probeTranscription(
   dependencies: ProviderExecutionDependencies,
   input: ProviderSetupInput,
@@ -593,15 +593,12 @@ async function probeTranscription(
   const { endpoint, apiKey } = await prepareRoute(route, dependencies.getCredential);
   const candidates =
     route.providerId === 'custom' ? getModelListBaseCandidates(endpoint) : [endpoint];
-  const body = `--${PROBE_BOUNDARY}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${route.modelId}\r\n--${PROBE_BOUNDARY}--\r\n`;
+  const body = JSON.stringify({ model: route.modelId });
   for (const candidate of candidates) {
     try {
       const response = await dependencies.request(buildApiUrl(candidate, '/audio/transcriptions'), {
         method: 'POST',
-        headers: {
-          'Content-Type': `multipart/form-data; boundary=${PROBE_BOUNDARY}`,
-          ...authHeaders(apiKey),
-        },
+        headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey) },
         body,
         redirect: 'manual',
         signal: input.signal,
