@@ -6775,7 +6775,7 @@ class IPCHandlers {
 
       // Delete audio files
       try {
-        if (this.audioStorageManager.deleteAllAudio().failed) {
+        if (this.audioStorageManager.deleteAllAudio()?.failed === true) {
           errors.push("Audio delete: some files could not be removed");
         }
       } catch (e) {
