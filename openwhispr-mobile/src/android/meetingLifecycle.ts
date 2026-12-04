@@ -14,7 +14,6 @@ const latestRetryAttempts = new Map<string, symbol>();
 
 export const androidMeetingLifecycle: MeetingLifecycle = {
   createContext: createLocalMeetingContext,
-  canUseCloud: () => !meetingOnDevice(),
   // Any meeting model will do; which one is on the phone is the notes store's readiness check.
   canUseLocalAsr: () => {
     const { meetingSpeechModels } =

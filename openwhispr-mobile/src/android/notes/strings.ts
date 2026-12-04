@@ -201,6 +201,15 @@ export const notesEnglish = {
   gettingSpeakerModel: 'Getting the speaker model…',
   partOf: 'Part {{done}} of {{total}}',
   megabytesOf: '{{done}} of {{total}} MB',
+  // Note formatting On device with no text model on the phone (R6)
+  writeSummaryOnPhone: 'Write the summary on this phone',
+  writeSummaryOnPhoneBody:
+    'Note formatting is On device. Get the text model once ({{model}}, {{size}}) and the title and summary are written here. Nothing leaves your phone.',
+  downloadModel: 'Download model',
+  gettingTextModel: 'Getting the text model…',
+  gotTextModel: 'Got the text model',
+  textModelFailed: 'Couldn’t get the text model',
+  textModelFailedBody: 'Check your connection and try again. Your transcript is safe in this note.',
   tryingAgain: 'Trying again',
   transcribeFailed: 'Couldn’t transcribe on this phone',
   transcribeFailedBody:

@@ -133,6 +133,7 @@ const mockNotesState = {
   voiceProfiles: [] as SpeakerProfile[],
   meetingSpeakerEmbeddingsByNoteId: {} as Record<number, Record<string, number[]>>,
   claimSpeakerAsMe: mockClaimSpeakerAsMe,
+  writeMeetingSummaryOnPhone: jest.fn(async (_noteId: number) => undefined),
   loadVoiceProfiles: mockLoadVoiceProfiles,
 };
 
@@ -1124,6 +1125,106 @@ describe('NoteEditorScreen On-Device and provider routes', () => {
     await waitFor(() => expect(alertSpy).toHaveBeenCalledTimes(1));
     const labels = (alertSpy.mock.calls[0][2] ?? []).map((button: { text: string }) => button.text);
     expect(labels).toEqual(['Cancel', 'Enable Local AI', 'Use Groq Once']);
+  });
+});
+
+describe('NoteEditorScreen On device meeting: Note formatting decides the summary', () => {
+  const models = require('@/android/models') as typeof import('@/android/models');
+  const { useOnDeviceSummaryJobs } =
+    require('@/android/notes/onDeviceSummary') as typeof import('@/android/notes/onDeviceSummary');
+  const phoneNotes = { meeting: { mode: 'local' }, notes: { mode: 'local' } } as never;
+  let alertSpy: jest.SpyInstance;
+  beforeEach(() => {
+    alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockNotesState.writeMeetingSummaryOnPhone = jest.fn(async (_noteId: number) => undefined);
+  });
+  afterEach(() => {
+    alertSpy.mockRestore();
+    jest.restoreAllMocks();
+    useOnDeviceSummaryJobs.setState({ jobs: {} });
+    models.useModelDownloads.setState({ progress: {} });
+  });
+
+  it('writes the summary through the Note formatting key, wherever the meeting was transcribed', async () => {
+    mockConfigState.config.inference = {
+      meeting: { mode: 'local' },
+      notes: {
+        mode: 'providers',
+        providerId: 'openai',
+        modelId: 'gpt',
+        credentialRef: 'provider.openai',
+      },
+    } as never;
+    const { getByTestId } = render(<NoteEditorScreen />);
+    await act(async () => {
+      fireEvent.press(getByTestId('run-action-1'));
+    });
+    await waitFor(() => expect(ReasoningService.processText).toHaveBeenCalledTimes(1));
+    expect((ReasoningService.processText as jest.Mock).mock.calls[0][0].routing).toEqual(
+      expect.objectContaining({ isPrivateNote: false }),
+    );
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it('offers the text model in the Summary card when Note formatting is On device (Figma R6·1)', async () => {
+    mockConfigState.config.inference = phoneNotes;
+    jest.spyOn(models, 'modelReady').mockResolvedValue(false);
+    render(<NoteEditorScreen />);
+    const card = await screen.findByTestId('ondevice-summary-offer');
+    expect(within(card).getByText('Write the summary on this phone')).toBeTruthy();
+    expect(within(card).getByText(/Qwen 0\.5B, 491 MB/)).toBeTruthy();
+    expect(screen.queryByTestId('write-summary')).toBeNull();
+  });
+
+  it('downloads the model, then writes the title and summary on the phone', async () => {
+    mockConfigState.config.inference = phoneNotes;
+    const ready = jest.spyOn(models, 'modelReady').mockResolvedValue(false);
+    const download = jest.spyOn(models, 'downloadAndroidModel').mockImplementation(async () => {
+      ready.mockResolvedValue(true);
+    });
+    render(<NoteEditorScreen />);
+    const card = await screen.findByTestId('ondevice-summary-offer');
+    await act(async () => {
+      fireEvent.press(within(card).getByText('Download model'));
+    });
+    await waitFor(() => expect(mockNotesState.writeMeetingSummaryOnPhone).toHaveBeenCalledWith(7));
+    expect(download).toHaveBeenCalledWith('qwen-small');
+    expect(ReasoningService.processText).not.toHaveBeenCalled();
+  });
+
+  it('shows the download as a step with its megabytes (Figma R6·2)', async () => {
+    mockConfigState.config.inference = phoneNotes;
+    jest.spyOn(models, 'modelReady').mockResolvedValue(false);
+    useOnDeviceSummaryJobs.setState({ jobs: { 7: 'downloading' } });
+    models.useModelDownloads.setState({ progress: { 'qwen-small': 0.25 } });
+    render(<NoteEditorScreen />);
+    const card = await screen.findByTestId('ondevice-summary-work');
+    expect(within(card).getByText('Getting the text model…')).toBeTruthy();
+    expect(within(card).getByText('123 of 491 MB')).toBeTruthy();
+    expect(within(card).getByText('Writing the summary')).toBeTruthy();
+  });
+
+  it('says the download failed, with Try again (Figma R6·4)', async () => {
+    mockConfigState.config.inference = phoneNotes;
+    jest.spyOn(models, 'modelReady').mockResolvedValue(false);
+    jest.spyOn(models, 'downloadAndroidModel').mockRejectedValue(new Error('offline'));
+    render(<NoteEditorScreen />);
+    const card = await screen.findByTestId('ondevice-summary-offer');
+    await act(async () => {
+      fireEvent.press(within(card).getByText('Download model'));
+    });
+    const failed = await screen.findByTestId('ondevice-summary-failed');
+    expect(within(failed).getByText('Couldn’t get the text model')).toBeTruthy();
+    expect(within(failed).getByText('Try again')).toBeTruthy();
+    expect(mockNotesState.writeMeetingSummaryOnPhone).not.toHaveBeenCalled();
+  });
+
+  it('shows Write summary as before once the model is on the phone', async () => {
+    mockConfigState.config.inference = phoneNotes;
+    jest.spyOn(models, 'modelReady').mockResolvedValue(true);
+    render(<NoteEditorScreen />);
+    await waitFor(() => expect(screen.getByTestId('write-summary')).toBeTruthy());
+    expect(screen.queryByTestId('ondevice-summary-offer')).toBeNull();
   });
 });
 

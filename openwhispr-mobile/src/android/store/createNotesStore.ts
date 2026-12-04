@@ -45,6 +45,7 @@ import {
   shouldUseLocalReasoning,
 } from '@/android/shared/lib/localReasoning';
 import { promptLocalReasoningFallback } from '@/android/dictation/localReasoningFallback';
+import { isRegenerableNoteTitle } from '@/android/shared/lib/notes/regenerableNoteTitle';
 import {
   getCalendarParticipantEmails,
   parseCalendarParticipants,
@@ -131,6 +132,11 @@ export interface NotesStore {
   transitionStatus: (noteId: number, to: TranscriptionStatus) => void;
   /** Whether finishing this meeting will write its summary (Cloud or a text model on the phone). */
   willSummarizeMeeting: (noteId: number) => Promise<boolean>;
+  /**
+   * Writes a saved meeting's title and summary again once the phone's text model has arrived
+   * (Note formatting On device). The title is replaced only while it is still the stand-in.
+   */
+  writeMeetingSummaryOnPhone: (noteId: number) => Promise<void>;
   runMeetingPipeline: (
     noteId: number,
     wavUri: string,
@@ -190,7 +196,6 @@ export type MeetingLifecycle = {
     recoverInterruptedNoteWhenOwnerReturns(sourceFile: string, recover: () => void): void;
     dispose(): void;
   };
-  canUseCloud?: () => boolean;
   canUseLocalAsr?: () => boolean;
   deferMissingModelRecovery?: boolean;
   localGenerationOptions?: (checkpoint: () => void) => { checkpoint: () => void };
@@ -374,16 +379,17 @@ export function createNotesStore(
       useConfigStore.getState().config?.inference?.notes?.mode !== 'providers'
     )
       return false;
-    // Local Mode's meetings are private notes; note formatting follows its own selection otherwise.
-    if (lifecycle.canUseCloud && !lifecycle.canUseCloud()) return false;
+    // Local Mode's meetings are private notes. Otherwise Note formatting decides where the title and
+    // summary are written, wherever Meeting recording transcribed the meeting.
     return !!note && !note.deletedAt && note.noteType === 'meeting' && note.isPrivate !== 1;
   };
 
   /** Where a meeting's summary can be written now: Cloud, this phone, or neither (none is written). */
   const meetingSummaryRoute = async (note: Note) => {
     const routing = { isPrivateNote: note.isPrivate === 1 };
-    const canUseCloud = canUseCloudForMeetingNote(note);
     const notesMode = useConfigStore.getState().config?.inference?.notes?.mode;
+    // Note formatting On device never leaves the phone, whatever account or key there is.
+    const canUseCloud = notesMode !== 'local' && canUseCloudForMeetingNote(note);
     // On-Device notes take the chunked local path: a whole meeting rarely fits
     // the on-device context in one request.
     const canUseLocal =
@@ -466,6 +472,37 @@ export function createNotesStore(
       writeGeneratedText(result.text);
     };
 
+    /**
+     * The phone's chunked meeting notes ask the text model for JSON. A small model (Qwen 0.5B) can
+     * answer with something else, which leaves no summary at all; Write summary's plain prompt
+     * still works there, so a failed or empty JSON pass falls back to it, on the phone only.
+     */
+    const generateLocalMeetingNotesWithFallback = async (): Promise<string> => {
+      let failure: unknown;
+      try {
+        const structured = await generateLocalMeetingNotes(noteId, {
+          actionPrompt: action.prompt,
+          ...lifecycle.localGenerationOptions?.(checkpoint),
+        });
+        if (structured.trim()) return structured;
+      } catch (error) {
+        failure = error;
+      }
+      // An account or mode change since must stop here, not start another request.
+      checkpoint();
+      Sentry.captureException(failure ?? new Error('Local meeting notes came back empty'), {
+        tags: { feature: 'meeting-auto-notes', fallback: 'plain-prompt' },
+      });
+      const result = await ReasoningService.processText({
+        inferenceScope: 'notes',
+        text: generationInput,
+        systemPrompt,
+        temperature: 0.3,
+        routing: { ...routing, isPrivateNote: true, allowCloudFallback: false },
+      });
+      return result.text;
+    };
+
     const captureError = (error: unknown) => {
       Sentry.captureException(error, { tags: { feature: 'meeting-auto-notes' } });
     };
@@ -502,10 +539,7 @@ export function createNotesStore(
     }
 
     const generatedText = canUseLocal
-      ? await generateLocalMeetingNotes(noteId, {
-          actionPrompt: action.prompt,
-          ...lifecycle.localGenerationOptions?.(checkpoint),
-        })
+      ? await generateLocalMeetingNotesWithFallback()
       : (
           await ReasoningService.processText({
             inferenceScope: 'notes',
@@ -522,6 +556,48 @@ export function createNotesStore(
     writeGeneratedText(generatedText);
   };
 
+  /**
+   * Titles a meeting from its transcript where Note formatting says: Cloud or a key, or the phone's
+   * text model. On the phone with no model ready, the first words of the transcript stand in.
+   */
+  const writeMeetingTitle = async (
+    note: Note,
+    checkpoint: () => void,
+    replaces: (title: string, transcriptText: string) => boolean = () => true,
+  ): Promise<void> => {
+    const transcriptText = notesRepository
+      .getSegments(note.id)
+      .map((segment) => segment.text)
+      .join(' ')
+      .trim();
+    if (!transcriptText) return;
+    const { deriveLocalTitle, generateNoteTitle } =
+      require('@/android/utils/generateTitle') as typeof import('@/android/utils/generateTitle');
+    if (!replaces(note.title?.trim() ?? '', transcriptText)) return;
+    const routing = { isPrivateNote: note.isPrivate === 1 };
+    const notesMode = useConfigStore.getState().config?.inference?.notes?.mode;
+    const canUseCloud = canUseCloudForMeetingNote(note);
+    const onPhone = notesMode === 'local' || !canUseCloud;
+    // Off Note formatting On device, the phone only titles what must stay here (a private note,
+    // Private mode, signed out), and only with its text model ready.
+    const phoneReady =
+      notesMode === 'local'
+        ? (await getLocalReasoningReadiness()).status === 'ready'
+        : await shouldUseLocalReasoning(routing);
+    checkpoint();
+    const generatedTitle =
+      !onPhone || phoneReady
+        ? await generateNoteTitle(transcriptText, {
+            // Signed out or a private note already keeps this on the phone; On device says so itself.
+            ...routing,
+            allowCloudFallback: !onPhone,
+          }).catch(() => '')
+        : '';
+    const title = generatedTitle || (onPhone ? deriveLocalTitle(transcriptText) : '');
+    checkpoint();
+    if (title) notesRepository.updateNote(note.id, { title });
+  };
+
   // Shared finalization tail for both meeting paths (local runMeetingPipeline and cloud
   // finalizeCloudMeeting): auto-title from the transcript, then the AI summary/cleanup pass.
   const finalizeMeetingNoteContent = async (
@@ -531,8 +607,6 @@ export function createNotesStore(
     checkpoint();
     const currentNote = notesRepository.getNoteById(noteId);
     if (!currentNote || currentNote.deletedAt || currentNote.noteType !== 'meeting') return;
-
-    const canUseCloud = canUseCloudForMeetingNote(currentNote);
 
     // Auto-title from the transcript, matching the action path and the "Auto-generate Note
     // Titles" setting. A selected calendar title is durable until the user clears it back to
@@ -544,30 +618,7 @@ export function createNotesStore(
         currentTitle.length > 0 &&
         currentTitle !== DEFAULT_MEETING_TITLE;
 
-      if (!calendarTitleBlocksAutoTitle) {
-        const transcriptText = notesRepository
-          .getSegments(noteId)
-          .map((segment) => segment.text)
-          .join(' ')
-          .trim();
-        if (transcriptText) {
-          const { deriveLocalTitle, generateNoteTitle } =
-            require('@/android/utils/generateTitle') as typeof import('@/android/utils/generateTitle');
-          const routing = { isPrivateNote: currentNote.isPrivate === 1 };
-          const canUseLocalTitle = await shouldUseLocalReasoning(routing);
-          checkpoint();
-          const generatedTitle =
-            canUseCloud || canUseLocalTitle
-              ? await generateNoteTitle(transcriptText, {
-                  ...routing,
-                  allowCloudFallback: canUseCloud,
-                })
-              : '';
-          const title = generatedTitle || (!canUseCloud ? deriveLocalTitle(transcriptText) : '');
-          checkpoint();
-          if (title) notesRepository.updateNote(noteId, { title });
-        }
-      }
+      if (!calendarTitleBlocksAutoTitle) await writeMeetingTitle(currentNote, checkpoint);
     }
     checkpoint();
     await autoGenerateMeetingNotes(noteId, checkpoint).catch((error) => {
@@ -856,6 +907,23 @@ export function createNotesStore(
       if (!notesRepository.getActions().find(isDefaultGenerateNotesAction)) return false;
       const { canUseCloud, canUseLocal } = await meetingSummaryRoute(note);
       return canUseCloud || canUseLocal;
+    },
+
+    writeMeetingSummaryOnPhone: async (noteId) => {
+      const note = notesRepository.getNoteById(noteId);
+      if (!note || note.deletedAt || note.noteType !== 'meeting') return;
+      if (useConfigStore.getState().config?.autoGenerateNoteTitle ?? true) {
+        const { deriveLocalTitle } =
+          require('@/android/utils/generateTitle') as typeof import('@/android/utils/generateTitle');
+        await writeMeetingTitle(
+          note,
+          () => {},
+          (title, transcriptText) =>
+            isRegenerableNoteTitle(title) || title === deriveLocalTitle(transcriptText),
+        );
+      }
+      await autoGenerateMeetingNotes(noteId);
+      get().loadNotes();
     },
 
     runMeetingPipeline: async (noteId, wavUri, expectedSpeakerCount, options) => {
