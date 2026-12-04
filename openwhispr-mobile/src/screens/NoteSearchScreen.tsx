@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,6 +7,10 @@ import { SearchField } from '@/components/ui/SearchField';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { readableColumn } from '@/components/ui/readableColumn';
+import { SwipeableCard, type RestoreRow } from '@/components/ui/SwipeableCard';
+import { MoveToFolderSheet } from '@/components/notes/MoveToFolderSheet';
+import { useLiveMeetingNoteId } from '@/components/notes/liveMeetingNote';
+import { useMoveNote } from '@/hooks/useMoveNote';
 import { useNoteSearch } from '@/hooks/useNoteSearch';
 import { useNotesStore } from '@/store/useNotesStore';
 import {
@@ -17,6 +21,7 @@ import {
   type NoteSearchGroup,
 } from '@/lib/noteSearch';
 import { safeHaptics } from '@/lib/utils';
+import { alertMeetingNoteNotDeletable, confirmDestructive } from '@/lib/alerts';
 import type { Note } from '@/data';
 
 const CARD_SHADOW = {
@@ -84,48 +89,56 @@ function ResultRow({
   group,
   query,
   folderName,
+  onDelete,
+  onMove,
 }: {
   note: Note;
   group: NoteSearchGroup['key'];
   query: string;
   folderName: string | undefined;
+  onDelete: (restore: RestoreRow) => void;
+  onMove: () => void;
 }) {
   const kind = note.noteType === 'meeting' ? 'Meeting' : (folderName ?? 'Note');
   const excerpt = searchExcerpt(note.content, query);
+  // Swipe for Move and Delete and long-press for Move, as on the notes list's rows.
   return (
-    <Pressable
-      testID={`note-search-result-${note.id}`}
-      accessibilityRole="button"
-      onPress={() => {
-        safeHaptics('selection');
-        useNotesStore.getState().setActiveNoteId(note.id);
-        router.push(`/(tabs)/(notes)/${note.id}`);
-      }}
-      className="gap-1 px-4 py-3 active:bg-tertiarySystemFill"
-    >
-      <Highlighted
-        text={note.title || 'Untitled'}
-        query={query}
-        numberOfLines={1}
-        className="text-[16px] font-semibold text-label"
-      />
-      <Text className="text-[13px] text-secondaryLabel" numberOfLines={1}>
-        {`${kind} · ${searchResultTime(note, group)}`}
-        {excerpt ? ' · “' : ''}
-        {excerpt
-          ? highlightParts(excerpt, query).map((part, i) =>
-              part.match ? (
-                <Text key={i} className="font-semibold text-label">
-                  {part.text}
-                </Text>
-              ) : (
-                part.text
-              ),
-            )
-          : null}
-        {excerpt ? '”' : ''}
-      </Text>
-    </Pressable>
+    <SwipeableCard inset onDelete={onDelete} onMove={onMove}>
+      <Pressable
+        testID={`note-search-result-${note.id}`}
+        accessibilityRole="button"
+        onPress={() => {
+          safeHaptics('selection');
+          useNotesStore.getState().setActiveNoteId(note.id);
+          router.push(`/(tabs)/(notes)/${note.id}`);
+        }}
+        onLongPress={onMove}
+        className="gap-1 px-4 py-3 active:bg-tertiarySystemFill"
+      >
+        <Highlighted
+          text={note.title || 'Untitled'}
+          query={query}
+          numberOfLines={1}
+          className="text-[16px] font-semibold text-label"
+        />
+        <Text className="text-[13px] text-secondaryLabel" numberOfLines={1}>
+          {`${kind} · ${searchResultTime(note, group)}`}
+          {excerpt ? ' · “' : ''}
+          {excerpt
+            ? highlightParts(excerpt, query).map((part, i) =>
+                part.match ? (
+                  <Text key={i} className="font-semibold text-label">
+                    {part.text}
+                  </Text>
+                ) : (
+                  part.text
+                ),
+              )
+            : null}
+          {excerpt ? '”' : ''}
+        </Text>
+      </Pressable>
+    </SwipeableCard>
   );
 }
 
@@ -141,7 +154,33 @@ export default function NoteSearchScreen() {
   const [filter, setFilter] = useState<NoteSearchFilter>(folderId != null ? 'folder' : 'all');
   const folders = useNotesStore((state) => state.folders);
   const spaceFolders = useNotesStore((state) => state.spaceFolders);
+  const deleteNote = useNotesStore((state) => state.deleteNote);
   const { groups, isSearching } = useNoteSearch(query, filter, folderId);
+  // Each note resolves its own space and Private workspace once picked, so these only stand in
+  // until then.
+  const move = useMoveNote({ scopeSpaceId: null, targetFolders: folders, excludeFolderId: null });
+
+  const liveMeetingNoteId = useLiveMeetingNoteId();
+  const handleDeleteNote = useCallback(
+    (id: number, restoreRow: RestoreRow) => {
+      // The store refuses it too; answering here keeps the swiped row from staying hidden.
+      if (id === liveMeetingNoteId) {
+        restoreRow();
+        alertMeetingNoteNotDeletable();
+        return;
+      }
+      confirmDestructive(
+        'Delete Note',
+        'This note will be deleted permanently.',
+        () => {
+          safeHaptics('warning');
+          deleteNote(id);
+        },
+        { onCancel: restoreRow },
+      );
+    },
+    [deleteNote, liveMeetingNoteId],
+  );
 
   const folderNames = useMemo(() => {
     const names = new Map<number, string>();
@@ -233,6 +272,8 @@ export default function NoteSearchScreen() {
                       folderName={
                         note.folderId != null ? folderNames.get(note.folderId) : undefined
                       }
+                      onDelete={(restoreRow) => handleDeleteNote(note.id, restoreRow)}
+                      onMove={() => move.open(note.id)}
                     />
                   </View>
                 ))}
@@ -241,6 +282,8 @@ export default function NoteSearchScreen() {
           ))
         )}
       </ScrollView>
+
+      <MoveToFolderSheet {...move.sheetProps} />
     </View>
   );
 }

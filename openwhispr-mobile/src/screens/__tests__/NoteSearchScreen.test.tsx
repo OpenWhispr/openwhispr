@@ -1,17 +1,65 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
 const mockSearchNotes = jest.fn();
 let mockParams: { folderId?: string } = {};
 const mockPush = jest.fn();
+const mockDeleteNote = jest.fn();
+const mockOpenMove = jest.fn();
+const mockConfirmDestructive = jest.fn();
+const mockAlertNotDeletable = jest.fn();
 jest.mock('@/data', () => ({
   notesRepository: { searchNotes: (...args: unknown[]) => mockSearchNotes(...args) },
 }));
 jest.mock('@/store/useNotesStore', () => {
-  const state = { folderCounts: {}, folders: [{ id: 7, name: 'Ideas' }], spaceFolders: [] };
-  const useNotesStore = (selector: (s: unknown) => unknown) => selector(state);
-  useNotesStore.getState = () => ({ setActiveNoteId: jest.fn() });
+  const { create } = require('zustand');
+  const useNotesStore = create(() => ({
+    notes: [],
+    folderCounts: {},
+    folders: [{ id: 7, name: 'Ideas' }],
+    spaceFolders: [],
+    setActiveNoteId: jest.fn(),
+    deleteNote: (id: number) => mockDeleteNote(id),
+  }));
   return { useNotesStore };
+});
+jest.mock('@/hooks/useMoveNote', () => ({
+  useMoveNote: () => ({
+    open: (id: number) => mockOpenMove(id),
+    close: jest.fn(),
+    sheetProps: { visible: false },
+  }),
+}));
+jest.mock('@/components/notes/MoveToFolderSheet', () => ({ MoveToFolderSheet: () => null }));
+jest.mock('@/lib/alerts', () => ({
+  confirmDestructive: (...args: unknown[]) => mockConfirmDestructive(...args),
+  alertMeetingNoteNotDeletable: () => mockAlertNotDeletable(),
+}));
+// The swipe itself is covered with NotesListScreen; here its two actions are plain buttons.
+const mockRestoreRow = jest.fn();
+jest.mock('@/components/ui/SwipeableCard', () => {
+  const { Pressable, Text, View } = require('react-native');
+  return {
+    SwipeableCard: ({
+      children,
+      onDelete,
+      onMove,
+    }: {
+      children: React.ReactNode;
+      onDelete: (restore: () => void) => void;
+      onMove?: () => void;
+    }) => (
+      <View>
+        {children}
+        <Pressable accessibilityLabel="Move" onPress={onMove}>
+          <Text>Move</Text>
+        </Pressable>
+        <Pressable accessibilityLabel="Delete" onPress={() => onDelete(mockRestoreRow)}>
+          <Text>Delete</Text>
+        </Pressable>
+      </View>
+    ),
+  };
 });
 jest.mock('expo-router', () => ({
   router: {
@@ -36,6 +84,8 @@ jest.mock('react-native-safe-area-context', () => ({
 }));
 
 import NoteSearchScreen from '../NoteSearchScreen';
+import { LiveMeetingNoteContext } from '@/components/notes/liveMeetingNote';
+import { useNotesStore } from '@/store/useNotesStore';
 
 const now = new Date().toISOString();
 const notes = [
@@ -54,6 +104,11 @@ beforeEach(() => {
   mockParams = {};
   mockSearchNotes.mockReset().mockReturnValue(notes);
   mockPush.mockReset();
+  mockDeleteNote.mockReset();
+  mockOpenMove.mockReset();
+  mockConfirmDestructive.mockReset();
+  mockAlertNotDeletable.mockReset();
+  mockRestoreRow.mockReset();
 });
 
 function search(text: string) {
@@ -106,4 +161,57 @@ it('opens a result', () => {
   search('roadmap');
   fireEvent.press(screen.getByTestId('note-search-result-2'));
   expect(mockPush).toHaveBeenCalledWith('/(tabs)/(notes)/2');
+});
+
+it('reads the results again when a note changes under an open result', () => {
+  render(<NoteSearchScreen />);
+  search('roadmap');
+  expect(screen.getByText('Roadmap review')).toBeTruthy();
+
+  // Renamed in the editor opened from the result: the rename no longer matches.
+  mockSearchNotes.mockReturnValue([notes[1]]);
+  act(() => useNotesStore.setState({ notes: [] }));
+  expect(screen.queryByText('Roadmap review')).toBeNull();
+  expect(screen.getByText('Roadmap ideas')).toBeTruthy();
+
+  mockSearchNotes.mockReturnValue([{ ...notes[1], title: 'Roadmap ideas v2' }]);
+  act(() => useNotesStore.setState({ notes: [] }));
+  expect(screen.getByText('Roadmap ideas v2')).toBeTruthy();
+});
+
+it('moves a result by long press or swipe', () => {
+  render(<NoteSearchScreen />);
+  search('roadmap');
+  fireEvent(screen.getByTestId('note-search-result-2'), 'longPress');
+  expect(mockOpenMove).toHaveBeenLastCalledWith(2);
+  fireEvent.press(screen.getAllByLabelText('Move')[0]);
+  expect(mockOpenMove).toHaveBeenLastCalledWith(1);
+  expect(mockPush).not.toHaveBeenCalled();
+});
+
+it('deletes a result once confirmed, and puts the row back on cancel', () => {
+  render(<NoteSearchScreen />);
+  search('roadmap');
+  fireEvent.press(screen.getAllByLabelText('Delete')[0]);
+  expect(mockConfirmDestructive).toHaveBeenCalledTimes(1);
+  const [title, , onConfirm, options] = mockConfirmDestructive.mock.calls[0];
+  expect(title).toBe('Delete Note');
+  expect(options.onCancel).toBe(mockRestoreRow);
+  expect(mockDeleteNote).not.toHaveBeenCalled();
+  onConfirm();
+  expect(mockDeleteNote).toHaveBeenCalledWith(1);
+});
+
+it('refuses to delete the note a live meeting records into', () => {
+  render(
+    <LiveMeetingNoteContext.Provider value={1}>
+      <NoteSearchScreen />
+    </LiveMeetingNoteContext.Provider>,
+  );
+  search('roadmap');
+  fireEvent.press(screen.getAllByLabelText('Delete')[0]);
+  expect(mockRestoreRow).toHaveBeenCalledTimes(1);
+  expect(mockAlertNotDeletable).toHaveBeenCalledTimes(1);
+  expect(mockConfirmDestructive).not.toHaveBeenCalled();
+  expect(mockDeleteNote).not.toHaveBeenCalled();
 });
