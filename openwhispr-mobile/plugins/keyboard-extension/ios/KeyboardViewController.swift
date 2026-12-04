@@ -1726,6 +1726,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     refreshShiftState()
   }
 
+  /// A key typed without stamping lastKeystrokeAt (the emoji search field, the double-space
+  /// period): the next shift tap is a single tap, not the second of a pair.
+  private func endShiftDoubleTap() {
+    lastShiftTapAt = nil
+  }
+
   @objc private func handleBackspaceTapped(_ sender: KeyButton? = nil) {
     playTypedKeyFeedback(sender)
     deleteBackwardOnce()
@@ -1816,6 +1822,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let prior = chars[chars.count - 2]
     guard prior.isLetter || prior.isNumber else { return false }
 
+    endShiftDoubleTap()
     textDocumentProxy.deleteBackward()
     insertUntracked(". ")
     typing?.noteDeletedBackward()
@@ -2703,6 +2710,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// A key's text: through the typing session, which may correct the word it ends.
   private func typeText(_ text: String) {
     if isEmojiSearching {
+      endShiftDoubleTap()
       // The letter keys type the emoji search, not the document.
       if text == "\n" { endEmojiSearch() } else { emojiPanel?.appendSearch(text) }
       return
@@ -2751,6 +2759,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// one character.
   private func deleteBackwardOnce() {
     if isEmojiSearching {
+      endShiftDoubleTap()
       emojiPanel?.deleteSearchBackward()
       return
     }
@@ -3533,6 +3542,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     playKeyClick()
     if isEmojiSearching {
+      endShiftDoubleTap()
       emojiPanel?.appendSearchWord(cased(best))
     } else {
       lastKeystrokeAt = CACurrentMediaTime()
@@ -5589,6 +5599,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         exitRecordingMode()
       } else {
         logRecordMarker("poll.transitionToInactive.unexpected")
+        // The recording is over: the canvas (and its screen-awake lock) goes, or it stays up
+        // over the issue until the keyboard is dismissed.
+        hideRecordingCanvas()
+        resetVoiceMeterBars()
         if !consumePendingTranscriptIfAvailable(trigger: "unexpectedInactive") {
           showIssueState(title: "Recording interrupted")
         }
