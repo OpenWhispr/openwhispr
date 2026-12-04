@@ -60,7 +60,7 @@ extension TypingTests {
     // The same letters are a word only with their accent, whatever else is a slip away.
     expect("epica", "épica", "una historia")
     // Letters that sound alike, and the silent h.
-    expect("desicion", "decisión", "la")
+    expect("nesesario", "necesario", "es")
     expect("dirije", "dirige", "se")
     expect("estremo", "extremo", "el")
     expect("ito", "hito", "un")
