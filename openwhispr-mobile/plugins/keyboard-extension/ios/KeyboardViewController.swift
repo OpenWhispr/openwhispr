@@ -1569,7 +1569,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       isAgentRecordingActive = KeyboardHandoffProvider.shared.hasAgentJobForCurrentRecording()
       enterRecordingMode()
     } else if !consumedPendingTranscript && !resumeFreshHandoffState() {
-      refreshRecordButton()
+      // Launch can reset shared status before the app starts regenerating.
+      if isAgentGenerating, agentActionMinUpdatedAtMs != nil {
+        enterAgentGenerating()
+      } else {
+        refreshRecordButton()
+      }
     }
     logRecordMarker("viewDidAppear", extra: "consumedPending=\(consumedPendingTranscript)")
     startHandoffObservers()
@@ -4968,7 +4973,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
          let updatedAtMs = result.updatedAtMs,
          Date().timeIntervalSince1970 * 1000 - updatedAtMs < 600_000 {
         logRecordMarker("viewDidAppear.resumedStatus", extra: "status=agent_ready")
-        showAgentReviewCard(result)
+        guard agentResultSatisfiesAction(result) else {
+          enterAgentGenerating()
+          return true
+        }
+        handleAgentReady(result)
         return true
       }
       provider.clearAgentResult()
@@ -6087,8 +6096,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// instruction and generating a reply. Shows the purple "Writing" pill with a
   /// cancel X and polls for the result.
   private func enterAgentGenerating() {
+    // Reappearing mid-regeneration must retain the action's rejection threshold.
+    if !isAgentGenerating { agentActionMinUpdatedAtMs = nil }
     isAgentGenerating = true
-    agentActionMinUpdatedAtMs = nil
     showAgentWritingState()
     waitForAgentResult()
   }
@@ -6161,17 +6171,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             self.handleAgentReady(result)
             return
           }
-          // Action wait only: the readable result is the pre-action one the app
-          // hasn't rewritten yet. Keep waiting (the app-death/timeout guards
-          // below still apply) rather than treating this as a missing result.
+          // A pre-action result must still reach the timeout check below.
+        } else {
+          // Allow a few ticks for the result write to catch up with the status.
+          if attempts > 8 { self.handleAgentError(detail: nil) }
           return
         }
-        // Status says ready but no readable result; keep polling a few ticks
-        // (Darwin/write races), then give up.
-        if attempts > 8 {
-          self.handleAgentError(detail: nil)
-        }
-        return
       }
 
       if status == "agent_error" {
