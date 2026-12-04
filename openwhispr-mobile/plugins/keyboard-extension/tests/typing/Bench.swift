@@ -63,6 +63,8 @@ extension AutocorrectParameters {
     case "missedSpace": missedSpace = value
     case "missedApostrophe": missedApostrophe = value
     case "elisionMargin": elisionMargin = value
+    case "rareRealWord": rareRealWord = value
+    case "rareRealWordLead": rareRealWordLead = value
     case "droppedAccent": droppedAccent = value
     case "sameKeyMargin": sameKeyMargin = value
     case "completionPenalty": completionPenalty = value

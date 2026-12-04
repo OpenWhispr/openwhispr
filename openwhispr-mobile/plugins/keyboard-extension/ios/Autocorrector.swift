@@ -51,6 +51,11 @@ struct AutocorrectParameters {
   /// afford a small margin since capitalisation-only changes are no longer made for people
   /// who write in lower case; German keeps the larger one.
   var realWordMargin = 0.6
+  /// A typed word rarer than this (log10 frequency) gives way without the word before
+  /// vouching for its replacement, when that is commoner by `rareRealWordLead`. Off by
+  /// default: English and German keep every real word unless the sentence says otherwise.
+  var rareRealWord = -Double.infinity
+  var rareRealWordLead = 3.0
   /// What reading one typed word as two with a missed space costs.
   var missedSpace = 2.0
   /// What reading one typed word as a French elision and the word after it costs
@@ -318,7 +323,12 @@ final class Autocorrector {
     if let top = best, top.edits > 0, !sameKey.isEmpty, !onlyShouted {
       let typedAsName = shape == .capitalised && !sentenceStart
       let contextSupports = previousID.map { lexicon.pairLog10(previous: $0, word: top.id) != nil } ?? false
-      if typedAsName || !contextSupports {
+      // …unless the typed word is one of the lexicon's rarest and the other far commoner:
+      // more words in the list means more slips that happen to be one ("pro" for "por").
+      let typedFrequency = sameKey.map { lexicon.log10Frequency($0) }.max() ?? 0
+      let rare = typedFrequency < parameters.rareRealWord
+        && lexicon.log10Frequency(top.id) > typedFrequency + parameters.rareRealWordLead
+      if typedAsName || !(contextSupports || rare) {
         // The letters are a word only with an accent or apostrophe the typed word lacks
         // ("epica", "dont"): that word is the correction, whatever else is a slip away.
         best = typedID == nil

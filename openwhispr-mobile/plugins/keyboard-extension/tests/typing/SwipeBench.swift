@@ -129,6 +129,9 @@ enum SwipeBench {
 
     var words = 0, top1 = 0, top3 = 0, missing = 0
     var weight = 0.0, weightedTop1 = 0.0, weightedTop3 = 0.0
+    // Words that share their path with a likelier word ("está" with "esta", "it's" with
+    // "its"): without a sentence, no decoder can put them first.
+    var sharedWeight = 0.0, sharedTop1 = 0.0
     var times: [Double] = []
     for line in environment.lines("swipe-words.\(environment.language.rawValue).tsv") {
       let fields = line.split(separator: "\t")
@@ -149,9 +152,12 @@ enum SwipeBench {
       let decoded = decoder.decode(path: path, limit: 3)
       times.append(Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6)
       let candidates = decoded.map { $0.lowercased() }
+      let shared = lexicon.ids(forKey: lexicon.key(of: word)).first.map { lexicon.word($0).lowercased() != word } ?? false
+      if shared { sharedWeight += count }
       if candidates.first == word {
         top1 += 1
         weightedTop1 += count
+        if shared { sharedTop1 += count }
       }
       if candidates.contains(word) {
         top3 += 1
@@ -169,6 +175,10 @@ enum SwipeBench {
     let p95 = times.isEmpty ? 0 : times[min(times.count - 1, Int(Double(times.count) * 0.95))]
     print("Swipe \(environment.language.rawValue)/\(environment.layout.rawValue) \(environment.split): \(words) words, \(missing) not in the lexicon (counted as failures)")
     print(String(format: "  weighted  top-1 %.2f%%  top-3 %.2f%%", 100 * weightedTop1 / weight, 100 * weightedTop3 / weight))
+    print(String(
+      format: "  weighted  top-1 %.2f%% of the words with a path of their own (%.2f%% of the weight is words whose path a likelier word shares)",
+      100 * (weightedTop1 - sharedTop1) / (weight - sharedWeight), 100 * sharedWeight / weight
+    ))
     print("  uniform   top-1 \(percent(top1, words))  top-3 \(percent(top3, words))")
     print(String(format: "  decode    mean %.2f ms  p95 %.2f ms  max %.2f ms", mean, p95, times.last ?? 0))
   }
