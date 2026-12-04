@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { AudioPurpose, TranscriptionRequest, TranscriptionResponse } from '@/android/types';
+import type { SpeakerTurn } from '@/android/providers/mobileProviders';
 import {
   API_ENDPOINTS,
   CLOUD_CHUNK_CONCURRENCY,
@@ -432,6 +433,32 @@ const isWavAudio = (request: Pick<TranscriptionRequest, 'audioUri' | 'fileName' 
     getExtensionFromFileName(request.fileName) || getExtensionFromUri(request.audioUri);
   return extension === 'wav' || extension === 'wave';
 };
+
+/**
+ * Each part's speaker turns on the whole recording's clock, its speakers kept apart per part
+ * (`2:A`): a provider names speakers afresh in every part. None unless every part with speech
+ * came back with turns.
+ */
+function partSpeakerTurns(
+  texts: string[],
+  partTurns: (SpeakerTurn[] | undefined)[],
+): SpeakerTurn[] | undefined {
+  const turns: SpeakerTurn[] = [];
+  for (let index = 0; index < texts.length; index++) {
+    if (!texts[index].trim()) continue;
+    const part = partTurns[index];
+    if (!part?.length) return undefined;
+    const offset = index * CLOUD_CHUNK_SECONDS * 1000;
+    for (const turn of part)
+      turns.push({
+        ...turn,
+        startMs: turn.startMs + offset,
+        endMs: turn.endMs + offset,
+        speaker: `${index}:${turn.speaker}`,
+      });
+  }
+  return turns.length ? turns : undefined;
+}
 
 export class TranscriptionService {
   static isAudioFormatUnsupportedError(error: unknown): boolean {
@@ -948,10 +975,14 @@ export class TranscriptionService {
    */
   private static async transcribeProviderParts(
     audioUri: string,
-    transcribePart: (uri: string, index: number, withPrompt: boolean) => Promise<{ text: string }>,
+    transcribePart: (
+      uri: string,
+      index: number,
+      withPrompt: boolean,
+    ) => Promise<{ text: string; turns?: SpeakerTurn[] }>,
     request: TranscriptionRequest,
     prompt: string,
-  ): Promise<{ text: string; duration: number }> {
+  ): Promise<{ text: string; duration: number; turns?: SpeakerTurn[]; turnsInParts?: true }> {
     const { chunks, durationMs } = await AudioTools.splitToChunks(
       audioUri,
       CLOUD_CHUNK_SECONDS,
@@ -959,6 +990,7 @@ export class TranscriptionService {
     );
     try {
       const texts: string[] = new Array(chunks.length).fill('');
+      const partTurns: (SpeakerTurn[] | undefined)[] = new Array(chunks.length).fill(undefined);
       const signal = transcriptionLifecycle.signalOptions(request).signal;
       let nextIndex = 0;
       let firstError: unknown = null;
@@ -973,12 +1005,13 @@ export class TranscriptionService {
           const index = nextIndex++;
           if (index >= chunks.length) return;
           try {
-            let { text } = await transcribePart(chunks[index], index, true);
-            if (isPromptEcho(text, prompt)) {
+            let part = await transcribePart(chunks[index], index, true);
+            if (isPromptEcho(part.text, prompt)) {
               dlog.warn('dict', 'provider.part_echo', { index });
-              ({ text } = await transcribePart(chunks[index], index, false));
+              part = await transcribePart(chunks[index], index, false);
             }
-            texts[index] = text;
+            texts[index] = part.text;
+            partTurns[index] = part.turns;
           } catch (error) {
             if ((error as { code?: unknown })?.code === 'NO_SPEECH') {
               silence ??= error;
@@ -994,7 +1027,12 @@ export class TranscriptionService {
       if (firstError !== null) throw firstError;
       const text = stitchChunkTexts(texts);
       if (!text && silence !== null) throw silence;
-      return { text, duration: transcriptionLifecycle.chunkDuration(durationMs) };
+      const turns = partSpeakerTurns(texts, partTurns);
+      return {
+        text,
+        duration: transcriptionLifecycle.chunkDuration(durationMs),
+        ...(turns ? { turns, turnsInParts: true as const } : {}),
+      };
     } finally {
       await AudioTools.cleanup(chunks);
     }
@@ -1230,6 +1268,8 @@ export class TranscriptionService {
               },
             })
           : undefined;
+        // Try again on a key meeting: the provider's speakers keep the transcript's labels.
+        const speakerTurns = request.purpose === 'meeting' && request.requestContext === 'file';
         const promptLimit = dictionaryPromptLimit(route);
         const byokTiers = buildDictationHintTiers(isDictationContext(request.requestContext));
         const prompt = formatDictionaryPrompt(byokTiers, promptLimit, {
@@ -1261,6 +1301,7 @@ export class TranscriptionService {
                 mimeType: 'audio/wav',
                 language,
                 prompt: (withPrompt && prompt) || undefined,
+                speakerTurns,
                 ...transcriptionLifecycle.signalOptions(request),
               }),
             request,
@@ -1281,8 +1322,7 @@ export class TranscriptionService {
           language,
           prompt: prompt || undefined,
           routeSnapshot,
-          // Try again on a key meeting: the provider's speakers keep the transcript's labels.
-          speakerTurns: request.purpose === 'meeting' && request.requestContext === 'file',
+          speakerTurns,
           ...transcriptionLifecycle.signalOptions(request),
         }).catch((error: unknown) => {
           // Silence leaves nothing to recover, and every caller discards the audio.

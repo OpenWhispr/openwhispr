@@ -87,6 +87,7 @@ export const androidMeetingLifecycle: MeetingLifecycle = {
         text: result.text,
         durationMs: Math.max(0, result.duration * 1000),
         turns: result.turns,
+        turnsInParts: result.turnsInParts,
         saved: notesRepository.getSegments(noteId),
         knownLabels: notesRepository.getSpeakers(noteId).map((speaker) => speaker.speakerLabel),
       });

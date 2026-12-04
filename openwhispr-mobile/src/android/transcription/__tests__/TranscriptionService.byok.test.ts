@@ -93,8 +93,9 @@ jest.mock('@/android/lib/keyboardInferenceRoute', () =>
   jest.requireMock('@/lib/keyboardInferenceRoute'),
 );
 
-const mockTranscribeWithProvider = transcribeWithProvider as jest.MockedFunction<
-  typeof transcribeWithProvider
+// Metro loads ProviderExecution.android.ts on the phone, which takes `speakerTurns`.
+const mockTranscribeWithProvider = transcribeWithProvider as unknown as jest.MockedFunction<
+  typeof import('@/services/providers/ProviderExecution.android').transcribeWithProvider
 >;
 
 beforeEach(() => {
@@ -343,6 +344,51 @@ describe('a recording over the provider’s upload limit', () => {
       'file:///part-1.wav',
       'file:///part-2.wav',
     ]);
+  });
+
+  test('asks every part of a meeting for speakers and puts their turns on the meeting’s clock', async () => {
+    mockResolvedProviderRoute = meeting('openai');
+    const turn = (text: string, startMs: number, speaker: string) => ({
+      text,
+      startMs,
+      endMs: startMs + 1000,
+      speaker,
+    });
+    mockTranscribeWithProvider
+      .mockResolvedValueOnce({ text: 'Hi.', duration: 120, turns: [turn('Hi.', 500, 'A')] })
+      .mockRejectedValueOnce(Object.assign(new Error('No speech'), { code: 'NO_SPEECH' }))
+      .mockResolvedValueOnce({ text: 'Bye.', duration: 120, turns: [turn('Bye.', 2000, 'A')] });
+    const response = await TranscriptionService.transcribe({
+      audioUri: 'file:///meeting.wav',
+      provider: 'byok',
+      requestContext: 'file',
+      purpose: 'meeting',
+    });
+    expect(mockTranscribeWithProvider.mock.calls.every(([input]) => input.speakerTurns)).toBe(true);
+    expect(response.turnsInParts).toBe(true);
+    expect(response.turns).toEqual([
+      turn('Hi.', 500, '0:A'),
+      { text: 'Bye.', startMs: 242_000, endMs: 243_000, speaker: '2:A' },
+    ]);
+  });
+
+  test('returns no turns when a part with speech came back without them', async () => {
+    mockResolvedProviderRoute = meeting('openai');
+    mockTranscribeWithProvider
+      .mockResolvedValueOnce({
+        text: 'Hi.',
+        duration: 120,
+        turns: [{ text: 'Hi.', startMs: 0, endMs: 900, speaker: 'A' }],
+      })
+      .mockResolvedValueOnce({ text: 'Middle.', duration: 120 })
+      .mockResolvedValueOnce({ text: 'Bye.', duration: 120 });
+    const response = await TranscriptionService.transcribe({
+      audioUri: 'file:///meeting.wav',
+      provider: 'byok',
+      requestContext: 'file',
+      purpose: 'meeting',
+    });
+    expect(response.turns).toBeUndefined();
   });
 
   test('sends a part that came back as the dictionary once more without it', async () => {

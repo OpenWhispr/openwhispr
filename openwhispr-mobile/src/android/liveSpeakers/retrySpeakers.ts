@@ -3,12 +3,15 @@
  * new transcript replaces the saved lines, so without this every label is lost and the meeting
  * becomes one "Unknown speaker" block.
  *
- * - A provider that labels speakers (Deepgram, AssemblyAI) returns turns: each of its speakers
- *   takes the saved label it overlaps most, so "Speaker 2" and any name given stay on that person.
- * - A transcript with no timings (OpenWhispr Cloud, OpenAI, Gemini, a long file sent in parts) is
- *   matched to the saved lines word by word: a sentence the saved lines also hold keeps their
- *   speaker and time; one they missed (the network was down) gets the time between its
+ * - A provider that labels speakers (Deepgram, AssemblyAI, OpenAI's diarize model) returns turns:
+ *   each of its speakers takes the saved label it overlaps most, so "Speaker 2" and any name given
+ *   stay on that person.
+ * - A transcript with no timings (OpenWhispr Cloud, Gemini, an OpenAI key whose diarize model
+ *   failed) is matched to the saved lines word by word: a sentence the saved lines also hold keeps
+ *   their speaker and time; one they missed (the network was down) gets the time between its
  *   neighbours and no speaker, which the on-phone speaker pass then fills in from the recording.
+ *   It is only as good as the saved lines' times (an OpenAI live meeting's drift after a
+ *   reconnect shifts its speakers), hence the diarize model for OpenAI keys.
  *
  * The result has the live meeting's shape, so `saveLiveSpeakers` and `runSpeakerPass` take it.
  */
@@ -65,8 +68,19 @@ function labelMaker(known: Iterable<string | null>) {
   return () => `speaker_${next++}`;
 }
 
-/** Each provider speaker → the saved label it shares the most time with, else a new one. */
-function turnLines(turns: SpeakerTurn[], saved: SavedLine[], known: string[]): Line[] {
+/**
+ * Each provider speaker → the saved label it shares the most time with, else a new one. In a
+ * recording sent in parts (`2:A`) each part names its speakers afresh, so the labels are matched
+ * part by part, and a part's speaker that matches none gets no label: the speaker pass gives it
+ * one from the recording, rather than every part adding new people.
+ */
+function turnLines(
+  turns: SpeakerTurn[],
+  saved: SavedLine[],
+  known: string[],
+  inParts: boolean,
+): Line[] {
+  const part = (speaker: string) => (inParts ? speaker.slice(0, speaker.indexOf(':')) : '');
   const shared = new Map<string, number>();
   for (const turn of turns)
     for (const line of saved) {
@@ -76,25 +90,26 @@ function turnLines(turns: SpeakerTurn[], saved: SavedLine[], known: string[]): L
       const key = JSON.stringify([turn.speaker, line.speakerLabel]);
       shared.set(key, (shared.get(key) ?? 0) + amount);
     }
-  const mapping = new Map<string, string>();
+  const mapping = new Map<string, string | null>();
   const taken = new Set<string>();
   [...shared.entries()]
     .sort((a, b) => b[1] - a[1])
     .forEach(([key]) => {
       const [speaker, label] = JSON.parse(key) as [string, string];
-      if (mapping.has(speaker) || taken.has(label)) return;
+      const claim = JSON.stringify([part(speaker), label]);
+      if (mapping.has(speaker) || taken.has(claim)) return;
       mapping.set(speaker, label);
-      taken.add(label);
+      taken.add(claim);
     });
   const fresh = labelMaker([...known, ...saved.map((line) => line.speakerLabel)]);
   return turns.map((turn) => {
-    if (!mapping.has(turn.speaker)) mapping.set(turn.speaker, fresh());
+    if (!mapping.has(turn.speaker)) mapping.set(turn.speaker, inParts ? null : fresh());
     return {
       text: turn.text,
       startMs: turn.startMs,
       endMs: turn.endMs,
       label: mapping.get(turn.speaker)!,
-      providerSpeaker: turn.speaker,
+      providerSpeaker: inParts ? null : turn.speaker,
       estimated: false,
     };
   });
@@ -187,6 +202,8 @@ export function retryLines(input: {
   text: string;
   durationMs: number;
   turns?: SpeakerTurn[];
+  /** The turns come from a recording sent in parts (TranscriptionService). */
+  turnsInParts?: boolean;
   saved: SavedLine[];
   /** Every speaker row's label, so a new speaker never takes a removed one's name. */
   knownLabels?: string[];
@@ -196,7 +213,7 @@ export function retryLines(input: {
   const durationMs =
     input.durationMs > 0 ? input.durationMs : Math.max(0, ...saved.map((line) => line.endMs));
   const lines: Line[] = input.turns?.length
-    ? turnLines(input.turns, saved, input.knownLabels ?? [])
+    ? turnLines(input.turns, saved, input.knownLabels ?? [], !!input.turnsInParts)
     : saved.length
       ? alignedLines(input.text.trim(), durationMs, saved)
       : [
@@ -212,7 +229,8 @@ export function retryLines(input: {
   const result: RetryLines['result'] = {
     labels: {},
     spans: {},
-    providerLabelled: !!input.turns?.length,
+    // Speakers named in parts don't carry across parts: the speaker pass settles them.
+    providerLabelled: !!input.turns?.length && !input.turnsInParts,
   };
   const utterances = lines.map((line, index): RealtimeUtterance => {
     const itemId = `recovered-${input.noteId}-${index}`;

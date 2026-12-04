@@ -269,6 +269,8 @@ export interface TranscriptionResponse extends CleanupInferenceSnapshot {
   segments?: WhisperSegment[];
   /** A saved meeting sent whole to a key whose provider labels speakers (Deepgram, AssemblyAI). */
   turns?: SpeakerTurn[];
+  /** The turns came from a recording sent in parts: each part names its speakers afresh. */
+  turnsInParts?: true;
 }
 
 /** Raw whisper.rn segment. t0/t1 are CENTISECONDS (hundredths of a second). */
