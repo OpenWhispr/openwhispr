@@ -2,12 +2,13 @@ import {
   MEETING_PAUSE_MS,
   MEETING_SETTINGS_EVENT_ID,
   MEETING_SPEECH_THRESHOLD,
+  SETTINGS_WAIT_MS,
   meetingSessionSettings,
   meetingTurns,
 } from '@/android/transcription/meetingSessionSettings';
 import type { WebSocketLike } from '@/android/transcription/createRealtimeMeetingWs';
 
-function leg() {
+function leg(options: { holdAudio?: boolean } = {}) {
   const sent: string[] = [];
   const inner: WebSocketLike = {
     readyState: 1,
@@ -18,13 +19,15 @@ function leg() {
     onerror: null,
     onclose: null,
   };
-  const socket = meetingSessionSettings(() => inner)('wss://x', []);
+  const socket = meetingSessionSettings(() => inner, options)('wss://x', []);
   const received: unknown[] = [];
   socket.onmessage = (event) => received.push(JSON.parse(event.data));
   return {
     sent: () => sent.map((data) => JSON.parse(data)),
     received,
     deliver: (message: object) => inner.onmessage?.({ data: JSON.stringify(message) }),
+    send: (message: object) => socket.send(JSON.stringify(message)),
+    close: () => inner.onclose?.({ code: 1006 }),
   };
 }
 
@@ -142,4 +145,84 @@ it('passes a Deepgram or AssemblyAI leg’s events through without sending anyth
   deliver(event);
   expect(received).toEqual([event]);
   expect(sent()).toEqual([]);
+});
+
+describe('Cloud legs hold their audio until the meeting settings apply', () => {
+  const created = {
+    type: 'session.created',
+    session: {
+      audio: { input: { noise_reduction: { type: 'far_field' }, turn_detection: serverVad } },
+    },
+  };
+  const append = (n: number) => ({ type: 'input_audio_buffer.append', audio: `a${n}` });
+
+  it('sends audio queued before the session existed only after OpenAI confirms the update', () => {
+    const { sent, deliver, send } = leg({ holdAudio: true });
+    send(append(1));
+    send(append(2));
+    expect(sent()).toEqual([]);
+    deliver(created);
+    expect(sent().map((message) => message.type)).toEqual(['session.update']);
+    send(append(3));
+    deliver({ type: 'session.updated', session: {} });
+    expect(sent()).toEqual([
+      expect.objectContaining({ type: 'session.update' }),
+      append(1),
+      append(2),
+      append(3),
+    ]);
+    send(append(4));
+    expect(sent().at(-1)).toEqual(append(4));
+  });
+
+  it('lets audio go at once to a session that needs no change', () => {
+    const { sent, deliver, send } = leg({ holdAudio: true });
+    send(append(1));
+    deliver({
+      type: 'session.created',
+      session: { audio: { input: { noise_reduction: null, turn_detection: null } } },
+    });
+    expect(sent()).toEqual([append(1)]);
+  });
+
+  it('lets audio go when OpenAI refuses the update', () => {
+    const { sent, deliver, send } = leg({ holdAudio: true });
+    send(append(1));
+    deliver(created);
+    deliver({ type: 'error', error: { event_id: MEETING_SETTINGS_EVENT_ID, code: 'x' } });
+    expect(sent().at(-1)).toEqual(append(1));
+  });
+
+  it('sends held audio after a while even if OpenAI never answers', () => {
+    jest.useFakeTimers();
+    try {
+      const { sent, send } = leg({ holdAudio: true });
+      send(append(1));
+      jest.advanceTimersByTime(SETTINGS_WAIT_MS - 1);
+      expect(sent()).toEqual([]);
+      jest.advanceTimersByTime(1);
+      expect(sent()).toEqual([append(1)]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('drops what it held when the leg closes, and sends nothing later', () => {
+    jest.useFakeTimers();
+    try {
+      const { sent, send, close } = leg({ holdAudio: true });
+      send(append(1));
+      close();
+      jest.advanceTimersByTime(SETTINGS_WAIT_MS);
+      expect(sent()).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('never holds a key’s leg', () => {
+    const { sent, send } = leg();
+    send(append(1));
+    expect(sent()).toEqual([append(1)]);
+  });
 });

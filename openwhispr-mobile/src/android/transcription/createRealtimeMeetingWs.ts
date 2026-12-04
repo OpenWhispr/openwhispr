@@ -150,7 +150,10 @@ export function createRealtimeMeetingWs(
     deps: RealtimeMeetingDeps = {},
   ): Promise<RealtimeTransportSession> {
     const sampleRate = opts.sampleRate ?? DEFAULT_SAMPLE_RATE;
-    const wsFactory = meetingSessionSettings(deps.wsFactory ?? defaultWsFactory);
+    const wsFactory = meetingSessionSettings(deps.wsFactory ?? defaultWsFactory, {
+      // A key mints its session with the meeting's settings; Cloud's server doesn't.
+      holdAudio: !deps.fetchClientSecret,
+    });
     // Debug log only: which meeting, how much audio went out, how much is waiting.
     const run = meetingDebugRun();
     const provider = deps.fetchClientSecret ? 'byok' : 'openwhispr';

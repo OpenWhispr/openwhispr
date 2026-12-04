@@ -31,6 +31,7 @@ type LoggedEvent = {
  * each line start and stop, and how many words each line came back with. Counts and times only.
  */
 export function logRealtimeEvent(run: string | undefined, leg: number, raw: unknown): void {
+  if (!raw || typeof raw !== 'object') return;
   const event = raw as LoggedEvent;
   switch (event.type) {
     case 'session.created':
@@ -45,10 +46,11 @@ export function logRealtimeEvent(run: string | undefined, leg: number, raw: unkn
         run,
         n: leg,
         event: event.type,
+        // A setting the event leaves out stays out of the line; null means OpenAI has it off.
         model: transcription?.model,
-        lang: transcription?.language ?? 'auto',
-        noise: noise?.type ?? 'off',
-        vad: turns?.type ?? 'off',
+        lang: transcription === undefined ? undefined : (transcription?.language ?? 'auto'),
+        noise: noise === undefined ? undefined : (noise?.type ?? 'off'),
+        vad: turns === undefined ? undefined : (turns?.type ?? 'off'),
         threshold: turns?.threshold,
         pause_ms: turns?.silence_duration_ms,
         pad_ms: turns?.prefix_padding_ms,

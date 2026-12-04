@@ -1,3 +1,4 @@
+import { dlog } from '@/android/lib/debugLog';
 import type { WebSocketLike } from '@/android/transcription/createRealtimeMeetingWs';
 
 /**
@@ -51,22 +52,52 @@ export function meetingTurns(current: TurnDetection | null | undefined): TurnDet
   };
 }
 
+/** How long a held leg waits for its settings before sending its audio anyway. */
+export const SETTINGS_WAIT_MS = 3000;
+
 /**
  * Sets each OpenAI leg up for a meeting once its session exists: noise reduction off and the
  * meeting's turn detection, keeping every other setting the session was created with (model,
  * language, format). Deepgram and AssemblyAI sockets never send these events, so they pass
  * through untouched.
+ *
+ * With `holdAudio` (OpenWhispr Cloud, whose server creates the session with the old settings)
+ * whatever the transport sends waits until OpenAI has the meeting's settings, so the first
+ * seconds of a meeting and the audio replayed after a reconnect are heard with them too. It goes
+ * out in order once the session needs no change, OpenAI confirms or refuses the update, or after
+ * `SETTINGS_WAIT_MS`. A key's session is created with these settings, so it isn't held.
  */
-export function meetingSessionSettings(factory: Factory = defaultFactory): Factory {
+export function meetingSessionSettings(
+  factory: Factory = defaultFactory,
+  { holdAudio = false }: { holdAudio?: boolean } = {},
+): Factory {
   return (url, protocols) => {
     const inner = factory(url, protocols);
     let sent = false;
+    let held: string[] | null = holdAudio ? [] : null;
+    let waitTimer: ReturnType<typeof setTimeout> | null = null;
+    const release = () => {
+      if (waitTimer) clearTimeout(waitTimer);
+      waitTimer = null;
+      const queued = held;
+      held = null;
+      for (const data of queued ?? []) inner.send(data);
+    };
     const socket: WebSocketLike = {
       get readyState() {
         return inner.readyState;
       },
-      send: (data) => inner.send(data),
-      close: (code, reason) => inner.close(code, reason),
+      send: (data) => {
+        if (!held) return inner.send(data);
+        held.push(data);
+        waitTimer ??= setTimeout(release, SETTINGS_WAIT_MS);
+      },
+      close: (code, reason) => {
+        if (waitTimer) clearTimeout(waitTimer);
+        waitTimer = null;
+        held = null;
+        inner.close(code, reason);
+      },
       onopen: null,
       onmessage: null,
       onerror: null,
@@ -74,7 +105,12 @@ export function meetingSessionSettings(factory: Factory = defaultFactory): Facto
     };
     inner.onopen = (event) => socket.onopen?.(event);
     inner.onerror = (event) => socket.onerror?.(event);
-    inner.onclose = (event) => socket.onclose?.(event);
+    inner.onclose = (event) => {
+      if (waitTimer) clearTimeout(waitTimer);
+      waitTimer = null;
+      held = null;
+      socket.onclose?.(event);
+    };
     inner.onmessage = (event) => {
       let message: {
         type?: string;
@@ -85,7 +121,7 @@ export function meetingSessionSettings(factory: Factory = defaultFactory): Facto
             input?: { turn_detection?: TurnDetection | null; noise_reduction?: NoiseReduction };
           };
         };
-        error?: { event_id?: string };
+        error?: { event_id?: string; code?: string };
       } | null = null;
       try {
         message = typeof event.data === 'string' ? JSON.parse(event.data) : null;
@@ -94,11 +130,20 @@ export function meetingSessionSettings(factory: Factory = defaultFactory): Facto
       }
       // OpenAI refused the update: the meeting goes on with the session's own settings.
       if (message?.type === 'error' && message.error?.event_id === MEETING_SETTINGS_EVENT_ID) {
-        console.info('[meeting] session settings refused; keeping the session’s own');
+        dlog.warn('meet', 'ws.settings_refused', { code: message.error.code });
+        release();
         return;
       }
       socket.onmessage?.(event);
-      if (sent || !message) return;
+      if (!message) return;
+      if (
+        sent &&
+        (message.type === 'session.updated' || message.type === 'transcription_session.updated')
+      ) {
+        release();
+        return;
+      }
+      if (sent) return;
       const created = message.type === 'session.created';
       const legacy = message.type === 'transcription_session.created';
       if (!created && !legacy) return;
@@ -106,7 +151,10 @@ export function meetingSessionSettings(factory: Factory = defaultFactory): Facto
       const turns = meetingTurns(created ? input?.turn_detection : message.session?.turn_detection);
       const noise = created ? input?.noise_reduction : message.session?.input_audio_noise_reduction;
       const quiet = noise != null;
-      if (!turns && !quiet) return;
+      if (!turns && !quiet) {
+        release();
+        return;
+      }
       sent = true;
       const settings = {
         ...(turns ? { turn_detection: turns } : {}),
@@ -130,6 +178,7 @@ export function meetingSessionSettings(factory: Factory = defaultFactory): Facto
         );
       } catch {
         // The leg keeps its session's own settings.
+        release();
       }
     };
     return socket;

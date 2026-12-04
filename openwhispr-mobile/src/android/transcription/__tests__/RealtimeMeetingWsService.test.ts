@@ -95,6 +95,15 @@ class FakeWebSocket implements WebSocketLike {
   open(): void {
     this.readyState = 1; // OPEN
     this.onopen?.();
+    // OpenAI announces the session right after the socket opens. This one already has the
+    // meeting's settings, so a Cloud leg sends its held audio at once (meetingSessionSettings.ts).
+    this.emit({
+      type: 'transcription_session.created',
+      session: {
+        input_audio_noise_reduction: null,
+        turn_detection: { type: 'server_vad', threshold: 0.5, silence_duration_ms: 500 },
+      },
+    });
   }
 
   emit(message: WsMessage): void {
