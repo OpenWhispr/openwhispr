@@ -14202,6 +14202,8 @@ class IPCHandlers {
     // capturedAt marks audio the renderer held while main connected; it is
     // clamped to the connect window so a renderer can't move the timeline.
     ipcMain.on("meeting-transcription-send", (event, audioBuffer, source, capturedAt) => {
+      const sender = event?.sender ?? null;
+      if (this._meetingAdmission && !this._meetingAdmission.hasActive(sender)) return;
       const buffer = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
       if (source === "system") {
         const route = meetingSystemAudioHandover.acceptRendererChunk(buffer);
@@ -14221,7 +14223,7 @@ class IPCHandlers {
         blockEnd !== null && meetingConnectionOptions?.provider === "sarvam-realtime"
           ? captureStartFromDelivery(buffer, blockEnd)
           : blockEnd,
-        event?.sender ?? null
+        sender
       );
     });
 

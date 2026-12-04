@@ -1462,8 +1462,14 @@ async function startRecordingAttempt(
     const api = window.electronAPI;
     // When retrying after a mid-start missing-model failure (#3502), let the user pick
     // a replacement model before re-prompting for a fresh participant notice.
-    if (previousIssue) {
+    let recoveredCloud = false;
+    while (previousIssue && startOperation.isCurrent()) {
       const requested = pending.args;
+      if (requested.canAutoStart?.() === false) {
+        automaticStartSuppressed = true;
+        return;
+      }
+      if (requested !== policyCheckedRequest && refuseBlockedMeeting()) return;
       pending.choosingModel = false;
       const isCurrent = (): boolean => startOperation.isCurrent() && pending.args === requested;
       const recovered = await resolveReadyMeetingStart(
@@ -1471,13 +1477,32 @@ async function startRecordingAttempt(
         pending,
         previousIssue
       );
-      if (!startOperation.isCurrent() || !recovered) {
+      if (!isCurrent()) {
+        previousIssue = undefined;
+        break;
+      }
+      if (requested.canAutoStart?.() === false) {
+        automaticStartSuppressed = true;
+        return;
+      }
+      if (!recovered) {
         automaticStartCancelled = true;
         return;
       }
+      recoveredCloud =
+        recovered.options.mode === "openwhispr" &&
+        getSettings().meetingTranscriptionMode === "local";
       pending.args = recovered.args;
       args = recovered.args;
       previousIssue = undefined;
+    }
+    if (!startOperation.isCurrent()) {
+      automaticStartCancelled = true;
+      return;
+    }
+    if (pending.args.canAutoStart?.() === false) {
+      automaticStartSuppressed = true;
+      return;
     }
     const releaseAdmission = (): void => api?.releaseMeetingRecordingStart?.(sessionId);
     startOperation.onCancel(releaseAdmission);
@@ -1694,12 +1719,21 @@ async function startRecordingAttempt(
         if (requested !== policyCheckedRequest && refuseBlockedMeeting()) break;
         pending.choosingModel = false;
         const isCurrent = (): boolean => startOperation.isCurrent() && pending.args === requested;
-        const resolved = await resolveReadyMeetingStart(
-          { ...startOperation, isCurrent },
-          pending,
-          previousIssue
-        );
+        const confirmedCloud =
+          recoveredCloud && canUseMeetingRecoveryCloud()
+            ? getMeetingTranscriptionOptions(true)
+            : null;
+        const resolved = recoveredCloud
+          ? confirmedCloud?.mode === "openwhispr"
+            ? { options: confirmedCloud, args: requested }
+            : null
+          : await resolveReadyMeetingStart(
+              { ...startOperation, isCurrent },
+              pending,
+              previousIssue
+            );
         if (!isCurrent()) {
+          recoveredCloud = false;
           previousIssue = undefined;
           continue;
         }
