@@ -59,19 +59,7 @@ final class HotkeyDictationSession {
   func startWarm() async -> String? {
     let startedAt = Self.nowMs()
     let jobId = "\(startedAt)-\(UUID().uuidString)"
-    defaults.set("0", forKey: HotkeyKeys.stopRequested)
-    defaults.removeObject(forKey: "keyboard_cancel_requested")
-    defaults.removeObject(forKey: HotkeyKeys.stopRequestedAtMs)
-    defaults.set("0", forKey: HotkeyKeys.recordingActive)
-    defaults.removeObject(forKey: HotkeyKeys.audioLevel)
-    defaults.removeObject(forKey: HotkeyKeys.pendingTranscript)
-    defaults.removeObject(forKey: HotkeyKeys.pendingTranscriptJobId)
-    defaults.removeObject(forKey: HotkeyKeys.orphanedRawTranscript)
-    defaults.removeObject(forKey: HotkeyKeys.orphanedRawTranscriptJobId)
-    defaults.set(jobId, forKey: HotkeyKeys.recordingJobId)
-    defaults.set("recording", forKey: HotkeyKeys.transcriptionStatus)
-    defaults.set(String(startedAt), forKey: HotkeyKeys.transcriptionStatusUpdatedAtMs)
-    defaults.removeObject(forKey: HotkeyKeys.transcriptionError)
+    prepareHotkeyRecording(defaults, jobId: jobId, startedAt: startedAt)
     // Flush before the post: the app's start handler records under whatever job id it reads.
     defaults.synchronize()
     post(HotkeyNotification.startRecording)

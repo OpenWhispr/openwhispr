@@ -41,6 +41,8 @@ extension TypingTests {
     if let pizza = find("🍕") {
       check("emoji: English name", catalog.name(of: pizza, language: .english) == "pizza")
       check("emoji: German name", catalog.name(of: pizza, language: .german) == "Pizza")
+      check("emoji: Spanish name", !catalog.name(of: pizza, language: .spanish).isEmpty)
+      check("emoji: French name", !catalog.name(of: pizza, language: .french).isEmpty)
     }
     if let thumb = find("👍") {
       check("emoji: a toned emoji keeps its own name", catalog.name(of: thumb, language: .english) == "thumbs up")
@@ -64,7 +66,11 @@ extension TypingTests {
     check("emoji search: German names", search("Hund", .german).contains("🐕"))
     check("emoji search: diacritics don't matter", search("Bar", .german).contains("🐻") && search("bär", .german).contains("🐻"))
     check("emoji search: ß is ss", search("fussball", .german).contains("⚽") && search("Fußball", .german).contains("⚽"))
-    check("emoji search: the typing language only", !search("Hund", .english).contains("🐕"))
+    check("emoji search: Spanish names and folded accents", search("corazon", .spanish).contains("❤️") && search("cafe", .spanish).contains("☕"))
+    check("emoji search: French names and folded œ ligatures",
+      search("coeur", .french).contains("❤️") && search("cœur", .french).contains("❤️")
+        && search("oeuf", .french).contains("🥚") && search("oeil", .french).contains("👁️"))
+    check("emoji search: the typing language only", !search("Hund", .english).contains("🐕") && !search("perro", .french).contains("🐶"))
     check("emoji search: flags by country", search("germany", .english).contains("🇩🇪") && search("deutschland", .german).contains("🇩🇪"))
     check("emoji search: the limit holds", search("face", .english, limit: 5).count == 5)
     check("emoji search: an empty query finds nothing", search("  ", .english).isEmpty && search("", .german).isEmpty)
@@ -83,6 +89,14 @@ extension TypingTests {
     check("emoji word: upper case", offered("FIRE", .english) == "🔥")
     check("emoji word: a country's flag", offered("Germany", .english) == "🇩🇪" && offered("Deutschland", .german) == "🇩🇪")
     check("emoji word: Bär but not Bar", offered("Bär", .german) == "🐻" && offered("Bar", .german) == nil)
+    check("emoji word: Spanish curated words", offered("corazón", .spanish) == "❤️" && offered("café", .spanish) == "☕" && offered("perro", .spanish) == "🐶")
+    check("emoji word: French curated words", offered("cœur", .french) == "❤️" && offered("café", .french) == "☕" && offered("fête", .french) == "🎉" && offered("noël", .french) == "🎄")
+    for word in ["para", "pero", "donde", "cuando", "libre"] {
+      check("emoji word: nothing for Spanish stop word \"\(word)\"", offered(word, .spanish) == nil)
+    }
+    for word in ["avec", "dans", "pour", "tout", "libre", "fin"] {
+      check("emoji word: nothing for French stop word \"\(word)\"", offered(word, .french) == nil)
+    }
     for word in ["the", "and", "is", "a", "to", "you", "it", "up", "ok", "watch", "fly", "flag", "face", ""] {
       check("emoji word: nothing for \"\(word)\"", offered(word, .english) == nil)
     }

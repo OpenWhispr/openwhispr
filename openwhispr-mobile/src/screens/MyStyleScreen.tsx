@@ -1,0 +1,143 @@
+import { useEffect, useMemo, type ReactNode } from 'react';
+import { Pressable, ScrollView, View } from 'react-native';
+import { useRouter, type Href } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Text } from '@/components/ui/Text';
+import { TabScreenHeader } from '@/components/ui/TabScreenHeader';
+import { SystemIcon } from '@/components/ui/SystemIcon';
+import { readableColumn } from '@/components/ui/readableColumn';
+import { DictionaryArt, SnippetsArt, StyleArt } from '@/components/features/myStyle/MyStyleArt';
+import { useDictionaryStore } from '@/store/useDictionaryStore';
+import { useSnippetsStore } from '@/store/useSnippetsStore';
+import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
+import { isMovedToSharedList } from '@/lib/sharedDictionaryHints';
+import { useConfigStore } from '@/store/useConfigStore';
+import { DEFAULT_KEYBOARD_TONE, toneLabel } from '@/lib/keyboardTone';
+import { safeHaptics } from '@/lib/utils';
+import { CARD_SHADOW } from '@/components/ui/cardShadow';
+
+function countLabel(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function StyleCard({
+  testID,
+  title,
+  detail,
+  description,
+  art,
+  href,
+}: {
+  testID: string;
+  title: string;
+  detail: string | null;
+  description: string;
+  art: ReactNode;
+  href: Href;
+}) {
+  const router = useRouter();
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={detail ? `${title}, ${detail}` : title}
+      accessibilityHint={description}
+      onPress={() => {
+        safeHaptics('selection');
+        router.push(href);
+      }}
+      style={({ pressed }) => [
+        CARD_SHADOW,
+        { borderCurve: 'continuous', opacity: pressed ? 0.85 : 1 },
+      ]}
+      className="flex-row items-center gap-4 rounded-[22px] bg-secondarySystemGroupedBackground p-4"
+    >
+      <View
+        style={{ borderCurve: 'continuous' }}
+        className="h-[88px] w-[88px] items-center justify-center rounded-[22px] bg-link/10"
+      >
+        {art}
+      </View>
+      <View className="min-w-0 flex-1 gap-[3px]">
+        <Text className="text-[19px] font-semibold text-label">{title}</Text>
+        {detail ? <Text className="text-[14px] font-medium text-link">{detail}</Text> : null}
+        <Text className="text-[14px] leading-[19px] text-secondaryLabel">{description}</Text>
+      </View>
+      <SystemIcon name="chevron.right" mdName="ChevronRight" size={14} color="tertiaryLabel" />
+    </Pressable>
+  );
+}
+
+/**
+ * The My Style tab: one place for everything that makes OpenWhispr write like the user. Each
+ * card opens its own screen in this tab's stack.
+ */
+export default function MyStyleScreen() {
+  const insets = useSafeAreaInsets();
+
+  const dictionaryEntries = useDictionaryStore((s) => s.entries);
+  const sharedWordsLower = useSharedDictionaryStore((s) => s.sharedWordsLower);
+  // Counted as the Dictionary screen lists them: words moved into a shared list are left out.
+  const wordCount = useMemo(
+    () => dictionaryEntries.filter((e) => !isMovedToSharedList(e, sharedWordsLower)).length,
+    [dictionaryEntries, sharedWordsLower],
+  );
+  const dictionaryLoaded = useDictionaryStore((s) => s.isLoaded);
+  const loadDictionary = useDictionaryStore((s) => s.load);
+  const snippetCount = useSnippetsStore((s) => s.entries.length);
+  const snippetsLoaded = useSnippetsStore((s) => s.isLoaded);
+  const loadSnippets = useSnippetsStore((s) => s.load);
+  const tone = useConfigStore((s) => s.config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE);
+
+  useEffect(() => {
+    if (!dictionaryLoaded) loadDictionary();
+  }, [dictionaryLoaded, loadDictionary]);
+  useEffect(() => {
+    if (!snippetsLoaded) loadSnippets();
+  }, [snippetsLoaded, loadSnippets]);
+
+  return (
+    <View className="flex-1 bg-systemBackground">
+      {/* The same centred title bar as the other tabs, fixed at the top. */}
+      <TabScreenHeader title="My Style" />
+      <ScrollView
+        className="flex-1"
+        contentInsetAdjustmentBehavior="never"
+        contentContainerStyle={{ paddingTop: 8, paddingBottom: insets.bottom + 120 }}
+      >
+        <View className="px-4" style={readableColumn}>
+          <Text className="px-1 text-[15px] text-secondaryLabel">
+            Teach OpenWhispr to write like you.
+          </Text>
+
+          <View className="mt-4 gap-3">
+            <StyleCard
+              testID="my-style-dictionary"
+              title="Dictionary"
+              detail={dictionaryLoaded ? countLabel(wordCount, 'word', 'words') : null}
+              description="Teach it names and terms"
+              art={<DictionaryArt />}
+              href="/(tabs)/(dictionary)/dictionary"
+            />
+            <StyleCard
+              testID="my-style-snippets"
+              title="Snippets"
+              detail={snippetsLoaded ? countLabel(snippetCount, 'snippet', 'snippets') : null}
+              description="Save shortcuts for text you type often"
+              art={<SnippetsArt />}
+              href="/(tabs)/(dictionary)/snippets"
+            />
+            <StyleCard
+              testID="my-style-style"
+              title="Style"
+              detail={toneLabel(tone)}
+              description="Choose how you sound"
+              art={<StyleArt />}
+              href="/(tabs)/(dictionary)/style"
+            />
+          </View>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}

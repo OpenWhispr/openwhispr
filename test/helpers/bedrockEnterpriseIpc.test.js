@@ -885,3 +885,14 @@ test("dictation cleanup returns preserved AWS diagnostics to the renderer", asyn
     underlyingError: "Not allowed to invoke model",
   });
 });
+
+test("bedrock-list-models refuses an invalid AWS region", async () => {
+  const result = await handlers.get("bedrock-list-models")(
+    { sender: sender(6) },
+    { bedrockRegion: "attacker.example/x?" }
+  );
+  assert.deepEqual(result, {
+    success: false,
+    error: "AWS Bedrock error: Invalid AWS region",
+  });
+});

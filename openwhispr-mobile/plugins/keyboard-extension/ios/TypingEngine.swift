@@ -9,7 +9,7 @@ final class TypingEngine {
   let corrector: Autocorrector
   let session: TypingSession
   let learnedWords: LearnedWordStore
-  private var systemWords = SupplementaryWords()
+  private var systemWords: SupplementaryWords
 
   /// `resources` holds lexicon-<language>.bin. `storage` is the App Group container, where
   /// learned words stay; nil keeps them in memory (no Full Access, tests).
@@ -18,6 +18,7 @@ final class TypingEngine {
     guard let lexicon = TypingLexicon(url: file) else { return nil }
     self.language = language
     self.lexicon = lexicon
+    systemWords = SupplementaryWords(folding: lexicon.foldsAccents)
     corrector = Autocorrector(
       lexicon: lexicon, language: language, geometry: .nominal(language: language, layout: layout)
     )

@@ -1,3 +1,4 @@
+const { createSessionOwners } = require("./harness/sessionOwners");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -25,6 +26,7 @@ const bindings = [
   })),
 ];
 const handlers = new Map();
+const sessionOwners = createSessionOwners();
 const eventHandlers = new Map();
 const keys = new Map();
 const notifications = [];
@@ -146,7 +148,11 @@ const electron = {
     isPackaged: false,
   },
   ipcMain: {
-    handle: (name, fn) => handlers.set(name, fn),
+    handle: (name, fn) =>
+      handlers.set(
+        name,
+        sessionOwners.trusting(name, fn, () => "account")
+      ),
     on: (name, fn) => eventHandlers.set(name, fn),
     removeHandler() {},
   },
@@ -157,14 +163,15 @@ const electron = {
   },
   net: {
     // BYOK mints present the saved key; managed ones present the account session.
-    fetch: async (url, init) => ({
-      ok: true,
-      json: async () => {
-        if (url.endsWith("/api/workspaces")) return { data: [] };
-        const token = await fetchToken(init.headers.Authorization);
-        return { token, clientSecret: token, clientSecrets: [token, token] };
+    fetch: async (url, init) =>
+      sessionOwners.answer(url, init) ?? {
+        ok: true,
+        json: async () => {
+          if (url.endsWith("/api/workspaces")) return { data: [] };
+          const token = await fetchToken(init.headers.Authorization);
+          return { token, clientSecret: token, clientSecrets: [token, token] };
+        },
       },
-    }),
   },
   shell: {},
   dialog: {},

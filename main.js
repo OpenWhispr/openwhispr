@@ -1,3 +1,7 @@
+// Record the shell's VITE_AUTH_URL before any .env file is loaded into process.env,
+// so main resolves the auth server in Vite's order (shell first, then the files).
+require("./src/helpers/authSessionUrl").captureShellEnv(process.env);
+
 // Chromium picks the display backend before JS runs, so appendSwitch is too
 // late — the flag has to come from a relaunch.
 const { XWAYLAND_FLAG, shouldForceXWayland } = require("./src/helpers/xwayland");
@@ -563,9 +567,13 @@ function initializeCoreManagers() {
       env: process.env,
       openExternal: (url) => require("./src/helpers/externalUrlOpener").openExternalUrl(url),
       writeClipboard: (text, webContents) => clipboardManager.writeClipboard(text, webContents),
-      // Read only when revoking a Gmail login on the calendar's Google project;
-      // the calendar manager is created below.
-      getGoogleCalendarAccounts: () => googleCalendarManager?.getAccounts() ?? [],
+      // Read only when revoking a Gmail login on the calendar's Google project.
+      // Every OpenWhispr account's calendar logins count, not just the signed-in
+      // one's: the grant is the Google user's.
+      getGoogleCalendarAccounts: () =>
+        (databaseManager?.getAllGoogleTokens() ?? []).map((login) => ({
+          email: login.google_email,
+        })),
       broadcast: broadcastToWindows,
       notifyStatusChanged: () => void connectorManager?.notifyStatusChanged(),
     }),
@@ -1067,18 +1075,7 @@ function handleInvitationDeepLink(deepLinkUrl) {
 }
 
 function resolveAuthUrl() {
-  const fs = require("fs");
-  const envPath = path.join(__dirname, "src", "dist", "runtime-env.json");
-  let runtimeEnv = {};
-  try {
-    if (fs.existsSync(envPath)) runtimeEnv = JSON.parse(fs.readFileSync(envPath, "utf8"));
-  } catch {}
-  return (
-    process.env.AUTH_URL ||
-    process.env.VITE_AUTH_URL ||
-    runtimeEnv.VITE_AUTH_URL ||
-    "https://auth.openwhispr.com"
-  );
+  return require("./src/helpers/authSessionUrl").getRendererAuthUrl({ appRoot: __dirname });
 }
 
 function getOauthCookieName() {
@@ -1091,7 +1088,8 @@ function getOauthCookieName() {
 // for the raw session.token the bearer plugin expects.
 async function exchangeSignedTokenForRawBearer(signedToken) {
   try {
-    const res = await net.fetch(`${resolveAuthUrl()}/api/auth/get-session`, {
+    const { getSessionUrl } = require("./src/helpers/authSessionUrl");
+    const res = await net.fetch(getSessionUrl(resolveAuthUrl()), {
       headers: { Cookie: `${getOauthCookieName()}=${signedToken}` },
       signal: AbortSignal.timeout(5000),
       useSessionCookies: false,
@@ -1127,7 +1125,7 @@ async function migrateCookieToBearerToken() {
     const rawToken = await exchangeSignedTokenForRawBearer(cookies[0].value);
     if (!rawToken) return;
 
-    tokenStore.set(rawToken);
+    if (!tokenStore.set(rawToken).success) return;
     await session.defaultSession.cookies.remove(authUrl, cookieName);
     if (debugLogger) debugLogger.debug("Migrated cookie to bearer token");
   } catch (err) {
@@ -1142,11 +1140,11 @@ async function migrateCookieToBearerToken() {
 // Persist the bearer token and reload the control panel so the renderer's
 // authClient sends `Authorization: Bearer <token>` on its next request.
 async function applySessionTokenAndRefresh(token) {
-  if (!token) return;
-  if (!isLiveWindow(windowManager?.controlPanelWindow)) return;
+  if (!token) return false;
+  if (!isLiveWindow(windowManager?.controlPanelWindow)) return false;
 
   const tokenStore = require("./src/helpers/tokenStore");
-  tokenStore.set(token);
+  if (!tokenStore.set(token).success) return false;
 
   const appUrl = DevServerManager.getAppUrl(true);
   if (appUrl) {
@@ -1165,13 +1163,15 @@ async function applySessionTokenAndRefresh(token) {
     });
   }
   windowManager.showControlPanel();
+  return true;
 }
 
 const oauthDeepLinkGuard = require("./src/helpers/oauthDeepLinkGuard");
 
 async function fetchSessionUser(bearerToken) {
   try {
-    const res = await net.fetch(`${resolveAuthUrl()}/api/auth/get-session`, {
+    const { getSessionUrl } = require("./src/helpers/authSessionUrl");
+    const res = await net.fetch(getSessionUrl(resolveAuthUrl()), {
       headers: { Authorization: `Bearer ${bearerToken}` },
       signal: AbortSignal.timeout(5000),
       useSessionCookies: false,
@@ -1270,7 +1270,9 @@ async function completeDesktopOAuthSignIn({ bearerToken, signedToken, state, sou
     return { accepted: false, reason: "already_consumed" };
   }
 
-  await applySessionTokenAndRefresh(rawToken);
+  if (!(await applySessionTokenAndRefresh(rawToken))) {
+    return { accepted: false, reason: "token_store_failed" };
+  }
   return { accepted: true };
 }
 
@@ -1586,11 +1588,12 @@ async function startApp() {
   });
 
   ipcMain.on("floating-icon-auto-hide-changed", (_event, enabled) => {
-    windowManager.setFloatingIconAutoHide(enabled);
-    environmentManager.saveFloatingIconAutoHide(enabled);
+    const normalized = enabled === true;
+    windowManager.setFloatingIconAutoHide(normalized);
+    environmentManager.saveFloatingIconAutoHide(normalized);
     // Relay to the floating icon window so it can react immediately
     if (windowManager.mainWindow && !windowManager.mainWindow.isDestroyed()) {
-      windowManager.mainWindow.webContents.send("floating-icon-auto-hide-changed", enabled);
+      windowManager.mainWindow.webContents.send("floating-icon-auto-hide-changed", normalized);
     }
   });
 
@@ -1600,8 +1603,11 @@ async function startApp() {
   });
 
   ipcMain.on("panel-start-position-changed", (_event, position) => {
-    windowManager.setPanelStartPosition(position);
-    environmentManager.savePanelStartPosition(position);
+    const normalized = ["bottom-right", "center", "bottom-left"].includes(position)
+      ? position
+      : "bottom-right";
+    windowManager.setPanelStartPosition(normalized);
+    environmentManager.savePanelStartPosition(normalized);
   });
 
   dockManager.init();

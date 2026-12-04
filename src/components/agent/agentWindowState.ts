@@ -3,6 +3,7 @@ import type { AgentSelectionContext } from "../../utils/agentSelectionContext";
 import type { InteractionPayload } from "../../types/agentInteractions";
 import { approvalKey, type ApprovalEntry } from "../../stores/connectorApprovalStore";
 import type { SkillApprovalEntry } from "../../stores/skillApprovalStore";
+import type { NoteApprovalEntry } from "../../stores/noteApprovalStore";
 import type { InteractionEntry } from "../../stores/agentInteractionStore";
 import type { ChatImageAttachment, Message, ToolCallInfo } from "../chat/types";
 
@@ -223,9 +224,11 @@ export function findPendingCards(
   {
     includeRestored = false,
     skillApprovals = {},
+    noteApprovals = {},
   }: {
     includeRestored?: boolean;
     skillApprovals?: Readonly<Record<string, Pick<SkillApprovalEntry, "state">>>;
+    noteApprovals?: Readonly<Record<string, Pick<NoteApprovalEntry, "state">>>;
   } = {}
 ): PendingCard[] {
   const cards: PendingCard[] = [];
@@ -243,6 +246,8 @@ export function findPendingCards(
         cards.push({ ...card, id: `${key}:${kind}`, interaction: kind });
       } else if (skillApprovals[key]?.state === "pending") {
         cards.push({ ...card, id: `${key}:skill`, interaction: null });
+      } else if (noteApprovals[key]?.state === "pending") {
+        cards.push({ ...card, id: `${key}:note`, interaction: null });
       } else if (approvals[key]?.state === "pending" || approvals[key]?.awaitingRetry) {
         cards.push({ ...card, id: `${key}:approval`, interaction: null });
       }

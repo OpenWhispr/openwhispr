@@ -74,6 +74,7 @@ import {
   getManagedTranscriptionResolution,
 } from "../services/managedTranscription";
 import {
+  getActiveRecordingSessionId,
   useIsMeetingMode,
   useIsNarrowWindow,
   useMeetingRecordingStore,
@@ -502,6 +503,12 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
 
   // A ref, not a per-run flag: StrictMode's remount must not cancel the first drain.
   const meetingNavigationMounted = useRef(false);
+  const closeOverlays = useCallback(() => {
+    setShowSettings(false);
+    setSettingsSection(undefined);
+    setShowSearch(false);
+    setShowReferrals(false);
+  }, []);
   const meetingNoteSession = useMeetingNoteSession(activeView, activeNoteId);
   const recordingIdentityRef = useRef({ user, t });
   recordingIdentityRef.current = { user, t };
@@ -516,6 +523,7 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
           await window.electronAPI.confirmMeetingNoteNavigation(data.navigationId, "cancel");
           return;
         }
+        closeOverlays();
         setActiveView("personal-notes");
         await navigateMeetingNotification(
           { ...data, navigationId: data.navigationId, spaceId: data.spaceId },
@@ -565,6 +573,7 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
       }
       if (data.noteSessionId)
         meetingNoteSession.current = { id: data.noteSessionId, noteId: data.noteId };
+      closeOverlays();
       setActiveView("personal-notes");
       await navigateAndLoadMeetingNote(data.noteId, data.spaceId, data.folderId);
       if (
@@ -584,9 +593,11 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
         trigger: data.trigger,
         noteSessionId: data.noteSessionId,
       });
+      const recordingState = useMeetingRecordingStore.getState();
       if (
         data.trigger === "hotkey" &&
-        useSettingsStore.getState().meetingHotkeyLayoutMode === "side-panel"
+        useSettingsStore.getState().meetingHotkeyLayoutMode === "side-panel" &&
+        !(recordingState.isRecording && recordingState.recordingNoteId !== data.noteId)
       ) {
         window.electronAPI?.snapToMeetingMode?.();
       }
@@ -602,7 +613,7 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
       meetingNavigationMounted.current = false;
       cleanup?.();
     };
-  }, [canAutoStartMeeting, meetingNoteSession]);
+  }, [canAutoStartMeeting, closeOverlays, meetingNoteSession]);
 
   useEffect(() => {
     const drain = async () => {
@@ -612,14 +623,20 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
         setActiveFolderId(data.folderId);
         initializeNotes(null, 50, data.folderId);
       }
-      setActiveNoteId(data.noteId);
-      void ensureNoteLoaded(data.noteId);
+      // A recording can move to a recovery copy if its original note disappears.
+      const noteId =
+        data.recordingSessionId && data.recordingSessionId === getActiveRecordingSessionId()
+          ? (useMeetingRecordingStore.getState().recordingNoteId ?? data.noteId)
+          : data.noteId;
+      setActiveNoteId(noteId);
+      void ensureNoteLoaded(noteId);
+      closeOverlays();
       setActiveView("personal-notes");
     };
     drain();
     const cleanup = window.electronAPI?.onNoteNavigationPending?.(drain);
     return () => cleanup?.();
-  }, []);
+  }, [closeOverlays]);
 
   useEffect(() => {
     // A named section waits in main (it can outrace this listener on a cold
@@ -699,9 +716,10 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
       else if (spaceId != null) navigateToContainer(spaceId, null);
       setActiveNoteId(noteId);
       void ensureNoteLoaded(noteId);
+      closeOverlays();
       setActiveView("personal-notes");
     },
-    []
+    [closeOverlays]
   );
   const openChatSourceNote = useCallback(
     (note: SourceNote) => openNoteInNotes(note.id, note.folderId, note.spaceId),
@@ -1367,6 +1385,10 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
             onViewChange={setActiveView}
             onOpenSettings={() => {
               setSettingsSection(undefined);
+              setShowSettings(true);
+            }}
+            onOpenHelp={() => {
+              setSettingsSection("help");
               setShowSettings(true);
             }}
             onOpenReferrals={() => setShowReferrals(true)}

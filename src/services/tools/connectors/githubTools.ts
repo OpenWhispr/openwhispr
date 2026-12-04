@@ -1,4 +1,8 @@
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../ToolRegistry";
+import {
+  singleLineOutgoingText,
+  withoutHiddenCharacters,
+} from "../../../helpers/connectors/outgoingText";
 import { useConnectorStatusStore } from "../../../stores/connectorStatusStore";
 import { githubFieldMentions } from "../../../utils/githubMentions";
 import {
@@ -108,7 +112,7 @@ function withGithubGuidance(result: ToolResult): ToolResult {
 
 // A sent issue or comment tells the model who GitHub notified, read from
 // what was actually sent. The card reports `final` only when the user edited
-// it; otherwise what was sent is what this call prepared.
+// it. Normalize the call's text just as main does for an unedited send.
 function withNotified(result: ToolResult, prepared: { title?: string; body: string }): ToolResult {
   const data = result.data as { status?: unknown; final?: Record<string, unknown> } | null;
   if (data?.status !== "sent") return result;
@@ -213,10 +217,8 @@ export const githubCreateIssueTool: ToolDefinition = {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<ToolResult> {
-    // A title is one line on GitHub; main collapses line breaks the same way.
-    const title = text(args, "title")
-      .replace(/\s*[\r\n]+\s*/g, " ")
-      .trim();
+    // Keep the tool's whitespace folding around pasted line breaks.
+    const title = singleLineOutgoingText(text(args, "title").replace(/\s*[\r\n]+\s*/g, " ")).trim();
     if (!title) {
       return needsClarificationResult(
         "The issue needs a title. Write a short one from the user's request and call github_create_issue again."
@@ -230,7 +232,7 @@ export const githubCreateIssueTool: ToolDefinition = {
     if (args.body !== undefined && args.body !== null && typeof args.body !== "string") {
       return invalid("body is the description, as Markdown text.");
     }
-    const body = text(args, "body");
+    const body = withoutHiddenCharacters(text(args, "body"));
     if (characterCount(body) > MAX_ISSUE_BODY_LENGTH) {
       return tooLong("description", MAX_ISSUE_BODY_LENGTH);
     }
@@ -278,7 +280,7 @@ export const githubCommentTool: ToolDefinition = {
     context?: ToolExecutionContext
   ): Promise<ToolResult> {
     const target = text(args, "target").trim();
-    const body = text(args, "body");
+    const body = withoutHiddenCharacters(text(args, "body"));
     if (!isGithubTarget(target)) {
       return failedResult(
         "invalid_reference",

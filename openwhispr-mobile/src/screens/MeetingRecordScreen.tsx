@@ -22,14 +22,20 @@ import type { GoogleCalendarEvent } from '@/data/calendarTypes';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { canRunCloudMeeting } from '@/lib/accountAccess';
-import { buildCalendarMeetingContext } from '@/lib/calendar/meetingContext';
+import { alertMeetingStartFailed } from '@/lib/alerts';
+import { MEETING_NOTE_UNAVAILABLE } from '@/lib/notes/meetingNote';
+import {
+  buildCalendarMeetingContext,
+  getSpeakerCountSuggestion,
+  parseCalendarParticipants,
+} from '@/lib/calendar/meetingContext';
 import { getMeetingCalendarEventSuggestions } from '@/lib/calendar/meetingSuggestions';
 import { Sentry } from '@/lib/sentry';
 import { formatClock, type MeetingSessionPhase } from '@/lib/notes/meetingCapture';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useGoogleCalendarStore } from '@/store/useGoogleCalendarStore';
-import { useNotesStore } from '@/store/useNotesStore';
+import { meetingNoteBlockedByPrivateMode, useNotesStore } from '@/store/useNotesStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 
 // What the screen walks through before a meeting exists; once one does, the session's phase wins.
@@ -97,11 +103,30 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
   const { register: registerSuperwallGate } = useSuperwallGate();
   // Where the meeting was started from; createMeetingNote files it there when it still can.
   // Ignored while a meeting runs: it was filed when it started.
-  const params = useLocalSearchParams<{ folderId?: string; spaceId?: string }>();
+  const params = useLocalSearchParams<{ folderId?: string; spaceId?: string; noteId?: string }>();
   const startedIn = {
     folderId: params.folderId ? Number(params.folderId) : undefined,
     spaceId: params.spaceId ? Number(params.spaceId) : undefined,
   };
+  // A meeting note made from Coming up records into itself, with its own meeting's title and
+  // attendees. A stale route must never silently start a different meeting.
+  const getNoteById = useNotesStore((s) => s.getNoteById);
+  const targetNote = useMemo(() => {
+    const id = params.noteId ? Number(params.noteId) : NaN;
+    if (!Number.isFinite(id) || !getNoteById) return null;
+    const note = getNoteById(id);
+    if (!note || note.deletedAt != null || note.noteType !== 'meeting') return null;
+    return (note.transcriptionStatus ?? 'idle') === 'idle' ? note : null;
+  }, [getNoteById, params.noteId]);
+  const targetSpeakerHint = useMemo(
+    () =>
+      targetNote
+        ? getSpeakerCountSuggestion(
+            parseCalendarParticipants(targetNote.participants ?? null) ?? [],
+          )
+        : undefined,
+    [targetNote],
+  );
 
   // Whether the user is looking at this screen. A screen left mounted in the Notes stack while
   // the user is on another tab must not pull them into the note when a meeting finishes.
@@ -190,12 +215,15 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     }
   }, [googleCalendarAccounts, phase]);
 
-  const buildStartInput = (expected: number | undefined): MeetingStartInput => ({
-    expectedSpeakerCount: expected,
-    folderId: startedIn.folderId,
-    spaceId: startedIn.spaceId,
-    context: selectedMeetingContext,
-  });
+  const buildStartInput = (expected: number | undefined): MeetingStartInput =>
+    targetNote
+      ? { expectedSpeakerCount: expected, context: null, noteId: targetNote.id }
+      : {
+          expectedSpeakerCount: expected,
+          folderId: startedIn.folderId,
+          spaceId: startedIn.spaceId,
+          context: selectedMeetingContext,
+        };
 
   // Once the session holds the meeting its phase is shown, so the screen's own phase goes back to
   // the prompt: that is what shows if the meeting fails to start or ends without a note.
@@ -205,12 +233,29 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     if (mountedRef.current) setLocalPhase('prompt');
   };
 
+  // A private note stays on this device, so recording into one takes the on-device path even in
+  // Cloud mode.
   const isCloudMeeting = (): boolean =>
-    canRunCloudMeeting(useAuthStore.getState().user, useProcessingModeStore.getState().activeMode);
+    canRunCloudMeeting(
+      useAuthStore.getState().user,
+      useProcessingModeStore.getState().activeMode,
+    ) && !(targetNote && getNoteById(targetNote.id)?.isPrivate === 1);
 
   const begin = async (expected: number | undefined): Promise<void> => {
     // A meeting already running is shown instead of the prompt; never start a second one.
     if (sessionRef.current.phase !== 'idle') return;
+    const target = targetNote ? getNoteById(targetNote.id) : null;
+    if (params.noteId != null && !target) {
+      alertMeetingStartFailed(MEETING_NOTE_UNAVAILABLE);
+      return;
+    }
+    if (target && meetingNoteBlockedByPrivateMode(target)) {
+      Alert.alert(
+        'Switch to Cloud mode to record',
+        'This note is in a team space, and Private mode keeps meetings on this device. Switch to Cloud mode to record into it.',
+      );
+      return;
+    }
     setCount(expected);
     const input = buildStartInput(expected);
     // Cloud realtime path (signed in + not private): stream live captions instead of the
@@ -272,7 +317,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     return (
       <SpeakerCountPrompt
         eventSlot={
-          calendarEvents.length > 0 ? (
+          params.noteId == null && calendarEvents.length > 0 ? (
             <CalendarEventPicker
               events={calendarEvents}
               selectedEventId={selectedCalendarEventId}
@@ -281,9 +326,9 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
             />
           ) : null
         }
-        selectedEventTitle={selectedMeetingContext?.title ?? null}
-        countHint={selectedMeetingContext?.suggestedSpeakerCount}
-        countHintKey={selectedCalendarEventId}
+        selectedEventTitle={targetNote ? targetNote.title : (selectedMeetingContext?.title ?? null)}
+        countHint={targetNote ? targetSpeakerHint : selectedMeetingContext?.suggestedSpeakerCount}
+        countHintKey={targetNote ? `note-${targetNote.id}` : selectedCalendarEventId}
         onSubmit={(n) => {
           begin(n).catch((error) => {
             Sentry.captureException(error);

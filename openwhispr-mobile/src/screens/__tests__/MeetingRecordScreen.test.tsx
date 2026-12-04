@@ -1,6 +1,7 @@
 import { StrictMode, useState } from 'react';
 import type React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { Alert } from 'react-native';
 import { router } from 'expo-router';
 import type { MeetingSession } from '@/components/notes/MeetingSessionProvider';
 import type { RegisterSuperwallGateOptions } from '@/hooks/useSuperwallGate';
@@ -48,9 +49,12 @@ const mockNotesState = {
   isDiarizerModelReady: jest.fn(async () => true),
   isLocalAsrModelReady: jest.fn(async () => true),
   downloadDiarizerModel: jest.fn(async () => undefined),
+  getNoteById: jest.fn((_id: number): Record<string, unknown> | null => null),
 };
+const mockMeetingNoteBlockedByPrivateMode = jest.fn((_note: unknown) => false);
 jest.mock('@/store/useNotesStore', () => ({
   useNotesStore: (selector: (state: typeof mockNotesState) => unknown) => selector(mockNotesState),
+  meetingNoteBlockedByPrivateMode: (note: unknown) => mockMeetingNoteBlockedByPrivateMode(note),
 }));
 
 // Focus runs on mount, as in a navigator; the tests call blurScreen/focusScreen to leave and return.
@@ -117,7 +121,11 @@ jest.mock('@/components/notes/CloudMeetingRecording', () => ({
 }));
 jest.mock('@/config/colors', () => ({ BRAND: '#000', iosColor: () => '#000' }));
 jest.mock('@/data/calendarRepository', () => ({ calendarRepository: {} }));
-jest.mock('@/lib/calendar/meetingContext', () => ({ buildCalendarMeetingContext: jest.fn() }));
+jest.mock('@/lib/calendar/meetingContext', () => ({
+  buildCalendarMeetingContext: jest.fn(),
+  getSpeakerCountSuggestion: () => undefined,
+  parseCalendarParticipants: () => [],
+}));
 jest.mock('@/lib/calendar/meetingSuggestions', () => ({
   getMeetingCalendarEventSuggestions: () => [],
 }));
@@ -174,6 +182,7 @@ beforeEach(() => {
   mockCloudMeeting = false;
   mockSession = createSession();
   mockNotesState.isDiarizerModelReady.mockResolvedValue(true);
+  mockNotesState.getNoteById.mockReturnValue(null);
 });
 
 describe('MeetingRecordScreen', () => {
@@ -466,5 +475,93 @@ describe('MeetingRecordScreen', () => {
       context: null,
     });
     expect(mockSession.startLocal).not.toHaveBeenCalled();
+  });
+
+  it('records into the meeting note it was opened from', async () => {
+    mockCloudMeeting = true;
+    mockParams = { noteId: '11' };
+    mockNotesState.getNoteById.mockReturnValue({
+      id: 11,
+      title: 'Design review',
+      noteType: 'meeting',
+      deletedAt: null,
+      transcriptionStatus: 'idle',
+      participants: null,
+    });
+    render(<MeetingRecordScreen />);
+
+    fireEvent.press(screen.getByTestId('speaker-count-submit'));
+    await flush();
+
+    expect(mockSession.startCloud).toHaveBeenCalledWith({
+      expectedSpeakerCount: 2,
+      context: null,
+      noteId: 11,
+    });
+  });
+
+  it('refuses a stale recording target instead of silently creating another note', async () => {
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockCloudMeeting = true;
+    mockParams = { noteId: '11' };
+    mockNotesState.getNoteById.mockReturnValue({
+      id: 11,
+      noteType: 'meeting',
+      deletedAt: null,
+      transcriptionStatus: 'done',
+    });
+    render(<MeetingRecordScreen />);
+
+    fireEvent.press(screen.getByTestId('speaker-count-submit'));
+    await flush();
+
+    expect(mockSession.startCloud).not.toHaveBeenCalled();
+    expect(mockSession.startLocal).not.toHaveBeenCalled();
+    expect(alertSpy).toHaveBeenCalledWith("Recording didn't start", expect.any(String));
+    alertSpy.mockRestore();
+  });
+
+  it('records a private note on this device even in Cloud mode', async () => {
+    mockCloudMeeting = true;
+    mockParams = { noteId: '11' };
+    mockNotesState.getNoteById.mockReturnValue({
+      id: 11,
+      title: 'Design review',
+      noteType: 'meeting',
+      deletedAt: null,
+      transcriptionStatus: 'idle',
+      participants: null,
+      isPrivate: 1,
+    });
+    render(<MeetingRecordScreen />);
+
+    fireEvent.press(screen.getByTestId('speaker-count-submit'));
+    await flush();
+
+    expect(mockSession.startCloud).not.toHaveBeenCalled();
+  });
+
+  it('refuses a team space note in Private mode and says how to record it', async () => {
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockMeetingNoteBlockedByPrivateMode.mockReturnValueOnce(true);
+    mockParams = { noteId: '11' };
+    mockNotesState.getNoteById.mockReturnValue({
+      id: 11,
+      title: 'Design review',
+      noteType: 'meeting',
+      deletedAt: null,
+      transcriptionStatus: 'idle',
+      participants: null,
+      spaceId: 7,
+    });
+    render(<MeetingRecordScreen />);
+
+    fireEvent.press(screen.getByTestId('speaker-count-submit'));
+    await flush();
+
+    expect(alertSpy).toHaveBeenCalledWith('Switch to Cloud mode to record', expect.any(String));
+    expect(mockSession.startCloud).not.toHaveBeenCalled();
+    expect(mockSession.startLocal).not.toHaveBeenCalled();
+    alertSpy.mockRestore();
   });
 });

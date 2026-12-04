@@ -372,7 +372,13 @@ const KEYBOARD_SOURCES = [
   'TypingSettings.swift',
   'WebAudioCapture.swift',
 ];
-const KEYBOARD_RESOURCES = ['emoji.bin', 'lexicon-de.bin', 'lexicon-en.bin'];
+const KEYBOARD_RESOURCES = [
+  'emoji.bin',
+  'lexicon-de.bin',
+  'lexicon-en.bin',
+  'lexicon-es.bin',
+  'lexicon-fr.bin',
+];
 
 function expectKeyboardWiring(project: Project, keyboardTarget = KEYBOARD_TARGET) {
   expect(phaseFiles(project, keyboardTarget, 'PBXSourcesBuildPhase')).toEqual(KEYBOARD_SOURCES);

@@ -80,6 +80,7 @@
     "settings": "Settings...",
     "help": "Help",
     "learnMore": "Learn More",
+    "sendFeedback": "Send Feedback...",
     "file": "File",
     "closeWindow": "Close Window"
   },
@@ -1804,6 +1805,10 @@
       "system": {
         "description": "Updates, storage & developer tools",
         "label": "System"
+      },
+      "help": {
+        "label": "Get help",
+        "description": "Report a problem, suggest an idea, or find an answer."
       }
     },
     "title": "Settings"
@@ -3796,7 +3801,7 @@
     "dictionary": "Dictionary",
     "referral": "Get a free month",
     "settings": "Settings",
-    "support": "Support",
+    "getHelp": "Get help",
     "limitReached": "Weekly Cloud limit reached",
     "limitReachedDescription": "Upgrade to Pro or use your own API key for unlimited use.",
     "viewPlans": "View Plans",
@@ -3806,6 +3811,13 @@
     "upgradeZeroRetention": "Zero data retention",
     "upgradeEnterpriseSecurity": "Enterprise security SOC 2 Type II, HIPAA, ISO27001",
     "learnMore": "Learn More",
+    "githubStar": {
+      "title": "OpenWhispr is open source",
+      "body": "If it saves you time, a star on GitHub helps more people find it.",
+      "localTitle": "Your voice stays on this device",
+      "localBody": "OpenWhispr is open source. A star on GitHub helps more people find it.",
+      "action": "Star on GitHub"
+    },
     "integrations": "Integrations",
     "defaultUser": "User",
     "accountMenu": "Account: {{name}}",
@@ -4862,6 +4874,9 @@
       "internalAttendeesConfirm": "Yes, start",
       "recordingDisabledByOrg": "Meeting recording is disabled by your organization.",
       "stoppedSarvamKeyChanged": "Recording stopped because the Sarvam API key changed.",
+      "recordingInAnotherNote": "Another note is recording. Stop that recording before starting one here.",
+      "recordingSwitched": "Stopped recording “{{title}}” to transcribe this meeting.",
+      "recordingSwitchedUntitled": "Stopped the previous recording to transcribe this meeting.",
       "noteUnavailable": "This note isn't available any more, so recording didn't start.",
       "stoppedAccountChanged": "Recording stopped because you signed out or switched accounts.",
       "stoppedPolicyUnresolved": "Recording stopped because your organization's settings couldn't be checked.",
@@ -5385,11 +5400,76 @@
       "stillIn": "\"{{word}}\" is still in {{list}}"
     }
   },
-  "support": {
-    "documentation": "Documentation",
-    "joinDiscord": "Join Discord",
-    "contactSupport": "Contact Support",
-    "submitBug": "Submit Bug"
+  "help": {
+    "open": "Open",
+    "helpCenter": {
+      "title": "Help Center",
+      "description": "Guides and answers to the questions we hear most."
+    },
+    "feedback": {
+      "title": "Send feedback",
+      "problem": {
+        "tab": "Problem",
+        "title": "Report a problem",
+        "description": "Tell us what happened. A person reads every report and replies by email.",
+        "placeholder": "What happened, what you expected, and what you tried",
+        "send": "Send report",
+        "sentTitle": "Thanks, your report is with us."
+      },
+      "idea": {
+        "tab": "Idea",
+        "title": "Suggest an idea",
+        "description": "What would make OpenWhispr more useful? Tell us what you'd use it for.",
+        "placeholder": "What you'd like OpenWhispr to do, and what it would help you with",
+        "send": "Send idea",
+        "sentTitle": "Thanks, your idea is with us."
+      },
+      "addScreenshot": "Add screenshot",
+      "pasteHint": "or paste one into the text box",
+      "removeScreenshot": "Remove {{name}}",
+      "includeDiagnostics": "Include app version, OS and setup summary",
+      "diagnosticsHint": "Helps us reproduce it. Never your notes, transcripts, audio or API keys.",
+      "showDetails": "Show details",
+      "hideDetails": "Hide details",
+      "details": {
+        "appVersion": "App version",
+        "os": "System",
+        "locale": "Language",
+        "transcription": "Speech to Text",
+        "cleanup": "AI cleanup",
+        "plan": "Plan"
+      },
+      "replyTo": "We'll reply to {{email}}",
+      "sentDescription": "A person will reply to {{email}}, usually within one business day. To add anything, just reply to that email.",
+      "sendAnother": "Send another",
+      "errors": {
+        "failed": "We couldn't send that. Check your connection and try again.",
+        "rateLimited": "You've sent a lot of feedback today. Try again later, or email support@openwhispr.com.",
+        "screenshotUnreadable": "That image couldn't be read. Try a PNG or JPEG.",
+        "screenshotTooLarge": "That screenshot is too large to send. Try a smaller one."
+      },
+      "email": {
+        "title": "Email us your feedback",
+        "description": "Sign in to send it from here, or write to support@openwhispr.com. Your app version and OS go into the draft for you.",
+        "localOnlyDescription": "Write to support@openwhispr.com. Your app version and OS go into the draft for you.",
+        "unverifiedDescription": "Verify your email address to send it from here, or write to support@openwhispr.com. Your app version and OS go into the draft for you.",
+        "send": "Email support",
+        "signIn": "Sign in"
+      }
+    },
+    "community": {
+      "title": "Community",
+      "github": {
+        "title": "Open an issue on GitHub",
+        "description": "For technical bugs with logs or steps. Your version and OS are filled in.",
+        "action": "New issue"
+      },
+      "discord": {
+        "title": "Discord community",
+        "description": "Ask questions and see how other people use OpenWhispr.",
+        "action": "Join Discord"
+      }
+    }
   },
   "postMigration": {
     "title": "Welcome back to OpenWhispr",
@@ -5685,6 +5765,40 @@
         "saved": "I saved my {{provider}} API key.",
         "done": "I'm done in Settings."
       }
+    },
+    "noteApproval": {
+      "createHeader": "Create “{{title}}” in {{space}}?",
+      "updateHeader": "Save changes to “{{title}}”?",
+      "audienceTeam": "Everyone in {{space}} can read this note.",
+      "audienceShared": "This note is shared with other people.",
+      "audienceUnknown": "Other people may be able to read this note.",
+      "folder": "Folder: {{folder}}",
+      "newFolder": "New folder: {{folder}}",
+      "createsFolder": "Saving also creates this folder.",
+      "fields": {
+        "title": "Title",
+        "content": "Notes",
+        "summary": "AI summary",
+        "folder": "Folder"
+      },
+      "empty": "(empty)",
+      "cleared": "This field will be emptied.",
+      "noChanges": "Nothing visible changes.",
+      "added": "Added:",
+      "removed": "Removed:",
+      "unchangedLines_one": "⋯ {{count}} unchanged line",
+      "unchangedLines_other": "⋯ {{count}} unchanged lines",
+      "create": "Create",
+      "save": "Save",
+      "saving": "Saving…",
+      "created": "Created in {{space}}.",
+      "saved": "Saved.",
+      "declinedCreate": "Cancelled. The note wasn't created.",
+      "declinedUpdate": "Cancelled. The note wasn't changed.",
+      "outdated": "Not saved. The note or its destination changed.",
+      "folderCreated": "The folder “{{folder}}” was created.",
+      "failed": "Couldn't save the note.",
+      "notSaved": "Nothing was saved."
     }
   },
   "agentWindow": {
@@ -5781,6 +5895,7 @@
       "disconnectConfirm": "Disconnect {{email}}?",
       "disconnectDescription": "Meeting notes will no longer be recorded from this calendar.",
       "connectFailed": "Connection Failed",
+      "identityConflict": "This address is already connected on this device. Choose the original Microsoft account or disconnect its calendar in OpenWhispr first.",
       "connectFailedDescription": "Something went wrong while connecting Microsoft Calendar. Please try again."
     },
     "appleCalendar": {
@@ -6000,6 +6115,8 @@
         "addressHint": "Separate addresses with commas.",
         "invalidAddress": "{{address}} isn't a full email address like name@example.com.",
         "invalidAddressAnnouncement": "One of the addresses isn't a full email address.",
+        "mixedDirectionAddress": "Can't send to {{address}} from here: it mixes right-to-left and left-to-right text, so it may not appear as written. Use a different address.",
+        "mixedDirectionAddressAnnouncement": "One of the addresses mixes right-to-left and left-to-right text. Use a different address.",
         "sendsTo": "Sends to {{addresses}}",
         "missingTo": "Add at least one address to To.",
         "tooManyRecipients": "An email can go to at most {{max}} addresses, To and Cc together.",

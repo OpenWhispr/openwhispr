@@ -42,6 +42,7 @@ let mockCalendarsByAccountId: Record<number, GoogleCalendar[]> = {};
 
 const account = (overrides: Partial<GoogleCalendarAccount> = {}): GoogleCalendarAccount => ({
   id: 1,
+  ownerUserId: 'user-1',
   googleSubject: 'google-sub-1',
   email: 'person@example.com',
   displayName: 'Person Example',

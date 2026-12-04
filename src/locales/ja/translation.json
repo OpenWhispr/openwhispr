@@ -80,6 +80,7 @@
     "settings": "設定...",
     "help": "ヘルプ",
     "learnMore": "詳細を見る",
+    "sendFeedback": "フィードバックを送信...",
     "file": "ファイル",
     "closeWindow": "ウィンドウを閉じる"
   },
@@ -1710,6 +1711,10 @@
       "system": {
         "description": "更新、ストレージ、開発者ツール",
         "label": "システム"
+      },
+      "help": {
+        "label": "ヘルプを見る",
+        "description": "問題の報告、アイデアの提案、答えの検索はこちらから。"
       }
     },
     "title": "設定"
@@ -4377,6 +4382,9 @@
       "internalAttendeesConfirm": "はい、開始します",
       "recordingDisabledByOrg": "組織によって会議の録音が無効にされています。",
       "stoppedSarvamKeyChanged": "Sarvam の API キーが変更されたため、録音を停止しました。",
+      "recordingInAnotherNote": "別のノートで録音中です。ここで録音を開始するには、先にそちらの録音を停止してください。",
+      "recordingSwitched": "このミーティングを文字起こしするため、「{{title}}」の録音を停止しました。",
+      "recordingSwitchedUntitled": "このミーティングを文字起こしするため、前の録音を停止しました。",
       "noteUnavailable": "このノートは利用できなくなったため、録音を開始しませんでした。",
       "stoppedAccountChanged": "サインアウトまたはアカウントの切り替えにより、録音を停止しました。",
       "stoppedPolicyUnresolved": "組織の設定を確認できなかったため、録音を停止しました。",
@@ -4960,7 +4968,7 @@
     "dictionary": "辞書",
     "referral": "1か月無料を取得",
     "settings": "設定",
-    "support": "サポート",
+    "getHelp": "ヘルプ",
     "limitReached": "週間のクラウド上限に達しました",
     "limitReachedDescription": "Pro にアップグレードするか、自分の API キーを使用して無制限にご利用ください。",
     "viewPlans": "プランを見る",
@@ -4970,6 +4978,13 @@
     "upgradeZeroRetention": "データ保持ゼロ",
     "upgradeEnterpriseSecurity": "エンタープライズセキュリティ SOC 2 Type II, HIPAA, ISO27001",
     "learnMore": "詳しく見る",
+    "githubStar": {
+      "title": "OpenWhispr はオープンソースです",
+      "body": "お役に立てたら、GitHub でスターを付けてください。より多くの人に届きます。",
+      "localTitle": "あなたの声はこのデバイスに留まります",
+      "localBody": "OpenWhispr はオープンソースです。GitHub のスターが、より多くの人に届ける力になります。",
+      "action": "GitHub でスター"
+    },
     "integrations": "連携",
     "defaultUser": "ユーザー",
     "accountMenu": "アカウント：{{name}}",
@@ -5025,11 +5040,76 @@
     "localModelDownloading": "アシスタントのモデルをまだダウンロードしています。準備ができるとチャットが使えるようになります。",
     "localModelMissing": "このデバイスでチャットするには、設定で「チャット」のモデルを選択してください。"
   },
-  "support": {
-    "documentation": "ドキュメント",
-    "joinDiscord": "Discord に参加",
-    "contactSupport": "サポートに問い合わせ",
-    "submitBug": "バグを報告"
+  "help": {
+    "open": "開く",
+    "helpCenter": {
+      "title": "ヘルプセンター",
+      "description": "よくいただく質問へのガイドと回答です。"
+    },
+    "feedback": {
+      "title": "フィードバックを送信",
+      "problem": {
+        "tab": "問題",
+        "title": "問題を報告",
+        "description": "何が起きたか教えてください。すべての報告を人が読み、メールでお返事します。",
+        "placeholder": "起きたこと、期待していたこと、試したこと",
+        "send": "報告を送信",
+        "sentTitle": "ありがとうございます。報告を受け取りました。"
+      },
+      "idea": {
+        "tab": "アイデア",
+        "title": "アイデアを提案",
+        "description": "OpenWhispr がもっと便利になるには何が必要ですか。使い道を教えてください。",
+        "placeholder": "OpenWhispr にしてほしいことと、それがどう役立つか",
+        "send": "アイデアを送信",
+        "sentTitle": "ありがとうございます。アイデアを受け取りました。"
+      },
+      "addScreenshot": "スクリーンショットを追加",
+      "pasteHint": "またはテキストボックスに貼り付け",
+      "removeScreenshot": "{{name}} を削除",
+      "includeDiagnostics": "アプリのバージョン、OS、設定の概要を含める",
+      "diagnosticsHint": "問題の再現に役立ちます。ノート、文字起こし、音声、API キーは含まれません。",
+      "showDetails": "詳細を表示",
+      "hideDetails": "詳細を非表示",
+      "details": {
+        "appVersion": "アプリのバージョン",
+        "os": "システム",
+        "locale": "言語",
+        "transcription": "音声認識",
+        "cleanup": "AI クリーンアップ",
+        "plan": "プラン"
+      },
+      "replyTo": "{{email}} にお返事します",
+      "sentDescription": "担当者が {{email}} 宛てに、通常 1 営業日以内にお返事します。追記したいときは、そのメールに返信してください。",
+      "sendAnother": "続けて送信",
+      "errors": {
+        "failed": "送信できませんでした。接続を確認して、もう一度お試しください。",
+        "rateLimited": "本日はたくさんのフィードバックをお送りいただきました。しばらくしてからもう一度お試しいただくか、support@openwhispr.com までメールでご連絡ください。",
+        "screenshotUnreadable": "画像を読み込めませんでした。PNG か JPEG をお試しください。",
+        "screenshotTooLarge": "スクリーンショットのサイズが大きすぎて送信できません。小さいものをお試しください。"
+      },
+      "email": {
+        "title": "フィードバックをメールで送る",
+        "description": "サインインするとここから送信できます。support@openwhispr.com へ直接送ることもできます。アプリのバージョンと OS は下書きに入ります。",
+        "localOnlyDescription": "support@openwhispr.com までお送りください。アプリのバージョンと OS は下書きに入ります。",
+        "unverifiedDescription": "メールアドレスを確認するとここから送信できます。support@openwhispr.com へ直接送ることもできます。アプリのバージョンと OS は下書きに入ります。",
+        "send": "サポートにメール",
+        "signIn": "サインイン"
+      }
+    },
+    "community": {
+      "title": "コミュニティ",
+      "github": {
+        "title": "GitHub で issue を作成",
+        "description": "ログや手順がある技術的な不具合向けです。バージョンと OS は入力済みです。",
+        "action": "新しい issue"
+      },
+      "discord": {
+        "title": "Discord コミュニティ",
+        "description": "質問したり、ほかの人の使い方を見たりできます。",
+        "action": "Discord に参加"
+      }
+    }
   },
   "postMigration": {
     "title": "OpenWhispr へおかえりなさい",
@@ -5325,6 +5405,40 @@
         "saved": "{{provider}} の API キーを保存しました。",
         "done": "設定を完了しました。"
       }
+    },
+    "noteApproval": {
+      "createHeader": "{{space}} に「{{title}}」を作成しますか？",
+      "updateHeader": "「{{title}}」への変更を保存しますか？",
+      "audienceTeam": "{{space}} のメンバー全員がこのノートを閲覧できます。",
+      "audienceShared": "このノートは他のユーザーと共有されています。",
+      "audienceUnknown": "他のユーザーがこのノートを閲覧できる可能性があります。",
+      "folder": "フォルダ: {{folder}}",
+      "newFolder": "新しいフォルダ: {{folder}}",
+      "createsFolder": "保存するとこのフォルダも作成されます。",
+      "fields": {
+        "title": "タイトル",
+        "content": "メモ",
+        "summary": "AI 要約",
+        "folder": "フォルダ"
+      },
+      "empty": "（空）",
+      "cleared": "この項目は空になります。",
+      "noChanges": "目に見える変更はありません。",
+      "added": "追加:",
+      "removed": "削除:",
+      "unchangedLines_one": "⋯ 変更のない {{count}} 行",
+      "unchangedLines_other": "⋯ 変更のない {{count}} 行",
+      "create": "作成",
+      "save": "保存",
+      "saving": "保存中…",
+      "created": "{{space}} に作成しました。",
+      "saved": "保存しました。",
+      "declinedCreate": "キャンセルしました。ノートは作成されていません。",
+      "declinedUpdate": "キャンセルしました。ノートは変更されていません。",
+      "outdated": "保存されませんでした。ノートまたは保存先が変更されました。",
+      "folderCreated": "フォルダー「{{folder}}」が作成されました。",
+      "failed": "ノートを保存できませんでした。",
+      "notSaved": "何も保存されていません。"
     }
   },
   "agentWindow": {
@@ -5421,6 +5535,7 @@
       "disconnectConfirm": "{{email}} を切断しますか？",
       "disconnectDescription": "このカレンダーからの会議メモは記録されなくなります。",
       "connectFailed": "接続に失敗しました",
+      "identityConflict": "このメールアドレスはこのデバイスですでに連携されています。元の Microsoft アカウントを選択するか、先に OpenWhispr でそのカレンダーの連携を解除してください。",
       "connectFailedDescription": "Microsoft Calendar への接続中にエラーが発生しました。もう一度お試しください。"
     },
     "appleCalendar": {
@@ -5640,6 +5755,8 @@
         "addressHint": "複数のアドレスはカンマで区切ってください。",
         "invalidAddress": "{{address}} は name@example.com のような完全なメールアドレスではありません。",
         "invalidAddressAnnouncement": "完全なメールアドレスではない宛先があります。",
+        "mixedDirectionAddress": "ここから {{address}} には送信できません。右から左に書く文字と左から右に書く文字が混在しているため、書かれたとおりに表示されない可能性があります。別のアドレスを使用してください。",
+        "mixedDirectionAddressAnnouncement": "右から左に書く文字と左から右に書く文字が混在しているアドレスがあります。別のアドレスを使用してください。",
         "sendsTo": "送信先: {{addresses}}",
         "missingTo": "宛先にアドレスを1つ以上入力してください。",
         "tooManyRecipients": "1通のメールの宛先は、宛先とCcを合わせて最大{{max}}件です。",

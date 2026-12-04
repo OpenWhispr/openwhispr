@@ -784,6 +784,7 @@
       "disconnectConfirm": "هل تريد قطع اتصال {{email}}؟",
       "disconnectDescription": "لن يتم تسجيل ملاحظات الاجتماع من هذا التقويم بعد الآن.",
       "connectFailed": "فشل الاتصال",
+      "identityConflict": "هذا العنوان مرتبط بالفعل على هذا الجهاز. اختر حساب Microsoft الأصلي أو افصل تقويمه في OpenWhispr أولاً.",
       "connectFailedDescription": "حدث خطأ ما أثناء الاتصال بتقويم Microsoft. يرجى المحاولة مرة أخرى."
     },
     "appleCalendar": {
@@ -1003,6 +1004,8 @@
         "addressHint": "افصل بين العناوين بفواصل.",
         "invalidAddress": "{{address}} ليس عنوان بريد إلكتروني كاملًا مثل name@example.com.",
         "invalidAddressAnnouncement": "أحد العناوين ليس عنوان بريد إلكتروني كاملًا.",
+        "mixedDirectionAddress": "لا يمكن الإرسال إلى {{address}} من هنا: فهو يمزج بين نص من اليمين إلى اليسار ونص من اليسار إلى اليمين، لذا قد لا يظهر كما هو مكتوب. استخدم عنوانًا آخر.",
+        "mixedDirectionAddressAnnouncement": "أحد العناوين يمزج بين نص من اليمين إلى اليسار ونص من اليسار إلى اليمين. استخدم عنوانًا آخر.",
         "sendsTo": "يُرسل إلى {{addresses}}",
         "missingTo": "أضف عنوانًا واحدًا على الأقل في حقل «إلى».",
         "tooManyRecipients": "يمكن إرسال البريد الإلكتروني إلى {{max}} عنوانًا كحد أقصى، في حقلي إلى ونسخة معًا.",
@@ -3013,6 +3016,44 @@
         "saved": "حفظت مفتاح API الخاص بـ {{provider}}.",
         "done": "انتهيت من الإعدادات."
       }
+    },
+    "noteApproval": {
+      "createHeader": "هل تريد إنشاء «{{title}}» في {{space}}؟",
+      "updateHeader": "هل تريد حفظ التغييرات على «{{title}}»؟",
+      "audienceTeam": "يمكن لكل من في {{space}} قراءة هذه الملاحظة.",
+      "audienceShared": "هذه الملاحظة مشتركة مع أشخاص آخرين.",
+      "audienceUnknown": "قد يتمكن أشخاص آخرون من قراءة هذه الملاحظة.",
+      "folder": "المجلد: {{folder}}",
+      "newFolder": "مجلد جديد: {{folder}}",
+      "createsFolder": "سيؤدي الحفظ أيضًا إلى إنشاء هذا المجلد.",
+      "fields": {
+        "title": "العنوان",
+        "content": "الملاحظات",
+        "summary": "ملخص الذكاء الاصطناعي",
+        "folder": "المجلد"
+      },
+      "empty": "(فارغ)",
+      "cleared": "سيتم إفراغ هذا الحقل.",
+      "noChanges": "لا تغييرات مرئية.",
+      "added": "تمت الإضافة:",
+      "removed": "تمت الإزالة:",
+      "unchangedLines_zero": "⋯ {{count}} سطر دون تغيير",
+      "unchangedLines_one": "⋯ {{count}} سطر دون تغيير",
+      "unchangedLines_two": "⋯ {{count}} سطران دون تغيير",
+      "unchangedLines_few": "⋯ {{count}} أسطر دون تغيير",
+      "unchangedLines_many": "⋯ {{count}} سطرًا دون تغيير",
+      "unchangedLines_other": "⋯ {{count}} سطر دون تغيير",
+      "create": "إنشاء",
+      "save": "حفظ",
+      "saving": "جارٍ الحفظ…",
+      "created": "تم الإنشاء في {{space}}.",
+      "saved": "تم الحفظ.",
+      "declinedCreate": "تم الإلغاء. لم يتم إنشاء الملاحظة.",
+      "declinedUpdate": "تم الإلغاء. لم يتم تغيير الملاحظة.",
+      "outdated": "لم يتم الحفظ. تغيّرت الملاحظة أو وجهتها.",
+      "folderCreated": "تم إنشاء المجلد «{{folder}}».",
+      "failed": "تعذّر حفظ الملاحظة.",
+      "notSaved": "لم يتم حفظ أي شيء."
     }
   },
   "agentWindow": {
@@ -3780,6 +3821,9 @@
       "internalAttendeesConfirm": "نعم، ابدأ",
       "recordingDisabledByOrg": "تم تعطيل تسجيل الاجتماعات بواسطة مؤسستك.",
       "stoppedSarvamKeyChanged": "توقف التسجيل لأن مفتاح واجهة برمجة التطبيقات لخدمة Sarvam قد تغيّر.",
+      "recordingInAnotherNote": "يجري التسجيل في ملاحظة أخرى. أوقف ذلك التسجيل قبل بدء تسجيل هنا.",
+      "recordingSwitched": "تم إيقاف تسجيل \"{{title}}\" لتفريغ هذا الاجتماع.",
+      "recordingSwitchedUntitled": "تم إيقاف التسجيل السابق لتفريغ هذا الاجتماع.",
       "noteUnavailable": "لم تعد هذه الملاحظة متاحة، لذا لم يبدأ التسجيل.",
       "stoppedAccountChanged": "توقف التسجيل لأنك سجّلت الخروج أو بدّلت الحساب.",
       "stoppedPolicyUnresolved": "توقف التسجيل لأنه تعذّر التحقق من إعدادات مؤسستك.",
@@ -6600,6 +6644,7 @@
     "settings": "الإعدادات...",
     "help": "المساعدة",
     "learnMore": "معرفة المزيد",
+    "sendFeedback": "إرسال ملاحظات...",
     "file": "ملف",
     "closeWindow": "إغلاق النافذة"
   },
@@ -7044,6 +7089,10 @@
       "system": {
         "description": "التحديثات والتخزين وأدوات المطورين",
         "label": "النظام"
+      },
+      "help": {
+        "label": "الحصول على المساعدة",
+        "description": "أبلغ عن مشكلة، أو اقترح فكرة، أو ابحث عن إجابة."
       }
     },
     "title": "الإعدادات"
@@ -7055,7 +7104,7 @@
     "dictionary": "القاموس",
     "referral": "احصل على شهر مجاني",
     "settings": "الإعدادات",
-    "support": "الدعم",
+    "getHelp": "المساعدة",
     "limitReached": "تم بلوغ الحد السحابي الأسبوعي",
     "limitReachedDescription": "قم بالترقية إلى Pro أو استخدم مفتاح API الخاص بك للاستخدام غير المحدود.",
     "viewPlans": "عرض الخطط",
@@ -7065,6 +7114,13 @@
     "upgradeZeroRetention": "عدم الاحتفاظ بالبيانات",
     "upgradeEnterpriseSecurity": "أمان على مستوى المؤسسات SOC 2 Type II, HIPAA, ISO27001",
     "learnMore": "معرفة المزيد",
+    "githubStar": {
+      "title": "OpenWhispr مفتوح المصدر",
+      "body": "إذا وفّر عليك الوقت، فإن نجمة على GitHub تساعد المزيد من الناس على اكتشافه.",
+      "localTitle": "صوتك يبقى على هذا الجهاز",
+      "localBody": "OpenWhispr مفتوح المصدر. نجمة على GitHub تساعد المزيد من الناس على اكتشافه.",
+      "action": "أضف نجمة على GitHub"
+    },
     "integrations": "التكاملات",
     "defaultUser": "مستخدم",
     "accountMenu": "الحساب: {{name}}",
@@ -7293,11 +7349,76 @@
     "localModelDownloading": "لا يزال نموذج المساعد قيد التنزيل. ستعمل الدردشة عندما يصبح جاهزًا.",
     "localModelMissing": "اختر نموذجًا لـ«الدردشة» في الإعدادات للدردشة على هذا الجهاز."
   },
-  "support": {
-    "documentation": "الوثائق",
-    "joinDiscord": "انضم إلى Discord",
-    "contactSupport": "التواصل مع الدعم",
-    "submitBug": "الإبلاغ عن خطأ"
+  "help": {
+    "open": "فتح",
+    "helpCenter": {
+      "title": "مركز المساعدة",
+      "description": "أدلة وإجابات عن الأسئلة التي نسمعها أكثر من غيرها."
+    },
+    "feedback": {
+      "title": "إرسال ملاحظات",
+      "problem": {
+        "tab": "مشكلة",
+        "title": "الإبلاغ عن مشكلة",
+        "description": "أخبرنا بما حدث. يقرأ شخص حقيقي كل بلاغ ويرد عبر البريد الإلكتروني.",
+        "placeholder": "ما حدث، وما كنت تتوقعه، وما جرّبته",
+        "send": "إرسال البلاغ",
+        "sentTitle": "شكرًا، وصل بلاغك إلينا."
+      },
+      "idea": {
+        "tab": "فكرة",
+        "title": "اقتراح فكرة",
+        "description": "ما الذي سيجعل OpenWhispr أكثر فائدة؟ أخبرنا فيمَ ستستخدمه.",
+        "placeholder": "ما تودّ أن يفعله OpenWhispr وكيف سيساعدك",
+        "send": "إرسال الفكرة",
+        "sentTitle": "شكرًا، وصلت فكرتك إلينا."
+      },
+      "addScreenshot": "إضافة لقطة شاشة",
+      "pasteHint": "أو الصق واحدة في مربع النص",
+      "removeScreenshot": "إزالة {{name}}",
+      "includeDiagnostics": "تضمين إصدار التطبيق ونظام التشغيل وملخص الإعداد",
+      "diagnosticsHint": "يساعدنا على إعادة إنتاج المشكلة. لا يشمل أبدًا ملاحظاتك أو نصوصك المفرّغة أو صوتك أو مفاتيح API.",
+      "showDetails": "عرض التفاصيل",
+      "hideDetails": "إخفاء التفاصيل",
+      "details": {
+        "appVersion": "إصدار التطبيق",
+        "os": "النظام",
+        "locale": "اللغة",
+        "transcription": "تحويل الكلام إلى نص",
+        "cleanup": "تنظيف بالذكاء الاصطناعي",
+        "plan": "الخطة"
+      },
+      "replyTo": "سنرد على {{email}}",
+      "sentDescription": "سيرد عليك شخص على {{email}}، عادةً خلال يوم عمل واحد. لإضافة أي شيء، فقط رد على ذلك البريد.",
+      "sendAnother": "إرسال آخر",
+      "errors": {
+        "failed": "تعذّر علينا الإرسال. تحقق من اتصالك وحاول مرة أخرى.",
+        "rateLimited": "لقد أرسلت الكثير من الملاحظات اليوم. حاول مرة أخرى لاحقًا، أو راسلنا على support@openwhispr.com.",
+        "screenshotUnreadable": "تعذّرت قراءة تلك الصورة. جرّب PNG أو JPEG.",
+        "screenshotTooLarge": "لقطة الشاشة هذه كبيرة جدًا للإرسال. جرّب لقطة أصغر."
+      },
+      "email": {
+        "title": "راسلنا بملاحظاتك عبر البريد",
+        "description": "سجّل الدخول للإرسال من هنا، أو اكتب إلى support@openwhispr.com. يُضاف إصدار التطبيق ونظام التشغيل إلى المسودة تلقائيًا.",
+        "localOnlyDescription": "اكتب إلى support@openwhispr.com. يُضاف إصدار التطبيق ونظام التشغيل إلى المسودة تلقائيًا.",
+        "unverifiedDescription": "أكّد بريدك الإلكتروني للإرسال من هنا، أو اكتب إلى support@openwhispr.com. يُضاف إصدار التطبيق ونظام التشغيل إلى المسودة تلقائيًا.",
+        "send": "مراسلة الدعم",
+        "signIn": "تسجيل الدخول"
+      }
+    },
+    "community": {
+      "title": "المجتمع",
+      "github": {
+        "title": "فتح issue على GitHub",
+        "description": "للأخطاء التقنية مع السجلات أو الخطوات. إصدارك ونظام التشغيل مُعبّآن مسبقًا.",
+        "action": "issue جديد"
+      },
+      "discord": {
+        "title": "مجتمع Discord",
+        "description": "اطرح أسئلتك وشاهد كيف يستخدم الآخرون OpenWhispr.",
+        "action": "انضم إلى Discord"
+      }
+    }
   },
   "postMigration": {
     "title": "مرحبًا بعودتك إلى OpenWhispr",

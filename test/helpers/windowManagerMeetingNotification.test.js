@@ -604,6 +604,9 @@ async function showOwned(manager, id = "calendar:editing") {
   manager.meetingDetectionEngine ||= {
     databaseManager: { activeAccountId: null },
     activeDetections: new Map(),
+    retireNotificationScope() {
+      this.activeDetections.clear();
+    },
     handleNotificationTimeout() {},
   };
   manager.meetingDetectionEngine.activeDetections.set(id, { source: "calendar", key: id });
@@ -731,6 +734,22 @@ test("credential replacement fences ownership before database account reconcilia
   } finally {
     manager.dismissMeetingNotification();
   }
+});
+
+test("retiring the account releases a reminder only while its card is still loading", async () => {
+  const manager = createNormalWindowManager();
+  const { owner } = await showOwned(manager);
+  const retired = [];
+  manager.meetingDetectionEngine.retireNotificationScope = (pending) => retired.push(pending);
+  manager.retireMeetingNotificationScope();
+  assert.deepEqual(retired, [null]);
+
+  const loading = manager.showMeetingNotification(owner.prompt);
+  const win = manager.notificationWindow;
+  manager.retireMeetingNotificationScope();
+  win.loadDeferred.resolve();
+  assert.equal(await loading, false);
+  assert.equal(retired[1], owner.detection);
 });
 
 test("a stored token without an account binding scopes the prompt as signed out", async () => {

@@ -175,6 +175,14 @@ describe('AccountScreen referral section', () => {
     expect(mockRouterPush).toHaveBeenCalledWith('/(account)/referral');
   });
 
+  it('opens the desktop page from its row', () => {
+    const { getByTestId } = render(<AccountScreen />);
+
+    fireEvent.press(getByTestId('account-desktop-row'));
+
+    expect(mockRouterPush).toHaveBeenCalledWith('/(account)/desktop');
+  });
+
   it('offers the shared workspace picker on Account', () => {
     const screen = render(<AccountScreen />);
     expect(screen.getByRole('button', { name: 'Workspace: Mine' })).toBeTruthy();

@@ -625,8 +625,6 @@ const BOOLEAN_SETTINGS = new Set([
 const ARRAY_SETTINGS = new Set([
   "customDictionary",
   "snippets",
-  "gcalAccounts",
-  "mcalAccounts",
   "onboardingUseCases",
   "spokenLanguages",
   "translationTargets",
@@ -2014,33 +2012,12 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   notifyCalendarReminders: readBoolean("notifyCalendarReminders", true),
   meetingDetectionIgnoredApps: parseIgnoredApps(readString("meetingDetectionIgnoredApps", "[]")),
   autoUpdatesEnabled: readBoolean("autoUpdatesEnabled", true),
-  ...(() => {
-    let accounts: CalendarAccount[] = [];
-    try {
-      const parsed = JSON.parse(readString("gcalAccounts", "[]"));
-      if (Array.isArray(parsed)) accounts = parsed;
-    } catch {
-      /* use empty default */
-    }
-    return {
-      gcalAccounts: accounts,
-      gcalConnected: accounts.length > 0,
-      gcalEmail: accounts[0]?.email ?? "",
-    };
-  })(),
-  ...(() => {
-    let accounts: MicrosoftCalendarAccount[] = [];
-    try {
-      const parsed = JSON.parse(readString("mcalAccounts", "[]"));
-      if (Array.isArray(parsed)) accounts = parsed;
-    } catch {
-      /* use empty default */
-    }
-    return {
-      mcalAccounts: accounts,
-      mcalConnected: accounts.length > 0,
-    };
-  })(),
+  // Login lists come from main. The old shared cache can belong to another account.
+  gcalAccounts: [],
+  gcalConnected: false,
+  gcalEmail: "",
+  mcalAccounts: [],
+  mcalConnected: false,
   gcalPrimaryOnly: readBoolean("gcalPrimaryOnly", true),
   mcalPrimaryOnly: readBoolean("mcalPrimaryOnly", true),
   appleCalendarConnected: readBoolean("appleCalendarConnected", false),
@@ -2897,7 +2874,6 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   },
 
   setGcalAccounts: (accounts: CalendarAccount[]) => {
-    if (isBrowser) localStorage.setItem("gcalAccounts", JSON.stringify(accounts));
     useSettingsStore.setState({
       gcalAccounts: accounts,
       gcalConnected: accounts.length > 0,
@@ -2905,7 +2881,6 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     });
   },
   setMcalAccounts: (accounts: MicrosoftCalendarAccount[]) => {
-    if (isBrowser) localStorage.setItem("mcalAccounts", JSON.stringify(accounts));
     useSettingsStore.setState({
       mcalAccounts: accounts,
       mcalConnected: accounts.length > 0,
@@ -4272,11 +4247,63 @@ async function migrateScopeCustomKeys(
 
 let hasInitialized = false;
 
+// Subscribe before reading either provider. A broadcast or a completed
+// connect during hydration replaces the array and wins over the initial read.
+async function initializeCalendarAccounts(): Promise<void> {
+  const api = window.electronAPI;
+  const { gcalAccounts, mcalAccounts, setGcalAccounts, setMcalAccounts } =
+    useSettingsStore.getState();
+  api?.onGcalConnectionChanged?.((data: { accounts?: CalendarAccount[] }) => {
+    if (Array.isArray(data?.accounts)) setGcalAccounts(data.accounts);
+  });
+  api?.onMcalConnectionChanged?.((data: { accounts?: MicrosoftCalendarAccount[] }) => {
+    if (Array.isArray(data?.accounts)) setMcalAccounts(data.accounts);
+  });
+
+  async function hydrate<T>(
+    provider: string,
+    read: (() => Promise<{ accounts: T[]; failed?: boolean }>) | undefined,
+    unchanged: () => boolean,
+    apply: (accounts: T[]) => void
+  ) {
+    try {
+      const status = await read?.();
+      if (status && !status.failed && Array.isArray(status.accounts) && unchanged()) {
+        apply(status.accounts);
+      }
+    } catch (err) {
+      logger.warn(
+        `Failed to hydrate ${provider} Calendar accounts`,
+        { error: (err as Error).message },
+        "settings"
+      );
+    }
+  }
+  await Promise.all([
+    hydrate(
+      "Google",
+      api?.gcalGetConnectionStatus,
+      () => useSettingsStore.getState().gcalAccounts === gcalAccounts,
+      setGcalAccounts
+    ),
+    hydrate(
+      "Microsoft",
+      api?.mcalGetConnectionStatus,
+      () => useSettingsStore.getState().mcalAccounts === mcalAccounts,
+      setMcalAccounts
+    ),
+  ]);
+}
+
 export async function initializeSettings(): Promise<void> {
   if (hasInitialized) return;
   hasInitialized = true;
 
   if (!isBrowser) return;
+
+  localStorage.removeItem("gcalAccounts");
+  localStorage.removeItem("mcalAccounts");
+  const calendarAccounts = initializeCalendarAccounts();
 
   const state = useSettingsStore.getState();
   let hydratingSecrets = true;
@@ -4642,20 +4669,7 @@ export async function initializeSettings(): Promise<void> {
       );
     }
 
-    // Picks up tenant ids stored after the accounts were first saved here; an
-    // empty answer (including a failed read) leaves the saved list alone.
-    try {
-      const status = await window.electronAPI.mcalGetConnectionStatus?.();
-      if (status?.accounts.length) {
-        useSettingsStore.getState().setMcalAccounts(status.accounts);
-      }
-    } catch (err) {
-      logger.warn(
-        "Failed to hydrate Microsoft Calendar accounts",
-        { error: (err as Error).message },
-        "settings"
-      );
-    }
+    await calendarAccounts;
 
     try {
       const currentState = useSettingsStore.getState();
@@ -4762,6 +4776,7 @@ export async function initializeSettings(): Promise<void> {
     if (!event.key || event.storageArea !== localStorage || event.newValue === null) return;
 
     const { key, newValue } = event;
+    if (key === "gcalAccounts" || key === "mcalAccounts") return;
 
     if (key.startsWith("customPrompt.")) {
       const kind = key.slice("customPrompt.".length) as PromptKind;
@@ -4817,18 +4832,6 @@ export async function initializeSettings(): Promise<void> {
     }
 
     useSettingsStore.setState({ [key]: value });
-
-    if (key === "gcalAccounts" && Array.isArray(value)) {
-      const accounts = value as CalendarAccount[];
-      useSettingsStore.setState({
-        gcalConnected: accounts.length > 0,
-        gcalEmail: accounts[0]?.email ?? "",
-      });
-    }
-
-    if (key === "mcalAccounts" && Array.isArray(value)) {
-      useSettingsStore.setState({ mcalConnected: (value as CalendarAccount[]).length > 0 });
-    }
 
     if (key === "uiLanguage" && typeof value === "string") {
       void i18n.changeLanguage(value);

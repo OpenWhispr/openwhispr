@@ -293,6 +293,32 @@ describe('parent-note dirty marking on transcript edits', () => {
 });
 
 describe('applyRemoteNote transcript integration', () => {
+  it.each(['recording', 'transcribing', 'diarizing'] as const)(
+    'parks a concurrent transcript until %s finishes',
+    (status) => {
+      const { repo } = createMemoryRepository();
+      repo.applyRemoteNote(remoteNote(), noFolder);
+      const [note] = repo.getAllNotes();
+      repo.setTranscriptionStatus(note.id, status);
+      const local = { noteId: note.id, text: 'On this device', startMs: 0, endMs: 1000 };
+      repo.appendSegments(note.id, [local]);
+      repo.applyRemoteNote(
+        remoteNote({ transcript: desktopRaw, updated_at: '2026-07-09T11:00:00.000Z' }),
+        noFolder,
+      );
+      repo.resolveConflictUseServer(note.id);
+      expect(repo.getSegments(note.id)[0].text).toBe(local.text);
+      expect(repo.getNoteById(note.id)?.cloudUpdatedAt).toBe(note.cloudUpdatedAt);
+
+      repo.replaceSegments(note.id, [local]);
+      repo.setTranscriptionStatus(note.id, 'done');
+      expect(repo.listConflictedNotes()[0].conflictServerNote?.transcript).toBe(desktopRaw);
+      expect(repo.getPendingNotes()).toHaveLength(0);
+      repo.resolveConflictUseServer(note.id);
+      expect(repo.getSegments(note.id)[0].text).toBe('Hello everyone.');
+    },
+  );
+
   it('builds segments + speakers when inserting a new remote meeting note', () => {
     const { repo } = createMemoryRepository();
     repo.applyRemoteNote(remoteNote({ transcript: desktopRaw }), noFolder);
@@ -401,6 +427,8 @@ describe('applyRemoteNote transcript integration', () => {
     const seg = repo.getSegments(note.id);
     expect(seg).toHaveLength(1);
     expect(seg[0].text).toBe('local edit');
+    expect(repo.getNoteById(note.id)?.conflictServerNote).toBeTruthy();
+    expect(repo.getPendingNotes()).toEqual([]);
   });
 });
 

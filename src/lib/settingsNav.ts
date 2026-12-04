@@ -18,7 +18,8 @@ export type SettingsSectionType =
   | "speechToText"
   | "llms"
   | "privacyData"
-  | "system";
+  | "system"
+  | "help";
 
 export type SettingsNavGroup = "account" | "workspace" | "aiModels" | "system";
 
@@ -56,6 +57,8 @@ export const SECTION_ALIASES: Record<string, SettingsSectionType> = {
   permissions: "privacyData",
   developer: "system",
   workspace: "workspaceGeneral",
+  support: "help",
+  feedback: "help",
 };
 
 export const LEGACY_SUB_TAB: Record<string, string> = {
@@ -110,6 +113,7 @@ export function buildSettingsNav({
     { id: "llms", group: "aiModels" },
     { id: "privacyData", group: "system" },
     { id: "system", group: "system" },
+    { id: "help", group: "system" },
   ];
 }
 

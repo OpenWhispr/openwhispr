@@ -28,14 +28,22 @@ const boolToInt = (value: boolean | undefined): 0 | 1 => (value ? 1 : 0);
 export class LocalCalendarRepository implements CalendarRepository {
   private readonly database: CalendarDb;
 
-  constructor(database?: CalendarDb) {
+  constructor(
+    database: CalendarDb | undefined,
+    readonly ownerUserId: string | null,
+  ) {
     this.database = database ?? getDefaultDb();
+  }
+
+  private ownerCondition() {
+    return this.ownerUserId ? eq(googleCalendarAccounts.ownerUserId, this.ownerUserId) : sql`0`;
   }
 
   getAccounts(): GoogleCalendarAccount[] {
     return this.database
       .select()
       .from(googleCalendarAccounts)
+      .where(this.ownerCondition())
       .orderBy(asc(googleCalendarAccounts.email), asc(googleCalendarAccounts.id))
       .all();
   }
@@ -45,7 +53,7 @@ export class LocalCalendarRepository implements CalendarRepository {
       this.database
         .select()
         .from(googleCalendarAccounts)
-        .where(eq(googleCalendarAccounts.id, id))
+        .where(and(this.ownerCondition(), eq(googleCalendarAccounts.id, id)))
         .get() ?? null
     );
   }
@@ -55,14 +63,26 @@ export class LocalCalendarRepository implements CalendarRepository {
       this.database
         .select()
         .from(googleCalendarAccounts)
-        .where(eq(googleCalendarAccounts.googleSubject, googleSubject))
+        .where(and(this.ownerCondition(), eq(googleCalendarAccounts.googleSubject, googleSubject)))
         .get() ?? null
     );
   }
 
   upsertAccount(input: UpsertGoogleCalendarAccountInput): GoogleCalendarAccount {
-    const existing = this.getAccountByGoogleSubject(input.googleSubject);
+    if (!this.ownerUserId) throw new Error('Sign in to connect Google Calendar.');
+    // Called after Google verifies the subject. Never reassign an owned connection.
+    const existing = this.database
+      .select()
+      .from(googleCalendarAccounts)
+      .where(eq(googleCalendarAccounts.googleSubject, input.googleSubject))
+      .get();
+    if (existing?.ownerUserId && existing.ownerUserId !== this.ownerUserId) {
+      throw new Error(
+        'This Google account is already connected to another OpenWhispr account on this device.',
+      );
+    }
     const values = {
+      ownerUserId: this.ownerUserId,
       email: input.email ?? null,
       displayName: input.displayName ?? null,
       grantedScopes: input.grantedScopes ?? null,
@@ -387,6 +407,8 @@ export class LocalCalendarRepository implements CalendarRepository {
             attendeesJson: event.attendees ? JSON.stringify(event.attendees) : null,
             updated: event.updated ?? null,
             htmlLink: event.htmlLink ?? null,
+            eventType: event.eventType ?? null,
+            transparency: event.transparency ?? null,
           })),
         )
         .onConflictDoUpdate({
@@ -410,6 +432,8 @@ export class LocalCalendarRepository implements CalendarRepository {
             attendeesJson: sql`excluded.attendees_json`,
             updated: sql`excluded.updated`,
             htmlLink: sql`excluded.html_link`,
+            eventType: sql`excluded.event_type`,
+            transparency: sql`excluded.transparency`,
             updatedAt: sql`(datetime('now'))`,
           },
         })
@@ -418,6 +442,7 @@ export class LocalCalendarRepository implements CalendarRepository {
   }
 
   getUpcomingEvents(accountId: number, fromIso: string, toIso: string): GoogleCalendarEvent[] {
+    if (!this.getAccountById(accountId)) return [];
     return this.database
       .select()
       .from(googleCalendarEvents)

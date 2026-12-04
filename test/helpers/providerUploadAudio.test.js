@@ -172,3 +172,52 @@ test(
     });
   }
 );
+
+test("prepareProviderUpload removes any partial temp MP3 on conversion failure or abort", async (t) => {
+  const Module = require("node:module");
+  const { createAbortError } = require("../../src/helpers/abortError");
+  const uploadModulePath = require.resolve("../../src/helpers/providerUploadAudio");
+  const originalLoad = Module._load;
+  const dir = makeTempDir(t);
+  const createdPaths = [];
+  let failureMode = "error";
+
+  delete require.cache[uploadModulePath];
+  Module._load = function loadWithMocks(request, parent, isMain) {
+    if (parent?.filename === uploadModulePath && request === "./safeTempDir") {
+      return { getSafeTempDir: () => dir };
+    }
+    if (parent?.filename === uploadModulePath && request === "./ffmpegUtils") {
+      return {
+        convertToMp3: async (_source, outputPath) => {
+          createdPaths.push(outputPath);
+          fs.writeFileSync(outputPath, "partial-mp3-bytes");
+          if (failureMode === "abort") throw createAbortError();
+          throw new Error("FFmpeg exited with code 1");
+        },
+      };
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  t.after(() => {
+    Module._load = originalLoad;
+    delete require.cache[uploadModulePath];
+  });
+
+  const { prepareProviderUpload: isolatedPrepare } = require(uploadModulePath);
+  const source = path.join(dir, "recording.mov");
+  fs.writeFileSync(source, "input");
+
+  failureMode = "error";
+  await assert.rejects(isolatedPrepare(source), { message: "FFmpeg exited with code 1" });
+  assert.equal(createdPaths.length, 1);
+  assert.equal(fs.existsSync(createdPaths[0]), false, "partial MP3 removed on conversion error");
+
+  failureMode = "abort";
+  const controller = new AbortController();
+  await assert.rejects(isolatedPrepare(source, { signal: controller.signal }), {
+    name: "AbortError",
+  });
+  assert.equal(createdPaths.length, 2);
+  assert.equal(fs.existsSync(createdPaths[1]), false, "partial MP3 removed on abort");
+});
