@@ -1602,11 +1602,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     didDisappear = true
     logRecordMarker("viewWillDisappear")
     heldLetters.removeAll()
-    // Clear before cancelling a direct follow-up capture so endDirectAssistantTurn doesn't
-    // animate the review card back onto the screen right before hideAgentReviewCard tears it down.
-    let cancellingDirectAssistant = isDirectAssistantTurn
-      && (directDictation?.state == .starting || directDictation?.state == .recording)
-    if cancellingDirectAssistant { isAgentActionInFlight = false }
     directKeyboardWillDisappear()
     // The process owns direct drafts. Never show a controller's cached text on reappearance.
     if isDirectReview { hideAgentReviewCard() }
@@ -2535,7 +2530,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     UIView.animate(withDuration: 0.18, delay: 0, options: .curveEaseOut, animations: {
       self.recordingCanvas.alpha = 0
-      self.rootStack.alpha = 1
+      self.rootStack.alpha = (self.isAgentReviewShown || self.fullAccessPanel.isUserInteractionEnabled) ? 0 : 1
     })
   }
 
@@ -5427,6 +5422,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       UIView.animate(withDuration: 0.09, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
         self.agentButton.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
       }
+      // Only disarm on touch-down if a meeting started since the wand was drawn — never re-arm
+      // the Link mid-touch, since UIKit already hit-tested on touchesBegan.
+      if !agentDrawnForMeeting, KeyboardHandoffProvider.shared.isMeetingRecording() {
+        agentDrawnForMeeting = true
+        agentLinkHosting?.view.isUserInteractionEnabled = false
+      }
     case .ended:
       UIView.animate(withDuration: 0.09, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
         self.agentButton.transform = .identity
@@ -6133,7 +6134,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func handleDirectAssistantResult(_ result: DirectAssistantResult) {
     guard hasFullAccess, directDictation?.assistantResult == result else { return }
-    guard !isRemoteRecordingActive, !isAgentGenerating, !(isAgentReviewShown && !isDirectReview) else { return }
+    guard !isRemoteRecordingActive, !isDarwinStartPending, waitForTranscriptTimer == nil,
+      !isAgentGenerating, !(isAgentReviewShown && !isDirectReview)
+    else { return }
     logRecordMarker("direct.assistantResult", extra: "versions=\(result.versions.count)")
     resetDirectAssistantTurn()
     showAgentReviewCard(AgentResult(
@@ -6143,7 +6146,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func handleDirectAssistantFailure(_ failure: DirectFailure) {
-    guard hasFullAccess, !isRemoteRecordingActive, !isAgentGenerating, !(isAgentReviewShown && !isDirectReview)
+    guard hasFullAccess, !isRemoteRecordingActive, !isDarwinStartPending, waitForTranscriptTimer == nil,
+      !isAgentGenerating, !(isAgentReviewShown && !isDirectReview)
     else { return }
     let title = Self.directFailureTitle(failure)
     if isDirectReview, validateReview() {
@@ -6696,8 +6700,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         if isDirectAssistantTurn { endDirectAssistantTurn(failure: failure) }
         return
       }
-      hideAgentReviewCard()
-      showAgentWritingState()
+      if isDirectTakeActive {
+        hideAgentReviewCard()
+        showAgentWritingState()
+      }
       return
     }
     guard provider.isAppHeartbeatFresh() else {

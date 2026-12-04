@@ -67,7 +67,7 @@ jest.mock('@/store/useUsageStore', () => {
 
 jest.mock('@/lib/inferenceRouting', () => ({
   snapshotTranscriptionJob: jest.fn(() => ({
-    provider: 'openwhispr',
+    provider: 'cloud',
     cleanupRoute: { mode: 'openwhispr' },
     cleanupUnavailable: false,
   })),
@@ -86,11 +86,11 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
     isAnonymous: false,
   } as NonNullable<ReturnType<typeof useAuthStore.getState>['user']>;
 
-  const baseConfig = {
+  const baseConfig: NonNullable<ReturnType<typeof useConfigStore.getState>['config']> = {
+    defaultMode: 'cloud',
     languages: ['en'],
     cleanupEnabled: true,
-    aiWorkflows: {},
-  } as NonNullable<ReturnType<typeof useConfigStore.getState>['config']>;
+  };
 
   beforeEach(() => {
     useAuthStore.setState({ user: baseUser, sessionCookie: 'session=abc' });
@@ -107,9 +107,7 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
       hiddenOnlyKeys: new Set<string>(),
     });
     useSnippetsStore.setState({
-      entries: [{ id: 's1', trigger: 'my email', replacement: 'a@b.co' }] as ReturnType<
-        typeof useSnippetsStore.getState
-      >['entries'],
+      entries: [{ trigger: 'my email', replacement: 'a@b.co' }],
       isLoaded: true,
     });
   });
@@ -124,7 +122,7 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
     expect(gathered.dictionary.personal).toContain('my email');
   });
 
-  it('disables Cloud assistant for guests, switched-off agent, Local Mode, and provider-key routes', () => {
+  it('disables Cloud assistant for guests, switched-off agent, Providers mode, and provider-key agent routes', () => {
     useAuthStore.setState({ user: { ...baseUser, isAnonymous: true } });
     expect(gatherKeyboardDirectInputs().assistant).toEqual({
       onCloud: false,

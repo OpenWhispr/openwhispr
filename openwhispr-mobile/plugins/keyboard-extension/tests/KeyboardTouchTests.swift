@@ -1756,6 +1756,14 @@ private extension KeyboardViewController {
     checks.check("wand route flip mid-press: does not poison handoff request",
       defaults.string(forKey: "keyboard_agent_request") == nil && !keyboard.touchTestAgentRecordingActive && linkEnabled())
 
+    // A meeting starting between wand draw and press disarms the armed Link on touch-down.
+    defaults.set(String(Int64(Date().timeIntervalSince1970 * 1000)), forKey: MeetingCaptureLease.heartbeatKey)
+    press.state = .began
+    keyboard.handleAgentButtonPress(press)
+    checks.check("meeting started before wand press: disarms Link on touch-down", !linkEnabled())
+    defaults.removeObject(forKey: MeetingCaptureLease.heartbeatKey)
+    keyboard.refreshAgentButton()
+
     direct.canAssistHere = true
     keyboard.refreshAgentButton()
     keyboard.handleAgentButtonTapped()
@@ -1772,7 +1780,9 @@ private extension KeyboardViewController {
     direct.nextRegenerateFailure = .sessionExpired
     keyboard.handleAgentReviewRegenerateTapped()
     checks.check("direct wand: sync expired keeps card and flashes Start over",
-      keyboard.isAgentReviewShown && keyboard.touchTestReviewNote == "Start over")
+      keyboard.isAgentReviewShown && keyboard.touchTestReviewNote == "Start over" && keyboard.rootStack.alpha == 0)
+    keyboard.hideRecordingCanvas()
+    checks.check("hideRecordingCanvas keeps keys hidden behind open review card", keyboard.rootStack.alpha == 0)
 
     keyboard.handleAgentReviewRegenerateTapped()
     checks.check("direct regenerate: writing clears stale pill targets",

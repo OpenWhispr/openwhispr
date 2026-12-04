@@ -620,17 +620,30 @@ extension DirectDictationTests {
       expect(a.results.last?.versions, ["v1", "v2"], "active follow-up appends v2")
     }
 
-    // Overdue generation deadline after device sleep fails immediately on keyboardDidAppear.
+    // Overdue generation deadline after device sleep fails immediately on keyboardDidAppear
+    // without re-emitting onAssistantResult (preserving the failure note) and expires >10m cards.
     do {
       let a = AssistantHarness()
       defer { a.h.cleanup() }
       a.instruct("compose")
+      a.h.transport.sends.last?.complete(200, stream(["v1"]))
+      let sessionId = a.results.last?.sessionId ?? ""
+      expect(a.h.dictation.regenerateAssistant(sessionId: sessionId) == nil, true, "overdue regenerate starts")
       let call = a.h.transport.sends.last
       a.h.dictation.keyboardWillDisappear()
       a.h.clock.advance(seconds: 60)
       a.h.dictation.keyboardDidAppear()
       expect(call?.cancelled, true, "overdue generation cancelled on reappear")
       expect(a.h.state, .failed(.tryAgain), "overdue generation fails on reappear")
+      expect(a.results.count, 1, "overdue generation does not re-emit onAssistantResult over failure note")
+      expect(a.h.dictation.assistantResult?.sessionId, sessionId, "recent card survives overdue generation")
+
+      expect(a.h.dictation.regenerateAssistant(sessionId: sessionId) == nil, true, "second regenerate starts")
+      a.h.dictation.keyboardWillDisappear()
+      a.h.clock.advance(seconds: 11 * 60)
+      a.h.dictation.keyboardDidAppear()
+      expect(a.h.state, .failed(.tryAgain), "long-suspended overdue generation fails on reappear")
+      expect(a.h.dictation.assistantResult == nil, true, "expired >10m card dropped before failing overdue turn")
     }
 
     // 403 refusal expires after assistantRefusalWindowMs so server-side plan/policy unblock recovers.
@@ -660,6 +673,16 @@ extension DirectDictationTests {
       expect(a.h.dictation.assistantNeedsSignIn, true, "401 sets assistantNeedsSignIn")
       expect(a.h.dictation.regenerateAssistant(sessionId: sessionId), .signInAgain, "repeat regenerate returns signInAgain")
       expect(a.h.dictation.startAssistant(field: .empty, followUpOf: sessionId), .signInAgain, "repeat follow-up returns signInAgain")
+    }
+
+    // Transient captureUnavailable sets pathRefusal without falsely flagging assistantNeedsSignIn.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      expect(a.h.dictation.startAssistant(field: .empty, followUpOf: nil) == nil, true, "start before capture fail")
+      a.h.capture.ended("error")
+      expect(a.h.state, .failed(.captureUnavailable), "capture failure reported")
+      expect(a.h.dictation.assistantNeedsSignIn, false, "captureUnavailable does not set assistantNeedsSignIn")
     }
 
     // Failures arriving while hidden surface on return within 15s and expire after 15s or account switch.
