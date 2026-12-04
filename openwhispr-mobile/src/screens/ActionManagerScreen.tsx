@@ -63,7 +63,7 @@ export default function ActionManagerScreen() {
           onChangeText={setName}
           placeholder="Action name"
           placeholderTextColor={PLACEHOLDER_COLOR}
-          className="border-b border-separator/40 py-2 text-base text-label"
+          className="border-b border-separator py-2 text-base text-label"
           style={{ fontFamily: AppFont.regular }}
         />
         <TextInput
@@ -109,7 +109,7 @@ export default function ActionManagerScreen() {
                 key={action.id}
                 className={
                   'flex-row items-center px-4 py-3.5 ' +
-                  (index < actions.length - 1 ? 'border-b border-separator/30' : '')
+                  (index < actions.length - 1 ? 'border-b border-separator' : '')
                 }
               >
                 <View className="flex-1 gap-0.5">

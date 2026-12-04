@@ -10,28 +10,7 @@ import {
   meetingStartsIn,
 } from '@/lib/calendar/upcomingMeetings';
 import { safeHaptics } from '@/lib/utils';
-
-const CARD_SHADOW = {
-  shadowColor: '#000000',
-  shadowOpacity: 0.06,
-  shadowRadius: 8,
-  shadowOffset: { width: 0, height: 2 },
-  elevation: 2,
-};
-
-/** Marks a meeting that already has a note, so a tap is known to open it rather than start one. */
-export function HasNoteBadge() {
-  return (
-    <View
-      testID="meeting-has-note"
-      accessibilityLabel="Has a note"
-      className="flex-row items-center gap-1 rounded-full bg-link/10 px-2 py-0.5"
-    >
-      <SystemIcon name="doc.text.fill" mdName="FileText" size={11} color="link" />
-      <Text className="text-[12px] font-semibold text-link">Note</Text>
-    </View>
-  );
-}
+import { CARD_SHADOW } from '@/components/ui/cardShadow';
 
 function NextMeetingCard({
   meeting,
@@ -50,23 +29,20 @@ function NextMeetingCard({
     <Pressable
       testID="coming-up-card"
       accessibilityRole="button"
-      accessibilityLabel={`${title}, ${startsIn}, ${range}${meeting.noteId != null ? ', has a note' : ''}`}
+      accessibilityLabel={`${title}, ${startsIn}, ${range}`}
       accessibilityHint={meeting.noteId != null ? 'Opens its note' : 'Starts a note for it'}
       onPress={onPress}
       style={({ pressed }) => [
         CARD_SHADOW,
         { borderCurve: 'continuous', opacity: pressed ? 0.85 : 1 },
       ]}
-      className="flex-row overflow-hidden rounded-[18px] border border-separator/40 bg-secondarySystemGroupedBackground"
+      className="flex-row overflow-hidden rounded-[18px] bg-secondarySystemGroupedBackground"
     >
       <View className="w-[3px] bg-link" />
       <View className="min-w-0 flex-1 gap-1.5 py-3.5 pl-3.5 pr-4">
-        <View className="flex-row items-start gap-2">
-          <Text numberOfLines={2} className="min-w-0 flex-1 text-[17px] font-semibold text-label">
-            {title}
-          </Text>
-          {meeting.noteId != null ? <HasNoteBadge /> : null}
-        </View>
+        <Text numberOfLines={2} className="text-[17px] font-semibold text-label">
+          {title}
+        </Text>
         <Text className="text-[14px] text-secondaryLabel">
           <Text className="font-semibold text-link">{startsIn}</Text>
           {` · ${range}`}
@@ -87,7 +63,7 @@ function BreakCard() {
     <View
       testID="coming-up-break"
       style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
-      className="flex-row items-center gap-3.5 rounded-[18px] border border-separator/40 bg-secondarySystemGroupedBackground p-4"
+      className="flex-row items-center gap-3.5 rounded-[18px] bg-secondarySystemGroupedBackground p-4"
     >
       <View className="h-11 w-11 items-center justify-center rounded-full bg-link/10">
         <SystemIcon name="cup.and.saucer.fill" mdName="Coffee" size={20} color="link" />

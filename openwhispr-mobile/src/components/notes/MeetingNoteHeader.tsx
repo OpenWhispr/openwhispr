@@ -41,7 +41,7 @@ export function MeetingNoteHeader({
           ))}
         </Pressable>
       ) : null}
-      <View className="h-px bg-separator/50" />
+      <View className="h-px bg-separator" />
     </View>
   );
 }

@@ -3,14 +3,7 @@ import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { safeHaptics } from '@/lib/utils';
-
-const CARD_SHADOW = {
-  shadowColor: '#000000',
-  shadowOpacity: 0.06,
-  shadowRadius: 8,
-  shadowOffset: { width: 0, height: 2 },
-  elevation: 2,
-};
+import { CARD_SHADOW } from '@/components/ui/cardShadow';
 
 /** Today on a calendar page: the month in a red band, the day under it. */
 function CalendarTile({ now = new Date() }: { now?: Date }) {
@@ -20,7 +13,7 @@ function CalendarTile({ now = new Date() }: { now?: Date }) {
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       style={{ borderCurve: 'continuous' }}
-      className="h-[52px] w-12 items-center overflow-hidden rounded-xl border border-separator/50 bg-secondarySystemGroupedBackground"
+      className="h-[52px] w-12 items-center overflow-hidden rounded-xl bg-secondarySystemGroupedBackground"
     >
       <View className="h-[15px] items-center justify-center self-stretch bg-systemRed">
         <Text className="text-[9px] font-bold tracking-wide text-white">{month}</Text>
@@ -43,7 +36,7 @@ export function CalendarConnectCard({
       testID="calendar-connect-card"
       accessibilityLabel="Connect your calendar"
       style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
-      className="gap-3.5 rounded-[20px] border border-separator/40 bg-secondarySystemGroupedBackground p-4"
+      className="gap-3.5 rounded-[20px] bg-secondarySystemGroupedBackground p-4"
     >
       <View className="flex-row items-start gap-3.5 pr-6">
         <CalendarTile />

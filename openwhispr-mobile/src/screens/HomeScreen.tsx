@@ -63,6 +63,7 @@ import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { buildUsageGateParams, SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { ProAccessConfirmation } from '@/components/billing/ProAccessConfirmation';
 import { readableColumn } from '@/components/ui/readableColumn';
+import { CARD_SHADOW } from '@/components/ui/cardShadow';
 
 function HandoffPhoneIllustration({ transcribing }: { transcribing: boolean }) {
   const pulse = useSharedValue(0);
@@ -486,7 +487,7 @@ export default function HomeScreen() {
               accessibilityLabel={isFileProcessing ? 'Transcribing audio' : 'Upload audio'}
               accessibilityState={{ disabled: uploadDisabled, busy: isFileProcessing }}
               style={({ pressed }) => [styles.uploadCircle, { opacity: pressed ? 0.7 : 1 }]}
-              className="h-14 w-14 items-center justify-center rounded-full border border-separator/40 bg-secondarySystemGroupedBackground"
+              className="h-14 w-14 items-center justify-center rounded-full bg-secondarySystemGroupedBackground"
             >
               {isFileProcessing ? (
                 <ActivityIndicator size="small" color={iosColor('secondaryLabel')} />
@@ -507,8 +508,11 @@ export default function HomeScreen() {
               disabled={uploadDisabled}
               accessibilityRole="button"
               accessibilityState={{ disabled: uploadDisabled, busy: isFileProcessing }}
-              style={({ pressed }) => ({ borderCurve: 'continuous', opacity: pressed ? 0.7 : 1 })}
-              className="flex-row items-center gap-3 rounded-2xl border border-separator/40 bg-secondarySystemGroupedBackground px-3.5 py-3"
+              style={({ pressed }) => [
+                CARD_SHADOW,
+                { borderCurve: 'continuous', opacity: pressed ? 0.7 : 1 },
+              ]}
+              className="flex-row items-center gap-3 rounded-2xl bg-secondarySystemGroupedBackground px-3.5 py-3"
             >
               <View
                 style={{ borderCurve: 'continuous' }}
@@ -554,7 +558,7 @@ export default function HomeScreen() {
               >
                 <View
                   style={{ borderCurve: 'continuous' }}
-                  className="overflow-hidden rounded-[16px] border border-separator/40"
+                  className="overflow-hidden rounded-[16px]"
                 >
                   {group.items.map((transcript, i) => (
                     <React.Fragment key={transcript.id}>

@@ -3,7 +3,7 @@ import { View, type TextInputInstance } from 'react-native';
 import { TabScreenHeader } from '@/components/ui/TabScreenHeader';
 import { GlassBackButton } from '@/components/ui/GlassBackButton';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
-import { SearchField } from '@/components/ui/SearchField';
+import { SEARCH_FIELD_HEIGHT, SearchField } from '@/components/ui/SearchField';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { readableColumn } from '@/components/ui/readableColumn';
@@ -53,6 +53,7 @@ export function SearchableHeader({
             autoFocus
           />
           <GlassIconButton
+            size={SEARCH_FIELD_HEIGHT}
             accessibilityLabel="Close search"
             onPress={() => {
               safeHaptics('selection');

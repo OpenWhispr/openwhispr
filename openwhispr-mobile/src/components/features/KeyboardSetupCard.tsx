@@ -1,21 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, Linking, Platform, Pressable, View } from 'react-native';
+import { AppState, Linking, Platform, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { Button } from '@/components/ui/Button';
 import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { isKeyboardInstalled } from '@/lib/keyboardInstallation';
 import { safeHaptics } from '@/lib/utils';
+import { CARD_SHADOW } from '@/components/ui/cardShadow';
 
 // The steps on OpenWhispr's own page in Settings, which the button opens (as in onboarding).
 const STEPS = ['Tap Keyboards', 'Enable OpenWhispr', 'Allow Full Access'] as const;
-
-const CARD_SHADOW = {
-  shadowColor: '#000000',
-  shadowOpacity: 0.06,
-  shadowRadius: 8,
-  shadowOffset: { width: 0, height: 2 },
-  elevation: 2,
-};
 
 /**
  * Whether this platform has an OpenWhispr keyboard to dictate in. Only iOS does; elsewhere the
@@ -88,7 +82,7 @@ export function KeyboardSetupCard() {
     <View
       testID="keyboard-setup-card"
       style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
-      className="gap-3.5 rounded-[20px] border border-separator/40 bg-secondarySystemGroupedBackground px-4 pb-4 pt-[18px]"
+      className="gap-3.5 rounded-[20px] bg-secondarySystemGroupedBackground px-4 pb-4 pt-[18px]"
     >
       <View className="pb-1.5 pt-3.5">
         <KeyboardIllustration />
@@ -118,17 +112,14 @@ export function KeyboardSetupCard() {
         ))}
       </View>
 
-      <Pressable
+      <Button
         testID="keyboard-setup-button"
         accessibilityRole="button"
         accessibilityHint="Opens OpenWhispr in Settings"
         onPress={openSettings}
-        style={({ pressed }) => ({ borderCurve: 'continuous', opacity: pressed ? 0.9 : 1 })}
-        className="relative h-[50px] items-center justify-center overflow-hidden rounded-[14px] bg-link"
       >
-        <GradientGlassSurface />
-        <Text className="text-[16px] font-semibold text-white">Set up keyboard</Text>
-      </Pressable>
+        Set up keyboard
+      </Button>
     </View>
   );
 }

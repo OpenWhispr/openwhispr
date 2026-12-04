@@ -6,11 +6,12 @@ import {
   type TextInputProps,
   type TextInputInstance,
 } from 'react-native';
+import { Glass } from '@/components/ui/Glass';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { AppFont } from '@/lib/fonts';
 
-const SEARCH_FIELD_RADIUS = 10;
-const SEARCH_FIELD_HEIGHT = 48;
+/** A round glass capsule, the height of the glass close button that sits beside it. */
+export const SEARCH_FIELD_HEIGHT = 44;
 
 type SearchFieldProps = {
   value: string;
@@ -38,33 +39,34 @@ export const SearchField = forwardRef<TextInputInstance, SearchFieldProps>(funct
   ref,
 ) {
   return (
-    <View
+    <Glass
       style={{
+        flex: 1,
         height: SEARCH_FIELD_HEIGHT,
-        backgroundColor: PlatformColor('tertiarySystemFill') as unknown as string,
-        borderRadius: SEARCH_FIELD_RADIUS,
-        borderCurve: 'continuous',
+        borderRadius: SEARCH_FIELD_HEIGHT / 2,
+        boxShadow: '0px 2px 8px rgba(0, 0, 0, 0.08)',
       }}
-      className="flex-1 flex-row items-center gap-2 px-2.5"
     >
-      <SystemIcon name="magnifyingglass" mdName="Search" size={16} color="tertiaryLabel" />
-      <TextInput
-        ref={ref}
-        value={value}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor={PlatformColor('tertiaryLabel') as unknown as string}
-        returnKeyType={returnKeyType}
-        onSubmitEditing={onSubmit}
-        accessibilityLabel={accessibilityLabel}
-        autoCorrect={false}
-        autoCapitalize="none"
-        autoFocus={autoFocus}
-        clearButtonMode="while-editing"
-        className="flex-1 py-0 text-[15px] text-label"
-        style={{ fontFamily: AppFont.regular }}
-      />
-      {rightSlot}
-    </View>
+      <View className="flex-1 flex-row items-center gap-2 pl-4 pr-3">
+        <SystemIcon name="magnifyingglass" mdName="Search" size={16} color="secondaryLabel" />
+        <TextInput
+          ref={ref}
+          value={value}
+          onChangeText={onChangeText}
+          placeholder={placeholder}
+          placeholderTextColor={PlatformColor('secondaryLabel') as unknown as string}
+          returnKeyType={returnKeyType}
+          onSubmitEditing={onSubmit}
+          accessibilityLabel={accessibilityLabel}
+          autoCorrect={false}
+          autoCapitalize="none"
+          autoFocus={autoFocus}
+          clearButtonMode="while-editing"
+          className="flex-1 py-0 text-[15px] text-label"
+          style={{ fontFamily: AppFont.regular }}
+        />
+        {rightSlot}
+      </View>
+    </Glass>
   );
 });

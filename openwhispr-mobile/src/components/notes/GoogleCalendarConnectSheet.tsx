@@ -75,7 +75,7 @@ export function GoogleCalendarConnectSheet({
             shadowRadius: 14,
             shadowOffset: { width: 0, height: 4 },
           }}
-          className="mt-[26px] h-[72px] w-[72px] items-center justify-center rounded-[22px] border border-separator/50 bg-secondarySystemGroupedBackground"
+          className="mt-[26px] h-[72px] w-[72px] items-center justify-center rounded-[22px] bg-secondarySystemGroupedBackground"
         >
           <GoogleMark size={36} />
         </View>

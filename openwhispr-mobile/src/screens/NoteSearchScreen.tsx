@@ -3,7 +3,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
-import { SearchField } from '@/components/ui/SearchField';
+import { SEARCH_FIELD_HEIGHT, SearchField } from '@/components/ui/SearchField';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { readableColumn } from '@/components/ui/readableColumn';
@@ -23,14 +23,7 @@ import {
 import { safeHaptics } from '@/lib/utils';
 import { alertMeetingNoteNotDeletable, confirmDestructive } from '@/lib/alerts';
 import type { Note } from '@/data';
-
-const CARD_SHADOW = {
-  shadowColor: '#000000',
-  shadowOpacity: 0.06,
-  shadowRadius: 8,
-  shadowOffset: { width: 0, height: 2 },
-  elevation: 2,
-};
+import { CARD_SHADOW } from '@/components/ui/cardShadow';
 
 function Highlighted({
   text,
@@ -72,9 +65,9 @@ function FilterChip({
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={onPress}
-      style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+      style={({ pressed }) => [selected ? null : CARD_SHADOW, { opacity: pressed ? 0.7 : 1 }]}
       className={`h-8 justify-center rounded-full px-3.5 ${
-        selected ? 'bg-[#111113]' : 'border border-separator/40 bg-secondarySystemGroupedBackground'
+        selected ? 'bg-[#111113]' : 'bg-secondarySystemGroupedBackground'
       }`}
     >
       <Text className={`text-[13px] font-semibold ${selected ? 'text-white' : 'text-label'}`}>
@@ -212,7 +205,11 @@ export default function NoteSearchScreen() {
             accessibilityLabel="Search notes"
             autoFocus
           />
-          <GlassIconButton accessibilityLabel="Close search" onPress={close}>
+          <GlassIconButton
+            size={SEARCH_FIELD_HEIGHT}
+            accessibilityLabel="Close search"
+            onPress={close}
+          >
             <SystemIcon name="xmark" mdName="X" size={14} color="label" />
           </GlassIconButton>
         </View>
@@ -260,7 +257,7 @@ export default function NoteSearchScreen() {
               </Text>
               <View
                 style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
-                className="mx-4 overflow-hidden rounded-2xl border border-separator/40 bg-secondarySystemGroupedBackground"
+                className="mx-4 overflow-hidden rounded-2xl bg-secondarySystemGroupedBackground"
               >
                 {group.notes.map((note, i) => (
                   <View key={note.id}>

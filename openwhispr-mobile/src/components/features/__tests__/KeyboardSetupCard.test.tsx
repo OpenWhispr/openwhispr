@@ -7,7 +7,10 @@ let mockInstalled = false;
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
 jest.mock('@/components/ui/GradientGlassSurface', () => ({ GradientGlassSurface: () => null }));
-jest.mock('@/lib/utils', () => ({ safeHaptics: jest.fn() }));
+jest.mock('@/lib/utils', () => ({
+  ...jest.requireActual('@/lib/utils'),
+  safeHaptics: jest.fn(),
+}));
 jest.mock('@/lib/keyboardInstallation', () => ({ isKeyboardInstalled: () => mockInstalled }));
 
 import {

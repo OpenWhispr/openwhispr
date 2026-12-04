@@ -40,12 +40,14 @@ describe('ComingUpSection', () => {
     expect(screen.getByText('Meeting 1')).toBeTruthy();
     expect(screen.getByText('In 12 min')).toBeTruthy();
     expect(screen.queryByTestId('coming-up-show-more')).toBeNull();
-    expect(screen.queryByTestId('meeting-has-note')).toBeNull();
+    expect(screen.getByTestId('coming-up-card').props.accessibilityHint).toBe(
+      'Starts a note for it',
+    );
     fireEvent.press(screen.getByTestId('coming-up-card'));
     expect(onOpenMeeting).toHaveBeenCalledWith(next);
   });
 
-  it('marks a meeting that already has a note and offers the rest of the day', () => {
+  it('opens the note a meeting already has and offers the rest of the day', () => {
     const onShowMore = jest.fn();
     const screen = render(
       <ComingUpSection
@@ -56,7 +58,7 @@ describe('ComingUpSection', () => {
       />,
     );
 
-    expect(screen.getByTestId('meeting-has-note')).toBeTruthy();
+    expect(screen.getByTestId('coming-up-card').props.accessibilityHint).toBe('Opens its note');
     fireEvent.press(screen.getByTestId('coming-up-show-more'));
     expect(onShowMore).toHaveBeenCalled();
   });

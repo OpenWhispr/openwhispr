@@ -13,14 +13,7 @@ import { isMovedToSharedList } from '@/lib/sharedDictionaryHints';
 import { useConfigStore } from '@/store/useConfigStore';
 import { DEFAULT_KEYBOARD_TONE, toneLabel } from '@/lib/keyboardTone';
 import { safeHaptics } from '@/lib/utils';
-
-const CARD_SHADOW = {
-  shadowColor: '#000000',
-  shadowOpacity: 0.06,
-  shadowRadius: 8,
-  shadowOffset: { width: 0, height: 2 },
-  elevation: 2,
-};
+import { CARD_SHADOW } from '@/components/ui/cardShadow';
 
 function countLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
@@ -56,7 +49,7 @@ function StyleCard({
         CARD_SHADOW,
         { borderCurve: 'continuous', opacity: pressed ? 0.85 : 1 },
       ]}
-      className="flex-row items-center gap-4 rounded-[22px] border border-separator/40 bg-secondarySystemGroupedBackground p-4"
+      className="flex-row items-center gap-4 rounded-[22px] bg-secondarySystemGroupedBackground p-4"
     >
       <View
         style={{ borderCurve: 'continuous' }}
@@ -134,7 +127,7 @@ export default function MyStyleScreen() {
             testID="my-style-snippets"
             title="Snippets"
             detail={snippetsLoaded ? countLabel(snippetCount, 'snippet', 'snippets') : null}
-            description="Say a little, write a lot"
+            description="Save shortcuts for text you type often"
             art={<SnippetsArt />}
             href="/(tabs)/(dictionary)/snippets"
           />

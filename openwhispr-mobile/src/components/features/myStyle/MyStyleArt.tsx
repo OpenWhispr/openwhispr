@@ -100,28 +100,22 @@ export function SnippetsArt({ size = 68 }: ArtProps) {
   );
 }
 
-/** A dial with "Aa" at its centre: the tone OpenWhispr writes in. */
+/** A speech bubble over a slider: how you sound, set to taste. */
 export function StyleArt({ size = 68 }: ArtProps) {
   const { ink, paper } = usePalette();
   return (
     <Svg width={size} height={size} viewBox="0 0 64 64">
       <Path
-        d="M15.15 50.85L11.62 54.38M9 36H4M15.15 21.15l-3.53-3.53M30 15v-5M44.85 21.15l3.53-3.53"
-        stroke={BRAND}
-        strokeWidth={3}
-        strokeLinecap="round"
+        d="M17 7h30a9 9 0 0 1 9 9v10a9 9 0 0 1-9 9H25l-8 7v-7.4A9 9 0 0 1 8 26V16a9 9 0 0 1 9-9z"
+        fill={paper}
+        stroke={ink}
+        strokeWidth={2.2}
+        strokeLinejoin="round"
       />
-      <Path
-        d="M51 36h5M44.85 50.85l3.53 3.53"
-        stroke={LIGHT_BLUE}
-        strokeWidth={3}
-        strokeLinecap="round"
-      />
-      <Circle cx={30} cy={36} r={15} fill={paper} stroke={ink} strokeWidth={2.2} />
-      <SvgText x={30} y={40.5} fontSize={12} fontWeight="700" fill={ink} textAnchor="middle">
-        Aa
-      </SvgText>
-      <Circle cx={40.6} cy={25.4} r={3.2} fill={BRAND} />
+      <Path d="M17 17h30M17 25h19" stroke={LIGHT_BLUE} strokeWidth={3} strokeLinecap="round" />
+      <Path d="M10 53h44" stroke={LIGHT_BLUE} strokeWidth={3} strokeLinecap="round" />
+      <Path d="M10 53h28" stroke={BRAND} strokeWidth={3} strokeLinecap="round" />
+      <Circle cx={38} cy={53} r={5.5} fill={paper} stroke={ink} strokeWidth={2.2} />
     </Svg>
   );
 }

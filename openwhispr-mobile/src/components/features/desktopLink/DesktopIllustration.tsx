@@ -1,13 +1,6 @@
 import { View } from 'react-native';
 import { Text } from '@/components/ui/Text';
-
-const CARD_SHADOW = {
-  shadowColor: '#000000',
-  shadowOpacity: 0.12,
-  shadowRadius: 18,
-  shadowOffset: { width: 0, height: 8 },
-  elevation: 6,
-};
+import { CARD_SHADOW } from '@/components/ui/cardShadow';
 
 const WAVE_BARS = [6, 11, 16, 9, 13, 7];
 
@@ -41,7 +34,7 @@ function MeetingNotesCard() {
   return (
     <View
       style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
-      className="absolute bottom-0 right-0 w-[168px] gap-2 rounded-[16px] border border-separator/40 bg-secondarySystemGroupedBackground p-3"
+      className="absolute bottom-0 right-0 w-[168px] gap-2 rounded-[16px] bg-secondarySystemGroupedBackground p-3"
     >
       <View className="flex-row items-center gap-1.5">
         <View className="h-2 w-2 rounded-full bg-systemRed" />
@@ -74,9 +67,9 @@ export function DesktopIllustration() {
     >
       <View
         style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
-        className="mr-10 mt-2 overflow-hidden rounded-[18px] border border-separator/40 bg-secondarySystemGroupedBackground"
+        className="mr-10 mt-2 overflow-hidden rounded-[18px] bg-secondarySystemGroupedBackground"
       >
-        <View className="flex-row items-center gap-3 border-b border-separator/40 px-3.5 py-2.5">
+        <View className="flex-row items-center gap-3 border-b border-separator px-3.5 py-2.5">
           <WindowDots />
           <Text className="text-[12px] font-semibold text-secondaryLabel">New message</Text>
         </View>
@@ -87,7 +80,7 @@ export function DesktopIllustration() {
           <Text className="text-[12px] text-secondaryLabel">
             Subject: <Text className="text-[12px] text-label">Thursday</Text>
           </Text>
-          <View className="h-px bg-separator/40" />
+          <View className="h-px bg-separator" />
           <Text className="text-[13px] leading-5 text-label">
             Hi Priya, can we move the design sync to Thursday? I&apos;ll send the agenda tonight.
             <Text className="text-[13px] font-semibold text-link">|</Text>

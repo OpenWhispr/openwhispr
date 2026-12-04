@@ -4,7 +4,7 @@ import { Text } from '@/components/ui/Text';
 import { TabScreenHeader } from '@/components/ui/TabScreenHeader';
 import { GlassBackButton } from '@/components/ui/GlassBackButton';
 import { readableColumn } from '@/components/ui/readableColumn';
-import { HasNoteBadge } from '@/components/notes/ComingUpSection';
+import { CARD_SHADOW } from '@/components/ui/cardShadow';
 import { useOpenMeetingNote } from '@/hooks/useOpenMeetingNote';
 import { useTodaysMeetings, type TodaysMeeting } from '@/hooks/useTodaysMeetings';
 import { DEFAULT_MEETING_TITLE } from '@/lib/notes/meetingConstants';
@@ -49,6 +49,8 @@ function MeetingRow({
     <Pressable
       testID={`upcoming-meeting-${event.id}`}
       accessibilityRole="button"
+      accessibilityLabel={`${title}, ${formatMeetingStart(event)}, ${details}`}
+      accessibilityHint={meeting.noteId != null ? 'Opens its note' : 'Starts a note for it'}
       onPress={onPress}
       className="flex-row items-center gap-3 px-4 py-3 active:bg-tertiarySystemFill"
     >
@@ -59,12 +61,9 @@ function MeetingRow({
         {formatMeetingStart(event)}
       </Text>
       <View className="min-w-0 flex-1 gap-0.5">
-        <View className="flex-row items-center gap-2">
-          <Text numberOfLines={1} className="min-w-0 shrink text-[16px] font-medium text-label">
-            {title}
-          </Text>
-          {meeting.noteId != null ? <HasNoteBadge /> : null}
-        </View>
+        <Text numberOfLines={1} className="text-[16px] font-medium text-label">
+          {title}
+        </Text>
         <Text className="text-[13px] text-secondaryLabel">{details}</Text>
       </View>
       {next ? (
@@ -104,12 +103,12 @@ export default function UpcomingMeetingsScreen(): ReactElement {
         </Text>
         {meetings.length > 0 ? (
           <View
-            style={{ borderCurve: 'continuous' }}
+            style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
             className="overflow-hidden rounded-[18px] bg-secondarySystemGroupedBackground"
           >
             {byTime.map((meeting, index) => (
               <View key={meeting.event.id}>
-                {index > 0 ? <View className="ml-[92px] h-px bg-separator/50" /> : null}
+                {index > 0 ? <View className="ml-[92px] h-px bg-separator" /> : null}
                 <MeetingRow
                   meeting={meeting}
                   next={meeting === lead}
