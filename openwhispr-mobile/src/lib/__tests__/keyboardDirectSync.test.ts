@@ -21,6 +21,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 function inputs(overrides: Partial<KeyboardDirectInputs> = {}): KeyboardDirectInputs {
   return {
     settingEnabled: true,
+    pauseOtherAudio: false,
     userId: 'u1',
     hasSessionCookie: true,
     route: { provider: 'cloud', cleanupMode: 'openwhispr', cleanupUnavailable: false },
@@ -47,6 +48,14 @@ function inputs(overrides: Partial<KeyboardDirectInputs> = {}): KeyboardDirectIn
 }
 
 describe('buildKeyboardDirectConfig', () => {
+  it('carries the pause-audio choice only while the path is on', () => {
+    expect(buildKeyboardDirectConfig(inputs({ pauseOtherAudio: true })).pauseOtherAudio).toBe(true);
+    expect(
+      buildKeyboardDirectConfig(inputs({ pauseOtherAudio: true, settingEnabled: false }))
+        .pauseOtherAudio,
+    ).toBe(false);
+  });
+
   it('enables the path when every condition holds', () => {
     expect(buildKeyboardDirectConfig(inputs())).toEqual({
       version: 2,
@@ -67,6 +76,7 @@ describe('buildKeyboardDirectConfig', () => {
       snippets: [{ trigger: 'my email', replacement: 'a@b.co' }],
       translation: { enabled: false, prompt: '' },
       assistant: null,
+      pauseOtherAudio: false,
     });
   });
 

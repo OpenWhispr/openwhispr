@@ -166,6 +166,8 @@ final class Harness {
   var translationReads = 0
   /// The audio route's port types, as `readRoutePortTypes` reports them.
   var routePortTypes = ["Speaker"]
+  var otherAudioPlaying = false
+  var audioResumes = 0
   /// Runs after each `readTranslation`, to change the target between two reads.
   var afterTranslationRead: (() -> Void)?
   /// The App Group the capture-lease heartbeat is read from; nil reads as no meeting.
@@ -213,7 +215,9 @@ final class Harness {
       localTranscriber: transcriberAvailable ? transcriber : nil,
       isMeetingRecording: { [unowned self] in
         MeetingCaptureLease.isMeetingRecording(defaults: self.meetingDefaults, nowMs: self.clock.ms)
-      }
+      },
+      isOtherAudioPlaying: { [unowned self] in self.otherAudioPlaying },
+      resumeOtherAudio: { [unowned self] in self.audioResumes += 1 }
     ))
     machine.readDocumentID = { [unowned self] in self.documentID }
     machine.readContextBefore = { [unowned self] in self.contextBefore }
@@ -279,6 +283,7 @@ extension DirectDictationTests {
     machineHappyPath()
     machineStartTimeout()
     machineBluetoothStartWaitsLonger()
+    machineResumesPausedAudio()
     machineStartFailure()
     machineEligibleAgainAfterNewSnapshot()
     machineCapAtFiveMinutes()
@@ -1141,6 +1146,57 @@ extension DirectDictationTests {
     expect(h.capture.stopCount >= 1, true, "timeout: capture stopped")
     expect(h.dictation.isEligible, false, "timeout: path off")
     expect(h.files(), [], "timeout: no record left")
+  }
+
+  /// WebKit's capture pauses other audio and never tells it to resume, so the keyboard asks
+  /// once capture has ended, however it ended, and never while a take holds the microphone.
+  static func machineResumesPausedAudio() {
+    let delay = DirectAudioRoute.resumeOtherAudioDelay
+
+    let quiet = Harness()
+    defer { quiet.cleanup() }
+    quiet.record(seconds: 1)
+    quiet.dictation.cancel()
+    quiet.scheduler.advance(seconds: delay + 0.01)
+    expect(quiet.audioResumes, 0, "resume audio: nothing was playing, nothing to resume")
+
+    let h = Harness()
+    defer { h.cleanup() }
+    h.otherAudioPlaying = true
+    h.record(seconds: 1)
+    // The take paused it, so iOS no longer reports it playing.
+    h.otherAudioPlaying = false
+    h.scheduler.advance(seconds: delay + 0.01)
+    expect(h.audioResumes, 0, "resume audio: not while recording")
+    h.dictation.confirm()
+    expect(h.audioResumes, 0, "resume audio: not before WebKit lets go of its session")
+    h.scheduler.advance(seconds: delay + 0.01)
+    expect(h.audioResumes, 1, "resume audio: asked once the take stopped")
+    h.scheduler.advance(seconds: delay + 0.01)
+    expect(h.audioResumes, 1, "resume audio: asked once")
+
+    // A second take before the resume ran: the audio is still paused, and is resumed after it.
+    let again = Harness()
+    defer { again.cleanup() }
+    again.otherAudioPlaying = true
+    again.record(seconds: 1)
+    again.otherAudioPlaying = false
+    again.dictation.cancel()
+    again.record(seconds: 1)
+    again.scheduler.advance(seconds: delay + 0.01)
+    expect(again.audioResumes, 0, "resume audio: a new take holds the resume back")
+    again.dictation.cancel()
+    again.scheduler.advance(seconds: delay + 0.01)
+    expect(again.audioResumes, 1, "resume audio: after the second take")
+
+    // Capture that never starts ends the same way.
+    let failed = Harness()
+    defer { failed.cleanup() }
+    failed.otherAudioPlaying = true
+    failed.dictation.start()
+    failed.capture.ended("failed: NotAllowedError")
+    failed.scheduler.advance(seconds: delay + 0.01)
+    expect(failed.audioResumes, 1, "resume audio: after a failed start")
   }
 
   /// A Bluetooth link can take longer than the built-in mic to start, so a slow start there

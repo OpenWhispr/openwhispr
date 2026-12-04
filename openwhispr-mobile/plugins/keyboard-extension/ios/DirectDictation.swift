@@ -75,6 +75,11 @@ struct DirectDependencies {
   /// The app is recording a meeting (`MeetingCaptureLease`): a new take would take the
   /// microphone from it, so none starts. A take already running is left alone.
   var isMeetingRecording: () -> Bool = { false }
+  /// Another app's audio is playing (`AVAudioSession.isOtherAudioPlaying`).
+  var isOtherAudioPlaying: () -> Bool = { false }
+  /// Asks iOS to let the audio a take paused play again. WebKit ends its capture session
+  /// without telling the other app, which then stays paused.
+  var resumeOtherAudio: () -> Void = {}
 }
 
 /// A dictation the keyboard records and transcribes itself when the app isn't running: uploaded
@@ -170,6 +175,10 @@ final class DirectDictation {
   private var nextToken = 0
   private var startTimer: DirectCancellable?
   private var capTimer: DirectCancellable?
+  /// A take started while other audio played, so capture paused it. Kept until that audio has
+  /// been asked to resume: a second take right after the first finds it already paused.
+  private var pausedOtherAudio = false
+  private var resumeAudioTimer: DirectCancellable?
   private var inFlight: DirectCancellable?
   private var turnedOff = false
   private var configWhenTurnedOff: String?
@@ -252,6 +261,9 @@ final class DirectDictation {
   /// the same keyboard session must find the microphone ready.
   var isEligibleIgnoringTranslation: Bool { eligibleContext() != nil }
 
+  /// The snapshot lets a take pause other audio instead of handing off to the app.
+  var pausesOtherAudio: Bool { currentConfig()?.pausesOtherAudio ?? false }
+
   func start() {
     switch state {
     case .idle, .failed: break
@@ -318,6 +330,11 @@ final class DirectDictation {
       guard self?.job?.token == token else { return }
       self?.captureUnavailable()
     }
+    // Read before the microphone opens, which is what pauses it. A resume still waiting would
+    // interrupt this take, so it waits for the take to end.
+    resumeAudioTimer?.cancel()
+    resumeAudioTimer = nil
+    if deps.isOtherAudioPlaying() { pausedOtherAudio = true }
     deps.capture.start()
   }
 
@@ -560,12 +577,25 @@ final class DirectDictation {
   }
 
   private func captureEnded(_ reason: String) {
+    resumeOtherAudioSoon()
     // "stopped" is the echo of our own stop().
     guard reason != "stopped" else { return }
     switch state {
     case .starting: captureUnavailable()
     case .recording: finishRecording(upload: true)
     default: break
+    }
+  }
+
+  /// Every end of capture comes through `captureEnded`, our own stop included.
+  private func resumeOtherAudioSoon() {
+    guard pausedOtherAudio else { return }
+    resumeAudioTimer?.cancel()
+    resumeAudioTimer = deps.scheduler.after(DirectAudioRoute.resumeOtherAudioDelay) { [weak self] in
+      guard let self else { return }
+      self.resumeAudioTimer = nil
+      self.pausedOtherAudio = false
+      self.deps.resumeOtherAudio()
     }
   }
 

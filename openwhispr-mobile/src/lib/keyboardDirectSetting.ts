@@ -21,3 +21,12 @@ export function keyboardDirectDictationSupported(): boolean {
 export function keyboardDirectDictationEnabled(config: UserConfig | null): boolean {
   return keyboardDirectDictationSupported() && (config?.keyboardDirectDictation ?? true);
 }
+
+/**
+ * The keyboard may record while other audio plays, pausing it for the take and asking iOS to
+ * resume it afterwards. Off unless the user turned it on: the app's own recording, which the
+ * keyboard otherwise opens, plays along with the audio instead of pausing it.
+ */
+export function keyboardDirectPausesAudio(config: UserConfig | null): boolean {
+  return keyboardDirectDictationEnabled(config) && (config?.keyboardDirectPauseAudio ?? false);
+}

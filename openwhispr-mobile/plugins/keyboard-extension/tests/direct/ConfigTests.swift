@@ -42,6 +42,10 @@ extension DirectDictationTests {
     expect(DirectDictationConfig.decode(sparse)?.language == nil, true, "language optional")
     expect(DirectDictationConfig.decode(sparse)?.cleanup.toneApplies, false, "toneApplies defaults false")
     expect(DirectDictationConfig.decode(sparse)?.dictionary.prompt, "", "prompt defaults empty")
+    // Pausing other audio is the user's choice: absent or false keeps the handoff.
+    expect(config?.pausesOtherAudio, false, "pauseOtherAudio defaults false")
+    let pausing = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":true"#)
+    expect(DirectDictationConfig.decode(pausing)?.pausesOtherAudio, true, "pauseOtherAudio decodes")
     // Snapshots written before translation have no "translation": it decodes as off.
     expect(config?.translation, .init(enabled: false, prompt: ""), "translation missing decodes as off")
     expect(DirectDictationConfig.decode(sparse)?.translation, .init(enabled: false, prompt: ""), "sparse translation off")
