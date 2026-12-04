@@ -159,10 +159,6 @@
     "updatePaymentDescription": "Get back to unlimited Pro transcriptions.",
     "upgradeToPro": "Upgrade to Pro",
     "upgradeDescription": "Get unlimited transcriptions from as little as $8/month.",
-    "useApiKey": "Use your own API key",
-    "useApiKeyDescription": "Bring your own key for unlimited use.",
-    "switchToLocal": "Switch to local",
-    "switchToLocalDescription": "Offline transcription. No limits.",
     "rollingWeeklyLimit": "Rolling weekly limit"
   },
   "windowControls": {
@@ -695,7 +691,7 @@
     },
     "limit": {
       "weeklyTitle": "Weekly Cloud limit reached",
-      "weeklyDescription": "Your limit resets on a rolling basis. Upgrade to Pro or use your own API key for unlimited use."
+      "weeklyDescription": "Your limit resets on a rolling basis. Upgrade to Pro for unlimited use."
     },
     "accessibilityMissing": {
       "title": "Accessibility permissions needed",
@@ -3380,7 +3376,7 @@
           "wordsValue": "{{used}} / {{limit}} words",
           "wordsLeft": "{{remaining}} words left in the last 7 days",
           "rolling": "Counts the last 7 days. Local models and your own API keys are unlimited.",
-          "limitReached": "Limit reached. Local models and your own API keys still work.",
+          "limitReached": "Limit reached.",
           "cloudDictation": "Cloud dictation",
           "cloudMeetings": "Cloud meeting transcription",
           "meetingHoursValue": "{{used}} / {{limit}} hours",
@@ -3471,7 +3467,7 @@
           },
           "weeklyLimit": {
             "title": "Weekly limit reached",
-            "body": "Cloud transcription comes back as words from more than 7 days ago drop off. Local models and your own API keys still work."
+            "body": "Cloud transcription comes back as words from more than 7 days ago drop off."
           }
         },
         "details": {
@@ -3810,7 +3806,7 @@
     "settings": "Settings",
     "getHelp": "Get help",
     "limitReached": "Weekly Cloud limit reached",
-    "limitReachedDescription": "Upgrade to Pro or use your own API key for unlimited use.",
+    "limitReachedDescription": "Upgrade to Pro for unlimited use.",
     "viewPlans": "View Plans",
     "upgradeTitle": "Upgrade to Pro",
     "upgradeDescription": "Unlimited, more accurate, faster transcription.",

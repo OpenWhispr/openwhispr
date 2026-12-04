@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import { useAuth } from "../hooks/useAuth";
 import { useUsage } from "../hooks/useUsage";
 import { useBillingPortal } from "../hooks/useBillingPortal";
-import { useSettingsStore } from "../stores/settingsStore";
 
 interface UpgradePromptProps {
   open: boolean;
@@ -74,28 +73,6 @@ export default function UpgradePrompt({
               disabled={billingDisabled}
             />
           )}
-          <OptionCard
-            title={t("upgradePrompt.useApiKey")}
-            description={t("upgradePrompt.useApiKeyDescription")}
-            onClick={() => {
-              const s = useSettingsStore.getState();
-              s.setTranscriptionMode("providers");
-              s.setUseLocalWhisper(false);
-              s.setCloudTranscriptionMode("byok");
-              onOpenChange(false);
-            }}
-          />
-          <OptionCard
-            title={t("upgradePrompt.switchToLocal")}
-            description={t("upgradePrompt.switchToLocalDescription")}
-            onClick={() => {
-              const s = useSettingsStore.getState();
-              s.setTranscriptionMode("local");
-              s.setUseLocalWhisper(true);
-              s.setCloudTranscriptionMode("byok");
-              onOpenChange(false);
-            }}
-          />
         </div>
 
         <p className="text-xs text-muted-foreground/70 text-center">

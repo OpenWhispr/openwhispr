@@ -159,10 +159,6 @@
     "updatePaymentDescription": "Torna alle trascrizioni Pro illimitate.",
     "upgradeToPro": "Passa a Pro",
     "upgradeDescription": "Trascrizioni illimitate a partire da soli $8/mese.",
-    "useApiKey": "Usa la tua chiave API",
-    "useApiKeyDescription": "Porta la tua chiave per un uso illimitato.",
-    "switchToLocal": "Passa a locale",
-    "switchToLocalDescription": "Trascrizione offline. Nessun limite.",
     "rollingWeeklyLimit": "Limite settimanale progressivo"
   },
   "windowControls": {
@@ -695,7 +691,7 @@
     },
     "limit": {
       "weeklyTitle": "Limite cloud settimanale raggiunto",
-      "weeklyDescription": "Il limite si rinnova in modo progressivo. Passa a Pro o usa la tua chiave API per un uso illimitato."
+      "weeklyDescription": "Il limite si rinnova in modo progressivo. Passa a Pro per un uso illimitato."
     },
     "accessibilityMissing": {
       "title": "Autorizzazioni di accessibilità necessarie",
@@ -3287,7 +3283,7 @@
           "wordsValue": "{{used}} / {{limit}} parole",
           "wordsLeft": "Restano {{remaining}} parole negli ultimi 7 giorni",
           "rolling": "Conta gli ultimi 7 giorni. I modelli locali e le tue chiavi API sono illimitati.",
-          "limitReached": "Limite raggiunto. I modelli locali e le tue chiavi API funzionano ancora.",
+          "limitReached": "Limite raggiunto.",
           "cloudDictation": "Dettatura cloud",
           "cloudMeetings": "Trascrizione cloud delle riunioni",
           "meetingHoursValue": "{{used}} / {{limit}} ore",
@@ -3378,7 +3374,7 @@
           },
           "weeklyLimit": {
             "title": "Limite settimanale raggiunto",
-            "body": "La trascrizione cloud torna man mano che escono dal conteggio le parole di oltre 7 giorni fa. I modelli locali e le tue chiavi API funzionano ancora."
+            "body": "La trascrizione cloud torna man mano che escono dal conteggio le parole di oltre 7 giorni fa."
           }
         },
         "details": {
@@ -5004,7 +5000,7 @@
     "settings": "Impostazioni",
     "getHelp": "Aiuto",
     "limitReached": "Limite cloud settimanale raggiunto",
-    "limitReachedDescription": "Passa a Pro o usa la tua chiave API per un uso illimitato.",
+    "limitReachedDescription": "Passa a Pro per un uso illimitato.",
     "viewPlans": "Vedi i piani",
     "upgradeTitle": "Passa a Pro",
     "upgradeDescription": "Trascrizione illimitata, più precisa e più veloce.",

@@ -159,10 +159,6 @@
     "updatePaymentDescription": "Vuelve a las transcripciones Pro ilimitadas.",
     "upgradeToPro": "Mejorar a Pro",
     "upgradeDescription": "Transcripciones ilimitadas desde solo $8/mes.",
-    "useApiKey": "Usa tu propia clave API",
-    "useApiKeyDescription": "Trae tu propia clave para uso ilimitado.",
-    "switchToLocal": "Cambiar a local",
-    "switchToLocalDescription": "Transcripción sin conexión. Sin límites.",
     "rollingWeeklyLimit": "Límite semanal móvil"
   },
   "windowControls": {
@@ -695,7 +691,7 @@
     },
     "limit": {
       "weeklyTitle": "Límite semanal de la nube alcanzado",
-      "weeklyDescription": "Tu límite se restablece de forma continua. Mejora a Pro o usa tu propia clave API para uso ilimitado."
+      "weeklyDescription": "Tu límite se restablece de forma continua. Mejora a Pro para uso ilimitado."
     },
     "accessibilityMissing": {
       "title": "Se necesitan permisos de accesibilidad",
@@ -3339,7 +3335,7 @@
           "wordsValue": "{{used}} / {{limit}} palabras",
           "wordsLeft": "Quedan {{remaining}} palabras en los últimos 7 días",
           "rolling": "Cuenta los últimos 7 días. Los modelos locales y tus propias claves de API son ilimitados.",
-          "limitReached": "Límite alcanzado. Los modelos locales y tus propias claves de API siguen funcionando.",
+          "limitReached": "Límite alcanzado.",
           "cloudDictation": "Transcripción de dictado en la nube",
           "cloudMeetings": "Transcripción de reuniones en la nube",
           "meetingHoursValue": "{{used}} / {{limit}} h",
@@ -3430,7 +3426,7 @@
           },
           "weeklyLimit": {
             "title": "Límite semanal alcanzado",
-            "body": "La transcripción en la nube vuelve a medida que salen las palabras de hace más de 7 días. Los modelos locales y tus propias claves de API siguen funcionando."
+            "body": "La transcripción en la nube vuelve a medida que salen las palabras de hace más de 7 días."
           }
         },
         "details": {
@@ -5056,7 +5052,7 @@
     "settings": "Configuración",
     "getHelp": "Ayuda",
     "limitReached": "Límite semanal de la nube alcanzado",
-    "limitReachedDescription": "Mejora a Pro o usa tu propia clave API para uso ilimitado.",
+    "limitReachedDescription": "Mejora a Pro para uso ilimitado.",
     "viewPlans": "Ver planes",
     "upgradeTitle": "Mejorar a Pro",
     "upgradeDescription": "Transcripción ilimitada, más precisa y más rápida.",

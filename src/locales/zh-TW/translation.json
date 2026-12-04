@@ -159,10 +159,6 @@
     "updatePaymentDescription": "恢復無限制的 Pro 轉錄。",
     "upgradeToPro": "升級至 Pro",
     "upgradeDescription": "無限轉錄，每月最低 $8 起。",
-    "useApiKey": "使用你自己的 API Key",
-    "useApiKeyDescription": "自備金鑰，無限使用。",
-    "switchToLocal": "切換至本機模式",
-    "switchToLocalDescription": "離線轉錄，無任何限制。",
     "rollingWeeklyLimit": "滾動式每週額度"
   },
   "windowControls": {
@@ -695,7 +691,7 @@
     },
     "limit": {
       "weeklyTitle": "已達本週雲端上限",
-      "weeklyDescription": "你的額度為滾動式重置。升級至 Pro 或使用自己的 API Key 即可無限使用。"
+      "weeklyDescription": "你的額度為滾動式重置。升級至 Pro 即可無限使用。"
     },
     "accessibilityMissing": {
       "title": "需要輔助使用權限",
@@ -3286,7 +3282,7 @@
           "wordsValue": "{{used}} / {{limit}} 個字詞",
           "wordsLeft": "過去 7 天還剩 {{remaining}} 個字詞",
           "rolling": "以過去 7 天計算。本機模型和您自己的 API 金鑰不受限制。",
-          "limitReached": "已達上限。本機模型和您自己的 API 金鑰仍可使用。",
+          "limitReached": "已達上限。",
           "cloudDictation": "雲端聽寫",
           "cloudMeetings": "雲端會議轉錄",
           "meetingHoursValue": "{{used}} / {{limit}} 小時",
@@ -3377,7 +3373,7 @@
           },
           "weeklyLimit": {
             "title": "已達每週上限",
-            "body": "隨著 7 天前的字詞移出統計，雲端轉錄會逐步恢復。本機模型和您自己的 API 金鑰仍可使用。"
+            "body": "隨著 7 天前的字詞移出統計，雲端轉錄會逐步恢復。"
           }
         },
         "details": {
@@ -4982,7 +4978,7 @@
     "settings": "設定",
     "getHelp": "說明",
     "limitReached": "已達本週雲端上限",
-    "limitReachedDescription": "升級至 Pro 或使用自己的 API Key 即可無限使用。",
+    "limitReachedDescription": "升級至 Pro 即可無限使用。",
     "viewPlans": "查看方案",
     "upgradeTitle": "升級至 Pro",
     "upgradeDescription": "無限量、更準確、更快速的轉錄。",
