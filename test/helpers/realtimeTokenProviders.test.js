@@ -17,6 +17,7 @@ const deps = (overrides = {}) => ({
     getAssemblyAIKey: () => "aai-key",
     getGeminiKey: () => "gm-key",
     getElevenlabsKey: () => "xi-key",
+    getSonioxKey: () => "sx-key",
     ...overrides.environmentManager,
   },
   proxyFetch: overrides.proxyFetch || (async () => jsonResponse(200, { token: "aai-token" })),
@@ -494,4 +495,41 @@ test("ElevenLabs credentials are read only for a meeting", async () => {
     );
   }
   assert.equal(reads, 0);
+});
+
+test("soniox uses the saved key without cloud minting and throws NO_API when missing", async () => {
+  const { fetchRealtimeTokenForProvider } = await load();
+  let minted = 0;
+  const counting = deps({
+    postServerToken: async () => {
+      minted++;
+      return { token: "server-token" };
+    },
+  });
+  assert.equal(
+    await fetchRealtimeTokenForProvider("soniox-realtime", counting, {
+      mode: "byok",
+      purpose: "dictation",
+    }),
+    "sx-key"
+  );
+  assert.deepEqual(
+    await fetchRealtimeTokenForProvider(
+      "soniox-realtime",
+      counting,
+      { mode: "byok", purpose: "dictation" },
+      { streams: 2 }
+    ),
+    ["sx-key", "sx-key"]
+  );
+  assert.equal(minted, 0, "OpenWhispr Cloud never mints for Soniox");
+
+  await assert.rejects(
+    fetchRealtimeTokenForProvider(
+      "soniox-realtime",
+      deps({ environmentManager: { getSonioxKey: () => "" } }),
+      { mode: "byok", purpose: "dictation" }
+    ),
+    (err) => err.code === "NO_API" && /Soniox API key configured/.test(err.message)
+  );
 });

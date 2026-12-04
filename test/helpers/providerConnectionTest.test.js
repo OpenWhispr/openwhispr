@@ -1304,3 +1304,52 @@ test("ElevenLabs recognizes missing-file validation, quota and legacy key refusa
     );
   }
 });
+
+test("Soniox checks GET /v1/models with a Bearer key and classifies auth, billing, and model responses", async () => {
+  const request = resolveProviderRequest({ provider: "soniox", apiKey: "sx-secret" });
+  assert.equal(request.endpoint, "https://api.soniox.com/v1/models");
+  assert.equal(request.headers.Authorization, "Bearer sx-secret");
+  assert.equal(request.redirect, "error");
+
+  const ok = await testProviderConnection(
+    { provider: "soniox", apiKey: "sx-secret", model: "stt-rt-v6" },
+    async () => jsonResponse(200, { models: [{ id: "stt-rt-v6" }] })
+  );
+  assert.deepEqual(ok, { success: true });
+
+  const missingModel = await testProviderConnection(
+    { provider: "soniox", apiKey: "sx-secret", model: "stt-rt-unknown" },
+    async () => jsonResponse(200, { models: [{ id: "stt-rt-v6" }] })
+  );
+  assert.equal(missingModel.success, false);
+  assert.equal(missingModel.errorCode, "modelNotFound");
+
+  for (const status of [401, 403]) {
+    const refused = await testProviderConnection(
+      { provider: "soniox", apiKey: "bad", model: "stt-rt-v6" },
+      async () => jsonResponse(status, { error: "unauthorized" })
+    );
+    assert.equal(refused.success, false);
+    assert.equal(refused.errorCode, "credentialsRejected");
+    assert.equal(refused.status, status);
+  }
+
+  const billing = await testProviderConnection(
+    { provider: "soniox", apiKey: "sx-secret", model: "stt-rt-v6" },
+    async () => jsonResponse(402, { error: "payment required" })
+  );
+  assert.equal(billing.success, false);
+  assert.equal(billing.errorCode, "providerStatus");
+  assert.equal(billing.status, 402);
+  assert.ok(!billing.unverified);
+
+  for (const status of [429, 503]) {
+    const transient = await testProviderConnection(
+      { provider: "soniox", apiKey: "sx-secret", model: "stt-rt-v6" },
+      async () => jsonResponse(status, {})
+    );
+    assert.equal(transient.success, false);
+    assert.equal(transient.errorCode, "providerStatus");
+    assert.equal(transient.unverified, true);
+  }
+});

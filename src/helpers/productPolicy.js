@@ -1,7 +1,12 @@
 const rules = require("../stores/policyRules.ts");
 
 // These authenticate with saved credentials whatever the mode says.
-const SAVED_KEY_PROVIDERS = new Set(["corti-realtime", "tinfoil-realtime", "elevenlabs-realtime"]);
+const SAVED_KEY_PROVIDERS = new Set([
+  "corti-realtime",
+  "tinfoil-realtime",
+  "elevenlabs-realtime",
+  "soniox-realtime",
+]);
 
 // A verdict still on its way for an identity nothing says is managed (no
 // device policy, no server calling the policy unresolvable) restricts no

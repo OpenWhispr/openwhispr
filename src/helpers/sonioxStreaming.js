@@ -1,5 +1,11 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { providerError, providerHttpError, PROVIDER_ERROR_CODES } = require("./providerHttpErrors");
+const {
+  closedBeforeReady,
+  connectTimeoutError,
+  tagWebSocketError,
+} = require("./streamingCloseError");
 
 const SONIOX_WS_URL = "wss://stt-rt.soniox.com/transcribe-websocket";
 const DEFAULT_MODEL = "stt-rt-v6";
@@ -8,13 +14,68 @@ const FINALIZE_TIMEOUT_MS = 3000;
 // Soniox closes a socket that hears nothing for 20 s.
 const KEEPALIVE_INTERVAL_MS = 5000;
 const COLD_START_BUFFER_MAX = 3 * 16000 * 2; // 3 seconds of 16-bit PCM at 16kHz
+// Soniox caps the start message's context object at 8,000 tokens (~10,000 chars)
+// and rejects larger payloads with invalid_request. Keep serialized JSON well below.
+const MAX_CONTEXT_JSON_CHARS = 8000;
+const MAX_ERROR_BODY_BYTES = 8192;
+const ALLOWED_KEEP_ALIVE_SECONDS = new Set([0, 30, 60, 120, 300]);
+const CONTROL_CHARS_RE = /[\r\n\u2028\u2029\0]+/g;
+
+function normalizeSonioxKeepAliveSeconds(value) {
+  const seconds = Number(value);
+  return ALLOWED_KEEP_ALIVE_SECONDS.has(seconds) ? seconds : 0;
+}
 
 // "vi, en" → ["vi", "en"]. The dictation language (when not auto) leads.
 function sonioxLanguageHints(language, hintsText) {
-  const codes = [language, ...String(hintsText || "").split(/[\s,;]+/)]
+  const sanitized = String(hintsText || "").replace(CONTROL_CHARS_RE, " ");
+  const codes = [language, ...sanitized.split(/[\s,;]+/)]
     .map((code) => (typeof code === "string" ? code.trim().toLowerCase().split("-")[0] : ""))
     .filter((code) => /^[a-z]{2,3}$/.test(code));
   return [...new Set(codes)];
+}
+
+// Normalize, deduplicate, and bound context.terms so a large custom dictionary
+// never exceeds Soniox's ~10,000-char / 8,000-token context limit.
+function sonioxContextTerms(terms) {
+  if (!Array.isArray(terms) || terms.length === 0) return [];
+  const seen = new Set();
+  const out = [];
+  // Length of `{"terms":[]}` is 12 chars.
+  let usedChars = 12;
+  for (const raw of terms) {
+    if (typeof raw !== "string") continue;
+    const clean = raw.replace(CONTROL_CHARS_RE, " ").trim();
+    if (!clean) continue;
+    const key = clean.normalize("NFC").toLowerCase();
+    if (seen.has(key)) continue;
+    const serializedLen = JSON.stringify(clean).length;
+    const added = serializedLen + (out.length > 0 ? 1 : 0);
+    if (usedChars + added > MAX_CONTEXT_JSON_CHARS) continue;
+    seen.add(key);
+    out.push(clean);
+    usedChars += added;
+    if (usedChars + 4 > MAX_CONTEXT_JSON_CHARS) break;
+  }
+  return out;
+}
+
+function normalizeSonioxStatus(code) {
+  if (Number.isInteger(code) && code >= 100 && code < 600) return code;
+  const parsed = Number(code);
+  if (Number.isInteger(parsed) && parsed >= 100 && parsed < 600) return parsed;
+  return 0;
+}
+
+function classifySonioxError({ status, body, headers, model }) {
+  return providerHttpError({
+    provider: "Soniox",
+    status: normalizeSonioxStatus(status),
+    body,
+    headers,
+    model,
+    surface: "transcription",
+  });
 }
 
 // Never sets `translation`: the transcript stays in the languages spoken.
@@ -27,7 +88,8 @@ function buildConfigMessage({ model, languageHints, terms }) {
     enable_language_identification: true,
   };
   if (languageHints?.length) config.language_hints = languageHints;
-  if (terms?.length) config.context = { terms };
+  const contextTerms = sonioxContextTerms(terms);
+  if (contextTerms.length) config.context = { terms: contextTerms };
   return config;
 }
 
@@ -74,6 +136,8 @@ class SonioxStreaming {
     this.ws = null;
     this.isConnected = false;
     this.model = DEFAULT_MODEL;
+    this.failure = null;
+    this.finalPromise = null;
     this.finalTexts = [];
     this.audioBytesSent = 0;
     this.finalizedBytes = 0;
@@ -83,10 +147,12 @@ class SonioxStreaming {
     this.keepAliveTimer = null;
     this.lastSentAt = 0;
     this.disconnecting = false;
+    this._cancelConnect = null;
     this.onPartialTranscript = null;
     this.onFinalTranscript = null;
     this.onError = null;
     this.onSessionEnd = null;
+    this.onClose = null;
   }
 
   // Frames offered before the socket opens are held, then sent in order.
@@ -102,7 +168,17 @@ class SonioxStreaming {
   }
 
   async connect({ apiKey, model, languageHints, terms } = {}) {
-    if (!apiKey) throw new Error("Soniox API key is required");
+    if (!apiKey) {
+      throw providerError(PROVIDER_ERROR_CODES.KEY_MISSING, {
+        provider: "Soniox",
+        surface: "transcription",
+      });
+    }
+    if (this.disconnecting) {
+      throw Object.assign(new Error("Soniox connection cancelled"), {
+        code: "TRANSCRIPTION_CANCELLED",
+      });
+    }
     this.model = model || DEFAULT_MODEL;
     this.beginConnecting();
     const config = buildConfigMessage({ model: this.model, languageHints, terms });
@@ -111,7 +187,7 @@ class SonioxStreaming {
       {
         model: config.model,
         languageHints: config.language_hints,
-        contextTerms: terms?.length || 0,
+        contextTerms: config.context?.terms.length || 0,
       },
       "streaming"
     );
@@ -121,6 +197,7 @@ class SonioxStreaming {
       const settle = (error) => {
         if (settled) return;
         settled = true;
+        this._cancelConnect = null;
         clearTimeout(timer);
         if (error) {
           this.cleanup();
@@ -129,16 +206,24 @@ class SonioxStreaming {
           resolve();
         }
       };
-      const timer = setTimeout(
-        () => settle(new Error("Soniox WebSocket connection timeout")),
-        WEBSOCKET_TIMEOUT_MS
-      );
+      this._cancelConnect = () =>
+        settle(
+          Object.assign(new Error("Soniox connection cancelled"), {
+            code: "TRANSCRIPTION_CANCELLED",
+          })
+        );
+      const timer = setTimeout(() => {
+        const error = connectTimeoutError("Soniox WebSocket connection timeout");
+        this.failure = error;
+        settle(error);
+      }, WEBSOCKET_TIMEOUT_MS);
+      timer.unref?.();
       // The key rides on the handshake; `api_key` in the config is refused from 15 Jan 2027.
       const ws = new WebSocket(this.url, { headers: { Authorization: `Bearer ${apiKey}` } });
       this.ws = ws;
 
       ws.on("open", () => {
-        if (this.ws !== ws) return;
+        if (this.ws !== ws || this.disconnecting) return;
         ws.send(JSON.stringify(config));
         this.isConnected = true;
         this.lastSentAt = Date.now();
@@ -147,14 +232,45 @@ class SonioxStreaming {
         settle();
       });
       ws.on("message", (data) => {
-        if (this.ws === ws) this.handleMessage(data);
+        if (this.ws === ws && !this.disconnecting) this.handleMessage(data);
+      });
+      ws.on("unexpected-response", (_request, response) => {
+        if (this.ws !== ws || this.disconnecting) return;
+        let body = "";
+        let done = false;
+        const refuse = () => {
+          if (done) return;
+          done = true;
+          const error = classifySonioxError({
+            status: response.statusCode,
+            body,
+            headers: response.headers,
+            model: this.model,
+          });
+          this.failure = error;
+          settle(error);
+        };
+        response.on("error", refuse);
+        response.setEncoding?.("utf8");
+        response.on("data", (chunk) => {
+          if (done) return;
+          body += chunk.slice(0, MAX_ERROR_BODY_BYTES - body.length);
+          if (body.length >= MAX_ERROR_BODY_BYTES) refuse();
+        });
+        response.on("end", refuse);
       });
       ws.on("error", (error) => {
-        debugLogger.error("Soniox WebSocket error", { error: error.message }, "streaming");
-        if (!settled) return settle(error);
-        if (this.ws !== ws) return;
-        this.rejectFinalize(error);
-        this.onError?.(error);
+        if (this.ws !== ws || this.disconnecting) return;
+        const tagged = tagWebSocketError(error);
+        debugLogger.error("Soniox WebSocket error", { error: tagged.message }, "streaming");
+        if (!settled) {
+          this.failure = tagged;
+          return settle(tagged);
+        }
+        this.failure = tagged;
+        this.rejectFinalize(tagged);
+        this.cleanup();
+        this.onError?.(tagged);
       });
       ws.on("close", (code, reason) => {
         debugLogger.debug(
@@ -162,12 +278,22 @@ class SonioxStreaming {
           { code, reason: reason?.toString() },
           "streaming"
         );
-        if (!settled)
-          return settle(new Error(`Soniox WebSocket closed before ready (code: ${code})`));
+        if (this.disconnecting) return;
+        if (!settled) {
+          const error = closedBeforeReady(
+            `Soniox WebSocket closed before ready (code: ${code})`,
+            code
+          );
+          this.failure = error;
+          return settle(error);
+        }
         if (this.ws !== ws) return;
         const wasConnected = this.isConnected;
+        this.failure =
+          this.failure ||
+          closedBeforeReady(`Soniox WebSocket closed unexpectedly (code: ${code})`, code);
         this.cleanup();
-        if (wasConnected && !this.disconnecting) {
+        if (wasConnected) {
           this.onSessionEnd?.({ text: this.getFullTranscript() });
         }
       });
@@ -184,13 +310,19 @@ class SonioxStreaming {
     }
 
     if (res.error_code) {
+      const error = classifySonioxError({
+        status: res.error_code,
+        body: res.error_message || JSON.stringify(res),
+        model: this.model,
+      });
       debugLogger.error(
         "Soniox error response",
-        { code: res.error_code, message: res.error_message },
+        { code: res.error_code, message: error.technicalDetails?.underlyingError },
         "streaming"
       );
-      const error = new Error(`Soniox error ${res.error_code}: ${res.error_message}`);
+      this.failure = error;
       this.rejectFinalize(error);
+      this.cleanup();
       this.onError?.(error);
       return;
     }
@@ -203,7 +335,7 @@ class SonioxStreaming {
         finished = true;
         continue;
       }
-      if (!token.text || token.text === "<end>" || token.text === "�") continue;
+      if (!token.text || token.text === "<end>" || token.text === "\uFFFD") continue;
       if (token.is_final) {
         this.finalTexts.push(token.text);
         newFinal = true;
@@ -240,6 +372,7 @@ class SonioxStreaming {
   }
 
   sendAudio(pcmBuffer) {
+    if (this.disconnecting || this.failure) return false;
     if (this.isConnected && this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(pcmBuffer);
       this.audioBytesSent += pcmBuffer.length;
@@ -258,6 +391,7 @@ class SonioxStreaming {
   // Resolves with the whole transcript once Soniox answers `<fin>`: every word
   // spoken so far is final.
   finalize() {
+    if (this.failure) return Promise.reject(this.failure);
     if (this.finalizeWaiter) return this.finalizeWaiter.promise;
     if (!this.isConnected || this.ws?.readyState !== WebSocket.OPEN) {
       return Promise.reject(new Error("Soniox stream is not connected"));
@@ -275,6 +409,7 @@ class SonioxStreaming {
       FINALIZE_TIMEOUT_MS
     );
     this.finalizeWaiter = waiter;
+    this.finalPromise = waiter.promise;
     this.ws.send(JSON.stringify({ type: "finalize" }));
     this.lastSentAt = Date.now();
     return waiter.promise;
@@ -300,6 +435,7 @@ class SonioxStreaming {
         debugLogger.debug("Soniox keep-alive failed", { error: err.message }, "streaming");
       }
     }, KEEPALIVE_INTERVAL_MS);
+    this.keepAliveTimer.unref?.();
   }
 
   stopKeepAlive() {
@@ -310,6 +446,14 @@ class SonioxStreaming {
   // `commit: false` drops whatever is still in flight (a cancel or a replaced session).
   async disconnect({ commit = true } = {}) {
     this.disconnecting = true;
+    if (this._cancelConnect) {
+      this._cancelConnect();
+      return {
+        text: this.getFullTranscript(),
+        model: this.model,
+        audioBytesSent: this.audioBytesSent,
+      };
+    }
     if (commit && this.audioBytesSent > this.finalizedBytes) {
       await this.finalize().catch((err) =>
         debugLogger.debug(
@@ -345,16 +489,24 @@ class SonioxStreaming {
     this.pendingAudioBytes = 0;
     if (ws) {
       try {
-        ws.close();
+        if (ws.readyState === WebSocket.CONNECTING || this.failure) ws.terminate();
+        else ws.close();
       } catch {
         // already closed
       }
     }
+    const onClose = this.onClose;
+    this.onClose = null;
+    onClose?.();
   }
 }
 
 module.exports = SonioxStreaming;
 module.exports.removeFillers = removeFillers;
 module.exports.sonioxLanguageHints = sonioxLanguageHints;
+module.exports.sonioxContextTerms = sonioxContextTerms;
+module.exports.normalizeSonioxKeepAliveSeconds = normalizeSonioxKeepAliveSeconds;
 module.exports.buildConfigMessage = buildConfigMessage;
+module.exports.classifySonioxError = classifySonioxError;
 module.exports.SONIOX_DEFAULT_MODEL = DEFAULT_MODEL;
+module.exports.SONIOX_MAX_CONTEXT_JSON_CHARS = MAX_CONTEXT_JSON_CHARS;
