@@ -67,6 +67,9 @@ function privateDirIn(systemTemp) {
   if (!verifyPrivateDir(dir, true)) {
     dir = fs.mkdtempSync(`${named}-`);
     if (!verifyPrivateDir(dir, true)) {
+      try {
+        fs.rmdirSync(dir);
+      } catch {}
       throw new Error("Could not create a private temporary directory.");
     }
   }

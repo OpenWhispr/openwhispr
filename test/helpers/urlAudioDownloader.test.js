@@ -1265,6 +1265,10 @@ test(
     const staleDraft = make(privateTemp, "ow-voice-draft-8-abcdef12.webm");
     const staleLegacyDraft = make(systemTemp, "ow-voice-draft-9-abcdef12.webm");
     const freshDraft = make(previousRun, "ow-voice-draft-10-abcdef12.webm", false);
+    const staleUpload = make(privateTemp, "ow-upload-1700000000000-abcdef12.mp3");
+    const staleLegacyUpload = make(systemTemp, "ow-upload-1700000000001-abcdef12.mp3");
+    const freshUpload = make(previousRun, "ow-upload-1700000000002-abcdef12.mp3", false);
+    const otherUpload = make(privateTemp, "ow-upload-notes.mp3");
     const otherRecording = make(privateTemp, "ow-voice-draft-notes.webm");
     const otherFile = make(previousRun, "notes.txt");
     const unrelated = make(systemTemp, "something-else.pcm");
@@ -1282,6 +1286,10 @@ test(
     assert.equal(fs.existsSync(staleDraft), false);
     assert.equal(fs.existsSync(staleLegacyDraft), false);
     assert.equal(fs.existsSync(freshDraft), true);
+    assert.equal(fs.existsSync(staleUpload), false);
+    assert.equal(fs.existsSync(staleLegacyUpload), false);
+    assert.equal(fs.existsSync(freshUpload), true);
+    assert.equal(fs.existsSync(otherUpload), true);
     assert.equal(fs.existsSync(otherRecording), true);
     assert.equal(fs.existsSync(otherFile), true);
     assert.equal(fs.existsSync(unrelated), true);
@@ -1412,6 +1420,9 @@ test(
     const file = path.join(systemTemp, "whisper-input-1700000000000.webm");
     fs.writeFileSync(file, "audio");
     fs.utimesSync(file, old, old);
+    const upload = path.join(systemTemp, "ow-upload-1700000000000-abcdef12.mp3");
+    fs.writeFileSync(upload, "audio");
+    fs.utimesSync(upload, old, old);
     const chunks = path.join(systemTemp, "ow-chunks-1700000000000-abcdef12");
     fs.mkdirSync(chunks);
     fs.utimesSync(chunks, old, old);
@@ -1422,6 +1433,7 @@ test(
     downloader.sweepStaleTempArtifacts();
 
     assert.equal(fs.existsSync(file), true);
+    assert.equal(fs.existsSync(upload), true);
     assert.equal(fs.existsSync(chunks), true);
   }
 );

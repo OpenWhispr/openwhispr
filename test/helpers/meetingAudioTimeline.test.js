@@ -212,6 +212,66 @@ test("a spool error preserves live audio, discards the partial file and resets a
   assert.equal((await stop()).diarizationPcmPath, run.spools[1].spoolPath);
 });
 
+test("a late chunk arriving while finishMeetingPcm is ending does not error or delete the meeting PCM", async () => {
+  const run = harness();
+  const removed = [];
+  const streamErrors = [];
+  const ctx = run.context;
+  let releaseFinal;
+  let endingStream;
+  ctx.fs.unlink = (name) => removed.push(name);
+  ctx.fs.createWriteStream = (spoolPath, options) => {
+    run.spools.push({ spoolPath, options });
+    const stream = new Writable({
+      write(buffer, _encoding, done) {
+        run.pcm.push(buffer);
+        done();
+      },
+      final(done) {
+        releaseFinal = done;
+      },
+    });
+    stream.path = spoolPath;
+    stream.on("error", (error) => streamErrors.push(error));
+    endingStream = stream;
+    return stream;
+  };
+  Object.assign(ctx, {
+    ...require("../../src/helpers/meetingDiarizationInput"),
+    meetingMicDiarizationStartedAt: null,
+    meetingMicDiarizationStream: null,
+    meetingDiarizationSegments: [],
+    meetingRetractedMicSegments: [],
+  });
+  const stop = vm.runInContext(
+    `${section("const finishMeetingPcm =", "const attachMeetingStreamingHandlers =")}
+     captureMeetingDiarizationState`,
+    ctx
+  );
+  await run.start();
+  run.at(1000);
+  run.chunk(100);
+
+  const pendingStop = stop();
+  assert.equal(ctx.meetingDiarizationStream, null);
+  assert.equal(endingStream.writableEnded, true);
+  assert.equal(typeof releaseFinal, "function");
+
+  // A late chunk arrives via the capture callback and even a direct writeMeetingPcm
+  // call against the ending stream must not emit ERR_STREAM_WRITE_AFTER_END.
+  run.at(1100);
+  run.chunk(100);
+  vm.runInContext("writeMeetingPcm", ctx)(endingStream, Buffer.alloc(4800, 1), 1100, false);
+
+  releaseFinal();
+  const state = await pendingStop;
+
+  assert.deepEqual(streamErrors, []);
+  assert.deepEqual(removed, []);
+  assert.equal(run.spools.length, 1);
+  assert.equal(state.diarizationPcmPath, run.spools[0].spoolPath);
+});
+
 test("a backlog of separate PCM reads preserves the sample timeline and an actual preceding gap", () => {
   const {
     createMeetingCaptureClock,

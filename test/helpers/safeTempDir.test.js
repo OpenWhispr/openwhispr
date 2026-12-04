@@ -167,3 +167,22 @@ test(
     assert.equal(modeOf(recovered), 0o700);
   }
 );
+
+test("an unusable mkdtemp fallback directory is removed before throwing", posixOnly, (t) => {
+  const { systemTemp, getSafeTempDir } = withSystemTemp(t, 0o1777);
+  const planted = path.join(systemTemp, `openwhispr-${process.getuid()}`);
+  fs.mkdirSync(planted);
+  fs.chmodSync(planted, 0o777);
+  const realMkdtemp = fs.mkdtempSync;
+  let createdFallback = null;
+  t.mock.method(fs, "mkdtempSync", (prefix) => {
+    createdFallback = realMkdtemp(prefix);
+    fs.chmodSync(createdFallback, 0o777);
+    return createdFallback;
+  });
+
+  assert.throws(getSafeTempDir, /Could not create a private temporary directory/);
+  assert.ok(createdFallback);
+  assert.equal(fs.existsSync(createdFallback), false);
+  assert.deepEqual(fs.readdirSync(systemTemp), [path.basename(planted)]);
+});

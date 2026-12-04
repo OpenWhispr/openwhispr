@@ -2081,7 +2081,9 @@ test("wl-copy takes the text on stdin, never as an argument", async (t) => {
   const wlCopyCalls = [];
   const spawnSync = linuxClipboardToolsSpawnSync(new Set(["wl-copy"]));
   const manager = loadLinuxPasteManager(t, [], (command, args = [], options = {}) => {
-    if (command === "wl-copy") wlCopyCalls.push({ args, input: options.input });
+    if (command === "wl-copy") {
+      wlCopyCalls.push({ args, input: options.input, stdio: options.stdio });
+    }
     return spawnSync(command, args);
   });
   const longText = "x".repeat(128 * 1024);
@@ -2092,12 +2094,13 @@ test("wl-copy takes the text on stdin, never as an argument", async (t) => {
     manager._writeClipboardTextAll("selection capture");
   });
 
+  const stdio = ["pipe", "ignore", "ignore"];
   assert.deepEqual(wlCopyCalls, [
-    { args: ["--type", "text/plain"], input: "short" },
-    { args: ["--primary", "--type", "text/plain"], input: "short" },
-    { args: ["--type", "text/plain"], input: longText },
-    { args: ["--primary", "--type", "text/plain"], input: longText },
-    { args: ["--type", "text/plain"], input: "selection capture" },
+    { args: ["--type", "text/plain"], input: "short", stdio },
+    { args: ["--primary", "--type", "text/plain"], input: "short", stdio },
+    { args: ["--type", "text/plain"], input: longText, stdio },
+    { args: ["--primary", "--type", "text/plain"], input: longText, stdio },
+    { args: ["--type", "text/plain"], input: "selection capture", stdio },
   ]);
 });
 

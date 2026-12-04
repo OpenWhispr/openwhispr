@@ -902,17 +902,14 @@ class ParakeetManager {
         throw new Error(`Extracted model is missing required files: ${missing.join(", ")}`);
       }
 
-      await removeExtractDir(extractDir);
-
       debugLogger.info("Parakeet model extracted", { modelName, targetDir });
-    } catch (error) {
+    } finally {
       await removeExtractDir(extractDir).catch((cleanupError) => {
         debugLogger.warn("Could not remove parakeet extract directory", {
           extractDir,
           error: cleanupError.message,
         });
       });
-      throw error;
     }
   }
 

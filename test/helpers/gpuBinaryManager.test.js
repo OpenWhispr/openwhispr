@@ -16,7 +16,7 @@ require.cache[require.resolve("electron")] = {
   exports: { app: { getPath: () => userDataDir } },
 };
 require.cache[require.resolve("../../src/helpers/safeTempDir.js")] = {
-  exports: { getSafeTempDir: () => tempDir },
+  exports: { getSafeTempDir: () => (state.getSafeTempDir ? state.getSafeTempDir() : tempDir) },
 };
 
 // Pin to linux-x64 so asset-config resolution behaves identically on any host
@@ -134,6 +134,7 @@ test.beforeEach(() => {
   userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "gpuBinaryManager-user-"));
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "gpuBinaryManager-tmp-"));
   state.release = null;
+  state.getSafeTempDir = null;
   state.fetchedUrls = [];
   state.downloads = [];
   state.extractDirs = [];
@@ -352,6 +353,34 @@ test("cleanup on failure: archive and extract dir removed, next download can sta
     fs.writeFileSync(path.join(destDir, "libcublas.so.12"), "cublas");
     fs.writeFileSync(path.join(destDir, "libcublasLt.so.12"), "cublasLt");
   };
+  await manager.download();
+  assert.equal(manager.isDownloaded(), true);
+});
+
+test("cleanup on failure: getSafeTempDir error clears downloading state so next download succeeds", async () => {
+  state.release = makeRelease("whisper-server-linux-x64-cuda.zip");
+  state.extractedFiles = {
+    "whisper-server-linux-x64-cuda": "binary",
+    "libcudart.so.12": "cudart",
+    "libcublas.so.12": "cublas",
+    "libcublasLt.so.12": "cublasLt",
+  };
+  state.getSafeTempDir = () => {
+    throw new Error("Could not create a private temporary directory.");
+  };
+
+  const manager = cudaManagerWithoutDigestPin();
+  await assert.rejects(() => manager.download(), {
+    message: /Could not create a private temporary directory/,
+  });
+  assert.equal(manager.isDownloading(), false);
+  assert.equal(manager._downloadSignal, null);
+  assert.deepEqual(await manager.cancelDownload(), {
+    success: false,
+    error: "No active download to cancel",
+  });
+
+  state.getSafeTempDir = null;
   await manager.download();
   assert.equal(manager.isDownloaded(), true);
 });

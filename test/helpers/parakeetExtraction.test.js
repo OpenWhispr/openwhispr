@@ -12,7 +12,7 @@ const { createRequire } = require("node:module");
 const MODEL = "parakeet-tdt-110m-en";
 const MODEL_FILES = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"];
 
-function loadParakeetManager() {
+function loadParakeetManager(warnings = []) {
   const file = path.resolve(__dirname, "../../src/helpers/parakeet.js");
   const realRequire = createRequire(file);
   const module = { exports: {} };
@@ -22,7 +22,15 @@ function loadParakeetManager() {
       require(name) {
         if (name === "./downloadUtils") return {};
         if (name === "./parakeetServer") return class {};
-        if (name === "./debugLogger") return { debug() {}, info() {}, warn() {} };
+        if (name === "./debugLogger") {
+          return {
+            debug() {},
+            info() {},
+            warn(message, meta) {
+              warnings.push({ message, meta });
+            },
+          };
+        }
         if (name === "./modelDirUtils" || name === "./parakeetCapability") return {};
         return realRequire(name);
       },
@@ -58,10 +66,11 @@ function setup(t) {
     Buffer.from(require("../fixtures/model-archives.json").valid, "base64")
   );
 
-  const ParakeetManager = loadParakeetManager();
+  const warnings = [];
+  const ParakeetManager = loadParakeetManager(warnings);
   const manager = new ParakeetManager();
   manager.getModelsDir = () => modelsDir;
-  return { manager, modelsDir, outside, archivePath };
+  return { manager, modelsDir, outside, archivePath, warnings };
 }
 
 function walkDirs(dir) {
@@ -183,4 +192,33 @@ test("the JavaScript fallback starts from an empty directory, not from what tar 
   assert.ok(fs.lstatSync(path.join(extractDir, "root")).isDirectory());
   assert.equal(fs.statSync(path.join(extractDir, "root/encoder.onnx")).size, 5);
   assert.deepEqual(fs.readdirSync(outside), [".bashrc"]);
+});
+
+test("a locked emptied extract directory warns instead of failing an installed model", async (t) => {
+  const { manager, modelsDir, archivePath, warnings } = setup(t);
+  const extractDir = path.join(modelsDir, `temp-extract-${MODEL}`);
+  const realRm = fs.promises.rm.bind(fs.promises);
+  let extracted = false;
+
+  manager._runSystemTar = async (_archivePath, dir) => {
+    writeModel(dir);
+    extracted = true;
+  };
+  t.mock.method(fs.promises, "rm", async (target, options) => {
+    if (extracted && target === extractDir) {
+      throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+    }
+    return realRm(target, options);
+  });
+
+  await manager._extractModel(archivePath, MODEL, { extractDir: "root" });
+
+  assert.deepEqual(fs.readdirSync(path.join(modelsDir, MODEL)).sort(), [...MODEL_FILES].sort());
+  assert.ok(
+    warnings.some(
+      (entry) =>
+        entry.message === "Could not remove parakeet extract directory" &&
+        entry.meta?.extractDir === extractDir
+    )
+  );
 });

@@ -11215,13 +11215,15 @@ class IPCHandlers {
       const systemAudioHeard = meetingSystemAudioHeard;
       const diarizationSegments = meetingDiarizationSegments;
       const retractedSegments = meetingRetractedMicSegments;
-      if (meetingDiarizationStream) {
-        systemPcmPath = await finishMeetingPcm(meetingDiarizationStream);
-        meetingDiarizationStream = null;
+      const systemStream = meetingDiarizationStream;
+      const micStream = meetingMicDiarizationStream;
+      meetingDiarizationStream = null;
+      meetingMicDiarizationStream = null;
+      if (systemStream) {
+        systemPcmPath = await finishMeetingPcm(systemStream);
       }
-      if (meetingMicDiarizationStream) {
-        micPcmPath = await finishMeetingPcm(meetingMicDiarizationStream);
-        meetingMicDiarizationStream = null;
+      if (micStream) {
+        micPcmPath = await finishMeetingPcm(micStream);
       }
       meetingDiarizationStartedAt = null;
       meetingMicDiarizationStartedAt = null;
@@ -13984,7 +13986,7 @@ class IPCHandlers {
           meetingClockByPcm.set(stream, createMeetingCaptureClock());
         meetingClockByPcm.get(stream).append(buffer, capturedAt);
       }
-      if (!stream.destroyed) stream.write(buffer);
+      if (!stream.destroyed && !stream.writableEnded) stream.write(buffer);
     };
 
     const discardMeetingPcm = async (stream) => {

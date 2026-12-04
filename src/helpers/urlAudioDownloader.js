@@ -774,6 +774,7 @@ function sweepStaleTempArtifacts(maxAgeMs = 24 * 60 * 60 * 1000) {
           !chunkDir &&
           !f.startsWith("ow-url-") &&
           !f.startsWith("ow-diarize-") &&
+          !/^ow-upload-\d+-[0-9a-f]{8}\.mp3$/.test(f) &&
           !(sweepDrafts && /^ow-voice-draft-\d+-[0-9a-f]{8}\.webm$/.test(f)) &&
           !(posix && LEGACY_AUDIO_FILES.some((pattern) => pattern.test(f)))
         )
