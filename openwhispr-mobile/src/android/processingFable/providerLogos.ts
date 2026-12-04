@@ -1,6 +1,7 @@
 /**
  * The desktop app's provider marks (src/assets/icons/providers/), inlined for react-native-svg.
- * Generated from those files; titles, styles and empty layers removed.
+ * Generated from those files; titles, styles and empty layers removed. The ElevenLabs mark was
+ * added by hand.
  */
 export const PROVIDER_LOGOS = {
   openai:

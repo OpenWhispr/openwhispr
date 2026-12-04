@@ -78,8 +78,9 @@ export const TASK_TITLE = {
 } as const;
 
 /**
- * The Provider field's list (picker B, Josh 3 Dec): one card ordered by reach, from the keys that
- * run the most tasks to the fewest, then the custom server on its own card.
+ * The Provider field's list (picker B, Josh 3 Dec): one card with the speech keys first, from the
+ * ones that run the most tasks to the fewest, then text-only OpenRouter, then the custom server on
+ * its own card.
  */
 export const SOURCE_LIST: { providers: Source[]; own: Source } = {
   providers: ['openai', 'gemini', 'groq', 'deepgram', 'assemblyai', 'elevenlabs', 'openrouter'],
@@ -103,7 +104,10 @@ export function sourceCanRun(source: string, task: SheetTask): boolean {
   return providerCanRun(source, task);
 }
 
-/** The tasks a provider can run, in task order (5 OpenAI, 4 Groq, 3 Deepgram/AssemblyAI, 2 OpenRouter). */
+/**
+ * The tasks a provider can run, in task order (6 OpenAI, 5 Gemini/Groq, 3 Deepgram/AssemblyAI/
+ * OpenRouter, 2 ElevenLabs).
+ */
 export function sourceTasks(source: Source): SheetTask[] {
   return SHEET_TASKS.filter((task) => sourceCanRun(source, task));
 }
