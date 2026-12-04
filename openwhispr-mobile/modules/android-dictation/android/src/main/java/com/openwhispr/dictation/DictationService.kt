@@ -95,9 +95,14 @@ class DictationService : Service() {
   private var stopping = false
   private var dragging = false
   private var retryKept = false
-  /** The own-key failure whose take waits through a visit to the app (BubbleMenuPolicy.waitsForKey). */
+  /** The own-key failure whose take waits while the person fixes the key (BubbleMenuPolicy.waitsForKey). */
   private var keyTake: StatusMessage? = null
-  /** The app opened while [keyTake] waited: offer it again once the person leaves the app. */
+  /**
+   * The app has opened since [keyTake] failed: the take rests, with no tab, and the bubble follows
+   * the text box as usual until a box gets focus outside the app, where it offers the take with Retry.
+   */
+  private var keyTakeResting = false
+  /** Offer the resting take in the next text box outside the app: set by each visit to the app. */
   private var offerKeyTake = false
   /** Saved text the user hasn't opened yet: a glass dot on the bubble. */
   private var unseen = false
@@ -252,7 +257,7 @@ class DictationService : Service() {
     typing = value; keyboardTop = top; focusedField = if (value) field else null; searchField = value && search
     systemField = value && system
     // The menu kept open stays where the finger is; closing it places the bubble again.
-    if (state == BubbleState.READY && !dragging && !keepMenu) place()
+    if ((state == BubbleState.READY || keyTakeResting) && !dragging && !keepMenu) place()
     if (focused) wake() else updateShrink()
     updateVisibility()
     face?.warning = InsertionService.instance == null
@@ -286,7 +291,8 @@ class DictationService : Service() {
     if (tab.currentLabel == words) tab.hide()
   }
   fun updateVisibility() {
-    val busy = state != BubbleState.READY || stopping
+    // A resting own-key take keeps the bubble where it is when idle: beside a text box.
+    val busy = (state != BubbleState.READY || stopping) && !keyTakeResting
     checkLayer()
     val appInFront = appVisible && !practiceVisible
     if (appInFront) {
@@ -296,7 +302,7 @@ class DictationService : Service() {
       if (state == BubbleState.PROCESSING) { deliver("onCancel"); setState(BubbleState.READY) }
       // Dismiss, so a recording the bubble parked for Retry is deleted rather than left behind; a take
       // the person's own key refused waits while they fix the key.
-      if (state == BubbleState.RETRY) { if (keyTake != null) offerKeyTake = true else dismiss() }
+      if (state == BubbleState.RETRY) { if (keyTake != null) { keyTakeResting = true; offerKeyTake = true } else dismiss() }
       if (state == BubbleState.RECOVER) setState(BubbleState.READY)
       // Home shows the saved text, so it has been seen.
       if (unseen) { unseen = false; face?.unseen = false }
@@ -315,9 +321,10 @@ class DictationService : Service() {
           else -> "policy"
         })
     }
-    if (!appInFront && offerKeyTake && state == BubbleState.RETRY) {
+    // Offered in a text box outside the app, so Retry types into the box the person is in.
+    if (offerKeyTake && !appVisible && typing && state == BubbleState.RETRY) {
       offerKeyTake = false
-      keyTake?.let { message -> handler.post { if (state == BubbleState.RETRY) showTab(message, again = true) } }
+      handler.post { val message = keyTake; if (message != null && state == BubbleState.RETRY && !appVisible) showTab(message, again = true) }
     }
     if (!visible && dragging) endDrag()
     if (!visible) { closeMenu(); if (tab.showing) tab.hide(false); learnedTab?.hide(false) }
@@ -328,7 +335,7 @@ class DictationService : Service() {
    * and back in the app layer afterwards (BubblePolicy.overlayLayer).
    */
   private fun syncLayer() {
-    val busy = state != BubbleState.READY || stopping
+    val busy = (state != BubbleState.READY || stopping) && !keyTakeResting
     val accessibility = InsertionService.instance
     val locked = !power.isInteractive || keyguard.isKeyguardLocked
     val next = BubblePolicy.overlayLayer(overlays.layer, accessibility != null, locked, typing && systemField, busy, touched || dragging)
@@ -561,7 +568,7 @@ class DictationService : Service() {
     // A new dictation takes the bubble's place; the learned tab goes at once.
     if (value != BubbleState.READY) learnedTab?.hide(false)
     state = value
-    if (value != BubbleState.RETRY) { keyTake = null; offerKeyTake = false }
+    if (value != BubbleState.RETRY) { keyTake = null; keyTakeResting = false; offerKeyTake = false }
     if (value != BubbleState.PROCESSING && tab.showing && previous == BubbleState.PROCESSING && !offering(value)) tab.hide()
     when (value) {
       BubbleState.LISTENING -> { tab.hide(); face?.badge = mode; face?.show(BubbleFace.Look.LISTENING); popCancel() }
@@ -591,7 +598,10 @@ class DictationService : Service() {
 
   // Status tab -------------------------------------------------------------------------------
 
-  /** [again]: back from the app with a take the person's own key refused, so the action is Retry. */
+  /**
+   * [again]: back from the app with a take the person's own key refused, so the action is Retry. Left
+   * alone, that tab goes and the take rests until the next visit to the app offers it again.
+   */
   private fun showTab(message: StatusMessage, again: Boolean = false) {
     val (label, offer) = words(message)
     val action = if (again) getString(R.string.ow_bubble_retry) else offer
@@ -602,7 +612,7 @@ class DictationService : Service() {
     }
     tab.show(TabMessage(label, action, run, onLabel = if (message == StatusMessage.SAVED) run else null,
       leaves = message != StatusMessage.STILL_WRITING, holdMs = BubbleMenuPolicy.holdFor(message)),
-      bubbleRect(), dockRight) { tabGone(message) }
+      bubbleRect(), dockRight) { if (!again) tabGone(message) }
   }
   private fun words(message: StatusMessage): Pair<String, String?> = when (message) {
     StatusMessage.STILL_WRITING -> getString(R.string.ow_status_still_writing) to null
@@ -658,12 +668,13 @@ class DictationService : Service() {
   private fun fail(message: StatusMessage) {
     why = message.wire
     keyTake = message.takeIf { BubbleMenuPolicy.waitsForKey(it) }
+    keyTakeResting = false; offerKeyTake = false
     setState(BubbleState.RETRY)
     face?.shake(dp(4f))
     face?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
     handler.postDelayed({ face?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }, 90)
     // The tab slides out once the shake has started (board D: 200 ms in).
-    handler.postDelayed({ if (state == BubbleState.RETRY) showTab(message) }, 200)
+    handler.postDelayed({ if (state == BubbleState.RETRY && !(appVisible && !practiceVisible)) showTab(message) }, 200)
   }
 
   // Gestures ---------------------------------------------------------------------------------
