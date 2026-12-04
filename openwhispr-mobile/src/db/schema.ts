@@ -256,6 +256,7 @@ export const googleCalendarAccounts = sqliteTable(
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
     googleSubject: text('google_subject').notNull(),
+    ownerUserId: text('owner_user_id'),
     email: text('email'),
     displayName: text('display_name'),
     grantedScopes: text('granted_scopes'),
@@ -340,6 +341,10 @@ export const googleCalendarEvents = sqliteTable(
     attendeesJson: text('attendees_json'),
     updated: text('updated'),
     htmlLink: text('html_link'),
+    // Google's eventType ('default', 'focusTime', 'outOfOffice', …) and transparency ('opaque',
+    // 'transparent'). Null on rows synced before they were kept; those count as meetings.
+    eventType: text('event_type'),
+    transparency: text('transparency'),
     createdAt: text('created_at').default(sql`(datetime('now'))`),
     updatedAt: text('updated_at').default(sql`(datetime('now'))`),
   },

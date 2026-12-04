@@ -177,6 +177,7 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
     CREATE TABLE google_calendar_accounts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       google_subject TEXT NOT NULL,
+      owner_user_id TEXT,
       email TEXT,
       display_name TEXT,
       granted_scopes TEXT,
@@ -227,6 +228,8 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       attendees_json TEXT,
       updated TEXT,
       html_link TEXT,
+      event_type TEXT,
+      transparency TEXT,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     );

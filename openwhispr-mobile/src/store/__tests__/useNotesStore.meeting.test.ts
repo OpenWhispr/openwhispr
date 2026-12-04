@@ -416,6 +416,150 @@ describe('createMeetingNote', () => {
   });
 });
 
+describe('meeting notes from Coming up', () => {
+  const unrecorded = {
+    id: 11,
+    noteType: 'meeting',
+    transcriptionStatus: 'idle',
+    deletedAt: null,
+    calendarEventId: JSON.stringify({ calendarId: 'primary', eventId: 'review' }),
+    spaceId: 1,
+    isPrivate: 0,
+  };
+
+  it('creates a calendar meeting note without starting a recording', () => {
+    const note = useNotesStore.getState().createCalendarMeetingNote({
+      calendarEventId: 'calendar-event-context',
+      title: 'Design review',
+      participants: [],
+    });
+
+    expect(note.id).toBe(7);
+    expect(notesRepository.createNote).toHaveBeenCalledWith('Design review', '', 2);
+    expect(notesRepository.updateNoteMeta).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ noteType: 'meeting' }),
+    );
+    expect(notesRepository.updateNoteCalendarContext).toHaveBeenCalledWith(7, {
+      calendarEventId: 'calendar-event-context',
+      participants: '[]',
+    });
+    expect(notesRepository.setTranscriptionStatus).not.toHaveBeenCalled();
+  });
+
+  it('starts recording into an unrecorded meeting note', () => {
+    const stored = { ...unrecorded };
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue(stored);
+    (notesRepository.getTranscriptionStatus as jest.Mock).mockReturnValue('idle');
+
+    const note = useNotesStore
+      .getState()
+      .beginMeetingInNote(11, { expectedSpeakerCount: 4, diarizationEnabled: false });
+
+    expect(note).toBe(stored);
+    expect(notesRepository.createNote).not.toHaveBeenCalled();
+    expect(notesRepository.updateNoteMeta).toHaveBeenCalledWith(11, {
+      diarizationEnabled: 0,
+      expectedSpeakerCount: 4,
+    });
+    expect(notesRepository.setTranscriptionStatus).toHaveBeenCalledWith(11, 'recording');
+  });
+
+  it('refuses a note that is gone, not a meeting, or already recorded', () => {
+    const begin = (): unknown => useNotesStore.getState().beginMeetingInNote(11, {});
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue(null);
+    expect(begin()).toBeNull();
+
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 11,
+      noteType: 'personal',
+      deletedAt: null,
+    });
+    expect(begin()).toBeNull();
+
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      ...unrecorded,
+      transcriptionStatus: 'done',
+    });
+    expect(begin()).toBeNull();
+
+    expect(notesRepository.setTranscriptionStatus).not.toHaveBeenCalled();
+  });
+
+  it('makes a note made in Cloud mode private when it is recorded in Private mode', () => {
+    mockProcessingModeState.activeMode = 'private';
+    const stored = { ...unrecorded };
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue(stored);
+    (notesRepository.setNotePrivacy as jest.Mock).mockImplementationOnce(() => {
+      stored.isPrivate = 1;
+    });
+    (notesRepository.getTranscriptionStatus as jest.Mock).mockReturnValue('idle');
+
+    expect(useNotesStore.getState().beginMeetingInNote(11, {})?.isPrivate).toBe(1);
+
+    expect(notesRepository.setNotePrivacy).toHaveBeenCalledWith(11, true);
+    expect(notesRepository.setTranscriptionStatus).toHaveBeenCalledWith(11, 'recording');
+  });
+
+  it('refuses to start if the local privacy write fails', () => {
+    mockProcessingModeState.activeMode = 'private';
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue(unrecorded);
+    (notesRepository.setNotePrivacy as jest.Mock).mockImplementationOnce(() => {
+      throw new Error('SQLite busy');
+    });
+    expect(useNotesStore.getState().beginMeetingInNote(11, {})).toBeNull();
+    expect(notesRepository.updateNoteMeta).not.toHaveBeenCalled();
+    expect(notesRepository.setTranscriptionStatus).not.toHaveBeenCalled();
+  });
+
+  it('never starts cloud recording on a private note', () => {
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({ ...unrecorded, isPrivate: 1 });
+    expect(
+      useNotesStore.getState().beginMeetingInNote(11, { diarizationEnabled: false }),
+    ).toBeNull();
+    expect(notesRepository.setTranscriptionStatus).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ownerUserId: 'someone-else', spaceId: 3 },
+    { remoteId: 'r1', ownerUserId: null, spaceId: 3 },
+    { sourceFile: 'file:///recording.wav' },
+    { transcript: 'saved transcript' },
+    { calendarEventId: 'desktop-event-id' },
+    { conflictServerNote: '{}' },
+  ])('rejects an ineligible note at start (%j)', (changes) => {
+    mockAuthState.user = signedInUser;
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({ ...unrecorded, ...changes });
+    expect(useNotesStore.getState().beginMeetingInNote(11, {})).toBeNull();
+    expect(notesRepository.setTranscriptionStatus).not.toHaveBeenCalled();
+  });
+
+  it('refuses an idle note with transcript segments added since the prompt opened', () => {
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue(unrecorded);
+    (notesRepository.getSegments as jest.Mock).mockReturnValueOnce([{ text: 'Saved elsewhere' }]);
+    expect(useNotesStore.getState().beginMeetingInNote(11, {})).toBeNull();
+    expect(notesRepository.setTranscriptionStatus).not.toHaveBeenCalled();
+  });
+
+  it('refuses a team space note in Private mode and leaves a note alone in Cloud mode', () => {
+    mockAuthState.user = signedInUser;
+    (notesRepository.getTranscriptionStatus as jest.Mock).mockReturnValue('idle');
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      ...unrecorded,
+      remoteId: 'r1',
+      ownerUserId: signedInUser.id,
+      spaceId: 3,
+    });
+    mockProcessingModeState.activeMode = 'private';
+    expect(useNotesStore.getState().beginMeetingInNote(11, {})).toBeNull();
+    expect(notesRepository.setTranscriptionStatus).not.toHaveBeenCalled();
+
+    mockProcessingModeState.activeMode = 'cloud';
+    expect(useNotesStore.getState().beginMeetingInNote(11, {})).not.toBeNull();
+    expect(notesRepository.setNotePrivacy).not.toHaveBeenCalled();
+  });
+});
+
 describe('transitionStatus (guarded boundary)', () => {
   it('throws on an illegal jump and never writes', () => {
     (notesRepository.getTranscriptionStatus as jest.Mock).mockReturnValue('idle');

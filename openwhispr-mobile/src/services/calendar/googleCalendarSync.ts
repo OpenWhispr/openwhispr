@@ -154,6 +154,8 @@ export function normalizeCalendarEvent(
     attendees: normalizeCalendarParticipants(event),
     updated: event.updated ?? null,
     htmlLink: event.htmlLink ?? null,
+    eventType: event.eventType ?? null,
+    transparency: event.transparency ?? null,
   };
 }
 

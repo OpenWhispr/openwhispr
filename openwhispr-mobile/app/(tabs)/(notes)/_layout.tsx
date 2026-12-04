@@ -8,6 +8,8 @@ export default function NotesLayout() {
     <Stack screenOptions={{ ...glassStackOptions, contentStyle }}>
       <Stack.Screen name="index" options={{ headerShown: false }} />
       <Stack.Screen name="notes" options={{ headerShown: false }} />
+      <Stack.Screen name="search" options={{ headerShown: false, animation: 'fade' }} />
+      <Stack.Screen name="upcoming" options={{ headerShown: false }} />
       <Stack.Screen name="[id]" options={customHeaderStackOptions} />
       <Stack.Screen name="actions" options={{ title: 'Actions', headerLargeTitle: false }} />
       <Stack.Screen

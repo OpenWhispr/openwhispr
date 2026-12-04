@@ -1,4 +1,4 @@
-import { calendarRepository } from '@/data/calendarRepository';
+import { calendarRepository, getCalendarRepository } from '@/data/calendarRepository';
 import type { CalendarRepository, GoogleCalendarAccount } from '@/data/calendarTypes';
 import {
   deleteGoogleCalendarTokens,
@@ -24,9 +24,12 @@ export async function connectGoogleCalendarAccount(
   input: ExchangeGoogleCalendarCodeInput,
   deps: GoogleCalendarServiceDeps = {},
 ): Promise<GoogleCalendarAccount> {
-  const repo = deps.repo ?? calendarRepository;
+  const repo = deps.repo ?? getCalendarRepository();
   try {
     const { identity, tokens } = await exchangeGoogleCalendarCode(input);
+    if (!deps.repo && getCalendarRepository() !== repo) {
+      throw new Error('Account changed. Connect Google Calendar again.');
+    }
     const account = repo.upsertAccount({
       googleSubject: identity.sub,
       email: identity.email ?? null,
