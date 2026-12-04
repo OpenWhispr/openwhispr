@@ -1,4 +1,5 @@
 import type { WebSocketLike } from '@/android/transcription/createRealtimeMeetingWs';
+import { MEETING_PAUSE_MS } from '@/android/transcription/meetingSessionSettings';
 
 /** Where one finished line sits in the meeting WAV, and the provider's speaker if it sent one. */
 export interface LineSpan {
@@ -17,8 +18,8 @@ type Factory = (url: string, protocols: string[]) => WebSocketLike;
 const defaultFactory: Factory = (url, protocols) =>
   new WebSocket(url, protocols) as unknown as WebSocketLike;
 
-// OpenAI's server VAD closes a turn after 800 ms of silence; a line with no timings ends about then.
-const VAD_TAIL_MS = 800;
+// OpenAI's server VAD closes a meeting turn after MEETING_PAUSE_MS of silence; a line with no timings ends about then.
+const VAD_TAIL_MS = MEETING_PAUSE_MS;
 const MS_PER_CHARACTER = 65;
 const MIN_ESTIMATE_MS = 1000;
 const MAX_ESTIMATE_MS = 15000;

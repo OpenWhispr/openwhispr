@@ -16,6 +16,10 @@ import type {
 import { assemblyAiLiveSocket, assemblyAiStreamingToken } from './assemblyai';
 import { deepgramLiveSocket } from './deepgram';
 import { requestJson } from './http';
+import {
+  MEETING_PAUSE_MS,
+  MEETING_SPEECH_THRESHOLD,
+} from '@/android/transcription/meetingSessionSettings';
 // Deepgram and AssemblyAI take files through their own clients, registered here.
 import './register';
 
@@ -81,7 +85,7 @@ async function keyFor(provider: LiveProviderId): Promise<string> {
   return credential.apiKey;
 }
 
-/** Mints an OpenAI Realtime client secret on the phone, configured as OpenWhispr's server does. */
+/** Mints an OpenAI Realtime client secret on the phone, set up for a meeting from the start. */
 async function openAiClientSecret(apiKey: string, model: string, language?: string) {
   const { value } = (await requestJson(
     'OpenAI',
@@ -96,11 +100,13 @@ async function openAiClientSecret(apiKey: string, model: string, language?: stri
             input: {
               format: { type: 'audio/pcm', rate: SAMPLE_RATE },
               transcription: { model, ...(language && language !== 'auto' ? { language } : {}) },
-              noise_reduction: { type: 'far_field' },
+              // A meeting's own settings (meetingSessionSettings.ts): no noise reduction, which
+              // erased the quieter voices before OpenAI heard them.
+              noise_reduction: null,
               turn_detection: {
                 type: 'server_vad',
-                threshold: 0.3,
-                silence_duration_ms: 800,
+                threshold: MEETING_SPEECH_THRESHOLD,
+                silence_duration_ms: MEETING_PAUSE_MS,
                 prefix_padding_ms: 500,
               },
             },
