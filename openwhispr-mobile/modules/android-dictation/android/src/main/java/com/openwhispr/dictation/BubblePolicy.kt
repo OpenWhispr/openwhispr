@@ -138,6 +138,21 @@ object BubblePolicy {
   /** Only a focused, editable field that isn't a password can take dictation. */
   fun canDictate(editable: Boolean, password: Boolean) = editable && !password
 
+  /** How far below a focused container that isn't a text box the service looks for one, and how many nodes it reads. */
+  const val CONTAINED_FIELD_DEPTH = 3
+  const val CONTAINED_FIELD_NODES = 64
+
+  /**
+   * Which of the text boxes found inside a focused container takes the dictation, by index, or null. Samsung
+   * Notes reports its note body (SpenComposerWrapper) as a focused ScrollView, with the text box a virtual
+   * EditText inside it that isn't marked focused, so the input-focused node alone never reads as a text box.
+   * Only an unambiguous box counts: the one marked focused, else the only one there is.
+   */
+  fun containedField(focused: List<Boolean>): Int? {
+    focused.indexOf(true).takeIf { it >= 0 && focused.count { it } == 1 }?.let { return it }
+    return if (focused.size == 1) 0 else null
+  }
+
   /** A released bubble settles on the edge its centre is nearest to. */
   fun dockRight(centerX: Float, screenWidth: Int) = centerX >= screenWidth / 2f
 

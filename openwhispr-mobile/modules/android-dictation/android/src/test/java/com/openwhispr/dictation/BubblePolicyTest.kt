@@ -38,6 +38,16 @@ class BubblePolicyTest {
     assertFalse(BubblePolicy.canDictate(editable = false, password = false))
   }
 
+  @Test fun aFocusedContainerTakesDictationThroughTheOneTextBoxInsideIt() {
+    // Samsung Notes: the focused ScrollView holds one EditText that isn't marked focused.
+    assertEquals(0, BubblePolicy.containedField(listOf(false)))
+    assertEquals(1, BubblePolicy.containedField(listOf(false, true, false)))
+    assertNull(BubblePolicy.containedField(emptyList()))
+    // Two boxes and no telling which one the keyboard types into: none.
+    assertNull(BubblePolicy.containedField(listOf(false, false)))
+    assertNull(BubblePolicy.containedField(listOf(true, true)))
+  }
+
   @Test fun releasedBubbleSettlesOnTheNearestEdge() {
     assertTrue(BubblePolicy.dockRight(700f, 1080))
     assertFalse(BubblePolicy.dockRight(300f, 1080))

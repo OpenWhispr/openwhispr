@@ -100,4 +100,19 @@ class InsertionPlanTest {
   @Test fun aReplacedSelectionGetsNoLeadingSpace() {
     assertEquals(Insertion("Hifriend", 8), InsertionPlan.plan("Hiyou", 2, 5, "Hiyou", 2, 5, "friend"))
   }
+
+  @Test fun pasteOnlyForAFieldThatTakesPasteButNotSetText() {
+    // Samsung Notes' note body lists paste but not set-text.
+    assertEquals(InsertMethod.PASTE, InsertionPlan.method(setText = false, paste = true))
+    assertEquals(InsertMethod.SET_TEXT, InsertionPlan.method(setText = true, paste = true))
+    assertEquals(InsertMethod.SET_TEXT, InsertionPlan.method(setText = true, paste = false))
+    assertEquals(InsertMethod.SET_TEXT, InsertionPlan.method(setText = false, paste = false))
+  }
+
+  @Test fun aPasteCarriesOnlyTheDictatedWordsWithTheirLeadingSpace() {
+    val atCaret = InsertionPlan.plan("Hello", 5, 5, "Hello", 5, 5, "world")!!
+    assertEquals(" world", InsertionPlan.pasted(atCaret, 5))
+    val overSelection = InsertionPlan.plan("Hiyou", 2, 5, "Hiyou", 2, 5, "friend")!!
+    assertEquals("friend", InsertionPlan.pasted(overSelection, 2))
+  }
 }

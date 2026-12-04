@@ -3,6 +3,8 @@ package com.openwhispr.dictation
 /** What a finished dictation writes into the field it was started in. */
 data class Insertion(val text: String, val cursor: Int)
 
+enum class InsertMethod(val wire: String) { SET_TEXT("set_text"), PASTE("paste") }
+
 /** A field's own text and selection, with any placeholder it shows read as empty. */
 data class Field(val text: String, val start: Int, val end: Int)
 
@@ -55,6 +57,22 @@ object InsertionPlan {
   }
 
   private fun squash(text: String) = text.filterNot { it.isWhitespace() }
+
+  /**
+   * How the words go into the field: set its text, or paste them at the caret. Paste only for a field that
+   * takes paste but not set-text (Samsung Notes' note body), so a field is never written twice by trying
+   * one after the other; a field that lists neither is asked to set its text, as always.
+   */
+  fun method(setText: Boolean, paste: Boolean) = if (paste && !setText) InsertMethod.PASTE else InsertMethod.SET_TEXT
+
+  /**
+   * When the service reads a field after writing to it, in ms after the write and then after each read: some
+   * editors report the new text a moment late (Samsung Notes' note body after a paste).
+   */
+  val VERIFY_DELAYS_MS = longArrayOf(150L, 300L, 600L)
+
+  /** The words [insertion] adds where the field's selection started at [start]: what a paste must put in. */
+  fun pasted(insertion: Insertion, start: Int) = insertion.text.substring(start, insertion.cursor)
 
   private fun place(text: String, start: Int, end: Int, dictated: String): Insertion? {
     if (start < 0 || end < start || end > text.length) return null
