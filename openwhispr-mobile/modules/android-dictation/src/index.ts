@@ -51,6 +51,8 @@ export type BubbleMessage =
   | 'offline'
   | 'out-of-words'
   | 'sign-in'
+  | 'key-problem'
+  | 'out-of-credit'
   | 'model-needed'
   | 'failed'
   | 'meeting-recording';

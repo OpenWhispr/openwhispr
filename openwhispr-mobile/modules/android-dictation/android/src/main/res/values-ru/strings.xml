@@ -34,6 +34,9 @@
   <string name="ow_status_turn_on_typing">Включить ввод</string>
   <string name="ow_status_signed_out">Вы вышли из аккаунта</string>
   <string name="ow_status_sign_in">Войти</string>
+  <string name="ow_status_key_problem">Проверьте провайдера и ключ</string>
+  <string name="ow_status_see_keys">Ключи</string>
+  <string name="ow_status_out_of_credit">Баланс исчерпан</string>
   <string name="ow_status_model_needed">Нужно загрузить модель</string>
   <string name="ow_status_download">Загрузить</string>
   <string name="ow_status_failed">Не получилось</string>

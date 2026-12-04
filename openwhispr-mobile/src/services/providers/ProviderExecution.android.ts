@@ -113,7 +113,7 @@ export interface ProviderConnectionResult {
   endpoint: string;
 }
 
-function errorForStatus(providerId: string, status: number): ProviderExecutionError {
+function errorForStatus(providerId: string, status: number, body = ''): ProviderExecutionError {
   if (status === 401 || status === 403) {
     return new ProviderExecutionError(
       'INVALID_CREDENTIAL',
@@ -121,7 +121,8 @@ function errorForStatus(providerId: string, status: number): ProviderExecutionEr
       { status },
     );
   }
-  if (status === 402) {
+  // OpenAI reports an exhausted balance as a 429 with insufficient_quota, beside its rate limits.
+  if (status === 402 || body.includes('insufficient_quota')) {
     return new ProviderExecutionError(
       'PROVIDER_QUOTA_EXCEEDED',
       `${providerDisplayName(providerId)} reports a billing or quota problem for this key.`,
@@ -228,7 +229,11 @@ function authHeaders(apiKey: string | null): Record<string, string> {
   return apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
 }
 
-function checkResponse(route: ProviderRoute, requestUrl: string, response: Response): Response {
+async function checkResponse(
+  route: ProviderRoute,
+  requestUrl: string,
+  response: Response,
+): Promise<Response> {
   const requestOrigin = new URL(requestUrl).origin;
   const responseOrigin = response.url ? new URL(response.url).origin : requestOrigin;
   if (
@@ -241,7 +246,10 @@ function checkResponse(route: ProviderRoute, requestUrl: string, response: Respo
       'The provider redirected the request to another endpoint.',
     );
   }
-  if (!response.ok) throw errorForStatus(route.providerId, response.status);
+  if (!response.ok) {
+    const body = response.status === 429 ? await response.text().catch(() => '') : '';
+    throw errorForStatus(route.providerId, response.status, body);
+  }
   return response;
 }
 
@@ -511,7 +519,7 @@ async function transcribe(
   } catch (error) {
     throw normalizeTransportFailure(error, route.providerId);
   }
-  const payload = await parseJson(checkResponse(route, url, response), route.providerId);
+  const payload = await parseJson(await checkResponse(route, url, response), route.providerId);
   const text = objectValue(payload)?.text;
   // Silence comes back as an empty transcript; report it the way Cloud does.
   if (typeof text === 'string' && !text.trim()) {

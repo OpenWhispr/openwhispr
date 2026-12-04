@@ -15,7 +15,7 @@ class BubbleModesTest {
   }
 
   @Test fun `every message the app sends has its own tab, and only Still writing has no action`() {
-    for (wire in listOf("no-speech", "offline", "out-of-words", "sign-in", "model-needed", "failed"))
+    for (wire in listOf("no-speech", "offline", "out-of-words", "sign-in", "key-problem", "out-of-credit", "model-needed", "failed"))
       assertTrue(wire, StatusMessage.fromWire(wire)!!.hasAction)
     assertFalse(StatusMessage.STILL_WRITING.hasAction)
     assertNull(StatusMessage.fromWire("unknown"))
@@ -34,11 +34,18 @@ class BubbleModesTest {
   }
 
   @Test fun `a failed take's tab stays 7 s, the others 4 s`() {
-    for (message in listOf(StatusMessage.NO_SPEECH, StatusMessage.OFFLINE, StatusMessage.FAILED, StatusMessage.OUT_OF_WORDS, StatusMessage.MIC_OFF))
+    for (message in listOf(StatusMessage.NO_SPEECH, StatusMessage.OFFLINE, StatusMessage.FAILED, StatusMessage.OUT_OF_WORDS, StatusMessage.KEY_PROBLEM, StatusMessage.OUT_OF_CREDIT, StatusMessage.MIC_OFF))
       assertEquals(message.name, 7000L, BubbleMenuPolicy.holdFor(message))
     assertEquals(4000L, BubbleMenuPolicy.holdFor(StatusMessage.SAVED))
     assertEquals(4000L, BubbleMenuPolicy.holdFor(StatusMessage.COPIED))
     assertEquals(7000L, BubbleMenuPolicy.tabLeavesAt(0L, null, touching = false, holdMs = 7000L))
+  }
+
+  @Test fun `only a take the person's own key refused waits through a visit to the app`() {
+    assertTrue(BubbleMenuPolicy.waitsForKey(StatusMessage.KEY_PROBLEM))
+    assertTrue(BubbleMenuPolicy.waitsForKey(StatusMessage.OUT_OF_CREDIT))
+    for (message in StatusMessage.entries.filter { it != StatusMessage.KEY_PROBLEM && it != StatusMessage.OUT_OF_CREDIT })
+      assertFalse(message.name, BubbleMenuPolicy.waitsForKey(message))
   }
 
   @Test fun `the first-time hint shows three times, until the menu is used or turned off`() {
@@ -93,6 +100,10 @@ class BubbleModesTest {
 
   @Test fun `hiding lasts 15 minutes`() {
     assertEquals(15 * 60 * 1000L, BubblePolicy.HIDE_FOR_MS)
+  }
+
+  @Test fun `a take the person's own key refused rests 15 minutes after their last visit to the app`() {
+    assertEquals(15 * 60 * 1000L, BubblePolicy.KEY_TAKE_REST_MS)
   }
 
   @Test fun `the menu follows the bubble's size, within readable bounds`() {
