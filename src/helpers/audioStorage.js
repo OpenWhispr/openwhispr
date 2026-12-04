@@ -205,6 +205,9 @@ class AudioStorageManager {
       }
       debugLogger.info("Audio deletion complete", { count: deleted, failed }, "audio-storage");
     } catch (error) {
+      if (error?.code === "ENOENT") {
+        return { deleted: 0, failedIds: [], failed: false };
+      }
       failed = true;
       debugLogger.error("Failed to delete all audio", { error: error.message }, "audio-storage");
     }

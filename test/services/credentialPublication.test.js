@@ -155,4 +155,21 @@ test("two renderer owners see rotations/clears without TTL caching or immediate-
   assert.equal(localStorage.getItem("openaiApiKey"), null);
   assert.equal(JSON.stringify(logs).includes("fake-rotate"), false);
   assert.equal(JSON.stringify(logs).includes("fake-overlap-new"), false);
+
+  // Clearing cleanupCustomApiKey returns "" instead of falling back to a stale store copy.
+  one.store.setState({ cleanupCustomApiKey: "fake-stale-store" });
+  api.getCleanupCustomKey = async () => "";
+  assert.equal(await one.service.getApiKey("custom"), "");
+
+  // Non-streaming Anthropic provider awaits local secret publication and fails closed on IPC error.
+  api.saveAnthropicKey = async () => {
+    throw new Error("fake anthropic IPC failure");
+  };
+  one.store.getState().setAnthropicApiKey("fake-unpublished-anthropic");
+  await assert.rejects(
+    one.service.processText("hello", "claude-sonnet-4-5-20250929", "OpenWhispr", {
+      provider: "anthropic",
+    }),
+    { code: "SECRET_PUBLICATION_FAILED" }
+  );
 });

@@ -1869,8 +1869,9 @@ function createSecretSetter(
 ) {
   registerSecretGetter(storeKey, saver);
   return (key: string) => {
+    const previous = useSettingsStore.getState()[storeKey as keyof SettingsState];
     writeSecret(storeKey, saver, key, key);
-    invalidateApiKeyCaches(cacheProvider);
+    if (previous !== key) invalidateApiKeyCaches(cacheProvider);
   };
 }
 
@@ -1885,7 +1886,6 @@ function writeSecret(storeKey: string, saver: SecretProvider, value: unknown, sa
   secretWriteVersions[storeKey] = (secretWriteVersions[storeKey] ?? 0) + 1;
   useSettingsStore.setState({ [storeKey]: value });
   secretSaveRequests[storeKey] = saveSecret(saver, saved);
-  debouncedPersistToEnv();
 }
 
 registerSecretGetter("selfHostedSttHeaders", "selfHostedSttHeaders");
@@ -2214,13 +2214,13 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setRemoteTranscriptionUrl: createStringSetter("remoteTranscriptionUrl"),
   setRemoteTranscriptionModel: createStringSetter("remoteTranscriptionModel"),
   setSelfHostedSttHeaders: (surface, headers) => {
-    const next = { ...get().selfHostedSttHeaders, [surface]: headers };
-    writeSecret(
-      "selfHostedSttHeaders",
-      "selfHostedSttHeaders",
-      next,
-      serializeSelfHostedSttHeaders(next)
-    );
+    const previous = get().selfHostedSttHeaders;
+    const next = { ...previous, [surface]: headers };
+    const serialized = serializeSelfHostedSttHeaders(next);
+    writeSecret("selfHostedSttHeaders", "selfHostedSttHeaders", next, serialized);
+    if (serializeSelfHostedSttHeaders(previous) !== serialized) {
+      invalidateApiKeyCaches();
+    }
   },
   setCleanupMode: createStringSetter("cleanupMode") as (mode: InferenceMode) => void,
   setCleanupRemoteUrl: createStringSetter("cleanupRemoteUrl"),
@@ -4235,7 +4235,8 @@ async function migrateScopeCustomKeys(
         value = legacy;
         const versionBefore = getSecretVersion(storeKey);
         const save = window.electronAPI?.[saverName as keyof typeof window.electronAPI] as
-          ((key: string) => Promise<{ success?: boolean; code?: string }>) | undefined;
+          | ((key: string) => Promise<{ success?: boolean; code?: string; version?: number }>)
+          | undefined;
         try {
           const result = await save?.(legacy);
           if (!result?.success) unmigrated.add(storeKey);
@@ -4243,8 +4244,10 @@ async function migrateScopeCustomKeys(
           // Our own migration save emits a single secret-key-changed broadcast before
           // the IPC invoke resolves; retain ownership of that migrated value unless a
           // local edit or a newer external broadcast superseded it.
-          if (published && ownsLocal(storeKey) && getSecretVersion(storeKey) <= versionBefore + 1) {
-            migratedMaxVersion = versionBefore + 1;
+          const publishedVersion =
+            typeof result?.version === "number" ? result.version : versionBefore + 1;
+          if (published && ownsLocal(storeKey) && getSecretVersion(storeKey) <= publishedVersion) {
+            migratedMaxVersion = publishedVersion;
           }
         } catch {
           unmigrated.add(storeKey);
@@ -4347,17 +4350,26 @@ export async function initializeSettings(): Promise<void> {
           disposed ||
           secretVersions[key] !== version ||
           secretWriteVersions[key] !== ownership ||
-          typeof value !== "string"
+          (value !== null && typeof value !== "string")
         )
           return;
+        const normalized = value ?? "";
         if (secretSaveRequests[key] === publication) delete secretSaveRequests[key];
-        useSettingsStore.setState((state) => ({
-          [key]:
-            key === "selfHostedSttHeaders"
-              ? reconcileSelfHostedSttHeaders(state.selfHostedSttHeaders, value)
-              : value,
-        }));
-        invalidateApiKeyCaches(key === "tinfoilApiKey" ? "tinfoil" : undefined);
+        let changed = false;
+        useSettingsStore.setState((state) => {
+          if (key === "selfHostedSttHeaders") {
+            const next = reconcileSelfHostedSttHeaders(state.selfHostedSttHeaders, normalized);
+            changed =
+              serializeSelfHostedSttHeaders(state.selfHostedSttHeaders) !==
+              serializeSelfHostedSttHeaders(next);
+            return { [key]: next };
+          }
+          changed = state[key as keyof SettingsState] !== normalized;
+          return changed ? { [key]: normalized } : {};
+        });
+        if (changed) {
+          invalidateApiKeyCaches(key === "tinfoilApiKey" ? "tinfoil" : undefined);
+        }
       })
       .catch(() => {
         logger.warn("Failed to refresh changed credential", { key }, "settings");
@@ -4520,13 +4532,20 @@ export async function initializeSettings(): Promise<void> {
       if (localStorage.getItem("_dictationAgentSeeded") === "key-pending") {
         const { chatAgentCustomApiKey, setDictationAgentCustomApiKey } =
           useSettingsStore.getState();
-        if (
-          chatAgentCustomApiKey &&
-          ownsSecret("dictationAgentCustomApiKey") &&
-          ownsLocalSecret("chatAgentCustomApiKey")
-        )
-          setDictationAgentCustomApiKey(chatAgentCustomApiKey);
-        localStorage.setItem("_dictationAgentSeeded", "1");
+        const chatHydrated =
+          !unmigratedKeys.has("chatAgentCustomApiKey") &&
+          canApplyHydratedSecret("chatAgentCustomApiKey");
+        if (chatHydrated) {
+          if (chatAgentCustomApiKey && ownsSecret("dictationAgentCustomApiKey")) {
+            setDictationAgentCustomApiKey(chatAgentCustomApiKey);
+            const seedRequest = secretSaveRequests["dictationAgentCustomApiKey"];
+            if (!seedRequest || (await seedRequest)) {
+              localStorage.setItem("_dictationAgentSeeded", "1");
+            }
+          } else {
+            localStorage.setItem("_dictationAgentSeeded", "1");
+          }
+        }
       }
 
       if (!localStorage.getItem("enterpriseSetupMode")) {

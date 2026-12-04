@@ -1418,11 +1418,27 @@ export default function SettingsPage({
   const handleClearAllAudio = async () => {
     if (!window.electronAPI?.deleteAllAudio) return;
     try {
-      await window.electronAPI.deleteAllAudio();
+      const result = await window.electronAPI.deleteAllAudio();
+      if (result?.failed) {
+        const usage = await window.electronAPI.getAudioStorageUsage?.().catch(() => null);
+        if (usage) setAudioStorageUsage(usage);
+        toast({
+          title: t("settingsPage.privacy.clearHistoryAudio"),
+          description: t("common.error"),
+          variant: "destructive",
+        });
+        return;
+      }
       setAudioStorageUsage({ fileCount: 0, totalBytes: 0 });
       toast({ title: t("settingsPage.privacy.clearHistoryAudio"), variant: "default" });
     } catch {
-      // silent fail
+      const usage = await window.electronAPI.getAudioStorageUsage?.().catch(() => null);
+      if (usage) setAudioStorageUsage(usage);
+      toast({
+        title: t("settingsPage.privacy.clearHistoryAudio"),
+        description: t("common.error"),
+        variant: "destructive",
+      });
     }
   };
 
@@ -1881,6 +1897,9 @@ export default function SettingsPage({
         try {
           const result = await window.electronAPI.modelDeleteAll({ includeSpeech: true });
           if (!result.success) {
+            if (result.code !== "MEETING_MODEL_IN_USE") {
+              window.dispatchEvent(new Event("openwhispr-models-cleared"));
+            }
             showAlertDialog({
               title: t("settingsPage.developer.removeModels.failedTitle"),
               description: t(
@@ -4607,13 +4626,23 @@ EOF`,
                                 try {
                                   await signOut();
                                 } catch {}
-                                await window.electronAPI?.cleanupApp();
-                                showAlertDialog({
-                                  title: t("settingsPage.developer.resetAll.successTitle"),
-                                  description: t(
-                                    "settingsPage.developer.resetAll.successDescription"
-                                  ),
-                                });
+                                const cleanup = await window.electronAPI?.cleanupApp();
+                                if (cleanup && !cleanup.success) {
+                                  showAlertDialog({
+                                    title: t("settingsPage.developer.resetAll.failedTitle"),
+                                    description: t(
+                                      "settingsPage.developer.resetAll.failedDescription"
+                                    ),
+                                  });
+                                } else {
+                                  showAlertDialog({
+                                    title: t("settingsPage.developer.resetAll.successTitle"),
+                                    description: t(
+                                      "settingsPage.developer.resetAll.successDescription"
+                                    ),
+                                  });
+                                }
+                                // cleanup-app closes the database before removing files; relaunch reopens it.
                                 setTimeout(() => window.electronAPI?.relaunchApp(), 1000);
                               } catch {
                                 showAlertDialog({

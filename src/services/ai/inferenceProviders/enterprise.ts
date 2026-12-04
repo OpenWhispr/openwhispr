@@ -7,7 +7,10 @@ import {
   type EnterpriseTextProvider,
 } from "../../../models/ModelRegistry";
 import { getSettings } from "../../../stores/settingsStore";
-import { getEnterpriseCallSettings } from "../enterpriseSettings";
+import {
+  getEnterpriseCallSettings,
+  waitForEnterpriseSecretPublication,
+} from "../enterpriseSettings";
 import { wrapCleanupTranscript } from "../../../config/prompts";
 import { getLlmRequestTimeoutSeconds } from "../../../helpers/llmRequestTimeout.js";
 import logger from "../../../utils/logger";
@@ -24,6 +27,7 @@ export const enterpriseProvider: InferenceProvider = {
       throw new Error(`Unsupported enterprise provider: ${provider}`);
     }
     const enterpriseId = provider as EnterpriseTextProvider;
+    await waitForEnterpriseSecretPublication(enterpriseId);
 
     logger.logReasoning("ENTERPRISE_START", { provider: enterpriseId, model, agentName });
 

@@ -130,3 +130,48 @@ for (const [key, fallback, stored] of [
     assert.equal(result[0], fallback);
   });
 }
+
+test("inline object defaults and inline serialize keep setters stable, respect remove(), and track key changes", async (t) => {
+  let root;
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+  });
+  const { storage } = installBrowserGlobals(t, {
+    initialStorage: { keyB: JSON.stringify({ count: 7 }) },
+  });
+  const container = installHookDom(t);
+  const vite = await createRendererServer(t);
+  const { useLocalStorage } = await vite.ssrLoadModule("/hooks/useLocalStorage.ts");
+  let latest;
+  function Owner({ storageKey }) {
+    latest = useLocalStorage(
+      storageKey,
+      { count: 0 },
+      { serialize: (v) => JSON.stringify(v), deserialize: (s) => JSON.parse(s) }
+    );
+    return null;
+  }
+  root = createRoot(container);
+
+  await React.act(async () => root.render(React.createElement(Owner, { storageKey: "keyA" })));
+  const firstSetValue = latest[1];
+  const firstRemove = latest[2];
+  assert.deepEqual(latest[0], { count: 0 });
+  assert.equal(storage.getItem("keyA"), '{"count":0}');
+
+  // Removing a key with an inline object default must not re-persist on the resulting re-render.
+  await React.act(async () => latest[2]());
+  assert.equal(storage.getItem("keyA"), null);
+  assert.equal(latest[1], firstSetValue, "setValue stays stable with inline serialize");
+  assert.equal(latest[2], firstRemove, "remove stays stable with inline object default");
+
+  await React.act(async () => root.render(React.createElement(Owner, { storageKey: "keyA" })));
+  assert.equal(storage.getItem("keyA"), null, "re-render does not undo remove()");
+
+  // Switching key dynamically re-reads the new key's stored value.
+  await React.act(async () => root.render(React.createElement(Owner, { storageKey: "keyB" })));
+  assert.deepEqual(latest[0], { count: 7 });
+  await React.act(async () => latest[1]((prev) => ({ count: prev.count + 1 })));
+  assert.deepEqual(latest[0], { count: 8 });
+  assert.equal(storage.getItem("keyB"), '{"count":8}');
+});

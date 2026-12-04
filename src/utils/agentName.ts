@@ -31,14 +31,23 @@ export const ensureAgentNameInDictionary = (): void => {
 
 /** App-lifetime synchronization, not a saved-state mirror in every consumer. */
 export function subscribeAgentNameChanges(): () => void {
+  if (typeof window === "undefined" || typeof localStorage === "undefined") {
+    return () => {};
+  }
   // The renaming window already moved the name in the dictionary; others only mirror it.
   const refresh = () => {
-    const name = localStorage.getItem(AGENT_NAME_KEY)?.trim() || DEFAULT_AGENT_NAME;
-    if (name !== getAgentName()) useSettingsStore.setState({ agentName: name });
+    try {
+      const name = localStorage.getItem(AGENT_NAME_KEY)?.trim() || DEFAULT_AGENT_NAME;
+      if (name !== getAgentName()) useSettingsStore.setState({ agentName: name });
+    } catch {
+      // Storage reads can throw in restricted contexts; keep the current in-memory name.
+    }
   };
   // A null key is localStorage.clear() (Reset app data), not a rename.
   const onStorage = (event: StorageEvent) => {
-    if (event.storageArea === localStorage && event.key === AGENT_NAME_KEY) refresh();
+    try {
+      if (event.storageArea === localStorage && event.key === AGENT_NAME_KEY) refresh();
+    } catch {}
   };
   window.addEventListener("storage", onStorage);
   refresh();

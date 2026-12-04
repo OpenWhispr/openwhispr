@@ -63,8 +63,10 @@ test("every named preload listener discards native event/sender and removes only
 
     const noopDispose = subscribe(null);
     assert.equal(typeof noopDispose, "function", `${name} non-function guard`);
-    noopDispose();
     assert.equal(ipc.listenerCount(channel), 0, `${name} ignores non-function callback`);
+    ipc.emit(channel, native, payload);
+    noopDispose();
+    assert.equal(ipc.listenerCount(channel), 0, `${name} noop dispose leaves zero listeners`);
   }
   assert.equal(ipc.eventNames().length, 0);
 });

@@ -965,6 +965,7 @@ class IPCHandlers {
     this._retentionSettings = { ...DEFAULT_RETENTION_SETTINGS }; // Synced from renderer
     this._retentionSettingsSynced = false;
     this._granolaImportPending = null;
+    this._granolaImportRequest = 0;
     this._analyticsHistoryBackfillPromise = null;
     this.speakerDiarizationEnabled = true;
     // Default for the saved process-detection toggle. The engine keeps both detectors
@@ -17938,10 +17939,19 @@ class IPCHandlers {
       }
     });
 
+    const clearGranolaImportPending = () => {
+      const existing = this._granolaImportPending;
+      if (!existing) return;
+      this._granolaImportPending = null;
+      existing.dispose?.();
+    };
+
     ipcMain.handle("granola-import-pick-and-preview", async (event) => {
       // A canceled or superseded picker must not leave an earlier preview runnable.
       const request = (this._granolaImportRequest = (this._granolaImportRequest || 0) + 1);
-      this._granolaImportPending = null;
+      clearGranolaImportPending();
+      const isStale = () =>
+        request !== this._granolaImportRequest || Boolean(event.sender?.isDestroyed?.());
       try {
         const { dialog } = require("electron");
         // Parent the dialog so it opens as a sheet on the settings window —
@@ -17956,7 +17966,7 @@ class IPCHandlers {
         const result = parentWindow
           ? await dialog.showOpenDialog(parentWindow, dialogOptions)
           : await dialog.showOpenDialog(dialogOptions);
-        if (request !== this._granolaImportRequest) return { canceled: true };
+        if (isStale()) return { canceled: true };
         if (result.canceled || !result.filePaths.length) {
           return { canceled: true };
         }
@@ -17964,6 +17974,7 @@ class IPCHandlers {
         const MAX_IMPORT_BYTES = 200 * 1024 * 1024;
         const { createGranolaNoteKeyAllocator, parseGranolaCsv } =
           await import("./granolaImport.js");
+        if (isStale()) return { canceled: true };
         const allocateNoteKey = createGranolaNoteKeyAllocator();
         const notes = [];
         const seenIds = new Set();
@@ -17992,8 +18003,19 @@ class IPCHandlers {
         const freshNotes = notes.filter((n) => !existing.has(n.clientNoteId));
         // The run handler only ever imports what this preview parsed — the
         // renderer never sends a file path across the bridge.
-        if (request !== this._granolaImportRequest) return { canceled: true };
-        this._granolaImportPending = { notes, sender: event.sender };
+        if (isStale()) return { canceled: true };
+        const sender = event.sender;
+        const onDestroyed = () => {
+          if (this._granolaImportPending?.sender === sender) {
+            this._granolaImportPending = null;
+          }
+        };
+        sender?.once?.("destroyed", onDestroyed);
+        this._granolaImportPending = {
+          notes,
+          sender,
+          dispose: () => sender?.removeListener?.("destroyed", onDestroyed),
+        };
         return {
           canceled: false,
           success: true,
@@ -18005,6 +18027,7 @@ class IPCHandlers {
           rowIssueCount,
         };
       } catch (error) {
+        if (isStale()) return { canceled: true };
         debugLogger.error(
           "Granola import preview failed",
           { error: error.message },
@@ -18019,7 +18042,7 @@ class IPCHandlers {
       if (!pending || pending.sender !== event.sender) {
         return { success: false, error: "NO_PENDING_IMPORT" };
       }
-      this._granolaImportPending = null;
+      clearGranolaImportPending();
       try {
         const result = this.databaseManager.importNotes(pending.notes);
         if (result.imported > 0) {

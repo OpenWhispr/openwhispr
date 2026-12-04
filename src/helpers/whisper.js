@@ -1109,9 +1109,14 @@ class WhisperManager extends EventEmitter {
             await fsPromises.unlink(filePath);
             totalFreed += stats.size;
             deletedCount++;
-          } catch {
+          } catch (error) {
+            if (error?.code === "ENOENT") continue;
             failed = true;
-            // Continue with other files if one fails
+            debugLogger.error(
+              "Failed to delete Whisper model",
+              { file, error: error?.message },
+              "whisper"
+            );
           }
         }
       }

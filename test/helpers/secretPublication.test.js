@@ -80,19 +80,82 @@ test("main publishes only metadata, serializes same-key persistence and never re
   assert.equal(h.pending.length, 4, "invalid IPC input never queued a secret write");
 });
 
-test("publication/disk failures are truthful and do not block newer saves", async () => {
+test("disk persistence failures are truthful, retry on identical re-save, and unchanged saves are no-ops", async () => {
   const h = load();
   h.failPublication();
   const failed = h.manager.saveOpenAIKey("fake-session-only");
   await Promise.resolve();
   await Promise.resolve();
   h.pending[0].reject(new Error("fake disk failure"));
-  assert.equal((await failed).code, "SECRET_PERSIST_FAILED");
+  const failedResult = await failed;
+  assert.equal(failedResult.code, "SECRET_PERSIST_FAILED");
+  assert.equal(failedResult.version, 1);
   assert.equal(h.manager.getOpenAIKey(), "fake-session-only");
+
+  // Retrying the same key after a disk failure retries persistence without bumping version.
+  const retry = h.manager.saveOpenAIKey("fake-session-only");
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(h.pending.length, 2);
+  h.pending[1].resolve();
+  const retryResult = await retry;
+  assert.equal(retryResult.success, true);
+  assert.equal(retryResult.version, 1);
+
+  // Re-saving an already-persisted identical value does not rewrite disk or broadcast.
+  const broadcastsBefore = h.metadata.length;
+  const writesBefore = h.pending.length;
+  const unchanged = await h.manager.saveOpenAIKey("fake-session-only");
+  assert.equal(unchanged.success, true);
+  assert.equal(unchanged.version, 1);
+  assert.equal(h.metadata.length, broadcastsBefore);
+  assert.equal(h.pending.length, writesBefore);
+
   const recovered = h.manager.saveOpenAIKey("fake-recovery");
   await Promise.resolve();
   await Promise.resolve();
-  h.pending[1].resolve();
-  assert.equal((await recovered).success, true);
+  h.pending[2].resolve();
+  const recoveredResult = await recovered;
+  assert.equal(recoveredResult.success, true);
+  assert.equal(recoveredResult.version, 2);
   assert.equal(h.manager.getOpenAIKey(), "fake-recovery");
+});
+
+test("broadcastToWindows delivers to surviving windows when one window throws", () => {
+  const delivered = [];
+  const windows = [
+    { isDestroyed: () => true, webContents: { send: () => delivered.push("destroyed") } },
+    {
+      isDestroyed: () => false,
+      webContents: {
+        isDestroyed: () => false,
+        send: () => {
+          throw new Error("window closing");
+        },
+      },
+    },
+    {
+      isDestroyed: () => false,
+      webContents: {
+        isDestroyed: () => false,
+        send: (channel, data) => delivered.push({ channel, data }),
+      },
+    },
+  ];
+  const context = {
+    module: { exports: {} },
+    require: (id) =>
+      id === "electron" ? { BrowserWindow: { getAllWindows: () => windows } } : require(id),
+  };
+  vm.runInNewContext(
+    fs.readFileSync(require.resolve("../../src/helpers/windowBroadcast.js"), "utf8"),
+    context
+  );
+  context.module.exports.broadcastToWindows("secret-key-changed", {
+    key: "openaiApiKey",
+    version: 3,
+  });
+  assert.deepEqual(delivered, [
+    { channel: "secret-key-changed", data: { key: "openaiApiKey", version: 3 } },
+  ]);
 });

@@ -1,4 +1,5 @@
 import i18n from "../../i18n";
+import * as settingsStore from "../../stores/settingsStore";
 import { getSettings, LLM_ENTERPRISE_POLICY_PROVIDER_IDS } from "../../stores/settingsStore";
 import { usePolicyStore } from "../../stores/policyStore";
 import type { EnterpriseTextProvider } from "../../models/ModelRegistry";
@@ -9,6 +10,21 @@ import {
   getManagedScopeResolution,
   useEnterpriseIdentityStore,
 } from "../../stores/enterpriseIdentityStore";
+
+const ENTERPRISE_SECRET_KEYS: Record<string, readonly string[]> = {
+  anthropic: ["anthropicApiKey"],
+  bedrock: ["bedrockAccessKeyId", "bedrockSecretAccessKey", "bedrockSessionToken"],
+  azure: ["azureApiKey"],
+  vertex: ["vertexApiKey"],
+};
+
+export async function waitForEnterpriseSecretPublication(provider: string): Promise<void> {
+  const wait = settingsStore.waitForSecretPublication as
+    ((storeKey: string) => Promise<void>) | undefined;
+  const keys = ENTERPRISE_SECRET_KEYS[provider];
+  if (!wait || !keys) return;
+  await Promise.all(keys.map((key) => wait(key)));
+}
 
 export type EnterpriseCallSettings =
   | { managedContext: ManagedEnterpriseRequestContext }

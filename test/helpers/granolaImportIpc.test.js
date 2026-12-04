@@ -85,6 +85,8 @@ test.before(() => {
   const IPCHandlers = require(handlersModulePath);
   const Ctor = IPCHandlers.default || IPCHandlers;
   target = {
+    _granolaImportPending: null,
+    _granolaImportRequest: 0,
     databaseManager: {
       getImportedClientNoteIds: () => [],
     },
@@ -177,4 +179,19 @@ test("an older picker cannot replace a newer preview", async () => {
   } finally {
     nextDialog = null;
   }
+});
+
+test("destroying the preview sender releases pending import notes", async () => {
+  const { EventEmitter } = require("node:events");
+  const sender = new EventEmitter();
+  sender.isDestroyed = () => false;
+  selectedCsvPaths = csvPaths;
+  const preview = await handlers.get("granola-import-pick-and-preview")({ sender });
+  assert.equal(preview.success, true);
+  assert.ok(target._granolaImportPending);
+
+  sender.emit("destroyed");
+  assert.equal(target._granolaImportPending, null);
+  const runResult = await handlers.get("granola-import-run")({ sender });
+  assert.deepEqual(runResult, { success: false, error: "NO_PENDING_IMPORT" });
 });

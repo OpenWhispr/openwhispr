@@ -1028,8 +1028,14 @@ class ParakeetManager {
             fs.rmSync(dirPath, { recursive: true, force: true });
             totalFreed += size;
             deletedCount++;
-          } catch {
+          } catch (error) {
+            if (error?.code === "ENOENT") continue;
             failed = true;
+            debugLogger.error(
+              "Failed to delete Parakeet model",
+              { model: entry.name, error: error?.message },
+              "parakeet"
+            );
           }
         }
       }

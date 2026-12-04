@@ -61,14 +61,15 @@ export function reconcileSelfHostedSttHeaders(current, serialized) {
   const published = parseSelfHostedSttHeaders(serialized);
   for (const surface of ["dictation", "upload"]) {
     const saved = published[surface];
-    const local = current[surface].filter(hasContent);
+    const currentRows = rowsOf(current?.[surface]);
+    const local = currentRows.filter(hasContent);
     if (
       local.length === saved.length &&
       local.every(
         (row, index) => row.name === saved[index].name && row.value === saved[index].value
       )
     ) {
-      published[surface] = current[surface];
+      published[surface] = currentRows;
     }
   }
   return published;

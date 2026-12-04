@@ -88,8 +88,86 @@ test("Wayland diagnostics do not block main, skip irrelevant sessions, and match
     assert.equal(wlroots.hasGroup, false, "uinput does not falsely match the input group");
     assert.ok(commands.some(([file, tool]) => file === "which" && tool === "wl-copy"));
     assert.ok(commands.some(([file, tool]) => file === "which" && tool === "ydotool"));
+
+    // GNOME Wayland (neither KDE nor requiresWlCopy) skips probing wl-copy.
+    commands.length = 0;
+    session = { isWayland: true, isKde: false, isWlroots: false, requiresWlCopy: false };
+    const gnome = await getYdotoolStatus();
+    assert.equal(gnome.hasWlCopy, false);
+    assert.equal(
+      commands.some(([file, tool]) => file === "which" && tool === "wl-copy"),
+      false
+    );
   } finally {
     Object.defineProperty(process, "platform", originalPlatform);
+    delete require.cache[modulePath];
+  }
+});
+
+test("Wayland diagnostics handle command failures, pgrep fallback, udev rules, NixOS, and async ensureYdotool", async () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  const originalSession = process.env.XDG_SESSION_TYPE;
+  Module._load = function (request, parent, isMain) {
+    if (parent?.filename === modulePath) {
+      if (request === "electron") return { dialog: { showMessageBox() {} } };
+      if (request === "./debugLogger") return { debug() {}, info() {}, warn() {}, error() {} };
+      if (request === "./linuxSession") {
+        return {
+          getLinuxSessionInfo: () => ({
+            isWayland: true,
+            isKde: false,
+            isWlroots: false,
+            requiresWlCopy: false,
+          }),
+        };
+      }
+      if (request === "child_process") {
+        return {
+          spawnSync: () => {
+            throw new Error("ensureYdotool must not spawn synchronously");
+          },
+          execFile: (file, args, _options, callback) => {
+            if (file === "systemctl") return callback(new Error("inactive"));
+            if (file === "pgrep") return callback(null, { stdout: "1234\n", stderr: "" });
+            if (file === "which" && args[0] === "wtype") return callback(new Error("missing"));
+            if (file === "groups") return callback(null, { stdout: "wheel input\n", stderr: "" });
+            callback(null, { stdout: "/usr/bin/tool\n", stderr: "" });
+          },
+        };
+      }
+      if (request === "fs") {
+        return {
+          existsSync: () => {
+            throw new Error("ensureYdotool must not use synchronous filesystem probes");
+          },
+          constants: { W_OK: 2 },
+          promises: {
+            access: async () => {},
+            readdir: async (dir) => (dir === "/etc/udev/rules.d" ? ["70-uinput.rules"] : []),
+            readFile: async (file) =>
+              file.endsWith(".rules") ? 'KERNEL=="uinput", GROUP="input"' : "ID=nixos\n",
+          },
+        };
+      }
+    }
+    return realLoad.call(this, request, parent, isMain);
+  };
+  try {
+    delete require.cache[modulePath];
+    const { ensureYdotool, getYdotoolStatus } = require(modulePath);
+    Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+    process.env.XDG_SESSION_TYPE = "wayland";
+    const status = await getYdotoolStatus();
+    assert.equal(status.daemonRunning, true, "falls back to pgrep when systemctl fails");
+    assert.equal(status.hasWtype, false, "handles missing tools gracefully");
+    assert.equal(status.hasUdevRule, true, "detects uinput udev rule");
+    assert.equal(status.isNixOS, true, "detects NixOS");
+    await ensureYdotool();
+  } finally {
+    Module._load = realLoad;
+    Object.defineProperty(process, "platform", originalPlatform);
+    if (originalSession === undefined) delete process.env.XDG_SESSION_TYPE;
+    else process.env.XDG_SESSION_TYPE = originalSession;
     delete require.cache[modulePath];
   }
 });

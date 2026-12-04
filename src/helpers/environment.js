@@ -60,6 +60,7 @@ const PERSISTED_KEYS = [
 let envWriteQueue = Promise.resolve();
 const secretWriteQueues = new Map();
 const secretVersions = new Map();
+const failedPersistKeys = new Set();
 
 class EnvironmentManager {
   constructor() {
@@ -247,20 +248,39 @@ class EnvironmentManager {
 
   _saveKey(envVarName, key) {
     if (typeof key !== "string") return { success: false, code: "INVALID_SECRET" };
+    const changed = this._getKey(envVarName) !== key;
     // Publish in-memory truth synchronously; queued disk writes must never restore old values.
     if (key) process.env[envVarName] = key;
     else delete process.env[envVarName];
     if (!SECRET_KEY_SET.has(envVarName)) return { success: true };
 
-    const version = (secretVersions.get(envVarName) ?? 0) + 1;
-    secretVersions.set(envVarName, version);
-    try {
-      broadcastToWindows("secret-key-changed", {
-        key: SECRET_STORE_KEYS_BY_ENV[envVarName],
-        version,
-      });
-    } catch {
-      debugLogger.warn("Failed to publish credential metadata", { key: envVarName }, "environment");
+    if (!changed && !failedPersistKeys.has(envVarName)) {
+      const version = secretVersions.get(envVarName) ?? 0;
+      const pending = secretWriteQueues.get(envVarName);
+      if (!pending) return Promise.resolve({ success: true, version });
+      return pending.then(
+        () => ({ success: true, version }),
+        () => ({ success: false, code: "SECRET_PERSIST_FAILED", version })
+      );
+    }
+
+    const version = changed
+      ? (secretVersions.get(envVarName) ?? 0) + 1
+      : (secretVersions.get(envVarName) ?? 0);
+    if (changed) {
+      secretVersions.set(envVarName, version);
+      try {
+        broadcastToWindows("secret-key-changed", {
+          key: SECRET_STORE_KEYS_BY_ENV[envVarName],
+          version,
+        });
+      } catch {
+        debugLogger.warn(
+          "Failed to publish credential metadata",
+          { key: envVarName },
+          "environment"
+        );
+      }
     }
     const persist = (secretWriteQueues.get(envVarName) ?? Promise.resolve())
       .catch(() => {})
@@ -271,14 +291,22 @@ class EnvironmentManager {
       );
     secretWriteQueues.set(envVarName, persist);
     return persist.then(
-      () => ({ success: true }),
+      () => {
+        if (secretWriteQueues.get(envVarName) === persist) {
+          failedPersistKeys.delete(envVarName);
+        }
+        return { success: true, version };
+      },
       (error) => {
+        if (secretWriteQueues.get(envVarName) === persist) {
+          failedPersistKeys.add(envVarName);
+        }
         debugLogger.error(
           "Failed to persist secret",
           { key: envVarName, error: error.message },
           "environment"
         );
-        return { success: false, code: "SECRET_PERSIST_FAILED" };
+        return { success: false, code: "SECRET_PERSIST_FAILED", version };
       }
     );
   }
@@ -562,7 +590,8 @@ class EnvironmentManager {
   }
 
   async clearAllPersistedData() {
-    await Promise.allSettled([...secretWriteQueues.values()]);
+    await Promise.allSettled([...secretWriteQueues.values(), envWriteQueue]);
+    failedPersistKeys.clear();
     for (const envVarName of PERSISTED_KEYS) {
       delete process.env[envVarName];
     }

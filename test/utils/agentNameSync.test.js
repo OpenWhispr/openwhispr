@@ -94,4 +94,13 @@ test("saved agent name synchronizes independent renderer owners, dictionary delt
   storage.setItem("agentName", "Detached");
   fireStorage("agentName");
   assert.equal(names.getAgentName(), "BeforeClear", "storage listener disposed cleanly");
+
+  // Storage read failures during subscription do not crash provider mount.
+  t.mock.method(storage, "getItem", () => {
+    throw new Error("SecurityError");
+  });
+  const safeStop = names.subscribeAgentNameChanges();
+  assert.equal(names.getAgentName(), "BeforeClear");
+  safeStop();
+  t.mock.restoreAll();
 });

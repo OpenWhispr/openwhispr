@@ -219,20 +219,18 @@ contextBridge.exposeInMainWorld("electronAPI", {
   seedDictionary: (words) => ipcRenderer.invoke("db-seed-dictionary", words),
   applyDictionaryChanges: (changes, listsAccountId) =>
     ipcRenderer.invoke("db-apply-dictionary-changes", changes, listsAccountId),
-  onDictionaryUpdated: (callback) => {
-    const listener = (_event, words) => callback?.(words);
-    ipcRenderer.on("dictionary-updated", listener);
-    return () => ipcRenderer.removeListener("dictionary-updated", listener);
-  },
+  onDictionaryUpdated: registerListener(
+    "dictionary-updated",
+    (callback) => (_event, words) => callback(words)
+  ),
   getSnippets: () => ipcRenderer.invoke("db-get-snippets"),
   setSnippets: (snippets, listsAccountId) =>
     ipcRenderer.invoke("db-set-snippets", snippets, listsAccountId),
   seedSnippets: (snippets) => ipcRenderer.invoke("db-seed-snippets", snippets),
-  onSnippetsUpdated: (callback) => {
-    const listener = (_event, snippets) => callback?.(snippets);
-    ipcRenderer.on("snippets-updated", listener);
-    return () => ipcRenderer.removeListener("snippets-updated", listener);
-  },
+  onSnippetsUpdated: registerListener(
+    "snippets-updated",
+    (callback) => (_event, snippets) => callback(snippets)
+  ),
   skillsList: () => ipcRenderer.invoke("skills-list"),
   skillsGet: (name) => ipcRenderer.invoke("skills-get", name),
   skillsReadFile: (name, path) => ipcRenderer.invoke("skills-read-file", name, path),
@@ -271,17 +269,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("skills-queue-cloud-delete", name, cloudId),
   clearSkillCloudId: (name) => ipcRenderer.invoke("skills-clear-cloud-id", name),
   broadcastSkillsUpdated: () => ipcRenderer.invoke("skills-broadcast-updated"),
-  onSkillsChanged: (callback) => {
-    const listener = () => callback?.();
-    ipcRenderer.on("skills-changed", listener);
-    return () => ipcRenderer.removeListener("skills-changed", listener);
-  },
+  onSkillsChanged: registerListener("skills-changed", (callback) => () => callback()),
   setAutoLearnEnabled: (enabled) => ipcRenderer.send("auto-learn-changed", enabled),
-  onCorrectionsLearned: (callback) => {
-    const listener = (_event, words) => callback?.(words);
-    ipcRenderer.on("corrections-learned", listener);
-    return () => ipcRenderer.removeListener("corrections-learned", listener);
-  },
+  onCorrectionsLearned: registerListener(
+    "corrections-learned",
+    (callback) => (_event, words) => callback(words)
+  ),
   undoLearnedCorrections: (words) => ipcRenderer.invoke("undo-learned-corrections", words),
 
   // Note functions
@@ -388,16 +381,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   purgeSpace: (id, options) => ipcRenderer.invoke("db-purge-space", id, options),
   upsertSpaceFromCloud: (space) => ipcRenderer.invoke("db-upsert-space-from-cloud", space),
   setSpaceSyncStatus: (id, status) => ipcRenderer.invoke("db-set-space-sync-status", id, status),
-  onSpacePurged: (callback) => {
-    const listener = (_event, payload) => callback?.(payload);
-    ipcRenderer.on("space-purged", listener);
-    return () => ipcRenderer.removeListener("space-purged", listener);
-  },
-  onSpaceSynced: (callback) => {
-    const listener = (_event, space) => callback?.(space);
-    ipcRenderer.on("space-synced", listener);
-    return () => ipcRenderer.removeListener("space-synced", listener);
-  },
+  onSpacePurged: registerListener(
+    "space-purged",
+    (callback) => (_event, payload) => callback(payload)
+  ),
+  onSpaceSynced: registerListener("space-synced", (callback) => (_event, space) => callback(space)),
 
   // Note files (markdown mirror) functions
   noteFilesSetEnabled: (enabled, customPath, options) =>
@@ -443,84 +431,51 @@ contextBridge.exposeInMainWorld("electronAPI", {
     (callback) => (_event, data) => callback(data)
   ),
 
-  onNoteAdded: (callback) => {
-    const listener = (_event, note) => callback?.(note);
-    ipcRenderer.on("note-added", listener);
-    return () => ipcRenderer.removeListener("note-added", listener);
-  },
-  onNoteUpdated: (callback) => {
-    const listener = (_event, note) => callback?.(note);
-    ipcRenderer.on("note-updated", listener);
-    return () => ipcRenderer.removeListener("note-updated", listener);
-  },
-  onNoteDeleted: (callback) => {
-    const listener = (_event, data) => callback?.(data);
-    ipcRenderer.on("note-deleted", listener);
-    return () => ipcRenderer.removeListener("note-deleted", listener);
-  },
-  onNoteSynced: (callback) => {
-    const listener = (_event, note) => callback?.(note);
-    ipcRenderer.on("note-synced", listener);
-    return () => ipcRenderer.removeListener("note-synced", listener);
-  },
-  onFolderSynced: (callback) => {
-    const listener = (_event, folder) => callback?.(folder);
-    ipcRenderer.on("folder-synced", listener);
-    return () => ipcRenderer.removeListener("folder-synced", listener);
-  },
-  onFolderDeleted: (callback) => {
-    const listener = (_event, data) => callback?.(data);
-    ipcRenderer.on("folder-deleted", listener);
-    return () => ipcRenderer.removeListener("folder-deleted", listener);
-  },
+  onNoteAdded: registerListener("note-added", (callback) => (_event, note) => callback(note)),
+  onNoteUpdated: registerListener("note-updated", (callback) => (_event, note) => callback(note)),
+  onNoteDeleted: registerListener("note-deleted", (callback) => (_event, data) => callback(data)),
+  onNoteSynced: registerListener("note-synced", (callback) => (_event, note) => callback(note)),
+  onFolderSynced: registerListener(
+    "folder-synced",
+    (callback) => (_event, folder) => callback(folder)
+  ),
+  onFolderDeleted: registerListener(
+    "folder-deleted",
+    (callback) => (_event, data) => callback(data)
+  ),
   emitSyncEvent: (name, payload) => ipcRenderer.invoke("broadcast-sync-event", name, payload),
-  onSyncEvent: (callback) => {
-    const listener = (_event, data) => callback?.(data);
-    ipcRenderer.on("sync-event", listener);
-    return () => ipcRenderer.removeListener("sync-event", listener);
-  },
+  onSyncEvent: registerListener("sync-event", (callback) => (_event, data) => callback(data)),
 
-  onActionCreated: (callback) => {
-    const listener = (_event, action) => callback?.(action);
-    ipcRenderer.on("action-created", listener);
-    return () => ipcRenderer.removeListener("action-created", listener);
-  },
-  onActionUpdated: (callback) => {
-    const listener = (_event, action) => callback?.(action);
-    ipcRenderer.on("action-updated", listener);
-    return () => ipcRenderer.removeListener("action-updated", listener);
-  },
-  onActionDeleted: (callback) => {
-    const listener = (_event, data) => callback?.(data);
-    ipcRenderer.on("action-deleted", listener);
-    return () => ipcRenderer.removeListener("action-deleted", listener);
-  },
+  onActionCreated: registerListener(
+    "action-created",
+    (callback) => (_event, action) => callback(action)
+  ),
+  onActionUpdated: registerListener(
+    "action-updated",
+    (callback) => (_event, action) => callback(action)
+  ),
+  onActionDeleted: registerListener(
+    "action-deleted",
+    (callback) => (_event, data) => callback(data)
+  ),
 
-  onTranscriptionAdded: (callback) => {
-    const listener = (_event, transcription) => callback?.(transcription);
-    ipcRenderer.on("transcription-added", listener);
-    return () => ipcRenderer.removeListener("transcription-added", listener);
-  },
-  onTranscriptionDeleted: (callback) => {
-    const listener = (_event, data) => callback?.(data);
-    ipcRenderer.on("transcription-deleted", listener);
-    return () => ipcRenderer.removeListener("transcription-deleted", listener);
-  },
-  onTranscriptionsCleared: (callback) => {
-    const listener = (_event, data) => callback?.(data);
-    ipcRenderer.on("transcriptions-cleared", listener);
-    return () => ipcRenderer.removeListener("transcriptions-cleared", listener);
-  },
-  onTranscriptionUpdated: (callback) => {
-    const listener = (_event, transcription) => callback?.(transcription);
-    ipcRenderer.on("transcription-updated", listener);
-    return () => ipcRenderer.removeListener("transcription-updated", listener);
-  },
-  onAnalyticsChanged: (callback) => {
-    const listener = () => callback?.();
-    ipcRenderer.on("analytics-changed", listener);
-    return () => ipcRenderer.removeListener("analytics-changed", listener);
-  },
+  onTranscriptionAdded: registerListener(
+    "transcription-added",
+    (callback) => (_event, transcription) => callback(transcription)
+  ),
+  onTranscriptionDeleted: registerListener(
+    "transcription-deleted",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onTranscriptionsCleared: registerListener(
+    "transcriptions-cleared",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onTranscriptionUpdated: registerListener(
+    "transcription-updated",
+    (callback) => (_event, transcription) => callback(transcription)
+  ),
+  onAnalyticsChanged: registerListener("analytics-changed", (callback) => () => callback()),
 
   // BYOK API keys (get/save for every provider in the secretKeys manifest)
   ...secretKeyApi,
@@ -977,11 +932,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   saveAffiliateCandidate: (input) => ipcRenderer.invoke("affiliate-save-candidate", input),
   resolveAffiliateLink: (link, generation) =>
     ipcRenderer.invoke("affiliate-resolve-link", link, generation),
-  onAffiliateLink: (callback) => {
-    const handler = () => callback();
-    ipcRenderer.on("affiliate-link", handler);
-    return () => ipcRenderer.removeListener("affiliate-link", handler);
-  },
+  onAffiliateLink: registerListener("affiliate-link", (callback) => () => callback()),
   getSttConfig: () => ipcRenderer.invoke("get-stt-config"),
   getEffectivePolicy: (options) => ipcRenderer.invoke("get-effective-policy", options),
   onEffectivePolicyChanged: registerListener(
@@ -1211,38 +1162,26 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getPendingInvitationToken: () => ipcRenderer.invoke("get-pending-invitation-token"),
 
   // Globe key listener for hotkey capture (macOS only)
-  onGlobeKeyPressed: (callback) => {
-    const listener = () => callback?.();
-    ipcRenderer.on("globe-key-pressed", listener);
-    return () => ipcRenderer.removeListener("globe-key-pressed", listener);
-  },
-  onGlobeKeyReleased: (callback) => {
-    const listener = () => callback?.();
-    ipcRenderer.on("globe-key-released", listener);
-    return () => ipcRenderer.removeListener("globe-key-released", listener);
-  },
+  onGlobeKeyPressed: registerListener("globe-key-pressed", (callback) => () => callback()),
+  onGlobeKeyReleased: registerListener("globe-key-released", (callback) => () => callback()),
 
   // Hotkey registration events (for notifying user when hotkey fails)
-  onHotkeyFallbackUsed: (callback) => {
-    const listener = (_event, data) => callback?.(data);
-    ipcRenderer.on("hotkey-fallback-used", listener);
-    return () => ipcRenderer.removeListener("hotkey-fallback-used", listener);
-  },
-  onHotkeyRegistrationFailed: (callback) => {
-    const listener = (_event, data) => callback?.(data);
-    ipcRenderer.on("hotkey-registration-failed", listener);
-    return () => ipcRenderer.removeListener("hotkey-registration-failed", listener);
-  },
-  onSettingUpdated: (callback) => {
-    const listener = (_event, data) => callback?.(data);
-    ipcRenderer.on("setting-updated", listener);
-    return () => ipcRenderer.removeListener("setting-updated", listener);
-  },
-  onDictationKeyActive: (callback) => {
-    const listener = (_event, key) => callback?.(key);
-    ipcRenderer.on("dictation-key-active", listener);
-    return () => ipcRenderer.removeListener("dictation-key-active", listener);
-  },
+  onHotkeyFallbackUsed: registerListener(
+    "hotkey-fallback-used",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onHotkeyRegistrationFailed: registerListener(
+    "hotkey-registration-failed",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onSettingUpdated: registerListener(
+    "setting-updated",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onDictationKeyActive: registerListener(
+    "dictation-key-active",
+    (callback) => (_event, key) => callback(key)
+  ),
   onWindowsPushToTalkUnavailable: registerListener(
     "windows-ptt-unavailable",
     (callback) => (_event, data) => callback(data)
@@ -1264,11 +1203,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getPendingSettingsSection: () => ipcRenderer.invoke("get-pending-settings-section"),
 
   // Accessibility permission events (macOS)
-  onAccessibilityMissing: (callback) => {
-    const listener = () => callback?.();
-    ipcRenderer.on("accessibility-missing", listener);
-    return () => ipcRenderer.removeListener("accessibility-missing", listener);
-  },
+  onAccessibilityMissing: registerListener("accessibility-missing", (callback) => () => callback()),
   checkAccessibilityTrusted: () => ipcRenderer.invoke("check-accessibility-trusted"),
 
   // Notify main process of activation mode changes (for Windows Push-to-Talk)
@@ -1713,17 +1648,15 @@ contextBridge.exposeInMainWorld("electronAPI", {
   connectorCancelConnect: (connectorId) =>
     ipcRenderer.invoke("connector-cancel-connect", connectorId),
   connectorDisconnect: (connectorId) => ipcRenderer.invoke("connector-disconnect", connectorId),
-  onConnectorStatusChanged: (callback) => {
-    const listener = (_event, statuses) => callback(statuses);
-    ipcRenderer.on("connector-status-changed", listener);
-    return () => ipcRenderer.removeListener("connector-status-changed", listener);
-  },
+  onConnectorStatusChanged: registerListener(
+    "connector-status-changed",
+    (callback) => (_event, statuses) => callback(statuses)
+  ),
   // A connect's progress, such as the code GitHub's device flow shows.
-  onConnectorConnectProgress: (callback) => {
-    const listener = (_event, progress) => callback(progress);
-    ipcRenderer.on("connector-connect-progress", listener);
-    return () => ipcRenderer.removeListener("connector-connect-progress", listener);
-  },
+  onConnectorConnectProgress: registerListener(
+    "connector-connect-progress",
+    (callback) => (_event, progress) => callback(progress)
+  ),
   calendarGetAvailability: (request) => ipcRenderer.invoke("calendar-get-availability", request),
   gcalGetEvent: (eventId) => ipcRenderer.invoke("gcal-get-event", eventId),
   calendarGetLinkableEvents: () => ipcRenderer.invoke("calendar-get-linkable-events"),

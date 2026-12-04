@@ -177,6 +177,42 @@ test("self-broadcast during scope-key migration preserves migrated value and see
   assert.equal(localStorage.getItem("chatAgentCustomApiKey"), null);
 });
 
+test("scope-key migration preserves ownership when main version is already > 0 and does not latch key-pending on failure", async (t) => {
+  const values = new Map();
+  const { api, listeners, versions } = createFakeSecretApi({
+    values,
+    onSave: async (field, key) => {
+      values.set(field, key);
+      const version = (versions.get(field) ?? 4) + 1;
+      versions.set(field, version);
+      for (const callback of listeners) callback({ key: field, version });
+      return { success: true, version };
+    },
+  });
+  const { useSettingsStore: store, initializeSettings } = await load(t, api, {
+    _dictationAgentSeeded: "key-pending",
+    chatAgentCustomApiKey: "fake-high-version-legacy",
+  });
+  await initializeSettings();
+  assert.equal(store.getState().chatAgentCustomApiKey, "fake-high-version-legacy");
+  assert.equal(store.getState().dictationAgentCustomApiKey, "fake-high-version-legacy");
+  assert.equal(localStorage.getItem("_dictationAgentSeeded"), "1");
+
+  // If seeding dictationAgentCustomApiKey fails IPC publication, keep key-pending unlatched.
+  const failingApi = {
+    getChatAgentCustomKey: async () => "fake-chat-key",
+    getDictationAgentCustomKey: async () => "",
+    saveDictationAgentCustomKey: async () => {
+      throw new Error("fake seed IPC failure");
+    },
+  };
+  const { initializeSettings: initFailingSeed } = await load(t, failingApi, {
+    _dictationAgentSeeded: "key-pending",
+  });
+  await initFailingSeed();
+  assert.equal(localStorage.getItem("_dictationAgentSeeded"), "key-pending");
+});
+
 test("header publications preserve local empty rows and apply peer edits per speech surface", async (t) => {
   let notify;
   let published = "";

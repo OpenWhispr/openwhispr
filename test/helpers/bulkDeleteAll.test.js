@@ -127,4 +127,54 @@ test("bulk audio deletion reports partial failures, ignores TOCTOU ENOENT, and p
   assert.equal(fs.existsSync(good), false);
   assert.equal(fs.existsSync(raced), false);
   assert.equal(fs.existsSync(blocked), true);
+
+  // Missing audio directory counts as an empty success rather than a failure.
+  const absentAudio = Object.create(AudioStorageManager.prototype);
+  absentAudio.audioDir = path.join(dir, "does-not-exist");
+  assert.deepEqual(absentAudio.deleteAllAudio(), { deleted: 0, failedIds: [], failed: false });
+});
+
+test("deleteAllWhisperModels ignores TOCTOU ENOENT and deleteParakeetModel returns structured failure", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-model-edge-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const whisperDir = path.join(dir, "whisper");
+  fs.mkdirSync(whisperDir);
+  const racedFile = path.join(whisperDir, "raced.bin");
+  fs.writeFileSync(racedFile, "model");
+  const whisper = Object.create(WhisperManager.prototype);
+  whisper.getModelsDir = () => whisperDir;
+  const unlink = fs.promises.unlink;
+  fs.promises.unlink = async (file) => {
+    if (file === racedFile) {
+      await unlink(file);
+      throw Object.assign(new Error("gone"), { code: "ENOENT" });
+    }
+    return unlink(file);
+  };
+  try {
+    const result = await whisper.deleteAllWhisperModels();
+    assert.equal(result.success, true);
+  } finally {
+    fs.promises.unlink = unlink;
+  }
+
+  const parakeetDir = path.join(dir, "parakeet-locked");
+  fs.mkdirSync(parakeetDir);
+  const parakeet = Object.create(ParakeetManager.prototype);
+  parakeet.getModelPath = () => parakeetDir;
+  parakeet._getModelWeightsSize = () => 10;
+  const rm = fs.rmSync;
+  fs.rmSync = (file, options) => {
+    if (file === parakeetDir) throw new Error("EBUSY");
+    return rm(file, options);
+  };
+  try {
+    const failed = await parakeet.deleteParakeetModel("locked");
+    assert.equal(failed.success, false);
+    assert.equal(failed.deleted, false);
+    assert.equal(failed.error, "EBUSY");
+  } finally {
+    fs.rmSync = rm;
+  }
 });

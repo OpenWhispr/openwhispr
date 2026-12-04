@@ -647,9 +647,7 @@ class ReasoningService extends BaseReasoningService {
           ...config,
           provider: implicitProvider,
           baseUrl: isImplicitCustomCleanup ? settings.cleanupCloudBaseUrl : undefined,
-          customApiKey: isImplicitCustomCleanup
-            ? (config.customApiKey ?? settings.cleanupCustomApiKey)
-            : config.customApiKey,
+          customApiKey: config.customApiKey,
         }
       : config;
     const isLanCleanup = !!dispatchConfig.lanUrl || dispatchConfig.provider === "lan";
@@ -1952,6 +1950,15 @@ class ReasoningService extends BaseReasoningService {
         if (hasVertexCreds) return true;
       }
 
+      await Promise.allSettled([
+        waitForSecretPublication("openaiApiKey"),
+        waitForSecretPublication("anthropicApiKey"),
+        waitForSecretPublication("geminiApiKey"),
+        waitForSecretPublication("groqApiKey"),
+        waitForSecretPublication("openrouterApiKey"),
+        waitForSecretPublication("tinfoilApiKey"),
+        waitForSecretPublication("cortiApiKey"),
+      ]);
       const openaiKey = await window.electronAPI?.getOpenAIKey?.();
       const anthropicKey = await window.electronAPI?.getAnthropicKey?.();
       const geminiKey = await window.electronAPI?.getGeminiKey?.();
