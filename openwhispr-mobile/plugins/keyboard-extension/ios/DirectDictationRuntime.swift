@@ -36,6 +36,31 @@ protocol DirectDictationControlling: AnyObject {
   func cancel()
   func keyboardWillDisappear()
   func keyboardDidAppear()
+  /// The voice assistant can be asked here without the app: as `canRecordHere`, for a snapshot
+  /// that lets the keyboard run the assistant.
+  var canAssistHere: Bool { get }
+  /// Every version the assistant has written in its session, for the review card.
+  var onAssistantResult: ((DirectAssistantResult) -> Void)? { get set }
+  /// The take or request in progress is the assistant's.
+  var isAssistantTurn: Bool { get }
+  /// The review card's session is one the keyboard holds.
+  func hasAssistantSession(_ sessionId: String) -> Bool
+  /// Both return why nothing started, or nil once under way.
+  func startAssistant(field: DirectAssistantField, followUpOf sessionId: String?) -> DirectFailure?
+  func regenerateAssistant(sessionId: String) -> DirectFailure?
+}
+
+/// A keyboard that can't run the assistant itself keeps the handoff.
+extension DirectDictationControlling {
+  var canAssistHere: Bool { false }
+  var onAssistantResult: ((DirectAssistantResult) -> Void)? {
+    get { nil }
+    set {}
+  }
+  var isAssistantTurn: Bool { false }
+  func hasAssistantSession(_ sessionId: String) -> Bool { false }
+  func startAssistant(field: DirectAssistantField, followUpOf sessionId: String?) -> DirectFailure? { .tryAgain }
+  func regenerateAssistant(sessionId: String) -> DirectFailure? { .tryAgain }
 }
 
 /// Real dependencies for `DirectDictation`, one per keyboard process. The view controller is
@@ -107,8 +132,13 @@ final class DirectDictationRuntime {
   /// microphone, and recording here wouldn't interrupt the user's audio. `isEligible` is false
   /// while the app records a meeting (its capture-lease heartbeat), so the keyboard never takes
   /// the microphone from one.
-  var canRecordHere: Bool {
-    guard hasContainer, readDocumentID?() != nil, dictation.isEligible, AVAudioApplication.shared.recordPermission == .granted else {
+  var canRecordHere: Bool { canCapture(dictation.isEligible) }
+
+  /// As `canRecordHere`, for an instruction to the voice assistant.
+  var canAssistHere: Bool { canCapture(dictation.canAssist) }
+
+  private func canCapture(_ eligible: @autoclosure () -> Bool) -> Bool {
+    guard hasContainer, readDocumentID?() != nil, eligible(), AVAudioApplication.shared.recordPermission == .granted else {
       return false
     }
     return !DirectAudioRoute.blocksDirectCapture(
@@ -220,6 +250,23 @@ extension DirectDictationRuntime: DirectDictationControlling {
   func cancel() { dictation.cancel() }
   func keyboardWillDisappear() { dictation.keyboardWillDisappear() }
   func keyboardDidAppear() { dictation.keyboardDidAppear() }
+
+  var onAssistantResult: ((DirectAssistantResult) -> Void)? {
+    get { dictation.onAssistantResult }
+    set { dictation.onAssistantResult = newValue }
+  }
+
+  var isAssistantTurn: Bool { dictation.isAssistantTurn }
+
+  func hasAssistantSession(_ sessionId: String) -> Bool { dictation.hasAssistantSession(sessionId) }
+
+  func startAssistant(field: DirectAssistantField, followUpOf sessionId: String?) -> DirectFailure? {
+    dictation.startAssistant(field: field, followUpOf: sessionId)
+  }
+
+  func regenerateAssistant(sessionId: String) -> DirectFailure? {
+    dictation.regenerateAssistant(sessionId: sessionId)
+  }
 }
 
 /// No cookie store or cache, so the only credential sent is the explicit Cookie header, and

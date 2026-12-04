@@ -548,6 +548,33 @@ describe('drainKeyboardDirectOutbox', () => {
     expect(h.failed[0]).not.toHaveProperty('localOnly');
   });
 
+  it('drops a voice assistant instruction instead of making it a History row', async () => {
+    const h = harness({
+      'job-1.json': JSON.stringify(
+        record({
+          engine: 'assistant',
+          status: 'pending',
+          startedAtMs: NOW - 20 * MINUTE,
+          text: null,
+          originalText: null,
+        }),
+      ),
+      'job-1.m4a': 'audio',
+      'job-2.json': JSON.stringify(
+        record({ jobId: 'job-2', engine: 'assistant', status: 'failed', text: null }),
+      ),
+      'job-2.pcm': 'raw',
+    });
+    expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({
+      completed: 0,
+      failed: 0,
+      dropped: 2,
+    });
+    expect(h.added).toEqual([]);
+    expect(h.failed).toEqual([]);
+    expect(h.disk).toEqual({});
+  });
+
   it('treats an engine it does not know as local, never as cloud', async () => {
     const h = harness({
       'job-1.json': JSON.stringify(

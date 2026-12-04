@@ -1348,6 +1348,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     "Make it shorter",
   ]
   private var agentRecordingHint: String?
+  // The keyboard is running a voice assistant request itself (DirectDictation's assistant): it
+  // records the instruction, asks the server and shows the card, with the app not running. Set
+  // from the tap until the card, a failure or a cancel.
+  private var isDirectAssistantTurn = false
+  // refreshRecordButton clears the recording header and hint; a direct request keeps its own.
+  private var directAssistantCaption: String?
+  private var directAssistantHint: String?
+  // What refreshAgentButton last drew: the wand's tap starts a request of the keyboard's own.
+  private var agentDrawnDirect = false
 
   // An example to say, unless the app's own walkthrough is telling the user what to say.
   private func agentHint(from hints: [String]) -> String? {
@@ -3387,10 +3396,21 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let recordsInPlace = provider.isBackgroundSessionReady()
       || hostIsOwnApp
       || provider.isContainingAppForeground()
+    // With the app gone, the keyboard can run the assistant itself for Cloud users, as it
+    // dictates: the tap records here and nothing opens.
+    let assistsDirect = agentAssistsDirect(recordsInPlace: recordsInPlace)
+    agentDrawnDirect = assistsDirect
     // The Link fires only for a usable, applicable, hand-off tap. When it isn't
     // applicable the press handler shows the upgrade pill and swallows the tap;
     // during a meeting it shows the meeting hint, since the woken app would record.
-    agentLinkHosting?.view.isUserInteractionEnabled = applicable && !recordsInPlace && !meetingRecording
+    agentLinkHosting?.view.isUserInteractionEnabled =
+      applicable && !recordsInPlace && !assistsDirect && !meetingRecording
+  }
+
+  /// The wand's tap is the keyboard's own request: the app isn't there to take it, and the
+  /// snapshot, the session and the microphone allow one here.
+  private func agentAssistsDirect(recordsInPlace: Bool) -> Bool {
+    !recordsInPlace && (directDictation?.canAssistHere ?? false)
   }
 
 
@@ -5077,6 +5097,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     // A take the keyboard is recording or transcribing itself owns the pill until it ends.
     if isDirectTakeActive, let direct = directDictation {
+      // The reset above cleared them; an instruction for the assistant keeps its canvas.
+      if isDirectAssistantTurn {
+        isAgentRecordingActive = true
+        agentRecordingHeaderText = directAssistantCaption
+        agentRecordingHint = directAssistantHint
+      }
       renderDirectState(direct.state)
       return
     }
@@ -5380,6 +5406,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // As the record pill: turn the handoff link off before touch-up if a meeting just started.
       if KeyboardHandoffProvider.shared.isMeetingRecording() != agentDrawnForMeeting {
         refreshAgentButton()
+      } else if hasFullAccess {
+        // And the link back on, or off, if the keyboard's own route came or went since (the app
+        // woke, music started): touch-up then takes the route that is open now.
+        let provider = KeyboardHandoffProvider.shared
+        let recordsInPlace = provider.isBackgroundSessionReady() || hostIsOwnApp
+          || provider.isContainingAppForeground()
+        if agentAssistsDirect(recordsInPlace: recordsInPlace) != agentDrawnDirect { refreshAgentButton() }
       }
     case .ended:
       UIView.animate(withDuration: 0.09, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
@@ -5401,7 +5434,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// in-place requestStart when the background session is warm, else a deep-link
   /// handoff (the Link overlay opens the URL; here we only stamp intent).
   private func handleAgentButtonTapped() {
-    guard !isDarwinStartPending, !isRemoteRecordingActive, !isAgentGenerating else { return }
+    guard !isDarwinStartPending, !isRemoteRecordingActive, !isAgentGenerating, !isDirectTakeActive else { return }
     let provider = KeyboardHandoffProvider.shared
     guard provider.isAgentEnabled() else { return }
 
@@ -5439,12 +5472,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       contextBefore = textDocumentProxy.documentContextBeforeInput
       contextAfter = textDocumentProxy.documentContextAfterInput
     }
-    provider.writeAgentComposeRequest(
-      selectedText: selectedText,
-      contextBefore: contextBefore,
-      contextAfter: contextAfter
-    )
-
     let recordsInPlace = provider.isBackgroundSessionReady()
       || hostIsOwnApp
       || provider.isContainingAppForeground()
@@ -5453,6 +5480,33 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // so the user knows the instruction will rewrite that text. Degrade silently
     // when selectedText is nil (most third-party apps don't expose it).
     let selectionCaption: String? = (selectedText?.isEmpty == false) ? "Rewriting Selection" : nil
+
+    // The keyboard's own route: the handoff link is off, so this tap is all there is. No request
+    // is written for the app, or its next recording would be taken for this instruction.
+    if !recordsInPlace, agentDrawnDirect {
+      guard let direct = directDictation, direct.canAssistHere else {
+        // Music or a call started since the wand was drawn: the next tap opens the app.
+        logRecordMarker("handleAgentButtonTapped.directUnavailable")
+        refreshAgentButton()
+        return
+      }
+      logRecordMarker("handleAgentButtonTapped.direct")
+      startDirectAssistant(
+        field: DirectAssistantField(
+          selectedText: selectedText, contextBefore: contextBefore, contextAfter: contextAfter
+        ),
+        followUpOf: nil,
+        caption: selectionCaption,
+        hint: agentHint(from: Self.agentComposeHints)
+      )
+      return
+    }
+
+    provider.writeAgentComposeRequest(
+      selectedText: selectedText,
+      contextBefore: contextBefore,
+      contextAfter: contextAfter
+    )
     agentRecordingHint = agentHint(from: Self.agentComposeHints)
 
     if recordsInPlace {
@@ -5866,7 +5920,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private var isDirectTakeActive: Bool {
     switch directDictation?.state {
-    case .starting?, .recording?, .transcribing?: return true
+    case .starting?, .recording?, .transcribing?, .writing?: return true
     default: return false
     }
   }
@@ -5903,7 +5957,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       guard let self else { return }
       self.insertSmartText(self.formatTranscription(text))
     }
-    if isDirectTakeActive { renderDirectState(direct.state) }
+    direct.onAssistantResult = { [weak self] result in self?.handleDirectAssistantResult(result) }
+    if isDirectTakeActive {
+      // A controller iOS made mid-request draws it as what it is.
+      if direct.isAssistantTurn {
+        isDirectAssistantTurn = true
+        isAgentRecordingActive = true
+      }
+      renderDirectState(direct.state)
+    }
   }
 
   /// A Local snapshot's model loads seconds after the keyboard appears, when the web view
@@ -5923,24 +5985,113 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     logRecordMarker("direct.\(state)")
     switch state {
     case .starting:
-      showTransientRecordState(title: "Starting", systemImage: "ellipsis", background: Palette.accent, duration: 3.0)
+      showTransientRecordState(
+        title: "Starting", systemImage: "ellipsis",
+        background: isDirectAssistantTurn ? Palette.cleanupAccent : Palette.accent, duration: 3.0
+      )
     case .recording:
       enterRecordingMode()
     case .transcribing:
       hideRecordingCanvas()
       resetVoiceMeterBars()
-      showLongRunningRecordState(title: "Transcribing")
+      // The instruction is on its way to the assistant: one "Writing" from stop to the card.
+      if isDirectAssistantTurn {
+        showAgentWritingState()
+      } else {
+        showLongRunningRecordState(title: "Transcribing")
+      }
+    case .writing:
+      hideRecordingCanvas()
+      resetVoiceMeterBars()
+      showAgentWritingState()
     case .failed(let failure):
       hideRecordingCanvas()
       resetVoiceMeterBars()
       processingCancelButton.isHidden = true
-      showIssueState(title: Self.directFailureTitle(failure))
+      if isDirectAssistantTurn {
+        endDirectAssistantTurn(failure: failure)
+      } else {
+        showIssueState(title: Self.directFailureTitle(failure))
+      }
     case .idle:
-      hideRecordingCanvas()
       resetVoiceMeterBars()
       processingCancelButton.isHidden = true
+      // The assistant's card just went up (its result arrives before the state): it owns the
+      // screen, and hiding the canvas would bring the keys back over it.
+      if isAgentReviewShown, !isDirectAssistantTurn { return }
+      hideRecordingCanvas()
+      if isDirectAssistantTurn {
+        // Cancelled: back to the card a change was asked from, or to the resting pill.
+        endDirectAssistantTurn(failure: nil)
+      } else {
+        refreshRecordButton()
+      }
+    }
+  }
+
+  // MARK: - Direct assistant
+
+  /// Records an instruction for the assistant with the keyboard's own microphone. A start that
+  /// is refused ends the turn at once (the card comes back for a change asked from one).
+  private func startDirectAssistant(
+    field: DirectAssistantField, followUpOf sessionId: String?, caption: String?, hint: String?
+  ) {
+    guard let direct = directDictation else { return }
+    // Idempotent; covers a web view never made at appearance. Capture waits for the page to load.
+    direct.attach(to: view)
+    isDirectAssistantTurn = true
+    isAgentRecordingActive = true
+    directAssistantCaption = caption
+    directAssistantHint = hint
+    agentRecordingHeaderText = caption
+    agentRecordingHint = hint
+    if let failure = direct.startAssistant(field: field, followUpOf: sessionId) {
+      logRecordMarker("startDirectAssistant.refused", extra: "\(failure)")
+      endDirectAssistantTurn(failure: failure)
+    }
+  }
+
+  /// The keyboard's own request ended without a new version. From a card (another version or a
+  /// change was asked), the card comes back with its versions and a failure shows as its note;
+  /// otherwise the pill says what happened, or rests after a cancel.
+  private func endDirectAssistantTurn(failure: DirectFailure?) {
+    isDirectAssistantTurn = false
+    isAgentRecordingActive = false
+    directAssistantCaption = nil
+    directAssistantHint = nil
+    agentRecordingHeaderText = nil
+    agentRecordingHint = nil
+    processingCancelButton.isHidden = true
+    if isAgentActionInFlight, !agentReviewVersions.isEmpty {
+      isAgentActionInFlight = false
+      restoreAgentReviewCard()
+      if let failure { flashAgentReviewNote(Self.directFailureTitle(failure)) }
+      return
+    }
+    isAgentActionInFlight = false
+    if let failure {
+      showIssueState(title: Self.directFailureTitle(failure))
+    } else {
       refreshRecordButton()
     }
+  }
+
+  /// The assistant answered the keyboard's own request: the card shows every version of the
+  /// session, on the newest.
+  private func handleDirectAssistantResult(_ result: DirectAssistantResult) {
+    logRecordMarker("direct.assistantResult", extra: "versions=\(result.versions.count)")
+    isDirectAssistantTurn = false
+    isAgentRecordingActive = false
+    isAgentActionInFlight = false
+    directAssistantCaption = nil
+    directAssistantHint = nil
+    agentRecordingHeaderText = nil
+    agentRecordingHint = nil
+    processingCancelButton.isHidden = true
+    showAgentReviewCard(AgentResult(
+      versions: result.versions, activeIndex: result.activeIndex, sessionId: result.sessionId, jobId: "",
+      updatedAtMs: nil
+    ))
   }
 
   private static func directFailureTitle(_ failure: DirectFailure) -> String {
@@ -5950,6 +6101,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case .setUpInApp: return "Set up in app"
     case .limitReached: return "Limit reached"
     case .tryAgain: return "Try again"
+    case .sessionExpired: return "Start over"
     }
   }
 
@@ -6363,7 +6515,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // Regenerate/follow-up need the app alive. When its heartbeat is stale the
     // wake-link overlays each button (like the entry button's handoff link) so a
     // tap opens OpenWhispr instead of writing an action the dead app can't serve.
-    let appAlive = KeyboardHandoffProvider.shared.isAppHeartbeatFresh()
+    // A card the keyboard wrote itself asks for its changes here too: the app never saw that
+    // session, so neither link opens it.
+    let ownSession = directDictation?.hasAssistantSession(agentReviewSessionId) ?? false
+    let appAlive = ownSession || KeyboardHandoffProvider.shared.isAppHeartbeatFresh()
     agentReviewRegenerateWakeLink?.view.isUserInteractionEnabled = !appAlive
     // The follow-up wake opens the app to record; never over a meeting (the regenerate wake
     // records nothing). The app's heartbeat reads stale for the whole meeting (holding the
@@ -6442,8 +6597,21 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// have been tapped in the same tick the app died). Writes the action, pokes
   /// the app, and transitions to "Writing" waiting for a result newer than now.
   @objc private func handleAgentReviewRegenerateTapped() {
-    guard isAgentReviewShown, !isAgentGenerating else { return }
+    guard isAgentReviewShown, !isAgentGenerating, !isDirectTakeActive else { return }
     let provider = KeyboardHandoffProvider.shared
+    // The keyboard's own session: it asks the server itself, with nothing recorded.
+    if let direct = directDictation, direct.hasAssistantSession(agentReviewSessionId) {
+      playKeyClick()
+      logRecordMarker("handleAgentReviewRegenerateTapped.direct")
+      isAgentActionInFlight = true
+      isDirectAssistantTurn = true
+      hideAgentReviewCard(clearState: false)
+      showAgentWritingState()
+      if let failure = direct.regenerateAssistant(sessionId: agentReviewSessionId) {
+        endDirectAssistantTurn(failure: failure)
+      }
+      return
+    }
     guard provider.isAppHeartbeatFresh() else {
       // App went stale between the layout refresh and this tap; re-gate so the
       // wake link takes over on the next interaction.
@@ -6470,6 +6638,26 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       playKeyClick()
       logRecordMarker("handleAgentReviewFollowUpTapped.meetingRecording")
       flashAgentReviewNote(MeetingCaptureLease.unavailableHint)
+      return
+    }
+    // The keyboard's own session: the change is recorded and asked for here.
+    if let direct = directDictation, direct.hasAssistantSession(agentReviewSessionId) {
+      guard !isDirectTakeActive else { return }
+      playKeyClick()
+      // Music or a call holds the audio: recording here would stop it.
+      guard direct.canAssistHere else {
+        logRecordMarker("handleAgentReviewFollowUpTapped.directUnavailable")
+        flashAgentReviewNote(Self.directFailureTitle(.tryAgain))
+        return
+      }
+      logRecordMarker("handleAgentReviewFollowUpTapped.direct")
+      // Keep the versions so an error or a cancel during the change restores the card.
+      isAgentActionInFlight = true
+      hideAgentReviewCard(clearState: false)
+      startDirectAssistant(
+        field: .empty, followUpOf: agentReviewSessionId, caption: "Describe your changes",
+        hint: agentHint(from: Self.agentFollowUpHints)
+      )
       return
     }
     guard provider.isAppHeartbeatFresh() else {

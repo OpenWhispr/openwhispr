@@ -1,6 +1,7 @@
 import { AppState } from 'react-native';
 import { API_ENDPOINTS } from '@/config/constants';
 import { requiresRealAccount } from '@/lib/accountAccess';
+import { cloudAccessFor, workflowSelection, workflowSwitchedOff } from '@/lib/aiWorkflows';
 import { getClientVersionHeader } from '@/lib/apiClient';
 import { buildDictationHintTiers, buildLlmDictionary } from '@/lib/dictationHints';
 import { snapshotTranscriptionJob } from '@/lib/inferenceRouting';
@@ -49,6 +50,28 @@ function overWordLimit(): boolean {
   return usage.limit > 0 && usage.wordsRemaining <= 0;
 }
 
+// The voice assistant's route as the app would run it: the keyboard can only send it to
+// OpenWhispr Cloud, which takes the assistant from a signed-in account only.
+function assistantInputs(guest: boolean): KeyboardDirectInputs['assistant'] {
+  const config = useConfigStore.getState().config;
+  const { activeMode } = useProcessingModeStore.getState();
+  const cloudAccess = cloudAccessFor(useAuthStore.getState().user);
+  const onCloud =
+    !guest &&
+    !!config &&
+    !workflowSwitchedOff(config, 'agent') &&
+    cloudAccess === 'account' &&
+    workflowSelection(config, 'agent', activeMode, cloudAccess).mode === 'openwhispr';
+  // As AgentComposerService: no snippet triggers, and a language only when exactly one is set.
+  const words = buildLlmDictionary(false);
+  const languages = config?.languages;
+  return {
+    onCloud,
+    dictionary: { personal: words.personal, shared: words.shared },
+    language: languages?.length === 1 ? languages[0] : null,
+  };
+}
+
 export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   const config = useConfigStore.getState().config;
   const { user, sessionCookie } = useAuthStore.getState();
@@ -89,6 +112,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
       cleanupUnavailable: route?.cleanupUnavailable ?? false,
       guest,
     }),
+    assistant: assistantInputs(guest),
   };
 }
 

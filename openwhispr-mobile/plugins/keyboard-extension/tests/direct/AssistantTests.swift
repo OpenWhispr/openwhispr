@@ -1,0 +1,384 @@
+import Foundation
+
+// The voice assistant run by the keyboard itself: the snapshot's block, the request it sends and
+// the take that becomes an instruction instead of a dictation.
+
+extension DirectDictationTests {
+  static let assistantConfig = validConfig.replacingOccurrences(
+    of: #","futureField":1"#,
+    with: #","assistant":{"prompt":{"prefix":"BASE","suffix":"Output in language code: en","tones":{"formal":"Be formal."}}},"futureField":1"#
+  )
+
+  static let assistantParts = DirectDictationConfig.Assistant(
+    promptPrefix: "BASE", promptSuffix: "Output in language code: en", tones: ["formal": "Be formal."]
+  )
+
+  static func stream(_ pieces: [String], done: Bool = true) -> String {
+    var lines = pieces.map { #"{"type":"content","text":"\#($0)"}"# }
+    if done { lines.append(#"{"type":"done"}"#) }
+    return lines.joined(separator: "\n") + "\n"
+  }
+
+  static func sentJSON(_ call: FakeCall?) -> [String: Any] {
+    (try? JSONSerialization.jsonObject(with: call?.request.httpBody ?? Data())) as? [String: Any] ?? [:]
+  }
+
+  static func sentMessages(_ call: FakeCall?) -> [String] {
+    ((sentJSON(call)["messages"] as? [[String: String]]) ?? []).map { "\($0["role"] ?? "")|\($0["content"] ?? "")" }
+  }
+
+  static func testAssistant() {
+    assistantConfigDecodes()
+    assistantPrompt()
+    assistantRequest()
+    assistantStreamParsing()
+    assistantHappyPath()
+    assistantFollowUpAndRegenerate()
+    assistantFailures()
+    assistantCancelAndDisappear()
+    assistantNeedsItsBlock()
+  }
+
+  static func assistantConfigDecodes() {
+    expect(DirectDictationConfig.decode(validConfig)?.assistant == nil, true, "assistant: missing block is off")
+    expect(DirectDictationConfig.decode(assistantConfig)?.assistant, assistantParts, "assistant: block decoded")
+    let nullBlock = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","assistant":null"#)
+    expect(DirectDictationConfig.decode(nullBlock) != nil, true, "assistant: null block still decodes")
+    expect(DirectDictationConfig.decode(nullBlock)?.assistant == nil, true, "assistant: null block is off")
+    // A Local snapshot has no server to ask, whatever it claims.
+    let local = localConfig.replacingOccurrences(
+      of: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#,
+      with: #""snippets":[],"assistant":{"prompt":{"prefix":"BASE","suffix":"","tones":{}}}}"#
+    )
+    expect(DirectDictationConfig.decode(local) != nil, true, "assistant: local snapshot decodes")
+    expect(DirectDictationConfig.decode(local)?.assistant == nil, true, "assistant: never on a Local snapshot")
+  }
+
+  static func assistantPrompt() {
+    expect(
+      DirectAssistantRequests.systemPrompt(assistantParts, tone: "default", field: .empty),
+      "BASE\n\nOutput in language code: en", "prompt: no tone, no field"
+    )
+    expect(
+      DirectAssistantRequests.systemPrompt(
+        assistantParts, tone: "formal",
+        field: DirectAssistantField(selectedText: " old text ", contextBefore: "Hi Sam ", contextAfter: "  ")
+      ),
+      "BASE\n\nREWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. The instruction says how to transform it.\n\nold text\n\nFIELD CONTEXT:\nThe following is text near the cursor — match its tone and thread, don't repeat it.\nBefore cursor: Hi Sam\n\nBe formal.\n\nOutput in language code: en",
+      "prompt: selection, context before, tone"
+    )
+    let bare = DirectDictationConfig.Assistant(promptPrefix: "BASE", promptSuffix: "", tones: [:])
+    expect(
+      DirectAssistantRequests.systemPrompt(bare, tone: "formal", field: DirectAssistantField(contextAfter: "bye")),
+      "BASE\n\nFIELD CONTEXT:\nThe following is text near the cursor — match its tone and thread, don't repeat it.\nAfter cursor: bye",
+      "prompt: context after only, unknown tone, no suffix"
+    )
+  }
+
+  static func assistantRequest() {
+    var config = makeConfig()
+    config.assistant = assistantParts
+    let context = DirectRequestContext(
+      config: config, jobId: "j1", tone: "formal", cookie: "session=1", translationTarget: nil,
+      translationLabel: nil, isAssistantInstruction: true
+    )
+    // The instruction is transcribed as spoken: no cleanup rides on the upload.
+    expect(
+      DirectDictationRequests.transcribeFields(context).map { $0.name },
+      ["clientType", "requestContext", "purpose", "jobId", "clientTranscriptionId", "language", "prompt"],
+      "assistant request: instruction upload has no cleanup fields"
+    )
+    let request = try? DirectAssistantRequests.makeStreamRequest(
+      context, messages: [.user("write a hello")], systemPrompt: "SYS", sessionId: "s1"
+    )
+    expect(request?.url?.absoluteString, "https://api.openwhispr.com/api/agent/stream", "assistant request: url")
+    expect(request?.httpMethod, "POST", "assistant request: method")
+    expect(request?.value(forHTTPHeaderField: "Cookie"), "session=1", "assistant request: cookie")
+    expect(request?.value(forHTTPHeaderField: "Content-Type"), "application/json", "assistant request: content type")
+    expect(request?.value(forHTTPHeaderField: "x-openwhispr-version"), "1.2.6", "assistant request: version header")
+    let body = (try? JSONSerialization.jsonObject(with: request?.httpBody ?? Data())) as? [String: Any] ?? [:]
+    expect(body["systemPrompt"] as? String, "SYS", "assistant request: system prompt")
+    expect(body["sessionId"] as? String, "s1", "assistant request: session")
+    expect(body["clientType"] as? String, "mobile", "assistant request: client type")
+    expect((body["messages"] as? [[String: String]]) ?? [], [["role": "user", "content": "write a hello"]],
+           "assistant request: messages")
+
+    // Eight messages at most, never starting on the assistant's.
+    var history: [DirectAssistantMessage] = []
+    for index in 0..<5 {
+      history.append(.user("u\(index)"))
+      history.append(.assistant("a\(index)"))
+    }
+    history.append(.user("u5"))
+    expect(DirectAssistantRequests.window(history).map { $0.content },
+           ["u2", "a2", "u3", "a3", "u4", "a4", "u5"], "assistant request: window drops a leading reply")
+    expect(DirectAssistantRequests.window([.user("only")]).map { $0.content }, ["only"], "assistant request: short window")
+  }
+
+  static func assistantStreamParsing() {
+    func parse(_ status: Int, _ body: String) -> DirectAssistantOutcome {
+      DirectAssistantRequests.parseStream(status: status, body: Data(body.utf8))
+    }
+    expect(parse(200, stream(["Hello", " there"])), .text("Hello there"), "stream: content joined")
+    expect(parse(200, #"{"type":"tool_call"}"# + "\nnot json\n" + stream(["Hi"])), .text("Hi"),
+           "stream: unknown and malformed lines skipped")
+    expect(parse(200, stream(["Hi"], done: false)), .retryable, "stream: no done marker")
+    expect(parse(200, stream(["Hi"], done: false) + #"{"type":"error","message":"boom"}"#), .retryable,
+           "stream: error line")
+    expect(parse(200, stream([])), .rejected, "stream: done with no text")
+    expect(parse(0, ""), .retryable, "stream: transport error")
+    expect(parse(401, ""), .unauthorized, "stream: 401")
+    expect(parse(403, ""), .policyBlocked, "stream: 403")
+    expect(parse(426, ""), .policyBlocked, "stream: 426")
+    expect(parse(429, ""), .limitReached, "stream: 429")
+    expect(parse(500, ""), .rejected, "stream: 5xx is not retried, as the app")
+  }
+
+  /// A harness whose snapshot carries the assistant, collecting the cards it would show.
+  final class AssistantHarness {
+    let h = Harness()
+    var results: [DirectAssistantResult] = []
+
+    init(config: String = DirectDictationTests.assistantConfig) {
+      h.configJSON = config
+      h.dictation.onAssistantResult = { [unowned self] in self.results.append($0) }
+    }
+
+    /// Speaks an instruction and answers its transcription.
+    func instruct(_ words: String, field: DirectAssistantField = .empty, followUpOf: String? = nil) {
+      let refusal = h.dictation.startAssistant(field: field, followUpOf: followUpOf)
+      DirectDictationTests.expect(refusal == nil, true, "assistant harness: take started")
+      h.capture.started()
+      h.feed(h.loud(seconds: 1))
+      h.dictation.confirm()
+      h.transport.uploads.last?.complete(200, #"{"text":"\#(words)"}"#)
+    }
+  }
+
+  static func assistantHappyPath() {
+    let a = AssistantHarness()
+    let h = a.h
+    defer { h.cleanup() }
+    expect(h.dictation.canAssist, true, "assistant happy: can assist")
+    expect(h.dictation.startAssistant(field: DirectAssistantField(selectedText: "old"), followUpOf: nil) == nil, true,
+           "assistant happy: started")
+    expect(h.state, .starting, "assistant happy: starting")
+    expect(h.dictation.isAssistantTurn, true, "assistant happy: an assistant turn")
+    expect(h.store.record(jobId: "job-1")?.engine, "assistant", "assistant happy: record marked as an instruction")
+    h.capture.started()
+    h.feed(h.loud(seconds: 1))
+    h.dictation.confirm()
+    expect(h.state, .transcribing, "assistant happy: transcribing the instruction")
+    expect(h.transport.uploads.count, 1, "assistant happy: one upload")
+    h.transport.uploads.first?.complete(200, #"{"text":" write a hello "}"#)
+    expect(h.state, .writing, "assistant happy: writing")
+    expect(h.files(), [], "assistant happy: the instruction leaves no record or audio")
+    expect(h.texts, [], "assistant happy: the instruction is never typed")
+    expect(h.transport.sends.count, 1, "assistant happy: one agent request")
+    let sent = sentJSON(h.transport.sends.first)
+    expect(h.transport.sends.first?.request.url?.path, "/api/agent/stream", "assistant happy: agent endpoint")
+    expect(sentMessages(h.transport.sends.first), ["user|write a hello"], "assistant happy: the instruction, trimmed")
+    expect(sent["systemPrompt"] as? String,
+           "BASE\n\nREWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. The instruction says how to transform it.\n\nold\n\nOutput in language code: en",
+           "assistant happy: prompt carries the selection")
+    h.transport.sends.first?.complete(200, stream(["Hello", "!"]))
+    expect(h.state, .idle, "assistant happy: idle")
+    expect(a.results.map { $0.versions }, [["Hello!"]], "assistant happy: one version for the card")
+    expect(a.results.first?.activeIndex, 0, "assistant happy: newest selected")
+    expect(h.dictation.hasAssistantSession(a.results.first?.sessionId ?? ""), true, "assistant happy: session kept")
+    expect(h.texts, [], "assistant happy: nothing typed by itself")
+    expect(h.dictation.hasHeldDictation, false, "assistant happy: nothing offered as a dictation")
+    expect(h.dictation.isAssistantTurn, false, "assistant happy: turn over")
+  }
+
+  static func assistantFollowUpAndRegenerate() {
+    let a = AssistantHarness()
+    let h = a.h
+    defer { h.cleanup() }
+    a.instruct("write a hello", field: DirectAssistantField(contextBefore: "Hi Sam"))
+    h.transport.sends.last?.complete(200, stream(["v1"]))
+    let sessionId = a.results.last?.sessionId ?? ""
+
+    // Another version: no recording, the app's instruction, no tone or field in the prompt.
+    expect(h.dictation.regenerateAssistant(sessionId: sessionId) == nil, true, "assistant regenerate: asked")
+    expect(h.state, .writing, "assistant regenerate: writing")
+    expect(h.transport.uploads.count, 1, "assistant regenerate: nothing recorded")
+    expect(sentMessages(h.transport.sends.last),
+           ["user|write a hello", "assistant|v1", "user|Write a different version of the same request."],
+           "assistant regenerate: history then the regenerate instruction")
+    expect(sentJSON(h.transport.sends.last)["systemPrompt"] as? String, "BASE\n\nOutput in language code: en",
+           "assistant regenerate: prompt without the field")
+    expect(sentJSON(h.transport.sends.last)["sessionId"] as? String, sessionId, "assistant regenerate: same session")
+    h.transport.sends.last?.complete(200, stream(["v2"]))
+    expect(a.results.last?.versions, ["v1", "v2"], "assistant regenerate: both versions")
+    expect(a.results.last?.activeIndex, 1, "assistant regenerate: newest selected")
+
+    // A spoken change.
+    a.instruct("make it shorter", followUpOf: sessionId)
+    expect(sentMessages(h.transport.sends.last).last, "user|Revise your latest version: make it shorter",
+           "assistant follow-up: the change")
+    expect(sentMessages(h.transport.sends.last).count, 5, "assistant follow-up: whole history sent")
+    h.transport.sends.last?.complete(200, stream(["v3"]))
+    expect(a.results.last?.versions, ["v1", "v2", "v3"], "assistant follow-up: three versions")
+    expect(a.results.last?.sessionId, sessionId, "assistant follow-up: same session")
+
+    // Five versions at most.
+    for index in 4...7 {
+      _ = h.dictation.regenerateAssistant(sessionId: sessionId)
+      h.transport.sends.last?.complete(200, stream(["v\(index)"]))
+    }
+    expect(a.results.last?.versions, ["v3", "v4", "v5", "v6", "v7"], "assistant: keeps the five newest versions")
+    expect(sentMessages(h.transport.sends.last).count <= 8, true, "assistant: at most eight messages sent")
+    expect(sentMessages(h.transport.sends.last).first?.hasPrefix("user|"), true, "assistant: window starts on the user")
+
+    // A session ends 15 minutes after its last answer.
+    h.clock.advance(seconds: 15 * 60 + 1)
+    expect(h.dictation.regenerateAssistant(sessionId: sessionId), .sessionExpired, "assistant: expired session, regenerate")
+    expect(h.dictation.startAssistant(field: .empty, followUpOf: sessionId), .sessionExpired,
+           "assistant: expired session, change")
+    expect(h.state, .idle, "assistant: a refused start changes nothing")
+    expect(h.dictation.regenerateAssistant(sessionId: "another"), .sessionExpired, "assistant: unknown session")
+  }
+
+  static func assistantFailures() {
+    // One retry after a dropped connection, then the answer.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("write a hello")
+      a.h.transport.sends.last?.complete(0)
+      expect(a.h.state, .writing, "assistant retry: still writing")
+      expect(a.h.transport.sends.count, 2, "assistant retry: sent again")
+      a.h.transport.sends.last?.complete(200, stream(["ok"]))
+      expect(a.results.map { $0.versions }, [["ok"]], "assistant retry: answered")
+    }
+    // A second failure ends it; the versions on the card stay.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("write a hello")
+      a.h.transport.sends.last?.complete(200, stream(["v1"]))
+      let sessionId = a.results.last?.sessionId ?? ""
+      _ = a.h.dictation.regenerateAssistant(sessionId: sessionId)
+      a.h.transport.sends.last?.complete(200, stream(["cut"], done: false))
+      a.h.transport.sends.last?.complete(0)
+      expect(a.h.state, .failed(.tryAgain), "assistant fail: try again")
+      expect(a.results.count, 1, "assistant fail: no new card")
+      expect(a.h.dictation.hasAssistantSession(sessionId), true, "assistant fail: session kept")
+      expect(a.h.dictation.regenerateAssistant(sessionId: sessionId) == nil, true, "assistant fail: can ask again")
+    }
+    // Refusals. Only a dead session turns the keyboard's own path off.
+    let refusals: [(Int, DirectFailure, Bool)] = [
+      (401, .signInAgain, true), (429, .limitReached, false), (403, .setUpInApp, false), (500, .tryAgain, false),
+    ]
+    for (status, failure, off) in refusals {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("write a hello")
+      a.h.transport.sends.last?.complete(status)
+      expect(a.h.state, .failed(failure), "assistant refusal \(status): state")
+      expect(a.h.transport.sends.count, 1, "assistant refusal \(status): not retried")
+      expect(a.h.dictation.canAssist, !off, "assistant refusal \(status): path")
+    }
+    // The instruction's own upload fails: nothing is kept for History to retry as a dictation.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      _ = a.h.dictation.startAssistant(field: .empty, followUpOf: nil)
+      a.h.capture.started()
+      a.h.feed(a.h.loud(seconds: 1))
+      a.h.dictation.confirm()
+      a.h.transport.uploads.last?.complete(400)
+      expect(a.h.state, .failed(.tryAgain), "assistant upload rejected: try again")
+      expect(a.h.files(), [], "assistant upload rejected: no record or audio left")
+      expect(a.h.transport.sends.count, 0, "assistant upload rejected: assistant never asked")
+    }
+    // Words that come back empty are no instruction.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("   ")
+      expect(a.h.state, .failed(.noSpeech), "assistant empty instruction: no speech")
+      expect(a.h.transport.sends.count, 0, "assistant empty instruction: assistant never asked")
+    }
+  }
+
+  static func assistantCancelAndDisappear() {
+    // Cancel while the assistant writes: the late answer is dropped.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("write a hello")
+      let call = a.h.transport.sends.last
+      a.h.dictation.cancel()
+      expect(a.h.state, .idle, "assistant cancel: idle")
+      expect(call?.cancelled, true, "assistant cancel: request cancelled")
+      call?.complete(200, stream(["late"]))
+      expect(a.results.count, 0, "assistant cancel: late answer dropped")
+    }
+    // The keyboard goes away mid-instruction: the take is dropped, never kept as a dictation.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      _ = a.h.dictation.startAssistant(field: .empty, followUpOf: nil)
+      a.h.capture.started()
+      a.h.feed(a.h.loud(seconds: 1))
+      a.h.dictation.keyboardWillDisappear()
+      expect(a.h.state, .idle, "assistant disappear: idle")
+      expect(a.h.files(), [], "assistant disappear: nothing kept")
+      expect(a.h.dictation.hasHeldDictation, false, "assistant disappear: nothing offered as a dictation")
+      a.h.dictation.keyboardDidAppear()
+      expect(a.h.transport.uploads.count, 0, "assistant disappear: nothing sent on return")
+    }
+    // The answer arrives while the keyboard is covered: the card waits for it to come back.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("write a hello")
+      a.h.dictation.keyboardWillDisappear()
+      a.h.transport.sends.last?.complete(200, stream(["v1"]))
+      expect(a.results.count, 0, "assistant covered: no card yet")
+      a.h.dictation.keyboardDidAppear()
+      expect(a.results.map { $0.versions }, [["v1"]], "assistant covered: card on return")
+    }
+    // A killed keyboard's instruction is never resumed as an upload.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      _ = a.h.dictation.startAssistant(field: .empty, followUpOf: nil)
+      a.h.capture.started()
+      a.h.feed(a.h.loud(seconds: 1))
+      a.h.restartProcess()
+      a.h.dictation.keyboardDidAppear()
+      expect(a.h.transport.uploads.count, 0, "assistant killed: not resumed")
+      expect(a.h.texts, [], "assistant killed: nothing typed")
+    }
+  }
+
+  static func assistantNeedsItsBlock() {
+    // A snapshot without the block dictates but keeps the assistant's handoff.
+    let plain = AssistantHarness(config: validConfig)
+    defer { plain.h.cleanup() }
+    expect(plain.h.dictation.isEligible, true, "assistant off: dictation still eligible")
+    expect(plain.h.dictation.canAssist, false, "assistant off: cannot assist")
+    expect(plain.h.dictation.startAssistant(field: .empty, followUpOf: nil), .tryAgain, "assistant off: start refused")
+    expect(plain.h.state, .idle, "assistant off: nothing started")
+    expect(plain.h.files(), [], "assistant off: no record")
+
+    // No session cookie: nothing can be sent.
+    let signedOut = AssistantHarness()
+    defer { signedOut.h.cleanup() }
+    signedOut.h.cookie = nil
+    expect(signedOut.h.dictation.canAssist, false, "assistant signed out: cannot assist")
+
+    // A dictation that waits for its place is not thrown away by an instruction.
+    let a = AssistantHarness()
+    defer { a.h.cleanup() }
+    a.h.record()
+    a.h.dictation.keyboardWillDisappear()
+    expect(a.h.dictation.hasHeldDictation, true, "assistant beside a dictation: a dictation waits")
+    _ = a.h.dictation.startAssistant(field: .empty, followUpOf: nil)
+    a.h.dictation.cancel()
+    expect(a.h.dictation.hasHeldDictation, true, "assistant beside a dictation: it still waits")
+  }
+}

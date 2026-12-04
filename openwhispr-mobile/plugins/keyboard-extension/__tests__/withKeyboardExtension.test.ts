@@ -342,6 +342,7 @@ function phaseCount(project: Project, targetUuid: string, isa: string) {
 // Sorted, as phaseFiles returns them.
 const KEYBOARD_SOURCES = [
   'Autocorrector.swift',
+  'DirectAssistant.swift',
   'DirectAudioEncoder.swift',
   'DirectAudioRoute.swift',
   'DirectDictation.swift',

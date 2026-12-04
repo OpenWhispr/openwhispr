@@ -28,6 +28,7 @@ enum DirectDictationTests {
     testLocal()
     testHeld()
     testLease()
+    testAssistant()
     print(failures == 0 ? "PASS" : "\(failures) failure(s)")
     exit(failures == 0 ? 0 : 1)
   }
