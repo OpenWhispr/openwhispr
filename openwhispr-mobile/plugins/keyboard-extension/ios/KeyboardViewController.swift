@@ -1215,6 +1215,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var emojiKeyConstraints: (withEmoji: [NSLayoutConstraint], withoutEmoji: [NSLayoutConstraint]) = ([], [])
 
   private let recordingCanvas = UIView()
+  /// Held while the recording canvas shows, so the screen doesn't lock mid-dictation.
+  private let screenAwake = ScreenAwakeLock()
   // Shown whenever hasFullAccess is false, in place of the keys AND the
   // dictation strip — the amber pill and this panel are never on screen
   // together. Built lazily: the healthy path never needs it and the
@@ -1288,7 +1290,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var typedOnSymbolPage = false
   private var isShiftEnabled = true
   private var isCapsLocked = false
-  private var lastShiftTapDate: Date?
+  /// The last shift tap that could start a double tap (CACurrentMediaTime, as lastKeystrokeAt).
+  private var lastShiftTapAt: CFTimeInterval?
 
   private var deleteRepeatTimer: Timer?
   private var deleteRepeatCount = 0
@@ -1603,6 +1606,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     agentReviewNoteResetTimer?.invalidate()
     stopRecordingPoll()
     stopHandoffObservers()
+    // Recording goes on without the keyboard on screen; the screen may sleep again then.
+    screenAwake.set(held: false)
   }
 
   deinit {
@@ -1711,28 +1716,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   @objc private func handleShiftTapped() {
     playKeyClick()
-    let now = Date()
-
-    if isCapsLocked {
-      isCapsLocked = false
-      isShiftEnabled = false
-      lastShiftTapDate = nil
-      refreshShiftState()
-      return
-    }
-
-    if isShiftEnabled,
-      let previousTap = lastShiftTapDate,
-      now.timeIntervalSince(previousTap) < 0.33
-    {
-      isCapsLocked = true
-      isShiftEnabled = true
-    } else {
-      isCapsLocked = false
-      isShiftEnabled.toggle()
-    }
-
-    lastShiftTapDate = now
+    let tap = ShiftKeyTap.after(
+      isEnabled: isShiftEnabled, isCapsLocked: isCapsLocked, at: CACurrentMediaTime(),
+      previousTap: lastShiftTapAt, lastKeystroke: lastKeystrokeAt
+    )
+    isShiftEnabled = tap.isEnabled
+    isCapsLocked = tap.isCapsLocked
+    lastShiftTapAt = tap.tapTime
     refreshShiftState()
   }
 
@@ -2472,6 +2462,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func showRecordingCanvas() {
+    screenAwake.set(held: true)
     hideEmojiPanel()
     setCanvasActionButtonsEnabled(true)
     recordingCanvas.isUserInteractionEnabled = true
@@ -2506,6 +2497,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func hideRecordingCanvas() {
+    screenAwake.set(held: false)
     recordingCanvas.isUserInteractionEnabled = false
     resetRecordingWaveformBars()
 
