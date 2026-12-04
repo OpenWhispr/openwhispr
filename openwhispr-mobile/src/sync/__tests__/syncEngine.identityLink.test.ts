@@ -83,10 +83,6 @@ const mockClearChatHistory = jest.fn();
 jest.mock('@/lib/chat/chatHistory', () => ({
   clearChatHistory: () => mockClearChatHistory(),
 }));
-const mockForgetPreviousAccountData = jest.fn();
-jest.mock('@/lib/forgetPreviousAccountData', () => ({
-  forgetPreviousAccountData: () => mockForgetPreviousAccountData(),
-}));
 // The spaces pass runs ahead of the identity reconciliation under test; a
 // backend without team spaces keeps the run on the personal path.
 const mockSyncSpaces = jest.fn();
@@ -203,7 +199,6 @@ describe('syncEngine identity transitions', () => {
 
     expect(mockRepo.wipeAllSyncableData).not.toHaveBeenCalled();
     expect(mockClearChatHistory).not.toHaveBeenCalled();
-    expect(mockForgetPreviousAccountData).not.toHaveBeenCalled();
     expect(mockBackfill).toHaveBeenCalledWith('real-user', expect.any(Function));
     expect(state['sync.user_id']).toBe('real-user');
     // The link is consumed: a later switch away from this account must wipe.
@@ -222,8 +217,6 @@ describe('syncEngine identity transitions', () => {
     expect(mockRepo.wipeAllSyncableData).toHaveBeenCalledTimes(1);
     // The previous account's chats quote its notes, so they go too.
     expect(mockClearChatHistory).toHaveBeenCalledTimes(1);
-    // So do its dictation history, calendar connections, custom actions and prompts.
-    expect(mockForgetPreviousAccountData).toHaveBeenCalledTimes(1);
     expect(mockRepo.dropRemoteIdsForAccountLink).not.toHaveBeenCalled();
     expect(isAccountLink('first-user', 'second-user')).toBe(false);
   });

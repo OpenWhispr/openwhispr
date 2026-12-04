@@ -24,10 +24,6 @@ import {
   addGoogleCalendarBreadcrumb,
   captureGoogleCalendarException,
 } from './googleCalendarTelemetry';
-import {
-  getGoogleCalendarGeneration,
-  isGoogleCalendarGenerationCurrent,
-} from './googleCalendarAccountGeneration';
 
 const EVENT_WINDOW_PAST_MS = 15 * 60 * 1000;
 const EVENT_WINDOW_FUTURE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -186,13 +182,10 @@ async function resolveAccessTokenForSync(
   account: GoogleCalendarAccount,
   repo: CalendarRepository,
   getAccessToken: (account: GoogleCalendarAccount) => Promise<string>,
-  startedAt: number,
-): Promise<string | null> {
+): Promise<string> {
   try {
-    const token = await getAccessToken(account);
-    return isGoogleCalendarGenerationCurrent(startedAt) ? token : null;
+    return await getAccessToken(account);
   } catch (error) {
-    if (!isGoogleCalendarGenerationCurrent(startedAt)) return null;
     if (error instanceof GoogleCalendarAuthError) {
       const nextStatus = GOOGLE_AUTH_RECONNECT_CODES.has(error.code) ? 'needs_reconnect' : 'error';
       repo.updateAccountStatus(account.id, nextStatus, error.message);
@@ -218,7 +211,6 @@ export async function syncGoogleCalendarList(
   accountId: number,
   deps: SyncDeps = {},
 ): Promise<void> {
-  const startedAt = getGoogleCalendarGeneration();
   const repo = deps.repo ?? calendarRepository;
   const account = repo.getAccountById(accountId);
   if (!account) throw new Error(`Google Calendar account ${accountId} not found`);
@@ -226,9 +218,7 @@ export async function syncGoogleCalendarList(
     account,
     repo,
     deps.getAccessToken ?? getFreshAccessToken,
-    startedAt,
   );
-  if (!accessToken) return;
   const fetchPage = deps.fetchCalendarListPage ?? fetchGoogleCalendarListPage;
 
   let pageToken: string | null = null;
@@ -241,7 +231,6 @@ export async function syncGoogleCalendarList(
   try {
     do {
       const page = await fetchPage(accessToken, { pageToken, syncToken });
-      if (!isGoogleCalendarGenerationCurrent(startedAt)) return;
       deletedCalendarIds.push(
         ...(page.items ?? [])
           .filter((entry) => entry.deleted && entry.id)
@@ -257,7 +246,6 @@ export async function syncGoogleCalendarList(
       nextSyncToken = page.nextSyncToken ?? nextSyncToken;
     } while (pageToken);
   } catch (error) {
-    if (!isGoogleCalendarGenerationCurrent(startedAt)) return;
     if (error instanceof GoogleCalendarApiError && error.status === 410) {
       addGoogleCalendarBreadcrumb('calendar_list_sync_token_expired');
       repo.clearCalendarCacheForAccount(accountId);
@@ -277,7 +265,6 @@ export async function syncGoogleCalendarList(
     throw error;
   }
 
-  if (!isGoogleCalendarGenerationCurrent(startedAt)) return;
   if (initialSyncToken) {
     repo.markCalendarsDeleted(accountId, deletedCalendarIds);
   } else {
@@ -291,7 +278,6 @@ export async function syncSelectedGoogleCalendarEventWindow(
   accountId: number,
   deps: SyncDeps = {},
 ): Promise<void> {
-  const startedAt = getGoogleCalendarGeneration();
   const repo = deps.repo ?? calendarRepository;
   const account = repo.getAccountById(accountId);
   if (!account) throw new Error(`Google Calendar account ${accountId} not found`);
@@ -299,9 +285,7 @@ export async function syncSelectedGoogleCalendarEventWindow(
     account,
     repo,
     deps.getAccessToken ?? getFreshAccessToken,
-    startedAt,
   );
-  if (!accessToken) return;
   const fetchPage = deps.fetchEventsPage ?? fetchGoogleCalendarEventsPage;
   const now = deps.now?.() ?? new Date();
   const windowStart = new Date(now.getTime() - EVENT_WINDOW_PAST_MS).toISOString();
@@ -318,7 +302,6 @@ export async function syncSelectedGoogleCalendarEventWindow(
           timeMax: windowEnd,
           pageToken,
         });
-        if (!isGoogleCalendarGenerationCurrent(startedAt)) return;
         events.push(
           ...(page.items ?? [])
             .map((event) => normalizeCalendarEvent(event, calendar.googleCalendarId))
@@ -327,7 +310,6 @@ export async function syncSelectedGoogleCalendarEventWindow(
         pageToken = page.nextPageToken ?? null;
       } while (pageToken);
 
-      if (!isGoogleCalendarGenerationCurrent(startedAt)) return;
       repo.replaceEventsForCalendarWindow({
         accountId,
         calendarLocalId: calendar.id,
@@ -338,7 +320,6 @@ export async function syncSelectedGoogleCalendarEventWindow(
       });
     }
   } catch (error) {
-    if (!isGoogleCalendarGenerationCurrent(startedAt)) return;
     const nextStatus = statusForSyncError(error);
     repo.updateAccountStatus(accountId, nextStatus, messageForError(error, 'Event sync failed'));
     captureGoogleCalendarException(error, 'event_window_sync', {
@@ -348,6 +329,5 @@ export async function syncSelectedGoogleCalendarEventWindow(
     throw error;
   }
 
-  if (!isGoogleCalendarGenerationCurrent(startedAt)) return;
   repo.markAccountSynced(accountId, now.toISOString());
 }

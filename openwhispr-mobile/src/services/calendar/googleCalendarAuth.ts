@@ -1,9 +1,5 @@
 import * as AuthSession from 'expo-auth-session';
 import * as SecureStore from 'expo-secure-store';
-import {
-  getGoogleCalendarGeneration,
-  isGoogleCalendarGenerationCurrent,
-} from './googleCalendarAccountGeneration';
 import { Buffer } from 'buffer';
 import {
   GOOGLE_AUTH_DISCOVERY,
@@ -232,7 +228,6 @@ export async function refreshStoredGoogleCalendarToken(
     httpClient?: TokenHttpClient;
   } = {},
 ): Promise<GoogleCalendarTokenBundle> {
-  const startedAt = getGoogleCalendarGeneration();
   const storage = deps.storage ?? SecureStore;
   const httpClient = deps.httpClient ?? globalThis.fetch;
   const existing = await getGoogleCalendarTokens(input.googleSubject, storage);
@@ -254,11 +249,7 @@ export async function refreshStoredGoogleCalendarToken(
     refreshToken: existing.refreshToken,
     scopes: existing.scopes,
   });
-  if (!isGoogleCalendarGenerationCurrent(startedAt)) return refreshed;
   await saveGoogleCalendarTokens(input.googleSubject, refreshed, storage);
-  if (!isGoogleCalendarGenerationCurrent(startedAt)) {
-    await deleteGoogleCalendarTokens(input.googleSubject, storage).catch(() => {});
-  }
   return refreshed;
 }
 

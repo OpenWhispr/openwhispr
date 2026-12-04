@@ -467,7 +467,6 @@ export function useKeyboardHandoff(
       }
 
       orphanCleanupInFlightRef.current = true;
-      const clearGenerationAtStart = useTranscriptStore.getState().clearGeneration ?? 0;
       setCurrentJobId(rawJobId);
       begin(rawJobId);
       setKeyboardStatus('cleaning');
@@ -566,12 +565,6 @@ export function useKeyboardHandoff(
           recoverySaved = true;
           clearKeyboardProviderRecovery(rawJobId);
           setKeyboardStatus('no_speech');
-          return;
-        }
-
-        if ((useTranscriptStore.getState().clearGeneration ?? 0) !== clearGenerationAtStart) {
-          recoverySaved = true;
-          clearKeyboardProviderRecovery(rawJobId);
           return;
         }
 

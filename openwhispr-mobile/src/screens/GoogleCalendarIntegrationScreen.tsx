@@ -443,13 +443,13 @@ export default function GoogleCalendarIntegrationScreen() {
         return;
       }
 
-      const connected = await connect({
+      await connect({
         clientId,
         code,
         codeVerifier: request.codeVerifier,
         redirectUri: request.redirectUri,
       });
-      if (connected) safeHaptics('success');
+      safeHaptics('success');
     } catch (connectError) {
       captureGoogleCalendarException(connectError, 'oauth_connect_ui');
       Alert.alert(

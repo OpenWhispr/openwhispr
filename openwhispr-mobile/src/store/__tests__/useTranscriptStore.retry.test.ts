@@ -22,8 +22,6 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
   APP_GROUP_KEYS: {
     KEYBOARD_RECORDING_JOB_ID: 'keyboard_recording_job_id',
     KEYBOARD_RECORDING_ACTIVE: 'keyboard_recording_active',
-    KEYBOARD_PENDING_TRANSCRIPT: 'keyboard_pending_transcript',
-    KEYBOARD_PENDING_TRANSCRIPT_JOB_ID: 'keyboard_pending_transcript_job_id',
     KEYBOARD_ORPHANED_RAW_TRANSCRIPT: 'keyboard_orphaned_raw_transcript',
     KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID: 'keyboard_orphaned_raw_transcript_job_id',
     KEYBOARD_ORPHANED_TRANSCRIPT_CLEANED_JOB_ID: 'keyboard_orphaned_transcript_cleaned_job_id',
@@ -1277,8 +1275,6 @@ describe('clearing history', () => {
     expect(mockAppGroupRemoveItem).toHaveBeenCalledWith(
       'keyboard_orphaned_transcript_cleaned_job_id',
     );
-    expect(mockAppGroupRemoveItem).toHaveBeenCalledWith('keyboard_pending_transcript');
-    expect(mockAppGroupRemoveItem).toHaveBeenCalledWith('keyboard_pending_transcript_job_id');
   });
 
   it('drops idle recovery entries including stale keyboard_recording_job_id, while keeping active handoff and provider jobs', async () => {
@@ -1409,110 +1405,5 @@ describe('clearing history', () => {
     expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
     expect(mockClearKeyboardProviderRecovery).not.toHaveBeenCalled();
     expect(mockClearKeyboardDirectOutbox).not.toHaveBeenCalled();
-  });
-
-  it('erases a cold store without ever publishing stored rows to subscribers', async () => {
-    mockGetTranscripts.mockResolvedValue([
-      failedTranscript({ id: 'cold-1', audioUrl: 'file://docs/transcript-audio/cold-1.m4a' }),
-    ]);
-    useTranscriptStore.setState({
-      transcripts: [],
-      currentTranscript: null,
-      isLoaded: false,
-      error: null,
-    });
-    const seen: number[] = [];
-    const unsubscribe = useTranscriptStore.subscribe((state) => {
-      seen.push(state.transcripts.length);
-    });
-
-    await useTranscriptStore.getState().clearTranscripts();
-    unsubscribe();
-
-    expect(seen.every((count) => count === 0)).toBe(true);
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
-      'file://docs/transcript-audio/cold-1.m4a',
-    );
-  });
-
-  it('clears a warm store synchronously when clearMemoryImmediately is set, while still deleting audio', async () => {
-    const row = failedTranscript({
-      id: 'warm-1',
-      updatedAt: Date.now(),
-      audioUrl: 'file://docs/transcript-audio/warm-1.m4a',
-    });
-    await load([row]);
-    let resolveClear!: () => void;
-    mockClearTranscripts.mockReturnValueOnce(
-      new Promise<void>((resolve) => {
-        resolveClear = resolve;
-      }),
-    );
-
-    const pending = useTranscriptStore
-      .getState()
-      .clearTranscripts({ clearMemoryImmediately: true });
-
-    expect(useTranscriptStore.getState().transcripts).toEqual([]);
-    expect(useTranscriptStore.getState().currentTranscript).toBeNull();
-
-    resolveClear();
-    await pending;
-
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
-      'file://docs/transcript-audio/warm-1.m4a',
-    );
-  });
-
-  it('deletes audio for stored rows that differ from a loaded in-memory list', async () => {
-    await load([
-      failedTranscript({
-        id: 'mem-1',
-        updatedAt: Date.now(),
-        audioUrl: 'file://docs/transcript-audio/mem-1.m4a',
-      }),
-    ]);
-    mockGetTranscripts.mockResolvedValueOnce([
-      failedTranscript({
-        id: 'disk-only',
-        updatedAt: Date.now(),
-        audioUrl: 'file://docs/transcript-audio/disk-only.m4a',
-      }),
-    ]);
-
-    await useTranscriptStore.getState().clearTranscripts();
-
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
-      'file://docs/transcript-audio/mem-1.m4a',
-    );
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
-      'file://docs/transcript-audio/disk-only.m4a',
-    );
-  });
-
-  it('spares active pending transcript and still clears outbox/audio if AppGroupStorage throws', async () => {
-    await load([failedTranscript({ updatedAt: Date.now() })]);
-    useHandoffStore.setState({ isActive: true });
-    mockAppGroupGetItem.mockImplementation((key) => {
-      if (key === 'keyboard_recording_job_id') return 'job-live';
-      if (key === 'keyboard_pending_transcript_job_id') return 'job-live';
-      return null;
-    });
-
-    await useTranscriptStore.getState().clearTranscripts();
-    expect(mockAppGroupRemoveItem).not.toHaveBeenCalledWith('keyboard_pending_transcript');
-
-    await load([
-      failedTranscript({ id: 't-err', audioUrl: 'file://docs/transcript-audio/t-err.m4a' }),
-    ]);
-    mockAppGroupGetItem.mockImplementation(() => {
-      throw new Error('app group locked');
-    });
-
-    await expect(useTranscriptStore.getState().clearTranscripts()).resolves.toBeUndefined();
-    expect(mockClearKeyboardDirectOutbox).toHaveBeenCalledTimes(1);
-    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
-      'file://docs/transcript-audio/t-err.m4a',
-    );
   });
 });

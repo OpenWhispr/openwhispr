@@ -128,51 +128,6 @@ describe('useCustomPromptsStore writes', () => {
     expect(useCustomPromptsStore.getState().updatedAt.cleanup).toBe(1725000999999);
   });
 
-  it('reset() removes every stored override and its timestamp for the next account', () => {
-    const { useCustomPromptsStore, getActiveCustomCleanupPrompt } = loadStore({
-      'customPrompt.cleanup': 'Previous user house rules.',
-      'customPrompt.cleanup.updatedAt': '1',
-      'customPrompt.translate': 'Previous user translate prompt.',
-      'unrelated.key': 'kept',
-    });
-    useCustomPromptsStore.getState().reset();
-
-    expect(globalThis.localStorage.getItem('customPrompt.cleanup')).toBeNull();
-    expect(globalThis.localStorage.getItem('customPrompt.cleanup.updatedAt')).toBeNull();
-    expect(globalThis.localStorage.getItem('customPrompt.translate')).toBeNull();
-    expect(globalThis.localStorage.getItem('unrelated.key')).toBe('kept');
-    expect(useCustomPromptsStore.getState().customPrompts.cleanup).toBe('');
-    expect(useCustomPromptsStore.getState().updatedAt).toEqual({});
-    expect(getActiveCustomCleanupPrompt()).toBeUndefined();
-  });
-
-  it('reset() clears remaining keys and in-memory state while rethrowing storage removal errors', () => {
-    const storage = createFakeLocalStorage({
-      'customPrompt.cleanup': 'Previous cleanup prompt.',
-      'customPrompt.cleanup.updatedAt': '10',
-      'customPrompt.translate': 'Previous translate prompt.',
-    });
-    const removeFailure = new Error('storage locked');
-    globalThis.localStorage = {
-      ...storage,
-      removeItem: (key: string) => {
-        if (key === 'customPrompt.cleanup') throw removeFailure;
-        storage.removeItem(key);
-      },
-    };
-    jest.resetModules();
-    const { useCustomPromptsStore } = require('@/store/useCustomPromptsStore') as StoreModule;
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-
-    expect(() => useCustomPromptsStore.getState().reset()).toThrow(removeFailure);
-
-    expect(storage.getItem('customPrompt.cleanup.updatedAt')).toBeNull();
-    expect(storage.getItem('customPrompt.translate')).toBeNull();
-    expect(useCustomPromptsStore.getState().customPrompts.cleanup).toBe('');
-    expect(useCustomPromptsStore.getState().updatedAt).toEqual({});
-    warn.mockRestore();
-  });
-
   it('still updates state when the storage write throws', () => {
     const storage = createFakeLocalStorage();
     globalThis.localStorage = {
