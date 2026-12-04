@@ -1,40 +1,57 @@
-import { useEffect, useRef } from 'react';
-import { ActivityIndicator, ScrollView, View } from 'react-native';
-import { router } from 'expo-router';
-import { useTranslation } from 'react-i18next';
+import React, { useEffect, useRef } from 'react';
 import { useAuthStore } from '@/android/store/useAuthStore';
-import { meetingOnDevice } from './meetingRouting';
-import { requiresRealAccount } from '@/android/lib/accountAccess';
-import { Text } from '@/components/ui/Text';
-import { Button, Card, useUiStyles } from './ui';
+import { meetingRoute } from './meetingRouting';
+import { RecordingView } from './notes/RecordingView';
+import { notesT } from './notes/strings';
+import i18n from './strings';
+import { useNotesStore } from '@/android/store/useNotesStore';
+import { formatNoteMetaDate } from '@/android/lib/notes/noteMeta';
+import { requestMeetingSheet } from './notes/meetingSheetRequest';
 
 /** How long a start from the Notes Start sheet waits for its calendar event to load. */
 const AUTOSTART_WAIT_MS = 1500;
 
+/**
+ * The recorder before it records. Started from the Record a meeting sheet (Figma R0), it shows
+ * the recording view at once in "Starting" (R5·2) and begins; opened any other way (a link
+ * without the sheet, or a meeting that needs a sign-in), it goes back to Notes and opens that
+ * sheet, so no setup page or stock header ever shows.
+ */
 export function MeetingSetup({
   onStart,
-  busy,
   autoStart = false,
   ready = true,
+  title,
+  place,
 }: {
   onStart: () => void;
-  busy: boolean;
+  /** Where it was started from, so the sheet it goes back to files it there. */
+  place?: { folderId?: number; spaceId?: number; eventId?: number };
+  /** A start is under way; the view already reads "Starting". */
+  busy?: boolean;
   /** Started from the Notes Start sheet (Figma R0): begin at once instead of asking again. */
   autoStart?: boolean;
   /** Whatever the start needs has loaded (the picked calendar event); waits at most 1.5 s. */
   ready?: boolean;
+  title?: string | null;
 }) {
-  const styles = useUiStyles();
-  const { t } = useTranslation('android');
-  const user = useAuthStore((state) => state.user);
-  // Meetings set to run on the phone record locally; the others connect live.
-  const privateMode = meetingOnDevice();
-  const canStart = privateMode || !requiresRealAccount(user);
+  // Subscribed so signing in re-renders; meetingRoute reads the same store.
+  useAuthStore((state) => state.user);
+  // Only OpenWhispr Cloud without an account can't start here; it goes back to the sheet.
+  const canStart = meetingRoute() !== 'needs_account';
   const started = useRef(false);
+  const sentBack = useRef(false);
   const startRef = useRef(onStart);
   startRef.current = onStart;
+  const placeRef = useRef(place);
+  placeRef.current = place;
   useEffect(() => {
-    if (!autoStart || !canStart || started.current) return;
+    if (started.current || sentBack.current) return;
+    if (!autoStart || !canStart) {
+      sentBack.current = true;
+      requestMeetingSheet(null, placeRef.current);
+      return;
+    }
     const go = () => {
       if (started.current) return;
       started.current = true;
@@ -45,34 +62,48 @@ export function MeetingSetup({
     const timer = setTimeout(go, ready ? 50 : AUTOSTART_WAIT_MS);
     return () => clearTimeout(timer);
   }, [autoStart, canStart, ready]);
-  if (autoStart && canStart && (busy || !started.current))
-    return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-        <ActivityIndicator />
-      </View>
-    );
+  return <StartingView title={title} place={place} />;
+}
+
+/** Figma R5·2's chips before the note exists: today's date and the folder it will go in. */
+function useStartingChips(place?: { folderId?: number; spaceId?: number }): string[] {
+  const folders = useNotesStore((state) => state.folders);
+  const getSpaceFolders = useNotesStore((state) => state.getSpaceFolders);
+  const date = formatNoteMetaDate(new Date(), new Date(), {
+    language: i18n.language,
+    today: notesT('today'),
+    yesterday: notesT('yesterday'),
+  });
+  const choices = place?.spaceId != null ? getSpaceFolders(place.spaceId) : folders;
+  const folder =
+    place?.folderId != null
+      ? choices.find((value) => value.id === place.folderId)
+      : folders.find((value) => value.name.trim().toLowerCase() === 'meetings');
+  return folder ? [date, folder.name] : [date];
+}
+
+/** The recording view while the microphone starts (or the note is about to open). */
+export function StartingView({
+  title,
+  status = 'starting',
+  place,
+}: {
+  title?: string | null;
+  status?: 'starting' | 'saving';
+  place?: { folderId?: number; spaceId?: number };
+}) {
+  const chips = useStartingChips(place);
   return (
-    <ScrollView contentContainerStyle={styles.content}>
-      <Text accessibilityRole="header" style={styles.title}>
-        {t('meetingSetupTitle')}
-      </Text>
-      <Card>
-        <Text style={styles.body}>{t(privateMode ? 'meetingLocalBody' : 'meetingCloudBody')}</Text>
-        {privateMode ? (
-          <>
-            <Button label={t('meetingStart')} busy={busy} onPress={onStart} />
-            <Button
-              secondary
-              label={t('models')}
-              onPress={() => router.push('/(account)/ai-models')}
-            />
-          </>
-        ) : requiresRealAccount(user) ? (
-          <Button label={t('signIn')} onPress={() => router.push('/auth?reason=meeting')} />
-        ) : (
-          <Button label={t('meetingStart')} busy={busy} onPress={onStart} />
-        )}
-      </Card>
-    </ScrollView>
+    <RecordingView
+      status={status}
+      elapsedSeconds={0}
+      title={title?.trim() || notesT('untitled')}
+      chips={chips}
+      rawNotes=""
+      onChangeRawNotes={() => {}}
+      transcript={null}
+      onStop={() => {}}
+      keyboardHeight={0}
+    />
   );
 }

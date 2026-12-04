@@ -75,6 +75,10 @@ interface NativeDictation {
   openSettings(kind: 'overlay' | 'accessibility' | 'battery' | 'app'): void;
   /** Missing on builds before the sign-in redesign. */
   openEmailApp?(title: string): boolean;
+  /** Whether this phone (or the backup it was restored from) finished onboarding. Missing on older builds. */
+  hasSeenOnboardingTour?(): boolean;
+  /** Remembers that onboarding finished, in Auto Backup. Missing on older builds. */
+  setOnboardingTourSeen?(): void;
   /** Turns the floating bubble on or off and remembers the choice and size across restarts. */
   setEnabled(enabled: boolean, size: number): void;
   /** Starts the bubble again when the user left it on and its permissions are still granted. */
@@ -214,6 +218,8 @@ export const dictationEvents = AndroidDictation
       onOpenSignIn: () => void;
       onOpenModels: () => void;
       onStatusChange: () => void;
+      /** Parakeet: windows decoded so far of the recording's total (a meeting's "Part 3 of 8"). */
+      onSpeechProgress: (event: { done: number; total: number }) => void;
       /** The field the bubble typed into changed within 45 s: its text then and now. */
       onFieldEdited: (event: { before: string; after: string }) => void;
       /** Undo on the bubble's learned tab. */

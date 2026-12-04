@@ -1,5 +1,11 @@
 import { AndroidDictation } from '../../../modules/android-dictation/src';
-import { downloadAndroidModel, modelPath, modelReady, removeAndroidModel } from '@/android/models';
+import {
+  androidModelDownload,
+  downloadAndroidModel,
+  modelPath,
+  modelReady,
+  removeAndroidModel,
+} from '@/android/models';
 import { withAndroidInference } from '@/android/inferenceQueue';
 import { LocalTextModel } from '@/android/LocalTextModel';
 import i18n from '@/android/strings';
@@ -12,7 +18,9 @@ const model = 'meeting-speakers';
 export const AndroidDiarizer: Diarizer & { cancel(): void } = {
   isAvailable: () => typeof AndroidDictation?.diarize === 'function',
   isModelDownloaded: () => modelReady(model),
-  downloadModel: (onProgress) => downloadAndroidModel(model, onProgress),
+  // Joins a download already running (the launch prefetch) rather than failing as busy.
+  downloadModel: (onProgress) =>
+    androidModelDownload(model) ?? downloadAndroidModel(model, onProgress),
   deleteModel: () => removeAndroidModel(model),
   diarize(uri, numberOfSpeakers = 0) {
     const job = generation;

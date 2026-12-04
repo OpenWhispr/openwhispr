@@ -54,8 +54,9 @@ jest.mock('@expo-google-fonts/space-grotesk', () => ({}));
 const mockHideSplash = jest.fn(async () => {});
 jest.mock('expo-splash-screen', () => ({ hideAsync: () => mockHideSplash() }));
 jest.mock('../authLifecycle', () => ({ observeEndedSessions: () => () => {} }));
-jest.mock('../onboarding/accountOnboarding', () => ({
-  reportAndroidOnboardingDone: async () => {},
+jest.mock('../onboarding/onboardingMemory', () => ({
+  onboardingDone: () => false,
+  rememberTourSeen: () => {},
 }));
 jest.mock('../launch/LaunchScreens', () => {
   const mockReact = require('react');

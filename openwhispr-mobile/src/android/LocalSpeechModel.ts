@@ -20,10 +20,14 @@ import {
 import { getPreferredTranscriptionLanguages } from '@/android/shared/lib/transcriptionLanguage';
 import { dlog, startTimer } from '@/android/lib/debugLog';
 import { meetingDebugRun } from './meetingModels';
+import { setSpeechJobUri } from './speechJob';
 
 const diagnostics = __DEV__ || Constants.expoConfig?.extra?.openWhispr?.isDevelopment === true;
 
-let generation = 0;
+// cancel() reaches dictation jobs only: a meeting decodes in the background after Stop, and a
+// bubble take cancelled meanwhile must never end it. Meetings stop through their own signal.
+let dictationGeneration = 0;
+let running: { meeting: boolean; cancel: () => void } | null = null;
 export const LocalSpeechModel = {
   async transcribe(
     uri: string,
@@ -34,7 +38,10 @@ export const LocalSpeechModel = {
       signal?: AbortSignal;
     },
   ): Promise<TranscriptionResponse> {
-    const job = generation;
+    const meeting = options.wordTimestamps === true;
+    const job = dictationGeneration;
+    const cancelled = () =>
+      options.signal?.aborted === true || (!meeting && job !== dictationGeneration);
     // Word timings mean a meeting, which uses a meeting model whatever dictation uses.
     const model =
       options.androidModel ??
@@ -44,7 +51,7 @@ export const LocalSpeechModel = {
           )) ?? selectedSpeechModel())
         : selectedSpeechModel());
     return withAndroidInference(async () => {
-      if (job !== generation || options.signal?.aborted) throw new Error(i18n.t('cancelled'));
+      if (cancelled()) throw new Error(i18n.t('cancelled'));
       if (options.wordTimestamps && !canTranscribeMeetings(model))
         throw new Error(i18n.t('meetingSpeechNeeded'));
       const languages =
@@ -67,13 +74,16 @@ export const LocalSpeechModel = {
       const usesSherpa = model === 'parakeet-v3' || model === 'gigaam-v4-ctc';
       if (usesSherpa) await AndroidDictation!.releaseMoonshine();
       else await AndroidDictation!.releaseParakeet();
-      if (job !== generation || options.signal?.aborted) throw new Error(i18n.t('cancelled'));
+      if (cancelled()) throw new Error(i18n.t('cancelled'));
       // The native engine decodes compressed uploads and owns its temporary PCM file.
       const cancel = () => {
         if (usesSherpa) AndroidDictation!.cancelParakeet();
         else AndroidDictation!.cancelMoonshine();
       };
       options.signal?.addEventListener('abort', cancel, { once: true });
+      const current = { meeting, cancel };
+      running = current;
+      setSpeechJobUri(uri);
       const elapsed = startTimer();
       const transcribe = async () => {
         const directory = modelPath(model);
@@ -81,10 +91,14 @@ export const LocalSpeechModel = {
         if (model === 'parakeet-v3') return AndroidDictation!.transcribeParakeet(uri, directory);
         return AndroidDictation!.transcribeMoonshine(uri, directory, model);
       };
-      const result = await transcribe().finally(() =>
-        options.signal?.removeEventListener('abort', cancel),
-      );
-      if (job !== generation || options.signal?.aborted) throw new Error(i18n.t('cancelled'));
+      const result = await transcribe().finally(() => {
+        options.signal?.removeEventListener('abort', cancel);
+        if (running === current) {
+          running = null;
+          setSpeechJobUri(null);
+        }
+      });
+      if (cancelled()) throw new Error(i18n.t('cancelled'));
       if (options.wordTimestamps)
         dlog.info('meet', 'chunk', {
           run: meetingDebugRun(),
@@ -108,8 +122,7 @@ export const LocalSpeechModel = {
     });
   },
   cancel() {
-    generation++;
-    AndroidDictation?.cancelParakeet();
-    AndroidDictation?.cancelMoonshine();
+    dictationGeneration++;
+    if (running && !running.meeting) running.cancel();
   },
 };

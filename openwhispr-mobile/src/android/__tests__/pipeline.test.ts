@@ -14,6 +14,7 @@ jest.mock('@/lib/inferenceRouting', () => ({
   snapshotTranscriptionJob: jest.fn(() => ({
     provider: 'local',
     cleanupRoute: { mode: 'local', scope: 'cleanup' },
+    agentRoute: { mode: 'local', scope: 'agent' },
   })),
 }));
 jest.mock('@/lib/transcriptionLanguage', () => ({
@@ -151,9 +152,10 @@ it('passes the original selected text to local editing without replacing it with
   expect(ReasoningService.processText).toHaveBeenCalledWith(
     expect.objectContaining({
       text: 'Selected document (JSON string):\n"Apples and milk."\n\nEditing instruction:\noriginal words\n\nReturn the replacement JSON object.',
-      routing: { isPrivateNote: true },
+      routing: {},
       signal,
-      inferenceRoute: { mode: 'local', scope: 'cleanup' },
+      inferenceRoute: { mode: 'local', scope: 'agent' },
+      inferenceScope: 'agent',
     }),
   );
 });

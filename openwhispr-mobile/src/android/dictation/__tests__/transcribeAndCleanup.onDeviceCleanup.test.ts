@@ -3,7 +3,8 @@ import { Platform } from 'react-native';
  * A transcript made on this phone is cleaned by Apple Intelligence in Local Mode, or wherever
  * the user chose On-Device cleanup, or by the provider they saved for cleanup with their own
  * key. Outside Local Mode, Cloud or no choice would send it off the device unasked, so the raw
- * transcript is kept.
+ * transcript is kept. On Android every task runs where its Processing row says (Processing v2):
+ * a phone-made transcript is cleaned on Cloud, a key or the phone as Text cleanup is set.
  */
 import { TranscriptionService } from '@/android/transcription/TranscriptionService';
 import { transcribeAndCleanup } from '@/android/dictation/transcribeAndCleanup';
@@ -18,6 +19,22 @@ jest.mock('@/lib/inferenceModes', () => {
   const android = jest.requireActual(
     '@/lib/inferenceModes.android',
   ) as typeof import('@/lib/inferenceModes.android');
+  return new Proxy(defaults, {
+    get: (_target, name) =>
+      Reflect.get(runtimePlatform.OS === 'android' ? android : defaults, name),
+  });
+});
+
+// The real Android routing snapshot on Android, so the pinned route and the cleanup gate are
+// tested together.
+jest.mock('@/lib/inferenceRouting', () => {
+  const { Platform: runtimePlatform } = require('react-native') as typeof import('react-native');
+  const defaults = jest.requireActual(
+    '@/lib/inferenceRouting',
+  ) as typeof import('@/lib/inferenceRouting');
+  const android = jest.requireActual(
+    '@/lib/inferenceRouting.android',
+  ) as typeof import('@/lib/inferenceRouting.android');
   return new Proxy(defaults, {
     get: (_target, name) =>
       Reflect.get(runtimePlatform.OS === 'android' ? android : defaults, name),
@@ -444,7 +461,7 @@ it('sends a custom cleanup prompt to On-Device cleanup', async () => {
   expect(req.inferenceRoute).toEqual({ mode: 'local', scope: 'cleanup' });
 });
 
-describe('Android local transcript cleanup boundary', () => {
+describe('on Android, a phone-made transcript is cleaned where Text cleanup is set', () => {
   const originalOS = Platform.OS;
   beforeEach(() => {
     Platform.OS = 'android';
@@ -452,16 +469,98 @@ describe('Android local transcript cleanup boundary', () => {
   afterEach(() => {
     Platform.OS = originalOS;
   });
-  it('refuses a pinned Cloud cleanup route on a local transcript', async () => {
+  it('cleans a phone-made dictation on Cloud when Text cleanup is set to Cloud', async () => {
+    mockActiveMode = 'cloud';
+    mockConfig = {
+      cleanupEnabled: true,
+      defaultMode: 'cloud',
+      inference: { dictation: { mode: 'local' }, cleanup: { mode: 'openwhispr' } },
+    };
+
+    const result = await transcribeOnDevice();
+
+    expect(mockReason).toHaveBeenCalledTimes(1);
+    const req = mockReason.mock.calls[0][0] as Record<string, unknown>;
+    expect(req.inferenceRoute).toEqual({ mode: 'openwhispr', scope: 'cleanup' });
+    expect(req.routing).toBeUndefined();
+    expect(mockReadiness).not.toHaveBeenCalled();
+    expect(result.text).toBe('cleaned:um hello there');
+    expect(result.cleanupApplied).toBe(true);
+  });
+  it('cleans a pinned Cloud cleanup route on a local transcript', async () => {
+    mockActiveMode = 'cloud';
     const result = await transcribeAndCleanup({
       audioUri: 'file://a.wav',
       provider: 'local',
       requestContext: 'recording',
       cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
     });
-    expect(result.cleanupApplied).toBe(false);
-    expect(result.text).toBe('um hello there');
+    expect(mockReason).toHaveBeenCalledTimes(1);
+    expect(result.text).toBe('cleaned:um hello there');
+  });
+  it('cleans a phone-made upload on Cloud when Text cleanup is set to Cloud', async () => {
+    mockActiveMode = 'cloud';
+    mockConfig = {
+      cleanupEnabled: true,
+      defaultMode: 'cloud',
+      inference: { upload: { mode: 'local' }, cleanup: { mode: 'openwhispr' } },
+    };
+
+    const result = await transcribeAndCleanup({
+      audioUri: 'file://a.wav',
+      provider: 'local',
+      requestContext: 'file',
+    });
+
+    expect((mockReason.mock.calls[0][0] as Record<string, unknown>).inferenceRoute).toEqual({
+      mode: 'openwhispr',
+      scope: 'cleanup',
+    });
+    expect(result.text).toBe('cleaned:um hello there');
+  });
+  it("keeps a guest's phone-made dictation raw, with the sign-in warning, under Cloud cleanup", async () => {
+    mockActiveMode = 'cloud';
+    mockUser = { id: 'a', isAnonymous: true };
+    mockConfig = {
+      cleanupEnabled: true,
+      defaultMode: 'cloud',
+      inference: { dictation: { mode: 'local' }, cleanup: { mode: 'openwhispr' } },
+    };
+
+    const result = await transcribeOnDevice();
+
     expect(mockReason).not.toHaveBeenCalled();
+    expect(result.text).toBe('um hello there');
+    expect(result.transcription.cleanupWarning).toMatch(/Sign in to use OpenWhispr cleanup/);
+  });
+  it('cleans a phone-made dictation on the phone when Text cleanup is set to On device', async () => {
+    mockActiveMode = 'cloud';
+    mockConfig = {
+      cleanupEnabled: true,
+      defaultMode: 'cloud',
+      inference: { dictation: { mode: 'local' }, cleanup: { mode: 'local' } },
+    };
+
+    const result = await transcribeOnDevice();
+
+    expect((mockReason.mock.calls[0][0] as Record<string, unknown>).inferenceRoute).toEqual({
+      mode: 'local',
+      scope: 'cleanup',
+    });
+    expect(result.text).toBe('cleaned:um hello there');
+  });
+  it('keeps a phone-made dictation raw when Text cleanup is turned off', async () => {
+    mockActiveMode = 'cloud';
+    mockConfig = {
+      cleanupEnabled: false,
+      defaultMode: 'cloud',
+      inference: { dictation: { mode: 'local' }, cleanup: { mode: 'openwhispr' } },
+    };
+
+    const result = await transcribeOnDevice();
+
+    expect(mockReason).not.toHaveBeenCalled();
+    expect(result.text).toBe('um hello there');
   });
   it('keeps cleanup skipped when no local or provider selection has been saved', async () => {
     mockConfig = { defaultMode: 'private', cleanupEnabled: true };

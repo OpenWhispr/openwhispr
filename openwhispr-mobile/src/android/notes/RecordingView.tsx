@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router, useNavigation } from 'expo-router';
+import { router } from 'expo-router';
 import { Text } from '@/components/ui/Text';
 import { AppFont } from '@/android/shared/lib/fonts';
 import { useNavigationBarCanvas } from '../navigationBar';
@@ -103,7 +103,17 @@ function MeetingWaveform({ live }: { live: boolean }) {
 const clock = (seconds: number): string =>
   `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 
-export type RecordingStatus = 'connecting' | 'live' | 'reconnecting' | 'error';
+/**
+ * `starting`: the recorder opened at once while the microphone starts (Figma R5·2); `saving`: it
+ * stopped and the note is about to open. Both show a grey dot, flat bars and Stop held at 50%.
+ */
+export type RecordingStatus =
+  | 'connecting'
+  | 'live'
+  | 'reconnecting'
+  | 'error'
+  | 'starting'
+  | 'saving';
 
 /**
  * Figma R1: the tab bar and header go away; a white status pill (red dot, time) sits beside
@@ -144,26 +154,23 @@ export function RecordingView({
   const dark = n.theme.scheme === 'dark';
   const insets = useSafeAreaInsets();
   useNavigationBarCanvas(n.canvas);
-  // The recorder's own header gives way to this layout while it records.
-  const navigation = useNavigation();
-  useEffect(() => {
-    navigation.setOptions({ headerShown: false });
-    return () => navigation.setOptions({ headerShown: true });
-  }, [navigation]);
   const [tab, setTab] = useState<NoteTab>(transcript ? 'transcript' : 'notes');
   const amber = status === 'reconnecting' || status === 'connecting';
+  const waiting = status === 'starting' || status === 'saving';
   // The recording red and amber keep their light values; dark lifts them one step.
   const dot =
-    status === 'error'
+    status === 'error' || waiting
       ? n.tertiary
       : amber
         ? dark
           ? n.theme.tokens.warning
           : '#F59E0B'
         : n.theme.tokens.errorVivid;
-  const pill = t(status === 'reconnecting' ? 'reconnecting' : 'recording', {
-    time: clock(elapsedSeconds),
-  });
+  const pill = waiting
+    ? t(status)
+    : t(status === 'reconnecting' ? 'reconnecting' : 'recording', {
+        time: clock(elapsedSeconds),
+      });
   return (
     <View
       style={{
@@ -247,6 +254,8 @@ export function RecordingView({
               testID="meeting-raw-notes"
               value={rawNotes}
               onChangeText={onChangeRawNotes}
+              // Nothing records these until the note exists (Starting) or once it's saving.
+              editable={!waiting}
               placeholder={t('notesWhileRecording')}
               placeholderTextColor={n.tertiary}
               multiline
@@ -274,6 +283,8 @@ export function RecordingView({
           cssInterop={false}
           testID="meeting-stop"
           accessibilityRole="button"
+          accessibilityState={{ disabled: waiting }}
+          disabled={waiting}
           onPress={onStop}
           style={({ pressed }) => [
             {
@@ -285,7 +296,8 @@ export function RecordingView({
               gap: 10,
             },
             n.gloss,
-            pressed && n.glossPressed,
+            pressed && !waiting && n.glossPressed,
+            waiting && { opacity: 0.5 },
           ]}
         >
           <View style={{ width: 14, height: 14, borderRadius: 3, backgroundColor: n.onGlass }} />

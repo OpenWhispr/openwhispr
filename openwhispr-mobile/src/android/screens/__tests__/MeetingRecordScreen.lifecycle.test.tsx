@@ -27,6 +27,7 @@ const mockNotes = {
   finalizeCloudMeeting: mockFinalize,
   updateNote: jest.fn(),
   transitionStatus: jest.fn(),
+  deleteNote: jest.fn(),
   runMeetingPipeline: jest.fn(),
   isDiarizerAvailable: jest.fn(async () => true),
   isLocalAsrModelReady: jest.fn(async () => true),
@@ -39,6 +40,10 @@ const mockAccounts: unknown[] = [];
 let mockUser = { id: 'a' };
 let mockMode = 'cloud';
 let mockFeature: (() => void) | undefined;
+// What the paywall answers; false is a paywall closed without a purchase.
+let mockGateAllows = true;
+// A mode change: the run stops (ownsNote) but the note stays its owner's (ownsSavedNote).
+let mockModeChanged = false;
 let mockBlur: (() => void) | undefined;
 let mockFocus: (() => () => void) | undefined;
 let mockAuthListener: ((state: unknown, previous: unknown) => void) | undefined;
@@ -47,7 +52,11 @@ let mockParams = { folderId: '2' };
 
 const mockCancelDownload = jest.fn(async (_id: string) => undefined);
 jest.mock('@/android/notes/noteChips', () => ({ RecordingNoteChips: () => null }));
-jest.mock('@/android/meetingRouting', () => ({ meetingOnDevice: () => false }));
+jest.mock('@/android/meetingRouting', () => ({
+  meetingOnDevice: () => false,
+  meetingRoute: () => (mockMode === 'cloud' ? 'cloud' : 'private_mode'),
+  meetingRecordsLive: (route: string) => route === 'cloud' || route === 'own_key',
+}));
 // The R1 layout itself is tested on its own; here only its notes field and Stop matter.
 jest.mock('@/android/notes/RecordingView', () => {
   const mockReact = require('react');
@@ -110,7 +119,7 @@ jest.mock('@/android/localMeetingContext', () => ({
       ? jest.requireActual('@/android/localMeetingContext').createLocalMeetingContext(_id, signal)
       : {
           signal,
-          ownsNote: () => mockOwnerValid,
+          ownsNote: () => mockOwnerValid && !mockModeChanged,
           ownsSavedNote: () => mockOwnerValid,
           recoverInterruptedNoteWhenOwnerReturns: jest.fn(),
           checkpoint: () => {
@@ -136,9 +145,13 @@ jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) =>
 jest.mock('@react-navigation/native', () => ({ usePreventRemove: jest.fn() }));
 jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+// How much a recording that failed to start caught, WAV header included.
+let mockRecordedBytes = 44;
 jest.mock('expo-file-system/legacy', () => ({
   documentDirectory: 'file:///app/documents/',
   copyAsync: (options: { from: string; to: string }) => mockCopy(options),
+  getInfoAsync: async () => ({ exists: true, isDirectory: false, size: mockRecordedBytes }),
+  deleteAsync: jest.fn(async () => undefined),
 }));
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/Button', () => ({ Button: require('react-native').Pressable }));
@@ -176,7 +189,52 @@ jest.mock('@/components/notes/SpeakerCountPrompt', () => ({
       onPress: onSubmit,
     }),
 }));
+const mockRequestSheet = jest.fn();
+let mockLeaveProps:
+  | {
+      visible: boolean;
+      onStopAndSave: () => void;
+      onKeepRecording: () => void;
+      onKeepOnlyAudio: () => void;
+    }
+  | undefined;
+jest.mock('@/android/notes/meetingSheetRequest', () => ({
+  requestMeetingSheet: (...args: unknown[]) => mockRequestSheet(...args),
+}));
+jest.mock('@/android/notes/meetingWork', () => ({
+  runMeetingWork: (_noteId: number, work: () => Promise<void>) => work(),
+}));
+jest.mock('@/android/notes/LeaveRecordingSheet', () => ({
+  LeaveRecordingSheet: (props: {
+    visible: boolean;
+    onStopAndSave: () => void;
+    onKeepRecording: () => void;
+    onKeepOnlyAudio: () => void;
+  }) => {
+    mockLeaveProps = props;
+    const { Pressable, View } = require('react-native');
+    return props.visible
+      ? require('react').createElement(
+          View,
+          null,
+          require('react').createElement(Pressable, {
+            testID: 'leave-stop-save',
+            onPress: props.onStopAndSave,
+          }),
+          require('react').createElement(Pressable, {
+            testID: 'leave-keep-recording',
+            onPress: props.onKeepRecording,
+          }),
+          require('react').createElement(Pressable, {
+            testID: 'leave-keep-audio',
+            onPress: props.onKeepOnlyAudio,
+          }),
+        )
+      : null;
+  },
+}));
 jest.mock('@/android/MeetingSetup', () => ({
+  StartingView: () => null,
   MeetingSetup: ({ onStart }: { onStart: () => void }) =>
     require('react').createElement(require('react-native').Pressable, {
       testID: 'begin',
@@ -251,6 +309,7 @@ jest.mock('@/hooks/useSuperwallGate', () => ({
     register: async (options: { feature: () => void }) => {
       mockRegisterGate(options);
       mockFeature = options.feature;
+      return mockGateAllows;
     },
   }),
 }));
@@ -332,6 +391,8 @@ jest.mock('@/hooks/useCloudMeeting.android', () => ({
 }));
 
 beforeEach(() => {
+  mockRequestSheet.mockClear();
+  mockLeaveProps = undefined;
   jest.clearAllMocks();
   Platform.OS = 'android';
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
@@ -344,6 +405,7 @@ beforeEach(() => {
   mockNotes.isDiarizerAvailable.mockReset().mockResolvedValue(true);
   mockNotes.isLocalAsrModelReady.mockReset().mockResolvedValue(true);
   mockUseRealLocalContext = false;
+  mockRecordedBytes = 44;
   mockAuthListeners.clear();
   mockNotes.transitionStatus.mockReset();
   mockNotes.updateNote.mockReset();
@@ -360,6 +422,8 @@ beforeEach(() => {
   mockMode = 'cloud';
   mockParams = { folderId: '2' };
   mockFeature = undefined;
+  mockGateAllows = true;
+  mockModeChanged = false;
   mockBlur = undefined;
   mockFocus = undefined;
   mockAuthListener = undefined;
@@ -380,7 +444,9 @@ it.each([PermissionsAndroid.RESULTS.DENIED, PermissionsAndroid.RESULTS.NEVER_ASK
     expect(mockCreateNote).not.toHaveBeenCalled();
     expect(view.queryByTestId('stop')).toBeNull();
     expect(view.getByTestId('begin')).toBeTruthy();
-    expect(Alert.alert).toHaveBeenCalledWith('errorTitle', 'permissionDenied');
+    // Back to the Record a meeting sheet with its Microphone is off notice (Figma R5·3).
+    expect(mockRequestSheet).toHaveBeenCalledWith('mic', { folderId: 2, spaceId: undefined });
+    expect(Alert.alert).not.toHaveBeenCalled();
 
     await act(async () => fireEvent.press(view.getByTestId('begin')));
     await act(async () => {
@@ -399,7 +465,7 @@ it('keeps setup usable when the Android permission request fails', async () => {
   await act(async () => mockFeature?.());
   expect(mockCreateNote).not.toHaveBeenCalled();
   expect(view.getByTestId('begin')).toBeTruthy();
-  expect(Alert.alert).toHaveBeenCalledWith('errorTitle', 'permissionDenied');
+  expect(mockRequestSheet).toHaveBeenCalledWith('mic', { folderId: 2, spaceId: undefined });
   await act(async () => fireEvent.press(view.getByTestId('begin')));
   await act(async () => mockFeature?.());
   expect(mockCreateNote).toHaveBeenCalledTimes(1);
@@ -571,7 +637,6 @@ it('uses durable Android capture and persists its source before processing', asy
     7,
     'file:///app/documents/meeting-7.wav',
     undefined,
-    { signal: expect.any(AbortSignal) },
   );
   expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
 });
@@ -621,7 +686,7 @@ it('retains an interrupted local note for retry without running the pipeline', a
   expect(mockNotes.runMeetingPipeline).not.toHaveBeenCalled();
 });
 
-it('aborts local processing on leave and ignores its late completion', async () => {
+it('opens the note at once on Stop and keeps transcribing after the screen is left (Figma R2c)', async () => {
   let finish!: () => void;
   mockNotes.runMeetingPipeline.mockImplementationOnce(
     () =>
@@ -631,11 +696,12 @@ it('aborts local processing on leave and ignores its late completion', async () 
   );
   const view = await startPrivateMeeting();
   await act(async () => fireEvent.press(view.getByTestId('meeting-stop')));
-  const signal = mockNotes.runMeetingPipeline.mock.calls[0]?.[3]?.signal;
+  // The note opens before the transcription finishes; its card follows the work.
+  expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
   act(() => mockBlur?.());
-  expect(signal?.aborted).toBe(true);
   await act(async () => finish());
-  expect(mockReplace).not.toHaveBeenCalled();
+  expect(mockNotes.transitionStatus).not.toHaveBeenCalledWith(7, 'failed');
+  expect(mockReplace).toHaveBeenCalledTimes(1);
 });
 
 it.each([true, false])(
@@ -669,28 +735,92 @@ it.each([true, false])(
   },
 );
 
-it('clears cancelled Local processing on refocus and ignores its late result after a new recording', async () => {
-  let processed!: () => void;
+it('marks the note failed when transcribing on the phone fails, with no system alert', async () => {
+  mockNotes.runMeetingPipeline.mockRejectedValueOnce(new Error('Parakeet crashed'));
+  const view = await startPrivateMeeting();
+  await act(async () => fireEvent.press(view.getByTestId('meeting-stop')));
+  expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
+  // The note shows its Couldn't transcribe card (R2c·4).
+  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'failed');
+  expect(Alert.alert).not.toHaveBeenCalled();
+});
+
+it('marks the note failed, not Transcribing for good, when a mode change stops it', async () => {
+  let fail!: (error: Error) => void;
   mockNotes.runMeetingPipeline.mockImplementationOnce(
     () =>
-      new Promise<void>((resolve) => {
-        processed = resolve;
+      new Promise((_resolve, reject) => {
+        fail = reject;
       }),
   );
   const view = await startPrivateMeeting();
   await act(async () => fireEvent.press(view.getByTestId('meeting-stop')));
-  expect(view.getByText('Preparing meeting notes…')).toBeTruthy();
-  await act(async () => mockBlur?.());
-  act(() => {
-    mockFocus?.();
-  });
-  expect(view.queryByText('Preparing meeting notes…')).toBeNull();
+  mockModeChanged = true;
+  await act(async () => fail(Object.assign(new Error('Cancelled'), { name: 'AbortError' })));
+  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'failed');
+});
+
+it('opens the note on Try again when the recorder never finishes stopping', async () => {
+  const view = await startPrivateMeeting();
+  jest.useFakeTimers();
+  try {
+    mockDurableStop.mockImplementationOnce(() => new Promise(() => undefined));
+    await act(async () => fireEvent.press(view.getByTestId('meeting-stop')));
+    expect(mockReplace).not.toHaveBeenCalled();
+    await act(async () => jest.advanceTimersByTime(15_000));
+    expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'failed');
+    expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
+    expect(mockNotes.runMeetingPipeline).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('goes back to the Record a meeting sheet when the paywall closes without a purchase', async () => {
+  mockGateAllows = false;
+  const view = render(<MeetingRecordScreen />);
   await act(async () => fireEvent.press(view.getByTestId('begin')));
-  await act(async () => mockFeature?.());
-  expect(view.getByTestId('meeting-stop')).toBeTruthy();
-  await act(async () => processed());
-  expect(view.getByTestId('meeting-stop')).toBeTruthy();
-  expect(mockReplace).not.toHaveBeenCalled();
+  expect(mockCreateNote).not.toHaveBeenCalled();
+  expect(mockRequestSheet).toHaveBeenCalledWith(null, { folderId: 2, spaceId: undefined });
+});
+
+it('goes back to the sheet when the mode changes while a start waits for its model check', async () => {
+  mockMode = 'private';
+  let ready!: (value: boolean) => void;
+  mockNotes.isLocalAsrModelReady.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        ready = resolve;
+      }),
+  );
+  const view = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  act(() => mockModeListener?.({ activeMode: 'cloud' }, { activeMode: 'private' }));
+  await act(async () => ready(true));
+  expect(mockDurableStart).not.toHaveBeenCalled();
+  expect(mockRequestSheet).toHaveBeenCalledWith(null, { folderId: 2, spaceId: undefined });
+});
+
+it("shows Couldn't start on the sheet, never a system alert, when a start throws", async () => {
+  mockMode = 'private';
+  mockNotes.isLocalAsrModelReady.mockRejectedValueOnce(new Error('Model check failed'));
+  const view = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  expect(mockRequestSheet).toHaveBeenCalledWith('failed', { folderId: 2, spaceId: undefined });
+  expect(Alert.alert).not.toHaveBeenCalled();
+});
+
+it('closes a leave sheet left open when the recording ends, so it never acts on the next one', async () => {
+  const view = await startPrivateMeeting();
+  const guard = jest.mocked(require('@react-navigation/native').usePreventRemove).mock.calls.at(-1);
+  act(() => (guard?.[1] as () => void)());
+  expect(view.getByTestId('leave-keep-audio')).toBeTruthy();
+  // The account changes: the capture stops and the screen is ready to start again.
+  await act(async () => mockAuthListener?.({ user: { id: 'b' } }, { user: mockUser }));
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  expect(mockDurableStart).toHaveBeenCalledTimes(2);
+  expect(mockLeaveProps?.visible).toBe(false);
+  expect(view.queryByTestId('leave-keep-audio')).toBeNull();
 });
 
 it('saves the latest Local draft when leaving before the debounce fires', async () => {
@@ -718,32 +848,36 @@ it('still stops Local capture when the draft cannot be saved during cancellation
   expect(view.getByTestId('begin')).toBeTruthy();
 });
 
-it('cancels the speaker-model download and never starts from its late completion', async () => {
+it('records at once while the speaker model downloads (Figma R4)', async () => {
   mockMode = 'private';
   mockNotes.isDiarizerModelReady.mockResolvedValue(false);
-  let downloaded!: () => void;
-  mockNotes.downloadDiarizerModel.mockImplementationOnce(
-    () =>
-      new Promise<void>((done) => {
-        downloaded = done;
-      }),
-  );
+  mockNotes.downloadDiarizerModel.mockImplementationOnce(() => new Promise<void>(() => {}));
   const view = render(<MeetingRecordScreen />);
   await act(async () => fireEvent.press(view.getByTestId('begin')));
-  await act(async () => fireEvent.press(view.getByTestId('model-download')));
-  await act(async () => fireEvent.press(view.getByTestId('model-download-cancel')));
-  expect(mockCancelDownload).toHaveBeenCalledWith('meeting-speakers');
-  await act(async () => downloaded());
   await act(async () => mockFeature?.());
-  expect(mockCreateNote).not.toHaveBeenCalled();
+  expect(mockNotes.downloadDiarizerModel).toHaveBeenCalledTimes(1);
+  expect(mockDurableStart).toHaveBeenCalledTimes(1);
+  expect(view.queryByTestId('model-download')).toBeNull();
 });
 
-it('preserves a failed native start as a retryable note with its durable source', async () => {
+it('removes the note of a native start that recorded nothing, as Couldn’t start says', async () => {
   mockDurableStart.mockRejectedValueOnce(new Error('Microphone busy'));
   const view = await startPrivateMeeting();
   expect(mockDurableStop).toHaveBeenCalled();
-  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'failed');
+  expect(mockNotes.deleteNote).toHaveBeenCalledWith(7);
+  expect(mockRequestSheet).toHaveBeenCalledWith('failed', { folderId: 2, spaceId: undefined });
+  expect(mockReplace).not.toHaveBeenCalled();
   expect(view.getByTestId('begin')).toBeTruthy();
+});
+
+it('keeps a failed native start that caught audio as a retryable note, and opens it', async () => {
+  mockRecordedBytes = 32_044;
+  mockDurableStart.mockRejectedValueOnce(new Error('Microphone busy'));
+  await startPrivateMeeting();
+  expect(mockNotes.deleteNote).not.toHaveBeenCalled();
+  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'failed');
+  expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
+  expect(mockRequestSheet).not.toHaveBeenCalled();
 });
 
 it('stops pending native startup on leave and never revives the recording screen', async () => {
@@ -763,39 +897,29 @@ it('stops pending native startup on leave and never revives the recording screen
   expect(mockNotes.runMeetingPipeline).not.toHaveBeenCalled();
 });
 
-it('offers to stop and save before leaving a local recording', async () => {
+it('offers to stop and save before leaving a local recording, in the app (Figma R5·1)', async () => {
   await startPrivateMeeting();
   const guard = jest.mocked(require('@react-navigation/native').usePreventRemove).mock.calls.at(-1);
   expect(guard?.[0]).toBe(true);
   act(() => (guard?.[1] as () => void)());
-  const buttons = jest.mocked(Alert.alert).mock.calls.at(-1)?.[2];
-  expect(buttons?.some((button) => button.text === 'meetingKeepRecording')).toBe(true);
-  await act(async () => buttons?.find((button) => button.text === 'meetingStopSave')?.onPress?.());
+  expect(Alert.alert).not.toHaveBeenCalled();
+  await act(async () => mockLeaveProps!.onStopAndSave());
   expect(mockNotes.runMeetingPipeline).toHaveBeenCalledTimes(1);
 });
 
-it('allows saving for later during local processing and retains a retryable note', async () => {
-  let processed!: () => void;
-  mockNotes.runMeetingPipeline.mockImplementationOnce(
-    () =>
-      new Promise<void>((done) => {
-        processed = done;
-      }),
-  );
-  const view = await startPrivateMeeting();
-  await act(async () => fireEvent.press(view.getByTestId('meeting-stop')));
-  const signal = mockNotes.runMeetingPipeline.mock.calls[0]?.[3]?.signal;
+it('keeps only the audio and opens the note as Saved for later (Figma R3·2)', async () => {
+  await startPrivateMeeting();
   const guard = jest.mocked(require('@react-navigation/native').usePreventRemove).mock.calls.at(-1);
   act(() => (guard?.[1] as () => void)());
-  const buttons = jest.mocked(Alert.alert).mock.calls.at(-1)?.[2];
-  await act(async () =>
-    buttons?.find((button) => button.text === 'meetingSaveForLater')?.onPress?.(),
-  );
-  expect(signal?.aborted).toBe(true);
-  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'failed');
+  await act(async () => mockLeaveProps!.onKeepOnlyAudio());
+  expect(mockDurableStop).toHaveBeenCalledTimes(1);
+  expect(mockNotes.runMeetingPipeline).not.toHaveBeenCalled();
+  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'idle');
+  // The card says how long the recording is.
+  expect(require('@/data').notesRepository.updateNoteMeta).toHaveBeenCalledWith(7, {
+    audioDurationSeconds: expect.any(Number),
+  });
   expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
-  await act(async () => processed());
-  expect(mockReplace).toHaveBeenCalledTimes(1);
 });
 
 // Regression: canceling on account change must expose Retry when A returns,
@@ -1051,3 +1175,11 @@ it('does not persist an Android recording draft after its owner changes', async 
 jest.mock('@/components/notes/CloudMeetingRecording.android', () =>
   jest.requireMock('@/components/notes/CloudMeetingRecording'),
 );
+
+it('starts a meeting on this phone without the paywall gate', async () => {
+  mockMode = 'private';
+  const view = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  expect(mockRegisterGate).not.toHaveBeenCalled();
+  expect(mockDurableStart).toHaveBeenCalledTimes(1);
+});

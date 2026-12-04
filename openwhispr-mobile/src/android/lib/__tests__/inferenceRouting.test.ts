@@ -1,7 +1,9 @@
 import { Platform } from 'react-native';
 const mockGetPolicy = jest.fn();
+let mockSavedPolicy: unknown = { status: 'unmanaged' };
 jest.mock('@/services/providers/ProviderPolicy', () => ({
   getProviderPolicy: (): Promise<unknown> => mockGetPolicy(),
+  peekProviderPolicy: (): unknown => mockSavedPolicy,
 }));
 jest.mock('@/android/shared/services/providers/ProviderPolicy', () =>
   jest.requireMock('@/services/providers/ProviderPolicy'),
@@ -401,5 +403,91 @@ describe('Android Local Mode keeps the existing privacy boundary', () => {
       provider: 'local',
       cleanupRoute: { mode: 'providers', providerId: 'openai' },
     });
+  });
+});
+
+describe('a workspace that turned the assistant off (features.agentEnabled: false)', () => {
+  const managed = (agentEnabled: boolean) => ({
+    status: 'managed',
+    transcription: { allowedModes: ['openwhispr', 'local'], allowedByokProviders: [] },
+    llm: { allowedModes: ['openwhispr', 'local'], allowedByokProviders: [] },
+    agentEnabled,
+  });
+  const originalOS = Platform.OS;
+  beforeEach(() => {
+    Platform.OS = 'android';
+    mockUser = { id: 'u', isAnonymous: false };
+  });
+  afterEach(() => {
+    Platform.OS = originalOS;
+    mockSavedPolicy = { status: 'unmanaged' };
+  });
+
+  it.each([
+    ['Cloud', { mode: 'openwhispr' }],
+    ['On device', { mode: 'local' }],
+  ])('gives the Assistant no route on %s, and leaves cleanup alone', (_label, agent) => {
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: { cleanup: { mode: 'openwhispr' }, agent },
+    };
+    mockSavedPolicy = managed(false);
+    const snapshot = snapshotTranscriptionJob('dictation', KEYBOARD_TEXT_SCOPES);
+    expect(snapshot.agentRoute).toBeUndefined();
+    expect(snapshot.agentUnavailable).toBe('Agent features are turned off by your organization.');
+    expect(snapshot.cleanupRoute).toEqual({ mode: 'openwhispr', scope: 'cleanup' });
+    expect(snapshot.cleanupUnavailable).toBeUndefined();
+  });
+
+  it.each([
+    ['the assistant on', managed(true)],
+    ['an unmanaged account', { status: 'unmanaged' }],
+    // Offline or not fetched yet: never takes the Assistant away.
+    ['a policy not received yet', { status: 'pending' }],
+  ])('keeps the On device Assistant for %s', (_label, policy) => {
+    mockState.config = { defaultMode: 'cloud', inference: { agent: { mode: 'local' } } };
+    mockSavedPolicy = policy;
+    expect(snapshotTranscriptionJob('dictation', KEYBOARD_TEXT_SCOPES).agentRoute).toEqual({
+      mode: 'local',
+      scope: 'agent',
+    });
+  });
+});
+
+// PR #3541: the Assistant runs its own route, never Text cleanup's.
+describe("Android: the Assistant's route is its own", () => {
+  const originalOS = Platform.OS;
+  beforeEach(() => {
+    Platform.OS = 'android';
+    mockProcessing.activeMode = 'cloud';
+    mockUser = { id: 'signed-in', isAnonymous: false };
+  });
+  afterEach(() => {
+    Platform.OS = originalOS;
+  });
+
+  it('keeps an unsaved Assistant on the phone for words transcribed there, whatever cleanup is set to', () => {
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: { dictation: { mode: 'local' }, cleanup: { mode: 'openwhispr' } },
+    };
+    const job = snapshotTranscriptionJob('dictation', ['cleanup', 'agent']);
+    expect(job.provider).toBe('local');
+    expect(job.cleanupRoute).toEqual({ mode: 'openwhispr', scope: 'cleanup' });
+    expect(job.agentRoute).toEqual({ mode: 'local', scope: 'agent' });
+  });
+
+  it('runs a saved Assistant where it is set, apart from cleanup', () => {
+    mockState.config = {
+      defaultMode: 'cloud',
+      inference: {
+        dictation: { mode: 'local' },
+        cleanup: { mode: 'local' },
+        agent: { mode: 'openwhispr' },
+      },
+    };
+    const job = snapshotTranscriptionJob('dictation', ['cleanup', 'agent']);
+    expect(job.cleanupRoute).toEqual({ mode: 'local', scope: 'cleanup' });
+    expect(job.agentRoute).toEqual({ mode: 'openwhispr', scope: 'agent' });
   });
 });

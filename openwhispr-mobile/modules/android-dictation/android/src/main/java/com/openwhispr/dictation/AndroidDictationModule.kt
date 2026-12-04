@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class AndroidDictationModule : Module() {
   companion object {
     private val instances = java.util.concurrent.atomic.AtomicInteger(0)
+    private const val ONBOARDING_PREFERENCES = "openwhispr_onboarding"
+    private const val TOUR_SEEN_KEY = "tourSeen"
   }
   /** This instance's number since the process started (`m1`, `m2`, …), for the debug log. */
   private val instanceNumber = instances.incrementAndGet()
@@ -27,7 +29,9 @@ class AndroidDictationModule : Module() {
   private val sampleDecodes = ConcurrentHashMap<String, AtomicBoolean>()
   private val cloudAudioJobs = ConcurrentHashMap<String, AtomicBoolean>()
   private val providerRuntime = lazy { ProviderTransport(context) }
-  private val speechRuntime = lazy { ParakeetEngine(context) }
+  private val speechRuntime = lazy {
+    ParakeetEngine(context) { done, total -> sendEvent("onSpeechProgress", mapOf("done" to done, "total" to total)) }
+  }
   private val moonshineRuntime = lazy { MoonshineEngine(context) }
   private val diarizationRuntime = lazy { DiarizationEngine(context) }
   private val liveSpeakers = lazy { LiveSpeakerEmbedder() }
@@ -71,7 +75,7 @@ class AndroidDictationModule : Module() {
   private val themeFade = ThemeFade()
   override fun definition() = ModuleDefinition {
     Name("AndroidDictation")
-    Events("onStart", "onRecording", "onRetry", "onDismiss", "onError", "onCancel", "onOpenResult", "onOpenPlans", "onOpenSignIn", "onOpenModels", "onOpenApp", "onErrorReport", "onStatusChange", "pcm-frame", "pcm-error", "pcm-stopped", "local-meeting-stopped", "local-meeting-error", "onNavigationBarChange", "onFieldEdited", "onLearnedUndo", "onLearnedRedo", "onOpenDictionary")
+    Events("onStart", "onRecording", "onRetry", "onDismiss", "onError", "onCancel", "onOpenResult", "onOpenPlans", "onOpenSignIn", "onOpenModels", "onOpenApp", "onErrorReport", "onStatusChange", "pcm-frame", "pcm-error", "pcm-stopped", "local-meeting-stopped", "local-meeting-error", "onNavigationBarChange", "onFieldEdited", "onLearnedUndo", "onLearnedRedo", "onOpenDictionary", "onSpeechProgress")
     OnCreate {
       appContext.reactContext?.let { DebugLog.init(it) }
       DebugLog.event('I', "app", "module.created", "module" to "m$instanceNumber", "since_ms" to DebugLog.processAgeMs())
@@ -239,6 +243,16 @@ class AndroidDictationModule : Module() {
       } catch (_: android.content.ActivityNotFoundException) {
         false
       }
+    }
+    // Onboarding's "has seen the tour" hint. SharedPreferences are in Auto Backup (only SecureStore
+    // is excluded), so a reinstall or a new phone restored from backup skips the tour.
+    Function("hasSeenOnboardingTour") {
+      context.getSharedPreferences(ONBOARDING_PREFERENCES, android.content.Context.MODE_PRIVATE)
+        .getBoolean(TOUR_SEEN_KEY, false)
+    }
+    Function("setOnboardingTourSeen") {
+      context.getSharedPreferences(ONBOARDING_PREFERENCES, android.content.Context.MODE_PRIVATE)
+        .edit().putBoolean(TOUR_SEEN_KEY, true).apply()
     }
     Function("setEnabled") { enabled: Boolean, size: Int ->
       if (enabled) {

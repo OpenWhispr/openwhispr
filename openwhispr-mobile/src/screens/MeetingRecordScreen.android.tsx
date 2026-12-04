@@ -2,21 +2,21 @@ import React, { useEffect } from 'react';
 import { CloudMeetingScreen } from '@/android/CloudMeetingScreen';
 import { MeetingRecordScreen as LocalMeetingScreen } from '@/android/MeetingRecordScreen';
 import { useAuthStore } from '@/android/store/useAuthStore';
+import { useConfigStore } from '@/android/store/useConfigStore';
 import { useProcessingModeStore } from '@/android/shared/store/useProcessingModeStore';
-import { canRunCloudMeeting } from '@/android/lib/accountAccess';
+import { meetingRecordsLive, meetingRoute } from '@/android/meetingRouting';
 import { dlog } from '@/android/lib/debugLog';
 
 export function MeetingRecordScreen(): React.JSX.Element {
+  // Subscribed so a change re-renders; meetingRoute reads the same stores.
   const user = useAuthStore((state) => state.user);
-  const mode = useProcessingModeStore((state) => state.activeMode);
-  const cloud = canRunCloudMeeting(user, mode);
+  useProcessingModeStore((state) => state.activeMode);
+  useConfigStore((state) => state.config?.inference?.meeting);
+  const route = meetingRoute();
+  const live = meetingRecordsLive(route);
   const signedIn = !!user && !user.isAnonymous;
   useEffect(() => {
-    dlog.info('meet', 'route', {
-      mode: cloud ? 'cloud' : 'local',
-      why: cloud ? 'cloud_allowed' : mode === 'private' ? 'private_mode' : 'no_account',
-      signed_in: signedIn,
-    });
-  }, [cloud, mode, signedIn]);
-  return cloud ? <CloudMeetingScreen /> : <LocalMeetingScreen />;
+    dlog.info('meet', 'route', { mode: live ? 'live' : 'local', why: route, signed_in: signedIn });
+  }, [live, route, signedIn]);
+  return live ? <CloudMeetingScreen /> : <LocalMeetingScreen />;
 }

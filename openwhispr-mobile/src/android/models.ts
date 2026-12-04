@@ -139,7 +139,25 @@ export async function modelReady(id: AndroidModelId): Promise<boolean> {
   }
   return true;
 }
-export async function downloadAndroidModel(
+const downloads = new Map<AndroidModelId, Promise<void>>();
+/** The download of this model running now, whoever started it (the launch prefetch included). */
+export function androidModelDownload(id: AndroidModelId): Promise<void> | undefined {
+  return downloads.get(id);
+}
+export function downloadAndroidModel(
+  id: AndroidModelId,
+  onProgress?: (fraction: number) => void,
+): Promise<void> {
+  const run = downloadModelFiles(id, onProgress);
+  // Busy: `run` rejects without touching the download already running.
+  if (downloads.has(id)) return run;
+  const tracked = run.finally(() => {
+    if (downloads.get(id) === tracked) downloads.delete(id);
+  });
+  downloads.set(id, tracked);
+  return tracked;
+}
+async function downloadModelFiles(
   id: AndroidModelId,
   onProgress?: (fraction: number) => void,
 ): Promise<void> {

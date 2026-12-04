@@ -42,6 +42,10 @@ export interface UserConfig {
   // Set once note formatting follows its own selection in Local Mode instead of running on this
   // iPhone. New installs start with it; older configs get it from notesLocalModeSplitConfig.
   notesLocalModeSplit?: boolean;
+  // Set once the Assistant has its own selection, copied from Text cleanup's that it followed while
+  // nothing was saved for it. New installs start with it; older configs get it from
+  // assistantSplitConfig at launch.
+  assistantSplit?: boolean;
   defaultMode: ProcessingMode;
   cleanupEnabled?: boolean;
   autoGenerateNoteTitle?: boolean;
@@ -86,8 +90,8 @@ export interface TextInferenceSnapshot {
   agentUnavailable?: string;
 }
 
-// Dictation and uploads only take the cleanup route; the voice assistant's route belongs to the
-// keyboard's wand jobs.
+// Dictation and uploads only take the cleanup route; the Assistant's route belongs to the bubble's
+// Assistant, Translate and Edit selection jobs and the keyboard's wand jobs.
 export type CleanupInferenceSnapshot = Pick<
   TextInferenceSnapshot,
   'cleanupRoute' | 'cleanupUnavailable'
@@ -150,6 +154,9 @@ export interface ReasoningRequest {
   // as dictated words.
   agentName?: string;
   routing?: ReasoningRoutingOptions;
+  // "agent" for the bubble's Assistant, Translate and Edit selection, so OpenWhispr Cloud applies a
+  // workspace's "assistant off" switch to them (403 POLICY_FEATURE_BLOCKED) as it does on desktop.
+  requestPurpose?: 'agent';
 }
 
 export interface ReasoningResponse {

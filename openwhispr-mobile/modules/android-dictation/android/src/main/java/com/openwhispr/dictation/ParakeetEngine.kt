@@ -15,7 +15,11 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Owns one Sherpa recognizer on one worker. Cancellation discards results; it never frees an
  * ONNX session while native inference is using it. Model downloads are verified by the caller. */
-class ParakeetEngine(private val context: Context) {
+class ParakeetEngine(
+  private val context: Context,
+  /** Windows decoded so far of a recording's total; a meeting's note shows "Part 3 of 8". */
+  private val onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+) {
   private val worker = Executors.newSingleThreadExecutor()
   private val generation = AtomicLong()
   private var recognizer: OfflineRecognizer? = null
@@ -94,8 +98,10 @@ class ParakeetEngine(private val context: Context) {
   ): String {
     val windows = ParakeetChunks.windows(sampleCount)
     val texts = mutableListOf<String>()
-    for (window in windows) {
+    onProgress(0, windows.size)
+    for ((index, window) in windows.withIndex()) {
       checkActive()
+      if (index > 0) onProgress(index, windows.size)
       val audio = ParakeetChunks.trimSilence(ParakeetChunks.read(wav, window))
       if (audio.samples.isEmpty()) continue
       val stream = engine.createStream()
@@ -115,6 +121,8 @@ class ParakeetEngine(private val context: Context) {
         texts.add(if (windows.size == 1) result.text.trim() else ParakeetChunks.text(owned))
       } finally { stream.release() }
     }
+    checkActive()
+    onProgress(windows.size, windows.size)
     return texts.filter { it.isNotBlank() }.joinToString(" ")
   }
 

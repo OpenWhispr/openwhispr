@@ -13,6 +13,11 @@ jest.mock('react-native/Libraries/Utilities/useColorScheme', () => ({
   default: jest.fn(() => 'light'),
 }));
 const mockNavBar = jest.fn();
+// The workspace policy reads the phone's SQLite storage, which jest doesn't have.
+jest.mock('@/android/lib/assistantPolicy', () => ({
+  assistantOffByWorkspace: () => false,
+  useAssistantOffByWorkspace: () => false,
+}));
 jest.mock('@/android/navigationBar', () => ({
   useNavigationBar: () => ({ buttons: true, inset: 0 }),
   useNavigationBarCanvas: (colour: string) => mockNavBar(colour),

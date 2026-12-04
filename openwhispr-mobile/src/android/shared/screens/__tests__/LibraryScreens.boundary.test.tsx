@@ -46,7 +46,6 @@ jest.mock('@/hooks/useAndroidCopy', () => ({
     language: 'en',
   })),
 }));
-jest.mock('@/android/ui', () => ({ AccountButton: () => null }));
 jest.mock('@/data', () => ({ notesRepository: { searchNotes: jest.fn(() => []) } }));
 jest.mock('@/android/shared/data', () => jest.requireMock('@/data'));
 jest.mock('@/store/useNotesStore', () => ({

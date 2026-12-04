@@ -117,7 +117,17 @@ import { deleteNotesWithUndo } from '@/android/notes/pendingDeletes';
 import { notesT } from '@/android/notes/strings';
 import { NoteChips } from '@/android/notes/noteChips';
 import { initialsOf } from '@/android/notes/initials';
-import { CloudFinishCard, useCloudFinishJob } from '@/android/notes/cloudFinish';
+import {
+  CloudFinishCard,
+  MeetingFailedCard,
+  MeetingWorkCard,
+  MeetingWorkTranscriptCard,
+  SavedForLaterCard,
+  useCloudFinishJob,
+  useMeetingWorkJob,
+} from '@/android/notes/cloudFinish';
+import { runMeetingWork } from '@/android/notes/meetingWork';
+import { meetingOnDevice } from '@/android/meetingRouting';
 import { BackButton, useNotesLook } from '@/android/notes/look';
 import { showToast } from '@/android/settings/kit';
 import { useNavigationBarCanvas } from '@/android/navigationBar';
@@ -208,6 +218,8 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
     const getNoteSegments = useNotesStore((s) => s.getNoteSegments);
     const getNoteSpeakers = useNotesStore((s) => s.getNoteSpeakers);
     const retryMeetingTranscription = useNotesStore((s) => s.retryMeetingTranscription);
+    const willSummarizeMeeting = useNotesStore((s) => s.willSummarizeMeeting);
+    const isDiarizerModelDownloading = useNotesStore((s) => s.isDiarizerModelDownloading);
     const renameSpeaker = useNotesStore((s) => s.renameSpeaker);
     const mergeSpeakers = useNotesStore((s) => s.mergeSpeakers);
     const confirmSpeakerSuggestion = useNotesStore((s) => s.confirmSpeakerSuggestion);
@@ -271,7 +283,8 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
     // Bumped to remount the generated-notes editor when its draft must be thrown away.
     const [enhancedEditorRevision, setEnhancedEditorRevision] = useState(0);
     const [shareVisible, setShareVisible] = useState(false);
-    const [isRetryingTranscript, setIsRetryingTranscript] = useState(false);
+    // Why the last Try again / Transcribe now stopped before it started (sign-in, audio gone).
+    const [retryError, setRetryError] = useState<string | null>(null);
     // Dictionary's C9: the misheard word long-pressed in the transcript, while its card is open.
     const [fixTarget, setFixTarget] = useState<FixTarget | null>(null);
     const keyboardHeight = useKeyboardHeight();
@@ -371,7 +384,12 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
     const isAudioTranscript = isAudioTranscriptNote(note);
     // Figma R2b: a Cloud meeting still saving its last words, naming speakers, writing the summary.
     const cloudFinish = useCloudFinishJob(note?.id);
+    // Figma R2c / R3: a recorded meeting transcribed after Stop, retried, or saved for later.
+    const meetingWork = useMeetingWorkJob(note?.id);
     const transcriptStatus = note?.transcriptionStatus ?? 'idle';
+    const managedMeetingAudio =
+      note?.noteType === 'meeting' && isManagedMeetingAudioUri(note.id, note.sourceFile);
+    const meetingOnPhone = note?.isPrivate === 1 || meetingOnDevice();
     // transcriptRevision is an intentional cache-bust dep: it bumps on local speaker/segment writes
     // (which don't change note identity) to force these reads to re-run.
     const transcriptSegments = useMemo(
@@ -512,6 +530,15 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
       isAudioTranscript && !hasTranscriptSegments && isTranscriptInProgress;
     const shouldShowTranscriptFailed =
       isAudioTranscript && (platform || !hasTranscriptSegments) && transcriptStatus === 'failed';
+    const meetingFailed =
+      !meetingWork && !cloudFinish && managedMeetingAudio && transcriptStatus === 'failed';
+    // Only the audio was kept (Keep only the audio): nothing transcribed yet.
+    const meetingSavedForLater =
+      !meetingWork &&
+      !cloudFinish &&
+      managedMeetingAudio &&
+      transcriptStatus === 'idle' &&
+      !hasTranscriptSegments;
     const shouldRenderPlainEditor =
       !isAudioTranscript ||
       (!hasTranscriptSegments && (transcriptStatus === 'idle' || transcriptStatus === 'done'));
@@ -1122,23 +1149,42 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
       );
     }, [copy, deleteNote, noteId, router, flushDraft, stack.root]);
 
-    const handleRetryTranscript = useCallback(async () => {
-      if (!note || isRetryingTranscript) return;
-      safeHaptics('medium');
-      setIsRetryingTranscript(true);
-      try {
-        await retryMeetingTranscription(note.id);
-      } catch (error) {
-        Alert.alert(
-          copy('editor.retryFailed', 'Retry failed'),
-          error instanceof Error
-            ? error.message
-            : copy('editor.retryBody', 'Could not retry this transcription.'),
-        );
-      } finally {
-        setIsRetryingTranscript(false);
-      }
-    }, [copy, isRetryingTranscript, note, retryMeetingTranscription]);
+    // Try again / Transcribe now: the note's card follows the run (R2c), Trying again on a retry.
+    const transcribeMeeting = useCallback(
+      (retrying: boolean) => {
+        if (!note) return;
+        safeHaptics('medium');
+        setRetryError(null);
+        const meetingId = note.id;
+        const before = note.transcriptionStatus;
+        runMeetingWork(meetingId, () => retryMeetingTranscription(meetingId), {
+          retrying,
+          onPhone: meetingOnPhone,
+          audioUri: note.sourceFile,
+          speakerModelLoading: isDiarizerModelDownloading,
+          willSummarize: willSummarizeMeeting ? () => willSummarizeMeeting(meetingId) : undefined,
+        }).catch((error: unknown) => {
+          // A run that failed while transcribing leaves the note on its card with Try again. One
+          // that stopped before it started (signed out, the audio gone) says why on the card.
+          if (getNoteById(meetingId)?.transcriptionStatus !== before) return;
+          setRetryError(
+            error instanceof Error && error.message
+              ? error.message
+              : copy('editor.retryBody', 'Could not retry this transcription.'),
+          );
+        });
+      },
+      [
+        copy,
+        getNoteById,
+        isDiarizerModelDownloading,
+        meetingOnPhone,
+        note,
+        retryMeetingTranscription,
+        willSummarizeMeeting,
+      ],
+    );
+    useEffect(() => setRetryError(null), [noteId]);
 
     const handleSpeakerPress = useCallback(
       (block: TranscriptBlock) => {
@@ -1482,6 +1528,8 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
                   transcriptDone={transcriptStatus === 'done'}
                   onRetry={cloudFinish.retry}
                 />
+              ) : meetingWork ? (
+                <MeetingWorkCard work={meetingWork} />
               ) : isEnhancing ? (
                 <View style={[n.edgeCard, { padding: 16, gap: 12 }]}>
                   <View style={{ flexDirection: 'row' }}>
@@ -1532,6 +1580,19 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
                     />
                   </View>
                 </View>
+              ) : meetingFailed ? (
+                <MeetingFailedCard
+                  onPhone={meetingOnPhone}
+                  incomplete={hasTranscriptSegments}
+                  error={retryError}
+                  onRetry={() => transcribeMeeting(true)}
+                />
+              ) : meetingSavedForLater ? (
+                <SavedForLaterCard
+                  minutes={durationMinutes ?? 0}
+                  error={retryError}
+                  onTranscribe={() => transcribeMeeting(false)}
+                />
               ) : (
                 <NoSummaryCard
                   body={notesT(isAudioTranscript ? 'noSummaryBody' : 'noSummaryBodyNote')}
@@ -1597,6 +1658,26 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
                   </TextInput>
                 )}
               </View>
+            ) : meetingWork && !hasTranscriptSegments ? (
+              <MeetingWorkTranscriptCard work={meetingWork} />
+            ) : meetingFailed ? (
+              <View style={{ gap: 12 }}>
+                <MeetingFailedCard
+                  onPhone={meetingOnPhone}
+                  incomplete={hasTranscriptSegments}
+                  error={retryError}
+                  onRetry={() => transcribeMeeting(true)}
+                />
+                {hasTranscriptSegments ? (
+                  <TranscriptCard blocks={transcriptBlocks} onSpeakerPress={handleSpeakerPress} />
+                ) : null}
+              </View>
+            ) : meetingSavedForLater ? (
+              <SavedForLaterCard
+                minutes={durationMinutes ?? 0}
+                error={retryError}
+                onTranscribe={() => transcribeMeeting(false)}
+              />
             ) : shouldShowTranscriptStatus ? (
               <View
                 style={[
@@ -1627,25 +1708,23 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
                     )}
                   </Text>
                   {note && isManagedMeetingAudioUri(note.id, note.sourceFile) ? (
-                    <Pressable
-                      onPress={handleRetryTranscript}
-                      disabled={isRetryingTranscript}
-                      accessibilityRole="button"
-                      style={({ pressed }) => ({
-                        marginTop: 4,
-                        minHeight: 44,
-                        justifyContent: 'center',
-                        opacity: pressed || isRetryingTranscript ? 0.6 : 1,
-                      })}
-                    >
-                      {isRetryingTranscript ? (
-                        <ActivityIndicator size="small" color={n.accent} />
-                      ) : (
+                    // A Cloud finish that failed: the same Try again as its Summary card (R2b).
+                    cloudFinish?.retry ? (
+                      <Pressable
+                        onPress={cloudFinish.retry}
+                        accessibilityRole="button"
+                        style={({ pressed }) => ({
+                          marginTop: 4,
+                          minHeight: 44,
+                          justifyContent: 'center',
+                          opacity: pressed ? 0.6 : 1,
+                        })}
+                      >
                         <Text style={{ color: n.accent, fontSize: 16, fontWeight: '600' }}>
-                          {copy('editor.retryTranscript', 'Retry transcription')}
+                          {notesT('tryAgain')}
                         </Text>
-                      )}
-                    </Pressable>
+                      </Pressable>
+                    ) : null
                   ) : (
                     <Text style={{ fontSize: 13, lineHeight: 18, color: n.tertiary }}>
                       {copy(

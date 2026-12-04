@@ -72,7 +72,10 @@ let mockUser = { id: 'a' };
 let mockMode = 'cloud';
 let mockAudioNamespace = '';
 // No key saved for meetings: OpenWhispr Cloud connects.
-jest.mock('@/android/providers/liveMeeting', () => ({ liveMeetingDeps: () => ({}) }));
+jest.mock('@/android/providers/liveMeeting', () => ({
+  liveMeetingDeps: () => ({}),
+  meetingKey: () => null,
+}));
 jest.mock('@/android/accountData', () => ({
   useAccountData: {
     getState: () => ({
@@ -283,6 +286,11 @@ jest.mock('@/lib/accountAccess', () => ({
   canRunCloudMeeting: (_user: unknown, mode: string) => mode === 'cloud',
 }));
 jest.mock('@/android/lib/accountAccess', () => jest.requireMock('@/lib/accountAccess'));
+jest.mock('@/android/meetingRouting', () => ({
+  meetingOnDevice: () => false,
+  meetingRoute: () => (mockMode === 'cloud' ? 'cloud' : 'private_mode'),
+  meetingRecordsLive: (route: string) => route === 'cloud' || route === 'own_key',
+}));
 jest.mock('@/lib/sentry', () => ({ Sentry: { captureException: jest.fn() } }));
 jest.mock('@/android/lib/sentry', () => jest.requireMock('@/lib/sentry'));
 jest.mock('@/lib/superwall', () => ({ SUPERWALL_PLACEMENTS: { meetingRecordStart: 'meeting' } }));
@@ -430,6 +438,32 @@ describe.each([
     expect(flat(screen.getByText('and then').props.style).color).toBe(k.tertiary);
     expect(flat(screen.getByTestId('cloud-finish').props.style).backgroundColor).toBe(k.surface);
   });
+});
+
+it('holds Stop and the notes field while it starts (Figma R5·2)', () => {
+  const stop = jest.fn();
+  render(
+    inTheme(
+      <RecordingView
+        status="starting"
+        elapsedSeconds={0}
+        title="Untitled"
+        chips={['Today 10:00 AM', 'Meetings']}
+        rawNotes=""
+        onChangeRawNotes={jest.fn()}
+        transcript={null}
+        onStop={stop}
+        keyboardHeight={0}
+      />,
+    ),
+  );
+  expect(screen.getByText('starting')).toBeTruthy();
+  expect(screen.getByText('Meetings')).toBeTruthy();
+  expect(screen.getByTestId('meeting-raw-notes').props.editable).toBe(false);
+  const button = screen.getByTestId('meeting-stop');
+  expect(button.props.accessibilityState).toMatchObject({ disabled: true });
+  fireEvent.press(button);
+  expect(stop).not.toHaveBeenCalled();
 });
 
 it('switches a live recording to dark in place: no remount, state and timer kept', async () => {

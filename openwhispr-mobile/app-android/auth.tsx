@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import AuthScreen, { isAuthReason } from '@/screens/AuthScreen.android';
 import { requiresRealAccount } from '@/android/lib/accountAccess';
@@ -6,18 +6,29 @@ import { needsEmailVerification } from '@/android/auth/emailVerification';
 import { useAuthStore } from '@/android/store/useAuthStore';
 import { useUsageStore } from '@/android/store/useUsageStore';
 import { useEndedSession } from '@/android/auth/endedSession';
+import { dlog } from '@/android/lib/debugLog';
 
 export default function AuthRoute() {
   const params = useLocalSearchParams<{
     returnTo?: string;
     superwallPlacement?: string;
     reason?: string;
+    folderId?: string;
+    spaceId?: string;
+    eventId?: string;
   }>();
   const user = useAuthStore((state) => state.user);
   const rejected = useUsageStore((state) => state.sessionRejected);
   // An ended session found at launch keeps its account too (F4); usage may not know of it yet.
   const endedAccount = useEndedSession((state) => state.user?.id);
   const sessionRejected = rejected || (!!user && endedAccount === user.id);
+  // Signed up by email and waited on Verify your email: the meeting is no longer what the user is
+  // doing (verifying can take minutes), so it doesn't start by itself.
+  const waitedToVerify = useRef(false);
+  if (needsEmailVerification(user)) waitedToVerify.current = true;
+  // The user object changes again as its plan arrives, while this screen is still leaving: one
+  // trip to the recorder, or a second recorder would start a second meeting.
+  const sentOn = useRef(false);
 
   useEffect(() => {
     // An anonymous session is here to become an account; only a real one is
@@ -33,8 +44,36 @@ export default function AuthRoute() {
       router.replace(`/(account)${placement}`);
       return;
     }
+    if (params.returnTo === 'meeting') {
+      if (sentOn.current) return;
+      sentOn.current = true;
+      if (waitedToVerify.current) {
+        router.replace('/(tabs)/(notes)');
+        return;
+      }
+      // Signed in from Record a meeting: the meeting starts as the start sheet left it.
+      const meeting: Record<string, string> = { autostart: '1' };
+      if (params.folderId) meeting.folderId = params.folderId;
+      else if (params.spaceId) meeting.spaceId = params.spaceId;
+      if (params.eventId) meeting.eventId = params.eventId;
+      dlog.info('auth', 'return', { to: 'meeting', autostart: true });
+      // Anchored, so Notes sits under the recorder and Back reaches its Stop and save.
+      router.replace(
+        { pathname: '/(tabs)/(notes)/meeting-record', params: meeting },
+        { withAnchor: true },
+      );
+      return;
+    }
     router.replace('/(tabs)/(record)');
-  }, [params.returnTo, params.superwallPlacement, user, sessionRejected]);
+  }, [
+    params.returnTo,
+    params.superwallPlacement,
+    params.folderId,
+    params.spaceId,
+    params.eventId,
+    user,
+    sessionRejected,
+  ]);
 
   return (
     <AuthScreen

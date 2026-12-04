@@ -15,22 +15,24 @@ export const KEY_CHECK_DELAY_MS = 500;
 /** Desktop's probe timeout; no answer by then is "couldn't check", never a refusal. */
 export const KEY_CHECK_TIMEOUT_MS = 12000;
 
-export type KeyProviderId = 'openai' | 'groq' | 'deepgram' | 'assemblyai' | 'openrouter';
+export type KeyProviderId = 'openai' | 'groq' | 'gemini' | 'deepgram' | 'assemblyai' | 'openrouter';
 
 /** One read-only request per provider, the same ones desktop's key check makes. */
 const PROBES: Record<KeyProviderId, string> = {
   openai: 'https://api.openai.com/v1/models',
   groq: 'https://api.groq.com/openai/v1/models',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
   deepgram: 'https://api.deepgram.com/v1/auth/token',
   assemblyai: 'https://api.assemblyai.com/v2/transcript?limit=1',
   openrouter: 'https://openrouter.ai/api/v1/key',
 };
 
-/** Deepgram takes "Token <key>" and AssemblyAI the bare key; the rest are bearer tokens. */
-function authorization(provider: KeyProviderId, apiKey: string): string {
-  if (provider === 'deepgram') return `Token ${apiKey}`;
-  if (provider === 'assemblyai') return apiKey;
-  return `Bearer ${apiKey}`;
+/** Gemini takes x-goog-api-key, Deepgram "Token <key>", AssemblyAI the bare key; the rest bearer. */
+function authHeader(provider: KeyProviderId, apiKey: string): Record<string, string> {
+  if (provider === 'gemini') return { 'x-goog-api-key': apiKey };
+  if (provider === 'deepgram') return { Authorization: `Token ${apiKey}` };
+  if (provider === 'assemblyai') return { Authorization: apiKey };
+  return { Authorization: `Bearer ${apiKey}` };
 }
 
 /** Desktop's describeStatusFailure: 401/403 refuse the key; 408, 429 and 5xx give no verdict. */
@@ -64,13 +66,19 @@ export async function checkProviderKey(
     const request = (url: string) =>
       fetcher(url, {
         method: 'GET',
-        headers: { Accept: 'application/json', Authorization: authorization(provider, apiKey) },
+        headers: { Accept: 'application/json', ...authHeader(provider, apiKey) },
         signal: controller.signal,
       });
     let response = await request(PROBES[provider]);
     // A Deepgram project without the token endpoint is checked against its projects instead.
     if (provider === 'deepgram' && response.status === 404)
       response = await request('https://api.deepgram.com/v1/projects');
+    // Google refuses a bad key with 400 + API_KEY_INVALID rather than 401.
+    if (provider === 'gemini' && response.status === 400) {
+      const body = await response.text().catch(() => '');
+      if (body.includes('API_KEY_INVALID'))
+        return logResult({ state: 'failed', reason: 'rejected', status: 400 });
+    }
     const result = classifyStatus(response.status);
     // An OpenRouter management key can't run models, so it is refused like a wrong key.
     if (result.state === 'connected' && provider === 'openrouter') {

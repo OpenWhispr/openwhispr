@@ -62,6 +62,15 @@ function logPolicy(
 const POLICY_MODES = new Set(['openwhispr', 'providers', 'local', 'self-hosted', 'enterprise']);
 const snapshots = new Map<string, PolicyCache>();
 const inFlight = new Map<string, InFlightPolicy>();
+const policyListeners = new Set<() => void>();
+
+/** Runs [listener] whenever a fetched or cached policy is saved; returns the unsubscribe. */
+export function subscribeProviderPolicy(listener: () => void): () => void {
+  policyListeners.add(listener);
+  return (): void => {
+    policyListeners.delete(listener);
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -209,6 +218,13 @@ function writeCache(identity: PolicyIdentity, cached: PolicyCache): void {
   } catch {
     // Keep the verified session snapshot if device persistence is unavailable.
   }
+  for (const listener of policyListeners) {
+    try {
+      listener();
+    } catch {
+      // A listener never stops the policy from being saved or the others from hearing it.
+    }
+  }
 }
 
 function identityIsCurrent(identity: PolicyIdentity): boolean {
@@ -298,6 +314,21 @@ async function fetchPolicy(identity: PolicyIdentity): Promise<InferencePolicy> {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/**
+ * The last policy this phone fetched or saved for whoever is signed in, without asking the server:
+ * for decisions that can't wait on the network (the bubble's hold menu, a route snapshot). Nothing
+ * saved yet reads as `pending`, never as a refusal.
+ */
+export function peekProviderPolicy(): InferencePolicy {
+  const current = useAuthStore.getState();
+  if (current.isGuest || !current.user) return signedOutPolicy() ?? { status: 'unmanaged' };
+  if (current.user.isAnonymous) {
+    const remembered = signedOutPolicy();
+    if (remembered) return remembered;
+  }
+  return fallbackPolicy(current.user.id);
 }
 
 export async function getProviderPolicy(): Promise<InferencePolicy> {

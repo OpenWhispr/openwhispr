@@ -6,6 +6,7 @@ import { bootAppData } from '../appData';
 import { useAccountData } from '../accountData';
 import { runHeadlessStartup } from '../headlessStartup';
 import { bubblePipelineTask, startBubblePipeline } from '../bubblePipeline';
+import { isMobileProviderId } from '../providers/mobileProviders';
 
 type Listener = (event?: any) => unknown;
 const mockListeners: Record<string, Listener> = {};
@@ -26,13 +27,24 @@ jest.mock('../../../modules/android-dictation/src', () => ({
     }),
   },
 }));
+let mockAssistantOff = false;
+const mockPolicyListeners: (() => void)[] = [];
+jest.mock('@/android/lib/assistantPolicy', () => ({
+  ASSISTANT_OFF_BY_WORKSPACE: 'Agent features are turned off by your organization.',
+  assistantOffByWorkspace: () => mockAssistantOff,
+  refreshAssistantPolicy: jest.fn(async () => mockAssistantOff),
+  subscribeAssistantPolicy: (listener: () => void) => {
+    mockPolicyListeners.push(listener);
+    return () => {};
+  },
+}));
 jest.mock('expo-file-system/legacy', () => ({ deleteAsync: jest.fn(async () => {}) }));
 jest.mock('../appData', () => ({ bootAppData: jest.fn(async () => {}) }));
 jest.mock('../accountData', () => ({
   useAccountData: { getState: jest.fn(() => ({ owner: 'user-1', error: null, blocked: false })) },
 }));
 jest.mock('../headlessStartup', () => ({ runHeadlessStartup: jest.fn() }));
-let mockRoute: Record<string, unknown> = { cleanupRoute: { mode: 'openwhispr' } };
+let mockRoute: Record<string, unknown> = { agentRoute: { mode: 'openwhispr' } };
 jest.mock('@/lib/inferenceRouting', () => ({ snapshotTranscriptionJob: () => mockRoute }));
 let mockGuest = false;
 jest.mock('@/lib/accountAccess', () => ({ requiresRealAccount: () => mockGuest }));
@@ -71,10 +83,10 @@ jest.mock('../pipeline', () => {
   return {
     AndroidCleanupError: CleanupError,
     createAndroidJob: jest.fn((mode: string) => ({ mode })),
-    assistantRoute: (route: { cleanupRoute?: unknown; cleanupUnavailable?: string }) => ({
-      route: route.cleanupRoute,
-      unavailable: route.cleanupUnavailable,
-      scope: 'cleanup',
+    assistantRoute: (route: { agentRoute?: unknown; agentUnavailable?: string }) => ({
+      route: route.agentRoute,
+      unavailable: route.agentUnavailable,
+      scope: 'agent',
     }),
     processAndroidAudio: jest.fn(),
   };
@@ -99,6 +111,7 @@ beforeAll(() => {
   expect(native.setMenuContext).toHaveBeenCalledWith({
     translateTarget: 'Spanish',
     assistantBlock: '',
+    holdAction: 'menu',
   });
 });
 beforeEach(() => {
@@ -178,6 +191,11 @@ it('a retried take runs in the mode it was recorded in', async () => {
   );
 });
 
+it("registers the key providers' own clients, which the headless task has no Root to load", () => {
+  for (const provider of ['gemini', 'deepgram', 'assemblyai'])
+    expect(isMobileProviderId(provider)).toBe(true);
+});
+
 it('with typing access off, the words go on the clipboard and the tab offers to turn it on', async () => {
   jest.mocked(processAndroidAudio).mockResolvedValueOnce('Copied words');
   native.insert.mockResolvedValueOnce(false);
@@ -196,20 +214,71 @@ it('greys the Assistant for a guest, or when its route is unavailable', () => {
   expect(native.setMenuContext).toHaveBeenLastCalledWith({
     translateTarget: 'Spanish',
     assistantBlock: 'sign-in',
+    holdAction: 'menu',
   });
-  mockRoute = { cleanupUnavailable: 'Choose a cleanup provider' };
+  mockRoute = { agentUnavailable: 'Choose a voice assistant provider' };
   mockAuthListeners.forEach((listener) => listener());
   expect(native.setMenuContext).toHaveBeenLastCalledWith({
     translateTarget: 'Spanish',
     assistantBlock: 'unavailable',
+    holdAction: 'menu',
   });
   // Nothing changed: the bubble isn't told again.
   native.setMenuContext.mockClear();
   mockAuthListeners.forEach((listener) => listener());
   expect(native.setMenuContext).not.toHaveBeenCalled();
   mockGuest = false;
-  mockRoute = { cleanupRoute: { mode: 'openwhispr' } };
+  mockRoute = { agentRoute: { mode: 'openwhispr' } };
   mockAuthListeners.forEach((listener) => listener());
+});
+
+describe('a workspace with the assistant turned off', () => {
+  afterEach(() => {
+    mockAssistantOff = false;
+    mockPolicyListeners.forEach((listener) => listener());
+  });
+
+  it('hides the menu: a hold is hold to talk, and comes back when the policy allows it', () => {
+    mockAssistantOff = true;
+    mockPolicyListeners.forEach((listener) => listener());
+    expect(native.setMenuContext).toHaveBeenLastCalledWith(
+      expect.objectContaining({ holdAction: 'talk' }),
+    );
+    mockAssistantOff = false;
+    mockPolicyListeners.forEach((listener) => listener());
+    expect(native.setMenuContext).toHaveBeenLastCalledWith(
+      expect.objectContaining({ holdAction: 'menu' }),
+    );
+  });
+
+  it.each(['write', 'translate', 'edit'])(
+    'refuses a %s take a menu opened earlier started, on Cloud and On device alike',
+    async (mode) => {
+      mockAssistantOff = true;
+      mockListeners.onStart({ selection: mode === 'edit' ? 'old words' : '', mode });
+      mockListeners.onRecording(audio);
+      await flush();
+      expect(createAndroidJob).not.toHaveBeenCalled();
+      expect(processAndroidAudio).not.toHaveBeenCalled();
+      expect(useBubbleResult.getState().error).toBe(
+        'Agent features are turned off by your organization.',
+      );
+      // The menu is put right at once.
+      expect(native.setMenuContext).toHaveBeenLastCalledWith(
+        expect.objectContaining({ holdAction: 'talk' }),
+      );
+    },
+  );
+
+  it('still dictates, with cleanup as before', async () => {
+    mockAssistantOff = true;
+    jest.mocked(processAndroidAudio).mockResolvedValueOnce('Hello there.');
+    mockListeners.onStart({ selection: '', mode: 'dictate' });
+    mockListeners.onRecording(audio);
+    await flush();
+    expect(createAndroidJob).toHaveBeenCalledWith('dictate', 'Spanish', '', undefined, undefined);
+    expect(native.insert).toHaveBeenCalledWith('Hello there.', expect.anything());
+  });
 });
 
 it('keeps a failed recording so Retry sends the same audio again, then deletes it', async () => {

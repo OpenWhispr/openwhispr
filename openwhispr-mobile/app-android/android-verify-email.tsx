@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { VerifyLinkScreen } from '@/android/auth/VerifyLinkScreen';
-import { onboardingDone } from '@/android/onboarding/accountOnboarding';
+import { onboardingDone } from '@/android/onboarding/onboardingMemory';
 
 /**
  * The verify-email link: https://openwhispr.com/android-verify-email?token=…, sent to Android

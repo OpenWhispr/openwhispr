@@ -5,20 +5,44 @@ import { MeetingRecordScreen } from '@/screens/MeetingRecordScreen.android';
 type MockUser = { id: string; isAnonymous: boolean } | null;
 let mockUser: MockUser = null;
 let mockMode: 'private' | 'cloud' = 'private';
+let mockMeetingMode: string | undefined;
+let mockProvider: string | undefined;
 const mockLocalUnmount = jest.fn();
 const mockCloudUnmount = jest.fn();
 
 jest.mock('@/store/useAuthStore', () => ({
-  useAuthStore: (select: (state: { user: MockUser }) => unknown) => select({ user: mockUser }),
+  useAuthStore: Object.assign(
+    (select: (state: { user: MockUser }) => unknown) => select({ user: mockUser }),
+    { getState: () => ({ user: mockUser }) },
+  ),
 }));
 jest.mock('@/android/store/useAuthStore', () => jest.requireMock('@/store/useAuthStore'));
 jest.mock('@/store/useProcessingModeStore', () => ({
-  useProcessingModeStore: (select: (state: { activeMode: typeof mockMode }) => unknown) =>
-    select({ activeMode: mockMode }),
+  useProcessingModeStore: Object.assign(
+    (select: (state: { activeMode: typeof mockMode }) => unknown) =>
+      select({ activeMode: mockMode }),
+    { getState: () => ({ activeMode: mockMode }) },
+  ),
 }));
 jest.mock('@/android/shared/store/useProcessingModeStore', () =>
   jest.requireMock('@/store/useProcessingModeStore'),
 );
+jest.mock('@/android/store/useConfigStore', () => {
+  const state = () => ({
+    config: { inference: { meeting: { mode: mockMeetingMode, providerId: mockProvider } } },
+  });
+  return {
+    useConfigStore: Object.assign((select: (value: unknown) => unknown) => select(state()), {
+      getState: state,
+    }),
+  };
+});
+jest.mock('@/android/providers/liveMeeting', () => ({
+  meetingKey: () =>
+    mockMeetingMode === 'providers' && mockProvider
+      ? { mode: 'providers', providerId: mockProvider }
+      : null,
+}));
 jest.mock('expo-router', () => ({ router: {} }));
 jest.mock('@/android/shared/lib/androidCopy', () => ({
   androidCopy: (_key: string, fallback: string) => fallback,
@@ -52,6 +76,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockUser = null;
   mockMode = 'private';
+  mockMeetingMode = undefined;
+  mockProvider = undefined;
 });
 
 it.each([
@@ -90,4 +116,50 @@ it('unmounts each active screen when its account or mode no longer selects it', 
   expect(view.getByTestId('android-local')).toBeTruthy();
   expect(mockCloudUnmount).toHaveBeenCalledTimes(1);
   expect(view.queryByTestId('ios-default')).toBeNull();
+});
+
+it('keeps a signed-in Cloud account on the phone when Meeting recording is On device', () => {
+  mockUser = { id: 'owner', isAnonymous: false };
+  mockMode = 'cloud';
+  mockMeetingMode = 'local';
+  const view = render(<MeetingRecordScreen />);
+  expect(view.getByTestId('android-local')).toBeTruthy();
+  expect(view.queryByTestId('cloud')).toBeNull();
+});
+
+it('uses the Cloud screen when Meeting recording is set to Cloud', () => {
+  mockUser = { id: 'owner', isAnonymous: false };
+  mockMode = 'cloud';
+  mockMeetingMode = 'openwhispr';
+  const view = render(<MeetingRecordScreen />);
+  expect(view.getByTestId('cloud')).toBeTruthy();
+});
+
+it('leaves the Cloud screen when Meeting recording changes to On device', () => {
+  mockUser = { id: 'owner', isAnonymous: false };
+  mockMode = 'cloud';
+  const view = render(<MeetingRecordScreen />);
+  expect(view.getByTestId('cloud')).toBeTruthy();
+  mockMeetingMode = 'local';
+  view.rerender(<MeetingRecordScreen />);
+  expect(view.getByTestId('android-local')).toBeTruthy();
+  expect(mockCloudUnmount).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { name: 'signed out', user: null },
+  { name: 'a guest', user: { id: 'guest', isAnonymous: true } },
+] as const)('records a key meeting live on the Cloud screen when $name', ({ user }) => {
+  mockUser = user;
+  mockMode = 'cloud';
+  mockMeetingMode = 'providers';
+  mockProvider = 'deepgram';
+  const view = render(<MeetingRecordScreen />);
+  expect(view.getByTestId('cloud')).toBeTruthy();
+});
+
+it('keeps a signed-out On device meeting on the phone', () => {
+  mockMeetingMode = 'local';
+  const view = render(<MeetingRecordScreen />);
+  expect(view.getByTestId('android-local')).toBeTruthy();
 });
