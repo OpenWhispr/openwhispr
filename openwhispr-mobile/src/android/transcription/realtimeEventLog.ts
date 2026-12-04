@@ -1,0 +1,85 @@
+import { dlog, wordCount } from '@/android/lib/debugLog';
+
+type LoggedTurns = {
+  type?: string;
+  threshold?: number;
+  silence_duration_ms?: number;
+  prefix_padding_ms?: number;
+} | null;
+type LoggedEvent = {
+  type?: string;
+  item_id?: string;
+  transcript?: string;
+  audio_start_ms?: number;
+  audio_end_ms?: number;
+  session?: {
+    turn_detection?: LoggedTurns;
+    input_audio_transcription?: { model?: string; language?: string } | null;
+    input_audio_noise_reduction?: { type?: string } | null;
+    audio?: {
+      input?: {
+        turn_detection?: LoggedTurns;
+        transcription?: { model?: string; language?: string } | null;
+        noise_reduction?: { type?: string } | null;
+      };
+    };
+  };
+};
+
+/**
+ * Debug log of what OpenAI did with the audio: the session settings it runs on, where it heard
+ * each line start and stop, and how many words each line came back with. Counts and times only.
+ */
+export function logRealtimeEvent(run: string | undefined, leg: number, raw: unknown): void {
+  const event = raw as LoggedEvent;
+  switch (event.type) {
+    case 'session.created':
+    case 'session.updated':
+    case 'transcription_session.created':
+    case 'transcription_session.updated': {
+      const input = event.session?.audio?.input;
+      const turns = input ? input.turn_detection : event.session?.turn_detection;
+      const transcription = input ? input.transcription : event.session?.input_audio_transcription;
+      const noise = input ? input.noise_reduction : event.session?.input_audio_noise_reduction;
+      dlog.info('meet', 'ws.settings', {
+        run,
+        n: leg,
+        event: event.type,
+        model: transcription?.model,
+        lang: transcription?.language ?? 'auto',
+        noise: noise?.type ?? 'off',
+        vad: turns?.type ?? 'off',
+        threshold: turns?.threshold,
+        pause_ms: turns?.silence_duration_ms,
+        pad_ms: turns?.prefix_padding_ms,
+      });
+      return;
+    }
+    case 'input_audio_buffer.speech_started':
+      dlog.info('meet', 'ws.speech', {
+        run,
+        n: leg,
+        item: event.item_id,
+        start_ms: event.audio_start_ms,
+      });
+      return;
+    case 'input_audio_buffer.speech_stopped':
+      dlog.info('meet', 'ws.silence', {
+        run,
+        n: leg,
+        item: event.item_id,
+        end_ms: event.audio_end_ms,
+      });
+      return;
+    case 'conversation.item.input_audio_transcription.completed':
+      dlog.info('meet', 'ws.line', {
+        run,
+        n: leg,
+        item: event.item_id,
+        words: wordCount(event.transcript ?? ''),
+      });
+      return;
+    default:
+      return;
+  }
+}

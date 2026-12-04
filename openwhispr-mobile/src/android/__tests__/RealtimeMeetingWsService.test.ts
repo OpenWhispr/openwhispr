@@ -103,3 +103,45 @@ it('closes a first socket that opens immediately before cancellation', async () 
     expect.stringContaining('input_audio_buffer.append'),
   );
 });
+it('sets every OpenAI leg up for a meeting: noise reduction off, quicker turns (A73, 4 Dec)', async () => {
+  const socket = new Socket();
+  const starting = startRealtimeMeetingWs({}, {}, { wsFactory: () => socket });
+  await flush();
+  socket.open();
+  const session = await starting;
+  socket.onmessage?.({
+    data: JSON.stringify({
+      type: 'session.created',
+      session: {
+        audio: {
+          input: {
+            noise_reduction: { type: 'far_field' },
+            turn_detection: {
+              type: 'server_vad',
+              threshold: 0.3,
+              prefix_padding_ms: 500,
+              silence_duration_ms: 800,
+            },
+          },
+        },
+      },
+    }),
+  });
+  const updates = socket.send.mock.calls
+    .map(([data]) => JSON.parse(data as string))
+    .filter((message) => message.type === 'session.update');
+  expect(updates).toEqual([
+    expect.objectContaining({
+      session: {
+        type: 'transcription',
+        audio: {
+          input: {
+            noise_reduction: null,
+            turn_detection: expect.objectContaining({ threshold: 0.5, silence_duration_ms: 500 }),
+          },
+        },
+      },
+    }),
+  ]);
+  session.stop();
+});

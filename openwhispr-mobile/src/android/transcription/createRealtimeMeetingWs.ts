@@ -42,6 +42,8 @@ import {
   CONNECT_TIMEOUT_MS,
 } from '@/android/shared/services/transcription/realtimeReconnect';
 import { dlog, startTimer } from '@/android/lib/debugLog';
+import { logRealtimeEvent } from './realtimeEventLog';
+import { meetingSessionSettings } from './meetingSessionSettings';
 import { meetingDebugRun } from '@/android/meetingModels';
 
 export type {
@@ -148,7 +150,7 @@ export function createRealtimeMeetingWs(
     deps: RealtimeMeetingDeps = {},
   ): Promise<RealtimeTransportSession> {
     const sampleRate = opts.sampleRate ?? DEFAULT_SAMPLE_RATE;
-    const wsFactory = deps.wsFactory ?? defaultWsFactory;
+    const wsFactory = meetingSessionSettings(deps.wsFactory ?? defaultWsFactory);
     // Debug log only: which meeting, how much audio went out, how much is waiting.
     const run = meetingDebugRun();
     const provider = deps.fetchClientSecret ? 'byok' : 'openwhispr';
@@ -311,13 +313,14 @@ export function createRealtimeMeetingWs(
     };
 
     const handleMessage = (ws: WebSocketLike, event: { data: string }): void => {
-      if (lifecycle) return lifecycle.handleMessage(ws, event);
       let parsed: unknown;
       try {
         parsed = JSON.parse(event.data);
       } catch {
         return;
       }
+      logRealtimeEvent(run, legMeta.get(ws)?.legIndex ?? 0, parsed);
+      if (lifecycle) return lifecycle.handleMessage(ws, event);
       const evt = parsed as { type?: string; error?: { code?: string } };
       if (evt.type === 'error' && evt.error?.code === 'input_audio_buffer_commit_empty') {
         return; // benign: our commit hit an already-drained buffer

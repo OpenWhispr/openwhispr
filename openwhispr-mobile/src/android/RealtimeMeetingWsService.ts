@@ -42,6 +42,8 @@ import {
   CONNECT_TIMEOUT_MS,
 } from '@/android/shared/services/transcription/realtimeReconnect';
 import { dlog, startTimer } from '@/android/lib/debugLog';
+import { logRealtimeEvent } from '@/android/transcription/realtimeEventLog';
+import { meetingSessionSettings } from '@/android/transcription/meetingSessionSettings';
 import { meetingDebugRun } from './meetingModels';
 
 export type { RealtimeTransportCallbacks as RealtimeCallbacks } from '@/android/transcription/createRealtimeMeetingWs';
@@ -110,7 +112,7 @@ export async function startRealtimeMeetingWs(
   deps: RealtimeMeetingDeps = {},
 ): Promise<RealtimeSession> {
   const sampleRate = opts.sampleRate ?? DEFAULT_SAMPLE_RATE;
-  const wsFactory = deps.wsFactory ?? defaultWsFactory;
+  const wsFactory = meetingSessionSettings(deps.wsFactory ?? defaultWsFactory);
   // Debug log only: which meeting, how much audio went out, how much is waiting.
   const run = meetingDebugRun();
   const provider = deps.fetchClientSecret ? 'byok' : 'openwhispr';
@@ -359,6 +361,7 @@ export async function startRealtimeMeetingWs(
       session?: { turn_detection?: unknown; audio?: { input?: { turn_detection?: unknown } } };
     };
     if (evt.type === 'session.created') meta.legacyProtocol = false;
+    logRealtimeEvent(run, meta.legIndex, parsed);
     const drain = meta.drain;
     if (
       drain &&

@@ -27,15 +27,15 @@ object DebugLogFormat {
     "accepted", "action", "allowed_modes", "allowed_providers", "attempt", "audio_ms", "background", "battery", "buffer", "bytes", "cap", "card",
     "category", "chars", "checksum", "class", "cleared", "close_code", "cloud", "code", "cold", "count",
     "dict_accepted", "dict_refused", "dict_sent", "dict_total", "dropped", "duration_ms", "enabled", "error",
-    "ext", "failed", "fatal", "field", "found", "from", "has_context", "has_react", "hash", "held_ms",
-    "in_chars", "init_state", "job", "keyboard", "kind", "lang", "level", "local", "method",
-    "mime", "mode", "model", "module", "ms", "n", "new_mode", "new_model", "new_provider", "new_tier",
+    "event", "ext", "failed", "fatal", "field", "found", "from", "has_context", "has_react", "hash", "held_ms",
+    "in_chars", "init_state", "item", "job", "keyboard", "kind", "lang", "level", "local", "method",
+    "mime", "mode", "model", "module", "ms", "n", "new_mode", "new_model", "new_provider", "new_tier", "noise",
     "offline", "ok", "old_mode", "old_model", "old_provider", "old_tier", "out_chars", "outcome", "owner",
     "parked", "peak", "percent", "pkg", "placement", "plan", "provider", "pulled", "pushed", "rate",
     "ready", "reason", "recovered", "req", "requester", "result", "retry", "revision", "route", "run",
     "saved", "scope", "seconds", "segments", "service", "signed_in", "since_ms",
     "size", "source", "source_lang", "state", "status", "streaming", "surface", "table",
-    "target_lang", "task", "to", "tone", "tool", "type", "visible", "wait_ms", "why", 
+    "target_lang", "task", "to", "tone", "tool", "type", "vad", "visible", "wait_ms", "why", 
     // debug-log-keys:end
   )
 
