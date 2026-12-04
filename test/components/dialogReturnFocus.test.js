@@ -280,3 +280,60 @@ test("SidebarModal shares return-focus guards for surviving and disabled openers
     "disabled opener is not refocused when SidebarModal closes"
   );
 });
+
+test("stay-mounted DialogContent with forwarded ref and parent close-reset effect still restores focus", async (t) => {
+  globalThis.__closeResetDialogT = (key) => translate(en, key);
+  const { dom, container, render, vite, settle } = await mountDialogFixture(t, {
+    mockModules: {
+      "react-i18next": `export const useTranslation = () => ({t: globalThis.__closeResetDialogT});`,
+    },
+  });
+  t.after(() => {
+    delete globalThis.__closeResetDialogT;
+    delete globalThis.__closeResetControls;
+  });
+  const { Dialog, DialogContent, DialogTitle } = await vite.ssrLoadModule(
+    "/components/ui/dialog.tsx"
+  );
+  function Host() {
+    const [open, setOpen] = React.useState(false);
+    const [resets, setResets] = React.useState(0);
+    const contentRef = React.useRef(null);
+    // Common real-world pattern: parent resets local state in an effect when dialog closes,
+    // forcing a re-render before Radix FocusScope's setTimeout(0) close-focus timer fires.
+    React.useEffect(() => {
+      if (!open) setResets((count) => count + 1);
+    }, [open]);
+    globalThis.__closeResetControls = { setOpen };
+    return React.createElement(
+      "div",
+      { "data-resets": resets },
+      React.createElement("button", { id: "opener", onClick: () => setOpen(true) }, "Open"),
+      React.createElement(
+        Dialog,
+        { open, onOpenChange: setOpen },
+        React.createElement(
+          DialogContent,
+          { ref: contentRef },
+          React.createElement(DialogTitle, null, "With ref"),
+          React.createElement("button", { id: "close-me", onClick: () => setOpen(false) }, "Done")
+        )
+      )
+    );
+  }
+  await render(React.createElement(React.StrictMode, null, React.createElement(Host)));
+  const opener = container.querySelector("#opener");
+  await React.act(async () => {
+    opener.focus();
+    opener.click();
+  });
+  await settle();
+  assert.equal(dom.document.activeElement.id, "close-me");
+  await React.act(async () => dom.document.querySelector("#close-me").click());
+  await settle();
+  assert.equal(
+    dom.document.activeElement,
+    opener,
+    "intervening re-render before FocusScope's close timer must not wipe the captured invoker"
+  );
+});

@@ -99,6 +99,7 @@ export function useReturnFocus() {
   const lastContentRef = React.useRef<HTMLElement | null>(null);
   const invokerRef = React.useRef<HTMLElement | null>(null);
   const parentDialogRef = React.useRef<HTMLElement | null>(null);
+  const pendingCloseRestoreRef = React.useRef(false);
 
   const captureInvoker = React.useCallback((clearWhenEmpty: boolean) => {
     const active = document.activeElement;
@@ -119,14 +120,21 @@ export function useReturnFocus() {
   }, []);
 
   // Portal mounts its children after this commit. Capture before an input's
-  // autoFocus or Radix's FocusScope can replace the opening control.
+  // autoFocus or Radix's FocusScope can replace the opening control, without
+  // clobbering a saved invoker while Radix's deferred close-focus timer is pending.
   React.useLayoutEffect(() => {
-    if (!contentRef.current) captureInvoker(true);
+    if (!contentRef.current && !pendingCloseRestoreRef.current) captureInvoker(true);
   });
 
   const trackContent = React.useCallback((node: HTMLElement | null) => {
+    const hadContent = contentRef.current !== null;
     contentRef.current = node;
-    if (node) lastContentRef.current = node;
+    if (node) {
+      lastContentRef.current = node;
+      pendingCloseRestoreRef.current = false;
+    } else if (hadContent) {
+      pendingCloseRestoreRef.current = true;
+    }
   }, []);
 
   const handleOpenAutoFocus = React.useCallback(() => {
@@ -134,6 +142,7 @@ export function useReturnFocus() {
   }, [captureInvoker]);
 
   const handleCloseAutoFocus = React.useCallback((event: Event) => {
+    pendingCloseRestoreRef.current = false;
     const invoker = invokerRef.current;
     const parentDialog = parentDialogRef.current;
     invokerRef.current = null;

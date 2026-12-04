@@ -70,40 +70,64 @@ const DialogContent = React.forwardRef<
     const { registerContent, shouldBlockDismiss } =
       useDismissGuard<React.ElementRef<typeof DialogPrimitive.Content>>();
     const { trackContent, handleOpenAutoFocus, handleCloseAutoFocus } = useReturnFocus();
-    const hasForwardedRef = React.useRef(Boolean(ref));
-    hasForwardedRef.current = Boolean(ref);
-    const [contentNode, setContentNode] = React.useState<HTMLDivElement | null>(null);
     const contentRef = React.useRef<HTMLDivElement | null>(null);
+    const forwardedRef = React.useRef(ref);
+    forwardedRef.current = ref;
+    const leaseRef = React.useRef<{
+      ref: React.ForwardedRef<HTMLDivElement>;
+      node: HTMLDivElement;
+      cleanup: (() => void) | void;
+    } | null>(null);
+
+    const releaseForwardedRef = React.useCallback(() => {
+      const lease = leaseRef.current;
+      if (!lease) return;
+      leaseRef.current = null;
+      if (typeof lease.cleanup === "function") lease.cleanup();
+      else if (typeof lease.ref === "function") lease.ref(null);
+      else if (lease.ref) lease.ref.current = null;
+    }, []);
+
+    const syncForwardedRef = React.useCallback(
+      (node: HTMLDivElement | null, targetRef: React.ForwardedRef<HTMLDivElement>) => {
+        const lease = leaseRef.current;
+        if (lease && lease.node === node && lease.ref === targetRef) return;
+        releaseForwardedRef();
+        if (!node || !targetRef) return;
+        const cleanup =
+          typeof targetRef === "function"
+            ? (targetRef as React.RefCallback<HTMLDivElement>)(node)
+            : undefined;
+        if (typeof targetRef !== "function") targetRef.current = node;
+        leaseRef.current = { ref: targetRef, node, cleanup };
+      },
+      [releaseForwardedRef]
+    );
+
     // Radix Presence keeps its composed ref stable across caller-ref changes.
-    // Forward the committed DOM node before paint, with the caller's cleanup,
-    // so replacing a resource ref really replaces its lease while still open.
+    // Sync the active forwarded-ref lease before paint so replacing or clearing
+    // a ref while open immediately releases the previous lease.
     React.useLayoutEffect(() => {
-      const node = contentNode ?? contentRef.current;
-      if (!node || !ref) return;
-      const cleanup =
-        typeof ref === "function" ? (ref as React.RefCallback<HTMLDivElement>)(node) : undefined;
-      if (typeof ref !== "function") ref.current = node;
-      return () => {
-        if (typeof cleanup === "function") cleanup();
-        else if (typeof ref === "function") ref(null);
-        else ref.current = null;
-      };
-    }, [contentNode, ref]);
+      syncForwardedRef(contentRef.current, ref);
+    }, [ref, syncForwardedRef]);
+
+    React.useLayoutEffect(() => releaseForwardedRef, [releaseForwardedRef]);
+
     const attachContent = React.useCallback(
       (node: HTMLDivElement | null) => {
         contentRef.current = node;
         trackContent(node);
-        if (hasForwardedRef.current || !node) setContentNode(node);
+        syncForwardedRef(node, forwardedRef.current);
         const cleanup = registerContent(node);
         if (!node) return;
         return () => {
           contentRef.current = null;
           trackContent(null);
-          setContentNode(null);
+          releaseForwardedRef();
           cleanup?.();
         };
       },
-      [registerContent, trackContent]
+      [registerContent, releaseForwardedRef, syncForwardedRef, trackContent]
     );
 
     return (

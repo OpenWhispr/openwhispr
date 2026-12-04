@@ -66,7 +66,7 @@ function installBrowserGlobals(
       else delete globalThis[name];
     }
   });
-  return { window: globalThis.window, storage };
+  return { window: globalThis.window, storage: browserWindow.localStorage ?? storage };
 }
 
 // Minimal fake DOM for mounting hook harnesses with react-dom's createRoot:
