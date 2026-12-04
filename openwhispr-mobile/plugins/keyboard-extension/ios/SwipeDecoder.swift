@@ -192,18 +192,25 @@ final class SwipeDecoder {
       }
     }
 
-    var words: [(score: Double, word: String, folded: String)] = []
+    var words: [(score: Double, word: String, folded: String, node: Int)] = []
     for candidate in best {
-      for id in lexicon.terminals(of: candidate.node) {
+      for id in lexicon.terminals(of: candidate.node) where lexicon.utf8(id).last != 0x27 {
         let word = lexicon.word(id)
         let score = candidate.fit + languageWeight * lexicon.log10Probability(of: id, after: previousID)
-        words.append((score, word, word.lowercased()))
+        words.append((score, word, word.lowercased(), candidate.node))
       }
     }
     words.sort { $0.score > $1.score }
     var result: [String] = []
     var seen = Set<String>()
+    // Where keys leave accents out, one path can be several words ("esta", "está", "ésta"):
+    // two of them at most, so a word with other keys ("estas") still gets a place.
+    var perNode: [Int: Int] = [:]
     for entry in words where seen.insert(entry.folded).inserted {
+      if lexicon.foldsAccents {
+        guard perNode[entry.node, default: 0] < 2 else { continue }
+        perNode[entry.node, default: 0] += 1
+      }
       result.append(entry.word)
       if result.count == limit { break }
     }
