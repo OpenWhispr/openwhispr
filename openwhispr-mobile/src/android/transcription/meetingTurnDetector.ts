@@ -33,14 +33,27 @@ export const SOFT_CAP_MS = 6000;
 export const SOFT_CAP_PAUSE_MS = 100;
 /** A line never runs longer than this, pause or not. */
 export const HARD_CAP_MS = 15000;
-/** Speech shorter than this, followed by this much quiet, was a noise: the audio is dropped. */
+/**
+ * Speech shorter than this, followed by this much quiet, in a stretch that never rose this far
+ * above the room's floor, held nothing: its audio is dropped. Anything louder stays in the line,
+ * whatever the speech count says (A73: a far voice under a loud noise's range counted as 80 ms of
+ * speech, and dropping it lost a whole sentence).
+ */
 export const NOISE_SPEECH_MS = 200;
 export const CLEAR_AFTER_QUIET_MS = 1500;
+export const SILENT_DB = 6;
 /** The room's range below which nothing counts as speech yet (a silent room, a muted mic). */
 const MIN_RANGE_DB = 8;
 /** Quiet means within this share of the room's range above its floor, and at least 4 dB. */
 const QUIET_SHARE = 0.3;
 const MIN_QUIET_DB = 4;
+/**
+ * Also quiet: this far below the loudest of the last moments of speech. A room's echo keeps a
+ * pause well above the silence before the meeting (A73 across a room: the first line ran to the
+ * hard cap until that silence left the floor window), but a pause still drops this far.
+ */
+const DIP_DB = 10;
+const DIP_WINDOW_MS = 1500;
 
 export interface TurnDecision {
   /** Byte offset in the pushed buffer at which the line ends (whole frames). */
@@ -80,6 +93,7 @@ export function createTurnDetector({ sampleRate }: { sampleRate: number }): Turn
   let levelCount = 0;
   let floorDb = Infinity;
   let peakDb = -Infinity;
+  let recentPeakDb = -Infinity;
 
   // The open line.
   let lineMs = 0;
@@ -87,8 +101,10 @@ export function createTurnDetector({ sampleRate }: { sampleRate: number }): Turn
   let leadMs = 0;
   let quietMs = 0;
   let heardSpeech = false;
+  let loudestDb = -Infinity;
 
   const startLine = () => {
+    loudestDb = -Infinity;
     lineMs = 0;
     speechMs = 0;
     leadMs = 0;
@@ -119,7 +135,11 @@ export function createTurnDetector({ sampleRate }: { sampleRate: number }): Turn
     levelCount = 0;
     if (levels.length > rangeLevels) levels.shift();
     floorDb = Math.min(...levels);
-    peakDb = Math.max(...levels);
+    // The room's loud level, not its loudest: one bang would otherwise make speech look quiet
+    // for the next 20 seconds.
+    const sorted = [...levels].sort((a, b) => a - b);
+    peakDb = sorted[Math.floor((sorted.length - 1) * 0.9)];
+    recentPeakDb = Math.max(...levels.slice(-DIP_WINDOW_MS / LEVEL_WINDOW_MS));
   };
 
   const decision = (
@@ -138,13 +158,20 @@ export function createTurnDetector({ sampleRate }: { sampleRate: number }): Turn
     rangeDb: Number.isFinite(floorDb) ? Math.round(peakDb - floorDb) : 0,
   });
 
+  /** True while nothing in the open line rose clearly above the room's floor. */
+  const silent = () => !Number.isFinite(floorDb) || loudestDb < floorDb + SILENT_DB;
+
   const step = (db: number, at: number): TurnDecision | null => {
     track(db);
     // The frame itself counts as loud as it is, so speech counts from its first frame.
     const floor = Math.min(floorDb, db);
     const range = Math.max(peakDb, db) - floor;
-    const quiet = range < MIN_RANGE_DB || db < floor + Math.max(MIN_QUIET_DB, range * QUIET_SHARE);
+    const quiet =
+      range < MIN_RANGE_DB ||
+      db < floor + Math.max(MIN_QUIET_DB, range * QUIET_SHARE) ||
+      db < recentPeakDb - DIP_DB;
     lineMs += FRAME_MS;
+    loudestDb = Math.max(loudestDb, db);
     if (quiet) {
       quietMs += FRAME_MS;
       if (!heardSpeech) leadMs += FRAME_MS;
@@ -168,13 +195,13 @@ export function createTurnDetector({ sampleRate }: { sampleRate: number }): Turn
     else if (speechMs >= NOISE_SPEECH_MS && quietMs >= CLEAR_AFTER_QUIET_MS)
       // A word too short for a pause to end it ("Yes."), with nobody answering.
       ended = decision(at, 'commit', 'pause');
-    else if (speechMs < NOISE_SPEECH_MS && quietMs >= CLEAR_AFTER_QUIET_MS)
+    else if (speechMs < NOISE_SPEECH_MS && quietMs >= CLEAR_AFTER_QUIET_MS && silent())
       ended = decision(at, 'clear', 'noise');
     else if (lineMs >= HARD_CAP_MS)
       ended =
-        speechMs >= TURN_MIN_SPEECH_MS
-          ? decision(at, 'commit', 'hard_cap')
-          : decision(at, 'clear', 'noise');
+        speechMs < TURN_MIN_SPEECH_MS && silent()
+          ? decision(at, 'clear', 'noise')
+          : decision(at, 'commit', 'hard_cap');
     if (ended) startLine();
     return ended;
   };
@@ -195,7 +222,11 @@ export function createTurnDetector({ sampleRate }: { sampleRate: number }): Turn
     },
     finish() {
       if (lineMs === 0 && carry.length === 0) return null;
-      const ended = decision(0, speechMs >= NOISE_SPEECH_MS ? 'commit' : 'clear', 'end');
+      const ended = decision(
+        0,
+        speechMs >= NOISE_SPEECH_MS || !silent() ? 'commit' : 'clear',
+        'end',
+      );
       startLine();
       carry = new Uint8Array(0);
       return ended;
@@ -203,7 +234,7 @@ export function createTurnDetector({ sampleRate }: { sampleRate: number }): Turn
     reset() {
       startLine();
     },
-    hasSpeech: () => speechMs >= NOISE_SPEECH_MS,
+    hasSpeech: () => speechMs >= NOISE_SPEECH_MS || !silent(),
   };
 }
 

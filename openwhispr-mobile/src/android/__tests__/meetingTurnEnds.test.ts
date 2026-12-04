@@ -12,17 +12,18 @@ import type { WebSocketLike } from '@/android/transcription/createRealtimeMeetin
 const RATE = 24000;
 const BYTES_PER_MS = (RATE * 2) / 1000;
 
-/** PCM: a 200 Hz tone for speech, faint noise for a quiet room. */
-function pcm(parts: [kind: 'speech' | 'quiet', ms: number][]): Buffer {
+/** PCM: a 200 Hz tone for speech (at `level` of full speech), faint noise for a quiet room. */
+function pcm(parts: [kind: 'speech' | 'quiet', ms: number, level?: number][]): Buffer {
   const total = parts.reduce((sum, [, ms]) => sum + ms, 0) * BYTES_PER_MS;
   const out = Buffer.alloc(total);
   let sample = 0;
   let seed = 7;
-  for (const [kind, ms] of parts) {
+  for (const [kind, ms, level = 1] of parts) {
     for (let i = 0; i < (ms * RATE) / 1000; i++, sample++) {
       seed = (seed * 16807) % 2147483647;
       const noise = ((seed / 2147483647) * 2 - 1) * 30;
-      const value = kind === 'speech' ? Math.sin((2 * Math.PI * 200 * sample) / RATE) * 8000 : 0;
+      const value =
+        kind === 'speech' ? Math.sin((2 * Math.PI * 200 * sample) / RATE) * 8000 * level : 0;
       out.writeInt16LE(Math.round(value + noise), sample * 2);
     }
   }
@@ -99,15 +100,46 @@ describe('meetingTurnDetector', () => {
     );
   });
 
-  it('drops a stretch that held only a noise', () => {
+  it('drops a stretch that held nothing above the room', () => {
+    const { ends } = decide(
+      pcm([
+        ['quiet', 500],
+        ['speech', 400],
+        ['quiet', 500],
+        ['speech', 100, 0.005], // a rustle barely above the floor
+        ['quiet', 1600],
+      ]),
+    );
+    expect(ends.map((end) => [end.kind, end.why])).toEqual([
+      ['commit', 'pause'],
+      ['clear', 'noise'],
+    ]);
+  });
+
+  it('keeps a short sound that rose above the room in the next line', () => {
     const { ends } = decide(
       pcm([
         ['quiet', 500],
         ['speech', 100],
         ['quiet', 1600],
+        ['speech', 1600],
+        ['quiet', 200],
       ]),
     );
-    expect(ends).toEqual([expect.objectContaining({ kind: 'clear', why: 'noise' })]);
+    expect(ends).toEqual([expect.objectContaining({ kind: 'commit', why: 'pause' })]);
+    expect(ends[0].lineMs).toBeGreaterThan(3000);
+  });
+
+  it('never drops a quieter voice after a loud noise (A73: a whole sentence was lost)', () => {
+    const parts: ['speech' | 'quiet', number, number?][] = [['quiet', 500]];
+    for (let i = 0; i < 6; i++) parts.push(['speech', 1500], ['quiet', 300]);
+    // A bang, then the far voice for 2.7 s, 20 dB under the near one, then a pause.
+    parts.push(['speech', 100, 3.9], ['quiet', 300], ['speech', 2700, 0.1], ['quiet', 1700]);
+    const { ends } = decide(pcm(parts));
+    const voice = ends.find((end) => end.atMs > 14400 && end.atMs < 15000);
+    expect(voice).toEqual(expect.objectContaining({ kind: 'commit' }));
+    // Nothing before the voice's line end was dropped.
+    expect(ends.filter((end) => end.kind === 'clear' && end.atMs <= voice!.atMs)).toEqual([]);
   });
 
   it('splits the same audio the same way however it arrives', () => {
@@ -231,6 +263,28 @@ describe('meetingTurnEnds', () => {
       { type: 'input_audio_buffer.speech_started', item_id: 'item_1', audio_start_ms: 200 },
       { type: 'input_audio_buffer.speech_stopped', item_id: 'item_1', audio_end_ms: 2000 },
     ]);
+  });
+
+  it('sends each piece as real base64 audio, even where subarray gives a plain Uint8Array (React Native)', () => {
+    const original = Buffer.prototype.subarray;
+    Buffer.prototype.subarray = function (start?: number, end?: number) {
+      return Uint8Array.prototype.subarray.call(this, start, end) as Buffer;
+    };
+    try {
+      const { open } = harness();
+      const leg = open();
+      leg.leg.socket.deliver({ type: 'session.created', session: {} });
+      const audio = sentence();
+      leg.append(audio);
+      const sent = Buffer.concat(
+        leg.leg.sent
+          .filter((message) => message.type === 'input_audio_buffer.append')
+          .map((message) => Buffer.from(message.audio as string, 'base64')),
+      );
+      expect(sent.equals(audio)).toBe(true);
+    } finally {
+      Buffer.prototype.subarray = original;
+    }
   });
 
   it('leaves a Deepgram or AssemblyAI socket’s audio as the transport sent it', () => {

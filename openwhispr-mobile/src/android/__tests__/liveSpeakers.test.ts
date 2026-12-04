@@ -1,6 +1,6 @@
 import { Buffer } from 'buffer';
 import { createLineClock, type LineSpan } from '@/android/liveSpeakers/lineClock';
-import { createSpeakerMatcher, cosineSimilarity } from '@/android/liveSpeakers/speakerMatcher';
+import { clusterVoices, cosineSimilarity } from '@/android/liveSpeakers/speakerMatcher';
 import { createLiveSpeakers } from '@/android/liveSpeakers/liveSpeakers';
 import { applySpeakerPass, foldStraySpeakers } from '@/android/liveSpeakers/speakerPass';
 import { speakerRuns } from '@/android/providers/deepgram';
@@ -107,25 +107,52 @@ describe('lineClock', () => {
   });
 });
 
-describe('speakerMatcher', () => {
-  it('matches a voice to the closest speaker and starts a new one below the bar', () => {
-    const matcher = createSpeakerMatcher();
-    expect(matcher.assign([1, 0, 0]).label).toBe('speaker_0');
-    expect(matcher.assign([0.95, 0.1, 0]).label).toBe('speaker_0');
-    expect(matcher.assign([0, 1, 0])).toMatchObject({ label: 'speaker_1', created: true });
+describe('clusterVoices', () => {
+  it('groups alike voiceprints and keeps unlike ones apart', () => {
     expect(cosineSimilarity([1, 0], [0, 1])).toBe(0);
+    expect(
+      clusterVoices([
+        [1, 0, 0],
+        [0.95, 0.1, 0],
+        [0, 1, 0],
+        [0.1, 0.95, 0],
+      ]),
+    ).toEqual([0, 0, 1, 1]);
+    expect(clusterVoices([])).toEqual([]);
   });
 
-  it('merges two speakers that turn out to be one voice and never reuses a label', () => {
-    const matcher = createSpeakerMatcher();
-    matcher.assign([1, 0, 0]);
-    // Under the 0.6 match bar, so a second speaker.
-    expect(matcher.assign([0.55, 0.835, 0]).label).toBe('speaker_1');
-    // Closer to speaker_0, and pulls it within 0.7 of speaker_1.
-    expect(matcher.assign([0.9, 0.436, 0]).label).toBe('speaker_0');
-    const merges = matcher.recluster();
-    expect(merges).toEqual([expect.objectContaining({ keep: 'speaker_0', remove: 'speaker_1' })]);
-    expect(matcher.assign([0, 0, 1]).label).toBe('speaker_2');
+  it('is not pulled by one line that held both voices', () => {
+    // A first line with two people in it sits between them; average linkage leaves it with one
+    // group instead of bridging both into one speaker.
+    const mixed = [0.7, 0.7, 0];
+    const a = [1, 0.05, 0];
+    const b = [0.05, 1, 0];
+    const groups = clusterVoices([mixed, a, b, a, b, a, b]);
+    expect(new Set(groups).size).toBe(2);
+    expect(groups.slice(1)).toEqual([
+      groups[1],
+      groups[2],
+      groups[1],
+      groups[2],
+      groups[1],
+      groups[2],
+    ]);
+    expect(groups[1]).not.toBe(groups[2]);
+  });
+
+  it('joins groups down to the expected number of speakers', () => {
+    expect(
+      new Set(
+        clusterVoices(
+          [
+            [1, 0, 0],
+            [0, 1, 0],
+            [0, 0, 1],
+          ],
+          { maxSpeakers: 2 },
+        ),
+      ).size,
+    ).toBe(2);
   });
 });
 

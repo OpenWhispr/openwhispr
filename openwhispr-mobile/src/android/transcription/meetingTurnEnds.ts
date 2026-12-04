@@ -33,6 +33,13 @@ type Op =
   | { kind: 'audio'; bytes: Buffer; turn: number }
   | { kind: 'end'; decision: TurnDecision; turn: number };
 
+/**
+ * A Buffer over part of another, copying nothing. Not `subarray`: React Native's Buffer polyfill
+ * returns a plain Uint8Array from it, whose `toString('base64')` OpenAI refuses as audio.
+ */
+const view = (bytes: Buffer, start: number, end: number): Buffer =>
+  Buffer.from(bytes.buffer, bytes.byteOffset + start, end - start);
+
 /** The speech span a turn commit carries, or null for any other event id. */
 export function parseTurnEventId(eventId: unknown): { startMs: number; endMs: number } | null {
   if (typeof eventId !== 'string' || !eventId.startsWith(TURN_EVENT_PREFIX)) return null;
@@ -163,7 +170,7 @@ export function meetingTurnEnds(
       if (mode === 'passthrough') return sendAudio(bytes, false);
       let from = 0;
       for (const decision of detector.push(bytes)) {
-        sendAudio(bytes.subarray(from, decision.at));
+        sendAudio(view(bytes, from, decision.at));
         from = decision.at;
         if (mode !== 'openai') {
           // Too early to know the provider: the line runs on.
@@ -172,7 +179,7 @@ export function meetingTurnEnds(
         sendEnd(decision, turn);
         turn += 1;
       }
-      sendAudio(bytes.subarray(from));
+      sendAudio(view(bytes, from, bytes.length));
     };
 
     /** The transport's own commit (the end of a leg): sends the open line, or drops it if it was noise. */

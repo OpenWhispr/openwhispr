@@ -4,6 +4,7 @@ import type { TurnDetection } from './meetingSessionSettings';
 type LoggedEvent = {
   type?: string;
   item_id?: string;
+  error?: { code?: unknown; type?: unknown; event_id?: unknown } | null;
   transcript?: unknown;
   audio_start_ms?: number;
   audio_end_ms?: number;
@@ -86,6 +87,16 @@ export function logRealtimeEvent(run: string | undefined, leg: number, raw: unkn
       });
       return;
     }
+    case 'error':
+      // What OpenAI refused (codes and ids, never text).
+      dlog.warn('meet', 'ws.error', {
+        run,
+        n: leg,
+        code: typeof event.error?.code === 'string' ? event.error.code : undefined,
+        kind: typeof event.error?.type === 'string' ? event.error.type : undefined,
+        event: typeof event.error?.event_id === 'string' ? event.error.event_id : undefined,
+      });
+      return;
     default:
       return;
   }

@@ -1,9 +1,10 @@
 import type { LineSpan } from './lineClock';
-import { createSpeakerMatcher } from './speakerMatcher';
+import { clusterVoices } from './speakerMatcher';
 
 /** Lines shorter than this get their speaker from the lines around them. */
 export const MIN_VOICEPRINT_MS = 1500;
-const RECLUSTER_EVERY = 8;
+// Voiceprints regrouped after each line: the most recent this many (about ten minutes of talk).
+const MAX_CLUSTER_LINES = 120;
 const MODEL_RECHECK_MS = 30_000;
 const MAX_FAILURES = 3;
 // A provider's "not sure yet" values, which carry no speaker.
@@ -33,16 +34,18 @@ export interface LiveSpeakers {
 
 /**
  * Live speaker labels for one meeting. A provider that labels speakers (Deepgram, AssemblyAI)
- * is used as it is; otherwise each line long enough gets a voiceprint, one at a time, matched
- * against the speakers heard so far. Labels arrive a beat after the text; `onChange` fires for
- * each change so the captions can follow.
+ * is used as it is; otherwise each line long enough gets a voiceprint, one at a time, grouped
+ * with the earlier lines' (`clusterVoices`), so an earlier line can still change speaker. Labels
+ * arrive a beat after the text; `onChange` fires for each change so the captions can follow.
  */
 export function createLiveSpeakers(
   deps: LiveSpeakerDeps,
   options: { maxSpeakers?: number; onChange?: (labels: Record<string, string>) => void } = {},
 ): LiveSpeakers {
   const now = deps.now ?? Date.now;
-  const matcher = createSpeakerMatcher({ maxSpeakers: options.maxSpeakers });
+  const embeddings = new Map<string, number[]>();
+  const voicedOrder: string[] = [];
+  let nextLabel = 0;
   const order: string[] = [];
   const spans: Record<string, LineSpan> = {};
   const voiced: Record<string, string> = {};
@@ -52,7 +55,6 @@ export function createLiveSpeakers(
   let working = false;
   let stopped = false;
   let failures = 0;
-  let assigned = 0;
   let ready: boolean | null = null;
   let checkedAt = -Infinity;
   let labelled = false;
@@ -85,6 +87,38 @@ export function createLiveSpeakers(
     options.onChange?.(current);
   };
 
+  /**
+   * Regroups the recent lines' voiceprints. Each group keeps the label most of its lines already
+   * had (biggest groups choose first, one group per label), so labels stay put while the groups
+   * firm up; a group of new lines gets the next free number.
+   */
+  const relabel = () => {
+    const ids = voicedOrder.slice(-MAX_CLUSTER_LINES);
+    const groups = clusterVoices(
+      ids.map((id) => embeddings.get(id)!),
+      { maxSpeakers: options.maxSpeakers },
+    );
+    const members = new Map<number, string[]>();
+    ids.forEach((id, index) =>
+      members.set(groups[index], [...(members.get(groups[index]) ?? []), id]),
+    );
+    const taken = new Set<string>();
+    [...members.values()]
+      .sort((a, b) => b.length - a.length)
+      .forEach((lines) => {
+        const counts = new Map<string, number>();
+        for (const id of lines)
+          if (voiced[id]) counts.set(voiced[id], (counts.get(voiced[id]) ?? 0) + 1);
+        const label =
+          [...counts.entries()]
+            .sort((a, b) => b[1] - a[1])
+            .map(([name]) => name)
+            .find((name) => !taken.has(name)) ?? `speaker_${nextLabel++}`;
+        taken.add(label);
+        for (const id of lines) voiced[id] = label;
+      });
+  };
+
   const pump = async () => {
     if (working || stopped) return;
     working = true;
@@ -103,22 +137,13 @@ export function createLiveSpeakers(
           const embedding = await deps.embed(span.startMs, span.endMs);
           if (stopped || labelled) return;
           failures = 0;
-          const match = matcher.assign(embedding);
-          voiced[id] = match.label;
+          embeddings.set(id, embedding);
+          voicedOrder.push(id);
+          relabel();
           deps.log?.(
-            `[live-speakers] line ${span.endMs - span.startMs}ms -> ${match.label} ` +
-              `sim=${match.similarity.toFixed(3)}${match.created ? ' new' : ''} ` +
+            `[live-speakers] line ${span.endMs - span.startMs}ms -> ${voiced[id]} ` +
               `took=${now() - started}ms queued=${queue.length}`,
           );
-          if (++assigned % RECLUSTER_EVERY === 0) {
-            for (const merge of matcher.recluster()) {
-              for (const key of Object.keys(voiced))
-                if (voiced[key] === merge.remove) voiced[key] = merge.keep;
-              deps.log?.(
-                `[live-speakers] merged ${merge.remove} into ${merge.keep} sim=${merge.similarity.toFixed(3)}`,
-              );
-            }
-          }
           publish();
         } catch (error) {
           deps.log?.(
