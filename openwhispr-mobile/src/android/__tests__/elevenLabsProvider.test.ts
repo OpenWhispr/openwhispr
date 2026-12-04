@@ -5,7 +5,7 @@ import {
   dictionaryPromptLimit,
   formatDictionaryPrompt,
 } from '../shared/lib/transcriptionPromptCap';
-import { checkProviderKey } from '../settings/keyCheck';
+import { KEY_CHECK_TIMEOUT_MS, checkProviderKey } from '../settings/keyCheck';
 import { KEY_PROVIDERS, providerCanRun, providerModels } from '../settings/ownKey';
 import '../providers/register';
 
@@ -167,6 +167,13 @@ describe('ElevenLabs transcription', () => {
       status: 400,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('the caller’s cancel signal reaches the request', async () => {
+    const controller = new AbortController();
+    fetchMock.mockResolvedValueOnce(json({ text: 'Hello.' }));
+    await transcribe({ signal: controller.signal });
+    expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].signal).toBe(controller.signal);
   });
 
   test('a cancel stays a cancel, whether it lands before the answer or while it is read', async () => {
@@ -333,12 +340,51 @@ describe('ElevenLabs key check', () => {
       reason: 'status',
       status: 422,
     });
-    expect(await probe('not json', 400)).toEqual({
+    fetchMock.mockResolvedValueOnce(new Response('<html>Bad Request</html>', { status: 400 }));
+    expect(await checkProviderKey('elevenlabs', 'xi-key')).toEqual({
       state: 'failed',
       reason: 'status',
       status: 400,
     });
     expect(await probe({}, 503)).toEqual({ state: 'unverified', reason: 'status', status: 503 });
+  });
+
+  test('a key without speech-to-text permission is refused; 400 quota_exceeded is still the key', async () => {
+    expect(await probe({ detail: { status: 'missing_permissions' } }, 401)).toEqual({
+      state: 'failed',
+      reason: 'rejected',
+      status: 401,
+    });
+    expect(await probe({ detail: { status: 'quota_exceeded' } }, 400)).toEqual({
+      state: 'connected',
+    });
+  });
+
+  test('a rate limit, a failed request or a timeout gives no verdict', async () => {
+    expect(await probe({ detail: { status: 'too_many_requests' } }, 429)).toEqual({
+      state: 'unverified',
+      reason: 'status',
+      status: 429,
+    });
+    fetchMock.mockRejectedValueOnce(new TypeError('Network request failed'));
+    expect(await checkProviderKey('elevenlabs', 'xi-key')).toEqual({
+      state: 'unverified',
+      reason: 'network',
+    });
+    jest.useFakeTimers();
+    try {
+      fetchMock.mockImplementationOnce(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) =>
+            init.signal?.addEventListener('abort', () => reject(abortError())),
+          ),
+      );
+      const result = checkProviderKey('elevenlabs', 'xi-key');
+      jest.advanceTimersByTime(KEY_CHECK_TIMEOUT_MS);
+      expect(await result).toEqual({ state: 'unverified', reason: 'timeout' });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test('a failure reading the answer is no answer, not a verdict', async () => {
