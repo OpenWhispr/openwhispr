@@ -78,8 +78,8 @@ export interface RealtimeMeetingDeps {
   wsFactory?: (url: string, protocols: string[]) => WebSocketLike;
   /**
    * Supplies each leg's client secret instead of OpenWhispr's token endpoint (Android minting
-   * one with the user's own key). Its session must already be configured, as the token
-   * endpoint's is: no session.update is sent.
+   * one with the user's own key). Its session is minted with the meeting's settings (unlike
+   * Cloud's endpoint, which `meetingSessionSettings` updates before the leg opens).
    */
   fetchClientSecret?: () => Promise<string>;
 }
@@ -109,6 +109,7 @@ export interface RealtimeTransportContext {
   opts: RealtimeTransportOptions;
   callbacks: RealtimeTransportCallbacks;
   sampleRate: number;
+  run?: string;
   transport: RealtimeTransportState;
   capture: {
     start(sampleRate: number, noteId?: number, signal?: AbortSignal): Promise<void>;
@@ -150,12 +151,13 @@ export function createRealtimeMeetingWs(
     deps: RealtimeMeetingDeps = {},
   ): Promise<RealtimeTransportSession> {
     const sampleRate = opts.sampleRate ?? DEFAULT_SAMPLE_RATE;
-    const wsFactory = meetingSessionSettings(deps.wsFactory ?? defaultWsFactory, {
-      // A key mints its session with the meeting's settings; Cloud's server doesn't.
-      holdAudio: !deps.fetchClientSecret,
-    });
     // Debug log only: which meeting, how much audio went out, how much is waiting.
     const run = meetingDebugRun();
+    const wsFactory = meetingSessionSettings(deps.wsFactory ?? defaultWsFactory, {
+      // A key mints its session with the meeting's settings; Cloud's server doesn't.
+      waitForSettings: !deps.fetchClientSecret,
+      run,
+    });
     const provider = deps.fetchClientSecret ? 'byok' : 'openwhispr';
     const bytesPerSecond = sampleRate * 2;
     let sentBytes = 0;
@@ -316,19 +318,19 @@ export function createRealtimeMeetingWs(
     };
 
     const handleMessage = (ws: WebSocketLike, event: { data: string }): void => {
+      if (lifecycle) return lifecycle.handleMessage(ws, event);
       let parsed: unknown;
       try {
         parsed = JSON.parse(event.data);
       } catch {
         return;
       }
-      logRealtimeEvent(run, legMeta.get(ws)?.legIndex ?? 0, parsed);
-      if (lifecycle) return lifecycle.handleMessage(ws, event);
+      const meta = legMeta.get(ws) ?? { legIndex: 0, offsetMs: 0 };
+      logRealtimeEvent(run, meta.legIndex, parsed);
       const evt = parsed as { type?: string; error?: { code?: string } };
       if (evt.type === 'error' && evt.error?.code === 'input_audio_buffer_commit_empty') {
         return; // benign: our commit hit an already-drained buffer
       }
-      const meta = legMeta.get(ws) ?? { legIndex: 0, offsetMs: 0 };
       const rewritten = applyLegOffset(parsed as object, meta.offsetMs) as { item_id?: unknown };
       if (typeof rewritten.item_id === 'string') {
         rewritten.item_id = namespaceItemId(meta.legIndex, rewritten.item_id);
@@ -588,6 +590,7 @@ export function createRealtimeMeetingWs(
       opts,
       callbacks,
       sampleRate,
+      run,
       transport,
       capture: LivePCMStreaming,
       reducer,
@@ -622,9 +625,15 @@ export function createRealtimeMeetingWs(
     dlog.info('meet', 'ws.session', { run, provider, rate: sampleRate, lang: opts.language });
 
     try {
-      transport.currentWs = await openLeg(firstSecret);
+      const firstWs = await openLeg(firstSecret);
+      if (lifecycle && (transport.terminated || opts.signal?.aborted)) {
+        closeWs(firstWs);
+        throw new Error('Meeting cancelled.');
+      }
+      transport.currentWs = firstWs;
     } catch (error) {
       teardownCapture();
+      if (lifecycle && opts.signal?.aborted) throw new Error('Meeting cancelled.');
       throw error;
     }
 

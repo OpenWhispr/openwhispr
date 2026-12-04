@@ -28,9 +28,6 @@ export type TurnDetection = {
 };
 type NoiseReduction = { type?: string } | null;
 
-const defaultFactory: Factory = (url, protocols) =>
-  new WebSocket(url, protocols) as unknown as WebSocketLike;
-
 /**
  * The session's turn detection as a meeting needs it, or null when it already is. A session with
  * no server turn detection (a model that ends lines on commit) keeps none.
@@ -52,7 +49,7 @@ export function meetingTurns(current: TurnDetection | null | undefined): TurnDet
   };
 }
 
-/** How long a held leg waits for its settings before sending its audio anyway. */
+/** How long a leg waits for its meeting settings before opening anyway. */
 export const SETTINGS_WAIT_MS = 3000;
 
 /**
@@ -61,41 +58,45 @@ export const SETTINGS_WAIT_MS = 3000;
  * language, format). Deepgram and AssemblyAI sockets never send these events, so they pass
  * through untouched.
  *
- * With `holdAudio` (OpenWhispr Cloud, whose server creates the session with the old settings)
- * whatever the transport sends waits until OpenAI has the meeting's settings, so the first
- * seconds of a meeting and the audio replayed after a reconnect are heard with them too. It goes
- * out in order once the session needs no change, OpenAI confirms or refuses the update, or after
- * `SETTINGS_WAIT_MS`. A key's session is created with these settings, so it isn't held.
+ * With `waitForSettings` (OpenWhispr Cloud, whose server creates the session with the old
+ * settings), the leg stays CONNECTING until OpenAI has the meeting's settings, so the transport
+ * keeps audio in its ring buffer (and `lineClock` latches the leg's WAV offset only when audio
+ * actually leaves) until the session needs no change, OpenAI confirms or refuses the update, or
+ * `SETTINGS_WAIT_MS` passes. A key's session is minted with these settings, so it opens at once.
  */
 export function meetingSessionSettings(
-  factory: Factory = defaultFactory,
-  { holdAudio = false }: { holdAudio?: boolean } = {},
+  factory: Factory,
+  { waitForSettings = false, run }: { waitForSettings?: boolean; run?: string } = {},
 ): Factory {
+  let leg = 0;
   return (url, protocols) => {
+    const n = ++leg;
     const inner = factory(url, protocols);
     let sent = false;
-    let held: string[] | null = holdAudio ? [] : null;
+    let ready = !waitForSettings;
+    let opened = false;
+    let openEvent: unknown;
+    let closed = false;
     let waitTimer: ReturnType<typeof setTimeout> | null = null;
-    const release = () => {
-      if (waitTimer) clearTimeout(waitTimer);
+    const clearWait = () => {
+      if (!waitTimer) return;
+      clearTimeout(waitTimer);
       waitTimer = null;
-      const queued = held;
-      held = null;
-      for (const data of queued ?? []) inner.send(data);
+    };
+    const markReady = () => {
+      clearWait();
+      if (ready) return;
+      ready = true;
+      if (opened && !closed && inner.readyState === 1) socket.onopen?.(openEvent);
     };
     const socket: WebSocketLike = {
       get readyState() {
-        return inner.readyState;
+        return !ready && inner.readyState === 1 ? 0 : inner.readyState;
       },
-      send: (data) => {
-        if (!held) return inner.send(data);
-        held.push(data);
-        waitTimer ??= setTimeout(release, SETTINGS_WAIT_MS);
-      },
+      send: (data) => inner.send(data),
       close: (code, reason) => {
-        if (waitTimer) clearTimeout(waitTimer);
-        waitTimer = null;
-        held = null;
+        closed = true;
+        clearWait();
         inner.close(code, reason);
       },
       onopen: null,
@@ -103,12 +104,17 @@ export function meetingSessionSettings(
       onerror: null,
       onclose: null,
     };
-    inner.onopen = (event) => socket.onopen?.(event);
+    inner.onopen = (event) => {
+      if (closed) return;
+      opened = true;
+      openEvent = event;
+      if (ready) socket.onopen?.(event);
+      else waitTimer ??= setTimeout(markReady, SETTINGS_WAIT_MS);
+    };
     inner.onerror = (event) => socket.onerror?.(event);
     inner.onclose = (event) => {
-      if (waitTimer) clearTimeout(waitTimer);
-      waitTimer = null;
-      held = null;
+      closed = true;
+      clearWait();
       socket.onclose?.(event);
     };
     inner.onmessage = (event) => {
@@ -130,8 +136,8 @@ export function meetingSessionSettings(
       }
       // OpenAI refused the update: the meeting goes on with the session's own settings.
       if (message?.type === 'error' && message.error?.event_id === MEETING_SETTINGS_EVENT_ID) {
-        dlog.warn('meet', 'ws.settings_refused', { code: message.error.code });
-        release();
+        dlog.warn('meet', 'ws.settings_refused', { run, n, code: message.error.code });
+        markReady();
         return;
       }
       socket.onmessage?.(event);
@@ -140,7 +146,7 @@ export function meetingSessionSettings(
         sent &&
         (message.type === 'session.updated' || message.type === 'transcription_session.updated')
       ) {
-        release();
+        markReady();
         return;
       }
       if (sent) return;
@@ -152,7 +158,7 @@ export function meetingSessionSettings(
       const noise = created ? input?.noise_reduction : message.session?.input_audio_noise_reduction;
       const quiet = noise != null;
       if (!turns && !quiet) {
-        release();
+        markReady();
         return;
       }
       sent = true;
@@ -178,7 +184,7 @@ export function meetingSessionSettings(
         );
       } catch {
         // The leg keeps its session's own settings.
-        release();
+        markReady();
       }
     };
     return socket;

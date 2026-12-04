@@ -92,7 +92,8 @@ export interface RealtimeMeetingDeps {
   wsFactory?: (url: string, protocols: string[]) => WebSocketLike;
   /**
    * Each leg's client secret from the user's own key (`liveMeetingDeps`) instead of OpenWhispr's
-   * token endpoint. Its session is already configured, as the endpoint's is.
+   * token endpoint. Its session is minted with the meeting's settings (unlike Cloud's endpoint,
+   * which `meetingSessionSettings` updates before the leg opens).
    */
   fetchClientSecret?: () => Promise<string>;
 }
@@ -112,12 +113,13 @@ export async function startRealtimeMeetingWs(
   deps: RealtimeMeetingDeps = {},
 ): Promise<RealtimeSession> {
   const sampleRate = opts.sampleRate ?? DEFAULT_SAMPLE_RATE;
-  const wsFactory = meetingSessionSettings(deps.wsFactory ?? defaultWsFactory, {
-    // A key mints its session with the meeting's settings; Cloud's server doesn't.
-    holdAudio: !deps.fetchClientSecret,
-  });
   // Debug log only: which meeting, how much audio went out, how much is waiting.
   const run = meetingDebugRun();
+  const wsFactory = meetingSessionSettings(deps.wsFactory ?? defaultWsFactory, {
+    // A key mints its session with the meeting's settings; Cloud's server doesn't.
+    waitForSettings: !deps.fetchClientSecret,
+    run,
+  });
   const provider = deps.fetchClientSecret ? 'byok' : 'openwhispr';
   const bytesPerSecond = sampleRate * 2;
   let sentBytes = 0;
@@ -761,6 +763,7 @@ export async function startRealtimeMeetingWs(
   } catch (error) {
     teardownCapture();
     await stopCapture().catch(() => {});
+    if (opts.signal?.aborted) throw new Error('Meeting cancelled.');
     throw error;
   }
 

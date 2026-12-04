@@ -102,7 +102,7 @@ describe('lineClock', () => {
       transcript: 'x'.repeat(40),
     });
     expect(lines).toEqual([
-      { itemId: 'L1:c', startMs: 2600, endMs: 5200, estimated: true, providerSpeaker: null },
+      { itemId: 'L1:c', startMs: 2900, endMs: 5500, estimated: true, providerSpeaker: null },
     ]);
   });
 });

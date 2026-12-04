@@ -24,6 +24,7 @@ import {
 } from '../../../../modules/live-pcm-streaming/src/index.android';
 import { ROTATION_MS } from '@/services/transcription/realtimeReconnect';
 import { MEETING_RECORDING_DISABLED_MESSAGE } from '@/services/transcription/policyErrors';
+import { dlog, resetDebugLogForTests } from '@/android/lib/debugLog';
 import { api } from '@/lib/apiClient';
 import * as Network from 'expo-network';
 import { LivePCMStreaming, addPcmFrameListener } from '../../../../modules/live-pcm-streaming/src';
@@ -95,8 +96,11 @@ class FakeWebSocket implements WebSocketLike {
   open(): void {
     this.readyState = 1; // OPEN
     this.onopen?.();
-    // OpenAI announces the session right after the socket opens. This one already has the
-    // meeting's settings, so a Cloud leg sends its held audio at once (meetingSessionSettings.ts).
+  }
+
+  /** Open a Cloud leg whose server session already carries the meeting's settings. */
+  openCloud(): void {
+    this.open();
     this.emit({
       type: 'transcription_session.created',
       session: {
@@ -116,7 +120,7 @@ class FakeWebSocket implements WebSocketLike {
     this.onclose?.({ code });
   }
 
-  private parsed(): WsMessage[] {
+  parsed(): WsMessage[] {
     return this.sent.map((s) => JSON.parse(s) as WsMessage);
   }
 
@@ -178,7 +182,8 @@ async function boot(
   const startPromise = start(opts, callbacks, { wsFactory });
   await flushMicro();
   const leg1 = lastLeg();
-  leg1.open();
+  if (start === startRealtimeMeetingWs) leg1.openCloud();
+  else leg1.open();
   const session = await startPromise;
   return { session, leg1 };
 }
@@ -231,7 +236,7 @@ describe('startRealtimeMeetingWs — token purpose', () => {
     const { leg1 } = await boot({}, { language: 'de' });
     leg1.serverClose(1006);
     await flushMicro();
-    lastLeg().open();
+    lastLeg().openCloud();
     await flushMicro();
 
     const bodies = (api.post as jest.Mock).mock.calls.map(([, body]) => body);
@@ -310,7 +315,7 @@ describe('startRealtimeMeetingWs — reconnect', () => {
 
     const leg2 = lastLeg();
     expect(leg2).not.toBe(leg1);
-    leg2.open();
+    leg2.openCloud();
     await flushMicro();
     expect(callbacks.onReconnected).toHaveBeenCalledTimes(1);
 
@@ -333,7 +338,7 @@ describe('startRealtimeMeetingWs — reconnect', () => {
     session.stop();
     expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
 
-    leg2.open(); // in-flight reconnect resolves AFTER stop
+    leg2.openCloud(); // in-flight reconnect resolves AFTER stop
     await flushMicro();
     expect(callbacks.onReconnected).not.toHaveBeenCalled();
     expect(leg2.closed).toBe(true);
@@ -424,7 +429,7 @@ describe('startRealtimeMeetingWs — rotation', () => {
     expect(leg1.didCommit()).toBe(false);
     expect(leg1.closed).toBe(false);
 
-    leg2.open();
+    leg2.openCloud();
     await flushMicro();
     expect(leg1.closed).toBe(false);
     leg1.emit({ type: 'transcription_session.updated', session: { turn_detection: null } });
@@ -456,7 +461,7 @@ describe('startRealtimeMeetingWs — rotation', () => {
 
     const leg2 = lastLeg();
     expect(leg2).not.toBe(leg1);
-    leg2.open();
+    leg2.openCloud();
     await flushMicro();
 
     // The retiring leg closes only after the ordered final commit completes.
@@ -483,7 +488,7 @@ describe('startRealtimeMeetingWs — rotation', () => {
 
     await advanceToRotation();
     await flushMicro();
-    lastLeg().open();
+    lastLeg().openCloud();
     await flushMicro();
 
     // The swap cleared the caption even though no completed event arrived.
@@ -496,7 +501,7 @@ describe('startRealtimeMeetingWs — rotation', () => {
     await advanceToRotation();
     await flushMicro();
     const leg2 = lastLeg();
-    leg2.open();
+    leg2.openCloud();
     await flushMicro();
 
     emitFrame([7, 7, 7, 7]);
@@ -517,7 +522,7 @@ describe('startRealtimeMeetingWs — bounded outage buffer', () => {
     for (let i = 0; i < 10; i++) emitFrame(new Array(1000).fill(i % 256));
 
     const leg2 = lastLeg();
-    leg2.open();
+    leg2.openCloud();
     await flushMicro();
 
     const bytes = leg2.appendedBytes();
@@ -532,7 +537,7 @@ describe('meeting final transcript drain', () => {
     leg1.emit({ type: 'input_audio_buffer.speech_started', item_id: 'old', audio_start_ms: 10 });
     await advanceToRotation();
     const leg2 = lastLeg();
-    leg2.open();
+    leg2.openCloud();
     await flushMicro();
     expect(leg1.closed).toBe(false);
 
@@ -566,7 +571,7 @@ describe('meeting final transcript drain', () => {
     leg1.emit({ type: 'input_audio_buffer.committed', item_id: 'second' });
     await advanceToRotation();
     const leg2 = lastLeg();
-    leg2.open();
+    leg2.openCloud();
     await flushMicro();
     leg2.emit(completed('new', 'New leg'));
     leg1.emit(completed('second', 'Old leg second'));
@@ -589,7 +594,7 @@ describe('meeting final transcript drain', () => {
     leg1.emit(completed('kept', 'Captured before rotation'));
     await advanceToRotation();
     const leg2 = lastLeg();
-    leg2.open();
+    leg2.openCloud();
     await flushMicro();
     await jest.advanceTimersByTimeAsync(15001);
     expect(leg1.closed).toBe(true);
@@ -798,5 +803,147 @@ describe('Android native capture lifecycle', () => {
     grant({ clientSecret: 'synthetic-token', model: 'synthetic-model' });
     await rejected;
     expect(LivePCMStreaming.start).not.toHaveBeenCalled();
+  });
+});
+
+describe('Cloud meeting settings handshake', () => {
+  const gaCreatedWithOldSettings: WsMessage = {
+    type: 'session.created',
+    session: {
+      audio: {
+        input: {
+          noise_reduction: { type: 'far_field' },
+          turn_detection: {
+            type: 'server_vad',
+            threshold: 0.3,
+            prefix_padding_ms: 500,
+            silence_duration_ms: 800,
+          },
+        },
+      },
+    },
+  };
+
+  it('waits for session.created → session.update → session.updated before flushing cold-start audio', async () => {
+    let resolved = false;
+    const startPromise = startRealtimeMeetingWs({}, {}, { wsFactory }).then((s) => {
+      resolved = true;
+      return s;
+    });
+    await flushMicro();
+
+    emitFrame([1, 2, 3, 4]);
+    emitFrame([5, 6, 7, 8]);
+
+    const leg1 = lastLeg();
+    leg1.open();
+    await jest.advanceTimersByTimeAsync(FLUSH_MS * 3);
+    await flushMicro();
+    expect(resolved).toBe(false);
+    expect(leg1.appends()).toEqual([]);
+
+    leg1.emit(gaCreatedWithOldSettings);
+    emitFrame([9, 10, 11, 12]);
+    await jest.advanceTimersByTimeAsync(FLUSH_MS * 2);
+    await flushMicro();
+    expect(resolved).toBe(false);
+    expect(leg1.parsed().map((m) => m.type)).toEqual(['session.update']);
+    expect(leg1.appends()).toEqual([]);
+
+    leg1.emit({ type: 'session.updated', session: {} });
+    const session = await startPromise;
+    expect(leg1.parsed().map((m) => m.type)).toEqual([
+      'session.update',
+      'input_audio_buffer.append',
+    ]);
+    expect(Buffer.from(leg1.appends()[0].audio as string, 'base64')).toEqual(
+      Buffer.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+    );
+    session.stop();
+  });
+
+  it('preserves buffered PCM in pcmRing when a Cloud leg drops before session.updated', async () => {
+    const { session, leg1 } = await boot();
+
+    leg1.serverClose(1006);
+    await flushMicro();
+
+    emitFrame([10, 11, 12, 13]);
+    emitFrame([14, 15, 16, 17]);
+
+    const leg2 = lastLeg();
+    expect(leg2).not.toBe(leg1);
+    leg2.open();
+    leg2.emit(gaCreatedWithOldSettings);
+    await jest.advanceTimersByTimeAsync(FLUSH_MS * 2);
+    expect(leg2.appends()).toEqual([]);
+
+    // Drop leg2 mid-handshake before session.updated arrives.
+    leg2.serverClose(1006);
+    await jest.advanceTimersByTimeAsync(2000);
+    await flushMicro();
+
+    const leg3 = lastLeg();
+    expect(leg3).not.toBe(leg2);
+    leg3.open();
+    leg3.emit(gaCreatedWithOldSettings);
+    leg3.emit({ type: 'session.updated', session: {} });
+    await flushMicro();
+
+    expect(leg3.appends()).toHaveLength(1);
+    expect(Buffer.from(leg3.appends()[0].audio as string, 'base64')).toEqual(
+      Buffer.from([10, 11, 12, 13, 14, 15, 16, 17]),
+    );
+    session.stop();
+  });
+
+  it('runs session.created before openLeg resolves so immediate finish() uses GA session.update', async () => {
+    const startPromise = startRealtimeMeetingWs({}, {}, { wsFactory });
+    await flushMicro();
+    const leg1 = lastLeg();
+    leg1.open();
+    leg1.emit(gaCreatedWithOldSettings);
+    leg1.emit({ type: 'session.updated', session: {} });
+    const session = await startPromise;
+
+    const finishing = session.finish!();
+    await flushMicro();
+
+    const updates = leg1.parsed().filter((m) => m.type.endsWith('session.update'));
+    expect(updates.map((m) => m.type)).toEqual(['session.update', 'session.update']);
+    expect(updates[1]).toEqual({
+      type: 'session.update',
+      session: { type: 'transcription', audio: { input: { turn_detection: null } } },
+    });
+
+    leg1.emit({ type: 'session.updated', session: { audio: { input: { turn_detection: null } } } });
+    leg1.emit({ type: 'error', error: { code: 'input_audio_buffer_commit_empty' } });
+    await finishing;
+  });
+
+  it('does not log late messages after leg close or session stop', async () => {
+    resetDebugLogForTests(true);
+    const info = jest.spyOn(dlog, 'info').mockImplementation(() => {});
+    try {
+      const { session, leg1 } = await boot();
+      info.mockClear();
+
+      leg1.emit(completed('live_1', 'hello world'));
+      expect(info).toHaveBeenCalledWith(
+        'meet',
+        'ws.line',
+        expect.objectContaining({ n: 1, item: 'live_1', words: 2 }),
+      );
+
+      session.stop();
+      info.mockClear();
+
+      leg1.emit(completed('late_1', 'should not log'));
+      leg1.emit({ type: 'session.updated', session: {} });
+      expect(info).not.toHaveBeenCalled();
+    } finally {
+      info.mockRestore();
+      resetDebugLogForTests(null);
+    }
   });
 });

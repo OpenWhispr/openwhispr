@@ -1,24 +1,19 @@
-import { dlog, wordCount } from '@/android/lib/debugLog';
+import { dlog, isDebugLogging, wordCount } from '@/android/lib/debugLog';
+import type { TurnDetection } from './meetingSessionSettings';
 
-type LoggedTurns = {
-  type?: string;
-  threshold?: number;
-  silence_duration_ms?: number;
-  prefix_padding_ms?: number;
-} | null;
 type LoggedEvent = {
   type?: string;
   item_id?: string;
-  transcript?: string;
+  transcript?: unknown;
   audio_start_ms?: number;
   audio_end_ms?: number;
   session?: {
-    turn_detection?: LoggedTurns;
+    turn_detection?: TurnDetection | null;
     input_audio_transcription?: { model?: string; language?: string } | null;
     input_audio_noise_reduction?: { type?: string } | null;
     audio?: {
       input?: {
-        turn_detection?: LoggedTurns;
+        turn_detection?: TurnDetection | null;
         transcription?: { model?: string; language?: string } | null;
         noise_reduction?: { type?: string } | null;
       };
@@ -31,7 +26,7 @@ type LoggedEvent = {
  * each line start and stop, and how many words each line came back with. Counts and times only.
  */
 export function logRealtimeEvent(run: string | undefined, leg: number, raw: unknown): void {
-  if (!raw || typeof raw !== 'object') return;
+  if (!isDebugLogging() || !raw || typeof raw !== 'object') return;
   const event = raw as LoggedEvent;
   switch (event.type) {
     case 'session.created':
@@ -48,7 +43,7 @@ export function logRealtimeEvent(run: string | undefined, leg: number, raw: unkn
         event: event.type,
         // A setting the event leaves out stays out of the line; null means OpenAI has it off.
         model: transcription?.model,
-        lang: transcription === undefined ? undefined : (transcription?.language ?? 'auto'),
+        lang: transcription ? (transcription.language ?? 'auto') : undefined,
         noise: noise === undefined ? undefined : (noise?.type ?? 'off'),
         vad: turns === undefined ? undefined : (turns?.type ?? 'off'),
         threshold: turns?.threshold,
@@ -73,14 +68,24 @@ export function logRealtimeEvent(run: string | undefined, leg: number, raw: unkn
         end_ms: event.audio_end_ms,
       });
       return;
-    case 'conversation.item.input_audio_transcription.completed':
+    case 'conversation.item.input_audio_transcription.completed': {
+      const transcript = typeof event.transcript === 'string' ? event.transcript : '';
+      // liveAdapter clears an interim caption by completing a synthetic `partial_N` item with ''.
+      if (
+        !transcript &&
+        typeof event.item_id === 'string' &&
+        event.item_id.startsWith('partial_')
+      ) {
+        return;
+      }
       dlog.info('meet', 'ws.line', {
         run,
         n: leg,
         item: event.item_id,
-        words: wordCount(event.transcript ?? ''),
+        words: wordCount(transcript),
       });
       return;
+    }
     default:
       return;
   }

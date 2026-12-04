@@ -7,6 +7,7 @@ import type {
   RealtimeTransportLifecycle,
   WebSocketLike,
 } from '@/android/transcription/createRealtimeMeetingWs';
+import { logRealtimeEvent } from '@/android/transcription/realtimeEventLog';
 
 const WS_OPEN = 1;
 interface LegState {
@@ -39,6 +40,7 @@ export function createAndroidRealtimeRecovery(
     opts,
     callbacks,
     sampleRate,
+    run,
     transport,
     capture,
     reducer,
@@ -133,6 +135,7 @@ export function createAndroidRealtimeRecovery(
       session?: { turn_detection?: unknown; audio?: { input?: { turn_detection?: unknown } } };
     };
     if (evt.type === 'session.created') meta.legacyProtocol = false;
+    logRealtimeEvent(run, meta.legIndex, parsed);
     const drain = meta.drain;
     if (
       drain &&
