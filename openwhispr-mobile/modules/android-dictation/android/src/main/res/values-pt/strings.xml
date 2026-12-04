@@ -34,7 +34,7 @@
   <string name="ow_status_turn_on_typing">Ativar digitação</string>
   <string name="ow_status_signed_out">Você saiu da conta</string>
   <string name="ow_status_sign_in">Entrar</string>
-  <string name="ow_status_key_problem">Confira seu provedor</string>
+  <string name="ow_status_key_problem">Confira seu provedor e chave</string>
   <string name="ow_status_see_keys">Ver chaves</string>
   <string name="ow_status_out_of_credit">Sem crédito</string>
   <string name="ow_status_model_needed">Precisa baixar um modelo</string>

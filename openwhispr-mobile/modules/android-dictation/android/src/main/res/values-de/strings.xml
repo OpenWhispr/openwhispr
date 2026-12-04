@@ -34,7 +34,7 @@
   <string name="ow_status_turn_on_typing">Eingabe einschalten</string>
   <string name="ow_status_signed_out">Du bist abgemeldet</string>
   <string name="ow_status_sign_in">Anmelden</string>
-  <string name="ow_status_key_problem">Prüfe deinen Anbieter</string>
+  <string name="ow_status_key_problem">Prüfe Anbieter und Schlüssel</string>
   <string name="ow_status_see_keys">Schlüssel ansehen</string>
   <string name="ow_status_out_of_credit">Kein Guthaben mehr</string>
   <string name="ow_status_model_needed">Modell-Download nötig</string>

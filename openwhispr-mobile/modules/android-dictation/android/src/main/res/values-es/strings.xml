@@ -34,7 +34,7 @@
   <string name="ow_status_turn_on_typing">Activar escritura</string>
   <string name="ow_status_signed_out">Has cerrado sesión</string>
   <string name="ow_status_sign_in">Iniciar sesión</string>
-  <string name="ow_status_key_problem">Revisa tu proveedor</string>
+  <string name="ow_status_key_problem">Revisa tu proveedor y clave</string>
   <string name="ow_status_see_keys">Ver claves</string>
   <string name="ow_status_out_of_credit">Sin crédito</string>
   <string name="ow_status_model_needed">Falta descargar un modelo</string>

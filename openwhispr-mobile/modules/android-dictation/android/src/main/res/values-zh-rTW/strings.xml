@@ -34,7 +34,7 @@
   <string name="ow_status_turn_on_typing">開啟輸入</string>
   <string name="ow_status_signed_out">你已登出</string>
   <string name="ow_status_sign_in">登入</string>
-  <string name="ow_status_key_problem">請檢查你的供應商</string>
+  <string name="ow_status_key_problem">請檢查供應商和金鑰</string>
   <string name="ow_status_see_keys">查看金鑰</string>
   <string name="ow_status_out_of_credit">額度已用完</string>
   <string name="ow_status_model_needed">需要下載模型</string>
