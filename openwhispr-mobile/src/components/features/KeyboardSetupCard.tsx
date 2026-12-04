@@ -6,11 +6,8 @@ import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { isKeyboardInstalled } from '@/lib/keyboardInstallation';
 import { safeHaptics } from '@/lib/utils';
 
-const STEPS = [
-  'Settings › Keyboards › Add New Keyboard',
-  'Pick OpenWhispr',
-  'Turn on Allow Full Access',
-] as const;
+// The steps on OpenWhispr's own page in Settings, which the button opens (as in onboarding).
+const STEPS = ['Tap Keyboards', 'Enable OpenWhispr', 'Allow Full Access'] as const;
 
 const CARD_SHADOW = {
   shadowColor: '#000000',
@@ -21,11 +18,20 @@ const CARD_SHADOW = {
 };
 
 /**
- * Whether the OpenWhispr keyboard has been added, read again each time the app comes back to the
- * front, since that's where the user adds it. Always true off iOS, which has no such keyboard.
+ * Whether this platform has an OpenWhispr keyboard to dictate in. Only iOS does; elsewhere the
+ * Dictation tab records in the app.
+ */
+export function hasOpenWhisprKeyboard(): boolean {
+  return Platform.OS === 'ios';
+}
+
+/**
+ * Whether there's nothing left to set up: on iOS, whether the OpenWhispr keyboard has been
+ * added, read again each time the app comes back to the front, since that's where the user adds
+ * it. Always true where there is no keyboard to add (see `hasOpenWhisprKeyboard`).
  */
 export function useKeyboardInstalled(): boolean {
-  const read = () => Platform.OS !== 'ios' || isKeyboardInstalled();
+  const read = () => !hasOpenWhisprKeyboard() || isKeyboardInstalled();
   const [installed, setInstalled] = useState(read);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => {
@@ -96,8 +102,8 @@ export function KeyboardSetupCard() {
           Dictate in any app
         </Text>
         <Text className="text-center text-[14px] leading-5 text-secondaryLabel">
-          Add the OpenWhispr keyboard, then tap its mic wherever you type: Messages, Mail, Slack,
-          anywhere.
+          Dictation happens in the OpenWhispr keyboard. Add it, then tap its mic wherever you type:
+          Messages, Mail, Slack, anywhere.
         </Text>
       </View>
 

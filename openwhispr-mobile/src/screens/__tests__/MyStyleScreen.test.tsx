@@ -7,6 +7,7 @@ const mockLoadSnippets = jest.fn();
 let mockDictionary = { entries: [] as unknown[], isLoaded: false, load: mockLoadDictionary };
 let mockSnippets = { entries: [] as unknown[], isLoaded: false, load: mockLoadSnippets };
 let mockConfig: Record<string, unknown> | null = null;
+let mockSharedWordsLower = new Set<string>();
 
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
@@ -26,6 +27,10 @@ jest.mock('@/store/useDictionaryStore', () => ({
 jest.mock('@/store/useSnippetsStore', () => ({
   useSnippetsStore: (selector: (state: unknown) => unknown) => selector(mockSnippets),
 }));
+jest.mock('@/store/useSharedDictionaryStore', () => ({
+  useSharedDictionaryStore: (selector: (state: unknown) => unknown) =>
+    selector({ sharedWordsLower: mockSharedWordsLower }),
+}));
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: (selector: (state: unknown) => unknown) => selector({ config: mockConfig }),
 }));
@@ -37,6 +42,7 @@ beforeEach(() => {
   mockDictionary = { entries: [], isLoaded: false, load: mockLoadDictionary };
   mockSnippets = { entries: [], isLoaded: false, load: mockLoadSnippets };
   mockConfig = null;
+  mockSharedWordsLower = new Set();
 });
 
 it('loads both lists and hides their counts until they are read', () => {
@@ -48,7 +54,15 @@ it('loads both lists and hides their counts until they are read', () => {
 });
 
 it('shows each count and the chosen tone', () => {
-  mockDictionary = { entries: [{}, {}, {}], isLoaded: true, load: mockLoadDictionary };
+  mockDictionary = {
+    entries: [
+      { word: 'a', sharedAt: null },
+      { word: 'b', sharedAt: null },
+      { word: 'c', sharedAt: null },
+    ],
+    isLoaded: true,
+    load: mockLoadDictionary,
+  };
   mockSnippets = { entries: [{}], isLoaded: true, load: mockLoadSnippets };
   mockConfig = { keyboardTone: 'casual' };
   render(<MyStyleScreen />);
@@ -56,6 +70,22 @@ it('shows each count and the chosen tone', () => {
   expect(screen.getByText('3 words')).toBeTruthy();
   expect(screen.getByText('1 snippet')).toBeTruthy();
   expect(screen.getByText('Casual')).toBeTruthy();
+});
+
+it('counts words as the Dictionary lists them, leaving out ones moved to a shared list', () => {
+  mockDictionary = {
+    entries: [
+      { word: 'Kubernetes', sharedAt: null },
+      { word: 'OpenWhispr', sharedAt: 1700000000000 },
+      // Shared, but its shared copy no longer applies, so it's personal again.
+      { word: 'Figma', sharedAt: 1700000000000 },
+    ],
+    isLoaded: true,
+    load: mockLoadDictionary,
+  };
+  mockSharedWordsLower = new Set(['openwhispr']);
+  render(<MyStyleScreen />);
+  expect(screen.getByText('2 words')).toBeTruthy();
 });
 
 it.each([

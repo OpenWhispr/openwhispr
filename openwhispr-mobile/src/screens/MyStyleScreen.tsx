@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useMemo, type ReactNode } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,6 +8,8 @@ import { readableColumn } from '@/components/ui/readableColumn';
 import { DictionaryArt, SnippetsArt, StyleArt } from '@/components/features/myStyle/MyStyleArt';
 import { useDictionaryStore } from '@/store/useDictionaryStore';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
+import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
+import { isMovedToSharedList } from '@/lib/sharedDictionaryHints';
 import { useConfigStore } from '@/store/useConfigStore';
 import { DEFAULT_KEYBOARD_TONE, toneLabel } from '@/lib/keyboardTone';
 import { safeHaptics } from '@/lib/utils';
@@ -79,7 +81,13 @@ function StyleCard({
 export default function MyStyleScreen() {
   const insets = useSafeAreaInsets();
 
-  const wordCount = useDictionaryStore((s) => s.entries.length);
+  const dictionaryEntries = useDictionaryStore((s) => s.entries);
+  const sharedWordsLower = useSharedDictionaryStore((s) => s.sharedWordsLower);
+  // Counted as the Dictionary screen lists them: words moved into a shared list are left out.
+  const wordCount = useMemo(
+    () => dictionaryEntries.filter((e) => !isMovedToSharedList(e, sharedWordsLower)).length,
+    [dictionaryEntries, sharedWordsLower],
+  );
   const dictionaryLoaded = useDictionaryStore((s) => s.isLoaded);
   const loadDictionary = useDictionaryStore((s) => s.load);
   const snippetCount = useSnippetsStore((s) => s.entries.length);

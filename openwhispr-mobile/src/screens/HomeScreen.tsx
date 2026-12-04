@@ -16,6 +16,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
+import { useAudioRecording } from '@/hooks/useAudioRecording';
+import { useAudioWaveform } from '@/hooks/useAudioWaveform';
 import { useFileUpload } from '@/hooks/useFileUpload';
 import { useUsageLimitRecovery } from '@/hooks/useUsageLimitRecovery';
 import { useTranscriptStore } from '@/store/useTranscriptStore';
@@ -29,14 +31,22 @@ import { TranscriptionService } from '@/services/transcription/TranscriptionServ
 import { getPrivateModeReadiness, promptLocalModelFallback } from '@/lib/privateMode';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
 import { accountRequiredForCloud, showAccountRequiredAlert } from '@/lib/accountAccess';
+import { isMicPermissionError, isNoSpeechError, showMicPermissionAlert } from '@/lib/permissions';
+import { isCaptureLeaseHeld } from '@/lib/captureLease';
+import { MEETING_RECORDING_REFUSAL } from '@/lib/meetingRecordingRefusal';
 import { safeHaptics } from '@/lib/utils';
 import { groupByDay } from '@/lib/groupByDay';
 import { transcriptMeta } from '@/lib/transcriptMeta';
-import { iosColor } from '@/config/colors';
+import { BRAND, iosColor } from '@/config/colors';
 import { ProcessingWaveform } from '@/components/features/WaveformVisualizer';
 import { AppGroupStorage, APP_GROUP_KEYS } from '../../modules/app-group-storage/src';
 import { TranscriptModal } from '@/components/features/TranscriptModal';
-import { KeyboardSetupCard, useKeyboardInstalled } from '@/components/features/KeyboardSetupCard';
+import {
+  KeyboardSetupCard,
+  hasOpenWhisprKeyboard,
+  useKeyboardInstalled,
+} from '@/components/features/KeyboardSetupCard';
+import { RecordingOverlay } from '@/components/features/RecordingOverlay';
 import { ParakeetNudgeBanner } from '@/components/features/ParakeetNudgeBanner';
 import { KeyboardFullAccessBanner } from '@/components/features/KeyboardFullAccessBanner';
 import { KeyboardHandoffReturnView } from '@/components/features/KeyboardHandoffReturnView';
@@ -47,6 +57,7 @@ import { Glass } from '@/components/ui/Glass';
 import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
 import { DictationModeControl } from '@/components/ui/DictationModeControl';
 import { UsageLimitBanner } from '@/components/ui/UsageMeter';
+import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { Transcript } from '@/types';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { buildUsageGateParams, SUPERWALL_PLACEMENTS } from '@/lib/superwall';
@@ -135,6 +146,8 @@ export default function HomeScreen() {
   const [retryingTranscriptIds, setRetryingTranscriptIds] = useState<Record<string, boolean>>({});
   const isPrivateMode = activeMode === 'private';
   const keyboardInstalled = useKeyboardInstalled();
+  const dictatesInApp = !hasOpenWhisprKeyboard();
+  const [inAppDictationBusy, setInAppDictationBusy] = useState(false);
   const { handleUsageLimitReached, isRecoveringUsageLimit } = useUsageLimitRecovery();
 
   const showCopied = useCallback(() => {
@@ -312,7 +325,7 @@ export default function HomeScreen() {
     }
   };
 
-  const uploadDisabled = isFileProcessing || isRecoveringUsageLimit;
+  const uploadDisabled = isFileProcessing || isRecoveringUsageLimit || inAppDictationBusy;
   const recentTranscripts = [...transcripts].sort((a, b) => b.createdAt - a.createdAt).slice(0, 30);
   const historyGroups = groupByDay(recentTranscripts, (transcript) => transcript.createdAt);
 
@@ -449,6 +462,15 @@ export default function HomeScreen() {
         ) : null}
       </View>
 
+      {dictatesInApp ? (
+        <InAppDictation
+          blocked={isFileProcessing || isRecoveringUsageLimit}
+          onBusyChange={setInAppDictationBusy}
+          onCopied={showCopied}
+          onUsageLimitReached={handleUsageLimitReached}
+        />
+      ) : null}
+
       <ScrollView
         className="flex-1"
         showsVerticalScrollIndicator={false}
@@ -575,6 +597,171 @@ export default function HomeScreen() {
   );
 }
 
+/**
+ * The record button, for platforms without the OpenWhispr keyboard (see `hasOpenWhisprKeyboard`),
+ * where the app is the only place to dictate. The transcript goes to history and the clipboard.
+ */
+function InAppDictation({
+  blocked,
+  onBusyChange,
+  onCopied,
+  onUsageLimitReached,
+}: {
+  /** Another job (an upload, usage-limit recovery) is running, so a recording can't start. */
+  blocked: boolean;
+  onBusyChange: (busy: boolean) => void;
+  onCopied: () => void;
+  onUsageLimitReached: ReturnType<typeof useUsageLimitRecovery>['handleUsageLimitReached'];
+}) {
+  const insets = useSafeAreaInsets();
+  const user = useAuthStore((state) => state.user);
+  const usage = useUsageStore((state) => state.usage);
+  const { register: registerSuperwallGate } = useSuperwallGate();
+  const [recordingDuration, setRecordingDuration] = useState(0);
+  const [showNoSpeechToast, setShowNoSpeechToast] = useState(false);
+
+  const {
+    isRecording,
+    isProcessing,
+    isSupported,
+    startRecording,
+    stopRecording,
+    cancelRecording,
+    audioRecorder,
+  } = useAudioRecording({
+    onComplete: (text) => {
+      Clipboard.setStringAsync(text);
+      onCopied();
+      if (useProcessingModeStore.getState().activeMode === 'cloud') {
+        useUsageStore.getState().load(true);
+      }
+    },
+    onError: (error) => {
+      if (isMicPermissionError(error)) {
+        // Only redirect to Settings when the system couldn't show its own prompt: a tap on Deny
+        // in the native dialog is feedback enough.
+        if (!error.nativePromptShown) {
+          showMicPermissionAlert();
+        }
+        return;
+      }
+      if (isNoSpeechError(error)) {
+        setShowNoSpeechToast(true);
+        setTimeout(() => setShowNoSpeechToast(false), 2500);
+        return;
+      }
+      Alert.alert('Error', error.message);
+    },
+    // A declined cloud retry keeps the recording, which the failed history row holds for a retry.
+    onLocalModelMissing: (retryWithCloud) => promptLocalModelFallback(retryWithCloud),
+    onUsageLimitReached,
+    recordsDictation: true,
+  });
+
+  const { currentAmplitude, waveformData } = useAudioWaveform(audioRecorder, isRecording);
+
+  useEffect(() => {
+    onBusyChange(isRecording || isProcessing);
+  }, [isRecording, isProcessing, onBusyChange]);
+
+  useEffect(() => {
+    if (!isRecording) return;
+    setRecordingDuration(0);
+    const timer = setInterval(() => setRecordingDuration((prev) => prev + 1), 1000);
+    return () => clearInterval(timer);
+  }, [isRecording]);
+
+  const handleRecordPress = async () => {
+    // First, so a refused press never reaches the account alert or the paywall.
+    if (!isRecording && isCaptureLeaseHeld()) {
+      Alert.alert('Error', MEETING_RECORDING_REFUSAL);
+      return;
+    }
+    const recordingProvider = getTranscriptionProvider('dictation');
+    if (!isRecording && recordingProvider === 'cloud' && accountRequiredForCloud(user)) {
+      showAccountRequiredAlert('recording');
+      return;
+    }
+
+    if (!isSupported) {
+      Alert.alert(
+        'Recording Unavailable',
+        'Audio recording is not supported in Expo Go. Please build and run a development client to test recording features.',
+      );
+      return;
+    }
+
+    try {
+      if (isRecording) {
+        await stopRecording();
+        return;
+      }
+      const beginRecording = async () => {
+        safeHaptics('heavy');
+        await startRecording();
+      };
+      if (recordingProvider === 'cloud' && user) {
+        await registerSuperwallGate({
+          placement: SUPERWALL_PLACEMENTS.cloudTranscriptionStart,
+          params: usage ? buildUsageGateParams(usage) : undefined,
+          requiresAccount: false,
+          feature: () => {
+            beginRecording().catch(() => {});
+          },
+        });
+        return;
+      }
+      await beginRecording();
+    } catch {
+      // The hook's onError already surfaced this to the user.
+    }
+  };
+
+  return (
+    <>
+      <View className="mt-6 items-center">
+        <Pressable
+          testID="home-record-button"
+          onPress={handleRecordPress}
+          disabled={!isSupported || (!isRecording && (isProcessing || blocked))}
+          accessibilityRole="button"
+          accessibilityLabel="Record"
+          className="h-28 w-28 items-center justify-center rounded-full active:opacity-85"
+          style={[styles.recordButton, !isSupported && styles.recordButtonDisabled]}
+        >
+          {isSupported ? <GradientGlassSurface shape="circle" /> : null}
+          {isProcessing ? (
+            <ProcessingWaveform color="#fff" size={32} />
+          ) : (
+            <SystemIcon name="mic.fill" mdName="Mic" size={36} color="#FFFFFF" />
+          )}
+        </Pressable>
+        <Text className="mt-4 text-sm text-secondaryLabel">
+          {isProcessing ? 'Processing…' : 'Tap to record'}
+        </Text>
+      </View>
+
+      <RecordingOverlay
+        visible={isRecording}
+        amplitude={currentAmplitude}
+        waveformData={waveformData}
+        durationSeconds={recordingDuration}
+        onDone={handleRecordPress}
+        onDiscard={cancelRecording}
+      />
+
+      <HomeToast
+        visible={showNoSpeechToast}
+        name="mic.slash.fill"
+        mdName="MicOff"
+        color="tertiaryLabel"
+        text="No speech detected"
+        top={insets.top + 56}
+      />
+    </>
+  );
+}
+
 function HistoryRow({
   transcript,
   isRetrying,
@@ -698,6 +885,15 @@ function HomeToast({
 }
 
 const styles = StyleSheet.create({
+  recordButton: {
+    backgroundColor: BRAND,
+    overflow: 'hidden',
+    borderCurve: 'continuous',
+    boxShadow: '0px 1px 3px rgba(0,0,0,0.08)',
+  },
+  recordButtonDisabled: {
+    backgroundColor: iosColor('quaternarySystemFill'),
+  },
   uploadCircle: {
     borderCurve: 'continuous',
     boxShadow: '0px 2px 10px rgba(0, 0, 0, 0.06)',

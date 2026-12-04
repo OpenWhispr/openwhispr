@@ -10,7 +10,7 @@ import { SyncStatusLabel } from '@/components/notes/SyncStatusLabel';
 import { useDictionaryStore, type DictionaryEntry } from '@/store/useDictionaryStore';
 import { safeHaptics, formatRelativeTime } from '@/lib/utils';
 import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
-import { sharedWordKey } from '@/lib/sharedDictionaryHints';
+import { isMovedToSharedList, sharedWordKey } from '@/lib/sharedDictionaryHints';
 import { iosColor } from '@/config/colors';
 import { readableColumn } from '@/components/ui/readableColumn';
 
@@ -241,7 +241,7 @@ export default function DictionaryScreen() {
     const kept: DictionaryEntry[] = [];
     const moved: string[] = [];
     for (const e of allEntries) {
-      if (e.sharedAt && sharedWordsLower.has(sharedWordKey(e.word))) moved.push(e.word);
+      if (isMovedToSharedList(e, sharedWordsLower)) moved.push(e.word);
       else kept.push(e);
     }
     return { entries: kept, movedWords: moved };
