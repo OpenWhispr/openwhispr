@@ -1226,6 +1226,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private let fullAccessPanelCloseButton = UIButton(type: .system)
   private var fullAccessPanelGlobeButton: KeyButton?
   private var didSetupFullAccessPanel = false
+  private var isFullAccessPanelShown: Bool {
+    // A UIView accepts interaction by default, even before the panel is installed.
+    didSetupFullAccessPanel && fullAccessPanel.isUserInteractionEnabled
+  }
   // Controller-lifetime on purpose: a fresh keyboard session shows the panel
   // again, and the App Group is unavailable for persistence.
   private var didDismissFullAccessPanel = false
@@ -2448,8 +2452,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func showFullAccessPanel(animated: Bool) {
+    guard !isFullAccessPanelShown else { return }
     setupFullAccessPanelIfNeeded()
-    guard !fullAccessPanel.isUserInteractionEnabled else { return }
     fullAccessPanel.isUserInteractionEnabled = true
     view.bringSubviewToFront(fullAccessPanel)
     let apply = {
@@ -2465,7 +2469,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func hideFullAccessPanel(animated: Bool) {
-    guard didSetupFullAccessPanel, fullAccessPanel.isUserInteractionEnabled else { return }
+    guard isFullAccessPanelShown else { return }
     fullAccessPanel.isUserInteractionEnabled = false
     let apply = {
       self.fullAccessPanel.alpha = 0
@@ -2530,7 +2534,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     UIView.animate(withDuration: 0.18, delay: 0, options: .curveEaseOut, animations: {
       self.recordingCanvas.alpha = 0
-      self.rootStack.alpha = (self.isAgentReviewShown || self.fullAccessPanel.isUserInteractionEnabled) ? 0 : 1
+      self.rootStack.alpha = (self.isAgentReviewShown || self.isFullAccessPanelShown) ? 0 : 1
     })
   }
 
