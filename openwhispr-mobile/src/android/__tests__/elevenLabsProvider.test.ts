@@ -1,4 +1,10 @@
 import { elevenLabsKeyterms, elevenLabsProvider } from '../providers/elevenlabs';
+import { promptTerms } from '../providers/http';
+import {
+  ELEVENLABS_MAX_KEYTERMS,
+  dictionaryPromptLimit,
+  formatDictionaryPrompt,
+} from '../shared/lib/transcriptionPromptCap';
 import { checkProviderKey } from '../settings/keyCheck';
 import { KEY_PROVIDERS, providerCanRun, providerModels } from '../settings/ownKey';
 import '../providers/register';
@@ -46,6 +52,17 @@ afterAll(() => {
   global.fetch = originalFetch;
   global.FormData = originalFormData;
 });
+
+const abortError = () => Object.assign(new Error('Aborted'), { name: 'AbortError' });
+
+/** A response whose body fails as it is read, as one cancelled mid-read does. */
+const unreadable = (status: number, error: Error) =>
+  ({
+    ok: false,
+    status,
+    text: () => Promise.reject(error),
+    json: () => Promise.reject(error),
+  }) as unknown as Response;
 
 const sent = (call = 0) => {
   const [url, init] = fetchMock.mock.calls[call] as [string, RequestInit];
@@ -125,6 +142,65 @@ describe('ElevenLabs transcription', () => {
     expect(sent(1).form.getAll('keyterms')).toEqual([]);
   });
 
+  test('a keyterm refusal in the array shape is retried without them', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        json({ detail: [{ type: 'value_error', loc: ['body', 'keyterms', 3], msg: 'bad' }] }, 422),
+      )
+      .mockResolvedValueOnce(json({ text: 'Hello.' }));
+    await expect(transcribe()).resolves.toMatchObject({ text: 'Hello.' });
+    expect(sent(1).form.getAll('keyterms')).toEqual([]);
+  });
+
+  test('a too-short recording on the retry without keyterms is still no speech', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ detail: { param: 'keyterms' } }, 400))
+      .mockResolvedValueOnce(json({ detail: { status: 'audio_too_short' } }, 400));
+    await expect(transcribe()).rejects.toMatchObject({ code: 'NO_SPEECH' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  test('a refusal without keyterms sent is not retried', async () => {
+    fetchMock.mockResolvedValueOnce(json({ detail: { param: 'keyterms' } }, 400));
+    await expect(transcribe({ prompt: undefined })).rejects.toMatchObject({
+      code: 'PROVIDER_REQUEST_FAILED',
+      status: 400,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('a cancel stays a cancel, whether it lands before the answer or while it is read', async () => {
+    fetchMock.mockRejectedValueOnce(abortError());
+    await expect(transcribe()).rejects.toMatchObject({ name: 'AbortError' });
+    fetchMock.mockResolvedValueOnce(unreadable(500, abortError()));
+    await expect(transcribe()).rejects.toMatchObject({ name: 'AbortError' });
+    // Any other failure reading the body falls back to the status.
+    fetchMock.mockResolvedValueOnce(unreadable(500, new TypeError('stream')));
+    await expect(transcribe()).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
+  });
+
+  test('402, 429 and 5xx map as for every provider', async () => {
+    fetchMock.mockResolvedValueOnce(json({ detail: { status: 'payment_required' } }, 402));
+    await expect(transcribe()).rejects.toMatchObject({ code: 'PROVIDER_QUOTA_EXCEEDED' });
+    fetchMock.mockResolvedValueOnce(json({ detail: { status: 'too_many_requests' } }, 429));
+    await expect(transcribe()).rejects.toMatchObject({ code: 'PROVIDER_RATE_LIMITED' });
+    fetchMock.mockResolvedValueOnce(json({}, 503));
+    await expect(transcribe()).rejects.toMatchObject({
+      code: 'PROVIDER_UNAVAILABLE',
+      retryable: true,
+    });
+  });
+
+  test('quota_exceeded on 400 or 401 is a quota problem; missing_permissions names the key', async () => {
+    fetchMock.mockResolvedValueOnce(json({ detail: { status: 'quota_exceeded' } }, 400));
+    await expect(transcribe()).rejects.toMatchObject({ code: 'PROVIDER_QUOTA_EXCEEDED' });
+    fetchMock.mockResolvedValueOnce(json({ detail: { status: 'missing_permissions' } }, 401));
+    await expect(transcribe()).rejects.toMatchObject({
+      code: 'INVALID_CREDENTIAL',
+      message: 'ElevenLabs says this key has no permission for speech to text.',
+    });
+  });
+
   test('other refusals keep their status codes', async () => {
     fetchMock.mockResolvedValueOnce(json({ detail: { status: 'invalid_api_key' } }, 401));
     await expect(transcribe()).rejects.toMatchObject({ code: 'INVALID_CREDENTIAL' });
@@ -148,6 +224,29 @@ describe('ElevenLabs transcription', () => {
       ]),
     ).toEqual(['Gizmo', 'Open Whispr']);
     expect(elevenLabsKeyterms(Array.from({ length: 150 }, (_, i) => `term${i}`))).toHaveLength(100);
+  });
+
+  test('personal words win the 100 keyterms over shared ones', () => {
+    const personal = Array.from({ length: 80 }, (_, i) => `mine${i}`);
+    const shared = Array.from({ length: 60 }, (_, i) => `ours${i}`);
+    const route = {
+      providerId: 'elevenlabs',
+      endpoint: 'https://api.elevenlabs.io/v1',
+      modelId: 'scribe_v3',
+    };
+    const prompt = formatDictionaryPrompt([personal, shared], dictionaryPromptLimit(route), {
+      totalTerms: ELEVENLABS_MAX_KEYTERMS,
+    });
+    const terms = elevenLabsKeyterms(promptTerms(prompt, Number.MAX_SAFE_INTEGER));
+    expect(terms).toHaveLength(100);
+    expect(terms).toEqual(expect.arrayContaining(personal));
+    // 100 terms of 50 characters fit the prompt ElevenLabs gets, not the 900-char Whisper cap.
+    const long = Array.from({ length: 100 }, (_, i) => `${i}`.padStart(50, 'k'));
+    expect(
+      elevenLabsKeyterms(
+        promptTerms(formatDictionaryPrompt([long], dictionaryPromptLimit(route)), 1000),
+      ),
+    ).toHaveLength(100);
   });
 });
 
@@ -219,13 +318,35 @@ describe('ElevenLabs key check', () => {
     });
   });
 
-  test('another 400 or 422 is unverified, and 5xx gives no verdict', async () => {
+  test('any refusal naming the file means the key is good, whatever its wording', async () => {
+    expect(
+      await probe({ detail: { code: 'missing_input', param: 'file', message: 'Reworded.' } }, 400),
+    ).toEqual({ state: 'connected' });
+    expect(
+      await probe({ detail: [{ type: 'value_error', loc: ['body', 'file'], msg: 'x' }] }, 422),
+    ).toEqual({ state: 'connected' });
+  });
+
+  test('another 400 or 422 is ElevenLabs’ own error, and 5xx gives no verdict', async () => {
     expect(await probe({ detail: { param: 'model_id' } }, 422)).toEqual({
-      state: 'unverified',
+      state: 'failed',
       reason: 'status',
       status: 422,
     });
+    expect(await probe('not json', 400)).toEqual({
+      state: 'failed',
+      reason: 'status',
+      status: 400,
+    });
     expect(await probe({}, 503)).toEqual({ state: 'unverified', reason: 'status', status: 503 });
+  });
+
+  test('a failure reading the answer is no answer, not a verdict', async () => {
+    fetchMock.mockResolvedValueOnce(unreadable(400, new TypeError('Network request failed')));
+    expect(await checkProviderKey('elevenlabs', 'xi-key')).toEqual({
+      state: 'unverified',
+      reason: 'network',
+    });
   });
 });
 
