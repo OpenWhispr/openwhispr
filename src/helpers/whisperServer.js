@@ -1315,7 +1315,7 @@ class WhisperServerManager extends EventEmitter {
     const tempWavPath = path.join(tempDir, `whisper-output-${timestamp}.wav`);
 
     try {
-      fs.writeFileSync(tempInputPath, audioBuffer);
+      fs.writeFileSync(tempInputPath, audioBuffer, { mode: 0o600 });
       await convertToWav(tempInputPath, tempWavPath, { sampleRate: 16000, channels: 1 });
       return fs.readFileSync(tempWavPath);
     } finally {

@@ -10,7 +10,6 @@ const http = require("http");
 const debugLogger = require("./debugLogger");
 const { killProcess } = require("../utils/process");
 const { isPortAvailable } = require("../utils/serverUtils");
-const { getSafeTempDir } = require("./safeTempDir");
 const { app } = require("electron");
 const sidecarPidFile = require("./sidecarPidFile");
 const { BIN_SUBDIR: LLAMA_VULKAN_BIN_SUBDIR } = require("./llamaVulkanManager");
@@ -714,7 +713,9 @@ class LlamaServerManager {
         child = spawn(binaryPath, args, {
           stdio: ["ignore", "pipe", "pipe"],
           windowsHide: true,
-          cwd: getSafeTempDir(),
+          // ggml also loads backend libraries from the working directory, so it is the
+          // binary's own directory (as for whisper-server), never a shared temp dir.
+          cwd: path.dirname(binaryPath),
           env,
           detached: process.platform !== "win32",
         });
