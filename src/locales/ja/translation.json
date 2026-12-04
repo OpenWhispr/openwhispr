@@ -5500,6 +5500,7 @@
       "disconnectConfirm": "{{email}} を切断しますか？",
       "disconnectDescription": "このカレンダーからの会議メモは記録されなくなります。",
       "connectFailed": "接続に失敗しました",
+      "identityConflict": "このメールアドレスはこのデバイスですでに連携されています。元の Microsoft アカウントを選択するか、先に OpenWhispr でそのカレンダーの連携を解除してください。",
       "connectFailedDescription": "Microsoft Calendar への接続中にエラーが発生しました。もう一度お試しください。"
     },
     "appleCalendar": {

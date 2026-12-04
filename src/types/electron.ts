@@ -3998,6 +3998,8 @@ declare global {
         connected: boolean;
         accounts: Array<{ email: string }>;
         email: string | null;
+        // Main couldn't read the logins, so the list says nothing.
+        failed?: boolean;
       }>;
       gcalGetCalendars?: () => Promise<{ success: boolean; calendars: any[] }>;
       gcalSetCalendarSelection?: (
@@ -4380,6 +4382,8 @@ declare global {
       mcalGetConnectionStatus?: () => Promise<{
         connected: boolean;
         accounts: MicrosoftCalendarAccount[];
+        // Main couldn't read the logins, so the list says nothing.
+        failed?: boolean;
       }>;
       mcalSetPrimaryOnly?: (value: boolean) => Promise<{ success: boolean; error?: string }>;
       onMcalConnectionChanged?: (callback: (data: any) => void) => () => void;

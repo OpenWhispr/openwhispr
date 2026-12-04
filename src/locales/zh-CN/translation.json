@@ -5500,6 +5500,7 @@
       "disconnectConfirm": "断开 {{email}}？",
       "disconnectDescription": "将不再从此日历记录会议笔记。",
       "connectFailed": "连接失败",
+      "identityConflict": "此设备已连接该邮箱地址。请选择原来的 Microsoft 账户，或先在 OpenWhispr 中断开其日历连接。",
       "connectFailedDescription": "连接 Microsoft Calendar 时出错。请重试。"
     },
     "appleCalendar": {

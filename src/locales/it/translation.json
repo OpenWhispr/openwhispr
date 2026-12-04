@@ -5522,6 +5522,7 @@
       "disconnectConfirm": "Disconnettere {{email}}?",
       "disconnectDescription": "Le note delle riunioni non saranno più registrate da questo calendario.",
       "connectFailed": "Connessione non riuscita",
+      "identityConflict": "Questo indirizzo è già collegato su questo dispositivo. Scegli l’account Microsoft originale o scollega prima il suo calendario in OpenWhispr.",
       "connectFailedDescription": "Si è verificato un errore durante la connessione a Microsoft Calendar. Riprova."
     },
     "appleCalendar": {

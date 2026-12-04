@@ -5860,6 +5860,7 @@
       "disconnectConfirm": "{{email}} trennen?",
       "disconnectDescription": "Besprechungsnotizen werden von diesem Kalender nicht mehr aufgezeichnet.",
       "connectFailed": "Verbindung fehlgeschlagen",
+      "identityConflict": "Diese Adresse ist auf diesem Gerät bereits verbunden. Wähle das ursprüngliche Microsoft-Konto oder trenne zuerst dessen Kalender in OpenWhispr.",
       "connectFailedDescription": "Beim Verbinden mit Microsoft Calendar ist ein Fehler aufgetreten. Bitte versuche es erneut."
     },
     "appleCalendar": {

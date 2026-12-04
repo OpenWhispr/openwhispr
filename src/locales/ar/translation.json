@@ -783,6 +783,7 @@
       "disconnectConfirm": "هل تريد قطع اتصال {{email}}؟",
       "disconnectDescription": "لن يتم تسجيل ملاحظات الاجتماع من هذا التقويم بعد الآن.",
       "connectFailed": "فشل الاتصال",
+      "identityConflict": "هذا العنوان مرتبط بالفعل على هذا الجهاز. اختر حساب Microsoft الأصلي أو افصل تقويمه في OpenWhispr أولاً.",
       "connectFailedDescription": "حدث خطأ ما أثناء الاتصال بتقويم Microsoft. يرجى المحاولة مرة أخرى."
     },
     "appleCalendar": {

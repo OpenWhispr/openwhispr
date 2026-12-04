@@ -1278,6 +1278,7 @@ class IPCHandlers {
       if (scopeChanged) this._broadcastAccountScopedSettings();
       // As set-active-account-scope does: a connect can't outlive its account.
       this.connectorManager?.accountChanged();
+      if (scopeChanged) this._calendarAccountsChanged();
     }
     this.updateManager?.invalidatePolicy();
     const effectivePolicy = this.effectivePolicyManager?.invalidate();
@@ -1309,6 +1310,46 @@ class IPCHandlers {
         "Claiming signed-out private notes at sign-in failed",
         { error: error.message },
         "database"
+      );
+      return false;
+    }
+  }
+
+  // Google and Microsoft calendar logins are per account: the previous
+  // account's stop syncing and leave every window, and this one's take over.
+  // Apple Calendar is the device's and carries on.
+  _calendarAccountsChanged({ retryOnly = false } = {}) {
+    const managers = retryOnly
+      ? this._pendingCalendarReloads
+      : [this.googleCalendarManager, this.microsoftCalendarManager];
+    if (!managers?.length) return;
+    this._pendingCalendarReloads = [];
+    for (const manager of managers) {
+      try {
+        manager?.accountChanged?.();
+      } catch (error) {
+        this._pendingCalendarReloads.push(manager);
+        debugLogger.error(
+          "Switching calendar logins to the new account failed",
+          { error: error.message },
+          "calendar"
+        );
+      }
+    }
+  }
+
+  // A failed claim leaves the logins with the signed-out view and must not
+  // stop the sign-in that runs it.
+  _claimSignedOutCalendarLogins() {
+    try {
+      this._calendarClaimPending = false;
+      return this.databaseManager.claimSignedOutCalendarLogins() > 0;
+    } catch (error) {
+      this._calendarClaimPending = true;
+      debugLogger.error(
+        "Claiming signed-out calendar logins at sign-in failed",
+        { error: error.message },
+        "calendar"
       );
       return false;
     }
@@ -2246,8 +2287,18 @@ class IPCHandlers {
     )
       return;
     this._remoteCalendarsStarted = true;
-    this.googleCalendarManager?.start();
-    this.microsoftCalendarManager?.start();
+    for (const manager of [this.googleCalendarManager, this.microsoftCalendarManager]) {
+      try {
+        manager?.start();
+      } catch (error) {
+        // start records that sync is allowed before reading the login list.
+        // Retry through accountChanged so an intervening policy stop wins.
+        this._pendingCalendarReloads ??= [];
+        if (!this._pendingCalendarReloads.includes(manager))
+          this._pendingCalendarReloads.push(manager);
+        debugLogger.error("Starting calendar sync failed", { error: error.message }, "calendar");
+      }
+    }
   }
 
   startPolicyCalendars() {
@@ -4085,6 +4136,10 @@ class IPCHandlers {
               authGeneration: state.generation,
             }))
       ) {
+        // Retry only failed calendar work. Rebroadcasting the account scope
+        // here would make every window request it again on a persistent error.
+        const claimed = this._calendarClaimPending && this._claimSignedOutCalendarLogins();
+        this._calendarAccountsChanged({ retryOnly: !claimed });
         return { success: true };
       }
       const guest = accountId === null && !state.token;
@@ -4130,6 +4185,7 @@ class IPCHandlers {
       // After those two: they give the account the signed-out chats this moves
       // out of the stand-in along with the notes.
       const privateNotesClaimed = this._claimSignedOutPrivateNotes();
+      const calendarLoginsClaimed = this._claimSignedOutCalendarLogins();
       this.databaseManager.ensureAccountDefaultFolders();
       this._flushAccountRepairMirrors();
       // After the claims, so the new account's notes include the ones it took over.
@@ -4166,6 +4222,7 @@ class IPCHandlers {
       this._broadcastDatabaseAccountScope();
       if (accountChanged) this._broadcastAccountScopedSettings();
       this.connectorManager?.accountChanged();
+      this._calendarAccountsChanged({ retryOnly: !accountChanged && !calendarLoginsClaimed });
       void this.connectorManager?.notifyStatusChanged();
       void this.metaActivation?.flush();
       void this.productEvents?.flush();
@@ -4207,6 +4264,19 @@ class IPCHandlers {
           };
         }
         try {
+          // cleanup-app revokes the remaining logins after this account's
+          // rows are gone. Ordinary account deletion only removes them locally.
+          if (options?.erasingDevice === true) {
+            await this.googleCalendarManager?.revokeTokens(accountId);
+            const current = tokenStore.getState();
+            if (!current.token || current.generation !== expectedGeneration) {
+              return {
+                success: false,
+                code: "AUTH_CONTEXT_CHANGED",
+                error: "Authentication context changed during calendar cleanup",
+              };
+            }
+          }
           // Best effort; each revoke has a 5s deadline (connectorManager.js).
           // Erasing the device takes the calendar logins with it, so a grant
           // Gmail shares with a calendar is revoked too: cleanup-app runs
@@ -4222,6 +4292,7 @@ class IPCHandlers {
           } catch (error) {
             productEventsFailure = error;
           }
+          this._calendarAccountsChanged();
           this.audioStorageManager.deleteAudioForTranscriptions(result.deletedTranscriptionIds);
           this.metaActivation?.purge(accountId);
           this.notifyVectorChanges();
@@ -17335,7 +17406,7 @@ class IPCHandlers {
       try {
         return this.googleCalendarManager.getConnectionStatus();
       } catch (error) {
-        return { connected: false, email: null };
+        return { connected: false, accounts: [], email: null, failed: true };
       }
     });
 
@@ -17443,7 +17514,7 @@ class IPCHandlers {
           { error: error.message },
           "calendar"
         );
-        return { connected: false, accounts: [] };
+        return { connected: false, accounts: [], failed: true };
       }
     });
 

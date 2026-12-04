@@ -5500,6 +5500,7 @@
       "disconnectConfirm": "中斷 {{email}} 的連接？",
       "disconnectDescription": "將不再從此日曆記錄會議筆記。",
       "connectFailed": "連線失敗",
+      "identityConflict": "此裝置已連結這個電子郵件地址。請選擇原本的 Microsoft 帳戶，或先在 OpenWhispr 中解除其行事曆連結。",
       "connectFailedDescription": "連線 Microsoft Calendar 時發生錯誤。請再試一次。"
     },
     "appleCalendar": {
