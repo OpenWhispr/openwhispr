@@ -14,7 +14,7 @@ struct AutocorrectParameters {
   /// that has them only behind a held key.
   var accentSubstitution = 0.6
   /// A letter for one that sounds the same in the language (Spanish b for v, s for c).
-  var soundAlikeSubstitution = 1.8
+  var soundAlikeSubstitution = 1.4
   /// The Spanish h, which is silent, left out ("ito" for "hito").
   var missedSilentLetter = 1.2
   var transposition = 1.4
@@ -101,7 +101,7 @@ struct AutocorrectParameters {
       unknownWord = -8.5
       unknownName = -7.5
       rareRealWord = -5.5
-      rareRealWordLead = 2.5
+      rareRealWordLead = 1.6
       inflectedCeiling = language == .spanish ? -8.8 : -8.2
       if language == .spanish { otherFormMargin = 1.0 }
       return
@@ -502,8 +502,8 @@ final class Autocorrector {
     let pairs: [String]
     switch language {
     case .english, .german: pairs = []
-    case .spanish: pairs = ["bv", "cs", "sz", "cz", "gj", "sx", "iy", "ck", "kq"]
-    case .french: pairs = ["sx", "cs", "sz", "gj", "dt", "ck", "kq"]
+    case .spanish: pairs = ["bv", "cs", "sz", "cz", "gj", "sx", "iy", "ck", "kq", "mn"]
+    case .french: pairs = ["sx", "cs", "sz", "gj", "dt", "ck", "kq", "mn", "iy"]
     }
     var result = Set<UInt32>()
     for pair in pairs {

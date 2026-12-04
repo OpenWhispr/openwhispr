@@ -57,6 +57,15 @@ extension TypingTests {
     expect("qeu", "que", "creo")
     expect("graciss", "gracias", "muchas")
     expect("tiemop", "tiempo", "mucho")
+    // The same letters are a word only with their accent, whatever else is a slip away.
+    expect("epica", "épica", "una historia")
+    // Letters that sound alike, and the silent h.
+    expect("desicion", "decisión", "la")
+    expect("dirije", "dirige", "se")
+    expect("estremo", "extremo", "el")
+    expect("ito", "hito", "un")
+    // An accent that was typed is kept in the correction.
+    expect("crdó", "creó", "se")
     // Names and capitals stay.
     expect("Kowalczyk", "Kowalczyk", "el señor")
     expect("ONU", "ONU", "la")
@@ -87,6 +96,13 @@ extension TypingTests {
     expect("hommr", "homme", "l'")
     expect("ecole", "école", "l'")
     expect("un", "un", "d'")
+    // A word that is one with the apostrophe left out, when the sentence says so.
+    expect("quelle", "qu'elle", "je pense")
+    expect("quelle", "quelle", "à")
+    // An elision is typed with its apostrophe: a bare letter is left alone.
+    expect("M", "M", "le")
+    // Letters that sound alike.
+    expect("bijous", "bijoux", "des")
     // Slips.
     expect("maisno", "maison", "la")
     expect("bonjoir", "bonjour", "")
