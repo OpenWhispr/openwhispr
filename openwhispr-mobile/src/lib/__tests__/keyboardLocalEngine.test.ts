@@ -3,6 +3,8 @@ import {
   refreshKeyboardLocalEngine,
   subscribeKeyboardLocalEngine,
 } from '@/lib/keyboardLocalEngine';
+import { getPickedLocalModel } from '@/lib/inferenceRouting';
+import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
 
 jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
@@ -31,6 +33,20 @@ describe('keyboardLocalEngine', () => {
     expect(readKeyboardLocalEngine()).toEqual({ engine: 'parakeet', version: 'v2' });
     expect(listener).toHaveBeenCalledTimes(1);
     unsubscribe();
+  });
+
+  // Whisper is a handoff to the app, so this pick must reach the keyboard as Parakeet.
+  it('keeps a picked Parakeet v3 on auto-detect with Whisper base downloaded', async () => {
+    (getPickedLocalModel as jest.Mock).mockReturnValueOnce('parakeet-v3');
+    (getPreferredTranscriptionLanguages as jest.Mock).mockReturnValueOnce([]);
+    mockGetAvailability.mockResolvedValueOnce({
+      parakeetSupported: true,
+      parakeetV2Downloaded: true,
+      parakeetV3Downloaded: true,
+      whisperDownloaded: true,
+    });
+    await refreshKeyboardLocalEngine();
+    expect(readKeyboardLocalEngine()).toEqual({ engine: 'parakeet', version: 'v3' });
   });
 
   it('a failed availability read resolves to null', async () => {

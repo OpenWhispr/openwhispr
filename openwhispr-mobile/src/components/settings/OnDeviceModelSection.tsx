@@ -12,6 +12,7 @@ import { pickLocalModel } from '@/lib/workflowModeSwitch';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
 import {
   localModelCoversLanguages,
+  localModelTakesPick,
   selectLocalEngine,
   type LocalEngineAvailability,
 } from '@/services/transcription/localEngine';
@@ -74,8 +75,7 @@ export function OnDeviceModelSection({
   const languages = getPreferredTranscriptionLanguages();
   const catalog = getLocalModelCatalog(languages, availability);
   const usable = (key: LocalModelKey): boolean =>
-    !!catalog.find((entry) => entry.key === key)?.downloaded &&
-    localModelCoversLanguages(key, languages);
+    !!catalog.find((entry) => entry.key === key)?.downloaded && localModelTakesPick(key, languages);
   // A pick that is deleted or misses a language runs as Automatic, so show it that way.
   const effectivePick = picked && usable(picked) ? picked : undefined;
 

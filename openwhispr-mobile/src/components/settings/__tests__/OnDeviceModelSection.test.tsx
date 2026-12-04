@@ -113,3 +113,24 @@ it('says when the model Automatic falls back to misses the languages', async () 
     await screen.findByText(/Using Parakeet v3\. It doesn't cover your languages\./),
   ).toBeTruthy();
 });
+
+it('lets Parakeet v3 be picked on auto-detect, but not English-only v2', async () => {
+  mockLanguages = [];
+  mockAvailability = { ...mockAvailability, whisperDownloaded: true };
+  render(<OnDeviceModelSection scope="dictation" picked="parakeet-v3" />);
+  await screen.findByText('Parakeet v3');
+  expect(isSelected('Parakeet v3')).toBe(true);
+  expect(screen.getAllByText(/Doesn't cover your languages/)).toHaveLength(1);
+  fireEvent.press(screen.getByText('Parakeet v2'));
+  expect(mockPickLocalModel).not.toHaveBeenCalled();
+  fireEvent.press(screen.getByText('Parakeet v3'));
+  expect(mockPickLocalModel).toHaveBeenCalledWith('dictation', 'parakeet-v3');
+});
+
+it('keeps Automatic on Whisper base for auto-detect', async () => {
+  mockLanguages = [];
+  mockAvailability = { ...mockAvailability, whisperDownloaded: true };
+  render(<OnDeviceModelSection scope="dictation" picked={undefined} />);
+  expect(await screen.findByText(/Using Whisper base\./)).toBeTruthy();
+  expect(isSelected('Automatic')).toBe(true);
+});
