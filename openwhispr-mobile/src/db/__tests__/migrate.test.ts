@@ -259,6 +259,7 @@ describe('runMigrations — spaces', () => {
   it('does not assign legacy calendar connections to the next signed-in user', () => {
     raw.exec(`
       CREATE TABLE google_calendar_accounts (id INTEGER PRIMARY KEY, google_subject TEXT NOT NULL);
+      CREATE UNIQUE INDEX idx_google_calendar_accounts_subject ON google_calendar_accounts(google_subject);
       INSERT INTO google_calendar_accounts VALUES (1, 'old');
     `);
     const { runMigrations } = loadMigrate();
@@ -267,6 +268,16 @@ describe('runMigrations — spaces', () => {
     expect(raw.prepare('SELECT owner_user_id FROM google_calendar_accounts').get()).toEqual({
       owner_user_id: null,
     });
+    raw.exec("UPDATE google_calendar_accounts SET owner_user_id = 'first'");
+    raw.exec(
+      "INSERT INTO google_calendar_accounts (owner_user_id, google_subject) VALUES ('second', 'old')",
+    );
+    runMigrations();
+    expect(() =>
+      raw.exec(
+        "INSERT INTO google_calendar_accounts (owner_user_id, google_subject) VALUES ('second','old')",
+      ),
+    ).toThrow();
   });
 
   it('adds event type and transparency to stored calendar events, leaving old rows included', () => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { calendarOwnerUserId } from '@/lib/calendar/calendarAccountStatus';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useGoogleCalendarStore } from '@/store/useGoogleCalendarStore';
 
@@ -17,7 +18,7 @@ export function calendarCardDismissedKey(userId: string): string {
  * until both the accounts and the dismissal have been read, so the card never flashes.
  */
 export function useCalendarConnectCard(): { visible: boolean; dismiss: () => void } {
-  const userId = useAuthStore((state) => state.user?.id ?? null);
+  const userId = useAuthStore((state) => calendarOwnerUserId(state.user));
   const accountCount = useGoogleCalendarStore(
     (state) => state.accounts.filter((account) => account.ownerUserId === userId).length,
   );
@@ -28,6 +29,7 @@ export function useCalendarConnectCard(): { visible: boolean; dismiss: () => voi
   );
 
   useEffect(() => {
+    setAccountsRead(false);
     if (!userId || !CALENDAR_CONNECT_AVAILABLE) return;
     let cancelled = false;
     load()

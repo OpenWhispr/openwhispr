@@ -8,6 +8,7 @@ import { Popover, PopoverTrigger, PopoverContent } from "../ui/popover";
 import PersonAvatar from "../ui/PersonAvatar";
 import type { CalendarAttendee, CalendarEvent, LinkableCalendarEvent } from "../../types/calendar";
 import { getMeetingJoinUrl } from "../../helpers/meetingJoinUrl";
+import { mobileGoogleEventId } from "../../helpers/calendarNoteLink";
 import { useUiLocale } from "../../hooks/useUiLocale";
 import { syncSessionExpectedCountFromParticipants } from "../../stores/meetingRecordingStore";
 import { markNoteEdited } from "../../stores/noteStore";
@@ -72,15 +73,20 @@ export default function NoteParticipants({
   const viewRef = useRef(view);
   const [events, setEvents] = useState<LinkableCalendarEvent[] | null>(null);
   const [eventsFailed, setEventsFailed] = useState(false);
-  const [localLinkedId, setLocalLinkedId] = useState(linkedEventId || null);
+  const mobileId = mobileGoogleEventId(linkedEventId);
+  const eventId = mobileId || linkedEventId || null;
+  const eventProvider = mobileId ? "google" : null;
+  const [localLinkedId, setLocalLinkedId] = useState(eventId);
+  const [localLinkedProvider, setLocalLinkedProvider] = useState<string | null>(eventProvider);
 
   useEffect(() => {
     setLocalParticipants(participants);
   }, [participants]);
 
   useEffect(() => {
-    setLocalLinkedId(linkedEventId || null);
-  }, [linkedEventId]);
+    setLocalLinkedId(eventId);
+    setLocalLinkedProvider(eventProvider);
+  }, [eventId, eventProvider]);
 
   useEffect(() => {
     viewRef.current = view;
@@ -134,7 +140,12 @@ export default function NoteParticipants({
     (event: LinkableCalendarEvent) => {
       setView("people");
       // Re-picking the linked event must not re-add guests the user removed.
-      if (event.id === localLinkedId) return;
+      if (
+        event.id === localLinkedId &&
+        (!localLinkedProvider || event.provider === localLinkedProvider)
+      ) {
+        return;
+      }
       // Switching events swaps the previous event's guests for this one's.
       const kept = localLinkedId
         ? removeEventAttendees(localParticipants, localLinkedId)
@@ -145,9 +156,10 @@ export default function NoteParticipants({
       const merged = mergeEventAttendees(kept, guests, event.id);
       setLocalParticipants(merged);
       setLocalLinkedId(event.id);
+      setLocalLinkedProvider(event.provider ?? null);
       saveParticipants(merged, { calendar_event_id: event.id });
     },
-    [localLinkedId, localParticipants, ownedByUser, saveParticipants]
+    [localLinkedId, localLinkedProvider, localParticipants, ownedByUser, saveParticipants]
   );
 
   const unlinkEvent = useCallback(() => {
@@ -157,13 +169,21 @@ export default function NoteParticipants({
       : localParticipants;
     setLocalParticipants(kept);
     setLocalLinkedId(null);
+    setLocalLinkedProvider(null);
     // "" (not NULL) so the unlink syncs: the cloud keeps a NULL as "unchanged".
     saveParticipants(kept, { calendar_event_id: "" });
   }, [localLinkedId, localParticipants, saveParticipants]);
 
   const resolvedEvent: (CalendarEvent & { calendar_color?: string | null }) | null = localLinkedId
-    ? (events?.find((event) => event.id === localLinkedId) ??
-      (linkedEvent?.id === localLinkedId ? linkedEvent : null))
+    ? (events?.find(
+        (event) =>
+          event.id === localLinkedId &&
+          (!localLinkedProvider || event.provider === localLinkedProvider)
+      ) ??
+      (linkedEvent?.id === localLinkedId &&
+      (!localLinkedProvider || linkedEvent.provider === localLinkedProvider)
+        ? linkedEvent
+        : null))
     : null;
   const joinUrl = getMeetingJoinUrl(resolvedEvent);
   const calendarUrl =
@@ -295,6 +315,7 @@ export default function NoteParticipants({
             calendarConnected={calendarConnected}
             noteDay={noteDay}
             linkedEventId={localLinkedId}
+            linkedEventProvider={localLinkedProvider}
             onSelect={linkEvent}
             onRemove={unlinkEvent}
             onBack={() => setView("people")}

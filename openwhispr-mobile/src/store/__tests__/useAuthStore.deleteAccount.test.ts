@@ -1,6 +1,10 @@
 const mockDeleteAccountApi = jest.fn();
 const mockSignOutApi = jest.fn();
 const mockClearProviderCredentials = jest.fn();
+const mockClearCalendars = jest.fn();
+jest.mock('@/services/calendar/GoogleCalendarService', () => ({
+  clearOwnedGoogleCalendars: (id: string) => mockClearCalendars(id),
+}));
 
 jest.mock('@/lib/authClient', () => ({
   getStoredSession: jest.fn(),
@@ -63,6 +67,7 @@ beforeEach(() => {
 
 it('erases provider keys once the account is deleted', async () => {
   await useAuthStore.getState().deleteAccount();
+  expect(mockClearCalendars).toHaveBeenCalledWith(member.id);
   expect(mockClearProviderCredentials).toHaveBeenCalledTimes(1);
   expect(mockDeleteAccountApi.mock.invocationCallOrder[0]).toBeLessThan(
     mockClearProviderCredentials.mock.invocationCallOrder[0],
@@ -73,6 +78,7 @@ it('erases provider keys once the account is deleted', async () => {
 it('keeps provider keys when the account could not be deleted', async () => {
   mockDeleteAccountApi.mockRejectedValue(new Error('Network request failed'));
   await expect(useAuthStore.getState().deleteAccount()).rejects.toThrow('Network request failed');
+  expect(mockClearCalendars).not.toHaveBeenCalled();
   expect(mockClearProviderCredentials).not.toHaveBeenCalled();
   expect(useAuthStore.getState()).toMatchObject({
     user: member,

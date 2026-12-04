@@ -87,6 +87,7 @@ import {
   showAccountRequiredAlert,
 } from '@/lib/accountAccess';
 import { promptLocalModelFallback } from '@/lib/privateMode';
+import { calendarOwnerUserId } from '@/lib/calendar/calendarAccountStatus';
 import {
   getLocalReasoningReadiness,
   getLocalReasoningUnavailableMessage,
@@ -524,8 +525,9 @@ export default function NoteEditorScreen({
       note.spaceId == null || noteSpace?.kind === 'private',
       hasTranscriptSegments,
     );
+  const calendarOwnerId = calendarOwnerUserId(user);
   const linkedEvent = useMemo(() => {
-    if (!isUnrecordedMeeting || !user?.id) return null;
+    if (!isUnrecordedMeeting || !calendarOwnerId) return null;
     try {
       return findTodaysLinkedEvent(
         note?.calendarEventId ?? null,
@@ -535,7 +537,7 @@ export default function NoteEditorScreen({
     } catch {
       return null;
     }
-  }, [isUnrecordedMeeting, note?.calendarEventId, user?.id]);
+  }, [calendarOwnerId, isUnrecordedMeeting, note?.calendarEventId]);
   const meetingAttendeeChips = useMemo(() => getHumanParticipants(attendees), [attendees]);
   const recordMeeting = useCallback((): void => {
     router.push(`/(tabs)/(notes)/meeting-record?noteId=${noteId}` as Href);

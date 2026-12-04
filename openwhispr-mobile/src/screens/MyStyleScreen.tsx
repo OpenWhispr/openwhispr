@@ -10,6 +10,7 @@ import { DictionaryArt, SnippetsArt, StyleArt } from '@/components/features/mySt
 import { useDictionaryStore } from '@/store/useDictionaryStore';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
 import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
+import { hasOpenWhisprKeyboard } from '@/lib/keyboardPlatform';
 import { isMovedToSharedList } from '@/lib/sharedDictionaryHints';
 import { useConfigStore } from '@/store/useConfigStore';
 import { DEFAULT_KEYBOARD_TONE, toneLabel } from '@/lib/keyboardTone';
@@ -127,14 +128,16 @@ export default function MyStyleScreen() {
               art={<SnippetsArt />}
               href="/(tabs)/(dictionary)/snippets"
             />
-            <StyleCard
-              testID="my-style-style"
-              title="Style"
-              detail={toneLabel(tone)}
-              description="Choose how you sound"
-              art={<StyleArt />}
-              href="/(tabs)/(dictionary)/style"
-            />
+            {hasOpenWhisprKeyboard() ? (
+              <StyleCard
+                testID="my-style-style"
+                title="Style"
+                detail={toneLabel(tone)}
+                description="Choose how you sound"
+                art={<StyleArt />}
+                href="/(tabs)/(dictionary)/style"
+              />
+            ) : null}
           </View>
         </View>
       </ScrollView>

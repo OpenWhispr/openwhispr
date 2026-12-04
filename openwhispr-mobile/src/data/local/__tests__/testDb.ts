@@ -178,6 +178,7 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       google_subject TEXT NOT NULL,
       owner_user_id TEXT,
+      credential_ref TEXT,
       email TEXT,
       display_name TEXT,
       granted_scopes TEXT,
@@ -240,8 +241,8 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
     CREATE INDEX idx_speaker_profiles_email
       ON speaker_profiles(email)
       WHERE email IS NOT NULL;
-    CREATE UNIQUE INDEX idx_google_calendar_accounts_subject
-      ON google_calendar_accounts(google_subject);
+    CREATE UNIQUE INDEX idx_google_calendar_accounts_owner_subject
+      ON google_calendar_accounts(owner_user_id, google_subject);
     CREATE UNIQUE INDEX idx_google_calendars_account_calendar
       ON google_calendars(account_id, google_calendar_id);
     CREATE INDEX idx_google_calendars_account_selected

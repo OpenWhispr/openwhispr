@@ -1,23 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, Linking, Platform, View } from 'react-native';
+import { AppState, Linking, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { Button } from '@/components/ui/Button';
 import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
+import { hasOpenWhisprKeyboard } from '@/lib/keyboardPlatform';
 import { isKeyboardInstalled } from '@/lib/keyboardInstallation';
 import { safeHaptics } from '@/lib/utils';
 import { CARD_SHADOW } from '@/components/ui/cardShadow';
 
+export { hasOpenWhisprKeyboard };
+
 // The steps on OpenWhispr's own page in Settings, which the button opens (as in onboarding).
 const STEPS = ['Tap Keyboards', 'Enable OpenWhispr', 'Allow Full Access'] as const;
-
-/**
- * Whether this platform has an OpenWhispr keyboard to dictate in. Only iOS does; elsewhere the
- * Dictation tab records in the app.
- */
-export function hasOpenWhisprKeyboard(): boolean {
-  return Platform.OS === 'ios';
-}
 
 /**
  * Whether there's nothing left to set up: on iOS, whether the OpenWhispr keyboard has been

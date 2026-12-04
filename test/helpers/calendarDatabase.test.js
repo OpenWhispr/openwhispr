@@ -148,6 +148,42 @@ function restEvent(provider, calendarId, id, overrides = {}) {
   };
 }
 
+test("synced mobile links resolve to Google instances without losing link metadata", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const id = "series_20260722T100000Z";
+  const next = "series_20260723T100000Z";
+  const mobileLink = (eventId) =>
+    JSON.stringify({
+      provider: "google_calendar",
+      calendarId: "cal",
+      eventId,
+      iCalUID: "series",
+    });
+  db.upsertCalendarEvents([
+    restEvent("google", "cal", id),
+    restEvent("google", "cal", next),
+    restEvent("microsoft", "ms", "other"),
+  ]);
+  const note = db.saveNote("From mobile", "", "meeting").note;
+  db.updateNote(note.id, { calendar_event_id: mobileLink(id) });
+  const resumed = db.createMeetingNoteForNotification({ title: "Meeting", eventId: id });
+  assert.equal(resumed.created, false);
+  assert.equal(resumed.note.id, note.id);
+  assert.equal(resumed.note.calendar_event_id, mobileLink(id));
+  assert.equal(db.getOwnNoteByCalendarEventId(next), null);
+  assert.equal(db.getCalendarEventById(mobileLink(id)).id, id);
+  assert.equal(db.getCalendarEventById(mobileLink("other")), null);
+  assert.equal(db.getCalendarEventById("{broken"), null);
+  db.upsertCalendarEvents([restEvent("microsoft", "ms", id)]);
+  assert.equal(db.getOwnNoteByCalendarEventId(id, { provider: "google" }).id, note.id);
+  assert.equal(db.getOwnNoteByCalendarEventId(id, { provider: "microsoft" }), null);
+  db.removeStaleCalendarEvents("google", "cal", []);
+  assert.equal(db.getCalendarEventById(mobileLink(id)).attendees_omitted, 1);
+  assert.equal(db.getCalendarEventById(next), null);
+  db.db.close();
+});
+
 test("full-sync prune drops stale events but keeps fresh, note-linked, and other-scope rows", (t) => {
   const db = createDb(t);
   if (!db) return;

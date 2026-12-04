@@ -256,6 +256,7 @@ export const googleCalendarAccounts = sqliteTable(
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
     googleSubject: text('google_subject').notNull(),
+    credentialRef: text('credential_ref'),
     ownerUserId: text('owner_user_id'),
     email: text('email'),
     displayName: text('display_name'),
@@ -270,7 +271,12 @@ export const googleCalendarAccounts = sqliteTable(
     createdAt: text('created_at').default(sql`(datetime('now'))`),
     updatedAt: text('updated_at').default(sql`(datetime('now'))`),
   },
-  (table) => [uniqueIndex('idx_google_calendar_accounts_subject').on(table.googleSubject)],
+  (table) => [
+    uniqueIndex('idx_google_calendar_accounts_owner_subject').on(
+      table.ownerUserId,
+      table.googleSubject,
+    ),
+  ],
 );
 
 export const googleCalendars = sqliteTable(

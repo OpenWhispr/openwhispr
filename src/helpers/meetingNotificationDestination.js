@@ -96,10 +96,11 @@ function describeMeetingNote(db, note) {
 function meetingDestinationContext(db, owner, recent) {
   const context = listMeetingDestinations(db);
   const eventId = notificationCalendarEventId(owner);
+  const provider = owner.detection?.event?.provider ?? null;
   const note = owner.committedNoteId
     ? db.getNote(owner.committedNoteId)
     : eventId
-      ? db.getOwnNoteByCalendarEventId(eventId, { throwOnError: true })
+      ? db.getOwnNoteByCalendarEventId(eventId, { throwOnError: true, provider })
       : null;
   const existingNote = describeMeetingNote(db, note);
   if ((note || owner.committedNoteId) && !existingNote)

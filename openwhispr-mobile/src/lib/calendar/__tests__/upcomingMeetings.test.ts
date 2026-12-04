@@ -23,6 +23,7 @@ const account = (overrides: Partial<GoogleCalendarAccount> = {}): GoogleCalendar
   ({
     id: 1,
     ownerUserId: 'user-1',
+    credentialRef: null,
     googleSubject: `sub-${overrides.id ?? 1}`,
     status: 'connected',
     ...overrides,
@@ -387,6 +388,27 @@ describe('finding the note taken for a meeting', () => {
     const find = createMeetingNoteFinder(notes, [onFirst, onSecond]);
     expect(find(onFirst)).toBe(40);
     expect(find(onSecond)).toBe(40);
+  });
+
+  it('reopens a desktop note across copies without treating it as a mobile recording placeholder', () => {
+    const link = onSecond.googleEventId;
+    const later = { ...onFirst, googleEventId: 'next-instance', startAt: at(14) };
+    const find = createMeetingNoteFinder(
+      [{ id: 40, calendarEventId: link }],
+      [onFirst, onSecond, later],
+    );
+    expect(find(onFirst)).toBe(40);
+    expect(find(onSecond)).toBe(40);
+    expect(find(later)).toBeNull();
+    expect(calendarEventKeyFromNote(link)).toBeNull();
+  });
+
+  it('does not guess when different meetings have the same plain desktop ID', () => {
+    const link = onFirst.googleEventId;
+    const other = { ...onSecond, googleEventId: link, iCalUID: 'different' };
+    const find = createMeetingNoteFinder([{ id: 40, calendarEventId: link }], [onFirst, other]);
+    expect(find(onFirst)).toBeNull();
+    expect(find(other)).toBeNull();
   });
 
   it('finds it when the copy it was made from is no longer stored, by its shared event id', () => {

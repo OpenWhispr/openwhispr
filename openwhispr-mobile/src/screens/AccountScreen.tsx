@@ -25,6 +25,7 @@ import { confirmAccountDeletion, confirmDestructive } from '@/lib/alerts';
 import { safeHaptics } from '@/lib/utils';
 import { iosColor } from '@/config/colors';
 import { getAccountDisplay } from '@/lib/accountDisplay';
+import { calendarOwnerUserId } from '@/lib/calendar/calendarAccountStatus';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { useAffiliateStore } from '@/store/useAffiliateStore';
 import { getAffiliateClientConfig } from '@/lib/affiliateLink';
@@ -393,7 +394,7 @@ export default function AccountScreen() {
           />
         </SettingsSection>
 
-        {user && SHOW_GOOGLE_CALENDAR_INTEGRATION ? (
+        {calendarOwnerUserId(user) && SHOW_GOOGLE_CALENDAR_INTEGRATION ? (
           <SettingsSection title="Integrations">
             <SettingsRow
               iconStyle="line"
