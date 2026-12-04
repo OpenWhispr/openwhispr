@@ -193,6 +193,7 @@ export function withoutHiddenCharacters(text) {
 
 /** @param {string} text */
 export function singleLine(text) {
+  if (typeof text !== "string") return text;
   return text.replace(/[\r\n\u{2028}\u{2029}]+/gu, " ");
 }
 

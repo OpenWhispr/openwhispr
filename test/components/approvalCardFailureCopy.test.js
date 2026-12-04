@@ -144,7 +144,7 @@ test("a Gmail card speaks Gmail: its failures, a bad address, and where to check
   );
   assert.match(
     badAddress,
-    /<p id="[^"]+"[^>]*>Josh &lt;josh@acme\.test&gt; isn&#x27;t a full email address like name@example\.com\.</
+    /<p id="[^"]+"[^>]*><bdi dir="ltr">Josh &lt;josh@acme\.test&gt;<\/bdi> isn&#x27;t a full email address like name@example\.com\.</
   );
   assert.match(
     badAddress,

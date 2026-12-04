@@ -272,3 +272,175 @@ test("Cc stays out of the way unless the email has one", async (t) => {
   assert.ok(field(container, "toLabel"));
   assert.equal(field(container, "ccLabel"), null);
 });
+
+test("dragged text is cleaned in place, blur reconciles raw edits, and empty pastes avoid insertText", async (t) => {
+  const { container, patches } = await mountEditor(t);
+  const subject = field(container, "subjectLabel");
+  const commands = [];
+  const selections = [];
+  subject.setSelectionRange = (start, end, direction) => {
+    subject.selectionStart = start;
+    subject.selectionEnd = end;
+    subject.selectionDirection = direction ?? "none";
+    selections.push([start, end, direction]);
+  };
+  let commandResult = true;
+  subject.ownerDocument.execCommand = (command, _, text) => {
+    commands.push([command, text]);
+    if (!commandResult) return false;
+    const { value, selectionStart, selectionEnd } = subject;
+    const inserted = command === "delete" ? "" : text;
+    type(subject, value.slice(0, selectionStart) + inserted + value.slice(selectionEnd));
+    subject.selectionStart = subject.selectionEnd = selectionStart + inserted.length;
+    return true;
+  };
+
+  // Drag-and-drop via beforeinput(insertFromDrop) cleans hidden characters
+  // from both event.data and event.dataTransfer.
+  subject.selectionStart = 0;
+  subject.selectionEnd = subject.value.length;
+  const dropData = {
+    type: "beforeinput",
+    inputType: "insertFromDrop",
+    cancelable: true,
+    data: "Plan\u200B\r\nnow",
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+  };
+  await React.act(async () => subject.dispatchEvent(dropData));
+  assert.equal(dropData.defaultPrevented, true);
+  assert.equal(subject.value, "Plan now");
+  assert.deepEqual(patches.at(-1), { subject: "Plan now" });
+
+  subject.selectionStart = subject.selectionEnd = subject.value.length;
+  const dropTransfer = {
+    type: "beforeinput",
+    inputType: "insertFromDrop",
+    cancelable: true,
+    data: null,
+    dataTransfer: { getData: (format) => (format === "text/plain" ? "!\u2060" : "") },
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+  };
+  await React.act(async () => subject.dispatchEvent(dropTransfer));
+  assert.equal(dropTransfer.defaultPrevented, true);
+  assert.equal(subject.value, "Plan now!");
+
+  const cleanDrop = {
+    type: "beforeinput",
+    inputType: "insertFromDrop",
+    cancelable: true,
+    data: " ok",
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+  };
+  await React.act(async () => subject.dispatchEvent(cleanDrop));
+  assert.equal(cleanDrop.defaultPrevented, undefined);
+
+  // Empty-after-cleaning paste on a collapsed selection prevents default
+  // without calling execCommand.
+  commands.length = 0;
+  subject.selectionStart = subject.selectionEnd = subject.value.length;
+  const collapsedEmpty = {
+    type: "paste",
+    bubbles: true,
+    cancelBubble: false,
+    clipboardData: { getData: (format) => (format === "text/plain" ? "\u200B" : "") },
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    stopPropagation() {
+      this.cancelBubble = true;
+    },
+  };
+  await React.act(async () => subject.dispatchEvent(collapsedEmpty));
+  assert.equal(collapsedEmpty.defaultPrevented, true);
+  assert.deepEqual(commands, []);
+
+  // On a non-collapsed selection, empty-after-cleaning paste uses delete.
+  subject.selectionStart = 4;
+  subject.selectionEnd = subject.value.length;
+  const rangedEmpty = {
+    type: "paste",
+    bubbles: true,
+    cancelBubble: false,
+    clipboardData: { getData: (format) => (format === "text/plain" ? "\u200B" : "") },
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    stopPropagation() {
+      this.cancelBubble = true;
+    },
+  };
+  await React.act(async () => subject.dispatchEvent(rangedEmpty));
+  assert.equal(rangedEmpty.defaultPrevented, true);
+  assert.deepEqual(commands, [["delete", undefined]]);
+  assert.equal(subject.value, "Plan");
+
+  // Failed execCommand restores selectionStart, selectionEnd and direction.
+  commandResult = false;
+  selections.length = 0;
+  subject.selectionStart = 1;
+  subject.selectionEnd = 3;
+  subject.selectionDirection = "backward";
+  const failedPaste = {
+    type: "paste",
+    bubbles: true,
+    cancelBubble: false,
+    clipboardData: { getData: (format) => (format === "text/plain" ? "x\u200B" : "") },
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    stopPropagation() {
+      this.cancelBubble = true;
+    },
+  };
+  await React.act(async () => subject.dispatchEvent(failedPaste));
+  assert.equal(failedPaste.defaultPrevented, undefined);
+  assert.deepEqual(selections.at(-1), [1, 3, "backward"]);
+
+  // Blur clears any raw local edit buffer so the field shows what Send sends.
+  await React.act(async () => type(subject, "Hello\u200B team"));
+  assert.equal(subject.value, "Hello\u200B team");
+  await React.act(async () =>
+    subject.dispatchEvent({
+      type: "focusout",
+      bubbles: true,
+      cancelBubble: false,
+      preventDefault() {},
+      stopPropagation() {
+        this.cancelBubble = true;
+      },
+    })
+  );
+  assert.equal(subject.value, "Hello team");
+});
+
+test("blocked mixed-direction or invalid addresses are never listed under Sends to", async (t) => {
+  const { container } = await mountEditor(t, { ...FIELDS, to: ["josh@acme.test"], cc: [] });
+  const to = field(container, "toLabel");
+  const sendsToParagraph = () =>
+    findElement(
+      container,
+      (element) =>
+        element.tagName === "P" && element.textContent.includes("connectors.approval.email.sendsTo")
+    );
+
+  // Only a mixed-direction address: no "Sends to" row at all.
+  await React.act(async () => type(to, "\u05D3\u05E0\u05D9@example.com"));
+  assert.equal(sendsToParagraph(), null);
+
+  // Only an invalid address inside angle brackets: no "Sends to" row.
+  await React.act(async () => type(to, "Josh <not-an-email>"));
+  assert.equal(sendsToParagraph(), null);
+
+  // Mixed with a valid address: "Sends to" lists only the sendable one.
+  await React.act(async () => type(to, "josh@acme.test, \u05D3\u05E0\u05D9@example.com"));
+  const resolved = sendsToParagraph();
+  assert.ok(resolved);
+  assert.match(resolved.textContent, /josh@acme\.test/);
+  assert.doesNotMatch(resolved.textContent, /\u05D3\u05E0\u05D9@example\.com/);
+});

@@ -1,6 +1,10 @@
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { recipientLabel, RIGHT_TO_LEFT } from "../../helpers/connectors/emailCompose";
+import {
+  isValidEmailAddress,
+  recipientLabel,
+  RIGHT_TO_LEFT,
+} from "../../helpers/connectors/emailCompose";
 import { useApprovalText } from "./useApprovalText";
 import { singleLineOutgoingText } from "../../helpers/connectors/outgoingText";
 import {
@@ -173,6 +177,7 @@ function RecipientEditor({
   const [text, setText] = useState(() =>
     addresses.join(addresses.some((address) => RIGHT_TO_LEFT.test(address)) ? "\n" : ", ")
   );
+  const sendable = addresses.filter(isValidEmailAddress);
   return (
     <>
       <HeaderRow label={label}>
@@ -191,11 +196,12 @@ function RecipientEditor({
           }}
         />
       </HeaderRow>
-      {(text.includes("<") ||
-        RIGHT_TO_LEFT.test(text) ||
-        addresses.some((address) => recipientLabel(address) !== address)) && (
-        <ResolvedAddresses addresses={addresses} />
-      )}
+      {sendable.length > 0 &&
+        (text.includes("<") ||
+          RIGHT_TO_LEFT.test(text) ||
+          sendable.some((address) => recipientLabel(address) !== address)) && (
+          <ResolvedAddresses addresses={sendable} />
+        )}
     </>
   );
 }
@@ -241,9 +247,7 @@ function EmailFieldsEditor({
           type="text"
           className={cn(INLINE_FIELD, "font-medium")}
           dir="auto"
-          value={subject.value}
-          onChange={subject.onChange}
-          onPaste={subject.onPaste}
+          {...subject}
         />
       </HeaderRow>
     </>

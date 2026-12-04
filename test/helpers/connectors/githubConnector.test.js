@@ -1224,21 +1224,40 @@ test("an exact repository label keeps its identity and is distinguishable on the
     await connector.commit("create_issue", issue.payload, {}, BOUND);
     assert.deepEqual(hits(github, CREATE)[0].json.labels, [label]);
   }
+
+  // Kept shaping characters (like emoji VS16) stay intact while dropped or
+  // line-breaking characters are spelled out.
+  const shaped = "\u2764\uFE0F bug\u200B";
+  const multiline = "a\r\n b";
+  const { connector } = await setupGithub({
+    [LABELS]: [json([{ name: shaped }, { name: multiline }])],
+  });
+  const issue = await prepareIssue(connector, { labels: [shaped, multiline] });
+  assert.deepEqual(issue.preview.notes[0], {
+    key: "connectors.approval.issue.notes.labels",
+    values: { labels: "\u2764\uFE0F bug[U+200B], a[U+000D][U+000A] b" },
+  });
 });
 
 test("a partial label list cannot rule out an exact match beyond the last page", async () => {
   const page = json([{ name: "frontend" }], 200, {
     link: '<https://api.github.com/repos/acme/api/labels?per_page=100&page=2>; rel="next"',
   });
-  const { connector, github } = await setupGithub({ [LABELS]: [page] });
-  const prepared = await connector.prepare(
-    "create_issue",
-    { repo: "acme/api", title: "Refresh", labels: ["front\u00ADend"] },
-    BOUND
-  );
-  assert.equal(prepared.status, "needs_clarification");
-  assert.match(prepared.message, /front\[U\+00AD\]end/);
-  assert.equal(writes(github).length, 0);
+  for (const [label, expected] of [
+    ["front\u00ADend", /front\[U\+00AD\]end/],
+    ["front\nend", /front\[U\+000A\]end/],
+    ["front\u2028end", /front\[U\+2028\]end/],
+  ]) {
+    const { connector, github } = await setupGithub({ [LABELS]: [page] });
+    const prepared = await connector.prepare(
+      "create_issue",
+      { repo: "acme/api", title: "Refresh", labels: [label] },
+      BOUND
+    );
+    assert.equal(prepared.status, "needs_clarification", JSON.stringify(label));
+    assert.match(prepared.message, expected);
+    assert.equal(writes(github).length, 0);
+  }
 });
 
 test("two requests for the same label after cleanup only add it once", async () => {

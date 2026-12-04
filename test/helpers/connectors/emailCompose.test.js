@@ -270,6 +270,8 @@ test("addresses that could disguise the recipient or carry URL junk are refused"
     "alice@corp\u200C.com", // zero-width non-joiner
     "a\uFE0Fb@corp.com", // variation selector
     "a\u00ADb@corp.com", // soft hyphen
+    "a\uFFFCb@corp.com", // object replacement character
+    "a@corp\uFFFC.com",
     "a@example.123", // no domain has an all-numeric top level
     "a@0x7f.01", // the URL parser reads it as 127.0.0.1
     "a@0x7f.0x1",
@@ -286,6 +288,9 @@ test("a right-to-left local part needs an address that is right-to-left througho
     "\u05DE\u05E9\u05EA\u05DE\u05E9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC",
     "\u05D3\u05E0\u05D9.\u05DB\u05D4\u05DF+1@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05E7\u05D5\u05DD",
     "\u0645\u0650\u062B\u0627\u0644_\u0661@\u0628\u0631\u064A\u062F.\u0645\u062B\u0627\u0644.\u0645\u0635\u0631",
+    // Trailing combining marks (Arabic harakat, Hebrew niqqud) attach to the final RTL letter.
+    "\u0645\u0650\u062B\u0627\u0644@\u0628\u0631\u064A\u062F.\u0645\u0650\u0635\u0652\u0631\u0650",
+    "\u05D3\u05BC\u05B8\u05E0\u05B4\u05D9@\u05D3\u05BC\u05D5\u05BC\u05D2\u05B0\u05DE\u05B8\u05D4.\u05D9\u05B4\u05E9\u05C2\u05B0\u05E8\u05B8\u05D0\u05B5\u05DC\u05B4",
     // Digits and punctuation inside, between right-to-left letters.
     "\u05D3\u05E0\u05D9-12.\u05DB\u05D4\u05DF@\u05D3\u05D5\u05D2\u05DE\u05D4-2.\u05D9\u05E9\u05E8\u05D0\u05DC",
     // A left-to-right local part stays valid on a right-to-left label.
@@ -319,6 +324,7 @@ test("a right-to-left local part needs an address that is right-to-left througho
     // stray 1.
     "1\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC",
     "\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC1",
+    "\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC1\u05B0",
     "12-\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC",
     "!\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC",
     "\u05D3\u05E0\u05D9_@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC1",

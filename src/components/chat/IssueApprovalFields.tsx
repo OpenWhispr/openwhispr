@@ -87,9 +87,7 @@ function IssueFieldsLayout({
           type="text"
           className={INLINE_TITLE_FIELD}
           dir="auto"
-          value={title.value}
-          onChange={title.onChange}
-          onPaste={title.onPaste}
+          {...title}
         />
       )}
       <textarea
@@ -99,9 +97,7 @@ function IssueFieldsLayout({
         {...description(bodyInvalid)}
         className={INLINE_TEXT_FIELD}
         dir="auto"
-        value={body.value}
-        onChange={body.onChange}
-        onPaste={body.onPaste}
+        {...body}
       />
     </div>
   );

@@ -358,3 +358,163 @@ test("partial date edits keep their marks, and Send commits the cleaned text", a
   assert.equal(calls.commit[0].edits.subject, "Cooperation meeting");
   assert.equal(calls.commit[0].edits.body, date.replace("3", "4"));
 });
+
+test("a paste that changes surrounding marks replaces only the minimal span and restores the caret", async (t) => {
+  const { container, draftFields } = await mountEmailCard(t);
+  const body = field(container, "bodyLabel");
+  const initial = "Line 1\n\u05E9\u05DC\u05D5\u05DD 12\u200F/05\nLine 3";
+  await React.act(async () => type(body, initial));
+
+  let selectedAll = false;
+  const selections = [];
+  const insertions = [];
+  body.select = () => {
+    selectedAll = true;
+    body.selectionStart = 0;
+    body.selectionEnd = body.value.length;
+  };
+  body.setSelectionRange = (start, end, direction) => {
+    body.selectionStart = start;
+    body.selectionEnd = end;
+    body.selectionDirection = direction ?? "none";
+    selections.push([start, end]);
+  };
+  body.ownerDocument.execCommand = (command, _, text) => {
+    insertions.push([command, text, body.selectionStart, body.selectionEnd]);
+    const { value, selectionStart, selectionEnd } = body;
+    const inserted = command === "delete" ? "" : text;
+    type(body, value.slice(0, selectionStart) + inserted + value.slice(selectionEnd));
+    body.selectionStart = body.selectionEnd = selectionStart + inserted.length;
+    return true;
+  };
+
+  // Replace the Hebrew word on line 2 with "hello": the RLM after "12" on
+  // line 2 is now dropped, while line 1 and line 3 stay untouched.
+  body.selectionStart = 7;
+  body.selectionEnd = 11;
+  const paste = {
+    type: "paste",
+    bubbles: true,
+    cancelBubble: false,
+    clipboardData: { getData: (format) => (format === "text/plain" ? "hello" : "") },
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    stopPropagation() {
+      this.cancelBubble = true;
+    },
+  };
+  await React.act(async () => body.dispatchEvent(paste));
+
+  assert.equal(paste.defaultPrevented, true);
+  assert.equal(selectedAll, false, "unrelated lines are never selected");
+  assert.equal(body.value, "Line 1\nhello 12/05\nLine 3");
+  assert.equal(draftFields().body, "Line 1\nhello 12/05\nLine 3");
+  assert.deepEqual(insertions, [["insertText", "hello 12", 7, 15]]);
+  // Caret lands right after "hello" (index 12), not at the end of the textarea.
+  assert.deepEqual(selections, [
+    [7, 15],
+    [12, 12],
+  ]);
+  assert.equal(body.selectionStart, 12);
+  assert.equal(body.selectionEnd, 12);
+});
+
+test("invalid and mixed-direction email errors isolate the address in bdi dir=ltr", async (t) => {
+  let root = null;
+  let store;
+  let key;
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+  });
+  t.after(() => {
+    if (store?.useConnectorApprovalStore.getState().entries[key]?.state === "pending") {
+      store.cancelApproval(key);
+    }
+  });
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        connectorPrepare: async () => ({
+          status: "ready",
+          actionId: "a1",
+          preview: {
+            verbKey: "email",
+            destinationLabel: "josh@acme.test",
+            accountLabel: "you@example.test",
+            body: PROPOSED.body,
+            fields: PROPOSED,
+          },
+        }),
+        connectorCancel: async () => ({ cancelled: true }),
+      },
+    },
+  });
+  const container = installInteractiveDom(t);
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-approval-card-bidi-test-",
+    noExternal: ["react-i18next"],
+    mockModules: {
+      "/i18n": `export default { t: (key) => key };`,
+      "react-i18next": `export const useTranslation = () => ({
+        t: (key, values) => values?.address ? key + ":" + values.address + ":end" : key,
+      });`,
+      "/ui/button": `
+        import React from "react";
+        export function Button(props) { return React.createElement("button", props); }
+      `,
+    },
+  });
+  store = await vite.ssrLoadModule("/stores/connectorApprovalStore.ts");
+  const { runApprovalAction } = await vite.ssrLoadModule(
+    "/services/tools/connectors/runApprovalAction.ts"
+  );
+  const { ApprovalCard } = await vite.ssrLoadModule("/components/chat/ApprovalCard.tsx");
+  store.useConnectorApprovalStore.setState({ entries: {} });
+  key = store.approvalKey("m1", "call-bidi");
+
+  function Harness() {
+    const entry = store.useConnectorApprovalStore((state) => state.entries[key]);
+    return entry ? React.createElement(ApprovalCard, { entry }) : null;
+  }
+  const { createRoot } = require("react-dom/client");
+  root = createRoot(container);
+  await React.act(async () => root.render(React.createElement(Harness)));
+  await React.act(async () => {
+    void runApprovalAction(
+      {
+        messageId: "m1",
+        toolCallId: "call-bidi",
+        signal: new AbortController().signal,
+        claimTurnSlot: () => true,
+        claimAction: () => true,
+        releaseAction() {},
+        sentEarlier: () => false,
+        recordCompletedAction() {},
+        releaseTurnSlot() {},
+      },
+      "gmail",
+      "send",
+      PROPOSED
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+
+  for (const [bad, keyName] of [
+    ["evil@acme.test\u202E", "invalidAddress"],
+    ["\u05D3\u05E0\u05D9@example.com", "mixedDirectionAddress"],
+  ]) {
+    await React.act(async () => type(field(container, "toLabel"), bad));
+    const problemNode = findElement(
+      container,
+      (element) => element.tagName === "P" && element.getAttribute?.("id")
+    );
+    assert.ok(problemNode);
+    const bdi = findElement(problemNode, (element) => element.tagName === "BDI");
+    assert.ok(bdi, `${keyName}: address is wrapped in <bdi>`);
+    assert.equal(bdi.getAttribute("dir"), "ltr");
+    assert.equal(bdi.textContent, bad);
+    assert.equal(problemNode.textContent, `connectors.approval.email.${keyName}:${bad}:end`);
+    assert.equal(announcement(container), `connectors.approval.email.${keyName}Announcement`);
+  }
+});

@@ -47,7 +47,8 @@ const EMAIL_ADDRESS_PATTERN =
 // allowed; recipientLabel shows its punycode so a whole-script look-alike
 // (аррӏе) stands out.
 const IPV4_HOST = /^\d{1,3}(\.\d{1,3}){3}$/;
-const HIDDEN_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/u;
+const HIDDEN_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u{FFFC}]/u;
+const COMBINING_MARK = /\p{M}/u;
 // Right-to-left letters need no control character to reorder what's next to
 // them (RIGHT_TO_LEFT, shared with outgoingText.js).
 const LOOKALIKE_SCRIPTS = [
@@ -121,10 +122,14 @@ export function isValidEmailAddress(value) {
   // starts and ends with a right-to-left letter.
   if (!RIGHT_TO_LEFT.test(local)) return true;
   const characters = [...value];
+  // Trailing combining marks (Arabic harakat, Hebrew niqqud) attach to the
+  // base letter before them rather than adding an edge glyph of their own.
+  let lastBase = characters.length - 1;
+  while (lastBase > 0 && COMBINING_MARK.test(characters[lastBase])) lastBase--;
   return (
     isRightToLeftThroughout(value) &&
     isRightToLeftLetter(characters[0]) &&
-    isRightToLeftLetter(characters[characters.length - 1])
+    isRightToLeftLetter(characters[lastBase])
   );
 }
 

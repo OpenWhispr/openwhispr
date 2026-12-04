@@ -298,15 +298,33 @@ function labelList(value) {
   return labels;
 }
 
+const LABEL_LINE_BREAK = /[\r\n\u{2028}\u{2029}]/u;
+
+function codePointTag(char) {
+  return `[U+${char.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`;
+}
+
 // An exact repository match must keep its spelling on the wire. Spell out
 // invisible characters on the card so similar labels can be told apart.
 function displayLabel(label) {
   if (singleLineOutgoingText(label) === label) return label;
-  return Array.from(label, (char) =>
-    singleLineOutgoingText(char) === char
-      ? char
-      : `[U+${char.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`
-  ).join("");
+  const source = Array.from(label);
+  const kept = Array.from(withoutHiddenCharacters(label));
+  let keptIndex = 0;
+  let out = "";
+  for (let index = 0; index < source.length; index++) {
+    const char = source[index];
+    if (LABEL_LINE_BREAK.test(char)) {
+      out += codePointTag(char);
+      if (!(char === "\r" && source[index + 1] === "\n")) keptIndex++;
+    } else if (char === kept[keptIndex]) {
+      out += char;
+      keptIndex++;
+    } else {
+      out += codePointTag(char);
+    }
+  }
+  return out;
 }
 
 function repoPath(repo) {
@@ -733,7 +751,7 @@ function createGithubConnector({
       );
       for (const label of requested) {
         const exact = existing.get(label.toLowerCase());
-        const cleaned = withoutHiddenCharacters(label).trim();
+        const cleaned = singleLineOutgoingText(label).trim();
         // Beyond the listing limit the original may still exist. Never
         // substitute a different label when we can't check the original.
         if (!exact && listed.truncated && cleaned !== label) {

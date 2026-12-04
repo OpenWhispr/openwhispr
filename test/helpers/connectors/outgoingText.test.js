@@ -154,4 +154,6 @@ test("single-line fields flatten line breaks and opt in to outgoing text cleanup
   const text = "a\r\n\u{2028}b\u{2029}\u{200B}\nc";
   assert.equal(singleLine(text), "a b \u{200B} c");
   assert.equal(singleLineOutgoingText(text), "a b c");
+  assert.equal(singleLine(null), null);
+  assert.equal(singleLine(undefined), undefined);
 });
