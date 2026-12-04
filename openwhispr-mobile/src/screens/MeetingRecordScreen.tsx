@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import { Alert, TextInput, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useHeaderHeight } from 'expo-router/react-navigation';
+import { useHeaderHeight, useNavigation } from 'expo-router/react-navigation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { Button } from '@/components/ui/Button';
@@ -47,6 +47,11 @@ type Phase = PreStartPhase | 'starting' | Exclude<MeetingSessionPhase, 'idle'>;
  * shows it. Leaving the screen (Back, a tab switch) never stops the meeting; only Stop does.
  */
 export const MeetingRecordScreen = (): React.JSX.Element => {
+  const revision = useGoogleCalendarStore((s) => s.accountRevision);
+  return <MeetingRecord key={revision} revision={revision} />;
+};
+
+const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element => {
   const session = useMeetingSession();
   // Callbacks that resolve later (a download, the paywall) must start with the current session.
   const sessionRef = useRef<MeetingSession>(session);
@@ -90,6 +95,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
         ? 'starting'
         : localPhase;
 
+  const navigation = useNavigation();
   const headerHeight = useHeaderHeight();
   const insets = useSafeAreaInsets();
   // Only the recording phase has a notes field to keep above the keyboard.
@@ -145,9 +151,23 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     if (navigatedNoteRef.current === finishedNoteId) return;
     navigatedNoteRef.current = finishedNoteId;
     setHandedOff(true);
-    router.replace(`/(tabs)/(notes)/${finishedNoteId}`);
+    const route = `/(tabs)/(notes)/${finishedNoteId}` as const;
+    // Reopening from the live note or the meeting bar supplies no target parameter.
+    // Return to the original editor only when it's the same note.
+    const state = navigation.getState();
+    const previous = state?.routes[state.index - 1];
+    if (
+      previous?.name === '[id]' &&
+      previous.params &&
+      'id' in previous.params &&
+      String(previous.params.id) === String(finishedNoteId)
+    ) {
+      router.back();
+    } else {
+      router.replace(route);
+    }
     acknowledgeFinished();
-  }, [finishedNoteId, acknowledgeFinished]);
+  }, [finishedNoteId, acknowledgeFinished, navigation]);
 
   // A screen the replace didn't remove (or one the user comes back to) must not stay on
   // "Preparing meeting notes…": once it has been left and is shown again, show its normal phase.
@@ -228,7 +248,8 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
   // Once the session holds the meeting its phase is shown, so the screen's own phase goes back to
   // the prompt: that is what shows if the meeting fails to start or ends without a note.
   const startLocalMeeting = async (input: MeetingStartInput): Promise<void> => {
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || useGoogleCalendarStore.getState().accountRevision !== revision)
+      return;
     await sessionRef.current.startLocal(input);
     if (mountedRef.current) setLocalPhase('prompt');
   };
@@ -242,6 +263,7 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     ) && !(targetNote && getNoteById(targetNote.id)?.isPrivate === 1);
 
   const begin = async (expected: number | undefined): Promise<void> => {
+    if (useGoogleCalendarStore.getState().accountRevision !== revision) return;
     // A meeting already running is shown instead of the prompt; never start a second one.
     if (sessionRef.current.phase !== 'idle') return;
     const target = targetNote ? getNoteById(targetNote.id) : null;

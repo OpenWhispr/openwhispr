@@ -3,6 +3,11 @@ import type { CalendarRepository } from './calendarTypes';
 
 let defaultCalendarRepository: LocalCalendarRepository | null = null;
 
+// Invalidate outstanding authorizations even if the same user signs in again.
+export function resetCalendarRepository(): void {
+  defaultCalendarRepository = null;
+}
+
 export function getCalendarRepository(): CalendarRepository {
   const { useAuthStore } = require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');
 

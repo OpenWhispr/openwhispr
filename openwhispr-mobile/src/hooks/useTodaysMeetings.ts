@@ -6,6 +6,11 @@ import { notesRepository } from '@/data';
 import type { GoogleCalendarAccount, GoogleCalendarEvent } from '@/data/calendarTypes';
 import { useAuthStore } from '@/store/useAuthStore';
 import {
+  canUseCalendar,
+  calendarIssue,
+  type CalendarIssue,
+} from '@/lib/calendar/calendarAccountStatus';
+import {
   createMeetingNoteFinder,
   getTodaysCalendarEvents,
   getTodaysMeetings,
@@ -29,7 +34,8 @@ const STALE_SYNC_MS = 15 * 60 * 1000;
 const TICK_MS = 30 * 1000;
 
 function isStale(account: GoogleCalendarAccount, now: number): boolean {
-  if (!account.lastSyncAt) return true;
+  // The calendar list may have synced just before the event window failed.
+  if (account.status === 'error' || !account.lastSyncAt) return true;
   const synced = parseNoteTimestamp(account.lastSyncAt).getTime();
   return !Number.isFinite(synced) || now - synced > STALE_SYNC_MS;
 }
@@ -41,6 +47,7 @@ function isStale(account: GoogleCalendarAccount, now: number): boolean {
  */
 export function useTodaysMeetings(): {
   connected: boolean;
+  issue: CalendarIssue;
   meetings: TodaysMeeting[];
   now: Date;
 } {
@@ -62,7 +69,7 @@ export function useTodaysMeetings(): {
     const at = Date.now();
     for (const account of current.accounts) {
       if (account.ownerUserId !== userId) continue;
-      if (account.status !== 'connected' || current.refreshingAccountIds[account.id]) continue;
+      if (!canUseCalendar(account) || current.refreshingAccountIds[account.id]) continue;
       if (isStale(account, at)) refresh(account.id).catch(() => undefined);
     }
   }, [refresh, userId]);
@@ -125,7 +132,8 @@ export function useTodaysMeetings(): {
   }, [accounts, events, knownEvents, linkedNotes]);
 
   return {
-    connected: accounts.some((account) => account.status === 'connected'),
+    connected: accounts.some(canUseCalendar),
+    issue: calendarIssue(accounts),
     meetings,
     now,
   };

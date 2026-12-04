@@ -9,6 +9,7 @@ const account = (overrides: Partial<GoogleCalendarAccount>): GoogleCalendarAccou
   ({
     id: 1,
     ownerUserId: 'user-1',
+    credentialRef: null,
     googleSubject: `google-sub-${overrides.id ?? 1}`,
     email: null,
     displayName: null,
@@ -84,6 +85,14 @@ describe('getMeetingCalendarEventSuggestions', () => {
     );
 
     expect(suggestions.map((item) => item.id)).toEqual([201, 102]);
+  });
+
+  it('keeps cached suggestions after a temporary refresh failure', () => {
+    const cached = event({ id: 101 });
+    const repo = { getUpcomingEvents: () => [cached] };
+    expect(getMeetingCalendarEventSuggestions([account({ status: 'error' })], repo)).toEqual([
+      cached,
+    ]);
   });
 
   it('ignores disconnected accounts', () => {

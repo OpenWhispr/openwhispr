@@ -162,6 +162,10 @@ export function useCloudMeeting({
   }
 
   const sessionRef = useRef<RealtimeSession | null>(null);
+  const pendingCaptureRef = useRef<{
+    start: Promise<RealtimeSession>;
+    claimed: boolean;
+  } | null>(null);
   const stoppedRef = useRef(false);
   // Bumped per recording so a previous session still draining its last turn can't write
   // into the next one.
@@ -228,7 +232,7 @@ export function useCloudMeeting({
       setFailed(true);
       reportEnded();
     };
-    startRealtimeMeetingWs(
+    const start = startRealtimeMeetingWs(
       { language, recordingUri },
       {
         onPartial: (text) => {
@@ -291,10 +295,14 @@ export function useCloudMeeting({
           setCapturing(next);
         },
       },
-    )
+    );
+    const capture = recordingUri ? { start, claimed: false } : null;
+    pendingCaptureRef.current = capture;
+    start
       .then((session) => {
-        // Stop pressed while connecting already answered with no utterances; nothing would
-        // stop this session later while the screen keeps the hook enabled.
+        // Stop owns the writer, even when the effect has since been cleaned up.
+        if (capture?.claimed) return;
+        if (pendingCaptureRef.current === capture) pendingCaptureRef.current = null;
         if (cancelled || stoppedRef.current) {
           void session.stop();
           return;
@@ -313,6 +321,7 @@ export function useCloudMeeting({
 
     return () => {
       cancelled = true;
+      pendingCaptureRef.current = null;
       stoppedRef.current = true;
       failedSubscription?.remove();
       void sessionRef.current?.stop();
@@ -359,12 +368,20 @@ export function useCloudMeeting({
 
   const stop = useCallback(async (): Promise<CloudMeetingResult> => {
     stoppedRef.current = true;
-    const session = sessionRef.current;
+    const uri = recordingUriRef.current;
+    let session = sessionRef.current;
     sessionRef.current = null;
+    const pending = pendingCaptureRef.current;
+    if (!session && pending) {
+      // A recorded session starts locally, before connecting. Drain that writer
+      // before anyone checks whether the file is empty or reuses its path.
+      pending.claimed = true;
+      pendingCaptureRef.current = null;
+      session = await pending.start.catch(() => null);
+    }
     if (!session) return { utterances: [], droppedWindows: [], recordingUri: null };
     await session.stop();
     // Read after the stop settles: the stop itself can add dropped windows or fail the file.
-    const uri = recordingUriRef.current;
     const usable = !!uri && (!recordingFailedRef.current || (await recordingHoldsAudio(uri)));
     return {
       utterances: session.utterances(),

@@ -1,10 +1,19 @@
+import { canUseCalendar } from './calendarAccountStatus';
 import type {
   CalendarParticipant,
   CalendarRepository,
   GoogleCalendarAccount,
   GoogleCalendarEvent,
 } from '@/data/calendarTypes';
-import { getHumanParticipants, parseCalendarParticipants } from './meetingContext';
+import {
+  getHumanParticipants,
+  isCalendarUser,
+  meetingCalendarContext,
+  normalizeEmail,
+  parseCalendarParticipants,
+  type MeetingCalendarContext,
+} from './meetingContext';
+export type { MeetingCalendarContext } from './meetingContext';
 
 /** The local midnight that starts `now`'s day. */
 function startOfDay(now: Date): Date {
@@ -16,9 +25,6 @@ function endOfDay(now: Date): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
 }
 
-const normalizeEmail = (value: string | null | undefined): string | null =>
-  value?.trim().toLowerCase() || null;
-
 // Google event types that block time but aren't meetings: Focus time, Out of office, Working
 // location, contacts' birthdays, and events Gmail adds (flights, reservations).
 const NON_MEETING_EVENT_TYPES = new Set([
@@ -28,14 +34,6 @@ const NON_MEETING_EVENT_TYPES = new Set([
   'birthday',
   'fromGmail',
 ]);
-
-/** Which calendar an event was read from, for deciding whether it's the user's meeting. */
-export type MeetingCalendarContext = {
-  /** The account's primary calendar. Elsewhere `self` names that calendar, not the user. */
-  onPrimaryCalendar: boolean;
-  /** The connected Google account's address. */
-  userEmail: string | null;
-};
 
 const PRIMARY_CALENDAR: MeetingCalendarContext = { onPrimaryCalendar: true, userEmail: null };
 
@@ -53,10 +51,8 @@ export function isUsersMeeting(
   if (event.eventType && NON_MEETING_EVENT_TYPES.has(event.eventType)) return false;
   const participants = parseCalendarParticipants(event.attendeesJson) ?? [];
   const userEmail = normalizeEmail(calendar.userEmail);
-  const isUser = (participant: CalendarParticipant) =>
-    calendar.onPrimaryCalendar
-      ? participant.self || (!!userEmail && participant.email === userEmail)
-      : !!userEmail && participant.email === userEmail;
+  const viewer = { ...calendar, userEmail };
+  const isUser = (participant: CalendarParticipant) => isCalendarUser(participant, viewer);
 
   const user = participants.find(isUser);
   if (user?.responseStatus === 'declined') return false;
@@ -118,15 +114,12 @@ function calendarContexts(
       .filter((calendar) => calendar.isPrimary)
       .map((calendar) => calendar.googleCalendarId),
   );
-  const userEmail = normalizeEmail(account.email);
-  return (event) => ({
-    // Google names the primary calendar by the account's address.
-    onPrimaryCalendar:
-      primaryIds.has(event.googleCalendarId) ||
-      event.googleCalendarId === 'primary' ||
-      (!!userEmail && normalizeEmail(event.googleCalendarId) === userEmail),
-    userEmail,
-  });
+  return (event) =>
+    meetingCalendarContext(
+      event.googleCalendarId,
+      primaryIds.has(event.googleCalendarId),
+      account.email,
+    );
 }
 
 // A meeting under way leads Coming up only for its first minutes, when its note is most likely
@@ -168,7 +161,7 @@ export function getTodaysMeetings(
   const toIso = endOfDay(now).toISOString();
   const seen = new Set<string>();
   const meetings = accounts
-    .filter((account) => account.status === 'connected')
+    .filter(canUseCalendar)
     .flatMap((account) => {
       const contextFor = calendarContexts(account, repo);
       return repo
@@ -205,7 +198,7 @@ export function getTodaysCalendarEvents(
   const fromIso = startOfDay(now).toISOString();
   const toIso = endOfDay(now).toISOString();
   return accounts
-    .filter((account) => account.status === 'connected')
+    .filter(canUseCalendar)
     .flatMap((account) => repo.getUpcomingEvents(account.id, fromIso, toIso));
 }
 
@@ -265,11 +258,7 @@ export function attendeeInitials(participant: CalendarParticipant): string {
   return (participant.email?.[0] ?? '?').toUpperCase();
 }
 
-/** A participant's name for a chip: "You" for the user, else their name or address. */
-export function attendeeLabel(participant: CalendarParticipant): string {
-  if (participant.self) return 'You';
-  return participant.displayName?.trim() || participant.email || 'Guest';
-}
+export { attendeeName as attendeeLabel } from '@/lib/notes/noteMeta';
 
 const AVATAR_COLORS = ['#5B8DEF', '#E8833A', '#3FB27F', '#B26FD6', '#E05C7A', '#3AAFC0'] as const;
 
@@ -282,8 +271,7 @@ export function attendeeColor(participant: CalendarParticipant): string {
 }
 
 /**
- * The part of a stored calendar link that names one meeting: its calendar and event. Notes store
- * the link as the JSON `buildCalendarMeetingContext` writes; anything else matches nothing.
+ * The calendar and event named by a mobile note's structured link.
  */
 export function calendarEventKey(
   event: Pick<GoogleCalendarEvent, 'googleCalendarId' | 'googleEventId'>,
@@ -300,14 +288,25 @@ export type CalendarNoteRef = {
 };
 
 export function parseCalendarNoteRef(calendarEventId: string | null): CalendarNoteRef | null {
-  if (!calendarEventId) return null;
+  if (!calendarEventId?.trimStart().startsWith('{')) return null;
   try {
     const parsed = JSON.parse(calendarEventId) as {
       calendarId?: unknown;
       eventId?: unknown;
       iCalUID?: unknown;
+      provider?: unknown;
     } | null;
-    if (typeof parsed?.calendarId !== 'string' || typeof parsed.eventId !== 'string') return null;
+    if (
+      (parsed?.provider != null &&
+        parsed.provider !== 'google_calendar' &&
+        parsed.provider !== 'google') ||
+      typeof parsed?.calendarId !== 'string' ||
+      !parsed.calendarId ||
+      typeof parsed.eventId !== 'string' ||
+      !parsed.eventId
+    ) {
+      return null;
+    }
     return {
       calendarId: parsed.calendarId,
       eventId: parsed.eventId,
@@ -346,7 +345,18 @@ export function createMeetingNoteFinder(
   knownEvents: GoogleCalendarEvent[],
 ): (event: GoogleCalendarEvent) => number | null {
   const eventsByRef = new Map<string, GoogleCalendarEvent>();
-  for (const known of knownEvents) eventsByRef.set(calendarEventKey(known), known);
+  // Desktop stores just the event's instance ID. Only resolve it when today's copies
+  // agree on which meeting it identifies. Keep the editor's mobile-link check separate.
+  const desktopMeetings = new Map<string, string | null>();
+  for (const known of knownEvents) {
+    eventsByRef.set(calendarEventKey(known), known);
+    const id = known.googleEventId;
+    const identity = meetingIdentity(known);
+    desktopMeetings.set(
+      id,
+      !desktopMeetings.has(id) || desktopMeetings.get(id) === identity ? identity : null,
+    );
+  }
 
   const noteIdsByKey = new Map<string, number>();
   const remember = (key: string, noteId: number) => {
@@ -354,7 +364,11 @@ export function createMeetingNoteFinder(
   };
   for (const note of notes) {
     const ref = parseCalendarNoteRef(note.calendarEventId);
-    if (!ref) continue;
+    if (!ref) {
+      const identity = note.calendarEventId && desktopMeetings.get(note.calendarEventId);
+      if (identity) remember(identity, note.id);
+      continue;
+    }
     const refKey = `${ref.calendarId}\u0000${ref.eventId}`;
     remember(`ref:${refKey}`, note.id);
     const linked = eventsByRef.get(refKey);
@@ -387,9 +401,7 @@ export function findTodaysLinkedEvent(
   const ref = parseCalendarNoteRef(calendarEventId);
   if (!ref) return null;
   const key = `${ref.calendarId}\u0000${ref.eventId}`;
-  const fromIso = startOfDay(now).toISOString();
-  const toIso = endOfDay(now).toISOString();
-  const events = accounts.flatMap((account) => repo.getUpcomingEvents(account.id, fromIso, toIso));
+  const events = getTodaysCalendarEvents(accounts, repo, now);
   return (
     events.find((event) => calendarEventKey(event) === key) ??
     (ref.iCalUID

@@ -371,7 +371,11 @@ export default function GoogleCalendarIntegrationScreen() {
   const accounts = useGoogleCalendarStore((state) => state.accounts);
   const calendarsByAccountId = useGoogleCalendarStore((state) => state.calendarsByAccountId);
   const isLoading = useGoogleCalendarStore((state) => state.isLoading);
-  const isConnecting = useGoogleCalendarStore((state) => state.isConnecting);
+  const revision = useGoogleCalendarStore((state) => state.accountRevision);
+  const current = useCallback(
+    () => useGoogleCalendarStore.getState().accountRevision === revision,
+    [revision],
+  );
   const refreshingAccountIds = useGoogleCalendarStore((state) => state.refreshingAccountIds);
   const disconnectingAccountIds = useGoogleCalendarStore((state) => state.disconnectingAccountIds);
   const togglingCalendarIds = useGoogleCalendarStore((state) => state.togglingCalendarIds);
@@ -387,36 +391,41 @@ export default function GoogleCalendarIntegrationScreen() {
     }
   }, [load, user]);
 
-  const { connect: connectGoogle } = useGoogleCalendarConnect();
+  const { connect: connectGoogle, isConnecting } = useGoogleCalendarConnect();
   const handleConnect = useCallback(() => {
     connectGoogle().catch(() => undefined);
   }, [connectGoogle]);
 
   const handleRefresh = useCallback(
     async (account: GoogleCalendarAccount) => {
+      if (!current()) return;
       try {
         safeHaptics('light');
         await refresh(account.id);
       } catch (refreshError) {
+        if (!current()) return;
         Alert.alert(
           'Refresh failed',
           getErrorMessage(refreshError, 'Unable to refresh Google Calendar.'),
         );
       }
     },
-    [refresh],
+    [current, refresh],
   );
 
   const handleDisconnect = useCallback(
     (account: GoogleCalendarAccount) => {
+      if (!current()) return;
       confirmDestructive(
         'Disconnect Google Calendar?',
         `Remove ${accountLabel(account)} and its cached calendar events from this device?`,
         async () => {
+          if (!current()) return;
           try {
             await disconnect(account.id);
-            safeHaptics('warning');
+            if (current()) safeHaptics('warning');
           } catch (disconnectError) {
+            if (!current()) return;
             Alert.alert(
               'Disconnect failed',
               getErrorMessage(disconnectError, 'Unable to disconnect Google Calendar.'),
@@ -426,22 +435,24 @@ export default function GoogleCalendarIntegrationScreen() {
         { destructiveLabel: 'Disconnect' },
       );
     },
-    [disconnect],
+    [current, disconnect],
   );
 
   const handleToggleCalendar = useCallback(
     async (account: GoogleCalendarAccount, calendar: GoogleCalendar, selected: boolean) => {
+      if (!current()) return;
       try {
         safeHaptics('selection');
         await setCalendarSelected(account.id, calendar.id, selected);
       } catch (toggleError) {
+        if (!current()) return;
         Alert.alert(
           'Calendar selection failed',
           getErrorMessage(toggleError, 'Unable to update calendar selection.'),
         );
       }
     },
-    [setCalendarSelected],
+    [current, setCalendarSelected],
   );
 
   if (!IS_IOS) {

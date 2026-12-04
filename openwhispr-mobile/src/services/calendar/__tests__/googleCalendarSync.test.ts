@@ -256,6 +256,43 @@ describe('googleCalendarSync', () => {
     ]);
   });
 
+  it('stores self as the connected user on a shared calendar and honors aliases on the primary', async () => {
+    const { repo } = createCalendarRepo();
+    const account = repo.upsertAccount({ googleSubject: 'google-sub-1', email: 'Me@example.com' });
+    repo.upsertCalendars(account.id, [
+      { googleCalendarId: 'colleague@example.com', selected: true },
+      { googleCalendarId: 'alias@example.com', isPrimary: true },
+    ]);
+    const start = '2026-06-23T12:30:00.000Z';
+    const end = '2026-06-23T13:00:00.000Z';
+    await syncSelectedGoogleCalendarEventWindow(account.id, {
+      repo,
+      getAccessToken: async () => 'access-token',
+      fetchEventsPage: async (_, { calendarId }) => ({
+        items: [
+          {
+            id: 'meeting',
+            start: { dateTime: start },
+            end: { dateTime: end },
+            organizer: { email: calendarId, self: true },
+            attendees: calendarId === 'colleague@example.com' ? [{ email: 'me@example.com' }] : [],
+          },
+        ],
+      }),
+      now: () => new Date(start),
+    });
+    const events = repo.getUpcomingEvents(account.id, start, end);
+    const participants = (id: string) =>
+      JSON.parse(events.find((e) => e.googleCalendarId === id)?.attendeesJson ?? '[]');
+    expect(participants('colleague@example.com')).toEqual([
+      expect.objectContaining({ email: 'me@example.com', self: true }),
+      expect.objectContaining({ email: 'colleague@example.com', self: false }),
+    ]);
+    expect(participants('alias@example.com')).toEqual([
+      expect.objectContaining({ email: 'alias@example.com', self: true }),
+    ]);
+  });
+
   it('marks accounts needs_reconnect when Google Events API rejects credentials', async () => {
     const { repo } = createCalendarRepo();
     const account = repo.upsertAccount({ googleSubject: 'google-sub-1' });
@@ -325,4 +362,47 @@ describe('googleCalendarSync', () => {
       }),
     );
   });
+});
+
+it('discards an obsolete token refresh after reconnect without touching the new grant', async () => {
+  const { repo } = createCalendarRepo();
+  const account = repo.upsertAccount({ googleSubject: 'google', credentialRef: 'old' });
+  const auth = require('../googleCalendarAuth') as typeof import('../googleCalendarAuth');
+  const remove = jest.spyOn(auth, 'deleteGoogleCalendarTokens').mockResolvedValue();
+  const fetchCalendarListPage = jest.fn();
+  try {
+    await expect(
+      syncGoogleCalendarList(account.id, {
+        repo,
+        fetchCalendarListPage,
+        getAccessToken: async () => {
+          repo.upsertAccount({ googleSubject: 'google', credentialRef: 'new' });
+          return 'stale';
+        },
+      }),
+    ).rejects.toThrow('connection changed');
+    expect(remove).toHaveBeenCalledWith('old');
+    expect(fetchCalendarListPage).not.toHaveBeenCalled();
+    expect(repo.getAccountById(account.id)).toMatchObject({
+      credentialRef: 'new',
+      status: 'connected',
+    });
+  } finally {
+    remove.mockRestore();
+  }
+});
+
+it('ignores calendar pages from a replaced Google connection', async () => {
+  const { repo } = createCalendarRepo();
+  const account = repo.upsertAccount({ googleSubject: 'google', credentialRef: 'old' });
+  await syncGoogleCalendarList(account.id, {
+    repo,
+    getAccessToken: async () => 'old',
+    fetchCalendarListPage: async () => {
+      repo.upsertAccount({ googleSubject: 'google', credentialRef: 'new' });
+      return { items: [{ id: 'old-calendar' }], nextSyncToken: 'old-sync' };
+    },
+  });
+  expect(repo.getCalendars(account.id)).toEqual([]);
+  expect(repo.getCalendarListSyncToken(account.id)).toBeNull();
 });

@@ -22,10 +22,41 @@ const normalizeText = (value: string | null | undefined): string | null => {
   return trimmed ? trimmed : null;
 };
 
-const normalizeEmail = (value: string | null | undefined): string | null => {
+export const normalizeEmail = (value: string | null | undefined): string | null => {
   const trimmed = value?.trim().toLowerCase();
   return trimmed ? trimmed : null;
 };
+
+export type MeetingCalendarContext = {
+  onPrimaryCalendar: boolean;
+  userEmail: string | null;
+};
+
+export function meetingCalendarContext(
+  calendarId: string,
+  isPrimary: boolean,
+  accountEmail: string | null,
+): MeetingCalendarContext {
+  const userEmail = normalizeEmail(accountEmail);
+  return {
+    onPrimaryCalendar:
+      isPrimary ||
+      calendarId === 'primary' ||
+      (!!userEmail && normalizeEmail(calendarId) === userEmail),
+    userEmail,
+  };
+}
+
+// Google's self flag identifies the calendar's owner, who can be a colleague.
+export function isCalendarUser(
+  participant: CalendarParticipant,
+  calendar: MeetingCalendarContext,
+): boolean {
+  return (
+    (calendar.onPrimaryCalendar && participant.self) ||
+    (!!calendar.userEmail && participant.email === calendar.userEmail)
+  );
+}
 
 const coerceParticipant = (value: unknown): CalendarParticipant | null => {
   if (!value || typeof value !== 'object') return null;

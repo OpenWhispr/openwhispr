@@ -4,6 +4,7 @@ import { notesRepository } from '@/data';
 import { calendarRepository } from '@/data/calendarRepository';
 import type { TodaysMeeting } from '@/hooks/useTodaysMeetings';
 import { buildCalendarMeetingContext } from '@/lib/calendar/meetingContext';
+import { canUseCalendar } from '@/lib/calendar/calendarAccountStatus';
 import { createMeetingNoteFinder, getTodaysCalendarEvents } from '@/lib/calendar/upcomingMeetings';
 import { Sentry } from '@/lib/sentry';
 import { safeHaptics } from '@/lib/utils';
@@ -42,7 +43,9 @@ export function useOpenMeetingNote(): (meeting: TodaysMeeting) => void {
         if (
           !userId ||
           meeting.account?.ownerUserId !== userId ||
-          !accounts.some((account) => account.id === meeting.event.accountId)
+          !accounts.some(
+            (account) => account.id === meeting.event.accountId && canUseCalendar(account),
+          )
         ) {
           openedAt.current = null;
           return;

@@ -23,11 +23,18 @@ export function useGoogleCalendarConnect(): {
   isConnecting: boolean;
 } {
   const user = useAuthStore((state) => state.user);
-  const isConnecting = useGoogleCalendarStore((state) => state.isConnecting);
+  const revision = useGoogleCalendarStore((state) => state.accountRevision);
+  const isConnecting = useGoogleCalendarStore(
+    (state) => state.isConnecting || state.isAuthSessionActive,
+  );
   const connectAccount = useGoogleCalendarStore((state) => state.connect);
   const setAuthSessionActive = useGoogleCalendarStore((state) => state.setAuthSessionActive);
 
   const connect = useCallback(async (): Promise<boolean> => {
+    const current = (): boolean =>
+      useAuthStore.getState().user?.id === user?.id &&
+      useGoogleCalendarStore.getState().accountRevision === revision;
+    if (!current() || useGoogleCalendarStore.getState().isAuthSessionActive) return false;
     if (!user) {
       Alert.alert('Sign in required', 'Sign in to connect Google Calendar.');
       return false;
@@ -50,6 +57,7 @@ export function useGoogleCalendarConnect(): {
     try {
       setAuthSessionActive(true);
       const result = await request.promptAsync(GOOGLE_AUTH_DISCOVERY);
+      if (!current()) return false;
       if (result.type === 'cancel' || result.type === 'dismiss') return false;
       if (result.type === 'locked') {
         Alert.alert('Google Calendar', 'Another sign-in flow is already in progress.');
@@ -76,16 +84,17 @@ export function useGoogleCalendarConnect(): {
         return false;
       }
 
-      if (useAuthStore.getState().user?.id !== user.id) return false;
       await connectAccount({
         clientId,
         code,
         codeVerifier: request.codeVerifier,
         redirectUri: request.redirectUri,
       });
+      if (!current()) return false;
       safeHaptics('success');
       return true;
     } catch (connectError) {
+      if (!current()) return false;
       captureGoogleCalendarException(connectError, 'oauth_connect_ui');
       Alert.alert(
         'Google Calendar',
@@ -93,9 +102,9 @@ export function useGoogleCalendarConnect(): {
       );
       return false;
     } finally {
-      setAuthSessionActive(false);
+      if (current()) setAuthSessionActive(false);
     }
-  }, [connectAccount, setAuthSessionActive, user]);
+  }, [connectAccount, revision, setAuthSessionActive, user]);
 
   return { connect, isConnecting };
 }

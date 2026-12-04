@@ -3,6 +3,7 @@ import type {
   GoogleCalendarAccount,
   GoogleCalendarEvent,
 } from '@/data/calendarTypes';
+import { canUseCalendar } from './calendarAccountStatus';
 
 export const CALENDAR_EVENT_LOOKBACK_MS = 15 * 60 * 1000;
 export const CALENDAR_EVENT_LOOKAHEAD_MS = 7 * 24 * 60 * 60 * 1000;
@@ -26,7 +27,7 @@ export function getMeetingCalendarEventSuggestions(
   const fromIso = new Date(now.getTime() - lookbackMs).toISOString();
   const toIso = new Date(now.getTime() + CALENDAR_EVENT_LOOKAHEAD_MS).toISOString();
   return accounts
-    .filter((account) => account.status === 'connected')
+    .filter(canUseCalendar)
     .flatMap((account) => repo.getUpcomingEvents(account.id, fromIso, toIso))
     .sort(compareEventsByStart)
     .slice(0, limit);
