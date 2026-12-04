@@ -405,3 +405,42 @@ describe('Cloud legs wait to open until the meeting settings apply', () => {
     expect(onopen).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('a leg closed before the transport heard it open (Stop while connecting, A73 4 Dec)', () => {
+  const flushMicrotasks = () => Promise.resolve().then(() => undefined);
+
+  it('reports the close at once instead of after OpenAI’s handshake', async () => {
+    const { socket, onopen, onclose, open, serverClose } = leg({ waitForSettings: true });
+    socket.close();
+    await flushMicrotasks();
+    expect(onclose).toHaveBeenCalledTimes(1);
+    // The socket opening and closing late tells the transport nothing more.
+    open();
+    serverClose(1000);
+    expect(onopen).not.toHaveBeenCalled();
+    expect(onclose).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the close of a leg still waiting for its settings', async () => {
+    const { socket, onopen, onclose, open, deliver } = leg({ waitForSettings: true });
+    open();
+    deliver(createdWithOldSettings);
+    socket.close();
+    await flushMicrotasks();
+    expect(onopen).not.toHaveBeenCalled();
+    expect(onclose).toHaveBeenCalledTimes(1);
+    deliver({ type: 'session.updated', session: {} });
+    expect(onopen).not.toHaveBeenCalled();
+  });
+
+  it('leaves the close of an open leg to the socket', async () => {
+    const { socket, onopen, onclose, open, serverClose } = leg();
+    open();
+    expect(onopen).toHaveBeenCalledTimes(1);
+    socket.close();
+    await flushMicrotasks();
+    expect(onclose).not.toHaveBeenCalled();
+    serverClose(1000);
+    expect(onclose).toHaveBeenCalledTimes(1);
+  });
+});

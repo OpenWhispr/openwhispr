@@ -77,6 +77,9 @@ export function meetingSessionSettings(
     let opened = false;
     let openEvent: unknown;
     let closed = false;
+    // Whether the transport has heard this leg open, and whether it has heard it close.
+    let openDelivered = false;
+    let closeDelivered = false;
     let waitTimer: ReturnType<typeof setTimeout> | null = null;
     const clearWait = () => {
       if (!waitTimer) return;
@@ -87,7 +90,16 @@ export function meetingSessionSettings(
       clearWait();
       if (ready) return;
       ready = true;
-      if (opened && !closed && inner.readyState === 1) socket.onopen?.(openEvent);
+      if (opened && !closed && inner.readyState === 1) deliverOpen(openEvent);
+    };
+    const deliverOpen = (event: unknown) => {
+      openDelivered = true;
+      socket.onopen?.(event);
+    };
+    const deliverClose = (event: { code?: number }) => {
+      if (closeDelivered) return;
+      closeDelivered = true;
+      socket.onclose?.(event);
     };
     const socket: WebSocketLike = {
       get readyState() {
@@ -98,6 +110,11 @@ export function meetingSessionSettings(
         closed = true;
         clearWait();
         inner.close(code, reason);
+        // A leg closed before the transport heard it open (Stop while connecting, or while it
+        // waits for its settings) is over now: Android only reports the close once OpenAI ends the
+        // handshake, which took 15 s on the A73, and the transport would wait out its connect
+        // timeout meanwhile.
+        if (!openDelivered) void Promise.resolve().then(() => deliverClose({ code: code ?? 1000 }));
       },
       onopen: null,
       onmessage: null,
@@ -108,14 +125,14 @@ export function meetingSessionSettings(
       if (closed) return;
       opened = true;
       openEvent = event;
-      if (ready) socket.onopen?.(event);
+      if (ready) deliverOpen(event);
       else waitTimer ??= setTimeout(markReady, SETTINGS_WAIT_MS);
     };
     inner.onerror = (event) => socket.onerror?.(event);
     inner.onclose = (event) => {
       closed = true;
       clearWait();
-      socket.onclose?.(event);
+      deliverClose(event);
     };
     inner.onmessage = (event) => {
       let message: {
