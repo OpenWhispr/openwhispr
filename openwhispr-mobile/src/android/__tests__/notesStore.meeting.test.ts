@@ -2307,6 +2307,38 @@ describe('Android On device meeting: Note formatting decides the title and summa
     );
   });
 
+  it.each([
+    ['fails to give its notes as JSON', () => Promise.reject(new Error('JSON Parse error: <'))],
+    ['gives empty notes', () => Promise.resolve('')],
+  ])(
+    'falls back to the plain prompt on the phone when the text model %s',
+    async (_case, structured) => {
+      mockConfigState.config.inference = phoneNotes;
+      setPhoneModel('ready');
+      (generateLocalMeetingNotes as jest.Mock).mockImplementationOnce(structured);
+      (ReasoningService.processText as jest.Mock).mockResolvedValueOnce({
+        text: 'Plain phone summary',
+        model: 'qwen-small',
+      });
+
+      await useNotesStore
+        .getState()
+        .runMeetingPipeline(7, 'file:///app/documents/meeting-7.wav', 2);
+
+      expect(ReasoningService.processText).toHaveBeenCalledTimes(1);
+      expect(ReasoningService.processText).toHaveBeenCalledWith(
+        expect.objectContaining({
+          inferenceScope: 'notes',
+          routing: expect.objectContaining({ isPrivateNote: true, allowCloudFallback: false }),
+        }),
+      );
+      expect(notesRepository.updateNote).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ enhancedContent: 'Plain phone summary' }),
+      );
+    },
+  );
+
   it('keeps the first words as the title and writes no summary with no text model', async () => {
     mockConfigState.config.inference = phoneNotes;
     setPhoneModel('modelNotReady');

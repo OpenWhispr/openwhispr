@@ -472,6 +472,37 @@ export function createNotesStore(
       writeGeneratedText(result.text);
     };
 
+    /**
+     * The phone's chunked meeting notes ask the text model for JSON. A small model (Qwen 0.5B) can
+     * answer with something else, which leaves no summary at all; Write summary's plain prompt
+     * still works there, so a failed or empty JSON pass falls back to it, on the phone only.
+     */
+    const generateLocalMeetingNotesWithFallback = async (): Promise<string> => {
+      let failure: unknown;
+      try {
+        const structured = await generateLocalMeetingNotes(noteId, {
+          actionPrompt: action.prompt,
+          ...lifecycle.localGenerationOptions?.(checkpoint),
+        });
+        if (structured.trim()) return structured;
+      } catch (error) {
+        failure = error;
+      }
+      // An account or mode change since must stop here, not start another request.
+      checkpoint();
+      Sentry.captureException(failure ?? new Error('Local meeting notes came back empty'), {
+        tags: { feature: 'meeting-auto-notes', fallback: 'plain-prompt' },
+      });
+      const result = await ReasoningService.processText({
+        inferenceScope: 'notes',
+        text: generationInput,
+        systemPrompt,
+        temperature: 0.3,
+        routing: { ...routing, isPrivateNote: true, allowCloudFallback: false },
+      });
+      return result.text;
+    };
+
     const captureError = (error: unknown) => {
       Sentry.captureException(error, { tags: { feature: 'meeting-auto-notes' } });
     };
@@ -508,10 +539,7 @@ export function createNotesStore(
     }
 
     const generatedText = canUseLocal
-      ? await generateLocalMeetingNotes(noteId, {
-          actionPrompt: action.prompt,
-          ...lifecycle.localGenerationOptions?.(checkpoint),
-        })
+      ? await generateLocalMeetingNotesWithFallback()
       : (
           await ReasoningService.processText({
             inferenceScope: 'notes',
