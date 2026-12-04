@@ -6,6 +6,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { BackgroundUploader } from '../../../../modules/background-uploader/src';
 import { transcribeWithProvider } from '@/services/providers/ProviderExecution';
+import { resolveMobileProviderRoute } from '@/lib/inferenceRouting';
 import { TranscriptionService } from '@/android/transcription/TranscriptionService';
 import type { TranscriptionRequest } from '@/android/types';
 
@@ -53,9 +54,10 @@ jest.mock('@/android/shared/modules/app-group-storage/index', () =>
 const PERSONAL = ['Piha', 'Biscuit'];
 const WORKSPACE = Array.from({ length: 300 }, (_, i) => `ws${String(i).padStart(8, '0')}`);
 
+let mockPersonal: string[] = PERSONAL;
 jest.mock('@/store/useDictionaryStore', () => ({
   useDictionaryStore: {
-    getState: () => ({ isLoaded: true, entries: [{ word: 'Piha' }, { word: 'Biscuit' }] }),
+    getState: () => ({ isLoaded: true, entries: mockPersonal.map((word) => ({ word })) }),
   },
 }));
 jest.mock('@/android/store/useDictionaryStore', () =>
@@ -108,6 +110,7 @@ let logSpy: jest.SpyInstance;
 beforeEach((): void => {
   jest.clearAllMocks();
   mockSharedWorkspace = WORKSPACE;
+  mockPersonal = PERSONAL;
   // The service logs each upload; keep the test output quiet.
   logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
   jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({
@@ -189,6 +192,41 @@ test('BYOK prompt carries at most 100 shared words', async (): Promise<void> => 
   await TranscriptionService.transcribe(recording('byok'));
   const [input] = jest.mocked(transcribeWithProvider).mock.calls[0];
   expect(input.prompt).toBe([...SHORT_WORKSPACE.slice(0, 100), ...PERSONAL].join(', '));
+});
+
+describe('ElevenLabs keyterms', () => {
+  const elevenLabsRoute = {
+    ...mockProviderRoute,
+    providerId: 'elevenlabs',
+    modelId: 'scribe_v3',
+    endpoint: 'https://api.elevenlabs.io/v1',
+    credentialRef: 'provider.elevenlabs',
+  } as const;
+  const sentTerms = async (): Promise<string[]> => {
+    jest.mocked(resolveMobileProviderRoute).mockResolvedValueOnce(elevenLabsRoute as never);
+    await TranscriptionService.transcribe(recording('byok'));
+    const [input] = jest.mocked(transcribeWithProvider).mock.calls[0];
+    return (input.prompt ?? '').split(', ');
+  };
+
+  test('the user’s own words keep their place in the 100 keyterms', async (): Promise<void> => {
+    mockPersonal = Array.from({ length: 80 }, (_, i) => `mine${i}`);
+    mockSharedWorkspace = Array.from({ length: 60 }, (_, i) => `ours${i}`);
+    const terms = await sentTerms();
+    expect(terms).toHaveLength(100);
+    expect(terms).toEqual(expect.arrayContaining(mockPersonal));
+  });
+
+  test('terms ElevenLabs would refuse take no keyterm slots', async (): Promise<void> => {
+    mockPersonal = Array.from({ length: 10 }, (_, i) => `mine${i}`);
+    const tooLong = Array.from({ length: 20 }, (_, i) => `${i}`.padStart(51, 'x'));
+    const valid = Array.from({ length: 100 }, (_, i) => `ours${i}`);
+    mockSharedWorkspace = [...tooLong, ...valid];
+    const terms = await sentTerms();
+    expect(terms).toHaveLength(100);
+    expect(terms).toEqual(expect.arrayContaining(mockPersonal));
+    expect(terms.filter((term) => term.length > 50)).toEqual([]);
+  });
 });
 
 test('a personal-only prompt is the plain joined list', async (): Promise<void> => {

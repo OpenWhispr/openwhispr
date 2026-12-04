@@ -31,6 +31,7 @@ export const KEY_PROVIDERS: { id: KeyProviderId; name: string; keyUrl: string }[
   { id: 'gemini', name: 'Gemini', keyUrl: 'https://aistudio.google.com/apikey' },
   { id: 'deepgram', name: 'Deepgram', keyUrl: 'https://console.deepgram.com' },
   { id: 'assemblyai', name: 'AssemblyAI', keyUrl: 'https://www.assemblyai.com/dashboard' },
+  { id: 'elevenlabs', name: 'ElevenLabs', keyUrl: 'https://elevenlabs.io/app/settings/api-keys' },
   { id: 'openrouter', name: 'OpenRouter', keyUrl: 'https://openrouter.ai/keys' },
 ];
 

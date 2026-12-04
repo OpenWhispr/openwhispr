@@ -10,6 +10,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
 import { useHome } from '../home/kit';
@@ -156,6 +157,7 @@ export function RadioRow({
   disabled,
   onPress,
   leading,
+  balanced,
 }: {
   icon?: LucideIconName;
   title: string;
@@ -166,6 +168,8 @@ export function RadioRow({
   onPress?: () => void;
   /** A place's icon in a tile (blue once picked), or a provider's logo. */
   leading?: React.ReactNode;
+  /** Evens out a wrapped subtitle's lines, so none is left with one short word. */
+  balanced?: boolean;
 }) {
   const settings = useSettings();
   const look = useProcessingLook();
@@ -194,7 +198,11 @@ export function RadioRow({
           <Text style={[settings.title, { flexShrink: 1 }]}>{title}</Text>
           {tag && <Tag label={tag.label} neutral={tag.neutral} />}
         </View>
-        {subtitle ? <Text style={settings.subtitle}>{noOrphan(subtitle)}</Text> : null}
+        {subtitle ? (
+          <Text textBreakStrategy={balanced ? 'balanced' : undefined} style={settings.subtitle}>
+            {noOrphan(subtitle)}
+          </Text>
+        ) : null}
       </View>
       <Radio on={selected} reduceMotion={reduceMotion} />
     </Pressable>
@@ -272,14 +280,21 @@ export function SlideIn({
   children: React.ReactNode;
 }) {
   const reduceMotion = useReduceMotion();
-  const { height } = useWindowDimensions();
+  const { height, fontScale } = useWindowDimensions();
+  const { top, bottom } = useSafeAreaInsets();
+  // What the sheet keeps around the page: its handle, title (it grows with the font) and padding,
+  // the status and navigation bars, and a strip of the screen above the sheet.
+  const reserved = Math.max(200, top + bottom + 64 + 26 * fontScale + 48);
   const value = useRef(new Animated.Value(1)).current;
   const first = useRef(true);
+  const scroll = useRef<ScrollView>(null);
   useEffect(() => {
     if (first.current) {
       first.current = false;
       return;
     }
+    // Both pages of a sheet share this scroll view, so a new page starts at its top.
+    scroll.current?.scrollTo({ y: 0, animated: false });
     if (reduceMotion) return;
     value.setValue(0);
     Animated.timing(value, {
@@ -304,10 +319,16 @@ export function SlideIn({
       }}
     >
       <ScrollView
-        // The status bar, the sheet's handle and title, and a little of the screen above stay.
-        style={{ maxHeight: height - 200, marginHorizontal: -16, marginVertical: -8 }}
+        ref={scroll}
+        style={{
+          // Never taller than the old cap, which a split-screen window under 440 dp would pass.
+          maxHeight: Math.min(height - 200, Math.max(240, height - reserved)),
+          marginHorizontal: -16,
+          marginVertical: -8,
+        }}
         contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 8, gap: 16 }}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
         {children}
       </ScrollView>

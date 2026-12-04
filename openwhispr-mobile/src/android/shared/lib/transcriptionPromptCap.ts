@@ -11,6 +11,11 @@ export const WHISPER_DECODER_PROMPT_CHARS = 550;
 // gpt-4o-transcribe models are LLMs with a 16k context; this guards against an
 // absurd list crowding out a long dictation, not a limit anyone should hit.
 export const TRANSCRIBE_PROMPT_CHARS = 8000;
+// ElevenLabs takes the dictionary as keyterms, not a prompt: at most 100 terms of 50
+// characters (desktop's elevenLabsKeyterms.js), so the prompt carries what 100 such terms fill.
+export const ELEVENLABS_MAX_KEYTERMS = 100;
+export const ELEVENLABS_MAX_KEYTERM_CHARS = 50;
+const ELEVENLABS_PROMPT_CHARS = ELEVENLABS_MAX_KEYTERMS * (ELEVENLABS_MAX_KEYTERM_CHARS + 2);
 
 export function dictionaryPromptLimit(input: {
   providerId: string;
@@ -20,6 +25,7 @@ export function dictionaryPromptLimit(input: {
   if (input.providerId === 'groq' || new URL(input.endpoint).hostname === 'api.groq.com') {
     return GROQ_PROMPT_CHARS;
   }
+  if (input.providerId === 'elevenlabs') return ELEVENLABS_PROMPT_CHARS;
   if (input.modelId.toLowerCase().startsWith('gpt-4o')) return TRANSCRIBE_PROMPT_CHARS;
   return WHISPER_PROMPT_CHARS;
 }

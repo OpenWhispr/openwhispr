@@ -90,6 +90,7 @@ describe('Processing · Fable’s take', () => {
     ]);
     expect(places.sourceTasks('deepgram')).toEqual(['dictation', 'upload', 'meeting']);
     expect(places.sourceTasks('assemblyai')).toEqual(['dictation', 'upload', 'meeting']);
+    expect(places.sourceTasks('elevenlabs')).toEqual(['dictation', 'upload']);
     expect(places.sourceTasks('openrouter')).toEqual(['cleanup', 'notes', 'agent']);
   });
 

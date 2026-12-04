@@ -110,7 +110,13 @@ export async function requestJson(
   });
   logCall(name, url, elapsed(), response.status);
   if (!response.ok) {
-    const body = refuse ? await response.text().catch(() => '') : '';
+    // A cancel while the error body is read stays a cancel, not the provider's error.
+    const body = refuse
+      ? await response.text().catch((error: unknown) => {
+          if ((error as Error)?.name === 'AbortError') throw error;
+          return '';
+        })
+      : '';
     throw refuse?.(response.status, body) ?? statusError(name, response.status);
   }
   return (await response.json()) as unknown;

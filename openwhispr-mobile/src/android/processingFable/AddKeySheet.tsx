@@ -7,7 +7,7 @@ import { useKeyCheck, type KeyCheckResult, type KeyProviderId } from '../setting
 import { KEY_PROVIDERS, SHEET_TASKS, maskKey, type SheetTask } from '../settings/ownKey';
 import { isLiveProvider } from '../providers/liveMeeting';
 import {
-  SOURCE_GROUPS,
+  SOURCE_LIST,
   addSource,
   normalizeServer,
   sourceName,
@@ -18,17 +18,7 @@ import {
 } from './places';
 import { useFableT, type FableKey, type FableT } from './strings';
 import { GlassButton, ProviderMark, Tile } from './look';
-import {
-  ChipRow,
-  Field,
-  RadioRow,
-  Reason,
-  SectionLabel,
-  SheetCard,
-  SlideIn,
-  TaskChip,
-  taskChip,
-} from './ui';
+import { ChipRow, Field, RadioRow, Reason, SheetCard, SlideIn, TaskChip, taskChip } from './ui';
 
 /** What each provider can run, as its row and the line under the field say it. */
 const CAPABILITY: Record<Source, { row: FableKey; line?: FableKey }> = {
@@ -38,6 +28,8 @@ const CAPABILITY: Record<Source, { row: FableKey; line?: FableKey }> = {
   gemini: { row: 'capGroq', line: 'lineGroq' },
   deepgram: { row: 'capSpeech', line: 'lineSpeech' },
   assemblyai: { row: 'capSpeech', line: 'lineSpeech' },
+  // Batch only for now: no live meetings until ElevenLabs passes the A73 meeting test.
+  elevenlabs: { row: 'capSpeechBatch', line: 'lineSpeechBatch' },
   openrouter: { row: 'capText', line: 'lineText' },
   custom: { row: 'capCustom' },
 };
@@ -77,7 +69,10 @@ function addedMessage(t: FableT, source: Source, count: number): string {
     : t('keyAddedRuns', { provider, count });
 }
 
-/** The grouped provider list that slides into the sheet (6C2): a card per group. */
+/**
+ * The provider list that slides into the sheet (picker B): one card of providers ordered by reach,
+ * then the custom server's card. The sheet's page scrolls it once it's taller than the screen.
+ */
 function ProviderList({
   t,
   current,
@@ -87,32 +82,26 @@ function ProviderList({
   current: Source;
   onChoose: (source: Source) => void;
 }) {
+  const row = (id: Source) => (
+    <RadioRow
+      key={id}
+      leading={
+        <Tile kind={id !== 'custom' ? 'logo' : id === current ? 'sel' : 'idle'} source={id} />
+      }
+      title={sourceName(id)}
+      tag={isLiveProvider(id) ? { label: t('live') } : undefined}
+      subtitle={t(CAPABILITY[id].row)}
+      balanced
+      selected={id === current}
+      onPress={() => onChoose(id)}
+    />
+  );
   return (
-    <>
-      {SOURCE_GROUPS.map((group) => (
-        <View key={group.title} style={{ gap: 8 }}>
-          <SectionLabel>{t(group.title)}</SectionLabel>
-          <SheetCard>
-            {group.ids.map((id) => (
-              <RadioRow
-                key={id}
-                leading={
-                  <Tile
-                    kind={id !== 'custom' ? 'logo' : id === current ? 'sel' : 'idle'}
-                    source={id}
-                  />
-                }
-                title={sourceName(id)}
-                tag={isLiveProvider(id) ? { label: t('live') } : undefined}
-                subtitle={t(CAPABILITY[id].row)}
-                selected={id === current}
-                onPress={() => onChoose(id)}
-              />
-            ))}
-          </SheetCard>
-        </View>
-      ))}
-    </>
+    // Inside SlideIn's own scroll view, which pads around it so the cards' shadows aren't clipped.
+    <View style={{ gap: 12 }}>
+      <SheetCard>{SOURCE_LIST.providers.map(row)}</SheetCard>
+      <SheetCard>{row(SOURCE_LIST.own)}</SheetCard>
+    </View>
   );
 }
 
