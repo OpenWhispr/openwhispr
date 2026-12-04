@@ -1,6 +1,7 @@
 jest.mock('../../../modules/background-uploader/src', () => ({
   BackgroundUploader: { clearProviderRecovery: () => false },
 }));
+import { snapshotKeyboardAgentRequest } from '@/lib/keyboardAgentSync';
 import { Linking } from 'react-native';
 import { act, render, waitFor } from '@testing-library/react-native';
 
@@ -413,6 +414,49 @@ beforeEach(async () => {
   jest.spyOn(Linking, 'getInitialURL').mockResolvedValue('openwhispr://keyboard-dictation');
 });
 afterEach(() => jest.restoreAllMocks());
+
+it.each(['url', 'fallback'])(
+  'refuses a missing assistant request after startup via %s',
+  async (source) => {
+    jest
+      .mocked(Linking.getInitialURL)
+      .mockResolvedValue(
+        source === 'url' ? 'openwhispr://keyboard-dictation?intent=agent-recording' : null,
+      );
+    if (source === 'fallback') items.set('keyboard_handoff_intent_at_ms', 'agent:' + Date.now());
+    render(<RootLayout />);
+    await settle();
+    await restoreLocal();
+    expect(storage.startNativeRecording).not.toHaveBeenCalled();
+    expect(storage.setKeyboardStatus).toHaveBeenCalledWith('agent_error', 'request_expired');
+  },
+);
+
+it.each(['compose', 'follow_up'])(
+  'starts a fresh %s assistant recording after startup',
+  async (kind) => {
+    jest
+      .mocked(Linking.getInitialURL)
+      .mockResolvedValue('openwhispr://keyboard-dictation?intent=agent-recording');
+    (snapshotKeyboardAgentRequest as jest.Mock).mockReturnValueOnce({ kind });
+    render(<RootLayout />);
+    await settle();
+    await restoreLocal();
+    expect(snapshotKeyboardAgentRequest).toHaveBeenCalledTimes(1);
+    expect(storage.startNativeRecording).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('does not claim an abandoned assistant request for an explicit mic tap', async () => {
+  jest
+    .mocked(Linking.getInitialURL)
+    .mockResolvedValue('openwhispr://keyboard-dictation?intent=dictation');
+  render(<RootLayout />);
+  await settle();
+  await restoreLocal();
+  expect(storage.startNativeRecording).toHaveBeenCalledTimes(1);
+  expect(snapshotKeyboardAgentRequest).not.toHaveBeenCalled();
+});
 
 it('restores local startup before cold capture without waiting for account network restoration', async () => {
   render(<RootLayout />);
