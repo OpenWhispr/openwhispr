@@ -7,19 +7,23 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  AccessibilityInfo,
   Alert,
+  findNodeHandle,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { isMicPermissionError, showMicPermissionAlert } from '@/lib/permissions';
 import { type Href, useLocalSearchParams, useRouter } from 'expo-router';
-import { useLiveMeetingNoteId } from '@/components/notes/liveMeetingNote';
+import { useLiveMeetingNoteId, useMeetingOpen } from '@/components/notes/liveMeetingNote';
+import { isMeetingBarShown, meetingBarStackOffset } from '@/components/notes/meetingBarLayout';
 import { isCaptureLeaseHeld } from '@/lib/captureLease';
 import { MEETING_RECORDING_REFUSAL } from '@/lib/meetingRecordingRefusal';
 import { useNotesStore } from '@/store/useNotesStore';
 import { useActionsStore } from '@/store/useActionsStore';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useHandoffStore } from '@/store/useHandoffStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useUsageStore } from '@/store/useUsageStore';
 import { useConfigStore } from '@/store/useConfigStore';
@@ -108,12 +112,17 @@ import {
   getHumanParticipants,
   parseCalendarParticipants,
 } from '@/lib/calendar/meetingContext';
-import { findTodaysLinkedEvent, formatMeetingTimeRange } from '@/lib/calendar/upcomingMeetings';
+import {
+  calendarEventKeyFromNote,
+  findTodaysLinkedEvent,
+  formatMeetingTimeRange,
+} from '@/lib/calendar/upcomingMeetings';
 import { calendarRepository } from '@/data/calendarRepository';
 import { MeetingNoteHeader } from '@/components/notes/MeetingNoteHeader';
 import { RecordMeetingCapsule } from '@/components/notes/RecordMeetingCapsule';
 import { RecordingCapsule } from '@/components/ui/RecordingCapsule';
 import { useElapsedSeconds } from '@/hooks/useElapsedSeconds';
+import { spokenDuration } from '@/lib/notes/meetingCapture';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import type { Note } from '@/data/types';
@@ -184,6 +193,15 @@ export default function NoteEditorScreen({
   const noteId = parseInt(id ?? '', 10);
   const router = useRouter();
   const liveMeetingNoteId = useLiveMeetingNoteId();
+  const meetingOpen = useMeetingOpen();
+  const handoffActive = useHandoffStore((s) => s.isActive);
+  const signedInForMeetingBar = useAuthStore((s) => s.user != null || s.isGuest);
+  const meetingBarShown = isMeetingBarShown({
+    meetingOpen,
+    signedIn: signedInForMeetingBar,
+    handoffActive,
+    onMeetingScreen: false,
+  });
 
   const { notes, updateNote, deleteNote, getNoteById } = useNotesStore();
   const transcriptRevision = useNotesStore((s) => s.transcriptRevision);
@@ -498,10 +516,11 @@ export default function NoteEditorScreen({
   );
   const attendeeLabel = formatAttendeeChipLabel(attendees);
   // A meeting note made from Coming up, not recorded yet: it shows when the meeting is, who's
-  // invited, and a capsule to record it.
+  // invited, and a capsule to record it. Only this app's calendar link counts: a note desktop
+  // linked to an event (a notes-only join, a manual start) keeps the usual editor and dictation.
   const isUnrecordedMeeting =
     note?.noteType === 'meeting' &&
-    !!note.calendarEventId &&
+    calendarEventKeyFromNote(note.calendarEventId ?? null) != null &&
     !note.sourceFile &&
     transcriptStatus === 'idle' &&
     transcriptSegments.length === 0;
@@ -892,6 +911,25 @@ export default function NoteEditorScreen({
     });
 
   const dictationSeconds = useElapsedSeconds(isRecording);
+  // The dictation button goes away when a take starts and the stop goes away when it is being
+  // transcribed, so VoiceOver is moved to the stop and told what happens next.
+  const dictationStopRef = useRef<React.ComponentRef<typeof Pressable>>(null);
+  useEffect(() => {
+    if (!isRecording) return;
+    const timer = setTimeout(() => {
+      const node = findNodeHandle(dictationStopRef.current);
+      if (node != null) AccessibilityInfo.setAccessibilityFocus(node);
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [isRecording]);
+  const wasProcessingDictationRef = useRef(false);
+  useEffect(() => {
+    if (isProcessing) AccessibilityInfo.announceForAccessibility('Transcribing dictation');
+    else if (wasProcessingDictationRef.current) {
+      AccessibilityInfo.announceForAccessibility('Dictation finished');
+    }
+    wasProcessingDictationRef.current = isProcessing;
+  }, [isProcessing]);
 
   const handleDictate = useCallback(async () => {
     // First, so a refused press gives no haptic and never reaches the paywall.
@@ -1714,16 +1752,17 @@ export default function NoteEditorScreen({
         )
       ) : shouldRenderPlainEditor && (isRecording || isProcessing) ? (
         <View
+          testID="dictation-capsule-dock"
           pointerEvents="box-none"
           style={{
             position: 'absolute',
             left: 0,
             right: 0,
-            bottom: showAskPill
-              ? askPillBottom + ASK_PILL_HEIGHT + ASK_PILL_GAP
-              : keyboardHeight > 0
-                ? keyboardHeight + 12
-                : insets.bottom + 12,
+            // Plain notes have no ask pill, so the capsule sits where the meeting bar does (the tab
+            // bar is hidden here); while a meeting is open or finishing, it stacks above the bar.
+            bottom:
+              (keyboardHeight > 0 ? keyboardHeight + 12 : insets.bottom + 12) +
+              (meetingBarShown ? meetingBarStackOffset() : 0),
             alignItems: 'center',
           }}
         >
@@ -1733,11 +1772,12 @@ export default function NoteEditorScreen({
               label="RECORDING"
               recordingAudio
               seconds={dictationSeconds}
-              accessibilityLabel="Dictating"
+              accessibilityLabel={`Dictating, ${spokenDuration(dictationSeconds)}`}
               onStop={() => {
                 handleDictate().catch(() => undefined);
               }}
               stopAccessibilityLabel="Stop dictation"
+              stopRef={dictationStopRef}
             />
           ) : (
             <RecordingCapsule

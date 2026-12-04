@@ -17,6 +17,8 @@ type RecordingCapsuleProps = {
   /** The red stop on the right. Without it there is none. */
   onStop?: () => void;
   stopAccessibilityLabel?: string;
+  /** The stop button, so a screen can move VoiceOver focus to it when the capsule appears. */
+  stopRef?: React.Ref<React.ComponentRef<typeof Pressable>>;
   testID?: string;
   dotTestID?: string;
 };
@@ -33,6 +35,7 @@ export function RecordingCapsule({
   accessibilityLabel,
   onStop,
   stopAccessibilityLabel = 'Stop',
+  stopRef,
   testID,
   dotTestID,
 }: RecordingCapsuleProps): React.JSX.Element {
@@ -78,6 +81,7 @@ export function RecordingCapsule({
       )}
       {onStop ? (
         <Pressable
+          ref={stopRef}
           onPress={onStop}
           hitSlop={8}
           accessibilityRole="button"

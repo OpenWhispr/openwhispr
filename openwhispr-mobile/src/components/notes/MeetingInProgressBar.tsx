@@ -11,6 +11,7 @@ import { Sentry } from '@/lib/sentry';
 import { safeHaptics } from '@/lib/utils';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useHandoffStore } from '@/store/useHandoffStore';
+import { isMeetingBarShown } from './meetingBarLayout';
 import { useMeetingSession } from './MeetingSessionProvider';
 
 const MEETING_ROUTE = '/(tabs)/(notes)/meeting-record';
@@ -40,8 +41,17 @@ export function MeetingInProgressBar(): React.JSX.Element | null {
   // A second tap while the stop is in flight would ask to end an already ending meeting.
   const stoppingRef = useRef(false);
 
-  if (session.phase === 'idle' || !signedIn || handoffActive) return null;
-  if (segments[1] === '(notes)' && segments[2] === 'meeting-record') return null;
+  const onMeetingScreen = segments[1] === '(notes)' && segments[2] === 'meeting-record';
+  if (
+    !isMeetingBarShown({
+      meetingOpen: session.phase !== 'idle',
+      signedIn,
+      handoffActive,
+      onMeetingScreen,
+    })
+  ) {
+    return null;
+  }
 
   const state = meetingBarState({
     phase: session.phase,

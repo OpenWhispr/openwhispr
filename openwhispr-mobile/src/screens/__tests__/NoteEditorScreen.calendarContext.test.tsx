@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Modal, Platform } from 'react-native';
+import { AccessibilityInfo, Alert, Modal, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import NoteEditorScreen from '@/screens/NoteEditorScreen';
 import { ReasoningService } from '@/services/reasoning/ReasoningService';
@@ -100,9 +100,13 @@ jest.mock('react-native-safe-area-context', () => ({
 
 const mockPush = jest.fn();
 // Which note the running meeting is recording into, set per test.
-const mockMeetingSession: { liveNoteId: number | null } = { liveNoteId: null };
+const mockMeetingSession: { liveNoteId: number | null; open: boolean } = {
+  liveNoteId: null,
+  open: false,
+};
 jest.mock('@/components/notes/liveMeetingNote', () => ({
   useLiveMeetingNoteId: () => mockMeetingSession.liveNoteId,
+  useMeetingOpen: () => mockMeetingSession.open,
 }));
 let mockLeaseHeld = false;
 jest.mock('@/lib/captureLease', () => ({ isCaptureLeaseHeld: () => mockLeaseHeld }));
@@ -1015,6 +1019,83 @@ describe('NoteEditorScreen recording note', () => {
       expect(queryByTestId('dictation-capsule-clock')).toBeNull();
       expect(queryByLabelText('Stop dictation')).toBeNull();
       expect(queryByLabelText('Start dictation')).toBeNull();
+    });
+
+    it('offers Record meeting only on a note this app made from a calendar event', () => {
+      mockSegments = [];
+      mockNote = note({
+        noteType: 'meeting',
+        transcriptionStatus: 'idle',
+        calendarEventId: JSON.stringify({
+          provider: 'google',
+          accountSubject: 'sub-1',
+          calendarId: 'primary',
+          eventId: 'evt-1',
+          iCalUID: 'uid-1@google.com',
+        }),
+      });
+      mockNotesState.notes = [mockNote];
+      const fromComingUp = render(<NoteEditorScreen />);
+      expect(fromComingUp.getByTestId('record-meeting-capsule')).toBeTruthy();
+      fromComingUp.unmount();
+
+      // Desktop links a note to its own event id: a notes-only join keeps the usual editor.
+      mockNote = note({
+        noteType: 'meeting',
+        transcriptionStatus: 'idle',
+        calendarEventId: 'calendar-event-context',
+      });
+      mockNotesState.notes = [mockNote];
+      const fromDesktop = render(<NoteEditorScreen />);
+      expect(fromDesktop.queryByTestId('record-meeting-capsule')).toBeNull();
+      expect(fromDesktop.getByLabelText('Start dictation')).toBeTruthy();
+    });
+
+    it('stacks the capsule above the meeting bar while a meeting is open', () => {
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      mockDictation.isRecording = true;
+      const dockBottom = (): number => {
+        const view = render(<NoteEditorScreen />);
+        const bottom = StyleSheet.flatten(view.getByTestId('dictation-capsule-dock').props.style)
+          .bottom as number;
+        view.unmount();
+        return bottom;
+      };
+
+      const alone = dockBottom();
+      mockMeetingSession.open = true;
+      const withMeetingBar = dockBottom();
+      mockMeetingSession.open = false;
+
+      expect(withMeetingBar - alone).toBeGreaterThanOrEqual(44);
+    });
+
+    it('tells VoiceOver how long it has been dictating and when it moves on', () => {
+      jest.useFakeTimers();
+      const announce = jest
+        .spyOn(AccessibilityInfo, 'announceForAccessibility')
+        .mockImplementation(() => undefined);
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      mockDictation.isRecording = true;
+      const view = render(<NoteEditorScreen />);
+      act(() => {
+        jest.advanceTimersByTime(65_000);
+      });
+      expect(view.getByLabelText('Dictating, 1 minute 5 seconds')).toBeTruthy();
+
+      mockDictation.isRecording = false;
+      mockDictation.isProcessing = true;
+      view.rerender(<NoteEditorScreen />);
+      expect(announce).toHaveBeenCalledWith('Transcribing dictation');
+
+      mockDictation.isProcessing = false;
+      view.rerender(<NoteEditorScreen />);
+      expect(announce).toHaveBeenCalledWith('Dictation finished');
+      announce.mockRestore();
     });
   });
 
