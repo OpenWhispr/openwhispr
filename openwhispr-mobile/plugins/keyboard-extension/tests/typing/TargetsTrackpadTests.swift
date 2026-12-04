@@ -3,7 +3,7 @@ import Foundation
 /// Unit tests for the hit-target model and the space-bar trackpad.
 extension TypingTests {
   static func runHitTargetTests(plugin: URL) {
-    let prefixes = ["", "q", "t", "th", "s", "sc", "a", "e", "i", "n", "un", "be", "wh", "ge", "ei", "zu", "x", "xqzj"]
+    let prefixes = ["", "q", "t", "th", "s", "sc", "a", "e", "i", "l", "n", "ñ", "qu", "un", "be", "wh", "ge", "ei", "zu", "x", "xqzj"]
       .map { TypingLexicon.key(of: $0) }
     for language in TypingLanguage.allCases {
       for layout in KeyLayoutKind.allCases {
@@ -12,7 +12,14 @@ extension TypingTests {
         let geometry = environment.geometry()
         let model = HitTargetModel(lexicon: lexicon, geometry: geometry)
         let name = "\(language.rawValue)-\(layout.rawValue)"
-        let previous: [Int?] = [nil, TypingLexicon.sentenceStart, lexicon.id(of: language == .german ? "der" : "the")]
+        let sampleWord: String
+        switch language {
+        case .english: sampleWord = "the"
+        case .german: sampleWord = "der"
+        case .spanish: sampleWord = "el"
+        case .french: sampleWord = "l'"
+        }
+        let previous: [Int?] = [nil, TypingLexicon.sentenceStart, lexicon.id(of: sampleWord)]
         let halfWidth = Double(geometry.keySize.width) * 0.3, halfHeight = Double(geometry.keySize.height) * 0.3
 
         // The guarantee, against the tuned model and one with nothing holding the lexicon back.

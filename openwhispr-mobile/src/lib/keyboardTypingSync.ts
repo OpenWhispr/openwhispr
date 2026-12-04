@@ -119,21 +119,27 @@ export function clearKeyboardLearnedWords(): void {
 // shows it and the mirror doesn't undo it. A missing or invalid App Group value leaves config as the
 // source of truth.
 export async function reconcileKeyboardTypingFromAppGroup(): Promise<void> {
-  const config = useConfigStore.getState().config;
-  const language = knownValue(
-    KEYBOARD_TYPING_LANGUAGES,
-    AppGroupStorage.getItem(KEYBOARD_TYPING_KEYS.LANGUAGE),
-  );
-  const layout = knownValue(
-    KEYBOARD_TYPING_LAYOUTS,
-    AppGroupStorage.getItem(KEYBOARD_TYPING_KEYS.LAYOUT),
-  );
-  const updates: Partial<UserConfig> = {};
-  if (language && language !== keyboardTypingLanguage(config)) {
-    updates.keyboardTypingLanguage = language;
+  const wasReconciling = reconciling;
+  reconciling = true;
+  try {
+    const config = useConfigStore.getState().config;
+    const language = knownValue(
+      KEYBOARD_TYPING_LANGUAGES,
+      AppGroupStorage.getItem(KEYBOARD_TYPING_KEYS.LANGUAGE),
+    );
+    const layout = knownValue(
+      KEYBOARD_TYPING_LAYOUTS,
+      AppGroupStorage.getItem(KEYBOARD_TYPING_KEYS.LAYOUT),
+    );
+    const updates: Partial<UserConfig> = {};
+    if (language && language !== keyboardTypingLanguage(config)) {
+      updates.keyboardTypingLanguage = language;
+    }
+    if (layout && layout !== keyboardTypingLayout(config)) updates.keyboardTypingLayout = layout;
+    if (Object.keys(updates).length > 0) await useConfigStore.getState().updateConfig(updates);
+  } finally {
+    reconciling = wasReconciling;
   }
-  if (layout && layout !== keyboardTypingLayout(config)) updates.keyboardTypingLayout = layout;
-  if (Object.keys(updates).length > 0) await useConfigStore.getState().updateConfig(updates);
 }
 
 let reconciling = false;

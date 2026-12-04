@@ -7,7 +7,13 @@ const mockAppGroup: Record<string, string> = {};
 const mockUpdateConfig = jest.fn(async (_updates: Partial<UserConfig>) => {});
 let mockConfig: UserConfig | null = null;
 
-jest.mock('expo-router', () => ({ router: { push: jest.fn() }, useFocusEffect: () => {} }));
+let mockFocusCallback: (() => void) | null = null;
+jest.mock('expo-router', () => ({
+  router: { push: jest.fn() },
+  useFocusEffect: (callback: () => void) => {
+    mockFocusCallback = callback;
+  },
+}));
 jest.mock('@/lib/keyboardTranslationSync', () => ({
   keyboardCanTranslate: () => true,
   reconcileKeyboardTranslationFromAppGroup: async () => {},
@@ -52,6 +58,7 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
   beforeEach(() => {
     Platform.OS = 'ios';
     mockConfig = null;
+    mockFocusCallback = null;
     mockUpdateConfig.mockClear();
     for (const key of Object.keys(mockAppGroup)) delete mockAppGroup[key];
   });
@@ -164,6 +171,23 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
 
     buttons?.find((button) => button.text === 'Clear')?.onPress?.();
     expect(mockAppGroup.keyboard_learned_words_cleared_at_ms).toBe('1790000000000');
+  });
+
+  it('reconciles language and layout changed in the keyboard on screen focus', async () => {
+    mockConfig = {
+      defaultMode: 'cloud',
+      keyboardTypingLanguage: 'en',
+      keyboardTypingLayout: 'qwerty',
+    };
+    mockAppGroup.keyboard_typing_language = 'fr';
+    mockAppGroup.keyboard_typing_layout = 'azerty';
+    render(<KeyboardSettingsScreen />);
+    mockFocusCallback?.();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(mockUpdateConfig).toHaveBeenCalledWith({
+      keyboardTypingLanguage: 'fr',
+      keyboardTypingLayout: 'azerty',
+    });
   });
 
   it('is not offered off iOS', () => {

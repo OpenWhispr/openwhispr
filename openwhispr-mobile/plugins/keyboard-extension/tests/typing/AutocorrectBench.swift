@@ -3,6 +3,19 @@ import Foundation
 /// Criterion 4. The candidate generator is the bundled lexicon alone (no UITextChecker), so
 /// the figures are the same on every machine.
 enum AutocorrectBench {
+  /// The text before a word: its context and a space, or none after a French elision
+  /// ("l'", "qu'"), which the word follows directly.
+  static func before(_ context: String, language: TypingLanguage) -> String {
+    guard !context.isEmpty else { return "" }
+    if context.hasSuffix("'"), !language.elisions.isEmpty {
+      let token = context.split(separator: " ").last ?? ""
+      if language.elisions.contains(token.dropLast().lowercased()) {
+        return context
+      }
+    }
+    return context + " "
+  }
+
   /// Types `word` after `context` and returns what stands in its place after a space.
   static func typed(_ word: String, after context: String, session: TypingSession) -> String {
     session.reset()
@@ -57,18 +70,12 @@ enum AutocorrectBench {
     }
     print("misspellings \(language) \(environment.split): top-1 \(percent(right, total)) (\(right)/\(total)), left unchanged \(percent(unchanged, total)), correction not in the lexicon \(percent(missing, total))")
 
-    /// The text before a word: its context and a space, or none after a French elision,
-    /// which the word follows directly ("l'").
-    func before(_ context: String) -> String {
-      context.isEmpty || context.hasSuffix("'") ? context : context + " "
-    }
-
     // Near-miss typos, in their sentence.
     right = 0; total = 0; unchanged = 0; missing = 0
     for line in environment.lines("typos.\(language)-\(layout).\(environment.split).tsv") {
       let fields = line.components(separatedBy: "\t")
       guard fields.count == 3 else { continue }
-      let result = typed(fields[1], after: before(fields[0]), session: session)
+      let result = typed(fields[1], after: before(fields[0], language: environment.language), session: session)
       total += 1
       let inLexicon = known(fields[2])
       if !inLexicon { missing += 1 }
@@ -84,7 +91,7 @@ enum AutocorrectBench {
       for line in environment.lines("accents.\(language).\(environment.split).tsv") {
         let fields = line.components(separatedBy: "\t")
         guard fields.count == 3 else { continue }
-        let result = typed(fields[1], after: before(fields[0]), session: session)
+        let result = typed(fields[1], after: before(fields[0], language: environment.language), session: session)
         total += 1
         let inLexicon = known(fields[2])
         if !inLexicon { missing += 1 }

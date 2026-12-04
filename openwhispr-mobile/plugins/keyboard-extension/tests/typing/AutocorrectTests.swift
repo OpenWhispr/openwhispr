@@ -127,8 +127,7 @@ extension TypingTests {
     session.policy = TypingFieldPolicy(autocorrects: true, suggests: false, learns: false)
     let language = environment.language.rawValue
     return { word, expected, context in
-      // A French elision is followed directly by its word.
-      let before = context.isEmpty || context.hasSuffix("'") ? context : context + " "
+      let before = AutocorrectBench.before(context, language: environment.language)
       let result = AutocorrectBench.typed(word, after: before, session: session)
       let label = word == expected ? "\"\(word)\" stays" : "\"\(word)\" → \"\(expected)\""
       check("\(language): \(label)\(context.isEmpty ? "" : " after \"\(context)\"")\(result == expected ? "" : " (got \"\(result)\")")", result == expected)

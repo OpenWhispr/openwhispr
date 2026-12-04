@@ -35,6 +35,13 @@ const ENTRIES: LicenseEntry[] = [
     url: 'https://creativecommons.org/licenses/by/2.0/fr/',
   },
   {
+    name: 'Unicode Emoji & CLDR',
+    license: 'Unicode License v3',
+    copyright: '© Unicode, Inc.',
+    note: 'Unicode emoji data and CLDR English, German, Spanish and French emoji names and keywords for the keyboard emoji picker.',
+    url: 'https://www.unicode.org/license.txt',
+  },
+  {
     name: 'FluidAudio',
     license: 'Apache-2.0',
     copyright: '© FluidInference',

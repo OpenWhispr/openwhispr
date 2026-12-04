@@ -1,4 +1,4 @@
-OWEM1	cat:smileys:31196	cat:animals:1317	cat:food:1046	cat:activity:672	cat:travel:1745	cat:objects:2186	cat:symbols:1778	cat:flags:3291	names:en:27268	search:en:74912	words:en:8454	names:de:31301	search:de:88113	words:de:15136	names:es:33364	search:es:61980	words:es:8831	names:fr:33576	search:fr:89691	words:fr:9154
+OWEM1	cat:smileys:31196	cat:animals:1317	cat:food:1046	cat:activity:672	cat:travel:1745	cat:objects:2186	cat:symbols:1778	cat:flags:3291	names:en:27268	search:en:74912	words:en:8454	names:de:31301	search:de:88113	words:de:15136	names:es:33364	search:es:61980	words:es:8831	names:fr:33576	search:fr:89636	words:fr:9154
 10 😀
 6 😃
 6 😄
@@ -17866,13 +17866,13 @@ visage avec un leger sourire	content emoticone heureux souriant
 tete a l envers	emoticone incroyable renversee visage
 visage qui fond	disparaitre fondre gene liquefie liquide sarcasme se dissoudre
 visage craquele	craquer effondrement masquer resilience reveler tension transformation
-visage faisant un clin d œil	blague emoticone flirter plaisanter sexy
-visage souriant avec yeux rieurs	content emoticone heureux œil rougir satisfait sourire qui rougit souriants
+visage faisant un clin d oeil	blague emoticone flirter plaisanter sexy
+visage souriant avec yeux rieurs	content emoticone heureux oeil rougir satisfait sourire qui rougit souriants
 visage souriant avec aureole	ange angelique beni bible emoticone heureux innocent paix sourire spirituel
-visage souriant avec cœurs	adorer aimer amour beguin coeur j adore je t aime smiley 3 coeurs sourire
-visage souriant avec yeux en forme de cœur	amour amoureux emoticone œil romantique sourire
+visage souriant avec coeurs	adorer aimer amour beguin coeur j adore je t aime smiley 3 sourire
+visage souriant avec yeux en forme de coeur	amour amoureux emoticone oeil romantique sourire
 visage avec des etoiles a la place des yeux	etoile dans les grand sourire heureux presse surexcite tete wow
-visage envoyant un bisou	amour baiser bise et cœur bonjour bonne nuit embrasser emoticone je t aime qui fait une avec
+visage envoyant un bisou	amour baiser bise et coeur bonjour bonne nuit embrasser emoticone je t aime qui fait une avec
 visage faisant un bisou	amour baiser bise embrasser emoticone je t aime petit qui fait une
 visage souriant	content decontracte detendu emoticone heureux sourire avec les yeux fermes
 visage faisant un bisou avec les yeux fermes	baiser bise embrasser emoticone rougir qui fait une rougissant
@@ -17880,14 +17880,14 @@ visage aux yeux rieurs faisant un bisou	amour baiser bise embrasser emoticone gr
 visage souriant avec une larme	emu fier heureux reconnaissant smiley soulage touche
 miam	bon content delicieux emoticone faim heureux langue manger savourer sourire visage souriant qui tire la
 visage qui tire la langue	cool emoticone genial super
-visage qui tire la langue et fait un clin d œil	amusant blague emoticone fou loufoque marrant rigolo
-tete de fou	grand large oeil œil petit folle yeux fous
-visage qui tire la langue les yeux plisses	degoutant emoticone gout horrible œil omd on ne vit qu une fois peu importe et ferme fermes
+visage qui tire la langue et fait un clin d oeil	amusant blague emoticone fou loufoque marrant rigolo
+tete de fou	grand large oeil petit folle yeux fous
+visage qui tire la langue les yeux plisses	degoutant emoticone gout horrible oeil omd on ne vit qu une fois peu importe et ferme fermes
 argent dans les yeux et la bouche	dollars emoticone
 visage qui fait un calin	emoticone gentil mains
 visage avec une main sur la bouche	malin oops oups rigole secret surprise devant
 visage avec yeux ouverts et main sur la bouche	choque embarrasse etonne gene impressionne stupefait surpris
-visage qui regarde entre ses doigts	captive effraye fascine jeter un coup d œil regarder fixement se cacher timide
+visage qui regarde entre ses doigts	captive effraye fascine jeter un coup d oeil regarder fixement se cacher timide
 visage avec un doigt sur la bouche	chut pas bruit silence tete qui dit
 visage en pleine reflexion	emoticone hum mediter penser reflechir
 visage qui fait un salut militaire	armee bonne chance compris ok oui respect
@@ -17916,7 +17916,7 @@ visage avec des valises sous les yeux	ensommeile epuise fatigue sommeil
 visage avec masque	bacteries dentiste docteur emoticone germes malade chirurgical medecin rhume
 visage avec thermometre	indispose malade
 visage avec bandage autour de la tete	aie blessure bobo emoticone pansement un
-visage nauseeux	degoutant ecœure emoticone malade nausee vert qui a la vomir
+visage nauseeux	degoutant ecoeure emoticone malade nausee vert qui a la vomir
 visage qui vomit	gerbe gerber malade tete vomi vomissure
 visage qui eternue	a tes souhaits atchoum emoticone eternuement eternuer fievre grippe malade mouchoir rhume se moucher
 visage rouge et chaud	chaleur coup de fievre sue suer toute transpiration trop tout
@@ -17977,7 +17977,7 @@ robot	androide automate machine monstre visage de
 chat qui sourit	animal bouche ouverte sourire visage
 chat qui sourit avec des yeux rieurs	animal un grand sourire visage souriants
 chat qui pleure de joie	animal rit aux larmes lol mdr pleurer rire
-chat souriant aux yeux en cœurs	amour amoureux avec des coeurs dans les cœur sourire
+chat souriant aux yeux en coeurs	amour amoureux avec des dans les coeur sourire
 chat avec sourire en coin	animal ironique narquois tete de visage
 chat qui fait un bisou	animal baiser bise embrasse une avec les yeux fermes embrasser tete de
 chat fatigue	animal inquiet oh surpris tete de avec la bouche ouverte visage
@@ -17986,31 +17986,31 @@ chat qui boude	animal bouder en colere desaccord ennui tete de visage
 singe ne rien voir	animal cache effraye embarras gene geste interdit pas non omd oubli peur vu entendu secret visage yeux
 singe ne rien entendre	animal ecouter geste interdit pas non oreilles vu entendu secret sourd visage
 singe ne rien dire	animal bouche cousue chut geste interdit motus muet non parler se taire secret silence visage
-lettre d amour	cœur saint valentin
-cœur et fleche	amour coeur transperce cupidon sentiment
-cœur avec ruban	amour anniversaire saint valentin sentiment
-cœur etincelant	amour etincelles sentiment
-cœur grandissant	amour battant qui bat pulsations sentiment
-cœur battant	amour cardio qui bat pulsations sentiment
-cœurs qui tournent	amour anniversaire deux sentiment tourbillon
-deux cœurs	amour anniversaire roses petits rendez vous sentiment
-decoration avec cœur	amour blanc decore violet sentiment
-cœur point d exclamation	amour ponctuation
-cœur brise	amour malheureux sentiment separe triste
-cœur enflamme	amour desir feu passion
-cœur avec bandages	reconforter reparer soigner
-cœur rouge	amour sentiment
-cœur rose	143 adorable aimer amour emotion jtm mignon
-cœur orange	coeur
-cœur jaune	amour sentiment
-cœur vert	amour sentiment
-cœur bleu	amour sentiment
-cœur bleu clair	143 aimer amour ciel cyan emotion jtm mignon special
-cœur violet	amour sentiment
-cœur marron	brun
-cœur noir	
-cœur gris	143 amour ardoise argent argente emotion jtm special
-cœur blanc	
+lettre d amour	coeur saint valentin
+coeur et fleche	amour transperce cupidon sentiment
+coeur avec ruban	amour anniversaire saint valentin sentiment
+coeur etincelant	amour etincelles sentiment
+coeur grandissant	amour battant qui bat pulsations sentiment
+coeur battant	amour cardio qui bat pulsations sentiment
+coeurs qui tournent	amour anniversaire deux sentiment tourbillon
+deux coeurs	amour anniversaire roses petits rendez vous sentiment
+decoration avec coeur	amour blanc decore violet sentiment
+coeur point d exclamation	amour ponctuation
+coeur brise	amour malheureux sentiment separe triste
+coeur enflamme	amour desir feu passion
+coeur avec bandages	reconforter reparer soigner
+coeur rouge	amour sentiment
+coeur rose	143 adorable aimer amour emotion jtm mignon
+coeur orange	
+coeur jaune	amour sentiment
+coeur vert	amour sentiment
+coeur bleu	amour sentiment
+coeur bleu clair	143 aimer amour ciel cyan emotion jtm mignon special
+coeur violet	amour sentiment
+coeur marron	brun
+coeur noir	
+coeur gris	143 amour ardoise argent argente emotion jtm special
+coeur blanc	
 trace de rouge a levres	baiser bise bisou bouche embrasser rendez vous sexy
 cent points	100 score
 symbole de colere	bande dessinee bd dessin furieux
@@ -18021,7 +18021,7 @@ gouttes de sueur	bande dessinee bd eau eclabousser eclaboussures effort entraine
 decamper	bande dessinee bd deguerpir detaler filer fumee nuage partir en courant pet vent vite
 trou	
 bulle de parole	bande dessinee bd dialogue ecrire message sms
-œil dans une bulle de bd	bande dessinee temoin voir
+oeil dans une bulle de bd	bande dessinee temoin voir
 bulle de parole gauche	a dialogue
 bulle colere droite	bande dessinee bd crier hurler
 bulle de pensee	bande dessinee bd idee imaginer inventer invention penser reve rever
@@ -18042,7 +18042,7 @@ bout des doigts joints	agacement argumentation geste interrogation main parler a
 pouce et index rapproches	a deux doigts petit petite quantite somme peu un
 v de la victoire	ciseaux doigts main paix et amour peace and love
 doigts croises	bonne chance main
-main avec index et pouce croises	amour argent cher claquer des doigts cœur
+main avec index et pouce croises	amour argent cher claquer des doigts coeur
 signe je t aime	amour geste pour ily main trois doigts
 cornes avec les doigts	du diable main rock n roll yeah
 signe appel telephonique avec les doigts	main telephone
@@ -18063,7 +18063,7 @@ poing a gauche	fistbump main
 poing a droite	main
 applaudissements	bien joue bon travail bravo felicitations formidable geste mains qui applaudissent super
 mains levees	air geste hourra en l youpi
-mains qui forment un cœur	amour
+mains qui forment un coeur	amour
 mains ouvertes	main ecartees ouvert
 paume contre paume doigts vers le haut	esperer mains paumes des ensemble prier priere
 poignee de main	d accord mains marche conclu presentation rencontre serrer la
@@ -18080,12 +18080,12 @@ oreille	corps ecouter entendre ouie son
 oreille appareillee	accessibilite handicap malentendant prothese auditive sonotone sourd surdite
 nez	corps narines odeur sentir
 cerveau	intelligent intelligente
-cœur	anatomie battement de coeur battements cardiologie organe pouls pulsation
+coeur	anatomie battement de battements cardiologie organe pouls pulsation
 poumons	anatomie expiration inspiration organe respiration respirer souffle
 dent	carie dentiste email diamant
 os	chien halloween squelette
-yeux	chercher corps coup d œil regarder visage voir
-œil	corps
+yeux	chercher corps coup d oeil regarder visage voir
+oeil	corps
 langue	corps lecher
 bouche	baiser beaute bise bisou corps embrasser levres rouge a
 levres qui se mordent	anxieux flirt inquiet levre mordue mal a l aise nerveux
@@ -18254,7 +18254,7 @@ sirene
 elfe	conte elf le seigneur des anneaux legolas magique oreilles personnage
 elfe homme	magique
 elfe femme	magique
-genie	aladin djinn homme lampe magique magie personnage souhait voeu vœu
+genie	aladin djinn homme lampe magique magie personnage souhait voeu
 genie homme	djinn
 genie femme	djinn
 zombie	effrayant flippant halloween horreur mort vivant personnage peur
@@ -18369,17 +18369,17 @@ femme dans la posture du lotus	meditation position yoga
 personne prenant un bain	baignoire qui prend
 personne au lit	auberge bonne nuit coucher dodo dormir fatigue hotel sieste
 deux personnes se tenant la main	couple homosexuel gay personne par poignee de tenir
-deux femmes se tenant la main	amies amitie amoureuses couple donnant filles gay homosexuelles jumelles lesbiennes lgbt lgbtq lgbtqia dans meilleures petite amie rendez vous sœurs
+deux femmes se tenant la main	amies amitie amoureuses couple donnant filles gay homosexuelles jumelles lesbiennes lgbt lgbtq lgbtqia dans meilleures petite amie rendez vous soeurs
 femme et homme se tenant la main	amis amoureux couple donnant dans petit ami petite amie rendez vous
 deux hommes se tenant la main	amis amitie amoureux couple donnant fils freres gay gemeaux homosexuels jumeaux lgbt dans meilleurs petit ami rendez vous zodiaque
 bisou	amour anniversaire baiser couple femme homme
 bisou femme et homme	amour anniversaire baiser couple
 bisou homme et homme	amour anniversaire baiser couple femme
 bisou femme et femme	amour anniversaire baiser couple homme
-couple avec cœur	amour anniversaire femme homme rendez vous
-couple avec cœur femme et homme	amour anniversaire rendez vous
-couple avec cœur homme et homme	amour anniversaire femme rendez vous
-couple avec cœur femme et femme	amour anniversaire homme rendez vous
+couple avec coeur	amour anniversaire femme homme rendez vous
+couple avec coeur femme et homme	amour anniversaire rendez vous
+couple avec coeur homme et homme	amour anniversaire femme rendez vous
+couple avec coeur femme et femme	amour anniversaire homme rendez vous
 famille homme femme et garcon	enfant avec un pere une mere fils
 famille homme femme et fille	enfant avec un pere une mere fils garcon
 famille homme femme fille et garcon	enfant avec un pere une mere fils
@@ -18444,7 +18444,7 @@ zebre	animal noir et blanc rayure rayures zebrure
 cerf	animal bois
 bison	animal buffle cornes herbivore nature troupeau
 tete de vache	animal lait meuh visage
-bœuf	animal astrologie ferme horoscope taureau zodiaque
+boeuf	animal astrologie ferme horoscope taureau zodiaque
 buffle	animal corne zoo
 vache	animal ferme lait meuh
 tete de cochon	animal ferme porc visage
@@ -18485,7 +18485,7 @@ empreintes d animaux	de pattes
 dindon	action de graces animal dinde oiseau thanksgiving volaille
 poule	animal coq ferme oiseau poulet volaille
 coq	animal oiseau volaille
-poussin qui eclot	animal bebe eclosion naissance naitre nouveau ne œuf oiseau
+poussin qui eclot	animal bebe eclosion naissance naitre nouveau ne oeuf oiseau
 poussin	animal oiseau tete de
 poussin de face	animal bebe nouveau ne oiseau
 oiseau	animal ornithologie
@@ -18574,7 +18574,7 @@ feuille d erable	automne morte tomber
 feuille morte	automne feuilles mortes tomber
 feuille virevoltante	bourrasque souffle tourbillon de feuilles vent virevolter
 nid vide	branches faire son maison
-nid avec œufs	branches faire son oiseau
+nid avec oeufs	branches faire son oiseau
 champignon	veneneux mario plante
 arbre sans feuille	aride hiver secheresse
 raisin	fruit nourriture
@@ -18631,7 +18631,7 @@ cuisse de poulet	dinde nourriture os volaille
 morceau de viande	cotelette d agneau porc nourriture steak rouge
 lard	bacon nourriture porc viande
 hamburger	burger cheeseburger fast food nourriture
-frites	fast food potatoes potatœs
+frites	fast food potatoes
 pizza	fromage nourriture part pepperoni tranche
 hot dog	nourriture saucisse de francfort
 sandwich	nourriture pain de mie pique nique
@@ -18640,8 +18640,8 @@ burrito	kebab mexicain wrap
 tamal	mexicain nourriture pamonha papillote
 kebab	falafel nourriture pain pita
 falafels	boulette boulettes falafel pois chiches seitan soja viande
-œuf	nourriture
-œuf au plat	cuisine friture nourriture petit dejeuner poele a frire se faire cuire un
+oeuf	nourriture
+oeuf au plat	cuisine friture nourriture petit dejeuner poele a frire se faire cuire un
 plat mitonne	casserole espagne paella poele riz
 marmite	nourriture ragout
 fondue	bourguignonne chocolat fromage plat poelon savoyarde ski suisse
@@ -18718,15 +18718,15 @@ etincelles	etoile etoiles magie nuit etoilee scintiller
 ballon gonflable	anniversaire de baudruche fete
 cotillons	anniversaire fete super
 confettis	anniversaire fete
-arbre a vœux	fete japon prieres tanabata
+arbre a voeux	fete japon prieres tanabata
 bambou decoratif	fete japonais plante
 poupees japonaises	festival japon
 koinobori	carpe fete
 carillon eolien	clochette fete vent
 ceremonie de la lune	
 enveloppe rouge	argent bonne chance cadeau hongbao lai see
-ruban	fete nœud rose
-cadeau	anniversaire emballe fete noel nœud surprise
+ruban	fete noeud rose
+cadeau	anniversaire emballe fete noel noeud surprise
 ruban de memoire	souvenir
 billet d entree	place spectacle
 billet	place spectacle
@@ -18780,7 +18780,7 @@ pinata	5 mai bonbons cinco de mayo confiseries fete mexicain
 boule a facettes	briller danse disco fete soiree
 poupees russes	emboite empiler jouet matriochka poupee gigogne russe russie
 pique	carte couleur jeu
-cœur cartes	a jouer couleur jeu rouge
+coeur cartes	a jouer couleur jeu rouge
 carreau	carreaux carte couleur jeu
 trefle cartes	a jouer couleur jeu noir
 pion d echec	duper sacrifiable
@@ -18793,7 +18793,7 @@ palette de peinture	art artiste couleurs musee peindre peintre
 bobine de fil	aiguille coudre couture ficelle
 aiguille a coudre	broderie couture fil points suture tailleur
 fil	boule crochet laine pelote tricot
-nœud	attacher corde entrelacer lien noue tordre
+noeud	attacher corde entrelacer lien noue tordre
 globe tourne sur l afrique et l europe	espace presentant monde planete terre
 globe tourne sur les ameriques	amerique espace presentant l monde planete terre
 globe tourne sur l asie et l australie	espace presentant monde planete terre
@@ -18828,14 +18828,14 @@ bureau de poste	batiment europeen
 hopital	batiment docteur medecin urgences
 banque	batiment
 hotel	batiment voyage
-love hotel	amour batiment cœur voyage
+love hotel	amour batiment coeur voyage
 superette	24h 24 batiment epicerie magasin supermarche
 ecole	batiment
 grand magasin	batiment centre commercial
 usine	batiment
 chateau japonais	batiment voyage
 chateau	batiment europeen voyage
-mariage	amour chapelle cœur eglise
+mariage	amour chapelle coeur eglise
 tour de tokyo	japon voyage
 statue de la liberte	new york voyage
 eglise	batiment chapelle chretien croix religion voyage
@@ -19015,7 +19015,7 @@ meteorite	apocalypse boule de feu chute espace etoile gravite roche
 feu	allumer bruler chaud flamme fournaise incendie
 goutte d eau	bd froid larme meteo nature pluie sueurs froides tristesse
 vague	eau kanagawa lame large maree mer nature ocean remous rouleau surf
-lunettes de vue	accessoire œil vetements yeux
+lunettes de vue	accessoire oeil vetements yeux
 lunettes de soleil	noires
 lunettes	de chimiste labo piscine protection soudage soudure masque natation des yeux
 blouse blanche	docteur experience experimentation labo laboratoire manteau blanc medecin scientifique vetements
@@ -19247,7 +19247,7 @@ goutte de sang	don du medecine menstruation menstruations regles
 pilule	docteur gelule malade medecine medicament vitamines
 sparadrap	bandage bobo medecine pansement premiers secours
 bequille	accident aide blesse boiter canne handicap
-stethoscope	cœur diagnostic docteur medecin medecine poumons
+stethoscope	coeur diagnostic docteur medecin medecine poumons
 radiographie	cage thoracique docteur medical os rayons x squelette
 porte	placard d entree
 ascenseur	accessibilite descente monte charge personnes montee
@@ -19278,7 +19278,7 @@ cigarette	allumee fumer fumeur signe
 cercueil	enterrement mort obseques vampire
 pierre tombale	cimetiere enterrement funerailles memorial mort rip sepulture stele tombe
 urne funeraire	cendres mort obseques
-mauvais œil	amulette l oeil bleu nazar boncuk nazarboncuk perle superstition talisman turc
+mauvais oeil	amulette l bleu nazar boncuk nazarboncuk perle superstition talisman turc
 main de fatma	amulette chance hamsa khamsa myriam protection
 moai	ile de paques monolithe statue voyage
 pancarte	affiche ecriteau greve manifestation panneau protestation signe

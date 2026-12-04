@@ -79,6 +79,7 @@ enum TargetsBench {
             wordPrevious = elision
             continue
           }
+          if character == "\u{00BF}" || character == "\u{00A1}" { continue }
           guard character.isLetter, units.count == 1 else {
             // A new word starts after a hyphen or a quote, with nothing known before it;
             // after a digit ("3rd", "10am") what follows isn't a word at all.

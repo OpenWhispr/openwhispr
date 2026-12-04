@@ -87,7 +87,7 @@ CONFIG = {
         "elisions": {"l", "d", "j", "n", "s", "c", "m", "t", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu", "quelqu", "presqu"},
     },
 }
-# What a folded key drops, kept in step with TypingLexicon.fold (ios/TypingLexicon.swift).
+# What a folded key drops, kept in step with TypingLexicon.key(of:folding:) (ios/TypingLexicon.swift).
 FOLD = {
     **dict.fromkeys("àáâãäå", "a"), "æ": "ae", "ç": "c", **dict.fromkeys("èéêë", "e"),
     **dict.fromkeys("ìíîï", "i"), **dict.fromkeys("òóôõö", "o"), "œ": "oe",
@@ -556,5 +556,5 @@ def build(language):
 
 
 if __name__ == "__main__":
-    for language in sys.argv[1:] or ["en", "de"]:
+    for language in sys.argv[1:] or list(CONFIG):
         build(language)

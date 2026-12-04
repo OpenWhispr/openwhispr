@@ -108,6 +108,26 @@ describe('startKeyboardTypingSync', () => {
     stopAgain();
   });
 
+  it('mirrors and adopts Spanish, French, and AZERTY', async () => {
+    setConfig({ keyboardTypingLanguage: 'es', keyboardTypingLayout: 'qwerty' });
+    const stopSpanish = startKeyboardTypingSync();
+    await settle();
+    expect(store.keyboard_typing_language).toBe('es');
+    expect(store.keyboard_typing_layout).toBe('qwerty');
+    stopSpanish();
+
+    setConfig({ keyboardTypingLanguage: 'en', keyboardTypingLayout: 'qwerty' });
+    store.keyboard_typing_language = 'fr';
+    store.keyboard_typing_layout = 'azerty';
+    const stopFrench = startKeyboardTypingSync();
+    await settle();
+    expect(useConfigStore.getState().config?.keyboardTypingLanguage).toBe('fr');
+    expect(useConfigStore.getState().config?.keyboardTypingLayout).toBe('azerty');
+    expect(store.keyboard_typing_language).toBe('fr');
+    expect(store.keyboard_typing_layout).toBe('azerty');
+    stopFrench();
+  });
+
   it('mirrors and adopts the Swiss French keys', async () => {
     setConfig({ keyboardTypingLanguage: 'fr_CH' });
     const stop = startKeyboardTypingSync();

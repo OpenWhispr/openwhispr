@@ -26,7 +26,10 @@ enum KeyboardCapitalizationTests {
     for (context, expected) in sentences {
       expect(AutoCapitalization.sentences.capitalizesNext(after: context), expected, "sentences(\(String(describing: context)))")
     }
-    let words: [(String?, Bool)] = [(nil, true), ("", true), ("Mary", false), ("Mary ", true), ("Mary\n", true), ("Mary-", false)]
+    let words: [(String?, Bool)] = [
+      (nil, true), ("", true), ("Mary", false), ("Mary ", true), ("Mary\n", true), ("Mary-", false),
+      ("\u{00BF}", true), ("Hola \u{00BF}", true), ("Hola\u{00BF}", false), ("\u{00A1}", true),
+    ]
     for (context, expected) in words {
       expect(AutoCapitalization.words.capitalizesNext(after: context), expected, "words(\(String(describing: context)))")
     }

@@ -13,7 +13,7 @@ struct AutocorrectParameters {
   /// u typed for ü, a for ä, o for ö, ss for ß: the quick way to type them on a keyboard
   /// that has them only behind a held key.
   var accentSubstitution = 0.6
-  /// A letter for one that sounds the same in the language (Spanish b for v, s for c).
+  /// A letter for one that sounds the same in the language (Spanish b/v, c/s/z; French s/x, d/t).
   var soundAlikeSubstitution = 1.4
   /// The Spanish h, which is silent, left out ("ito" for "hito").
   var missedSilentLetter = 1.2
@@ -170,7 +170,9 @@ final class Autocorrector {
 
   /// The user turned down a correction of this word; however it is capitalised next time,
   /// it stays as typed.
-  func keepAsTyped(_ word: String) { keptAsTyped.insert(word.lowercased()) }
+  func keepAsTyped(_ word: String) {
+    keptAsTyped.insert(word.replacingOccurrences(of: "\u{2019}", with: "'").lowercased())
+  }
 
   init(lexicon: TypingLexicon, language: TypingLanguage, geometry: KeyGeometry) {
     self.lexicon = lexicon
@@ -205,11 +207,13 @@ final class Autocorrector {
     let previousID = sentenceStart ? TypingLexicon.sentenceStart : previous.flatMap { lexicon.id(of: $0) }
     let shape = CaseShape(of: typed)
 
-    // The typed word itself.
+    // The typed word itself. Smart quotes turn "'" into "\u{2019}"; match against the
+    // lexicon's straight apostrophes so "aujourd’hui" and "don’t" stay known.
+    let normalizedTyped = typed.contains("\u{2019}") ? typed.replacingOccurrences(of: "\u{2019}", with: "'") : typed
     let sameKey = lexicon.ids(forKey: key)
     var typedScore: Double
     var typedID: Int?
-    for id in sameKey where matchesAsTyped(typed, form: lexicon.word(id), shape: shape, sentenceStart: sentenceStart) {
+    for id in sameKey where matchesAsTyped(normalizedTyped, form: lexicon.word(id), shape: shape, sentenceStart: sentenceStart) {
       typedID = id
       break
     }
@@ -242,7 +246,7 @@ final class Autocorrector {
     }
     // The typed word in its other capitalisation ("Hell" and "hell") is the same word: its
     // forms count together, and none of them is a correction of another.
-    let typedLower = typed.lowercased()
+    let typedLower = normalizedTyped.lowercased()
     var typedForms: [Int] = []
     if typedID != nil {
       typedForms = sameKey.filter { lexicon.word($0).lowercased() == typedLower }
@@ -296,8 +300,8 @@ final class Autocorrector {
     }
     for id in sameKey { found[id] = Found(cost: 0, edits: 0) }
 
-    // Accents typed on a word that is not one ("crdó") were typed on purpose all the same.
-    let typedAccents = typedID == nil && lexicon.hasAccents(typed) ? accentedLetters(of: typedLower) : []
+    // Accents the user went to the trouble of typing were typed on purpose.
+    let typedAccents = lexicon.hasAccents(typed) ? accentedLetters(of: typedLower) : []
     var scored: [Candidate] = []
     scored.reserveCapacity(found.count)
     for (id, hit) in found where !typedForms.contains(id) {
@@ -340,36 +344,47 @@ final class Autocorrector {
       let contextSupports = previousID.map { lexicon.pairLog10(previous: $0, word: top.id) != nil } ?? false
       // …unless the typed word is one of the lexicon's rarest and the other far commoner:
       // more words in the list means more slips that happen to be one ("pro" for "por").
-      let typedFrequency = sameKey.map { lexicon.log10Frequency($0) }.max() ?? 0
-      let rare = typedFrequency < parameters.rareRealWord
+      // Never override a word the user explicitly accented or taught/has in contacts.
+      let typedFrequency = sameKey.first.map(lexicon.log10Frequency) ?? 0
+      let learnedAsTyped = learned.word(forKey: key).map {
+        $0.replacingOccurrences(of: "\u{2019}", with: "'").lowercased() == typedLower
+      } ?? false
+      let rare = !keepsAccents && !learnedAsTyped
+        && typedFrequency < parameters.rareRealWord
         && lexicon.log10Frequency(top.id) > typedFrequency + parameters.rareRealWordLead
       if typedAsName || !(contextSupports || rare) {
-        // The letters are a word only with an accent or apostrophe the typed word lacks
-        // ("epica", "dont"): that word is the correction, whatever else is a slip away.
-        best = typedID == nil
-          ? scored.first { $0.edits == 0 && lexicon.word($0.id).lowercased() != typedLower }
-          : nil
+        // Fall back to the best 0-edit form ("epica" → "épica", "dont" → "don't",
+        // "donnes" → "donnés") instead of letting a rejected slip block it.
+        best = scored.first { $0.edits == 0 && lexicon.word($0.id).lowercased() != typedLower }
       }
     }
     var replacementScore = -Double.infinity
-    if let best, typedScore < 0, !deliberate {
+    func tryCandidate(_ candidate: Candidate) {
       var needed: Double
       if typedID != nil {
-        needed = best.edits == 0 ? parameters.sameKeyMargin : parameters.realWordMargin
+        needed = candidate.edits == 0 ? parameters.sameKeyMargin : parameters.realWordMargin
       } else {
         needed = parameters.margin
       }
       // "shuttles" for "shuttle": another form of the same word is rarely a slip, and the
       // word before says little about which form was meant.
-      if best.edits > 0, areFormsOfOneWord(key, lexicon.key(of: lexicon.word(best.id))) {
+      if candidate.edits > 0, areFormsOfOneWord(key, lexicon.key(of: lexicon.word(candidate.id))) {
         needed += parameters.otherFormMargin
       }
-      if best.score > typedScore + needed {
-        let replacement = shape.apply(to: lexicon.word(best.id), sentenceStart: sentenceStart)
+      if candidate.score > typedScore + needed {
+        let replacement = shape.apply(to: lexicon.word(candidate.id), sentenceStart: sentenceStart)
         if replacement != typed {
           result.replacement = replacement
-          replacementScore = best.score
+          replacementScore = candidate.score
         }
+      }
+    }
+    if let best, typedScore < 0, !deliberate {
+      tryCandidate(best)
+      if result.replacement == nil, best.edits > 0,
+        let zeroEdit = scored.first(where: { $0.edits == 0 && lexicon.word($0.id).lowercased() != typedLower })
+      {
+        tryCandidate(zeroEdit)
       }
     }
     // A missed space: two known words run together ("withthis"). Offered only for a word the
@@ -378,8 +393,11 @@ final class Autocorrector {
     // The letters of a word the lexicon has can still be an elision and its word with the
     // apostrophe left out ("quelle" for "qu'elle"), which has to be much the likelier reading.
     let unknown = typedID == nil && sameKey.isEmpty
-    if unknown || !language.elisions.isEmpty, typedScore < 0, apostrophes == 0, !deliberate,
-      let split = splitCorrection(of: typed, key: key, previousID: previousID, elisionsOnly: !unknown),
+    if unknown || (!language.elisions.isEmpty && !capitalisedMidSentence), typedScore < 0, apostrophes == 0, !deliberate,
+      let split = splitCorrection(
+        of: typed, key: key, previousID: previousID,
+        elisionsOnly: !unknown, capitalisedMidSentence: capitalisedMidSentence
+      ),
       split.score > typedScore + (unknown ? parameters.margin : parameters.elisionMargin),
       split.score > replacementScore
     {
@@ -410,13 +428,17 @@ final class Autocorrector {
     return result
   }
 
-  /// The accented letters of a word, in order, where the lexicon's keys leave accents out.
-  private func accentedLetters(of word: String) -> [Character] {
-    word.filter { lexicon.hasAccents(String($0)) }
+  /// The accented UTF-16 code units of a lower-cased word, in order, where the lexicon's keys
+  /// leave accents out.
+  private func accentedLetters(of word: String) -> [UInt16] {
+    guard lexicon.foldsAccents else { return [] }
+    let source = word.utf16.contains(where: { $0 >= 0x0300 && $0 <= 0x036F })
+      ? word.precomposedStringWithCanonicalMapping : word
+    return source.utf16.filter(TypingLexicon.isFolded)
   }
 
   /// Whether `letters` are among `others`, in the same order.
-  private func holds(_ letters: [Character], in others: [Character]) -> Bool {
+  private func holds(_ letters: [UInt16], in others: [UInt16]) -> Bool {
     var rest = others[...]
     for letter in letters {
       guard let index = rest.firstIndex(of: letter) else { return false }
@@ -495,8 +517,8 @@ final class Autocorrector {
   }
 
   /// Letters written for each other because they sound alike: a spelling mistake, where a
-  /// neighbouring key is a slip. Spanish b and v, c, s and z, g and j, s and x, i and y
-  /// ("desicion", "dirije", "estremo"); French s and x, c and s, s and z, g and j, d and t
+  /// neighbouring key is a slip. Spanish b/v, c/s/z, g/j, s/x, i/y, c/k/q, m/n
+  /// ("nesesario", "dirije", "estremo"); French s/x, c/s/z, g/j, d/t, c/k/q, m/n, i/y
   /// ("bijous", "bizard"). Typed code << 16 | intended code, both ways.
   private static func soundAlikePairs(_ language: TypingLanguage) -> Set<UInt32> {
     let pairs: [String]
@@ -597,11 +619,17 @@ final class Autocorrector {
 
   // MARK: Missed spaces
 
-  /// The likeliest way to read `typed` as two known words with a space left out, keeping the
-  /// letters as typed.
-  private func splitCorrection(of typed: String, key: [UInt16], previousID: Int?, elisionsOnly: Bool = false)
-    -> (text: String, score: Double)?
-  {
+  private static let frenchElisionKeys: Set<[UInt16]> = Set(
+    TypingLanguage.frenchElisions.map { Array($0.utf16) }
+  )
+  private static let maxElisionKeyLength = TypingLanguage.frenchElisions.map(\.utf16.count).max() ?? 0
+
+  /// The likeliest way to read `typed` as two known words with a space or elision apostrophe
+  /// left out, keeping the letters' case and any accents the user typed.
+  private func splitCorrection(
+    of typed: String, key: [UInt16], previousID: Int?,
+    elisionsOnly: Bool = false, capitalisedMidSentence: Bool = false
+  ) -> (text: String, score: Double)? {
     let letters = Array(typed)
     let elisions = language.elisions
     // Apostrophes are not in the key, so positions only line up for plain letters (which
@@ -613,45 +641,66 @@ final class Autocorrector {
       let left = Array(key[..<cut]), right = Array(key[cut...])
       // "jai" → "j'ai": the left part is an elision, which joins on with its apostrophe.
       var elision: Int?
-      if !elisions.isEmpty, elisions.contains(String(utf16CodeUnits: left, count: left.count)) {
+      if !elisions.isEmpty, cut <= Autocorrector.maxElisionKeyLength,
+        Autocorrector.frenchElisionKeys.contains(left)
+      {
         elision = lexicon.ids(forKey: left).first { lexicon.utf8($0).last == 0x27 }
       }
       guard right.count >= 2 || (right.count == 1 && single.contains(right[0])) else { continue }
-      let leftID: Int
+      let leftIDs: [Int]
       if let elision {
-        leftID = elision
+        leftIDs = [elision]
       } else {
         // Few words have one letter; anything else needs two on each side.
-        guard !elisionsOnly, key.count >= 4, left.count >= 2 || single.contains(left[0]), let id = lexicon.ids(forKey: left).first
-        else { continue }
-        leftID = id
+        guard !elisionsOnly, key.count >= 4, left.count >= 2 || single.contains(left[0]) else { continue }
+        leftIDs = lexicon.ids(forKey: left).filter { lexicon.utf8($0).last != 0x27 }
+        guard !leftIDs.isEmpty else { continue }
       }
-      guard let rightID = lexicon.ids(forKey: right).first else { continue }
-      // Only a pair the lexicon has seen together: two words that merely exist make a
-      // split out of any unknown word ("Kimberly" is not "Kim be rly").
-      guard lexicon.pairLog10(previous: leftID, word: rightID) != nil else { continue }
-      let score = lexicon.log10Probability(of: leftID, after: previousID)
-        + lexicon.log10Probability(of: rightID, after: leftID)
-        - (elision == nil ? parameters.missedSpace : parameters.missedApostrophe)
-      if best == nil || score > best!.score {
-        // The typed letters keep their case; the lexicon supplies capitals of its own ("I")
-        // and, where its keys leave them out, accents ("cetait" → "c'était").
-        let leftText = String(letters[..<cut]), rightText = String(letters[cut...])
-        let leftWord = lexicon.word(leftID), rightWord = lexicon.word(rightID)
-        let leftPart: String
-        if elision != nil {
-          leftPart = leftText + "'"
-        } else if lexicon.foldsAccents, CaseShape(of: leftText) == .capitalised {
-          leftPart = CaseShape.capitalisingFirst(leftWord)
-        } else if leftText == leftText.lowercased(), lexicon.foldsAccents || leftText == leftWord.lowercased() {
-          leftPart = leftWord
-        } else {
-          leftPart = leftText
+      let rightIDs = lexicon.ids(forKey: right).filter { lexicon.utf8($0).last != 0x27 }
+      guard !rightIDs.isEmpty else { continue }
+      let leftText = String(letters[..<cut]), rightText = String(letters[cut...])
+      let leftTypedAccents = elision == nil && lexicon.hasAccents(leftText) ? accentedLetters(of: leftText.lowercased()) : []
+      let rightTypedAccents = lexicon.hasAccents(rightText) ? accentedLetters(of: rightText.lowercased()) : []
+      for leftID in leftIDs {
+        let leftProbability = lexicon.log10Probability(of: leftID, after: previousID)
+        let leftWord = lexicon.word(leftID)
+        let keepsLeftAccents = leftTypedAccents.isEmpty || holds(leftTypedAccents, in: accentedLetters(of: leftWord.lowercased()))
+        for rightID in rightIDs {
+          // A mid-sentence capitalised word followed by a lower-case noun ("monsieur Lavenir")
+          // is a name, not a capitalised elision ("L'avenir").
+          if elision != nil, capitalisedMidSentence, !hasCapital(rightID) { continue }
+          // Only a pair the lexicon has seen together: two words that merely exist make a
+          // split out of any unknown word ("Kimberly" is not "Kim be rly").
+          guard lexicon.pairLog10(previous: leftID, word: rightID) != nil else { continue }
+          var score = leftProbability
+            + lexicon.log10Probability(of: rightID, after: leftID)
+            - (elision == nil ? parameters.missedSpace : parameters.missedApostrophe)
+          if capitalisedMidSentence, !hasCapital(leftID), !hasCapital(rightID) {
+            score -= parameters.lowerCaseForCapitalised
+          }
+          let rightWord = lexicon.word(rightID)
+          let keepsRightAccents = rightTypedAccents.isEmpty || holds(rightTypedAccents, in: accentedLetters(of: rightWord.lowercased()))
+          if !keepsLeftAccents { score -= parameters.droppedAccent }
+          if !keepsRightAccents { score -= parameters.droppedAccent }
+          if best == nil || score > best!.score {
+            // The typed letters keep their case and typed accents; the lexicon supplies
+            // capitals of its own ("I") and, where its keys leave them out, accents ("cetait" → "c'était").
+            let leftPart: String
+            if elision != nil {
+              leftPart = leftText + "'"
+            } else if !keepsLeftAccents {
+              leftPart = leftText
+            } else if lexicon.foldsAccents, CaseShape(of: leftText) == .capitalised {
+              leftPart = CaseShape.capitalisingFirst(leftWord)
+            } else if leftText == leftText.lowercased(), lexicon.foldsAccents || leftText == leftWord.lowercased() {
+              leftPart = leftWord
+            } else {
+              leftPart = leftText
+            }
+            let rightPart = (rightText == rightText.lowercased() && keepsRightAccents) ? rightWord : rightText
+            best = (leftPart + (elision == nil ? " " : "") + rightPart, score)
+          }
         }
-        best = (
-          leftPart + (elision == nil ? " " : "") + (rightText == rightText.lowercased() ? rightWord : rightText),
-          score
-        )
       }
     }
     return best
@@ -844,13 +893,13 @@ final class Autocorrector {
       best.insert((id, score), at: index)
       if best.count > limit * 2 { best.removeLast() }
     }
-    for id in range where !exact.contains(id) {
+    for id in range where !exact.contains(id) && lexicon.utf8(id).last != 0x27 {
       offer(id, lexicon.log10Frequency(id) + log10(1 - TypingLexicon.pairWeight))
     }
     if let previousID {
       for index in lexicon.followers(of: previousID) {
         let follower = lexicon.follower(at: index)
-        guard range.contains(follower.id), !exact.contains(follower.id) else { continue }
+        guard range.contains(follower.id), !exact.contains(follower.id), lexicon.utf8(follower.id).last != 0x27 else { continue }
         best.removeAll { $0.id == follower.id }
         offer(follower.id, lexicon.log10Probability(of: follower.id, after: previousID))
       }

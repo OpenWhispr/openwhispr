@@ -7,11 +7,19 @@ enum TypingLanguage: String, CaseIterable {
   case spanish = "es"
   case french = "fr"
 
+  /// The primary BCP-47 language subtag ("fr-CA" → "fr", "frr-DE" → "frr").
+  static func from(identifier: String) -> TypingLanguage? {
+    guard let subtag = identifier.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first else {
+      return nil
+    }
+    return TypingLanguage(rawValue: String(subtag))
+  }
+
   /// The first of the user's preferred languages the keyboard has a word list for, else
   /// English.
   static func preferred(from identifiers: [String] = Locale.preferredLanguages) -> TypingLanguage {
     for identifier in identifiers {
-      if let language = TypingLanguage(rawValue: String(identifier.lowercased().prefix(2))) { return language }
+      if let language = TypingLanguage.from(identifier: identifier) { return language }
     }
     return .english
   }
@@ -28,9 +36,9 @@ enum TypingLanguage: String, CaseIterable {
   /// typed on QWERTY in Canada and on QWERTZ in Switzerland.
   func defaultLayout(from identifiers: [String]) -> KeyLayoutKind {
     guard self == .french,
-      let identifier = identifiers.first(where: { $0.lowercased().hasPrefix("fr") })
+      let identifier = identifiers.first(where: { TypingLanguage.from(identifier: $0) == .french })
     else { return defaultLayout }
-    let region = identifier.replacingOccurrences(of: "_", with: "-").split(separator: "-").last?.uppercased()
+    let region = Locale(identifier: identifier).region?.identifier.uppercased()
     switch region {
     case "CA": return .qwerty
     case "CH": return .qwertz

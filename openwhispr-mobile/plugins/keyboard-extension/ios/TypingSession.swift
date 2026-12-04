@@ -169,7 +169,7 @@ final class TypingSession {
     let trimmed = head.reversed().drop(while: { $0 == " " })
     guard let before = trimmed.first else { return Context(previous: nil, sentenceStart: true, glued: false) }
     if before.isNewline { return Context(previous: nil, sentenceStart: true, glued: false) }
-    let closers: Set<Character> = ["\"", "\u{201D}", "\u{2019}", ")", "]"]
+    let closers: Set<Character> = ["\"", "\u{201D}", "\u{2019}", ")", "]", "\u{00BB}"]
     let significant = trimmed.drop(while: { closers.contains($0) }).first ?? before
     if significant == "." || significant == "!" || significant == "?" {
       return Context(previous: nil, sentenceStart: true, glued: false)
@@ -182,7 +182,8 @@ final class TypingSession {
       return Context(previous: nil, sentenceStart: false, glued: false)
     }
     let previous = String(word.reversed())
-    return Context(previous: String(previous[lastWordStart(in: previous[...])...]), sentenceStart: false, glued: false)
+    let afterElision = previous[lastWordStart(in: previous[...])...]
+    return Context(previous: afterElision.isEmpty ? nil : String(afterElision), sentenceStart: false, glued: false)
   }
 
   // MARK: Keys
@@ -459,7 +460,9 @@ final class TypingSession {
     for alternative in result.alternatives where slots.count < 3 {
       slots.append(Suggestion(text: alternative, kind: .word))
     }
-    if let emoji = emojiForWord?(typed.lowercased()) {
+    let emoji = emojiForWord?(typed.lowercased())
+      ?? (pending ?? result.replacement).flatMap { emojiForWord?($0.lowercased()) }
+    if let emoji {
       slots = Array(slots.prefix(2)) + [Suggestion(text: emoji, kind: .emoji)]
     }
     return slots

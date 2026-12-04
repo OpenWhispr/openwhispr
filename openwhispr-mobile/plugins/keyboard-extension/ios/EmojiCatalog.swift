@@ -234,9 +234,13 @@ final class EmojiCatalog {
     return canDraw(emoji) ? emoji : nil
   }
 
-  /// Lower case, diacritics dropped, ß as ss. Must match `fold` in tools/build-emoji.py.
+  /// Lower case, diacritics dropped, ß as ss, œ as oe, æ as ae. Must match `fold` in tools/build-emoji.py.
   static func fold(_ text: String) -> String {
-    let decomposed = text.lowercased().replacingOccurrences(of: "ß", with: "ss").decomposedStringWithCanonicalMapping
+    let expanded = text.lowercased()
+      .replacingOccurrences(of: "ß", with: "ss")
+      .replacingOccurrences(of: "œ", with: "oe")
+      .replacingOccurrences(of: "æ", with: "ae")
+    let decomposed = expanded.decomposedStringWithCanonicalMapping
     var scalars = String.UnicodeScalarView()
     for scalar in decomposed.unicodeScalars where scalar.properties.canonicalCombiningClass == .notReordered {
       scalars.append(scalar)

@@ -11,22 +11,27 @@ fetch() { # name url file
 }
 L=https://downloads.wortschatz-leipzig.de/corpora
 # Bundled lexicon sources (Leipzig Corpora Collection, CC BY 4.0; Tatoeba, CC BY 2.0 FR)
-fetch leipzig-eng-news "$L/eng_news_2020_1M.tar.gz" corpus.tar.gz &
-fetch leipzig-eng-web "$L/eng-com_web-public_2018_1M.tar.gz" corpus.tar.gz &
-fetch leipzig-eng-wiki "$L/eng_wikipedia_2016_1M.tar.gz" corpus.tar.gz &
-fetch leipzig-deu-news "$L/deu_news_2020_1M.tar.gz" corpus.tar.gz &
-fetch leipzig-deu-web "$L/deu-de_web-public_2019_1M.tar.gz" corpus.tar.gz &
-fetch leipzig-deu-wiki "$L/deu_wikipedia_2021_1M.tar.gz" corpus.tar.gz &
-fetch leipzig-spa-news "$L/spa_news_2020_1M.tar.gz" corpus.tar.gz &
-fetch leipzig-spa-web "$L/spa_web_2016_1M.tar.gz" corpus.tar.gz &
-fetch leipzig-spa-wiki "$L/spa_wikipedia_2021_1M.tar.gz" corpus.tar.gz &
-fetch leipzig-fra-news "$L/fra_news_2020_1M.tar.gz" corpus.tar.gz &
-fetch leipzig-fra-web "$L/fra-fr_web_2013_1M.tar.gz" corpus.tar.gz &
-fetch leipzig-fra-wiki "$L/fra_wikipedia_2021_1M.tar.gz" corpus.tar.gz &
-fetch tatoeba-eng https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2 sentences.tsv.bz2 &
-fetch tatoeba-deu https://downloads.tatoeba.org/exports/per_language/deu/deu_sentences.tsv.bz2 sentences.tsv.bz2 &
-fetch tatoeba-spa https://downloads.tatoeba.org/exports/per_language/spa/spa_sentences.tsv.bz2 sentences.tsv.bz2 &
-fetch tatoeba-fra https://downloads.tatoeba.org/exports/per_language/fra/fra_sentences.tsv.bz2 sentences.tsv.bz2 &
+pids=""
+bg_fetch() {
+  fetch "$@" &
+  pids="$pids $!"
+}
+bg_fetch leipzig-eng-news "$L/eng_news_2020_1M.tar.gz" corpus.tar.gz
+bg_fetch leipzig-eng-web "$L/eng-com_web-public_2018_1M.tar.gz" corpus.tar.gz
+bg_fetch leipzig-eng-wiki "$L/eng_wikipedia_2016_1M.tar.gz" corpus.tar.gz
+bg_fetch leipzig-deu-news "$L/deu_news_2020_1M.tar.gz" corpus.tar.gz
+bg_fetch leipzig-deu-web "$L/deu-de_web-public_2019_1M.tar.gz" corpus.tar.gz
+bg_fetch leipzig-deu-wiki "$L/deu_wikipedia_2021_1M.tar.gz" corpus.tar.gz
+bg_fetch leipzig-spa-news "$L/spa_news_2020_1M.tar.gz" corpus.tar.gz
+bg_fetch leipzig-spa-web "$L/spa_web_2016_1M.tar.gz" corpus.tar.gz
+bg_fetch leipzig-spa-wiki "$L/spa_wikipedia_2021_1M.tar.gz" corpus.tar.gz
+bg_fetch leipzig-fra-news "$L/fra_news_2020_1M.tar.gz" corpus.tar.gz
+bg_fetch leipzig-fra-web "$L/fra-fr_web_2013_1M.tar.gz" corpus.tar.gz
+bg_fetch leipzig-fra-wiki "$L/fra_wikipedia_2021_1M.tar.gz" corpus.tar.gz
+bg_fetch tatoeba-eng https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2 sentences.tsv.bz2
+bg_fetch tatoeba-deu https://downloads.tatoeba.org/exports/per_language/deu/deu_sentences.tsv.bz2 sentences.tsv.bz2
+bg_fetch tatoeba-spa https://downloads.tatoeba.org/exports/per_language/spa/spa_sentences.tsv.bz2 sentences.tsv.bz2
+bg_fetch tatoeba-fra https://downloads.tatoeba.org/exports/per_language/fra/fra_sentences.tsv.bz2 sentences.tsv.bz2
 # Benchmark sources (independent of the bundle)
 U=https://raw.githubusercontent.com/UniversalDependencies
 for s in train dev test; do
@@ -58,4 +63,8 @@ for l in en de es fr; do
   fetch cldr "$C/annotationsDerived/$l.xml" "annotationsDerived-$l.xml"
 done
 fetch emoji https://unicode.org/Public/emoji/latest/emoji-test.txt emoji-test.txt
-wait
+status=0
+for pid in $pids; do
+  wait "$pid" || status=1
+done
+exit "$status"

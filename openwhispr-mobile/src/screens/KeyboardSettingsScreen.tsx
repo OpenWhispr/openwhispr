@@ -28,6 +28,7 @@ import {
   keyboardSuggestionsEnabled,
   keyboardTypingLanguage,
   keyboardTypingLayout,
+  reconcileKeyboardTypingFromAppGroup,
   setKeyboardHapticsEnabled,
   setKeyboardSuggestionsEnabled,
   setKeyboardTypingLanguage,
@@ -122,6 +123,7 @@ export default function KeyboardSettingsScreen() {
   useFocusEffect(
     useCallback(() => {
       reconcileKeyboardTranslationFromAppGroup().catch(() => {});
+      reconcileKeyboardTypingFromAppGroup().catch(() => {});
     }, []),
   );
   const agentName = config ? getDictationAgentName(config) : 'OpenWhispr';

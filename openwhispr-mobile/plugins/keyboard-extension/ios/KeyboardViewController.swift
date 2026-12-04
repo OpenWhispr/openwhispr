@@ -2809,6 +2809,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     if keysChanged {
       typingEngine = nil
       didLoadTypingEngine = false
+      emojiPanel?.language = typingSettings.language
       if didBuildKeyboard { rebuildKeyboard() }
     }
     if barChanged { applySuggestionBarStyle() }
@@ -3488,7 +3489,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       layoutMode == .letters, !isNumberPadShown, let engine = loadedTypingEngine(),
       engine.session.policy.suggests, swipeDecoder != nil,
       let key = keyboardRowsStack.hitTest(point, with: nil) as? KeyButton,
-      let code = key.output?.utf16.first, letterButtonsByCode[code] === key
+      let code = key.output?.utf16.first, code != 0x27, letterButtonsByCode[code] === key
     else { return nil }
     return engine.corrector.geometry.pitch
   }
@@ -3583,7 +3584,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// What holding a symbol key offers: the marks Spanish opens a question or an exclamation
   /// with, and the quotation marks Spanish and French use.
   private func symbolAlternates(for output: String) -> [String] {
-    guard !typingSettings.swissFrenchKeys else { return [] }
     switch (typingSettings.language, output) {
     case (.spanish, "?"): return ["\u{00BF}"]
     case (.spanish, "!"): return ["\u{00A1}"]
@@ -3644,7 +3644,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func typeAccent(_ text: String) {
     playKeyClick()
     typeText(text)
-    if !isCapsLocked, !isNumberPadShown {
+    if layoutMode != .letters {
+      typedOnSymbolPage = true
+    } else if !isCapsLocked, !isNumberPadShown {
       let shiftStaysOn = fieldCapitalization == .allCharacters
       if shiftStaysOn != isShiftEnabled {
         isShiftEnabled = shiftStaysOn
@@ -4468,14 +4470,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       item.topAnchor.constraint(equalTo: rowContainer.topAnchor).isActive = true
       item.bottomAnchor.constraint(equalTo: rowContainer.bottomAnchor).isActive = true
     }
+    let span = isLetters ? CGFloat(keys.arrangedSubviews.count) : 7
     NSLayoutConstraint.activate([
       leadingKey.leadingAnchor.constraint(equalTo: rowContainer.leadingAnchor),
       widthOfKeys(leadingKey, keys: metrics.functionKeys),
       backspace.trailingAnchor.constraint(equalTo: rowContainer.trailingAnchor),
       widthOfKeys(backspace, keys: metrics.functionKeys),
       keys.centerXAnchor.constraint(equalTo: rowContainer.centerXAnchor),
-      // The symbol pages' five keys span seven ten-key widths; letters use their own width.
-      widthOfKeys(keys, keys: 7, gaps: 6, letters: isLetters),
+      // The symbol pages' five keys span seven ten-key widths; letter rows match their key count.
+      widthOfKeys(keys, keys: span, gaps: span - 1, letters: isLetters),
     ])
   }
 
@@ -4637,10 +4640,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     for button in characterButtons {
       guard let output = button.output else { continue }
-      button.setTitle(isShiftEnabled ? output.uppercased() : output, for: .normal)
-      button.titleLabel?.font = isShiftEnabled ? metrics.keycaps.uppercase : metrics.keycaps.lowercase
+      let isLetter = output.first?.isLetter == true
+      button.setTitle(isShiftEnabled && isLetter ? output.uppercased() : output, for: .normal)
+      button.titleLabel?.font = (isShiftEnabled || !isLetter) ? metrics.keycaps.uppercase : metrics.keycaps.lowercase
       button.titleBaselineFromCenter =
-        KeyFont.characterBaseline + (isShiftEnabled ? 0 : metrics.keycaps.lowercaseBaselineShift)
+        KeyFont.characterBaseline + (isShiftEnabled || !isLetter ? 0 : metrics.keycaps.lowercaseBaselineShift)
     }
 
     // Apple changes only the glyph; the key keeps its colour.

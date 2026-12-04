@@ -70,11 +70,12 @@ struct TypingSettings: Equatable {
       // word list for. An Italian speaker's text must not be corrected towards English;
       // someone who lists English second does type it.
       typingHelpEnabled = preferredLanguages.isEmpty
-        || preferredLanguages.contains { TypingLanguage(rawValue: String($0.lowercased().prefix(2))) != nil }
+        || preferredLanguages.contains { TypingLanguage.from(identifier: $0) != nil }
     }
-    // "Other" still needs letter rows and an emoji search language: the device's.
-    let language = storedLanguage.flatMap(TypingLanguage.init(rawValue:))
-      ?? TypingLanguage.preferred(from: preferredLanguages)
+    // Swiss French uses French emoji/punctuation; "Other" falls back to the device's language.
+    let language = swissFrenchKeys
+      ? .french
+      : (storedLanguage.flatMap(TypingLanguage.init(rawValue:)) ?? TypingLanguage.preferred(from: preferredLanguages))
     self.language = language
     layout = defaults?.string(forKey: TypingSettings.layoutKey).flatMap(KeyLayoutKind.init(rawValue:))
       ?? (swissFrenchKeys ? .qwertz : language.defaultLayout(from: preferredLanguages))

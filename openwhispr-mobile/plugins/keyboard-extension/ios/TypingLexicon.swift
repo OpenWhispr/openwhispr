@@ -57,9 +57,12 @@ final class TypingLexicon {
   /// A word's key: lower case, apostrophes dropped ("Don't" → "dont"). With `folding`, accents
   /// go too ("Été" → "ete", "cœur" → "coeur"); ñ stays, a letter of its own with its own key.
   static func key(of word: String, folding: Bool = false) -> [UInt16] {
+    let lowered = word.lowercased()
+    let source = lowered.utf16.contains(where: { $0 >= 0x0300 && $0 <= 0x036F })
+      ? lowered.precomposedStringWithCanonicalMapping : lowered
     var key: [UInt16] = []
-    key.reserveCapacity(word.utf16.count)
-    for unit in word.lowercased().utf16 where unit != 0x27 && unit != 0x2019 {
+    key.reserveCapacity(source.utf16.count)
+    for unit in source.utf16 where unit != 0x27 && unit != 0x2019 {
       guard folding, unit >= 0xE0 else {
         key.append(unit)
         continue
@@ -79,6 +82,11 @@ final class TypingLexicon {
   /// Whether a word has letters its key in this word list writes differently.
   func hasAccents(_ word: String) -> Bool {
     foldsAccents && TypingLexicon.key(of: word) != key(of: word)
+  }
+
+  /// Whether a lower-cased NFC UTF-16 unit is folded out of keys when `foldsAccents` is true.
+  static func isFolded(_ unit: UInt16) -> Bool {
+    unit == 0xE6 || unit == 0x153 || (unit >= 0xE0 && unaccented(unit) != unit)
   }
 
   /// Kept in step with FOLD in tools/build-lexicon.py.
