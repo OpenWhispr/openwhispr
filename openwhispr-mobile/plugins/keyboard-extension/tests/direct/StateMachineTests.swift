@@ -53,6 +53,19 @@ final class FakeTransport: DirectTransport {
   var uploads: [FakeCall] = []
   var sends: [FakeCall] = []
 
+  static func parseStream(status: Int, body: Data) -> DirectAssistantOutcome {
+    if let failure = DirectAssistantRequests.refusal(status: status) { return failure }
+    var stream = DirectAssistantRequests.Stream()
+    for line in String(decoding: body, as: UTF8.self).split(whereSeparator: \.isNewline) {
+      if let outcome = stream.consume(String(line)) { return outcome }
+    }
+    return .retryable
+  }
+
+  func stream(_ request: URLRequest, completion: @escaping (DirectAssistantOutcome) -> Void) -> DirectCancellable {
+    send(request) { status, body in completion(Self.parseStream(status: status, body: body)) }
+  }
+
   func upload(_ request: URLRequest, fromFile: URL, completion: @escaping (Int, Data) -> Void) -> DirectCancellable {
     let call = FakeCall(request: request, file: fromFile, completion: completion)
     uploads.append(call)

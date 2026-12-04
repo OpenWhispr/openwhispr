@@ -36,6 +36,9 @@ extension DirectDictationTests {
     assistantFollowUpAndRegenerate()
     assistantFailures()
     assistantCancelAndDisappear()
+    assistantAccountAndFreshness()
+    assistantReviewRecovery()
+    assistantDeadline()
     assistantNeedsItsBlock()
   }
 
@@ -117,7 +120,7 @@ extension DirectDictationTests {
 
   static func assistantStreamParsing() {
     func parse(_ status: Int, _ body: String) -> DirectAssistantOutcome {
-      DirectAssistantRequests.parseStream(status: status, body: Data(body.utf8))
+      FakeTransport.parseStream(status: status, body: Data(body.utf8))
     }
     expect(parse(200, stream(["Hello", " there"])), .text("Hello there"), "stream: content joined")
     expect(parse(200, #"{"type":"tool_call"}"# + "\nnot json\n" + stream(["Hi"])), .text("Hi"),
@@ -132,6 +135,43 @@ extension DirectDictationTests {
     expect(parse(426, ""), .policyBlocked, "stream: 426")
     expect(parse(429, ""), .limitReached, "stream: 429")
     expect(parse(500, ""), .rejected, "stream: 5xx is not retried, as the app")
+  }
+
+  /// The server sent a complete answer but hasn't closed the response. Also split a
+  /// multi-byte character across chunks to exercise URLSession's incremental decoder.
+  private final class OpenAssistantStream: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+      let response = HTTPURLResponse(
+        url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+        headerFields: ["Content-Type": "application/x-ndjson"]
+      )!
+      client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+      for byte in DirectDictationTests.stream(["café"]).utf8 {
+        client?.urlProtocol(self, didLoad: Data([byte]))
+      }
+    }
+
+    override func stopLoading() {}
+  }
+
+  static func testOpenAssistantStream() async {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [OpenAssistantStream.self]
+    let session = URLSession(configuration: config)
+    let request = URLRequest(url: URL(string: "https://assistant.invalid/api/agent/stream")!)
+    let timeout = Task {
+      try await Task.sleep(nanoseconds: 5_000_000_000)
+      session.invalidateAndCancel()
+    }
+    defer {
+      timeout.cancel()
+      session.invalidateAndCancel()
+    }
+    let outcome = await DirectAssistantRequests.stream(request, using: session)
+    expect(outcome, .text("café"), "done completes an open stream")
   }
 
   /// A harness whose snapshot carries the assistant, collecting the cards it would show.
@@ -185,7 +225,7 @@ extension DirectDictationTests {
     expect(h.state, .idle, "assistant happy: idle")
     expect(a.results.map { $0.versions }, [["Hello!"]], "assistant happy: one version for the card")
     expect(a.results.first?.activeIndex, 0, "assistant happy: newest selected")
-    expect(h.dictation.hasAssistantSession(a.results.first?.sessionId ?? ""), true, "assistant happy: session kept")
+    expect(h.dictation.assistantResult, a.results.first, "assistant happy: session kept")
     expect(h.texts, [], "assistant happy: nothing typed by itself")
     expect(h.dictation.hasHeldDictation, false, "assistant happy: nothing offered as a dictation")
     expect(h.dictation.isAssistantTurn, false, "assistant happy: turn over")
@@ -264,12 +304,13 @@ extension DirectDictationTests {
       a.h.transport.sends.last?.complete(0)
       expect(a.h.state, .failed(.tryAgain), "assistant fail: try again")
       expect(a.results.count, 1, "assistant fail: no new card")
-      expect(a.h.dictation.hasAssistantSession(sessionId), true, "assistant fail: session kept")
+      expect(a.h.dictation.assistantResult?.sessionId, sessionId, "assistant fail: session kept")
       expect(a.h.dictation.regenerateAssistant(sessionId: sessionId) == nil, true, "assistant fail: can ask again")
     }
-    // Refusals. Only a dead session turns the keyboard's own path off.
+    // Only a dead session turns ordinary dictation off too.
     let refusals: [(Int, DirectFailure, Bool)] = [
-      (401, .signInAgain, true), (429, .limitReached, false), (403, .setUpInApp, false), (500, .tryAgain, false),
+      (401, .signInAgain, true), (429, .limitReached, false), (403, .setUpInApp, true),
+      (426, .setUpInApp, true), (500, .tryAgain, false),
     ]
     for (status, failure, off) in refusals {
       let a = AssistantHarness()
@@ -279,6 +320,19 @@ extension DirectDictationTests {
       expect(a.h.state, .failed(failure), "assistant refusal \(status): state")
       expect(a.h.transport.sends.count, 1, "assistant refusal \(status): not retried")
       expect(a.h.dictation.canAssist, !off, "assistant refusal \(status): path")
+      expect(a.h.dictation.isEligible, status != 401, "assistant refusal \(status): dictation")
+      if failure == .setUpInApp {
+        expect(a.h.dictation.assistantNeedsSetup, true, "blocked wand opens settings")
+        expect(a.h.dictation.startAssistant(field: .empty, followUpOf: nil) != nil, true, "blocked before upload")
+      }
+      if status == 426 {
+        a.h.configJSON = assistantConfig.replacingOccurrences(of: "1.2.6", with: "1.2.7")
+        expect(a.h.dictation.canAssist, true, "a fresh configuration clears refusal")
+      } else if off {
+        a.h.cookie = "session=fresh"
+        expect(a.h.dictation.isEligible, true, "fresh sign-in enables dictation")
+        expect(a.h.dictation.canAssist, true, "fresh sign-in enables assistant without a settings change")
+      }
     }
     // The instruction's own upload fails: nothing is kept for History to retry as a dictation.
     do {
@@ -380,5 +434,122 @@ extension DirectDictationTests {
     _ = a.h.dictation.startAssistant(field: .empty, followUpOf: nil)
     a.h.dictation.cancel()
     expect(a.h.dictation.hasHeldDictation, true, "assistant beside a dictation: it still waits")
+  }
+
+  static func assistantReviewRecovery() {
+    let a = AssistantHarness()
+    let h = a.h
+    defer { h.cleanup() }
+    a.instruct("compose")
+    h.transport.sends.last?.complete(200, stream(["first"]))
+    let session = a.results.last!.sessionId
+    h.dictation.regenerateAssistant(sessionId: session)
+    h.transport.sends.last?.complete(200, stream(["second"]))
+    h.dictation.selectAssistantVersion(0, sessionId: session)
+    h.dictation.keyboardWillDisappear()
+    var restored: DirectAssistantResult?
+    h.dictation.onAssistantResult = { restored = $0 }
+    h.dictation.keyboardDidAppear()
+    expect(restored?.versions, ["first", "second"], "replacement controller restores all versions")
+    expect(restored?.activeIndex, 0, "replacement controller restores the selected version")
+    h.dictation.dismissAssistant(sessionId: session)
+    restored = nil
+    h.dictation.keyboardWillDisappear()
+    h.dictation.keyboardDidAppear()
+    expect(restored, nil, "consumed cards stay dismissed")
+  }
+
+  static func assistantDeadline() {
+    let a = AssistantHarness()
+    let h = a.h
+    defer { h.cleanup() }
+    a.instruct("compose")
+    h.scheduler.advance(seconds: 50)
+    h.transport.sends.last?.complete(0)
+    let retry = h.transport.sends.last!
+    h.scheduler.advance(seconds: 5)
+    expect(retry.cancelled, true, "retry shares the original deadline")
+    expect(h.state, .failed(.tryAgain), "writing stops at the deadline")
+    retry.complete(200, stream(["late"]))
+    expect(a.results.count, 0, "timed-out answer is discarded")
+    a.instruct("retry")
+    h.transport.sends.last?.complete(200, stream(["ok"]))
+    h.scheduler.advance(seconds: 55)
+    expect(h.state, .idle, "a completed turn cancels its deadline")
+    a.instruct("another draft")
+    h.clock.advance(seconds: 60)
+    h.transport.sends.last?.complete(200, stream(["delayed"]))
+    expect(h.state, .failed(.tryAgain), "suspension cannot extend the deadline")
+    expect(a.results.count, 1, "overdue callback cannot publish a fresh card")
+  }
+
+  static func assistantAccountAndFreshness() {
+    for config in [validConfig, localConfig] {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("compose")
+      a.h.configJSON = config
+      a.h.transport.sends.last?.complete(0)
+      expect(a.h.transport.sends.count, 1, "revoked assistant route prevents retry")
+      expect(a.h.state, .idle, "revoked turn releases the keyboard")
+    }
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.h.dictation.startAssistant(field: .empty, followUpOf: nil)
+      a.h.capture.started()
+      a.h.feed(a.h.loud(seconds: 1))
+      a.h.cookie = "session=new"
+      a.h.dictation.confirm()
+      expect(a.h.transport.uploads.count, 0, "rotated credential prevents stale upload")
+      expect(a.h.files(), [], "revoked instruction removed")
+    }
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("say hello")
+      a.h.dictation.keyboardWillDisappear()
+      a.h.transport.sends.last?.complete(200, stream(["private note"]))
+      a.h.configJSON = assistantConfig.replacingOccurrences(of: #""u1""#, with: #""other-user""#)
+      a.h.cookieUser = "other-user"
+      a.h.cookie = "session=other"
+      a.h.dictation.keyboardDidAppear()
+      expect(a.results.count, 0, "No previous account card after switching")
+    }
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("say hello")
+      a.h.dictation.keyboardWillDisappear()
+      a.h.transport.sends.last?.complete(200, stream(["private note"]))
+      a.h.clock.advance(seconds: 60 * 60)
+      a.h.documentID = UUID()
+      a.h.dictation.keyboardDidAppear()
+      expect(a.results.count, 0, "No stale card when entering unrelated app")
+    }
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      _ = a.h.dictation.startAssistant(field: DirectAssistantField(selectedText: "private note"), followUpOf: nil)
+      a.h.capture.started()
+      a.h.feed(a.h.loud(seconds: 1))
+      a.h.dictation.confirm()
+      a.h.dictation.keyboardWillDisappear()
+      a.h.configJSON = #"{"version":2,"enabled":false,"disabledReason":"signed_out","userId":null}"#
+      a.h.cookie = nil
+      a.h.transport.uploads.last?.complete(200, #"{"text":"rewrite this"}"#)
+      expect(a.h.transport.sends.count, 0, "No new agent request with selection after logout")
+    }
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("say hello")
+      a.h.dictation.keyboardWillDisappear()
+      a.h.configJSON = assistantConfig.replacingOccurrences(of: #""u1""#, with: #""other-user""#)
+      a.h.cookieUser = "other-user"
+      a.h.cookie = "session=other"
+      a.h.transport.sends.last?.complete(401)
+      expect(a.h.dictation.isEligible, true, "New user's dictation unaffected by old response")
+    }
   }
 }

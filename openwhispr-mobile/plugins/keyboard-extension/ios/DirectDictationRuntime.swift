@@ -43,24 +43,13 @@ protocol DirectDictationControlling: AnyObject {
   var onAssistantResult: ((DirectAssistantResult) -> Void)? { get set }
   /// The take or request in progress is the assistant's.
   var isAssistantTurn: Bool { get }
-  /// The review card's session is one the keyboard holds.
-  func hasAssistantSession(_ sessionId: String) -> Bool
+  var assistantNeedsSetup: Bool { get }
+  var assistantResult: DirectAssistantResult? { get }
+  func selectAssistantVersion(_ index: Int, sessionId: String)
+  func dismissAssistant(sessionId: String)
   /// Both return why nothing started, or nil once under way.
   func startAssistant(field: DirectAssistantField, followUpOf sessionId: String?) -> DirectFailure?
   func regenerateAssistant(sessionId: String) -> DirectFailure?
-}
-
-/// A keyboard that can't run the assistant itself keeps the handoff.
-extension DirectDictationControlling {
-  var canAssistHere: Bool { false }
-  var onAssistantResult: ((DirectAssistantResult) -> Void)? {
-    get { nil }
-    set {}
-  }
-  var isAssistantTurn: Bool { false }
-  func hasAssistantSession(_ sessionId: String) -> Bool { false }
-  func startAssistant(field: DirectAssistantField, followUpOf sessionId: String?) -> DirectFailure? { .tryAgain }
-  func regenerateAssistant(sessionId: String) -> DirectFailure? { .tryAgain }
 }
 
 /// Real dependencies for `DirectDictation`, one per keyboard process. The view controller is
@@ -258,7 +247,14 @@ extension DirectDictationRuntime: DirectDictationControlling {
 
   var isAssistantTurn: Bool { dictation.isAssistantTurn }
 
-  func hasAssistantSession(_ sessionId: String) -> Bool { dictation.hasAssistantSession(sessionId) }
+  var assistantNeedsSetup: Bool { dictation.assistantNeedsSetup }
+  var assistantResult: DirectAssistantResult? { dictation.assistantResult }
+
+  func selectAssistantVersion(_ index: Int, sessionId: String) {
+    dictation.selectAssistantVersion(index, sessionId: sessionId)
+  }
+
+  func dismissAssistant(sessionId: String) { dictation.dismissAssistant(sessionId: sessionId) }
 
   func startAssistant(field: DirectAssistantField, followUpOf sessionId: String?) -> DirectFailure? {
     dictation.startAssistant(field: field, followUpOf: sessionId)
@@ -297,6 +293,15 @@ private final class URLSessionTransport: DirectTransport {
     return TaskCancellable(task: task)
   }
 
+  func stream(_ request: URLRequest, completion: @escaping (DirectAssistantOutcome) -> Void) -> DirectCancellable {
+    let task = Task { @MainActor in
+      guard !Task.isCancelled else { return }
+      let outcome = await DirectAssistantRequests.stream(request, using: session)
+      if !Task.isCancelled { completion(outcome) }
+    }
+    return StreamCancellable(task: task)
+  }
+
   private static func deliver(
     _ data: Data?, _ response: URLResponse?, _ error: Error?, _ completion: @escaping (Int, Data) -> Void
   ) {
@@ -304,6 +309,11 @@ private final class URLSessionTransport: DirectTransport {
     let body = data ?? Data()
     DispatchQueue.main.async { completion(status, body) }
   }
+}
+
+private struct StreamCancellable: DirectCancellable {
+  let task: Task<Void, Never>
+  func cancel() { task.cancel() }
 }
 
 private struct TaskCancellable: DirectCancellable {

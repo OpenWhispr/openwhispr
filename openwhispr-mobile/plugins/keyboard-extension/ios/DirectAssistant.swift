@@ -19,12 +19,13 @@ struct DirectAssistantMessage: Equatable {
   static func assistant(_ content: String) -> DirectAssistantMessage { .init(role: "assistant", content: content) }
 }
 
-/// What the review card shows: every version of the session, newest last and selected.
+/// The selected page survives controller replacement with the rest of the card.
 struct DirectAssistantResult: Equatable {
   let sessionId: String
   let versions: [String]
+  let activeIndex: Int
 
-  var activeIndex: Int { max(0, versions.count - 1) }
+  static let restoreWindowMs: Int64 = 10 * 60 * 1000
 }
 
 enum DirectAssistantOutcome: Equatable {
@@ -109,23 +110,39 @@ enum DirectAssistantRequests {
     return request
   }
 
-  /// Reads the whole NDJSON answer: `{"type":"content","text":…}` lines up to `{"type":"done"}`.
-  /// Lines of any other type, and lines that aren't JSON, are skipped, as the app skips them.
-  static func parseStream(status: Int, body: Data) -> DirectAssistantOutcome {
+  static func stream(_ request: URLRequest, using session: URLSession) async -> DirectAssistantOutcome {
+    do {
+      let (bytes, response) = try await session.bytes(for: request)
+      defer { bytes.task.cancel() }
+      if let failure = refusal(status: (response as? HTTPURLResponse)?.statusCode ?? 0) { return failure }
+      var stream = Stream()
+      for try await line in bytes.lines {
+        if let outcome = stream.consume(line) { return outcome }
+      }
+    } catch {
+      return .retryable
+    }
+    return .retryable
+  }
+
+  static func refusal(status: Int) -> DirectAssistantOutcome? {
     switch status {
-    case 200..<300: break
+    case 200..<300: return nil
     case 0: return .retryable
     case 401: return .unauthorized
     case 403, 426: return .policyBlocked
     case 429: return .limitReached
     default: return .rejected
     }
-    var text = ""
-    for line in String(decoding: body, as: UTF8.self).split(separator: "\n") {
-      guard let data = line.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
-        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+  }
+
+  struct Stream {
+    private var text = ""
+
+    mutating func consume(_ line: String) -> DirectAssistantOutcome? {
+      guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
         let type = object["type"] as? String
-      else { continue }
+      else { return nil }
       switch type {
       case "content":
         if let piece = object["text"] as? String { text += piece }
@@ -135,10 +152,10 @@ enum DirectAssistantRequests {
       case "error":
         return .retryable
       default:
-        continue
+        break
       }
+      return nil
     }
-    return .retryable
   }
 
   private static func trimmed(_ text: String?) -> String {

@@ -55,6 +55,28 @@ private enum TestEnvironment {
 @MainActor
 private final class FakeDirectDictation: DirectDictationControlling {
   var canRecordHere = true
+  var canAssistHere = false
+  var assistantNeedsSetup = false
+  var isAssistantTurn = false
+  var assistantResult: DirectAssistantResult?
+  var onAssistantResult: ((DirectAssistantResult) -> Void)?
+  func selectAssistantVersion(_ index: Int, sessionId: String) {
+    guard let result = assistantResult, result.sessionId == sessionId else { return }
+    assistantResult = DirectAssistantResult(sessionId: sessionId, versions: result.versions, activeIndex: index)
+  }
+  func dismissAssistant(sessionId: String) {
+    if assistantResult?.sessionId == sessionId { assistantResult = nil }
+  }
+  func startAssistant(field: DirectAssistantField, followUpOf sessionId: String?) -> DirectFailure? {
+    isAssistantTurn = true
+    push(.recording)
+    return nil
+  }
+  func regenerateAssistant(sessionId: String) -> DirectFailure? {
+    isAssistantTurn = true
+    push(.writing)
+    return nil
+  }
   var readDocumentID: (() -> UUID?)?
   var readContextBefore: (() -> String?)?
   var hasHeldDictation = false
@@ -94,6 +116,7 @@ private final class FakeDirectDictation: DirectDictationControlling {
   func keyboardDidAppear() { appears += 1 }
 
   func push(_ next: DirectDictationState) {
+    if next == .idle { isAssistantTurn = false }
     state = next
     onStateChange?(next)
   }
@@ -418,6 +441,7 @@ private enum KeyboardTouchTests {
     checkDirectHeldDictation(&checks)
     checkMeetingHoldsMicrophone(&checks)
     checkMeetingHoldsAssistantMicrophone(&checks)
+    KeyboardViewController.checkDirectAssistant(&checks)
     checkOptionsButton(&checks)
     checkTranslationSelectionRefreshesPill(&checks)
     checkKeyboardSettingsRefused(&checks)
@@ -1660,6 +1684,72 @@ private func checkMeetingHoldsAssistantMicrophone(_ checks: inout TouchChecks) {
   )
   checks.check("meeting: the follow-up starts nothing", nothingStarted(keyboard))
   keyboard.touchTestDismissCard()
+}
+
+private extension KeyboardViewController {
+  static func checkDirectAssistant(_ checks: inout TouchChecks) {
+    TestEnvironment.reset()
+    defer { TestEnvironment.reset() }
+    guard let defaults = KeyboardHandoffProvider.shared.sharedDefaults() else {
+      checks.check("direct assistant: the App Group suite opens", false)
+      return
+    }
+    let keys = [
+      "keyboard_agent_enabled", "keyboard_agent_applicable", "keyboard_agent_request",
+      "background_session_ready", "containing_app_foreground_at_ms", MeetingCaptureLease.heartbeatKey,
+    ]
+    let saved = keys.map { defaults.object(forKey: $0) }
+    defer {
+      for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+    }
+    for key in keys { defaults.removeObject(forKey: key) }
+    defaults.set("1", forKey: "keyboard_agent_enabled")
+    defaults.set("1", forKey: "keyboard_agent_applicable")
+
+    let keyboard = makeLaidOutKeyboard(width: 402)
+    let direct = FakeDirectDictation()
+    keyboard.touchTestUseDirect(direct)
+    keyboard.refreshRecordButton()
+    func linkEnabled() -> Bool { keyboard.agentLinkHosting?.view.isUserInteractionEnabled == true }
+    checks.check("app-backed wand: handoff at rest", linkEnabled())
+    direct.push(.transcribing)
+    keyboard.handleAgentButtonTapped()
+    checks.check("busy wand: no link or request",
+      !keyboard.agentButton.isUserInteractionEnabled && !linkEnabled()
+        && defaults.string(forKey: "keyboard_agent_request") == nil)
+    direct.push(.idle)
+    checks.check("busy wand: handoff restored", keyboard.agentButton.isUserInteractionEnabled && linkEnabled())
+
+    direct.assistantNeedsSetup = true
+    keyboard.refreshAgentButton()
+    checks.check("policy refusal: no recording link", !linkEnabled())
+    direct.assistantNeedsSetup = false
+    direct.canAssistHere = true
+    keyboard.refreshAgentButton()
+    keyboard.handleAgentButtonTapped()
+    checks.check("direct wand: records here", !linkEnabled() && direct.state == .recording)
+    direct.push(.transcribing)
+    checks.check("direct wand: writing", keyboard.touchTestPillTitle == "Writing")
+    let result = DirectAssistantResult(sessionId: "direct", versions: ["first", "second"], activeIndex: 1)
+    direct.assistantResult = result
+    direct.onAssistantResult?(result)
+    direct.push(.idle)
+    keyboard.handleAgentReviewPagerPrevTapped()
+    keyboard.handleAgentReviewRegenerateTapped()
+    direct.push(.idle)
+    checks.check("direct wand: cancel restores the selected page",
+      keyboard.isAgentReviewShown && keyboard.agentReviewTextView.text == "first")
+    keyboard.handleAgentReviewInsertTapped()
+    checks.check("direct wand: explicit insert consumes the draft",
+      TestEnvironment.proxy.inserted == ["first"] && direct.assistantResult == nil)
+
+    direct.assistantResult = result
+    direct.onAssistantResult?(result)
+    direct.assistantResult = nil
+    keyboard.handleAgentReviewInsertTapped()
+    checks.check("revoked draft: never inserted",
+      !keyboard.isAgentReviewShown && TestEnvironment.proxy.inserted == ["first"])
+  }
 }
 
 /// A long press whose state a test can set.
