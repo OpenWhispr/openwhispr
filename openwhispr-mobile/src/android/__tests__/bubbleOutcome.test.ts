@@ -11,6 +11,22 @@ import { AccountRequiredError } from '@/lib/accountRequiredError';
 import { ProviderExecutionError } from '../providers/ProviderExecutionError';
 import { statusError } from '../providers/http';
 
+// The shared provider client (what jest resolves for @/services/providers/ProviderExecution) defines
+// its own class of the same name, so the own-key check can't rely on instanceof.
+class SharedProviderExecutionError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+    public readonly options: { status?: number },
+  ) {
+    super(message);
+    this.name = 'ProviderExecutionError';
+  }
+  get status() {
+    return this.options.status;
+  }
+}
+
 const messages = {
   noSpeech: 'We didn’t hear anything.',
   speechDownloadNeeded: 'Download the speech model.',
@@ -72,14 +88,28 @@ describe('bubbleFailure: each failure gets its own status tab', () => {
     // The person's own key: its 401 and 429 are never OpenWhispr's sign-in or words.
     ['an own key refused', statusError('OpenAI', 401), false, 'key-problem', true],
     ['an own key forbidden', statusError('OpenAI', 403), false, 'key-problem', true],
-    ['an own key out of credit', statusError('OpenAI', 402), false, 'key-problem', true],
+    ['an own key out of credit', statusError('OpenAI', 402), false, 'out-of-credit', true],
     [
       'an own key out of quota, reported as a 401 (ElevenLabs)',
       new ProviderExecutionError('PROVIDER_QUOTA_EXCEEDED', 'ElevenLabs quota exceeded.', {
         status: 401,
       }),
       false,
+      'out-of-credit',
+      true,
+    ],
+    [
+      "the shared client's own-key error, a separate class",
+      new SharedProviderExecutionError('INVALID_CREDENTIAL', 'Refused.', { status: 401 }),
+      false,
       'key-problem',
+      true,
+    ],
+    [
+      "the shared client's rate limit is never out of words",
+      new SharedProviderExecutionError('PROVIDER_RATE_LIMITED', 'Slow down.', { status: 429 }),
+      false,
+      'failed',
       true,
     ],
     ['an own key rate limited', statusError('OpenAI', 429), false, 'failed', true],

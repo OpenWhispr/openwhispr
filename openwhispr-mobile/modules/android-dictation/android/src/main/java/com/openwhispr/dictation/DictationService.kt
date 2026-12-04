@@ -95,6 +95,10 @@ class DictationService : Service() {
   private var stopping = false
   private var dragging = false
   private var retryKept = false
+  /** The own-key failure whose take waits through a visit to the app (BubbleMenuPolicy.waitsForKey). */
+  private var keyTake: StatusMessage? = null
+  /** The app opened while [keyTake] waited: offer it again once the person leaves the app. */
+  private var offerKeyTake = false
   /** Saved text the user hasn't opened yet: a glass dot on the bubble. */
   private var unseen = false
   private var typing = false
@@ -284,13 +288,15 @@ class DictationService : Service() {
   fun updateVisibility() {
     val busy = state != BubbleState.READY || stopping
     checkLayer()
-    if (appVisible && !practiceVisible) {
+    val appInFront = appVisible && !practiceVisible
+    if (appInFront) {
       closeMenu()
       if (state != BubbleState.READY) why = "app_foreground"
       if (state == BubbleState.LISTENING) finish(true)
       if (state == BubbleState.PROCESSING) { deliver("onCancel"); setState(BubbleState.READY) }
-      // Dismiss, so a recording the bubble parked for Retry is deleted rather than left behind.
-      if (state == BubbleState.RETRY) dismiss()
+      // Dismiss, so a recording the bubble parked for Retry is deleted rather than left behind; a take
+      // the person's own key refused waits while they fix the key.
+      if (state == BubbleState.RETRY) { if (keyTake != null) offerKeyTake = true else dismiss() }
       if (state == BubbleState.RECOVER) setState(BubbleState.READY)
       // Home shows the saved text, so it has been seen.
       if (unseen) { unseen = false; face?.unseen = false }
@@ -308,6 +314,10 @@ class DictationService : Service() {
           !typing -> "not_typing"
           else -> "policy"
         })
+    }
+    if (!appInFront && offerKeyTake && state == BubbleState.RETRY) {
+      offerKeyTake = false
+      keyTake?.let { message -> handler.post { if (state == BubbleState.RETRY) showTab(message, again = true) } }
     }
     if (!visible && dragging) endDrag()
     if (!visible) { closeMenu(); if (tab.showing) tab.hide(false); learnedTab?.hide(false) }
@@ -551,6 +561,7 @@ class DictationService : Service() {
     // A new dictation takes the bubble's place; the learned tab goes at once.
     if (value != BubbleState.READY) learnedTab?.hide(false)
     state = value
+    if (value != BubbleState.RETRY) { keyTake = null; offerKeyTake = false }
     if (value != BubbleState.PROCESSING && tab.showing && previous == BubbleState.PROCESSING && !offering(value)) tab.hide()
     when (value) {
       BubbleState.LISTENING -> { tab.hide(); face?.badge = mode; face?.show(BubbleFace.Look.LISTENING); popCancel() }
@@ -580,9 +591,15 @@ class DictationService : Service() {
 
   // Status tab -------------------------------------------------------------------------------
 
-  private fun showTab(message: StatusMessage) {
-    val (label, action) = words(message)
-    val run: (() -> Unit)? = if (action == null) null else ({ act(message) })
+  /** [again]: back from the app with a take the person's own key refused, so the action is Retry. */
+  private fun showTab(message: StatusMessage, again: Boolean = false) {
+    val (label, offer) = words(message)
+    val action = if (again) getString(R.string.ow_bubble_retry) else offer
+    val run: (() -> Unit)? = when {
+      action == null -> null
+      again -> ({ tab.hide(); retry() })
+      else -> ({ act(message) })
+    }
     tab.show(TabMessage(label, action, run, onLabel = if (message == StatusMessage.SAVED) run else null,
       leaves = message != StatusMessage.STILL_WRITING, holdMs = BubbleMenuPolicy.holdFor(message)),
       bubbleRect(), dockRight) { tabGone(message) }
@@ -597,6 +614,7 @@ class DictationService : Service() {
     StatusMessage.COPIED -> getString(R.string.ow_status_copied) to getString(R.string.ow_status_turn_on_typing)
     StatusMessage.SIGN_IN -> getString(R.string.ow_status_signed_out) to getString(R.string.ow_status_sign_in)
     StatusMessage.KEY_PROBLEM -> getString(R.string.ow_status_key_problem) to getString(R.string.ow_status_see_keys)
+    StatusMessage.OUT_OF_CREDIT -> getString(R.string.ow_status_out_of_credit) to getString(R.string.ow_status_see_keys)
     StatusMessage.MODEL_NEEDED -> getString(R.string.ow_status_model_needed) to getString(R.string.ow_status_download)
     StatusMessage.FAILED -> getString(R.string.ow_status_failed) to getString(R.string.ow_bubble_retry)
     StatusMessage.MEETING_RECORDING -> getString(R.string.ow_status_meeting_recording) to getString(R.string.ow_status_stop_to_dictate)
@@ -610,8 +628,9 @@ class DictationService : Service() {
       StatusMessage.OFFLINE, StatusMessage.FAILED -> { tab.hide(); retry() }
       StatusMessage.OUT_OF_WORDS -> { tab.hide(); dismiss(); openApp("onOpenPlans") }
       StatusMessage.SIGN_IN -> { tab.hide(); dismiss(); openApp("onOpenSignIn") }
-      // Processing holds the downloaded models and the person's own keys alike.
-      StatusMessage.MODEL_NEEDED, StatusMessage.KEY_PROBLEM -> { tab.hide(); dismiss(); openApp("onOpenModels") }
+      StatusMessage.MODEL_NEEDED -> { tab.hide(); dismiss(); openApp("onOpenModels") }
+      // Processing holds the person's own keys. The take waits there for Retry (updateVisibility).
+      StatusMessage.KEY_PROBLEM, StatusMessage.OUT_OF_CREDIT -> { tab.hide(); openApp("onOpenModels") }
       // The meeting screen, or its notification, is where it stops: open the app.
       StatusMessage.MEETING_RECORDING -> { tab.hide(); dismiss(); openApp("onOpenApp") }
       StatusMessage.MIC_OFF -> {
@@ -638,6 +657,7 @@ class DictationService : Service() {
   /** Errors get a short shake and two ticks, never red; then the tab says what happened. */
   private fun fail(message: StatusMessage) {
     why = message.wire
+    keyTake = message.takeIf { BubbleMenuPolicy.waitsForKey(it) }
     setState(BubbleState.RETRY)
     face?.shake(dp(4f))
     face?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)

@@ -22,8 +22,10 @@ enum class StatusMessage(val wire: String, val hasAction: Boolean) {
   MIC_OFF("mic-off", true),
   COPIED("copied", true),
   SIGN_IN("sign-in", true),
-  /** The person's own provider key was refused or is out of credit. */
+  /** The person's own provider key was refused. */
   KEY_PROBLEM("key-problem", true),
+  /** The person's own provider key is out of credit. */
+  OUT_OF_CREDIT("out-of-credit", true),
   MODEL_NEEDED("model-needed", true),
   FAILED("failed", true),
   /** The meeting service holds the microphone. */
@@ -156,6 +158,12 @@ object BubbleMenuPolicy {
     StatusMessage.SAVED, StatusMessage.COPIED, StatusMessage.STILL_WRITING -> TAB_HOLD_MS
     else -> FAILURE_TAB_HOLD_MS
   }
+
+  /**
+   * A take refused by the person's own provider key waits while they fix the key in the app, and the
+   * bubble offers it again on their way back. Every other failed take goes when the app opens.
+   */
+  fun waitsForKey(message: StatusMessage) = message == StatusMessage.KEY_PROBLEM || message == StatusMessage.OUT_OF_CREDIT
 
   /** Whether the first-time hint shows now: the menu is on and hasn't been opened, and it has shown fewer than 3 times. */
   fun showsHint(holdAction: String?, menuUsed: Boolean, timesShown: Int) =

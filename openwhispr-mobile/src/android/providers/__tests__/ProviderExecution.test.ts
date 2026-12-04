@@ -388,6 +388,22 @@ describe('ProviderExecution batch transcription adapters', () => {
       execution.processProviderText({ route: route(), text: 'hi', systemPrompt: 'test' }),
     ).rejects.toMatchObject({ code: 'MODEL_NOT_FOUND' });
   });
+
+  test("OpenAI's 429 for an exhausted balance is out of credit, not a rate limit", async () => {
+    const quota = { error: { type: 'insufficient_quota', code: 'insufficient_quota' } };
+    const execution = createProviderExecution(
+      makeDependencies([jsonResponse(quota, 429), jsonResponse(quota, 429)], []),
+    );
+    await expect(
+      execution.processProviderText({ route: route(), text: 'hi', systemPrompt: 'test' }),
+    ).rejects.toMatchObject({ code: 'PROVIDER_QUOTA_EXCEEDED', status: 429 });
+    await expect(
+      execution.transcribeWithProvider({
+        route: route({ scope: 'dictation', modelId: 'whisper-1' }),
+        audioUri: 'file:///recording.m4a',
+      }),
+    ).rejects.toMatchObject({ code: 'PROVIDER_QUOTA_EXCEEDED', status: 429 });
+  });
 });
 
 describe('ProviderExecution security and errors', () => {
