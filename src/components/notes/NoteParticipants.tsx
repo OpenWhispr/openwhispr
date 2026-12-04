@@ -8,6 +8,7 @@ import { Popover, PopoverTrigger, PopoverContent } from "../ui/popover";
 import PersonAvatar from "../ui/PersonAvatar";
 import type { CalendarAttendee, CalendarEvent, LinkableCalendarEvent } from "../../types/calendar";
 import { getMeetingJoinUrl } from "../../helpers/meetingJoinUrl";
+import { mobileGoogleEventId } from "../../helpers/calendarNoteLink";
 import { useUiLocale } from "../../hooks/useUiLocale";
 import { syncSessionExpectedCountFromParticipants } from "../../stores/meetingRecordingStore";
 import { markNoteEdited } from "../../stores/noteStore";
@@ -72,15 +73,17 @@ export default function NoteParticipants({
   const viewRef = useRef(view);
   const [events, setEvents] = useState<LinkableCalendarEvent[] | null>(null);
   const [eventsFailed, setEventsFailed] = useState(false);
-  const [localLinkedId, setLocalLinkedId] = useState(linkedEventId || null);
+  const mobileId = mobileGoogleEventId(linkedEventId);
+  const eventId = mobileId || linkedEventId || null;
+  const [localLinkedId, setLocalLinkedId] = useState(eventId);
 
   useEffect(() => {
     setLocalParticipants(participants);
   }, [participants]);
 
   useEffect(() => {
-    setLocalLinkedId(linkedEventId || null);
-  }, [linkedEventId]);
+    setLocalLinkedId(eventId);
+  }, [eventId]);
 
   useEffect(() => {
     viewRef.current = view;
@@ -162,8 +165,10 @@ export default function NoteParticipants({
   }, [localLinkedId, localParticipants, saveParticipants]);
 
   const resolvedEvent: (CalendarEvent & { calendar_color?: string | null }) | null = localLinkedId
-    ? (events?.find((event) => event.id === localLinkedId) ??
-      (linkedEvent?.id === localLinkedId ? linkedEvent : null))
+    ? (events?.find(
+        (event) =>
+          event.id === localLinkedId && (mobileId !== localLinkedId || event.provider === "google")
+      ) ?? (linkedEvent?.id === localLinkedId ? linkedEvent : null))
     : null;
   const joinUrl = getMeetingJoinUrl(resolvedEvent);
   const calendarUrl =

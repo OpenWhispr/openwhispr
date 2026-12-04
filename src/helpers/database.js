@@ -20,6 +20,7 @@ const debugLogger = require("./debugLogger");
 const { buildNoteSearchQuery } = require("./noteSearch");
 const { normalizeStoredSpeakerCount } = require("./speakerCount");
 const { parseEventTime } = require("./calendarAvailability");
+const { mobileGoogleEventId } = require("./calendarNoteLink");
 const { isCloudEntryNewer } = require("./cloudSyncGuards");
 // An explicit zone marks an instant this app captured at dictation time. A
 // naive timestamp may instead be a sync artifact: upsertTranscriptionFromCloud
@@ -1392,6 +1393,7 @@ class DatabaseManager {
 
       this.db = new Database(dbPath);
       this._registerKeyFolding();
+      this.db.function("mobile_google_event_id", { deterministic: true }, mobileGoogleEventId);
       this.db.pragma("journal_mode = WAL");
 
       this.db.exec(`
@@ -9961,16 +9963,18 @@ class DatabaseManager {
   getCalendarEventById(eventId, copy) {
     try {
       if (!this.db) throw new Error("Database not initialized");
+      const mobileId = mobileGoogleEventId(eventId);
       const scope = this._calendarEventScope();
       return (
         this.db
           .prepare(
             `SELECT * FROM calendar_events WHERE id = ? AND ${scope.sql}
+            ${mobileId ? "AND provider = 'google'" : ""}
             ${copy ? "AND provider = ? AND calendar_id = ? AND account_email = ?" : ""}
             ORDER BY ${EVENT_COPY_ORDER} LIMIT 1`
           )
           .get(
-            eventId,
+            mobileId ?? eventId,
             ...scope.params,
             ...(copy ? [copy.provider, copy.id, copy.account_email] : [])
           ) || null
@@ -10160,20 +10164,31 @@ class DatabaseManager {
     if (!eventId) return null;
     try {
       if (!this.db) throw new Error("Database not initialized");
+      const events = this._calendarEventScope();
       const accountScope = this._accountScopeCondition("notes");
       return (
         this.db
           .prepare(
             `SELECT notes.* FROM notes
              JOIN spaces ON spaces.id = notes.space_id
-             WHERE notes.calendar_event_id = ? AND notes.deleted_at IS NULL
+             WHERE notes.deleted_at IS NULL AND notes.calendar_event_id IS NOT NULL
+               AND (notes.calendar_event_id = ? OR
+                 (mobile_google_event_id(notes.calendar_event_id) = ?
+                   AND NOT EXISTS (SELECT 1 FROM calendar_events WHERE id = ? AND provider != 'google' AND ${events.sql})))
                AND ${accountScope.sql}
                AND (notes.cloud_id IS NULL OR notes.owner_user_id = ?
                  OR (notes.owner_user_id IS NULL AND spaces.kind = 'private'))
              ORDER BY datetime(notes.created_at) DESC, notes.id DESC
              LIMIT 1`
           )
-          .get(eventId, ...accountScope.params, this.activeAccountId) || null
+          .get(
+            eventId,
+            eventId,
+            eventId,
+            ...events.params,
+            ...accountScope.params,
+            this.activeAccountId
+          ) || null
       );
     } catch (error) {
       debugLogger.error(
@@ -10425,7 +10440,11 @@ class DatabaseManager {
       // the provider window a linked copy cannot be fetched again when
       // the login returns. Inside it, only this account can pin a copy.
       const oldest = new Date(Date.now() - CALENDAR_LOOKBACK_MS).toISOString();
-      const linked = `SELECT calendar_event_id FROM notes
+      const linkedId =
+        provider === "google"
+          ? "COALESCE(mobile_google_event_id(calendar_event_id), calendar_event_id)"
+          : "calendar_event_id";
+      const linked = `SELECT ${linkedId} FROM notes
         WHERE calendar_event_id IS NOT NULL AND deleted_at IS NULL`;
       const params = [
         provider,
