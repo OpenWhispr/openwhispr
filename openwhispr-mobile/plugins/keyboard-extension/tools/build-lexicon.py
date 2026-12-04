@@ -58,6 +58,9 @@ CONFIG = {
         "single_letter_words": {"a", "i"},
         "max_words": 140_000,
         "min_count": 6,
+        # English consonant doubling changes vowel length on short words ("diner"/"dinner"),
+        # so only drop long consonant-doubled misspellings ("occassion", "harrassment").
+        "doubled_misspelling": {"min_length": 8, "ratio": 50, "max_curated": 4, "consonants_only": True},
     },
     "de": {
         "letters": "abcdefghijklmnopqrstuvwxyzäöüß",
@@ -65,6 +68,7 @@ CONFIG = {
         "tatoeba": "tatoeba-deu",
         "single_letter_words": set(),
         "max_words": 140_000,
+        "min_count": 12,
     },
     "es": {
         "letters": "abcdefghijklmnopqrstuvwxyzáéíóúüñ",
@@ -286,7 +290,7 @@ def drop_likely_typos(counts, config, web, edited, curated, totals):
             continue
         if dominant[key] != dominant[key].lower():
             continue
-        if config.get("fold") and doubled_misspelling(key, count, key_counts, curated):
+        if doubled_misspelling(key, count, key_counts, curated, dominant, config):
             dropped.append(key)
             continue
         if curated[key] >= 2:
@@ -316,18 +320,31 @@ def drop_likely_typos(counts, config, web, edited, curated, totals):
     return {form: count for form, count in counts.items() if key_of(form) not in gone}
 
 
-def doubled_misspelling(key, count, key_counts, curated):
+def doubled_misspelling(key, count, key_counts, curated, dominant, config):
     """A letter doubled or undoubled is the misspelling news text makes too ("tranquilité",
-    "courrir", "japonnais", "traffic"), so the web-against-edited comparison misses it. Such a
-    spelling goes when the other is ten times as common, unless proofread Tatoeba sentences
-    use it more than a stray typo's worth ("perro" beside "pero")."""
+    "courrir", "japonnais", "occassion", "harrassment"), so the web-against-edited comparison
+    misses it. Such a spelling goes when the other is far commoner, unless proofread Tatoeba
+    sentences use it more than a stray typo's worth ("perro" beside "pero")."""
+    rule = config.get("doubled_misspelling")
+    if rule is None:
+        if not config.get("fold"):
+            return False
+        rule = {"min_length": 0, "ratio": 10, "max_curated": 5, "consonants_only": False}
+    if len(key) < rule["min_length"] or "'" in dominant[key]:
+        return False
     rivals = []
     for i in range(len(key)):
+        if rule["consonants_only"] and key[i] in "aeiouy":
+            continue
         rivals.append(key[:i] + key[i + 1:] if i and key[i] == key[i - 1] else key[:i] + key[i] + key[i:])
-    rivals = [rival for rival in set(rivals) if key_counts.get(rival, 0) >= 10 * count]
+    rivals = [
+        rival for rival in set(rivals)
+        if key_counts.get(rival, 0) >= rule["ratio"] * count
+        and (not rule["consonants_only"] or (dominant.get(rival) == rival and "'" not in dominant[rival]))
+    ]
     if not rivals:
         return False
-    return curated[key] < 5
+    return curated[key] < rule["max_curated"]
 
 
 def merge_missing_accents(counts, config, curated):

@@ -1579,6 +1579,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   override func didReceiveMemoryWarning() {
     super.didReceiveMemoryWarning()
     directDictation?.releaseLocalModelWhenIdle()
+    swipeDecoder?.releaseIndex()
   }
 
   override func viewWillDisappear(_ animated: Bool) {
