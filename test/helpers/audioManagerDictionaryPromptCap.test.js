@@ -114,6 +114,33 @@ test("custom dictionary prompt caps follow the provider's real limit", async (t)
     );
   });
 
+  await t.test("groq caps multi-byte prompts by UTF-8 bytes", async () => {
+    const cyrillicTerms = Array.from(
+      { length: 50 },
+      (_, i) => `СловникТермін${String(i).padStart(2, "0")}`
+    );
+    const fullPrompt = cyrillicTerms.join(", ");
+    assert.ok(fullPrompt.length < 890 && Buffer.byteLength(fullPrompt, "utf8") > 896);
+
+    setSettings({
+      useLocalWhisper: false,
+      allowLocalFallback: false,
+      cloudTranscriptionProvider: "groq",
+      customDictionary: cyrillicTerms,
+    });
+    const prompts = capturePrompts(t);
+    const manager = createManager({
+      getTranscriptionModel: () => "whisper-large-v3-turbo",
+      getTranscriptionEndpoint: () => "https://api.groq.com/openai/v1/audio/transcriptions",
+    });
+
+    await manager.processWithOpenAIAPI(audioBlob, {});
+    assert.equal(prompts.length, 1);
+    assert.ok(Buffer.byteLength(prompts[0], "utf8") <= 890);
+    assert.ok(fullPrompt.startsWith(prompts[0]));
+    assert.equal(fullPrompt[prompts[0].length], ",");
+  });
+
   await t.test("whisper-1 keeps the ~224-token (900-char) cap", async () => {
     setSettings({
       useLocalWhisper: false,

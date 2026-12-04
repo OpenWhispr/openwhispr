@@ -128,3 +128,26 @@ test("sharedDictionaryPromptChars caps Whisper-style budgets at the decoder wind
   assert.equal(sharedDictionaryPromptChars(WHISPER_PROMPT_CHARS), WHISPER_DECODER_PROMPT_CHARS);
   assert.equal(sharedDictionaryPromptChars(TRANSCRIBE_PROMPT_CHARS), TRANSCRIBE_PROMPT_CHARS);
 });
+
+test("Groq prompt length measures UTF-8 bytes without splitting multi-byte characters", async () => {
+  const { formatDictionaryPrompt, dictionaryPromptLength, GROQ_PROMPT_CHARS } = await load();
+  const groqMeasure = dictionaryPromptLength({ provider: "groq" });
+  const openaiMeasure = dictionaryPromptLength({ provider: "openai" });
+
+  assert.equal(groqMeasure("Київ"), 8);
+  assert.equal(openaiMeasure("Київ"), 4);
+
+  const cyrillic = Array.from({ length: 60 }, (_, i) => `ТермінНомер${String(i).padStart(2, "0")}`);
+  const prompt = formatDictionaryPrompt([cyrillic, [], []], GROQ_PROMPT_CHARS, {
+    measure: groqMeasure,
+  });
+  assert.ok(Buffer.byteLength(prompt, "utf8") <= GROQ_PROMPT_CHARS);
+  assert.ok(Buffer.byteLength(prompt, "utf8") > 800);
+
+  assert.equal(
+    formatDictionaryPrompt([["Київ, Львів, Одеса"], [], []], 20, { measure: groqMeasure }),
+    "Київ"
+  );
+  assert.equal(formatDictionaryPrompt([["😀😀😀"], [], []], 6, { measure: groqMeasure }), "😀");
+  assert.equal(formatDictionaryPrompt([["Привіт"], [], []], 1, { measure: groqMeasure }), "");
+});
