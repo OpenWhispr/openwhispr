@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { useStore } from "zustand";
 import { Gift, Lock, Settings, ShieldCheck, HelpCircle, Star, X, Zap } from "./icons";
 import logoIcon from "../assets/icon.png";
 import githubMark from "../assets/icons/github.svg";
@@ -10,6 +11,7 @@ import { useGitHubStarNudge } from "../hooks/useGitHubStarNudge";
 import { sidebarCards } from "../lib/githubStarNudge";
 import { GITHUB_REPO_URL } from "../lib/support";
 import type { UpsellDecision } from "../lib/upsell";
+import type { SettingsNavigationStore } from "../stores/settingsNavigationStore";
 import { openExternalLink } from "../utils/externalLinks";
 import { useControlPanelNavItems, type ControlPanelView } from "./controlPanelNav";
 
@@ -34,7 +36,8 @@ interface ControlPanelSidebarProps {
   isSignedIn?: boolean;
   upsell: UpsellDecision;
   updateAction?: React.ReactNode;
-  /** False while another modal (Settings) is open, so the workspace intro waits. */
+  settingsNavigation: SettingsNavigationStore;
+  /** False when the layout has no room for it; the intro also waits while Settings is open. */
   workspaceIntroAllowed?: boolean;
 }
 
@@ -50,9 +53,12 @@ export default function ControlPanelSidebar({
   isSignedIn,
   upsell,
   updateAction,
+  settingsNavigation,
   workspaceIntroAllowed = false,
 }: ControlPanelSidebarProps) {
   const { t } = useTranslation();
+  // Subscribed here, not in ControlPanel, so opening Settings re-renders only the sidebar.
+  const settingsOpen = useStore(settingsNavigation, (state) => state.section !== null);
   const [upgradeDismissed, setUpgradeDismissed] = useState(
     () => localStorage.getItem("upgradeProDismissed") === "true"
   );
@@ -262,7 +268,7 @@ export default function ControlPanelSidebar({
         </button>
 
         <div className="pt-1">
-          <WorkspaceSwitcher introAllowed={workspaceIntroAllowed} />
+          <WorkspaceSwitcher introAllowed={workspaceIntroAllowed && !settingsOpen} />
         </div>
       </div>
     </div>

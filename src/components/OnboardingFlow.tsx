@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useShallow } from "zustand/react/shallow";
 import { CompactAuthenticationFlow } from "./CompactAuthenticationFlow";
 import UseCaseStep from "./onboarding/UseCaseStep";
 import { hasUseCaseIntent } from "./onboarding/useCases";
@@ -28,7 +29,6 @@ import { usePermissions } from "../hooks/usePermissions";
 import { useClipboard } from "../hooks/useClipboard";
 import { useScreenRecordingPermission } from "../hooks/useScreenRecordingPermission";
 import { useSystemAudioPermission } from "../hooks/useSystemAudioPermission";
-import { useSettings } from "../hooks/useSettings";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useHotkeyRegistration } from "../hooks/useHotkeyRegistration";
 import { useHotkeyModeInfo } from "../hooks/useHotkeyModeInfo";
@@ -126,8 +126,31 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const screenContextAllowed = usePolicyStore(isScreenContextAllowed);
   const localOnly = usePolicyStore((state) => state.localOnly);
   const requireSignIn = usePolicyStore((state) => state.requireSignIn);
-  const settings = useSettings();
-  const settingsStore = useSettingsStore();
+  const settings = useSettingsStore(
+    useShallow((state) => ({
+      dictationKey: state.dictationKey,
+      voiceAgentKey: state.voiceAgentKey,
+      activationMode: state.activationMode,
+      onboardingUseCases: state.onboardingUseCases,
+      onboardingUseCaseNote: state.onboardingUseCaseNote,
+      spokenLanguages: state.spokenLanguages,
+      gcalAccounts: state.gcalAccounts,
+      mcalAccounts: state.mcalAccounts,
+      appleCalendarConnected: state.appleCalendarConnected,
+      voiceAgentScreenContext: state.voiceAgentScreenContext,
+      setDictationKey: state.setDictationKey,
+      setVoiceAgentKey: state.setVoiceAgentKey,
+      setActivationMode: state.setActivationMode,
+      setOnboardingUseCases: state.setOnboardingUseCases,
+      setOnboardingUseCaseNote: state.setOnboardingUseCaseNote,
+      setSpokenLanguages: state.setSpokenLanguages,
+      setPreferredLanguage: state.setPreferredLanguage,
+      setVoiceAgentScreenContext: state.setVoiceAgentScreenContext,
+      setCloudReasoningForAllScopes: state.setCloudReasoningForAllScopes,
+      setCloudTranscriptionForAllScopes: state.setCloudTranscriptionForAllScopes,
+      updateCleanupSettings: state.updateCleanupSettings,
+    }))
+  );
   const {
     session,
     setSession,
@@ -308,9 +331,9 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     (!workspacesLoaded ||
       (!activeWorkspace && skipSetupChoiceForEnterprise && Boolean(enterpriseWorkspace)));
   const hasConnectedCalendar =
-    settingsStore.gcalAccounts.length > 0 ||
-    settingsStore.mcalAccounts.length > 0 ||
-    (platform === "darwin" && settingsStore.appleCalendarConnected);
+    settings.gcalAccounts.length > 0 ||
+    settings.mcalAccounts.length > 0 ||
+    (platform === "darwin" && settings.appleCalendarConnected);
 
   // The setting turns on only once the permission is actually granted, so an
   // Enable click whose System Settings grant is abandoned can't leave screen
@@ -321,10 +344,10 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
 
   const applyScreenContext = useCallback(() => {
     setScreenContextRequested(false);
-    settingsStore.setVoiceAgentScreenContext(true);
+    settings.setVoiceAgentScreenContext(true);
     // Keeps the dictation overlay out of its own screenshots.
     void window.electronAPI?.setScreenContextEnabled?.(true);
-  }, [setScreenContextRequested, settingsStore]);
+  }, [setScreenContextRequested, settings]);
 
   const enableScreenContext = useCallback(async () => {
     setScreenContextRequested(true);
@@ -431,7 +454,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const screenContextActive =
     agentAllowed &&
     screenContextAllowed &&
-    settingsStore.voiceAgentScreenContext &&
+    settings.voiceAgentScreenContext &&
     screenRecordingGranted &&
     !screenRecordingNeedsRelaunch;
   const permissions = usePermissions(
@@ -769,7 +792,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     (mode: "byok") => {
       // getState(), not the render-time snapshot: the BYOK step writes
       // chatAgentProvider/chatAgentModel via switchReasoningProvider and calls
-      // onProceed() in the same tick, so `settingsStore` here still holds the
+      // onProceed() in the same tick, so `settings` here still holds the
       // values from before the pick. Reading it stale configured the other three
       // scopes to the defaults (groq / openai/gpt-oss-120b) with no key.
       const {
@@ -779,7 +802,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         chatAgentRemoteUrl,
         chatAgentCustomApiKey,
       } = useSettingsStore.getState();
-      settingsStore.setCloudReasoningForAllScopes({
+      settings.setCloudReasoningForAllScopes({
         cleanupCloudMode: mode,
         cleanupProvider: chatAgentProvider,
         cleanupModel: chatAgentModel,
@@ -792,7 +815,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         useDictationAgent: true,
       });
     },
-    [settingsStore]
+    [settings]
   );
 
   // The local setup step owns its forward action: its Proceed finishes onboarding,
@@ -812,13 +835,13 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       setSetupMode(mode);
       setSelfHostedRequested(!!options?.selfHosted);
       if (mode === "cloud") {
-        settingsStore.setCloudTranscriptionForAllScopes({
+        settings.setCloudTranscriptionForAllScopes({
           useLocalWhisper: false,
           cloudTranscriptionMode: "openwhispr",
           cloudTranscriptionProvider: "openwhispr",
         });
         if (agentAllowed) {
-          settingsStore.setCloudReasoningForAllScopes({
+          settings.setCloudReasoningForAllScopes({
             cleanupCloudMode: "openwhispr",
             cleanupProvider: "openwhispr",
           });
@@ -826,7 +849,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
           // The policy-shortened route has no assistant setup. Avoid persisting
           // a reasoning provider the workspace disallows, and keep dictation
           // from attempting cleanup through an unconfigured LLM.
-          settingsStore.updateCleanupSettings({ useCleanupModel: false });
+          settings.updateCleanupSettings({ useCleanupModel: false });
         }
         await finalizeOnboarding("cloud");
         return;
@@ -848,7 +871,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       session.authPath,
       setSelfHostedRequested,
       setSetupMode,
-      settingsStore,
+      settings,
     ]
   );
 
@@ -891,7 +914,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       // LLM gets configured. Turn cleanup off so dictations do not route to a
       // default provider with no credential behind it.
       if (!route.includes("byok-assistant")) {
-        settingsStore.updateCleanupSettings({ useCleanupModel: false });
+        settings.updateCleanupSettings({ useCleanupModel: false });
       }
     } else if (currentStepId === "byok-assistant") {
       applyReasoningSelectionToAllScopes("byok");
@@ -923,7 +946,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     setAccessibilitySkipped,
     setDictationHotkeyConfirmed,
     settings,
-    settingsStore,
     showFatalError,
     syncUseCases,
     t,
@@ -1026,7 +1048,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
             screenContext={
               agentAllowed && screenContextAllowed
                 ? {
-                    enabled: settingsStore.voiceAgentScreenContext,
+                    enabled: settings.voiceAgentScreenContext,
                     granted: screenRecordingGranted,
                     needsRelaunch: screenRecordingNeedsRelaunch,
                     request: enableScreenContext,
