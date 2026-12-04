@@ -11811,6 +11811,7 @@ class IPCHandlers {
           let connectOptsGeneration = options.managedContext?.generation;
           const connectOpts = {
             model: options.model,
+            url: options.url,
             language: options.language,
             mode: options.mode,
             preconfigured: options.mode !== "byok",
@@ -12214,6 +12215,7 @@ class IPCHandlers {
 
       const connectOpts = {
         model: options.model,
+        url: options.url,
         language: options.language,
         mode: options.mode,
         preconfigured: options.mode !== "byok",

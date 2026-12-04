@@ -35,6 +35,8 @@ function realtimeSelection(options = {}, provider = options.provider ?? "openai-
   if (provider === "local") return { mode: "local", provider };
   if (provider === "enterprise-realtime")
     return { mode: "enterprise", provider: options.managedContext?.provider };
+  if (provider === "openai-compatible-realtime")
+    return { mode: "self-hosted", provider: "openai-compatible" };
   const byok = options.mode === "byok" || SAVED_KEY_PROVIDERS.has(provider);
   return {
     mode: byok ? "providers" : "openwhispr",

@@ -295,6 +295,8 @@ const getMeetingTranscriptionOptions = (cloudForThisRecording = false) => {
         resolved.cloudTranscriptionProvider === "sarvam"
           ? getEffectiveDictionaryWords(state)
           : getKeytermDictionaryWords(state).filter(Boolean),
+      realtimeUrl: state.meetingRealtimeUrl,
+      realtimeModel: state.meetingRealtimeModel,
     }),
     // A model revoked mid-start stays blank for main to refuse, not the default chosen above.
     ...(!cloudForThisRecording && state.policyBlockedLocalScopes?.includes("meeting")
