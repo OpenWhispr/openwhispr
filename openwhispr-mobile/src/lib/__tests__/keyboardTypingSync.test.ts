@@ -157,8 +157,8 @@ describe('startKeyboardTypingSync', () => {
 
   it('replaces an invalid stored value from config', async () => {
     setConfig({ keyboardTypingLanguage: 'en' });
-    store.keyboard_typing_language = 'fr';
-    store.keyboard_typing_layout = 'azerty';
+    store.keyboard_typing_language = 'it';
+    store.keyboard_typing_layout = 'dvorak';
     const stop = startKeyboardTypingSync();
     await settle();
     expect(useConfigStore.getState().config?.keyboardTypingLanguage).toBe('en');
@@ -169,7 +169,7 @@ describe('startKeyboardTypingSync', () => {
   });
 
   it('treats an unknown saved value as unset', async () => {
-    setConfig({ keyboardTypingLanguage: 'fr' as never, keyboardTypingLayout: 'azerty' as never });
+    setConfig({ keyboardTypingLanguage: 'it' as never, keyboardTypingLayout: 'dvorak' as never });
     const stop = startKeyboardTypingSync();
     await settle();
     expect('keyboard_typing_language' in store).toBe(false);
