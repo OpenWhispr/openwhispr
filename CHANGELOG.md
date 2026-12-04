@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- API key fields accept `$NAME` and `${NAME}` as references to an OpenWhispr credential. For example, a custom endpoint can use `$OPENAI_API_KEY`. Passwords saved by earlier releases keep their literal meaning, including passwords with that exact spelling.
+- Clearing a saved credential while the system vault is locked keeps it cleared after unlock and restart.
+- On macOS and Linux, an empty key field can now use a matching export from Bash or Zsh. If your custom transcription endpoint uses anonymous access, leave `CUSTOM_TRANSCRIPTION_API_KEY` unset.
+
 ### Fixed
 
 - **Linux Hold works with arrow keys, Enter, Backspace, Delete, Print Screen, numpad and media keys.** OpenWhispr's key listener didn't recognize them and watched only the hotkey's modifiers, so with Hold on Ctrl+Shift+Up, any Ctrl+Shift shortcut started dictation. Without a desktop shortcut backend, a hotkey with a key the listener still doesn't know now turns Hold off for that hotkey and says so.
