@@ -155,10 +155,19 @@ describe("removeFillers", () => {
   });
 });
 
+const http = require("node:http");
+const net = require("node:net");
 const { once } = require("node:events");
 const { WebSocketServer } = require("ws");
 const SonioxStreaming = require("../../src/helpers/sonioxStreaming");
-const { sonioxLanguageHints, buildConfigMessage } = SonioxStreaming;
+const {
+  sonioxLanguageHints,
+  sonioxContextTerms,
+  normalizeSonioxKeepAliveSeconds,
+  buildConfigMessage,
+  SONIOX_MAX_CONTEXT_JSON_CHARS,
+} = SonioxStreaming;
+const { PROVIDER_ERROR_CODES } = require("../../src/helpers/providerHttpErrors");
 
 describe("Vietnamese text", () => {
   it("never cuts a word that ends in a filler after a diacritic letter", () => {
@@ -167,19 +176,56 @@ describe("Vietnamese text", () => {
   });
 });
 
-describe("sonioxLanguageHints", () => {
-  it("parses the hint list and puts an explicit dictation language first", () => {
+describe("sonioxLanguageHints and keepAlive validation", () => {
+  it("parses the hint list, strips control chars, and puts an explicit dictation language first", () => {
     assert.deepEqual(sonioxLanguageHints("auto", "vi, en"), ["vi", "en"]);
     assert.deepEqual(sonioxLanguageHints(undefined, "vi,en"), ["vi", "en"]);
     assert.deepEqual(sonioxLanguageHints("en-US", "vi en"), ["en", "vi"]);
     assert.deepEqual(sonioxLanguageHints("vi", ""), ["vi"]);
     assert.deepEqual(sonioxLanguageHints("auto", "Vietnamese, x"), []);
+    assert.deepEqual(sonioxLanguageHints("auto", "vi\nen\r\nfr\0"), ["vi", "en", "fr"]);
+  });
+
+  it("normalizes keepAliveSeconds to allowed values only", () => {
+    for (const valid of [0, 30, 60, 120, 300]) {
+      assert.equal(normalizeSonioxKeepAliveSeconds(valid), valid);
+      assert.equal(normalizeSonioxKeepAliveSeconds(String(valid)), valid);
+    }
+    for (const invalid of [-1, 15, 301, 999999, "60\nfoo", "abc", NaN, Infinity, undefined, null]) {
+      assert.equal(normalizeSonioxKeepAliveSeconds(invalid), 0, String(invalid));
+    }
+  });
+});
+
+describe("sonioxContextTerms", () => {
+  it("trims, removes control chars, drops empties, and deduplicates case-insensitively", () => {
+    assert.deepEqual(
+      sonioxContextTerms(["  OpenWhispr  ", "", "   ", "openwhispr", "Soniox\nAPI", 42, "Orca"]),
+      ["OpenWhispr", "Soniox API", "Orca"]
+    );
+  });
+
+  it("caps serialized context.terms safely below Soniox's 10,000-char limit", () => {
+    const huge = Array.from({ length: 600 }, (_, i) => `CustomDictionaryTermNumber${i}_LongSuffix`);
+    const capped = sonioxContextTerms(huge);
+    assert.ok(capped.length > 0 && capped.length < huge.length);
+    const jsonLen = JSON.stringify({ terms: capped }).length;
+    assert.ok(jsonLen <= SONIOX_MAX_CONTEXT_JSON_CHARS, `expected <= 8000, got ${jsonLen}`);
+    assert.ok(jsonLen < 10000);
+  });
+
+  it("skips a single oversized term without dropping subsequent valid terms", () => {
+    const giant = "x".repeat(12000);
+    assert.deepEqual(sonioxContextTerms([giant, "OpenWhispr"]), ["OpenWhispr"]);
   });
 });
 
 describe("buildConfigMessage", () => {
-  it("identifies languages, never translates, and carries the key nowhere", () => {
-    const config = buildConfigMessage({ languageHints: ["vi", "en"], terms: ["Orca"] });
+  it("identifies languages, never translates, normalizes terms, and carries the key nowhere", () => {
+    const config = buildConfigMessage({
+      languageHints: ["vi", "en"],
+      terms: [" Orca ", "orca", ""],
+    });
     assert.deepEqual(config, {
       model: "stt-rt-v6",
       audio_format: "pcm_s16le",
@@ -194,7 +240,7 @@ describe("buildConfigMessage", () => {
 
 // Loopback Soniox: answers audio with a provisional token, and finalize with
 // final tokens and <fin>.
-async function withSonioxServer(run) {
+async function withSonioxServer(run, { onMessage } = {}) {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await once(server, "listening");
   const sessions = [];
@@ -207,6 +253,7 @@ async function withSonioxServer(run) {
     };
     sessions.push(session);
     socket.on("message", (data, isBinary) => {
+      if (onMessage?.(socket, data, isBinary, session)) return;
       if (isBinary) {
         session.audioBytes += data.length;
         socket.send(JSON.stringify({ tokens: [{ text: "Xin", is_final: false }] }));
@@ -242,8 +289,34 @@ async function withSonioxServer(run) {
   }
 }
 
+async function withRejectingHttpServer(status, body, headers, run) {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(status, { "Content-Type": "application/json", ...headers });
+    res.end(body);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    await run(`ws://127.0.0.1:${server.address().port}`);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
 describe("SonioxStreaming session", () => {
-  it("sends the key as a header, buffers a cold start, and finalizes on <fin>", async () => {
+  it("throws a classified API_KEY_MISSING error when apiKey is empty", async () => {
+    const streaming = new SonioxStreaming();
+    await assert.rejects(
+      streaming.connect({ apiKey: "" }),
+      (err) =>
+        err.code === PROVIDER_ERROR_CODES.KEY_MISSING &&
+        err.surface === "transcription" &&
+        err.settingsTarget === "speechToText"
+    );
+  });
+
+  it("sends the key as a header, buffers a cold start, tracks finalPromise, and finalizes on <fin>", async () => {
     await withSonioxServer(async (url, sessions) => {
       const streaming = new SonioxStreaming();
       streaming.url = url;
@@ -255,9 +328,13 @@ describe("SonioxStreaming session", () => {
       streaming.beginConnecting();
       assert.equal(streaming.sendAudio(Buffer.alloc(3200)), true); // before the socket exists
       await streaming.connect({ apiKey: "test-key", languageHints: ["vi", "en"], terms: ["Orca"] });
+      assert.equal(streaming.failure, null);
+      assert.equal(streaming.finalPromise, null);
       streaming.sendAudio(Buffer.alloc(3200));
 
-      const { text } = await streaming.finalize();
+      const finalizePromise = streaming.finalize();
+      assert.equal(streaming.finalPromise, finalizePromise);
+      const { text } = await finalizePromise;
       assert.equal(text, "Xin chào Orca.");
       assert.ok(partials.includes("Xin"));
       assert.equal(finals.at(-1), "Xin chào Orca.");
@@ -292,5 +369,136 @@ describe("SonioxStreaming session", () => {
       assert.equal(streaming.isConnected, false);
       await assert.rejects(streaming.finalize(), /not connected/);
     });
+  });
+
+  it("classifies JSON error frames via providerHttpError without leaking raw provider text", async () => {
+    for (const [errorCode, expectedCode, expectedTarget] of [
+      [401, PROVIDER_ERROR_CODES.AUTH_FAILED, "speechToText"],
+      [402, PROVIDER_ERROR_CODES.QUOTA_EXHAUSTED, "speechToText"],
+      [429, PROVIDER_ERROR_CODES.RATE_LIMITED, undefined],
+      [503, PROVIDER_ERROR_CODES.UNAVAILABLE, undefined],
+    ]) {
+      const rawBody = `raw internal secret Bearer super-secret-token ${errorCode}`;
+      await withSonioxServer(
+        async (url) => {
+          const streaming = new SonioxStreaming();
+          streaming.url = url;
+          const errors = [];
+          streaming.onError = (err) => errors.push(err);
+          await streaming.connect({ apiKey: "test-key" });
+          streaming.sendAudio(Buffer.alloc(3200));
+
+          await assert.rejects(
+            streaming.finalize(),
+            (err) =>
+              err.code === expectedCode &&
+              err.surface === "transcription" &&
+              err.settingsTarget === expectedTarget &&
+              !err.message.includes("raw internal secret") &&
+              !err.message.includes("super-secret-token") &&
+              err.technicalDetails?.underlyingError?.includes("Bearer [redacted]")
+          );
+          assert.equal(streaming.failure?.code, expectedCode);
+          assert.equal(streaming.isConnected, false);
+          assert.equal(errors.length, 1);
+          assert.equal(errors[0], streaming.failure);
+          // Subsequent finalize also rejects with the recorded failure.
+          await assert.rejects(streaming.finalize(), (err) => err === streaming.failure);
+        },
+        {
+          onMessage(socket, data, isBinary, session) {
+            if (isBinary) return false;
+            const message = JSON.parse(data.toString());
+            if (!session.config) {
+              session.config = message;
+              return true;
+            }
+            if (message.type === "finalize") {
+              socket.send(JSON.stringify({ error_code: errorCode, error_message: rawBody }));
+              return true;
+            }
+            return false;
+          },
+        }
+      );
+    }
+  });
+
+  it("classifies HTTP handshake unexpected-response errors (401/402/429)", async () => {
+    for (const [status, expectedCode, expectedTarget] of [
+      [401, PROVIDER_ERROR_CODES.AUTH_FAILED, "speechToText"],
+      [402, PROVIDER_ERROR_CODES.QUOTA_EXHAUSTED, "speechToText"],
+      [429, PROVIDER_ERROR_CODES.RATE_LIMITED, undefined],
+    ]) {
+      const body = JSON.stringify({ error: `raw handshake refusal Bearer secret-${status}` });
+      await withRejectingHttpServer(
+        status,
+        body,
+        { "x-request-id": `req-${status}` },
+        async (url) => {
+          const streaming = new SonioxStreaming();
+          streaming.url = url;
+          const errors = [];
+          streaming.onError = (err) => errors.push(err);
+
+          await assert.rejects(
+            streaming.connect({ apiKey: "test-key" }),
+            (err) =>
+              err.code === expectedCode &&
+              err.status === status &&
+              err.surface === "transcription" &&
+              err.settingsTarget === expectedTarget &&
+              err.technicalDetails?.requestId === `req-${status}` &&
+              !err.message.includes("raw handshake refusal") &&
+              err.technicalDetails?.underlyingError?.includes("Bearer [redacted]")
+          );
+          assert.equal(streaming.failure?.code, expectedCode);
+          assert.equal(streaming.isConnected, false);
+          assert.equal(streaming.ws, null);
+          assert.equal(errors.length, 0);
+        }
+      );
+    }
+  });
+
+  it("cancels cleanly while CONNECTING without leaking timers or emitting a close error", async () => {
+    const sockets = new Set();
+    const server = net.createServer((socket) => {
+      sockets.add(socket);
+      socket.on("close", () => sockets.delete(socket));
+      // Hold TCP open without completing the WebSocket upgrade handshake.
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const streaming = new SonioxStreaming();
+      streaming.url = `ws://127.0.0.1:${server.address().port}`;
+      const errors = [];
+      let closedCount = 0;
+      streaming.onError = (err) => errors.push(err);
+      streaming.onClose = () => {
+        closedCount += 1;
+      };
+
+      const connectPromise = streaming.connect({ apiKey: "test-key" });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      const result = await streaming.disconnect({ commit: false });
+      assert.equal(result.text, "");
+      await assert.rejects(
+        connectPromise,
+        (err) => err.code === "TRANSCRIPTION_CANCELLED" && !/closed before ready/i.test(err.message)
+      );
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      assert.equal(errors.length, 0);
+      assert.equal(closedCount, 1);
+      assert.equal(streaming.isConnected, false);
+      assert.equal(streaming.ws, null);
+      assert.equal(streaming.failure, null);
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

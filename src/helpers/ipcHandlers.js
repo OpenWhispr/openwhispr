@@ -920,6 +920,10 @@ function retireProductStream(handlers, property) {
     clearTimeout(handlers._geminiIdleTimer);
     handlers._geminiIdleTimer = null;
   }
+  if (property === "_dictationStreaming" && handlers._dictationIdleTimer) {
+    clearTimeout(handlers._dictationIdleTimer);
+    handlers._dictationIdleTimer = null;
+  }
   handlers[property]?.onError?.(new Error(i18nMain.t("common.policyTranscriptionRestricted")));
   retireStreaming(handlers[property]);
   handlers[property] = null;
@@ -13692,13 +13696,15 @@ class IPCHandlers {
 
     const setupDictationCallbacks = (streaming, event, capture) => {
       const ownsCallbacks =
-        streaming instanceof OrukeetStreaming || streaming instanceof SarvamRealtimeStreaming;
+        streaming instanceof OrukeetStreaming ||
+        streaming instanceof SarvamRealtimeStreaming ||
+        streaming instanceof SonioxStreaming;
       const canNotify = () =>
         !event.sender.isDestroyed?.() && (!ownsCallbacks || this._dictationStreaming === streaming);
-      if (streaming instanceof OrukeetStreaming) {
+      if (streaming instanceof OrukeetStreaming || streaming instanceof SonioxStreaming) {
         streaming.onClose?.();
         const ownerGone = () => {
-          streaming.disconnect().catch(() => {});
+          streaming.disconnect({ commit: false }).catch(() => {});
           if (this._dictationStreaming === streaming) this._dictationStreaming = null;
         };
         event.sender.once?.("destroyed", ownerGone);
@@ -13722,7 +13728,9 @@ class IPCHandlers {
         const error =
           capture?.id && err.fatal
             ? { ...ipcErrorFields(err), sarvamCaptureId: capture.id }
-            : err.message;
+            : err.surface
+              ? ipcErrorFields(err)
+              : err.message;
         event.sender.send("dictation-realtime-error", error);
         if (this._dictationPreviewEnabled) this.windowManager.hideTranscriptionPreview();
       };
@@ -13770,12 +13778,14 @@ class IPCHandlers {
           ? ORUKEET_IDLE_TIMEOUT_MS
           : DICTATION_IDLE_TIMEOUT_MS);
       this._dictationIdleTimer = setTimeout(() => {
+        this._dictationIdleTimer = null;
         if (this._dictationStreaming) {
           debugLogger.debug("Closing idle dictation warmup connection");
-          this._dictationStreaming.disconnect().catch(() => {});
+          this._dictationStreaming.disconnect({ commit: false }).catch(() => {});
           this._dictationStreaming = null;
         }
       }, idleTimeoutMs);
+      this._dictationIdleTimer.unref?.();
     };
 
     // Cloud selects its OpenAI model when minting the token. The saved model belongs to BYOK.
@@ -13791,7 +13801,10 @@ class IPCHandlers {
     // it is part of that route; the other providers never send it at connect.
     const dictationConnectionKey = (options) => {
       const provider = options.provider || "openai-realtime";
-      const readsSavedKey = options.mode === "byok" || provider === "tinfoil-realtime";
+      const readsSavedKey =
+        options.mode === "byok" ||
+        provider === "tinfoil-realtime" ||
+        provider === "soniox-realtime";
       const model = dictationSessionModel(provider, options);
       return JSON.stringify([
         provider,
@@ -13805,7 +13818,11 @@ class IPCHandlers {
           ? OpenAIRealtimeStreaming.normalizeLanguage(options.language, model)
           : null,
         provider === "soniox-realtime"
-          ? [options.language, options.languageHints, options.keyterms, options.keepAliveSeconds]
+          ? [
+              SonioxStreaming.sonioxLanguageHints(options.language, options.languageHints),
+              SonioxStreaming.sonioxContextTerms(options.keyterms),
+              SonioxStreaming.normalizeSonioxKeepAliveSeconds(options.keepAliveSeconds),
+            ]
           : null,
       ]);
     };
@@ -13917,7 +13934,8 @@ class IPCHandlers {
           });
           ownProductStream(streaming);
           if (provider === "soniox-realtime") {
-            streaming.idleTimeoutMs = (Number(options.keepAliveSeconds) || 0) * 1000;
+            streaming.idleTimeoutMs =
+              SonioxStreaming.normalizeSonioxKeepAliveSeconds(options.keepAliveSeconds) * 1000;
             await streaming.connect({
               apiKey,
               model: options.model,
@@ -13947,8 +13965,8 @@ class IPCHandlers {
             });
           }
         } catch (err) {
-          if (provider === "orukeet" || provider === "sarvam")
-            await streaming.disconnect().catch(() => {});
+          if (provider === "orukeet" || provider === "sarvam" || provider === "soniox-realtime")
+            await streaming.disconnect({ commit: false }).catch(() => {});
           if (this._dictationStreaming === streaming) this._dictationStreaming = null;
           throw err;
         }
@@ -14983,7 +15001,15 @@ class IPCHandlers {
     const warmupDictationStreaming = async (event, options) => {
       // Sarvam sessions are per recording. The renderer still warms its microphone and worklet.
       if (options.provider === "sarvam") return { success: true };
-      if (options.provider === "soniox-realtime" && !(Number(options.keepAliveSeconds) > 0)) {
+      if (
+        options.provider === "soniox-realtime" &&
+        SonioxStreaming.normalizeSonioxKeepAliveSeconds(options.keepAliveSeconds) === 0
+      ) {
+        if (this._dictationStreaming instanceof SonioxStreaming && !dictationRecordingOwner) {
+          clearDictationIdleTimer();
+          retireStreaming(this._dictationStreaming);
+          this._dictationStreaming = null;
+        }
         return { success: true };
       }
       await this._dictationConnectPromise?.catch(() => {});
@@ -15031,6 +15057,8 @@ class IPCHandlers {
         if (
           options.provider === "sarvam" ||
           !this._dictationStreaming?.isConnected ||
+          this._dictationStreaming.failure ||
+          this._dictationStreaming.finalPromise ||
           this._dictationStreaming.connectionKey !== dictationConnectionKey(options)
         ) {
           await connectDictationStreaming(event, options, capture);

@@ -24,6 +24,7 @@ const PREFIX_VALIDATED_PROVIDERS = [
   "assemblyai",
   "elevenlabs",
   "cohere",
+  "soniox",
   "openrouter",
 ];
 
@@ -93,6 +94,8 @@ test("a model belonging to another provider degrades to the provider default", a
   assert.equal(resolveByokModel("gemini", "whisper-1"), "gemini-3.5-transcribe");
   assert.equal(resolveByokModel("deepgram", "whisper-1"), "nova-3");
   assert.equal(resolveByokModel("assemblyai", "nova-3"), "universal-3-6-pro");
+  assert.equal(resolveByokModel("soniox", "gpt-4o-mini-transcribe"), "stt-rt-v6");
+  assert.equal(resolveByokModel("soniox", "stt-rt-v5"), "stt-rt-v5");
   assert.equal(resolveByokModel("elevenlabs", "whisper-1"), "scribe_v3");
   assert.equal(resolveByokModel("cohere", "whisper-1"), "transcribe-2.0");
   assert.equal(resolveByokModel("cohere", "transcribe-2.0-nano"), "transcribe-2.0-nano");
