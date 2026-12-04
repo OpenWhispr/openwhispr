@@ -44,6 +44,7 @@ import {
 import { dlog, startTimer } from '@/android/lib/debugLog';
 import { logRealtimeEvent } from './realtimeEventLog';
 import { meetingSessionSettings } from './meetingSessionSettings';
+import { meetingTurnEnds } from './meetingTurnEnds';
 import { meetingDebugRun } from '@/android/meetingModels';
 
 export type {
@@ -153,11 +154,15 @@ export function createRealtimeMeetingWs(
     const sampleRate = opts.sampleRate ?? DEFAULT_SAMPLE_RATE;
     // Debug log only: which meeting, how much audio went out, how much is waiting.
     const run = meetingDebugRun();
-    const wsFactory = meetingSessionSettings(deps.wsFactory ?? defaultWsFactory, {
-      // A key mints its session with the meeting's settings; Cloud's server doesn't.
-      waitForSettings: !deps.fetchClientSecret,
-      run,
-    });
+    const wsFactory = meetingSessionSettings(
+      // The phone ends each line itself; OpenAI's server turn detection is off for meetings.
+      meetingTurnEnds(deps.wsFactory ?? defaultWsFactory, { sampleRate, run }),
+      {
+        // A key mints its session with the meeting's settings; Cloud's server doesn't.
+        waitForSettings: !deps.fetchClientSecret,
+        run,
+      },
+    );
     const provider = deps.fetchClientSecret ? 'byok' : 'openwhispr';
     const bytesPerSecond = sampleRate * 2;
     let sentBytes = 0;

@@ -3,17 +3,17 @@ import type { WebSocketLike } from '@/android/transcription/createRealtimeMeetin
 
 /**
  * How OpenAI listens to a meeting recorded on the phone. Its sessions (OpenWhispr's server and the
- * phone's own key alike) start with `far_field` noise reduction, a 0.3 speech threshold and an
- * 800 ms pause. On the A73, with two voices played from a laptop across the room, `far_field`
- * cleaned the quieter voice away before OpenAI listened for speech: OpenAI heard no speech for
- * up to 17 s at a time, so those lines were never transcribed (`near_field` left only "Thank
- * you."). With noise reduction off every line reached OpenAI, but at 0.3 the room counted as
- * speech and the meeting never ended a line; 0.5 ends lines at pauses (0.7 added a stray "Thank
- * you."). The pause is half a second because people in a conversation answer within that, and a
- * line holding both voices leaves the speaker labels nothing to tell them apart by.
+ * phone's own key alike) start with `far_field` noise reduction and server turn detection. On the
+ * A73, with two voices played from a laptop across the room, `far_field` cleaned the quieter voice
+ * away before OpenAI listened for speech: OpenAI heard no speech for up to 17 s at a time, so
+ * those lines were never transcribed (`near_field` left only "Thank you."). So noise reduction is
+ * off.
+ *
+ * Server turn detection is off too: the phone ends each line itself (`meetingTurnEnds`). Tuned for
+ * a meeting (0.5 threshold, 500 ms pause), the server still ended only 1 to 4 lines in a 93 s
+ * two-voice meeting on the A73 (5 runs), since people answering within 0.6 s across a room never
+ * leave it 500 ms of silence; one line ran 90 s and held both voices.
  */
-export const MEETING_SPEECH_THRESHOLD = 0.5;
-export const MEETING_PAUSE_MS = 500;
 
 /** Marks our update, so an error OpenAI sends back for it isn't taken for a meeting failure. */
 export const MEETING_SETTINGS_EVENT_ID = 'ow_meeting_settings';
@@ -28,33 +28,17 @@ export type TurnDetection = {
 };
 type NoiseReduction = { type?: string } | null;
 
-/**
- * The session's turn detection as a meeting needs it, or null when it already is. A session with
- * no server turn detection (a model that ends lines on commit) keeps none.
- */
-export function meetingTurns(current: TurnDetection | null | undefined): TurnDetection | null {
-  if (!current || current.type !== 'server_vad') return null;
-  if (
-    current.threshold === MEETING_SPEECH_THRESHOLD &&
-    current.silence_duration_ms === MEETING_PAUSE_MS
-  )
-    return null;
-  return {
-    type: 'server_vad',
-    threshold: MEETING_SPEECH_THRESHOLD,
-    ...(current.prefix_padding_ms !== undefined
-      ? { prefix_padding_ms: current.prefix_padding_ms }
-      : {}),
-    silence_duration_ms: MEETING_PAUSE_MS,
-  };
+/** True when the session ends lines itself, which a meeting turns off (the phone ends them). */
+export function serverEndsTurns(current: TurnDetection | null | undefined): boolean {
+  return current != null;
 }
 
 /** How long a leg waits for its meeting settings before opening anyway. */
 export const SETTINGS_WAIT_MS = 3000;
 
 /**
- * Sets each OpenAI leg up for a meeting once its session exists: noise reduction off and the
- * meeting's turn detection, keeping every other setting the session was created with (model,
+ * Sets each OpenAI leg up for a meeting once its session exists: noise reduction and server turn
+ * detection off, keeping every other setting the session was created with (model,
  * language, format). Deepgram and AssemblyAI sockets never send these events, so they pass
  * through untouched.
  *
@@ -171,7 +155,9 @@ export function meetingSessionSettings(
       const legacy = message.type === 'transcription_session.created';
       if (!created && !legacy) return;
       const input = created ? message.session?.audio?.input : undefined;
-      const turns = meetingTurns(created ? input?.turn_detection : message.session?.turn_detection);
+      const turns = serverEndsTurns(
+        created ? input?.turn_detection : message.session?.turn_detection,
+      );
       const noise = created ? input?.noise_reduction : message.session?.input_audio_noise_reduction;
       const quiet = noise != null;
       if (!turns && !quiet) {
@@ -180,7 +166,7 @@ export function meetingSessionSettings(
       }
       sent = true;
       const settings = {
-        ...(turns ? { turn_detection: turns } : {}),
+        ...(turns ? { turn_detection: null } : {}),
         ...(quiet ? { [created ? 'noise_reduction' : 'input_audio_noise_reduction']: null } : {}),
       };
       try {

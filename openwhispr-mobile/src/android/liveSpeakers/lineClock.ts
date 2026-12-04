@@ -1,5 +1,5 @@
 import type { WebSocketLike } from '@/android/transcription/createRealtimeMeetingWs';
-import { MEETING_PAUSE_MS } from '@/android/transcription/meetingSessionSettings';
+import { parseTurnEventId } from '@/android/transcription/meetingTurnEnds';
 
 /** Where one finished line sits in the meeting WAV, and the provider's speaker if it sent one. */
 export interface LineSpan {
@@ -18,8 +18,8 @@ type Factory = (url: string, protocols: string[]) => WebSocketLike;
 const defaultFactory: Factory = (url, protocols) =>
   new WebSocket(url, protocols) as unknown as WebSocketLike;
 
-// OpenAI's server VAD closes a meeting turn after MEETING_PAUSE_MS of silence; a line with no timings ends about then.
-const VAD_TAIL_MS = MEETING_PAUSE_MS;
+// A line the provider sent no timings for ended about this long before the audio sent so far.
+const VAD_TAIL_MS = 500;
 const MS_PER_CHARACTER = 65;
 const MIN_ESTIMATE_MS = 1000;
 const MAX_ESTIMATE_MS = 15000;
@@ -32,8 +32,8 @@ function base64Bytes(base64: string): number {
 /**
  * Keeps every line of a live meeting on the WAV's own clock. Each leg (one socket, restarted on
  * reconnect or rotation) counts its audio from zero; the transport sends a leg everything it has
- * buffered at each flush, so the leg's first byte sits at (audio captured − audio sent to the leg)
- * when it sends. That holds across reconnects, replays and dropped buffers, which wall-clock leg
+ * buffered at each flush, so once a flush has gone the leg's first byte sits at (audio captured −
+ * audio sent to the leg). That holds across reconnects, replays and dropped buffers, which wall-clock leg
  * offsets do not. Wraps the sockets only: the transport itself is unchanged.
  */
 export function createLineClock(options: { sampleRate: number; onLine: (line: LineSpan) => void }) {
@@ -46,6 +46,8 @@ export function createLineClock(options: { sampleRate: number; onLine: (line: Li
     let sent = 0;
     let startBytes: number | null = null;
     const times = new Map<string, { startMs?: number; endMs?: number }>();
+    // Spans of the line ends the phone committed (meetingTurnEnds), confirmed in the same order.
+    const committed: { eventId: string; startMs: number; endMs: number }[] = [];
     const legMs = (ms: number) => (startBytes ?? 0) / bytesPerMs + ms;
 
     const read = (data: string) => {
@@ -56,15 +58,24 @@ export function createLineClock(options: { sampleRate: number; onLine: (line: Li
         audio_end_ms?: number;
         transcript?: string;
         speaker?: string | number | null;
+        error?: { event_id?: string };
       };
       try {
         event = JSON.parse(data);
       } catch {
         return;
       }
+      if (event.type === 'error' && event.error?.event_id) {
+        const index = committed.findIndex((entry) => entry.eventId === event.error!.event_id);
+        if (index >= 0) committed.splice(index, 1);
+        return;
+      }
       const id = event.item_id;
       if (!id) return;
-      if (
+      if (event.type === 'input_audio_buffer.committed') {
+        const span = committed.shift();
+        if (span) times.set(id, { startMs: span.startMs, endMs: span.endMs });
+      } else if (
         event.type === 'input_audio_buffer.speech_started' &&
         typeof event.audio_start_ms === 'number'
       )
@@ -118,12 +129,23 @@ export function createLineClock(options: { sampleRate: number; onLine: (line: Li
         return inner.readyState;
       },
       send(data: string) {
+        if (inner.readyState === 1 && data.includes('"input_audio_buffer.commit"')) {
+          try {
+            const eventId = (JSON.parse(data) as { event_id?: string }).event_id;
+            const span = parseTurnEventId(eventId);
+            if (span && eventId) committed.push({ eventId, ...span });
+          } catch {
+            // Not ours to judge.
+          }
+        }
         if (inner.readyState === 1 && data.includes('"input_audio_buffer.append"')) {
           try {
             const audio = (JSON.parse(data) as { audio?: string }).audio;
             if (audio) {
               sent += base64Bytes(audio);
-              startBytes ??= Math.max(0, captured - sent);
+              // Read again on every append: the turn ends split a flush into several appends,
+              // and the leg's offset is only exact once the flush's last one has gone.
+              startBytes = Math.max(0, captured - sent);
             }
           } catch {
             // Not ours to judge; the transport sends it as it is.

@@ -16,10 +16,6 @@ import type {
 import { assemblyAiLiveSocket, assemblyAiStreamingToken } from './assemblyai';
 import { deepgramLiveSocket } from './deepgram';
 import { requestJson } from './http';
-import {
-  MEETING_PAUSE_MS,
-  MEETING_SPEECH_THRESHOLD,
-} from '@/android/transcription/meetingSessionSettings';
 // Deepgram and AssemblyAI take files through their own clients, registered here.
 import './register';
 
@@ -101,14 +97,10 @@ async function openAiClientSecret(apiKey: string, model: string, language?: stri
               format: { type: 'audio/pcm', rate: SAMPLE_RATE },
               transcription: { model, ...(language && language !== 'auto' ? { language } : {}) },
               // A meeting's own settings (meetingSessionSettings.ts): no noise reduction, which
-              // erased the quieter voices before OpenAI heard them.
+              // erased the quieter voices before OpenAI heard them, and no server turn detection,
+              // since the phone ends each line itself (meetingTurnEnds.ts).
               noise_reduction: null,
-              turn_detection: {
-                type: 'server_vad',
-                threshold: MEETING_SPEECH_THRESHOLD,
-                silence_duration_ms: MEETING_PAUSE_MS,
-                prefix_padding_ms: 500,
-              },
+              turn_detection: null,
             },
           },
         },
