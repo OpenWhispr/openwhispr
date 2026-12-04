@@ -31,7 +31,7 @@ const mockConfigState: {
   config: {
     autoGenerateNoteTitle: boolean;
     appleLocalIntelligenceEnabled?: boolean;
-    inference?: { notes?: { mode: 'local' } };
+    inference?: { notes?: { mode: 'local' | 'providers' } };
   };
 } = {
   config: { autoGenerateNoteTitle: false },
@@ -2234,7 +2234,7 @@ describe('Android Cloud meeting ownership', () => {
   });
 });
 
-describe('Android On device meeting title and summary', () => {
+describe('Android On device meeting: Note formatting decides the title and summary', () => {
   const originalPlatform = Platform.OS;
   const textModel =
     require('@/android/LocalTextModel') as typeof import('@/android/LocalTextModel');
@@ -2242,15 +2242,16 @@ describe('Android On device meeting title and summary', () => {
     jest
       .spyOn(textModel, 'androidTextReadiness')
       .mockResolvedValue({ status, contextSize: 4096, tokenCounting: false });
+  const keyNotes = { notes: { mode: 'providers' } } as never;
+  const phoneNotes = { notes: { mode: 'local' } } as never;
 
   beforeEach(() => {
     Platform.OS = 'android';
     useNotesStore = useAndroidNotesStore;
+    // Meeting recording On device: it decides only where the meeting is transcribed.
     mockMeetingOnDevice = true;
-    // Signed in, with Note formatting on a key: the key must still never see this meeting.
     mockAuthState.user = signedInUser;
     mockConfigState.config.autoGenerateNoteTitle = true;
-    mockConfigState.config.inference = { notes: { mode: 'providers' } } as never;
     (notesRepository.getNoteById as jest.Mock).mockReturnValue({
       id: 7,
       title: 'Untitled meeting',
@@ -2269,7 +2270,25 @@ describe('Android On device meeting title and summary', () => {
     jest.restoreAllMocks();
   });
 
-  it('writes the title and summary with the phone text model, never a key or Cloud', async () => {
+  it('writes the title and summary through the Note formatting key', async () => {
+    mockConfigState.config.inference = keyNotes;
+    setPhoneModel('modelNotReady');
+
+    await expect(useNotesStore.getState().willSummarizeMeeting(7)).resolves.toBe(true);
+    await useNotesStore.getState().runMeetingPipeline(7, 'file:///app/documents/meeting-7.wav', 2);
+
+    expect(mockGenerateNoteTitle).toHaveBeenCalledWith('Discuss launch risks.', {
+      isPrivateNote: false,
+      allowCloudFallback: true,
+    });
+    expect(ReasoningService.processText).toHaveBeenCalledWith(
+      expect.objectContaining({ inferenceScope: 'notes' }),
+    );
+    expect(generateLocalMeetingNotes).not.toHaveBeenCalled();
+  });
+
+  it('writes them with the phone text model when Note formatting is On device', async () => {
+    mockConfigState.config.inference = phoneNotes;
     setPhoneModel('ready');
     (generateLocalMeetingNotes as jest.Mock).mockResolvedValueOnce('Phone summary');
 
@@ -2277,11 +2296,8 @@ describe('Android On device meeting title and summary', () => {
     await useNotesStore.getState().runMeetingPipeline(7, 'file:///app/documents/meeting-7.wav', 2);
 
     expect(mockGenerateNoteTitle).toHaveBeenCalledWith('Discuss launch risks.', {
-      isPrivateNote: true,
+      isPrivateNote: false,
       allowCloudFallback: false,
-    });
-    expect(notesRepository.updateNote).toHaveBeenCalledWith(7, {
-      title: 'Generated meeting title',
     });
     expect(generateLocalMeetingNotes).toHaveBeenCalledWith(7, expect.anything());
     expect(ReasoningService.processText).not.toHaveBeenCalled();
@@ -2291,7 +2307,8 @@ describe('Android On device meeting title and summary', () => {
     );
   });
 
-  it('keeps the meeting on the phone with no text model: a title made here, no summary', async () => {
+  it('keeps the first words as the title and writes no summary with no text model', async () => {
+    mockConfigState.config.inference = phoneNotes;
     setPhoneModel('modelNotReady');
 
     await expect(useNotesStore.getState().willSummarizeMeeting(7)).resolves.toBe(false);
@@ -2299,8 +2316,67 @@ describe('Android On device meeting title and summary', () => {
 
     expect(mockGenerateNoteTitle).not.toHaveBeenCalled();
     expect(mockDeriveLocalTitle).toHaveBeenCalledWith('Discuss launch risks.');
+    expect(notesRepository.updateNote).toHaveBeenCalledWith(7, { title: 'Local fallback title' });
     expect(generateLocalMeetingNotes).not.toHaveBeenCalled();
     expect(ReasoningService.processText).not.toHaveBeenCalled();
     expect(mockPromptLocalReasoningFallback).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the first words when the phone model fails to title it', async () => {
+    mockConfigState.config.inference = phoneNotes;
+    setPhoneModel('ready');
+    mockGenerateNoteTitle.mockRejectedValueOnce(new Error('model crashed'));
+    (generateLocalMeetingNotes as jest.Mock).mockResolvedValueOnce('');
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file:///app/documents/meeting-7.wav', 2);
+
+    expect(notesRepository.updateNote).toHaveBeenCalledWith(7, { title: 'Local fallback title' });
+  });
+
+  describe('writeMeetingSummaryOnPhone (after Download model)', () => {
+    beforeEach(() => {
+      mockConfigState.config.inference = phoneNotes;
+      setPhoneModel('ready');
+      (generateLocalMeetingNotes as jest.Mock).mockResolvedValue('Phone summary');
+    });
+
+    it('replaces the first-words title and writes the summary on the phone', async () => {
+      (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+        id: 7,
+        title: 'Local fallback title',
+        noteType: 'meeting',
+        deletedAt: null,
+        isPrivate: 0,
+      });
+
+      await useNotesStore.getState().writeMeetingSummaryOnPhone(7);
+
+      expect(notesRepository.updateNote).toHaveBeenCalledWith(7, {
+        title: 'Generated meeting title',
+      });
+      expect(notesRepository.updateNote).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ enhancedContent: 'Phone summary' }),
+      );
+      expect(ReasoningService.processText).not.toHaveBeenCalled();
+    });
+
+    it('keeps a title the user typed', async () => {
+      (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+        id: 7,
+        title: 'Launch sync with Daniel',
+        noteType: 'meeting',
+        deletedAt: null,
+        isPrivate: 0,
+      });
+
+      await useNotesStore.getState().writeMeetingSummaryOnPhone(7);
+
+      expect(mockGenerateNoteTitle).not.toHaveBeenCalled();
+      expect(notesRepository.updateNote).not.toHaveBeenCalledWith(7, {
+        title: expect.any(String),
+      });
+      expect(generateLocalMeetingNotes).toHaveBeenCalled();
+    });
   });
 });

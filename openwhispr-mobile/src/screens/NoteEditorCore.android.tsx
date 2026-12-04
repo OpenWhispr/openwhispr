@@ -122,11 +122,18 @@ import {
   MeetingFailedCard,
   MeetingWorkCard,
   MeetingWorkTranscriptCard,
+  OnDeviceSummaryCard,
   SavedForLaterCard,
   useCloudFinishJob,
   useMeetingWorkJob,
 } from '@/android/notes/cloudFinish';
 import { runMeetingWork } from '@/android/notes/meetingWork';
+import {
+  phoneTextModel,
+  startOnDeviceSummary,
+  useNeedsPhoneTextModel,
+  useOnDeviceSummaryJobs,
+} from '@/android/notes/onDeviceSummary';
 import { meetingOnDevice } from '@/android/meetingRouting';
 import { BackButton, useNotesLook } from '@/android/notes/look';
 import { showToast } from '@/android/settings/kit';
@@ -219,6 +226,7 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
     const getNoteSpeakers = useNotesStore((s) => s.getNoteSpeakers);
     const retryMeetingTranscription = useNotesStore((s) => s.retryMeetingTranscription);
     const willSummarizeMeeting = useNotesStore((s) => s.willSummarizeMeeting);
+    const writeMeetingSummaryOnPhone = useNotesStore((s) => s.writeMeetingSummaryOnPhone);
     const isDiarizerModelDownloading = useNotesStore((s) => s.isDiarizerModelDownloading);
     const renameSpeaker = useNotesStore((s) => s.renameSpeaker);
     const mergeSpeakers = useNotesStore((s) => s.mergeSpeakers);
@@ -545,6 +553,16 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
     const shouldRenderPlainEditorRef = useRef(shouldRenderPlainEditor);
     shouldRenderPlainEditorRef.current = shouldRenderPlainEditor;
     const transcriptPending = shouldShowTranscriptStatus || shouldShowTranscriptFailed;
+    // Figma R6: Note formatting On device and no text model on the phone. The meeting's Summary
+    // card offers the model, then writes the title and summary here; the job outlives the screen.
+    const onDeviceSummaryStage = useOnDeviceSummaryJobs((state) =>
+      note ? state.jobs[note.id] : undefined,
+    );
+    const needsPhoneTextModel = useNeedsPhoneTextModel(
+      note?.noteType === 'meeting' && hasTranscriptSegments && !transcriptPending,
+    );
+    const showOnDeviceSummary =
+      !meetingWork && !cloudFinish && (onDeviceSummaryStage !== undefined || needsPhoneTextModel);
     const hasEnhanced = !!note?.enhancedContent;
     // An open editor keeps its tab, so clearing the notes to rewrite them doesn't close it.
     const hasEnhancedTab = hasEnhanced || enhancedEditing;
@@ -977,25 +995,13 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
         const run = (routing: ReasoningRoutingOptions): void => {
           if (isCurrent()) runSelectedAction(action, routing, isCurrent);
         };
-        // A meeting recorded On device is written on this phone too, like its automatic summary.
-        const meetingStaysOnPhone = note?.noteType === 'meeting' && meetingOnDevice();
-        const routing = { isPrivateNote: note?.isPrivate === 1 || meetingStaysOnPhone };
+        const routing = { isPrivateNote: note?.isPrivate === 1 };
         // On-Device never leaves this phone: no account, paywall, or fallback to another service.
-        if (notesMode === 'local' || meetingStaysOnPhone) {
+        if (notesMode === 'local') {
           const readiness = await getLocalReasoningReadiness();
           if (!isCurrent()) return;
           if (readiness.status === 'ready') {
             run(routing);
-            return;
-          }
-          if (meetingStaysOnPhone && notesMode !== 'local') {
-            Alert.alert(notesT('onDeviceSummaryTitle'), notesT('onDeviceSummaryBody'), [
-              { text: notesT('notNow'), style: 'cancel' },
-              {
-                text: notesT('getTextModel'),
-                onPress: () => router.push('/(account)/ai-models'),
-              },
-            ]);
             return;
           }
           Alert.alert(
@@ -1093,7 +1099,6 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
       },
       [
         note?.isPrivate,
-        note?.noteType,
         notesMode,
         notesProviderId,
         providerNotes,
@@ -1599,6 +1604,15 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
                   incomplete={hasTranscriptSegments}
                   error={retryError}
                   onRetry={() => transcribeMeeting(true)}
+                />
+              ) : showOnDeviceSummary && note ? (
+                <OnDeviceSummaryCard
+                  stage={onDeviceSummaryStage}
+                  model={phoneTextModel()}
+                  onDownload={() => {
+                    safeHaptics('light');
+                    startOnDeviceSummary(note.id, writeMeetingSummaryOnPhone).catch(() => {});
+                  }}
                 />
               ) : meetingSavedForLater ? (
                 <SavedForLaterCard

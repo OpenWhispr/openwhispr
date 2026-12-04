@@ -7,7 +7,8 @@ import { useReduceMotion } from '../settings/kit';
 import { GlassButton } from '../processingFable/look';
 import { Shimmer, SoftChip } from './noteParts';
 import { ProgressBar } from '../controls';
-import { ANDROID_MODELS, useModelDownloads } from '../models';
+import { ANDROID_MODELS, useModelDownloads, type AndroidModelId } from '../models';
+import type { OnDeviceSummaryStage } from './onDeviceSummary';
 import { partNow, type MeetingWork } from './meetingWork';
 import { useNotesLook } from './look';
 import { useNotesT } from './strings';
@@ -391,6 +392,85 @@ export function SavedForLaterCard({
       error={error}
       action={t('transcribeNow')}
       onAction={onTranscribe}
+    />
+  );
+}
+
+/** "491 MB" or "1.3 GB", as the Models list writes sizes. */
+const formatSize = (bytes: number) =>
+  bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
+
+/** Figma R6·2: "120 of 491 MB" under Getting the text model. */
+function TextModelProgress({ model }: { model: AndroidModelId }) {
+  const t = useNotesT();
+  const n = useNotesLook();
+  const fraction = useModelDownloads((state) => state.progress[model]);
+  const total = ANDROID_MODELS[model].bytes / 1_000_000;
+  return (
+    <View style={{ marginLeft: 32, gap: 6 }}>
+      <ProgressBar value={fraction} />
+      {fraction !== undefined ? (
+        <Text style={[n.rowSub, { color: n.secondary }]}>
+          {t('megabytesOf', { done: Math.round(fraction * total), total: Math.round(total) })}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * Figma R6: Note formatting On device with no text model on the phone. Offers the model (1), shows
+ * it downloading (2) and the summary being written (3), or says the download failed (4).
+ */
+export function OnDeviceSummaryCard({
+  stage,
+  model,
+  onDownload,
+}: {
+  stage: OnDeviceSummaryStage | undefined;
+  model: AndroidModelId;
+  onDownload: () => void;
+}) {
+  const t = useNotesT();
+  const n = useNotesLook();
+  if (stage === 'downloading' || stage === 'writing') {
+    const writing = stage === 'writing';
+    return (
+      <View testID="ondevice-summary-work" style={[n.edgeCard, { padding: 16, gap: 12 }]}>
+        {writing ? null : <Step state="done" label={t('transcribedOnPhone')} />}
+        <Step
+          state={writing ? 'done' : 'active'}
+          label={writing ? t('gotTextModel') : t('gettingTextModel')}
+        />
+        {writing ? null : <TextModelProgress model={model} />}
+        <Step
+          state={writing ? 'active' : 'waiting'}
+          label={writing ? t('writingSummaryNow') : t('writingSummary')}
+        />
+        <Shimmer lines={5} />
+      </View>
+    );
+  }
+  if (stage === 'failed')
+    return (
+      <MessageCard
+        testID="ondevice-summary-failed"
+        title={t('textModelFailed')}
+        body={t('textModelFailedBody')}
+        action={t('tryAgain')}
+        onAction={onDownload}
+      />
+    );
+  return (
+    <MessageCard
+      testID="ondevice-summary-offer"
+      title={t('writeSummaryOnPhone')}
+      body={t('writeSummaryOnPhoneBody', {
+        model: ANDROID_MODELS[model].title,
+        size: formatSize(ANDROID_MODELS[model].bytes),
+      })}
+      action={t('downloadModel')}
+      onAction={onDownload}
     />
   );
 }
