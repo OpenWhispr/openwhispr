@@ -19,6 +19,7 @@ import { getDictationAgentName } from '@/lib/dictationAgent';
 import {
   keyboardDirectDictationEnabled,
   keyboardDirectDictationSupported,
+  keyboardDirectPausesAudio,
 } from '@/lib/keyboardDirectSetting';
 import {
   KEYBOARD_TYPING_LANGUAGES,
@@ -110,7 +111,7 @@ const DIRECT_DICTATION_HELP_TITLE = 'When OpenWhispr still opens';
 function explainDirectDictation(): void {
   Alert.alert(
     DIRECT_DICTATION_HELP_TITLE,
-    'Works with OpenWhispr Cloud, and with Parakeet in Local Mode, which types your words without cleanup.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt and the voice assistant, and when you dictate while music plays.',
+    'Works with OpenWhispr Cloud, and with Parakeet in Local Mode, which types your words without cleanup.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt and the voice assistant, and when you dictate while music plays, unless Pause audio to dictate is on.',
   );
 }
 
@@ -130,6 +131,8 @@ export default function KeyboardSettingsScreen() {
   const supportsDirectDictation = keyboardDirectDictationSupported();
   const directDictation = keyboardDirectDictationEnabled(config);
   const handleToggleDirectDictation = useConfigToggle('keyboardDirectDictation');
+  const pausesAudio = keyboardDirectPausesAudio(config);
+  const handleTogglePauseAudio = useConfigToggle('keyboardDirectPauseAudio');
   const [dictationMode, setDictationMode] = useState(() => LiveActivity.isDictationModeEnabled());
 
   return (
@@ -188,6 +191,23 @@ export default function KeyboardSettingsScreen() {
                 accessibilityLabel="Dictate in place"
                 value={directDictation}
                 onValueChange={handleToggleDirectDictation}
+              />
+            }
+            showChevron={false}
+          />
+        ) : null}
+        {directDictation ? (
+          <SettingsRow
+            iconStyle="line"
+            icon="pause.circle"
+            mdIcon="CirclePause"
+            title="Pause audio to dictate"
+            description="Beta. Pauses music or a podcast while you dictate in the keyboard, then resumes it. When off, the app opens and your audio keeps playing."
+            rightElement={
+              <SettingsSwitch
+                accessibilityLabel="Pause audio to dictate"
+                value={pausesAudio}
+                onValueChange={handleTogglePauseAudio}
               />
             }
             showChevron={false}

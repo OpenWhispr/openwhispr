@@ -72,6 +72,28 @@ describe('KeyboardSettingsScreen — dictate without opening the app', () => {
     expect(screen.getByLabelText('Dictate in place').props.value).toBe(false);
   });
 
+  it('offers pausing audio, off by default, and saves it when turned on', () => {
+    render(<KeyboardSettingsScreen />);
+    const toggle = screen.getByLabelText('Pause audio to dictate');
+    expect(toggle.props.value).toBe(false);
+    fireEvent(toggle, 'valueChange', true);
+    expect(mockToggles.keyboardDirectPauseAudio).toHaveBeenCalledWith(true);
+  });
+
+  it('shows a saved pause-audio choice, and hides it while dictating in place is off', () => {
+    mockConfig = { defaultMode: 'cloud', keyboardDirectPauseAudio: true };
+    const view = render(<KeyboardSettingsScreen />);
+    expect(screen.getByLabelText('Pause audio to dictate').props.value).toBe(true);
+    view.unmount();
+    mockConfig = {
+      defaultMode: 'cloud',
+      keyboardDirectDictation: false,
+      keyboardDirectPauseAudio: true,
+    };
+    render(<KeyboardSettingsScreen />);
+    expect(screen.queryByLabelText('Pause audio to dictate')).toBeNull();
+  });
+
   it('explains when the app still opens behind the help button', () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     render(<KeyboardSettingsScreen />);

@@ -18,10 +18,16 @@ enum DirectAudioRoute {
   /// True when recording in the keyboard would disturb the user's audio: on a real phone,
   /// WebKit's capture paused other audio for good, where the app's own recording mixes with it
   /// (and keeps AirPods with high-quality recording at full quality). Then the keyboard uses the
-  /// handoff. Bluetooth output
-  /// alone doesn't block: with nothing playing, AirPods dropping to call quality for the take
-  /// costs the user nothing.
-  static func blocksDirectCapture(otherAudioPlaying: Bool) -> Bool {
-    otherAudioPlaying
+  /// handoff, unless the user chose to have their audio paused for the take (`pausesOtherAudio`,
+  /// the snapshot's `pauseOtherAudio`): the keyboard then asks iOS to resume it afterwards.
+  /// Bluetooth output alone doesn't block: with nothing playing, AirPods dropping to call
+  /// quality for the take costs the user nothing.
+  static func blocksDirectCapture(otherAudioPlaying: Bool, pausesOtherAudio: Bool) -> Bool {
+    otherAudioPlaying && !pausesOtherAudio
   }
+
+  /// How long after capture stops the keyboard asks iOS to resume the audio it paused. WebKit
+  /// gives up its audio session a moment after the microphone stops, and a session of the
+  /// keyboard's own started before that would only interrupt WebKit's.
+  static let resumeOtherAudioDelay: TimeInterval = 0.5
 }

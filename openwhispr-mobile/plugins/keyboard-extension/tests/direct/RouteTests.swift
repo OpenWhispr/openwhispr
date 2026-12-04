@@ -6,8 +6,14 @@ extension DirectDictationTests {
   /// AirPods dropping to call quality for the take costs the user nothing.
   static func testRoute() {
     typealias R = DirectAudioRoute
-    expect(R.blocksDirectCapture(otherAudioPlaying: true), true, "music playing")
-    expect(R.blocksDirectCapture(otherAudioPlaying: false), false, "nothing playing, any output")
+    expect(R.blocksDirectCapture(otherAudioPlaying: true, pausesOtherAudio: false), true, "music playing")
+    expect(R.blocksDirectCapture(otherAudioPlaying: false, pausesOtherAudio: false), false,
+           "nothing playing, any output")
+    // The user chose to have their audio paused for the take rather than open the app.
+    expect(R.blocksDirectCapture(otherAudioPlaying: true, pausesOtherAudio: true), false,
+           "music playing, pausing allowed")
+    expect(R.blocksDirectCapture(otherAudioPlaying: false, pausesOtherAudio: true), false,
+           "nothing playing, pausing allowed")
 
     let bluetooth = R.bluetoothStartTimeout
     let standard = R.defaultStartTimeout

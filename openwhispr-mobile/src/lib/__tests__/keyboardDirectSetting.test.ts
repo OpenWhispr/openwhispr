@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import {
   keyboardDirectDictationEnabled,
   keyboardDirectDictationSupported,
+  keyboardDirectPausesAudio,
 } from '@/lib/keyboardDirectSetting';
 import type { UserConfig } from '@/types';
 
@@ -52,5 +53,19 @@ describe('keyboardDirectDictationEnabled', () => {
     arrange();
     expect(keyboardDirectDictationSupported()).toBe(false);
     expect(keyboardDirectDictationEnabled(config(true))).toBe(false);
+  });
+});
+
+describe('keyboardDirectPausesAudio', () => {
+  it('is off until the user turns it on', () => {
+    expect(keyboardDirectPausesAudio(null)).toBe(false);
+    expect(keyboardDirectPausesAudio(config())).toBe(false);
+    expect(keyboardDirectPausesAudio({ ...config(), keyboardDirectPauseAudio: true })).toBe(true);
+  });
+
+  it('is off while dictating in the keyboard is off', () => {
+    expect(keyboardDirectPausesAudio({ ...config(false), keyboardDirectPauseAudio: true })).toBe(
+      false,
+    );
   });
 });

@@ -118,7 +118,9 @@ final class DirectDictationRuntime {
       localTranscriber: localTranscriber,
       isMeetingRecording: {
         MeetingCaptureLease.isMeetingRecording(defaults: defaults, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
-      }
+      },
+      isOtherAudioPlaying: { AVAudioSession.sharedInstance().isOtherAudioPlaying },
+      resumeOtherAudio: { DirectDictationRuntime.resumeOtherAudio() }
     ))
     #if canImport(FluidAudio)
     parakeet.log = { [weak self] line in
@@ -141,9 +143,9 @@ final class DirectDictationRuntime {
     guard hasContainer, readDocumentID?() != nil, eligible(), AVAudioApplication.shared.recordPermission == .granted else {
       return false
     }
-    return !DirectAudioRoute.blocksDirectCapture(
-      otherAudioPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying
-    )
+    // The snapshot is only decoded when it decides something.
+    guard AVAudioSession.sharedInstance().isOtherAudioPlaying else { return true }
+    return !DirectAudioRoute.blocksDirectCapture(otherAudioPlaying: true, pausesOtherAudio: dictation.pausesOtherAudio)
   }
 
   /// Moves the hidden web view into this controller's view. The web view is only made for a
@@ -151,6 +153,25 @@ final class DirectDictationRuntime {
   func attach(to view: UIView) {
     guard dictation.isEligibleIgnoringTranslation else { return }
     capture.attach(to: view)
+  }
+
+  /// WebKit ends its capture session without `.notifyOthersOnDeactivation`, so the app whose
+  /// audio the take paused is never told it may play again. A session of the keyboard's own,
+  /// started and ended at once with that option, sends the notice instead. Nothing is done when
+  /// audio already plays again (the user resumed it, or iOS did): starting a session would
+  /// pause it once more. Not yet confirmed on a phone that iOS lets a keyboard do this; a
+  /// refusal leaves the audio paused, as WebKit left it.
+  fileprivate static func resumeOtherAudio() {
+    let session = AVAudioSession.sharedInstance()
+    guard !session.isOtherAudioPlaying else { return }
+    do {
+      // Not mixable: only a session that interrupts others notifies them when it ends.
+      try session.setCategory(.soloAmbient)
+      try session.setActive(true)
+      try session.setActive(false, options: .notifyOthersOnDeactivation)
+    } catch {
+      try? session.setActive(false, options: .notifyOthersOnDeactivation)
+    }
   }
 
   // As KeyboardViewController and KeyboardHandoffProvider resolve it.
