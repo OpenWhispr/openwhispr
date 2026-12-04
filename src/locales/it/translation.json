@@ -5426,6 +5426,40 @@
         "saved": "Ho salvato la mia chiave API di {{provider}}.",
         "done": "Ho finito nelle impostazioni."
       }
+    },
+    "noteApproval": {
+      "createHeader": "Creare “{{title}}” in {{space}}?",
+      "updateHeader": "Salvare le modifiche a “{{title}}”?",
+      "audienceTeam": "Tutti in {{space}} possono leggere questa nota.",
+      "audienceShared": "Questa nota è condivisa con altre persone.",
+      "audienceUnknown": "Altre persone potrebbero leggere questa nota.",
+      "folder": "Cartella: {{folder}}",
+      "newFolder": "Nuova cartella: {{folder}}",
+      "createsFolder": "Il salvataggio crea anche questa cartella.",
+      "fields": {
+        "title": "Titolo",
+        "content": "Note",
+        "summary": "Riepilogo IA",
+        "folder": "Cartella"
+      },
+      "empty": "(vuoto)",
+      "cleared": "Questo campo verrà svuotato.",
+      "noChanges": "Nessuna modifica visibile.",
+      "added": "Aggiunto:",
+      "removed": "Rimosso:",
+      "unchangedLines_one": "⋯ {{count}} riga invariata",
+      "unchangedLines_other": "⋯ {{count}} righe invariate",
+      "create": "Crea",
+      "save": "Salva",
+      "saving": "Salvataggio…",
+      "created": "Creata in {{space}}.",
+      "saved": "Salvato.",
+      "declinedCreate": "Annullato. La nota non è stata creata.",
+      "declinedUpdate": "Annullato. La nota non è stata modificata.",
+      "outdated": "Non salvato. La nota o la sua destinazione è cambiata.",
+      "folderCreated": "La cartella «{{folder}}» è stata creata.",
+      "failed": "Impossibile salvare la nota.",
+      "notSaved": "Non è stato salvato nulla."
     }
   },
   "agentWindow": {

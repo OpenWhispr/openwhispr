@@ -5404,6 +5404,40 @@
         "saved": "我已保存我的 {{provider}} API 密钥。",
         "done": "我已在设置中完成。"
       }
+    },
+    "noteApproval": {
+      "createHeader": "要在 {{space}} 中创建“{{title}}”吗？",
+      "updateHeader": "要保存对“{{title}}”的更改吗？",
+      "audienceTeam": "{{space}} 中的所有人都可以阅读此笔记。",
+      "audienceShared": "此笔记已与其他人共享。",
+      "audienceUnknown": "其他人可能可以阅读此笔记。",
+      "folder": "文件夹：{{folder}}",
+      "newFolder": "新文件夹：{{folder}}",
+      "createsFolder": "保存时也会创建此文件夹。",
+      "fields": {
+        "title": "标题",
+        "content": "笔记",
+        "summary": "AI 摘要",
+        "folder": "文件夹"
+      },
+      "empty": "（空）",
+      "cleared": "此字段将被清空。",
+      "noChanges": "没有可见的更改。",
+      "added": "已添加：",
+      "removed": "已删除：",
+      "unchangedLines_one": "⋯ {{count}} 行未更改",
+      "unchangedLines_other": "⋯ {{count}} 行未更改",
+      "create": "创建",
+      "save": "保存",
+      "saving": "正在保存…",
+      "created": "已在 {{space}} 中创建。",
+      "saved": "已保存。",
+      "declinedCreate": "已取消。未创建笔记。",
+      "declinedUpdate": "已取消。笔记未更改。",
+      "outdated": "未保存。笔记或其保存位置已更改。",
+      "folderCreated": "已创建文件夹“{{folder}}”。",
+      "failed": "无法保存笔记。",
+      "notSaved": "未保存任何内容。"
     }
   },
   "agentWindow": {

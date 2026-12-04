@@ -5404,6 +5404,40 @@
         "saved": "{{provider}} の API キーを保存しました。",
         "done": "設定を完了しました。"
       }
+    },
+    "noteApproval": {
+      "createHeader": "{{space}} に「{{title}}」を作成しますか？",
+      "updateHeader": "「{{title}}」への変更を保存しますか？",
+      "audienceTeam": "{{space}} のメンバー全員がこのノートを閲覧できます。",
+      "audienceShared": "このノートは他のユーザーと共有されています。",
+      "audienceUnknown": "他のユーザーがこのノートを閲覧できる可能性があります。",
+      "folder": "フォルダ: {{folder}}",
+      "newFolder": "新しいフォルダ: {{folder}}",
+      "createsFolder": "保存するとこのフォルダも作成されます。",
+      "fields": {
+        "title": "タイトル",
+        "content": "メモ",
+        "summary": "AI 要約",
+        "folder": "フォルダ"
+      },
+      "empty": "（空）",
+      "cleared": "この項目は空になります。",
+      "noChanges": "目に見える変更はありません。",
+      "added": "追加:",
+      "removed": "削除:",
+      "unchangedLines_one": "⋯ 変更のない {{count}} 行",
+      "unchangedLines_other": "⋯ 変更のない {{count}} 行",
+      "create": "作成",
+      "save": "保存",
+      "saving": "保存中…",
+      "created": "{{space}} に作成しました。",
+      "saved": "保存しました。",
+      "declinedCreate": "キャンセルしました。ノートは作成されていません。",
+      "declinedUpdate": "キャンセルしました。ノートは変更されていません。",
+      "outdated": "保存されませんでした。ノートまたは保存先が変更されました。",
+      "folderCreated": "フォルダー「{{folder}}」が作成されました。",
+      "failed": "ノートを保存できませんでした。",
+      "notSaved": "何も保存されていません。"
     }
   },
   "agentWindow": {

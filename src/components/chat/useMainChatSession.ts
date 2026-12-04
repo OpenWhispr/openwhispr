@@ -48,6 +48,7 @@ interface LoadedSnapshot {
 export interface MainChatSession {
   selection: ChatSelection;
   loading: boolean;
+  settlingNote: boolean;
   messages: Message[];
   agentState: AgentState;
   toolStatus: string;
@@ -477,6 +478,7 @@ export function useMainChatSession(): MainChatSession {
   return {
     selection,
     loading: !validated,
+    settlingNote: Boolean(entry?.settlingNote),
     messages: !ready
       ? EMPTY_MESSAGES
       : (entry?.messages ??

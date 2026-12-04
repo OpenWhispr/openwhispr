@@ -27,6 +27,8 @@ interface UserMessageDetails {
 
 export interface ConversationClaim {
   release: () => Promise<void>;
+  /** Keep the claim after Stop until the approved write reports and its receipt is saved. */
+  holdForNoteReceipt?: (completion: Promise<unknown>) => void;
   /** Present when this window reacquired an idle conversation. */
   messages?: Message[];
 }
@@ -94,17 +96,28 @@ export function useChatPersistence(options: UseChatPersistenceOptions = {}): Cha
   const ownedConversationRef = useRef<number | null>(null);
   const blockedConversationRef = useRef<number | null>(null);
   const releasingRef = useRef(Promise.resolve());
+  const noteReceipts = useRef(new Map<number, Promise<unknown>>());
   const releaseConversation = useCallback(
     (id: number, expectedOwner = ownerIdRef.current): Promise<void> => {
       if (ownedConversationRef.current !== id || expectedOwner !== ownerIdRef.current)
         return releasingRef.current;
       ownedConversationRef.current = null;
       const ownerId = ownerIdRef.current;
-      releasingRef.current = (async () => {
+      const pending = noteReceipts.current.get(id);
+      const released = (async () => {
+        if (pending) await pending;
         await Promise.allSettled([...savedRowsRef.current.values()]);
         await window.electronAPI?.releaseAgentConversation?.(id, ownerId);
       })();
-      return releasingRef.current;
+      if (pending) {
+        // Only a return to this conversation waits. Stop and other chats remain responsive.
+        noteReceipts.current.set(id, released);
+        const clear = () => noteReceipts.current.delete(id);
+        void released.then(clear, clear);
+        return Promise.resolve();
+      }
+      releasingRef.current = released;
+      return released;
     },
     []
   );
@@ -113,6 +126,7 @@ export function useChatPersistence(options: UseChatPersistenceOptions = {}): Cha
       const version = sessionVersionRef.current;
       const ownerId = ownerIdRef.current;
       await releasingRef.current;
+      await noteReceipts.current.get(id);
       if (version !== sessionVersionRef.current) return false;
       const claim = await window.electronAPI?.claimAgentConversation?.(id, ownerId);
       if (claim && version !== sessionVersionRef.current) {
@@ -130,7 +144,17 @@ export function useChatPersistence(options: UseChatPersistenceOptions = {}): Cha
         setMessages(messages);
       }
       ownedConversationRef.current = id;
-      return { release: () => releaseConversation(id, ownerId), ...(messages ? { messages } : {}) };
+      return {
+        release: () => releaseConversation(id, ownerId),
+        holdForNoteReceipt: (completion: Promise<unknown>) => {
+          const pending = Promise.allSettled([noteReceipts.current.get(id), completion]);
+          noteReceipts.current.set(id, pending);
+          void pending.then(() => {
+            if (noteReceipts.current.get(id) === pending) noteReceipts.current.delete(id);
+          });
+        },
+        ...(messages ? { messages } : {}),
+      };
     },
     [releaseConversation]
   );
@@ -221,6 +245,7 @@ export function useChatPersistence(options: UseChatPersistenceOptions = {}): Cha
       if (ownedConversationRef.current != null)
         await releaseConversation(ownedConversationRef.current);
       await releasingRef.current;
+      await noteReceipts.current.get(id);
       if (
         version !== sessionVersionRef.current ||
         navigationVersion !== navigationVersionRef.current

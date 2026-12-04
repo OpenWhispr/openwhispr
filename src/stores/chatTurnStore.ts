@@ -36,6 +36,8 @@ export interface ChatTurnEntry {
   running: boolean;
   /** Stopped, but a tool that had already gone out may still report its result. */
   settling: boolean;
+  /** Keep this reply and its claim until the note outcome reaches history. */
+  settlingNote?: boolean;
   skills: ChatSkills;
 }
 
@@ -89,6 +91,7 @@ interface Submission {
   generation: number;
   conversationId: number | null;
   cancelled: boolean;
+  noteReceipts: Promise<unknown>[];
   engine: ChatTurnEngine | null;
 }
 const submissions = new Map<string, Submission>();
@@ -221,12 +224,14 @@ function removeAbandonedConversation(id: number, generation: number): void {
 export function startChatSend(input: StartChatSendInput): boolean {
   const state = useChatTurnStore.getState();
   const selectionKey = chatSelectionKey(input.selection);
+  const previous = state.entries[selectionKey];
   const sameRoute = input.sameRoute ?? captureInferenceOwner("chatIntelligence");
   if (
     !input.text.trim() ||
     selectionKey !== chatSelectionKey(state.selection) ||
     input.selection.kind === "submission" ||
-    state.entries[selectionKey]?.running ||
+    previous?.running ||
+    previous?.settlingNote ||
     !sameRoute() ||
     !isAgentAllowed(usePolicyStore.getState())
   )
@@ -247,7 +252,7 @@ export function startChatSend(input: StartChatSendInput): boolean {
     conversationId,
     accountGeneration: state.accountGeneration,
     messages: [
-      ...(state.entries[selectionKey]?.messages ?? input.messages),
+      ...(previous?.messages ?? input.messages),
       {
         id: userMessageId,
         role: "user",
@@ -268,6 +273,7 @@ export function startChatSend(input: StartChatSendInput): boolean {
     generation: state.accountGeneration,
     conversationId,
     cancelled: false,
+    noteReceipts: [],
     engine: null,
   };
   submissions.set(submissionId, operation);
@@ -324,6 +330,7 @@ export function startChatSend(input: StartChatSendInput): boolean {
     }));
   const run = async (): Promise<void> => {
     const writes: Promise<void>[] = [];
+    const { noteReceipts } = operation;
     // One save at a time per reply, so a reply saved while it waited is
     // completed in place rather than added twice.
     const savedRows = new Map<string, Promise<number | null>>();
@@ -420,6 +427,8 @@ export function startChatSend(input: StartChatSendInput): boolean {
           sourceNoteId: input.sourceNoteId,
           allowConnectors: true,
           allowInteractions: true,
+          allowNoteApprovals: true,
+          holdForNoteReceipt: (completion) => noteReceipts.push(completion),
           skillsEnabled: true,
           isOwnerCurrent: ownerCurrent,
         }),
@@ -468,6 +477,8 @@ export function startChatSend(input: StartChatSendInput): boolean {
           writes.push(write);
         },
       });
+      // A save finishing after Stop queues another reply write before we release the chat.
+      if (noteReceipts.length) await Promise.allSettled(noteReceipts);
       await Promise.all(writes);
     } catch {
       if (!active()) return;
@@ -524,6 +535,7 @@ export function startChatSend(input: StartChatSendInput): boolean {
                 messages: target.messages.filter((message) => message.id !== userMessageId),
                 running: false,
                 settling: false,
+                settlingNote: false,
                 agentState: "idle" as const,
                 toolStatus: "",
                 activeToolName: "",
@@ -548,6 +560,7 @@ export function startChatSend(input: StartChatSendInput): boolean {
         patchEntry(ownerCurrent, () => ({
           running: false,
           settling: false,
+          settlingNote: false,
           agentState: "idle",
           toolStatus: "",
           activeToolName: "",
@@ -580,6 +593,7 @@ export function cancelChatTurn(selection: ChatSelection): void {
         ...current,
         running: false,
         settling: Boolean(operation),
+        settlingNote: Boolean(operation?.noteReceipts.length),
         agentState: "idle",
         toolStatus: "",
         activeToolName: "",

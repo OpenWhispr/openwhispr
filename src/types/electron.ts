@@ -331,6 +331,11 @@ export interface ActiveAccountScope {
 export interface NoteWriteGuard {
   accountId: string | null;
   authGeneration: number;
+  /** Wording and placement the user approved, checked again at the write. */
+  destination?: {
+    teamName?: string;
+    folder?: { name: string; parentId: number | null; parentName?: string };
+  };
   /** Allows same-account bearer token renewal while still rejecting sign-out or account change. */
   allowTokenRotation?: boolean;
 }
@@ -2217,7 +2222,7 @@ declare global {
         spaceId?: number | null,
         transcript?: string | null,
         writeGuard?: NoteWriteGuard
-      ) => Promise<{ success: boolean; note?: NoteItem }>;
+      ) => Promise<{ success: boolean; note?: NoteItem; error?: string }>;
       getNote: (id: number) => Promise<NoteItem | null>;
       getNotes: (
         noteType?: string | null,
@@ -2252,7 +2257,13 @@ declare global {
           left_team?: number;
         },
         options?:
-          | { undoable: true; expected: NoteItem; turn?: string; writeGuard?: NoteWriteGuard }
+          | {
+              undoable: true;
+              expected: NoteItem;
+              turn?: string;
+              writeGuard?: NoteWriteGuard;
+              sharedCloudId?: string;
+            }
           | { undoable?: false; writeGuard: NoteWriteGuard }
       ) => Promise<NoteMutationResult>;
       getNoteUndos: () => Promise<Array<{ token: string; noteId: number; title: string }>>;

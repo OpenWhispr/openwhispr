@@ -5891,6 +5891,25 @@ class DatabaseManager {
     }
   }
 
+  matchesNoteDestination(spaceId, folder, destination) {
+    if (destination.teamName != null) {
+      const space = this.getSpace(spaceId);
+      if (space?.kind !== "team" || space.name !== destination.teamName) return false;
+    }
+    const expected = destination.folder;
+    if (!expected) return true;
+    if (!folder || folder.name !== expected.name || folder.parent_folder_id !== expected.parentId)
+      return false;
+    if (expected.parentId == null) return true;
+    const parent = this._getFolderInAccountScope(expected.parentId);
+    return (
+      parent?.space_id === spaceId &&
+      parent.name === expected.parentName &&
+      parent.parent_folder_id == null &&
+      !this._folderDeletePending(parent)
+    );
+  }
+
   saveNote(
     title,
     content,
@@ -5899,22 +5918,35 @@ class DatabaseManager {
     audioDuration = null,
     folderId = null,
     spaceId = null,
-    transcript = null
+    transcript = null,
+    writeGuard
   ) {
-    try {
-      if (!this.db) {
-        throw new Error("Database not initialized");
-      }
+    const pinDestination = writeGuard && spaceId != null;
+    const insert = () => {
       let folderFallback = null;
+      const folder = folderId ? this._getFolderInAccountScope(folderId) : null;
+      if (
+        writeGuard?.destination &&
+        !this.matchesNoteDestination(spaceId, folder, writeGuard.destination)
+      ) {
+        return { success: false, error: "Note destination changed" };
+      }
       if (folderId) {
         // D2: a note's space always follows its folder's space.
-        const folder = this._getFolderInAccountScope(folderId);
+        if (pinDestination && folder?.space_id !== spaceId) {
+          return { success: false, error: "Note destination changed" };
+        }
         if (!folder) throw new Error("Folder not found in the active account scope");
         spaceId = folder.space_id;
         // A folder whose delete is pending would take the note with it when the
         // delete lands, so a recording or upload finishing there goes to the top
         // of the folder's space instead.
+        // An approved teamspace create refuses instead, since the card named the folder;
+        // an unapproved guarded create (the assistant's Private notes) keeps the fallback.
         if (this._folderDeletePending(folder)) {
+          if (writeGuard?.destination) {
+            return { success: false, error: "Note destination changed" };
+          }
           folderFallback = { reason: "folder_deleted", folderId };
           folderId = null;
         }
@@ -5959,6 +5991,11 @@ class DatabaseManager {
       const note = fetchStmt.get(result.lastInsertRowid);
 
       return { success: true, note, ...(folderFallback && { folderFallback }) };
+    };
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      // A guarded create must still go to the selected space when its folder is resolved.
+      return pinDestination ? this.db.transaction(insert).immediate() : insert();
     } catch (error) {
       debugLogger.error("Error saving note", { error: error.message }, "notes");
       throw error;
@@ -6272,8 +6309,8 @@ class DatabaseManager {
   }
 
   updateNote(id, updates, options) {
-    if (options?.undoable && this.noteUndoReady) {
-      return noteUndo.updateNoteWithUndo(this, id, updates, options.expected, options.turn);
+    if (options?.undoable) {
+      return noteUndo.updateNoteWithUndo(this, id, updates, options);
     }
     try {
       if (!this.db) throw new Error("Database not initialized");
@@ -6504,12 +6541,21 @@ class DatabaseManager {
     }
   }
 
-  createFolder(name, spaceId = null, parentFolderId = null) {
-    try {
-      if (!this.db) throw new Error("Database not initialized");
+  createFolder(name, spaceId = null, parentFolderId = null, destination) {
+    const insert = () => {
       const trimmed = (name || "").trim();
       if (!trimmed) return { success: false, error: "Folder name is required" };
       if (spaceId == null) spaceId = this.getPrivateSpaceId();
+      if (
+        destination &&
+        !this.matchesNoteDestination(
+          spaceId,
+          { name: trimmed, parent_folder_id: parentFolderId },
+          destination
+        )
+      ) {
+        return { success: false, error: "Note destination changed" };
+      }
       if (!this.getSpace(spaceId)) {
         return { success: false, error: "Space not found" };
       }
@@ -6544,6 +6590,10 @@ class DatabaseManager {
         .prepare("SELECT * FROM folders WHERE id = ?")
         .get(result.lastInsertRowid);
       return { success: true, folder };
+    };
+    try {
+      if (!this.db) throw new Error("Database not initialized");
+      return destination ? this.db.transaction(insert).immediate() : insert();
     } catch (error) {
       debugLogger.error("Error creating folder", { error: error.message }, "notes");
       throw error;

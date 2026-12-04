@@ -5404,6 +5404,40 @@
         "saved": "我已儲存我的 {{provider}} API 金鑰。",
         "done": "我已在設定中完成。"
       }
+    },
+    "noteApproval": {
+      "createHeader": "要在 {{space}} 中建立「{{title}}」嗎？",
+      "updateHeader": "要儲存對「{{title}}」的變更嗎？",
+      "audienceTeam": "{{space}} 中的所有人都能閱讀這則筆記。",
+      "audienceShared": "這則筆記已與其他人共用。",
+      "audienceUnknown": "其他人可能可以閱讀這則筆記。",
+      "folder": "資料夾：{{folder}}",
+      "newFolder": "新資料夾：{{folder}}",
+      "createsFolder": "儲存時也會建立這個資料夾。",
+      "fields": {
+        "title": "標題",
+        "content": "筆記",
+        "summary": "AI 摘要",
+        "folder": "資料夾"
+      },
+      "empty": "（空白）",
+      "cleared": "這個欄位將被清空。",
+      "noChanges": "沒有可見的變更。",
+      "added": "已新增：",
+      "removed": "已移除：",
+      "unchangedLines_one": "⋯ {{count}} 行未變更",
+      "unchangedLines_other": "⋯ {{count}} 行未變更",
+      "create": "建立",
+      "save": "儲存",
+      "saving": "正在儲存…",
+      "created": "已在 {{space}} 中建立。",
+      "saved": "已儲存。",
+      "declinedCreate": "已取消。未建立筆記。",
+      "declinedUpdate": "已取消。筆記未變更。",
+      "outdated": "未儲存。筆記或其儲存位置已變更。",
+      "folderCreated": "已建立資料夾「{{folder}}」。",
+      "failed": "無法儲存筆記。",
+      "notSaved": "未儲存任何內容。"
     }
   },
   "agentWindow": {

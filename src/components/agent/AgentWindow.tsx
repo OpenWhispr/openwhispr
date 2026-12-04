@@ -33,6 +33,7 @@ import { getSelectionCaptureDisposition } from "../../helpers/selectionEditing";
 import { markdownToPlainText } from "../../helpers/markdownToPlainText";
 import type { ToneAppCategory } from "../../config/toneStyle";
 import { useSkillApprovalStore } from "../../stores/skillApprovalStore";
+import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
 import { INTERACTION_TOOL_NAMES } from "../../services/tools/interactionTools";
 import type { ChatImageAttachment, Message } from "../chat/types";
 import { unsentForkContext, type AgentSelectionContext } from "../../utils/agentSelectionContext";
@@ -264,16 +265,21 @@ export default function AgentWindow() {
   const interactions = useAgentInteractionStore((store) => store.entries);
   const approvals = useConnectorApprovalStore((store) => store.entries);
   const skillApprovals = useSkillApprovalStore((store) => store.entries);
+  const noteApprovals = useNoteApprovalStore((store) => store.entries);
   const pendingCards = useMemo(
-    () => findPendingCards(shown, interactions, approvals, { skillApprovals }),
-    [approvals, interactions, shown, skillApprovals]
+    () => findPendingCards(shown, interactions, approvals, { skillApprovals, noteApprovals }),
+    [approvals, interactions, noteApprovals, shown, skillApprovals]
   );
   const pendingCard = pendingCards[0] ?? null;
   // What the composer answers: a restored question too, though nothing waits on it.
   const answerableCard = useMemo(
     () =>
-      findPendingCard(shown, interactions, approvals, { includeRestored: true, skillApprovals }),
-    [approvals, interactions, shown, skillApprovals]
+      findPendingCard(shown, interactions, approvals, {
+        includeRestored: true,
+        skillApprovals,
+        noteApprovals,
+      }),
+    [approvals, interactions, noteApprovals, shown, skillApprovals]
   );
   // A card waiting on the user or sending carries the turn: the pill reads as
   // at rest. Stop stays only beside a card with no dismiss control of its own
