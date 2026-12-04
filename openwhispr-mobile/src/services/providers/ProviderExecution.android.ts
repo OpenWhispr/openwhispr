@@ -66,7 +66,8 @@ export interface ProviderFileRequest {
   fileFieldName: string;
   fileMimeType: string;
   fileName: string;
-  parameters: Record<string, string>;
+  /** A list goes as one form field per value, under the same name. */
+  parameters: Record<string, string | string[]>;
   headers: Record<string, string>;
   routeSnapshot?: string;
   recoveryAudioUri?: string;
@@ -471,6 +472,45 @@ async function requestChat(
   return requireText(responseTextFromChat(payload, route.providerId), route.providerId);
 }
 
+// OpenAI refuses a transcription form of more than 1,000 parts; openwhispr-api sends at most
+// 900 keywords for the same reason.
+const MAX_KEYWORDS = 900;
+
+/** A dictionary term as a gpt-transcribe keyword: one line, without the `<` and `>` it refuses. */
+const keyword = (term: string) => term.replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
+
+/**
+ * The form fields beside the file. gpt-transcribe takes `languages[]` in place of `language`
+ * (never both) and the dictionary as `keywords[]`, as openwhispr-api sends it; a keyword holding
+ * `<`, `>` or a line break would refuse the whole request. Other models keep `language` and
+ * `prompt`.
+ */
+export function transcriptionParameters(
+  modelId: string,
+  language: string | undefined,
+  prompt: string | undefined,
+): Record<string, string | string[]> {
+  const parameters: Record<string, string | string[]> = { model: modelId };
+  const spoken = language && language !== 'auto' ? language : undefined;
+  if (!modelId.toLowerCase().startsWith('gpt-transcribe')) {
+    if (spoken) parameters.language = spoken;
+    if (prompt) parameters.prompt = prompt;
+    return parameters;
+  }
+  if (spoken) parameters['languages[]'] = [spoken];
+  const seen = new Set<string>();
+  const keywords: string[] = [];
+  for (const term of (prompt ?? '').split(',')) {
+    const word = keyword(term);
+    if (!word || seen.has(word.toLowerCase())) continue;
+    seen.add(word.toLowerCase());
+    keywords.push(word);
+    if (keywords.length === MAX_KEYWORDS) break;
+  }
+  if (keywords.length) parameters['keywords[]'] = keywords;
+  return parameters;
+}
+
 async function transcribe(
   dependencies: ProviderExecutionDependencies,
   input: ProviderTranscriptionInput,
@@ -494,9 +534,7 @@ async function transcribe(
       signal: input.signal,
     });
   }
-  const parameters: Record<string, string> = { model: route.modelId };
-  if (input.language && input.language !== 'auto') parameters.language = input.language;
-  if (input.prompt) parameters.prompt = input.prompt;
+  const parameters = transcriptionParameters(route.modelId, input.language, input.prompt);
   const url = buildApiUrl(endpoint, '/audio/transcriptions');
   let response: Response;
   try {

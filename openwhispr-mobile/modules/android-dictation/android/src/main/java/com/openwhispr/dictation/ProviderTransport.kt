@@ -67,7 +67,12 @@ class ProviderTransport(private val context: Context) {
       if (file.length() > 25 * 1024 * 1024) fail("PROVIDER_AUDIO_TOO_LARGE", "The audio exceeds the 25 MB provider limit.")
       val multipart = MultipartBody.Builder().setType(MultipartBody.FORM)
       (options["parameters"] as? Map<*, *>)?.forEach { (key, value) ->
-        if (key is String && value is String) multipart.addFormDataPart(key, value)
+        if (key !is String) return@forEach
+        // A list is one form part per value under the same name (OpenAI's `keywords[]`).
+        when (value) {
+          is String -> multipart.addFormDataPart(key, value)
+          is List<*> -> value.forEach { item -> if (item is String) multipart.addFormDataPart(key, item) }
+        }
       }
       multipart.addFormDataPart(options["fileFieldName"] as? String ?: "file",
         options["fileName"] as? String ?: "recording.wav",
