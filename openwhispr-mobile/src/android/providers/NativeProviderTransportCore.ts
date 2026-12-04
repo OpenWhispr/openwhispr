@@ -109,7 +109,7 @@ export interface ProviderFileInput {
   fileFieldName: string;
   fileMimeType: string;
   fileName: string;
-  parameters: Record<string, string>;
+  parameters: Record<string, string | string[]>;
   headers: Record<string, string>;
   routeSnapshot?: string;
   recoveryAudioUri?: string;
@@ -148,7 +148,9 @@ export function createNativeProviderFileRequest(
           fileFieldName: input.fileFieldName,
           fileMimeType: input.fileMimeType,
           fileName: input.fileName,
-          parameters: input.parameters,
+          // The shared module types its parameters as strings; Android's native writer
+          // (ProviderTransport.kt) also sends a list, one form part per value.
+          parameters: input.parameters as Record<string, string>,
           routeSnapshot,
           recoveryAudioUri: input.recoveryAudioUri,
           timeoutSeconds: PROVIDER_REQUEST_TIMEOUT_SECONDS,
