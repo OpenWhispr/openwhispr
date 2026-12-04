@@ -488,6 +488,7 @@ final class DirectDictation {
   /// Held text is kept until it reaches its place, the user inserts or discards it, a newer take
   /// starts, or it is older than a take may be resumed.
   private func deliverWaitingTakes(onAppear: Bool) {
+    guard !isAssistantTurn, assistantResult == nil else { return }
     guard let documentID = readDocumentID?() else { return }
     defer { endRenamedFieldCheckOnceTextIsRead() }
     if let result = undeliveredText {

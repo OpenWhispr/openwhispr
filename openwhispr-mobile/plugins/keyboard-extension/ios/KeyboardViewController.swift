@@ -4976,6 +4976,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// never saw, restore that state instead of silently resetting to idle.
   /// Returns false when there's nothing fresh to resume.
   private func resumeFreshHandoffState() -> Bool {
+    guard !isDirectTakeActive else { return false }
     let provider = KeyboardHandoffProvider.shared
     guard let status = provider.transcriptionStatus(),
           let ageMs = provider.transcriptionStatusAgeMs() else { return false }

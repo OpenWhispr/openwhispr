@@ -729,6 +729,8 @@ extension DirectDictationTests {
       a.h.dictation.keyboardDidAppear()
       expect(a.results.map { $0.versions }, [["draft"]], "assistant card restored on return")
       expect(a.h.texts, [], "held dictation not auto-typed underneath restored card")
+      a.h.dictation.fieldChanged()
+      expect(a.h.texts, [], "fieldChanged does not auto-type held dictation underneath open card")
     }
 
     // Restore window boundary (9m59s restores, 10m00s expires) and backward clock step expires safely.
