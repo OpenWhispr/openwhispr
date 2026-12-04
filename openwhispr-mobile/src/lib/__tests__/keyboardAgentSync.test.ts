@@ -262,6 +262,16 @@ describe('snapshotKeyboardAgentRequest', () => {
     expect(store.keyboard_agent_request).toBeUndefined();
   });
 
+  // Native launch no longer wipes the request key (it keeps fresh requests so a
+  // cold-launching keyboard tap survives), so these JS checks are the backstop.
+  it('returns null and clears a request with no requestedAtMs', () => {
+    store.keyboard_agent_request = JSON.stringify({ kind: 'compose' });
+
+    expect(snapshotKeyboardAgentRequest('job-1')).toBeNull();
+    expect(store.keyboard_agent_request).toBeUndefined();
+    expect(store.keyboard_agent_job).toBeUndefined();
+  });
+
   it('consumes a fresh compose request: new sessionId, job written, request cleared', () => {
     const { randomUUID } = require('@/lib/uuid');
     (randomUUID as jest.Mock).mockReturnValue('new-session-id');
@@ -586,6 +596,18 @@ describe('consumeKeyboardAgentAction', () => {
     expect(consumeKeyboardAgentAction()).toBeNull();
     expect(store.keyboard_agent_action).toBeUndefined();
     expect(store.keyboard_agent_action_at_ms).toBeUndefined();
+  });
+
+  it('drops and clears an action whose at-ms twin is missing', () => {
+    store.keyboard_agent_action = JSON.stringify({
+      type: 'regenerate',
+      sessionId: 'sess-1',
+      requestId: 'req-1',
+      atMs: Date.now(),
+    });
+
+    expect(consumeKeyboardAgentAction()).toBeNull();
+    expect(store.keyboard_agent_action).toBeUndefined();
   });
 
   it('drops and clears an invalid JSON action', () => {

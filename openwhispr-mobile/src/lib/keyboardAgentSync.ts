@@ -107,6 +107,10 @@ export function startKeyboardAgentSync(): () => void {
 // absence, invalid JSON, or a stale timestamp (>15s). On any failure the key
 // is cleared so a corrupt/stale value doesn't block future requests.
 //
+// This TTL check is the only guard against replaying an old request: native
+// launch (initializeSharedState) deliberately keeps a fresh request so a
+// keyboard tap that cold-launches the app can still be consumed here.
+//
 // Idempotent per jobId: if the job key already holds a job for this jobId
 // (e.g. a second synchronous-turn caller after the request was consumed),
 // that job is returned directly without re-consuming the request.
@@ -161,7 +165,8 @@ export function snapshotKeyboardAgentRequest(jobId: string): KeyboardAgentJob | 
 
 // Reads, validates, and consumes the one-shot keyboard_agent_action (regenerate).
 // Both the action key and its epoch-ms twin are cleared unconditionally so a
-// corrupt or stale value can't block future actions or replay on next launch.
+// corrupt or stale value can't block future actions or replay on next launch
+// (native launch only drops a stale action, so a cold-launching tap survives).
 // Returns null on absence, invalid JSON, missing fields, or stale timestamp (>15s).
 export function consumeKeyboardAgentAction(): KeyboardAgentAction | null {
   const raw = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_AGENT_ACTION);
