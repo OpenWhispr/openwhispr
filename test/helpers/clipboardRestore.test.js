@@ -6,6 +6,7 @@ const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { splitPasteChunks, PASTE_CHUNK_MAX_PIECES } = require("../../src/helpers/pasteChunks");
 
 const fakeClipboard = {
   text: "",
@@ -1049,6 +1050,238 @@ test("failed wtype continues to native Shift+Insert uinput", async () => {
     ["wtype", "/tmp/linux-fast-paste"]
   );
   assert.deepEqual(spawnCalls[1].args, ["--uinput", "--shift-insert"]);
+});
+
+// Pieces of a long transcript (#3602); short ones keep the single paste above.
+const LONG_TRANSCRIPT = Array.from({ length: 220 }, (_, index) => `word${index}`).join(" ");
+
+function loadChunkedPasteManager(events, exitCodes = []) {
+  const Manager = loadClipboardManager({
+    spawn: (command, args = []) => {
+      events.push({ command, args });
+      const pasteProcess = new EventEmitter();
+      pasteProcess.stderr = new EventEmitter();
+      pasteProcess.stdout = new EventEmitter();
+      pasteProcess.stdin = { on() {}, end() {} };
+      const code = exitCodes.shift() ?? 0;
+      process.nextTick(() => pasteProcess.emit("close", code));
+      return pasteProcess;
+    },
+  });
+  const manager = new Manager();
+  manager.commandExists = (command) => command === "wtype";
+  manager.resolveLinuxFastPasteBinary = () => null;
+  manager._writeLinuxSelections = (text) => {
+    events.push({ write: text });
+    return { clipboard: true, primary: true };
+  };
+  manager.restores = [];
+  manager._restoreClipboardAfterDelay = (original, { expectedText, restore }) => {
+    manager.restores.push(expectedText);
+    manager.lastRestore = restore;
+    return Promise.resolve();
+  };
+  return manager;
+}
+
+const SHIFT_INSERT_WTYPE = {
+  command: "wtype",
+  args: ["-M", "shift", "-k", "Insert", "-m", "shift"],
+};
+
+test("a long paste into a terminal goes in pieces and restores the clipboard once", async () => {
+  const events = [];
+  const manager = loadChunkedPasteManager(events);
+  const pieces = splitPasteChunks(LONG_TRANSCRIPT);
+  assert.equal(pieces.length, 3);
+
+  const result = await withWaylandEnvironment("Sway", () =>
+    manager.pasteLinux(
+      { type: "text", data: "previous clipboard" },
+      { expectedClipboardText: LONG_TRANSCRIPT }
+    )
+  );
+  await result.restoreComplete;
+
+  assert.equal(result.method, "wtype");
+  assert.deepEqual(
+    events,
+    pieces.flatMap((piece) => [{ write: piece }, SHIFT_INSERT_WTYPE])
+  );
+  // The restore checks the clipboard still holds what was pasted last.
+  assert.deepEqual(manager.restores, [pieces.at(-1)]);
+});
+
+test("a short paste into a terminal stays one paste", async () => {
+  const events = [];
+  const manager = loadChunkedPasteManager(events);
+
+  const result = await withWaylandEnvironment("Sway", () =>
+    manager.pasteLinux(
+      { type: "text", data: "previous clipboard" },
+      { expectedClipboardText: "a short dictation" }
+    )
+  );
+  await result.restoreComplete;
+
+  assert.deepEqual(events, [SHIFT_INSERT_WTYPE]);
+  assert.deepEqual(manager.restores, ["a short dictation"]);
+});
+
+test("a long paste into an app the compositor names stays one paste", async () => {
+  const events = [];
+  const manager = loadChunkedPasteManager(events);
+  manager.commandExists = (command) => command === "wtype" || command === "hyprctl";
+  manager._detectHyprlandWindowClass = () => "org.gnome.TextEditor";
+
+  const result = await withWaylandEnvironment("Hyprland", () =>
+    manager.pasteLinux(
+      { type: "text", data: "previous clipboard" },
+      { expectedClipboardText: LONG_TRANSCRIPT }
+    )
+  );
+  await result.restoreComplete;
+
+  assert.deepEqual(events, [{ command: "wtype", args: ["-M", "ctrl", "-k", "v", "-m", "ctrl"] }]);
+  assert.deepEqual(manager.restores, [LONG_TRANSCRIPT]);
+});
+
+test("a transcript that needs too many pieces is pasted whole", async () => {
+  const events = [];
+  const manager = loadChunkedPasteManager(events);
+  const text = "line\n".repeat(3 * (PASTE_CHUNK_MAX_PIECES + 1));
+  assert.ok(splitPasteChunks(text).length > PASTE_CHUNK_MAX_PIECES);
+
+  await withWaylandEnvironment("Sway", () =>
+    manager.pasteLinux(null, { expectedClipboardText: text })
+  );
+
+  assert.deepEqual(events, [SHIFT_INSERT_WTYPE]);
+});
+
+test("a piece that fails after others landed leaves only the rest on the clipboard", async () => {
+  const events = [];
+  // The second chord fails and no other tool is installed.
+  const manager = loadChunkedPasteManager(events, [0, 1]);
+  const pieces = splitPasteChunks(LONG_TRANSCRIPT);
+
+  await assert.rejects(
+    withWaylandEnvironment("Sway", () =>
+      manager.pasteLinux(
+        { type: "text", data: "previous clipboard" },
+        { expectedClipboardText: LONG_TRANSCRIPT }
+      )
+    ),
+    { code: "PASTE_SIMULATION_FAILED" }
+  );
+
+  assert.deepEqual(events, [
+    { write: pieces[0] },
+    SHIFT_INSERT_WTYPE,
+    { write: pieces[1] },
+    SHIFT_INSERT_WTYPE,
+    { write: pieces.slice(1).join("") },
+  ]);
+  assert.deepEqual(manager.restores, []);
+});
+
+test("a first piece that fails puts the whole transcript back", async () => {
+  const events = [];
+  const manager = loadChunkedPasteManager(events, [1]);
+  const pieces = splitPasteChunks(LONG_TRANSCRIPT);
+
+  await assert.rejects(
+    withWaylandEnvironment("Sway", () =>
+      manager.pasteLinux(
+        { type: "text", data: "previous clipboard" },
+        { expectedClipboardText: LONG_TRANSCRIPT }
+      )
+    ),
+    { code: "PASTE_SIMULATION_FAILED" }
+  );
+
+  assert.deepEqual(events, [{ write: pieces[0] }, SHIFT_INSERT_WTYPE, { write: LONG_TRANSCRIPT }]);
+});
+
+test("a long paste kept on the clipboard puts the whole transcript back after the last piece", async () => {
+  const events = [];
+  const manager = loadChunkedPasteManager(events);
+  const pieces = splitPasteChunks(LONG_TRANSCRIPT);
+
+  // restoreClipboard: false reaches pasteLinux as no original clipboard or primary.
+  const result = await withWaylandEnvironment("Sway", () =>
+    manager.pasteLinux(null, { expectedClipboardText: LONG_TRANSCRIPT })
+  );
+  await result.restoreComplete;
+
+  // Only while the clipboard still holds the last piece, so a copy in between wins.
+  assert.deepEqual(manager.restores, [pieces.at(-1)]);
+  manager.lastRestore();
+  assert.deepEqual(events.at(-1), { write: LONG_TRANSCRIPT });
+});
+
+test("GNOME without ydotoold or a portal token keeps a long paste whole", async () => {
+  const events = [];
+  const manager = loadChunkedPasteManager(events);
+  manager.commandExists = () => false;
+  manager.resolveLinuxFastPasteBinary = () => "/tmp/linux-fast-paste";
+  manager._readPortalToken = () => null;
+
+  await withWaylandEnvironment("GNOME", () =>
+    manager.pasteLinux(null, { expectedClipboardText: LONG_TRANSCRIPT })
+  );
+
+  assert.deepEqual(events, [
+    { command: "/tmp/linux-fast-paste", args: ["--uinput", "--shift-insert"] },
+  ]);
+});
+
+test("GNOME with ydotoold pastes a long transcript in pieces", async () => {
+  const events = [];
+  const manager = loadChunkedPasteManager(events);
+  manager.commandExists = (command) => command === "ydotool";
+  manager.resolveLinuxFastPasteBinary = () => "/tmp/linux-fast-paste";
+  manager._readPortalToken = () => null;
+  manager._isYdotoolDaemonRunning = () => true;
+  manager._isYdotoolLegacy = () => false;
+  const pieces = splitPasteChunks(LONG_TRANSCRIPT);
+
+  await withWaylandEnvironment("GNOME", () =>
+    manager.pasteLinux(null, { expectedClipboardText: LONG_TRANSCRIPT })
+  );
+
+  const ydotoolShiftInsert = {
+    command: "ydotool",
+    args: ["key", "42:1", "110:1", "110:0", "42:0"],
+  };
+  assert.deepEqual(
+    events,
+    pieces.flatMap((piece) => [{ write: piece }, ydotoolShiftInsert])
+  );
+});
+
+test("a cancel between pieces stops the paste and leaves the rest on the clipboard", async () => {
+  const events = [];
+  const manager = loadChunkedPasteManager(events);
+  const pieces = splitPasteChunks(LONG_TRANSCRIPT);
+  const isCancelled = () => events.some((event) => event.command === "wtype");
+
+  await assert.rejects(
+    withWaylandEnvironment("Sway", () =>
+      manager.pasteLinux(
+        { type: "text", data: "previous clipboard" },
+        { expectedClipboardText: LONG_TRANSCRIPT, isCancelled }
+      )
+    ),
+    { code: "PASTE_CANCELLED" }
+  );
+
+  assert.deepEqual(events, [
+    { write: pieces[0] },
+    SHIFT_INSERT_WTYPE,
+    { write: pieces.slice(1).join("") },
+  ]);
+  assert.deepEqual(manager.restores, []);
 });
 
 // Warp binds paste to Ctrl+Shift+V only, and COSMIC's own app ids must not read as the
