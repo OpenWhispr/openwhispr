@@ -728,6 +728,76 @@ describe('ProviderExecution setup checks', () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
+  test('a speech server without a model list is found by its transcription address', async () => {
+    const requests: Array<{ url: string; init: RequestInit }> = [];
+    const execution = createProviderExecution(
+      // The bare origin has nothing there; /v1 refuses a request with no audio (FastAPI's 422).
+      makeDependencies([jsonResponse({}, 404), jsonResponse({ detail: 'file' }, 422)], requests),
+    );
+    await expect(
+      execution.probeTranscriptionEndpoint({
+        route: customRoute({ modelId: 'whisper-1' }),
+        apiKey: 'typed-key',
+      }),
+    ).resolves.toBe(`${bareServer}/v1`);
+    expect(requests.map((request) => request.url)).toEqual([
+      `${bareServer}/audio/transcriptions`,
+      `${bareServer}/v1/audio/transcriptions`,
+    ]);
+    const init = requests[1]!.init;
+    expect(init.method).toBe('POST');
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer typed-key');
+    expect(new Headers(init.headers).get('Content-Type')).toMatch(
+      /^multipart\/form-data; boundary=/,
+    );
+    expect(init.body).toContain('name="model"\r\n\r\nwhisper-1');
+  });
+
+  test('a server whose transcription address never answers is no speech server', async () => {
+    const execution = createProviderExecution(
+      makeDependencies([jsonResponse({}, 404), jsonResponse({}, 405)], []),
+    );
+    await expect(
+      execution.probeTranscriptionEndpoint({ route: customRoute({ modelId: 'whisper-1' }) }),
+    ).resolves.toBeNull();
+    const unreachable = jest.fn(async (): Promise<Response> => {
+      throw Object.assign(new Error('native'), { code: 'PROVIDER_LOCAL_NETWORK_ERROR' });
+    });
+    const offline = createProviderExecution({ ...makeDependencies([], []), request: unreachable });
+    await expect(
+      offline.probeTranscriptionEndpoint({ route: customRoute({ modelId: 'whisper-1' }) }),
+    ).resolves.toBeNull();
+    expect(unreachable).toHaveBeenCalledTimes(1);
+  });
+
+  test('discovery keeps what a speech server says each model does', async () => {
+    const execution = createProviderExecution(
+      makeDependencies(
+        [
+          jsonResponse({
+            data: [
+              { id: 'Systran/faster-whisper-small', task: 'automatic-speech-recognition' },
+              { id: 'llama3' },
+            ],
+          }),
+        ],
+        [],
+      ),
+    );
+    await expect(
+      execution.discoverProviderModels({ route: customRoute({ endpoint: `${bareServer}/v1` }) }),
+    ).resolves.toMatchObject({
+      models: [
+        { id: 'llama3', name: 'llama3' },
+        {
+          id: 'Systran/faster-whisper-small',
+          name: 'Systran/faster-whisper-small',
+          task: 'automatic-speech-recognition',
+        },
+      ],
+    });
+  });
+
   test('built-in providers are never probed at another base', async () => {
     const requests: Array<{ url: string; init: RequestInit }> = [];
     const execution = createProviderExecution(
