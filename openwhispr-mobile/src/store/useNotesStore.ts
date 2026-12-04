@@ -325,6 +325,15 @@ const assertDiarizerModelReadyForEnrollment = async (
   }
 };
 
+/**
+ * A note in a team space can't take a Private-mode meeting: a private note can't be shared, the
+ * same rule that files a Private-mode meeting started from scratch in the personal space.
+ */
+export const meetingNoteBlockedByPrivateMode = (note: Note): boolean =>
+  useProcessingModeStore.getState().activeMode === 'private' &&
+  note.spaceId != null &&
+  note.spaceId !== spacesRepository.getPrivateSpace().id;
+
 const canUseCloudForMeetingNote = (note: Note | null | undefined): note is Note => {
   if (
     !useAuthStore.getState().user &&
@@ -1215,6 +1224,20 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
     const note = notesRepository.getNoteById(noteId);
     if (!note || note.deletedAt != null || note.noteType !== 'meeting') return null;
     if (notesRepository.getTranscriptionStatus(noteId) !== 'idle') return null;
+    // Privacy follows the mode the meeting is recorded in, as for a meeting started from scratch:
+    // a Private-mode meeting is a private note, so one in a team space can't be recorded, and a
+    // note made earlier in Cloud mode becomes private (its cloud copy goes) before audio lands.
+    if (meetingNoteBlockedByPrivateMode(note)) return null;
+    if (useProcessingModeStore.getState().activeMode === 'private' && note.isPrivate !== 1) {
+      // The local flag is written before the first await, so nothing below can sync the note.
+      get()
+        .setNotePrivacy(noteId, true)
+        .catch((error) => {
+          Sentry.captureException(error, {
+            tags: { feature: 'meeting-session', operation: 'privatize_premade_meeting_note' },
+          });
+        });
+    }
     notesRepository.updateNoteMeta(noteId, {
       diarizationEnabled: options.diarizationEnabled === false ? 0 : 1,
       expectedSpeakerCount: options.expectedSpeakerCount ?? null,

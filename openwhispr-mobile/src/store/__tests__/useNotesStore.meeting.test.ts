@@ -477,6 +477,41 @@ describe('meeting notes from Coming up', () => {
 
     expect(notesRepository.setTranscriptionStatus).not.toHaveBeenCalled();
   });
+
+  it('makes a note made in Cloud mode private when it is recorded in Private mode', () => {
+    mockProcessingModeState.activeMode = 'private';
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 11,
+      noteType: 'meeting',
+      deletedAt: null,
+      isPrivate: 0,
+      spaceId: 1,
+    });
+    (notesRepository.getTranscriptionStatus as jest.Mock).mockReturnValue('idle');
+
+    expect(useNotesStore.getState().beginMeetingInNote(11, {})).not.toBeNull();
+
+    expect(notesRepository.setNotePrivacy).toHaveBeenCalledWith(11, true);
+    expect(notesRepository.setTranscriptionStatus).toHaveBeenCalledWith(11, 'recording');
+  });
+
+  it('refuses a team space note in Private mode and leaves a note alone in Cloud mode', () => {
+    (notesRepository.getTranscriptionStatus as jest.Mock).mockReturnValue('idle');
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 11,
+      noteType: 'meeting',
+      deletedAt: null,
+      isPrivate: 0,
+      spaceId: 3,
+    });
+    mockProcessingModeState.activeMode = 'private';
+    expect(useNotesStore.getState().beginMeetingInNote(11, {})).toBeNull();
+    expect(notesRepository.setTranscriptionStatus).not.toHaveBeenCalled();
+
+    mockProcessingModeState.activeMode = 'cloud';
+    expect(useNotesStore.getState().beginMeetingInNote(11, {})).not.toBeNull();
+    expect(notesRepository.setNotePrivacy).not.toHaveBeenCalled();
+  });
 });
 
 describe('transitionStatus (guarded boundary)', () => {

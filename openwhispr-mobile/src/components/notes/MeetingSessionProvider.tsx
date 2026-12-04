@@ -3,7 +3,7 @@ import type React from 'react';
 import * as FileSystem from 'expo-file-system/legacy';
 import { notesRepository } from '@/data';
 import type { Note } from '@/data/types';
-import { LiveMeetingNoteContext } from '@/components/notes/liveMeetingNote';
+import { LiveMeetingNoteContext, MeetingOpenContext } from '@/components/notes/liveMeetingNote';
 import { useAudioRecording } from '@/hooks/useAudioRecording';
 import {
   useCloudMeeting,
@@ -436,6 +436,34 @@ export function MeetingSessionProvider({
       failNoteSafely(id);
     }
   };
+  // A finish that captured nothing. A note made beforehand (from Coming up) goes back to waiting
+  // for its recording, so Record meeting can try again: a failed note without audio could only
+  // offer a Retry with nothing to retry. Any other note is marked failed. Never throws.
+  const failOrReleaseNote = (
+    id: number,
+    existingNote: boolean,
+    fence: MeetingAccountFence | null,
+  ): void => {
+    let release = false;
+    try {
+      release =
+        existingNote &&
+        isOwnAccount(fence) &&
+        notesRepository.getTranscriptionStatus(id) === 'recording' &&
+        !notesRepository.getNoteById(id)?.sourceFile &&
+        notesRepository.getSegments(id).length === 0;
+    } catch (readError) {
+      Sentry.captureException(readError, {
+        tags: { feature: 'meeting-session', operation: 'read_unrecorded_note' },
+      });
+    }
+    if (!release) {
+      failNoteSafely(id);
+      return;
+    }
+    resetNoteToUnrecorded(id);
+    alertMeetingStartFailed('Nothing was recorded. Tap Record meeting to try again.');
+  };
   // Reports a failed finish as a fixed message and a code: the error itself can carry a file path.
   const reportFinishFailure = (message: string, error: unknown): void => {
     Sentry.captureMessage(message, {
@@ -447,6 +475,7 @@ export function MeetingSessionProvider({
   const finish = async (onCaptureStopped: () => void): Promise<void> => {
     const finishingNoteId = noteIdRef.current;
     const finishingSpeakerCount = expectedSpeakerCountRef.current;
+    const finishingExistingNote = existingNoteRef.current;
     const generation = generationRef.current;
     const fence = accountFenceRef.current;
     // After any await below, the session may have moved on without this finish.
@@ -466,7 +495,9 @@ export function MeetingSessionProvider({
       onCaptureStopped();
       if (!uri || finishingNoteId == null) {
         saveRawNotesNow();
-        if (finishingNoteId != null) failNoteSafely(finishingNoteId);
+        if (finishingNoteId != null) {
+          failOrReleaseNote(finishingNoteId, finishingExistingNote, fence);
+        }
         settleIdle();
         return;
       }
@@ -492,7 +523,9 @@ export function MeetingSessionProvider({
       setFinishedNoteId(finishingNoteId);
       alertIfPartialCapture(coverage);
     } catch (error) {
-      if (finishingNoteId != null) failNoteSafely(finishingNoteId);
+      if (finishingNoteId != null) {
+        failOrReleaseNote(finishingNoteId, finishingExistingNote, fence);
+      }
       reportFinishFailure('meeting-local-finish-failed', error);
       settleIdle();
     }
@@ -509,6 +542,7 @@ export function MeetingSessionProvider({
       elapsedMs,
     );
     const finishingNoteId = noteIdRef.current;
+    const finishingExistingNote = existingNoteRef.current;
     const hadError = cloudMeeting.status === 'error';
     const { interruptions, reconnects, droppedSeconds } = cloudMeeting;
     const generation = generationRef.current;
@@ -535,7 +569,7 @@ export function MeetingSessionProvider({
       // A failed session with nothing transcribed and no recording shouldn't become a done,
       // empty note. With a recording the store tries the file and decides done or failed.
       if (hadError && result.utterances.length === 0 && !result.recordingUri) {
-        failNoteSafely(finishingNoteId);
+        failOrReleaseNote(finishingNoteId, finishingExistingNote, fence);
         settleIdle();
         return;
       }
@@ -573,7 +607,7 @@ export function MeetingSessionProvider({
     } catch (error) {
       if (finishingNoteId != null) {
         if (!recordingLinked) await linkManagedRecording(finishingNoteId);
-        failNoteSafely(finishingNoteId);
+        failOrReleaseNote(finishingNoteId, finishingExistingNote, fence);
       }
       reportFinishFailure('meeting-finalize-failed', error);
       settleIdle();
@@ -806,7 +840,9 @@ export function MeetingSessionProvider({
   return (
     <MeetingSessionContext.Provider value={value}>
       <LiveMeetingNoteContext.Provider value={liveMeetingNoteId}>
-        {children}
+        <MeetingOpenContext.Provider value={phase !== 'idle'}>
+          {children}
+        </MeetingOpenContext.Provider>
       </LiveMeetingNoteContext.Provider>
     </MeetingSessionContext.Provider>
   );

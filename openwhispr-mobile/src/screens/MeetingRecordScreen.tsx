@@ -33,7 +33,7 @@ import { formatClock, type MeetingSessionPhase } from '@/lib/notes/meetingCaptur
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useGoogleCalendarStore } from '@/store/useGoogleCalendarStore';
-import { useNotesStore } from '@/store/useNotesStore';
+import { meetingNoteBlockedByPrivateMode, useNotesStore } from '@/store/useNotesStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 
 // What the screen walks through before a meeting exists; once one does, the session's phase wins.
@@ -231,12 +231,25 @@ export const MeetingRecordScreen = (): React.JSX.Element => {
     if (mountedRef.current) setLocalPhase('prompt');
   };
 
+  // A private note stays on this device, so recording into one takes the on-device path even in
+  // Cloud mode.
   const isCloudMeeting = (): boolean =>
-    canRunCloudMeeting(useAuthStore.getState().user, useProcessingModeStore.getState().activeMode);
+    canRunCloudMeeting(
+      useAuthStore.getState().user,
+      useProcessingModeStore.getState().activeMode,
+    ) && !(targetNote && getNoteById(targetNote.id)?.isPrivate === 1);
 
   const begin = async (expected: number | undefined): Promise<void> => {
     // A meeting already running is shown instead of the prompt; never start a second one.
     if (sessionRef.current.phase !== 'idle') return;
+    const target = targetNote ? getNoteById(targetNote.id) : null;
+    if (target && meetingNoteBlockedByPrivateMode(target)) {
+      Alert.alert(
+        'Switch to Cloud mode to record',
+        'This note is in a team space, and Private mode keeps meetings on this device. Switch to Cloud mode to record into it.',
+      );
+      return;
+    }
     setCount(expected);
     const input = buildStartInput(expected);
     // Cloud realtime path (signed in + not private): stream live captions instead of the
