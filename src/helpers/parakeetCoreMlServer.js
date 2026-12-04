@@ -13,6 +13,12 @@ const {
   resolveBinaryPath,
   gracefulStopProcess,
 } = require("../utils/serverUtils");
+const {
+  MAX_UNKNOWN_OWNER_CHECKS,
+  getPortListenerOwnership,
+  isLiveChild,
+  warnPortOwnerUnchecked,
+} = require("../utils/portListenerOwner");
 const { getSafeTempDir } = require("./safeTempDir");
 const { createAbortError } = require("./abortError");
 const sidecarPidFile = require("./sidecarPidFile");
@@ -23,15 +29,34 @@ const { isAppleSiliconMac, getCoreMlModelSpec } = require("./parakeetCoreMlCatal
 const PORT_RANGE_START = 6030;
 const PORT_RANGE_END = 6049;
 const STARTUP_TIMEOUT_MS = 120000;
+const OWNER_RETRY_INTERVAL_MS = 500;
+const NONE_OWNER_MAX_RETRIES = 2;
+const NONE_OWNER_RETRY_INTERVAL_MS = 50;
 const HEALTH_CHECK_INTERVAL_MS = 5000;
 const HEALTH_CHECK_TIMEOUT_MS = 2000;
 const FLOAT32_BYTES_PER_SECOND = 16000 * 4;
 const MAX_STDERR_BUFFER_CHARS = 8192;
 
+function waitOrAbort(ms, signal) {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 class ParakeetCoreMlServer {
   constructor() {
     this.process = null;
     this.port = null;
+    this.takenPort = null;
     this.ready = false;
     this.modelName = null;
     this.modelDir = null;
@@ -131,7 +156,9 @@ class ParakeetCoreMlServer {
       throw new Error(`No CoreML spec registered for model "${modelName}"`);
     }
 
-    const port = await findAvailablePort(PORT_RANGE_START, PORT_RANGE_END);
+    const port = await findAvailablePort(PORT_RANGE_START, PORT_RANGE_END, {
+      startAfter: this.takenPort,
+    });
     stopSignal.throwIfAborted();
     assertLocalModelOperation(this);
 
@@ -187,6 +214,7 @@ class ParakeetCoreMlServer {
       readyResolve(false);
     });
 
+    const startTime = Date.now();
     let startupTimer = null;
     let onStopAbort = null;
     try {
@@ -216,9 +244,59 @@ class ParakeetCoreMlServer {
         );
       }
 
+      stopSignal.throwIfAborted();
       const healthy = await this._checkHealth();
+      stopSignal.throwIfAborted();
       if (!healthy) {
         throw new Error("parakeet-coreml failed initial /health check");
+      }
+
+      let owner = await this._checkPortOwner(child);
+      stopSignal.throwIfAborted();
+      let unknownChecks = owner === "unknown" ? 1 : 0;
+      let noneRetries = 0;
+      while (
+        this.process === child &&
+        this.port === port &&
+        isLiveChild(child) &&
+        ((owner === "unknown" &&
+          unknownChecks < MAX_UNKNOWN_OWNER_CHECKS &&
+          Date.now() - startTime + OWNER_RETRY_INTERVAL_MS < STARTUP_TIMEOUT_MS) ||
+          (owner === "none" &&
+            noneRetries < NONE_OWNER_MAX_RETRIES &&
+            Date.now() - startTime + NONE_OWNER_RETRY_INTERVAL_MS < STARTUP_TIMEOUT_MS))
+      ) {
+        const retryDelay =
+          owner === "unknown" ? OWNER_RETRY_INTERVAL_MS : NONE_OWNER_RETRY_INTERVAL_MS;
+        if (owner === "none") noneRetries++;
+        await waitOrAbort(retryDelay, stopSignal);
+        if (this.process !== child || this.port !== port || !isLiveChild(child)) break;
+        if (!(await this._checkHealth())) {
+          throw new Error("parakeet-coreml failed initial /health check");
+        }
+        stopSignal.throwIfAborted();
+        owner = await this._checkPortOwner(child);
+        stopSignal.throwIfAborted();
+        if (owner === "unknown") unknownChecks++;
+      }
+
+      if (this.process !== child || this.port !== port || !isLiveChild(child)) {
+        throw new Error(
+          `parakeet-coreml exited during startup (code=${exitCode}): ${stderrBuffer.slice(-500)}`
+        );
+      }
+      if (owner === "other") {
+        this.takenPort = port;
+        throw Object.assign(
+          new Error(`another process is listening on parakeet-coreml's port ${port}`),
+          { portConflict: true }
+        );
+      }
+      if (owner === "none") {
+        throw new Error(`parakeet-coreml reported ready but nothing listens on port ${port}`);
+      }
+      if (owner === "unknown" || owner === "unavailable") {
+        warnPortOwnerUnchecked(debugLogger, "parakeet-coreml", port, owner);
       }
 
       this.ready = true;
@@ -248,6 +326,11 @@ class ParakeetCoreMlServer {
     }
   }
 
+  _checkPortOwner(child = this.process) {
+    if (!child || this.process !== child) return Promise.resolve("none");
+    return getPortListenerOwnership(this.port, child.pid);
+  }
+
   _checkHealth() {
     if (!this.port) return Promise.resolve(false);
     return new Promise((resolve) => {
@@ -257,6 +340,7 @@ class ParakeetCoreMlServer {
           port: this.port,
           path: "/health",
           timeout: HEALTH_CHECK_TIMEOUT_MS,
+          agent: false,
         },
         (res) => {
           res.resume();
