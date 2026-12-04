@@ -1534,9 +1534,17 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
 
   direct.push(.transcribing)
   checks.check("direct: transcribing hides the canvas", !keyboard.touchTestCanvasShown)
+  let key = keyboard.touchTestLetters[0]
+  let center = key.convert(CGPoint(x: key.bounds.midX, y: key.bounds.midY), to: keyboard.view)
+  checks.expect("direct: keys return while transcribing", keyboard.view, center, key)
   checks.check("direct: transcribing reads Transcribing", keyboard.touchTestPillTitle == "Transcribing")
   keyboard.touchTestRefreshPill()
   checks.check("direct: a pill refresh keeps Transcribing", keyboard.touchTestPillTitle == "Transcribing")
+
+  direct.push(.idle)
+  direct.onText?("hello")
+  checks.check("direct: text goes into the field", TestEnvironment.proxy.inserted == ["hello"])
+  checks.expect("direct: keys remain tappable after insertion", keyboard.view, center, key)
 
   direct.push(.failed(.limitReached))
   checks.check("direct: limit reached reads Limit reached", keyboard.touchTestPillTitle == "Limit reached")
@@ -1546,8 +1554,6 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   checks.check("direct: no speech reads No speech", keyboard.touchTestPillTitle == "No speech")
 
   direct.push(.idle)
-  direct.onText?("hello")
-  checks.check("direct: text goes into the field", TestEnvironment.proxy.inserted == ["hello"])
 
   // Music started or AirPods connected after the pill was drawn: the tap checks again.
   direct.canRecordHere = true
