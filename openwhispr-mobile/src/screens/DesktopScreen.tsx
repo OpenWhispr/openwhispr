@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,17 +7,48 @@ import { SystemIcon } from '@/components/ui/SystemIcon';
 import { readableColumn } from '@/components/ui/readableColumn';
 import { DesktopIllustration } from '@/components/features/desktopLink/DesktopIllustration';
 import { useAuthStore } from '@/store/useAuthStore';
-import { requiresRealAccount } from '@/lib/accountAccess';
-import { DESKTOP_DOWNLOAD_URL, emailDesktopLink } from '@/lib/desktopLinkApi';
+import { handleAccountRequiredError, requiresRealAccount } from '@/lib/accountAccess';
+import {
+  DESKTOP_DOWNLOAD_URL,
+  emailDesktopLink,
+  type DesktopLinkResult,
+} from '@/lib/desktopLinkApi';
 import { safeHaptics } from '@/lib/utils';
 
 type EmailState =
   | { kind: 'idle' }
   | { kind: 'sending' }
-  | { kind: 'sent'; email: string }
+  | { kind: 'sent'; email: string | null }
   | { kind: 'error'; message: string };
 
 const COPIED_MS = 2000;
+
+const GENERIC_ERROR = "Couldn't send the email. Try again later.";
+
+/** "in 20 minutes", from a 429's Retry-After; the limit is hourly, so an hour when unsaid. */
+function retryWhen(seconds: number | null): string {
+  if (typeof seconds !== 'number') return 'in an hour';
+  const minutes = Math.ceil(seconds / 60);
+  if (minutes <= 1) return 'in a minute';
+  if (minutes < 55) return `in ${minutes} minutes`;
+  return 'in about an hour';
+}
+
+/** What a refused email says, for every outcome but `sent`. */
+function refusalMessage(result: Exclude<DesktopLinkResult, { status: 'sent' }>): string {
+  switch (result.status) {
+    case 'rate_limited':
+      return `We've sent a few already. Check your inbox, or try again ${retryWhen(result.retryAfterSeconds)}.`;
+    case 'session_expired':
+      return 'Your session has expired. Sign in again to email the link.';
+    case 'email_not_verified':
+      return 'Verify your email address first, then try again.';
+    case 'no_email':
+      return "Your account doesn't have an email address. Copy the link instead.";
+    case 'unreachable':
+      return "Couldn't send the email. Check your connection and try again.";
+  }
+}
 
 /**
  * Account → Get OpenWhispr on your computer: what the desktop app adds, and a way to get the link
@@ -29,30 +60,34 @@ export default function DesktopScreen() {
   const canEmail = !requiresRealAccount(user) && Boolean(user?.email);
   const [emailState, setEmailState] = useState<EmailState>({ kind: 'idle' });
   const [copied, setCopied] = useState(false);
+  // Set before the first await, so a second tap before the button re-renders disabled is dropped.
+  const sendingRef = useRef(false);
 
   const handleEmail = useCallback(async () => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     safeHaptics('medium');
     setEmailState({ kind: 'sending' });
     try {
       const result = await emailDesktopLink();
-      if (result.status === 'rate_limited') {
-        safeHaptics('warning');
-        setEmailState({
-          kind: 'error',
-          message: "We've sent a few already. Check your inbox, or try again in an hour.",
-        });
+      if (result.status === 'sent') {
+        safeHaptics('success');
+        setEmailState({ kind: 'sent', email: result.email ?? user?.email ?? null });
         return;
       }
-      safeHaptics('success');
-      setEmailState({ kind: 'sent', email: result.email });
-    } catch {
+      safeHaptics(result.status === 'unreachable' ? 'error' : 'warning');
+      setEmailState({ kind: 'error', message: refusalMessage(result) });
+    } catch (error) {
+      if (handleAccountRequiredError(error, 'desktop link emails')) {
+        setEmailState({ kind: 'idle' });
+        return;
+      }
       safeHaptics('error');
-      setEmailState({
-        kind: 'error',
-        message: "Couldn't send the email. Check your connection and try again.",
-      });
+      setEmailState({ kind: 'error', message: GENERIC_ERROR });
+    } finally {
+      sendingRef.current = false;
     }
-  }, []);
+  }, [user?.email]);
 
   const handleCopy = useCallback(async () => {
     try {
@@ -123,7 +158,9 @@ export default function DesktopScreen() {
                 {emailState.kind === 'error'
                   ? emailState.message
                   : sent
-                    ? `Sent to ${emailState.email}. Open it on your computer.`
+                    ? emailState.email
+                      ? `Sent to ${emailState.email}. Open it on your computer.`
+                      : 'Sent. Open it on your computer.'
                     : `We'll send it to ${user?.email}`}
               </Text>
             </View>
