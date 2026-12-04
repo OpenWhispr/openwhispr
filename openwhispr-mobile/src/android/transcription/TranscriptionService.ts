@@ -18,6 +18,7 @@ import {
   isDictationContext,
 } from '@/android/shared/lib/dictationHints';
 import {
+  ELEVENLABS_MAX_KEYTERMS,
   GROQ_PROMPT_CHARS,
   MAX_SHARED_KEYTERMS,
   PROMPT_HEAD_TERMS,
@@ -1160,6 +1161,9 @@ export class TranscriptionService {
         const prompt = formatDictionaryPrompt(byokTiers, promptLimit, {
           sharedChars: sharedDictionaryPromptChars(promptLimit),
           sharedWords: MAX_SHARED_KEYTERMS,
+          // ElevenLabs keeps the first 100 terms of a prompt that opens with shared words, so
+          // shared words stop where the user's own would be cut.
+          ...(route.providerId === 'elevenlabs' && { totalTerms: ELEVENLABS_MAX_KEYTERMS }),
         });
         dlog.info('dict', 'provider.request', {
           run: runFor(recoveryJobId),

@@ -1,5 +1,9 @@
 import type { PlatformTranscriptionProvider } from '@/android/providers/mobileProviders';
 import { ProviderExecutionError } from '@/android/providers/ProviderExecutionError';
+import {
+  ELEVENLABS_MAX_KEYTERM_CHARS,
+  ELEVENLABS_MAX_KEYTERMS,
+} from '@/android/shared/lib/transcriptionPromptCap';
 import { noSpeech, promptTerms, requestJson } from './http';
 
 const NAME = 'ElevenLabs';
@@ -8,8 +12,6 @@ const MODEL = 'scribe_v3';
 
 // Desktop's limits (src/utils/elevenLabsKeyterms.js). ElevenLabs refuses the whole request for
 // one term outside them, and bills at least 20 s for a request with more than 100 terms.
-const MAX_KEYTERMS = 100;
-const MAX_KEYTERM_CHARS = 50;
 const MAX_KEYTERM_WORDS = 5;
 // \s misses U+001C to U+001F and U+0085, which ElevenLabs reads as whitespace too.
 // eslint-disable-next-line no-control-regex
@@ -27,14 +29,14 @@ export function elevenLabsKeyterms(terms: string[]): string[] {
   const kept: string[] = [];
   for (const raw of terms) {
     const term = raw.replace(KEYTERM_WHITESPACE, ' ').trim();
-    if (!term || [...term].length > MAX_KEYTERM_CHARS) continue;
+    if (!term || [...term].length > ELEVENLABS_MAX_KEYTERM_CHARS) continue;
     if (term.split(' ').length > MAX_KEYTERM_WORDS) continue;
     if (FORBIDDEN_KEYTERM_CHARS.test(term)) continue;
     const key = term.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     kept.push(term);
-    if (kept.length === MAX_KEYTERMS) break;
+    if (kept.length === ELEVENLABS_MAX_KEYTERMS) break;
   }
   return kept;
 }
@@ -99,11 +101,18 @@ export const elevenLabsProvider: PlatformTranscriptionProvider = {
           if (status === 400 && /audio_too_short/.test(body)) throw new Refused('tooShort');
           if (terms.length && (status === 400 || status === 422) && isKeytermRefusal(body))
             throw new Refused('keyterms');
-          // ElevenLabs reports a key with no credit left as 401 quota_exceeded.
-          if (status === 401 && body.includes('quota_exceeded'))
+          // Desktop's providerHttpErrors: a key with no credit left answers 400 or 401
+          // quota_exceeded, and one without speech-to-text permission 401 missing_permissions.
+          if ((status === 400 || status === 401) && /"status"\s*:\s*"quota_exceeded"/.test(body))
             return new ProviderExecutionError(
               'PROVIDER_QUOTA_EXCEEDED',
               `${NAME} reports a billing or quota problem for this key.`,
+              { status },
+            );
+          if (status === 401 && /"status"\s*:\s*"missing_permissions"/.test(body))
+            return new ProviderExecutionError(
+              'INVALID_CREDENTIAL',
+              `${NAME} says this key has no permission for speech to text.`,
               { status },
             );
           return undefined;
