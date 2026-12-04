@@ -182,12 +182,12 @@ class GpuBinaryManager {
     const { signal, abort } = createDownloadSignal();
     this._downloadSignal = { abort };
 
-    const tempDir = getSafeTempDir();
     let archivePath = null;
     let extractDir = null;
     let stagingDir = null;
 
     try {
+      const tempDir = getSafeTempDir();
       await fsPromises.mkdir(this.binRoot, { recursive: true });
       await cleanupStaleDownloads(this.binRoot);
 

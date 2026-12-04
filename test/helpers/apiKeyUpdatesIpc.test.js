@@ -1,3 +1,4 @@
+const { createSessionOwners } = require("./harness/sessionOwners");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -25,6 +26,7 @@ const bindings = [
   })),
 ];
 const handlers = new Map();
+const sessionOwners = createSessionOwners();
 const eventHandlers = new Map();
 const keys = new Map();
 const notifications = [];
@@ -117,6 +119,10 @@ class FakeStreaming {
     this.warmToken = null;
     return { text: "" };
   }
+  resetWarmIdleTimer(timeoutMs) {
+    this.idleTimerResets = (this.idleTimerResets || 0) + 1;
+    this.lastIdleTimeoutMs = timeoutMs;
+  }
 }
 FakeStreaming.normalizeLanguage =
   require("../../src/helpers/openaiRealtimeStreaming").normalizeLanguage;
@@ -142,7 +148,11 @@ const electron = {
     isPackaged: false,
   },
   ipcMain: {
-    handle: (name, fn) => handlers.set(name, fn),
+    handle: (name, fn) =>
+      handlers.set(
+        name,
+        sessionOwners.trusting(name, fn, () => "account")
+      ),
     on: (name, fn) => eventHandlers.set(name, fn),
     removeHandler() {},
   },
@@ -153,14 +163,15 @@ const electron = {
   },
   net: {
     // BYOK mints present the saved key; managed ones present the account session.
-    fetch: async (url, init) => ({
-      ok: true,
-      json: async () => {
-        if (url.endsWith("/api/workspaces")) return { data: [] };
-        const token = await fetchToken(init.headers.Authorization);
-        return { token, clientSecret: token, clientSecrets: [token, token] };
+    fetch: async (url, init) =>
+      sessionOwners.answer(url, init) ?? {
+        ok: true,
+        json: async () => {
+          if (url.endsWith("/api/workspaces")) return { data: [] };
+          const token = await fetchToken(init.headers.Authorization);
+          return { token, clientSecret: token, clientSecrets: [token, token] };
+        },
       },
-    }),
   },
   shell: {},
   dialog: {},
@@ -1026,6 +1037,71 @@ test("gemini: live registry IDs reach the selected connection without a prefix r
   assert.equal(result.success, true);
   assert.equal(target.geminiStreaming.currentModel, "registry-google-live");
   await invoke("gemini-streaming-stop");
+});
+
+test("assemblyai: a warmup while already warm resets the warm idle timer", async () => {
+  target.assemblyAiStreaming = null;
+  invoke("save-assemblyai-key", "A");
+  await invoke("assemblyai-streaming-warmup", { mode: "byok" });
+  assert.equal(target.assemblyAiStreaming.hasWarmConnection(), true);
+  const result = await invoke("assemblyai-streaming-warmup", {
+    mode: "byok",
+    idleTimeoutMs: 60000,
+  });
+  assert.equal(result.alreadyWarm, true);
+  assert.equal(target.assemblyAiStreaming.idleTimerResets, 1);
+  assert.equal(target.assemblyAiStreaming.lastIdleTimeoutMs, 60000);
+});
+
+test("deepgram: a warmup while already warm resets the warm idle timer", async () => {
+  target.deepgramStreaming = null;
+  invoke("save-deepgram-key", "A");
+  await invoke("deepgram-streaming-warmup", { mode: "byok" });
+  assert.equal(target.deepgramStreaming.hasWarmConnection(), true);
+  const result = await invoke("deepgram-streaming-warmup", {
+    mode: "byok",
+    idleTimeoutMs: 45000,
+  });
+  assert.equal(result.alreadyWarm, true);
+  assert.equal(target.deepgramStreaming.idleTimerResets, 1);
+  assert.equal(target.deepgramStreaming.lastIdleTimeoutMs, 45000);
+});
+
+test("corti: a warmup while already warm resets the warm idle timer", async () => {
+  target.cortiStreaming = null;
+  invoke("save-corti-client-secret", "A");
+  await invoke("corti-streaming-warmup", { mode: "byok" });
+  assert.equal(target.cortiStreaming.hasWarmConnection(), true);
+  const result = await invoke("corti-streaming-warmup", {
+    mode: "byok",
+    idleTimeoutMs: 30000,
+  });
+  assert.equal(result.alreadyWarm, true);
+  assert.equal(target.cortiStreaming.idleTimerResets, 1);
+  assert.equal(target.cortiStreaming.lastIdleTimeoutMs, 30000);
+});
+
+test("gemini: idle warm connection closes on timeout and active start cancels the timer", async () => {
+  target.geminiStreaming = null;
+  invoke("save-gemini-key", "A");
+
+  const warmRes = await invoke("gemini-streaming-warmup", { mode: "byok", idleTimeoutMs: 40 });
+  assert.equal(warmRes.success, true);
+  assert.equal(target.geminiStreaming.isConnected, true);
+
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(target.geminiStreaming.isConnected, false);
+
+  await invoke("gemini-streaming-warmup", { mode: "byok", idleTimeoutMs: 40 });
+  const startRes = await invoke("gemini-streaming-start", { mode: "byok" });
+  assert.equal(startRes.success, true);
+  assert.equal(startRes.usedWarmConnection, true);
+
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(target.geminiStreaming.isConnected, true);
+
+  await invoke("gemini-streaming-stop");
+  assert.equal(target.geminiStreaming.isConnected, false);
 });
 
 test("gemini: a warm socket never crosses between managed and BYOK", async (t) => {

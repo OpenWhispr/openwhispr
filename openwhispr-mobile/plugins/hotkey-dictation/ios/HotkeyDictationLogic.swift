@@ -4,6 +4,7 @@ import Foundation
 /// and AppGroupStorageModule.swift. The values must stay identical to theirs:
 /// the hotkey drives the keyboard's recording handshake, it doesn't have its own.
 enum HotkeyKeys {
+  static let agentRequest = "keyboard_agent_request"
   static let pendingTranscript = "keyboard_pending_transcript"
   static let pendingTranscriptJobId = "keyboard_pending_transcript_job_id"
   static let orphanedRawTranscript = "keyboard_orphaned_raw_transcript"
@@ -22,6 +23,26 @@ enum HotkeyKeys {
   /// "<pid>:<ms>", written through AppGroupStorageModule.markHotkeyJsReady once
   /// useKeyboardHandoff's recording listeners are subscribed.
   static let hotkeyJsReadyAtMs = "hotkey_js_ready_at_ms"
+}
+
+func prepareHotkeyRecording(_ defaults: UserDefaults, jobId: String, startedAt: Int) {
+  // The shared background-start listener snapshots any pending assistant request.
+  defaults.removeObject(forKey: HotkeyKeys.agentRequest)
+  defaults.set("0", forKey: HotkeyKeys.stopRequested)
+  defaults.removeObject(forKey: "keyboard_cancel_requested")
+  defaults.removeObject(forKey: HotkeyKeys.stopRequestedAtMs)
+  defaults.set("0", forKey: HotkeyKeys.recordingActive)
+  defaults.removeObject(forKey: HotkeyKeys.audioLevel)
+  defaults.removeObject(forKey: HotkeyKeys.pendingTranscript)
+  defaults.removeObject(forKey: HotkeyKeys.pendingTranscriptJobId)
+  defaults.removeObject(forKey: HotkeyKeys.orphanedRawTranscript)
+  defaults.removeObject(forKey: HotkeyKeys.orphanedRawTranscriptJobId)
+  defaults.set(jobId, forKey: HotkeyKeys.recordingJobId)
+  // The app starts on the Darwin post only for this stamp (any app can post the name).
+  defaults.set(String(startedAt), forKey: HotkeyKeys.startRequestedAtMs)
+  defaults.set("recording", forKey: HotkeyKeys.transcriptionStatus)
+  defaults.set(String(startedAt), forKey: HotkeyKeys.transcriptionStatusUpdatedAtMs)
+  defaults.removeObject(forKey: HotkeyKeys.transcriptionError)
 }
 
 enum HotkeyNotification {

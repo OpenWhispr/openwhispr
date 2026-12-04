@@ -80,6 +80,7 @@
     "settings": "Configuración...",
     "help": "Ayuda",
     "learnMore": "Más información",
+    "sendFeedback": "Enviar comentarios...",
     "file": "Archivo",
     "closeWindow": "Cerrar ventana"
   },
@@ -1762,6 +1763,10 @@
       "system": {
         "description": "Actualizaciones, almacenamiento y herramientas de desarrollo",
         "label": "Sistema"
+      },
+      "help": {
+        "label": "Obtener ayuda",
+        "description": "Informa de un problema, sugiere una idea o encuentra una respuesta."
       }
     },
     "title": "Ajustes"
@@ -2451,6 +2456,7 @@
         "modelsReady": "Modelos listos",
         "deleteModels": "Eliminar modelos"
       },
+      "fourierEnglishPilot": "Transcribe al terminar la grabación si el idioma seleccionado es inglés y el diccionario está vacío.",
       "transcriptionPreview": "Vista previa en vivo",
       "transcriptionPreviewDescription": "Mostrar transcripción en una ventana flotante antes de la corrección",
       "aec": {
@@ -4344,6 +4350,9 @@
       "internalAttendeesConfirm": "Sí, empezar",
       "recordingDisabledByOrg": "Tu organización ha desactivado la grabación de reuniones.",
       "stoppedSarvamKeyChanged": "La grabación se detuvo porque cambió la clave de API de Sarvam.",
+      "recordingInAnotherNote": "Hay una grabación en curso en otra nota. Detén esa grabación antes de iniciar una aquí.",
+      "recordingSwitched": "Se detuvo la grabación de «{{title}}» para transcribir esta reunión.",
+      "recordingSwitchedUntitled": "Se detuvo la grabación anterior para transcribir esta reunión.",
       "noteUnavailable": "Esta nota ya no está disponible, así que la grabación no se inició.",
       "stoppedAccountChanged": "La grabación se detuvo porque cerraste sesión o cambiaste de cuenta.",
       "stoppedPolicyUnresolved": "La grabación se detuvo porque no se pudieron comprobar los ajustes de tu organización.",
@@ -4896,6 +4905,8 @@
     "currentStreak": "Racha actual",
     "wordsPerMinute": "Palabras por minuto",
     "dictations": "Dictados",
+    "timeSaved": "Tiempo ahorrado",
+    "timeSavedDetail": "frente a escribir a {{wpm}} PPM",
     "allTime": "Histórico",
     "days_one": "{{count}} día",
     "days_other": "{{count}} días",
@@ -4977,8 +4988,16 @@
       "disabled": "La clasificación está desactivada",
       "leave": "Salir de las clasificaciones",
       "leavePending": "Terminaremos de sacarte de las clasificaciones cuando vuelvas a conectarte.",
-      "allTime": "Todo el tiempo",
-      "thisWeek": "Esta semana",
+      "choosePeriod": "Elige un periodo",
+      "ranges": {
+        "today": "Hoy",
+        "last_7_days": "Últimos 7 días",
+        "last_4_weeks": "Últimas 4 semanas",
+        "last_6_months": "Últimos 6 meses",
+        "month_to_date": "Mes hasta la fecha",
+        "quarter_to_date": "Trimestre hasta la fecha",
+        "all": "Todo el tiempo"
+      },
       "wpmValue": "{{count}} PPM",
       "dayValue_one": "{{count}} día",
       "dayValue_other": "{{count}} días",
@@ -5022,7 +5041,7 @@
     "dictionary": "Diccionario",
     "referral": "Obtener un mes gratis",
     "settings": "Configuración",
-    "support": "Soporte",
+    "getHelp": "Ayuda",
     "limitReached": "Límite semanal de la nube alcanzado",
     "limitReachedDescription": "Mejora a Pro o usa tu propia clave API para uso ilimitado.",
     "viewPlans": "Ver planes",
@@ -5032,6 +5051,13 @@
     "upgradeZeroRetention": "Cero retención de datos",
     "upgradeEnterpriseSecurity": "Seguridad empresarial SOC 2 Type II, HIPAA, ISO27001",
     "learnMore": "Más información",
+    "githubStar": {
+      "title": "OpenWhispr es de código abierto",
+      "body": "Si te ahorra tiempo, una estrella en GitHub ayuda a que más gente lo encuentre.",
+      "localTitle": "Tu voz se queda en este dispositivo",
+      "localBody": "OpenWhispr es de código abierto. Una estrella en GitHub ayuda a que más gente lo encuentre.",
+      "action": "Dar estrella en GitHub"
+    },
     "integrations": "Integraciones",
     "defaultUser": "Usuario",
     "accountMenu": "Cuenta: {{name}}",
@@ -5087,11 +5113,76 @@
     "localModelDownloading": "El modelo del asistente aún se está descargando. El chat se activará cuando esté listo.",
     "localModelMissing": "Elige un modelo para Chat en Configuración para chatear en este dispositivo."
   },
-  "support": {
-    "documentation": "Documentación",
-    "joinDiscord": "Unirse a Discord",
-    "contactSupport": "Contactar soporte",
-    "submitBug": "Reportar un error"
+  "help": {
+    "open": "Abrir",
+    "helpCenter": {
+      "title": "Centro de ayuda",
+      "description": "Guías y respuestas a las preguntas que más nos hacen."
+    },
+    "feedback": {
+      "title": "Enviar comentarios",
+      "problem": {
+        "tab": "Problema",
+        "title": "Informar de un problema",
+        "description": "Cuéntanos qué pasó. Una persona lee cada informe y responde por correo.",
+        "placeholder": "Qué pasó, qué esperabas y qué has probado",
+        "send": "Enviar informe",
+        "sentTitle": "Gracias, tu informe ya está con nosotros."
+      },
+      "idea": {
+        "tab": "Idea",
+        "title": "Sugerir una idea",
+        "description": "¿Qué haría más útil a OpenWhispr? Cuéntanos para qué lo usarías.",
+        "placeholder": "Qué te gustaría que hiciera OpenWhispr y en qué te ayudaría",
+        "send": "Enviar idea",
+        "sentTitle": "Gracias, tu idea ya está con nosotros."
+      },
+      "addScreenshot": "Añadir captura de pantalla",
+      "pasteHint": "o pega una en el cuadro de texto",
+      "removeScreenshot": "Quitar {{name}}",
+      "includeDiagnostics": "Incluir versión de la app, sistema operativo y resumen de configuración",
+      "diagnosticsHint": "Nos ayuda a reproducirlo. Nunca tus notas, transcripciones, audio ni claves de API.",
+      "showDetails": "Mostrar detalles",
+      "hideDetails": "Ocultar detalles",
+      "details": {
+        "appVersion": "Versión de la app",
+        "os": "Sistema",
+        "locale": "Idioma",
+        "transcription": "Conversión de voz a texto",
+        "cleanup": "Limpieza con IA",
+        "plan": "Plan"
+      },
+      "replyTo": "Te responderemos a {{email}}",
+      "sentDescription": "Una persona responderá a {{email}}, normalmente en un día laborable. Para añadir algo, responde a ese correo.",
+      "sendAnother": "Enviar otro",
+      "errors": {
+        "failed": "No pudimos enviarlo. Comprueba tu conexión e inténtalo de nuevo.",
+        "rateLimited": "Has enviado muchos comentarios hoy. Inténtalo más tarde o escribe a support@openwhispr.com.",
+        "screenshotUnreadable": "No se pudo leer esa imagen. Prueba con un PNG o JPEG.",
+        "screenshotTooLarge": "Esa captura es demasiado grande para enviarla. Prueba con una más pequeña."
+      },
+      "email": {
+        "title": "Envíanos tus comentarios por correo",
+        "description": "Inicia sesión para enviarlos desde aquí o escribe a support@openwhispr.com. La versión de la app y el sistema operativo se añaden al borrador por ti.",
+        "localOnlyDescription": "Escribe a support@openwhispr.com. La versión de la app y el sistema operativo se añaden al borrador por ti.",
+        "unverifiedDescription": "Verifica tu correo para enviarlos desde aquí o escribe a support@openwhispr.com. La versión de la app y el sistema operativo se añaden al borrador por ti.",
+        "send": "Escribir a soporte",
+        "signIn": "Iniciar sesión"
+      }
+    },
+    "community": {
+      "title": "Comunidad",
+      "github": {
+        "title": "Abrir una incidencia en GitHub",
+        "description": "Para errores técnicos con registros o pasos. Tu versión y sistema operativo ya están rellenados.",
+        "action": "Nueva incidencia"
+      },
+      "discord": {
+        "title": "Comunidad de Discord",
+        "description": "Haz preguntas y mira cómo usan OpenWhispr otras personas.",
+        "action": "Unirse a Discord"
+      }
+    }
   },
   "postMigration": {
     "title": "Te damos la bienvenida de nuevo a OpenWhispr",
@@ -5387,6 +5478,40 @@
         "saved": "He guardado mi clave de API de {{provider}}.",
         "done": "He terminado en Ajustes."
       }
+    },
+    "noteApproval": {
+      "createHeader": "¿Crear «{{title}}» en {{space}}?",
+      "updateHeader": "¿Guardar los cambios en «{{title}}»?",
+      "audienceTeam": "Todos en {{space}} pueden leer esta nota.",
+      "audienceShared": "Esta nota está compartida con otras personas.",
+      "audienceUnknown": "Es posible que otras personas puedan leer esta nota.",
+      "folder": "Carpeta: {{folder}}",
+      "newFolder": "Carpeta nueva: {{folder}}",
+      "createsFolder": "Al guardar también se crea esta carpeta.",
+      "fields": {
+        "title": "Título",
+        "content": "Notas",
+        "summary": "Resumen de IA",
+        "folder": "Carpeta"
+      },
+      "empty": "(vacío)",
+      "cleared": "Este campo se vaciará.",
+      "noChanges": "No cambia nada visible.",
+      "added": "Añadido:",
+      "removed": "Eliminado:",
+      "unchangedLines_one": "⋯ {{count}} línea sin cambios",
+      "unchangedLines_other": "⋯ {{count}} líneas sin cambios",
+      "create": "Crear",
+      "save": "Guardar",
+      "saving": "Guardando…",
+      "created": "Creada en {{space}}.",
+      "saved": "Guardado.",
+      "declinedCreate": "Cancelado. No se creó la nota.",
+      "declinedUpdate": "Cancelado. La nota no se modificó.",
+      "outdated": "No se guardó. La nota o su destino cambió.",
+      "folderCreated": "Se creó la carpeta «{{folder}}».",
+      "failed": "No se pudo guardar la nota.",
+      "notSaved": "No se guardó nada."
     }
   },
   "agentWindow": {
@@ -5483,6 +5608,7 @@
       "disconnectConfirm": "¿Desconectar {{email}}?",
       "disconnectDescription": "Ya no se grabarán notas de reuniones de este calendario.",
       "connectFailed": "Error de conexión",
+      "identityConflict": "Esta dirección ya está vinculada en este dispositivo. Elige la cuenta de Microsoft original o desconecta primero su calendario en OpenWhispr.",
       "connectFailedDescription": "Se produjo un error al conectar con Microsoft Calendar. Inténtalo de nuevo."
     },
     "appleCalendar": {
@@ -5702,6 +5828,8 @@
         "addressHint": "Separa las direcciones con comas.",
         "invalidAddress": "{{address}} no es una dirección de correo completa como nombre@ejemplo.com.",
         "invalidAddressAnnouncement": "Una de las direcciones no es una dirección de correo completa.",
+        "mixedDirectionAddress": "No se puede enviar a {{address}} desde aquí: mezcla texto de derecha a izquierda y de izquierda a derecha, por lo que podría no mostrarse tal como está escrita. Usa otra dirección.",
+        "mixedDirectionAddressAnnouncement": "Una de las direcciones mezcla texto de derecha a izquierda y de izquierda a derecha. Usa otra dirección.",
         "sendsTo": "Se envía a {{addresses}}",
         "missingTo": "Agrega al menos una dirección en Para.",
         "tooManyRecipients": "Un correo puede ir a {{max}} direcciones como máximo, entre Para y CC.",

@@ -704,13 +704,16 @@ export function useKeyboardHandoff(
       const recordingFormat = resolveKeyboardRecordingFormat(activeMode);
 
       const jobId = createKeyboardJobId();
+      const agentJob = intent === 'dictation' ? null : snapshotKeyboardAgentRequest(jobId);
+      if (intent === 'agent-recording' && !agentJob) {
+        setKeyboardStatus('agent_error', 'request_expired');
+        if (!selfHosted) void returnToHost();
+        return;
+      }
       setCurrentJobId(jobId);
       begin(jobId);
       snapshotKeyboardTone(jobId);
       snapshotKeyboardTranslation(jobId, accountForJob());
-      // Snapshot any pending keyboard_agent_request into a per-job record.
-      // Returns null (no-op) for normal dictation; idempotent per jobId.
-      snapshotKeyboardAgentRequest(jobId);
       try {
         snapshotKeyboardInferenceRoute(jobId);
       } catch {
@@ -803,8 +806,10 @@ export function useKeyboardHandoff(
       const raw = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_HANDOFF_INTENT_AT_MS);
       if (!raw) return;
       AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_HANDOFF_INTENT_AT_MS);
-      const intentAtMs = Number(raw);
-      if (!Number.isFinite(intentAtMs) || Date.now() - intentAtMs > HANDOFF_INTENT_FRESH_MS) {
+      const agent = raw.startsWith('agent:');
+      const intentAtMs = Number(agent ? raw.slice('agent:'.length) : raw);
+      const age = Date.now() - intentAtMs;
+      if (!Number.isFinite(intentAtMs) || age < 0 || age > HANDOFF_INTENT_FRESH_MS) {
         return;
       }
       markTiming('handoff_intent_fallback');
@@ -815,7 +820,9 @@ export function useKeyboardHandoff(
       const params = hostBundle
         ? `?source=keyboard-intent&hostBundle=${encodeURIComponent(hostBundle)}`
         : '?source=keyboard-intent';
-      handleUrl(`openwhispr://${KEYBOARD_DICTATION_ROUTE}${params}`);
+      handleUrl(
+        `openwhispr://${KEYBOARD_DICTATION_ROUTE}${params}${agent ? '&intent=agent-recording' : ''}`,
+      );
     };
 
     const stoppedSub = addRecordingStoppedListener(

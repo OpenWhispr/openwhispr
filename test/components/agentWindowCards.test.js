@@ -2299,7 +2299,7 @@ for (const verb of ["email", "slackPost"]) {
         );
       }
       await view.settle();
-      const field = view.host.querySelector("[data-approval-card] textarea");
+      const field = view.host.querySelector("[data-approval-card] [data-approval-field=body]");
       field.focus();
       field.setSelectionRange(4, 12); // homepage
       const edit = defer();

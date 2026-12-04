@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useSettings } from "../../hooks/useSettings";
+import { useShallow } from "zustand/react/shallow";
 import { getSettings, useSettingsStore } from "../../stores/settingsStore";
+import { usePolicyStore } from "../../stores/policyStore";
 import {
   resolvePreferredMicrophone,
   TRANSCRIPTION_AUDIO_CONSTRAINTS,
@@ -19,6 +20,7 @@ import {
 import i18n from "../../i18n";
 import { analyserRms } from "../../utils/audioLevel";
 import { subscribeAuthBoundary } from "../../lib/authRequestContext";
+import { refreshFourierOffer, savedAudioFourierAccount } from "../../helpers/fourierPilotSelection";
 
 export type VoiceDraftStatus = "idle" | "recording" | "transcribing";
 
@@ -64,7 +66,37 @@ export function useVoiceDraft({
   // The settings copy, not useAuth(): a sandboxed window (the agent window)
   // can't resolve a session, and would send Cloud users down the BYOK route.
   const isSignedIn = useSettingsStore((s) => s.isSignedIn);
-  const settings = useSettings();
+  const settings = useSettingsStore(
+    useShallow((state) => ({
+      useLocalWhisper: state.useLocalWhisper,
+      whisperModel: state.whisperModel,
+      localTranscriptionProvider: state.localTranscriptionProvider,
+      parakeetModel: state.parakeetModel,
+      cohereModel: state.cohereModel,
+      cloudTranscriptionMode: state.cloudTranscriptionMode,
+      cloudTranscriptionProvider: state.cloudTranscriptionProvider,
+      cloudTranscriptionBaseUrl: state.cloudTranscriptionBaseUrl,
+      cloudTranscriptionModel: state.cloudTranscriptionModel,
+      preferredLanguage: state.preferredLanguage,
+      transcriptionMode: state.transcriptionMode,
+      remoteTranscriptionUrl: state.remoteTranscriptionUrl,
+      remoteTranscriptionModel: state.remoteTranscriptionModel,
+      cortiEnvironment: state.cortiEnvironment,
+      cortiTenant: state.cortiTenant,
+      openaiApiKey: state.openaiApiKey,
+      groqApiKey: state.groqApiKey,
+      xaiApiKey: state.xaiApiKey,
+      mistralApiKey: state.mistralApiKey,
+      sarvamApiKey: state.sarvamApiKey,
+      geminiApiKey: state.geminiApiKey,
+      tinfoilApiKey: state.tinfoilApiKey,
+      deepgramApiKey: state.deepgramApiKey,
+      assemblyaiApiKey: state.assemblyaiApiKey,
+      elevenlabsApiKey: state.elevenlabsApiKey,
+      openrouterApiKey: state.openrouterApiKey,
+      customTranscriptionApiKey: state.customTranscriptionApiKey,
+    }))
+  );
   const {
     useLocalWhisper,
     whisperModel,
@@ -79,9 +111,9 @@ export function useVoiceDraft({
     transcriptionMode,
     remoteTranscriptionUrl,
     remoteTranscriptionModel,
+    cortiEnvironment,
+    cortiTenant,
   } = settings;
-  const cortiEnvironment = useSettingsStore((s) => s.cortiEnvironment);
-  const cortiTenant = useSettingsStore((s) => s.cortiTenant);
 
   const [status, setStatus] = useState<VoiceDraftStatus>("idle");
   const [elapsed, setElapsed] = useState(0);
@@ -197,8 +229,14 @@ export function useVoiceDraft({
       if (signal.aborted) return;
       const requestId = crypto.randomUUID();
       signal.onabort = () => void window.electronAPI.cancelUploadTranscription?.(requestId);
-      const result = await transcribeFile(tempPath, buildConfigRef.current(), false, {
+      const config = buildConfigRef.current();
+      const fourierAccount =
+        config.isOpenWhisprCloud && config.language === "en"
+          ? savedAudioFourierAccount(getSettings(), usePolicyStore.getState().accountId)
+          : undefined;
+      const result = await transcribeFile(tempPath, config, false, {
         purpose: "dictation",
+        ...(fourierAccount ? { fourierAccount, language: config.language } : {}),
         durationSeconds,
         requestId,
         signal,
@@ -271,6 +309,8 @@ export function useVoiceDraft({
       contextRef.current = context;
       analyserRef.current = analyser;
       setStatus("recording");
+      // Ready main's view of the hosted pilot before this take uploads.
+      void refreshFourierOffer(getSettings(), usePolicyStore.getState().accountId);
       return true;
     } catch (error) {
       teardownCapture();

@@ -28,6 +28,7 @@ test("signed out shows no workspace group", async () => {
     "llms",
     "privacyData",
     "system",
+    "help",
   ]);
 });
 
@@ -90,6 +91,7 @@ test("admin sees Developer last in the workspace group", async () => {
       "workspace",
       "aiModels",
       "aiModels",
+      "system",
       "system",
       "system",
     ]
@@ -219,4 +221,19 @@ test("a workspace billing target resolves to the plansBilling section", async ()
     resolveSettingsSection(`plansBilling:workspace:${BILLING_WORKSPACE_ID}`, nav),
     "plansBilling"
   );
+});
+
+test("Get help is the last system page for everyone, and old support links land on it", async () => {
+  const { buildSettingsNav, resolveSettingsSection } = await load();
+
+  for (const input of [
+    { isSignedIn: false, hasWorkspace: false, canManageSettings: false },
+    SIGNED_IN_MEMBER,
+  ]) {
+    const nav = buildSettingsNav(input);
+    assert.equal(nav.at(-1).id, "help");
+    for (const requested of ["help", "support", "feedback"]) {
+      assert.equal(resolveSettingsSection(requested, nav), "help");
+    }
+  }
 });

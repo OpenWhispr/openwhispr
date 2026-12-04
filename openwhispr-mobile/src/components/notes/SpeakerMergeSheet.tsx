@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
+import { readableColumn } from '@/components/ui/readableColumn';
 import type { Speaker } from '@/data/types';
 import { getSpeakerDisplayColor, getSpeakerDisplayName } from '@/lib/diarization/transcriptDisplay';
 
@@ -41,14 +43,19 @@ export function SpeakerMergeSheet({
   const targetName = selectedTarget
     ? getSpeakerDisplayName(selectedTarget, selectedTarget.sortOrder)
     : '';
+  const insets = useSafeAreaInsets();
   const shouldWarnUnnamedTarget =
     hasDisplayName(sourceSpeaker) && !!selectedTarget && !hasDisplayName(selectedTarget);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
-      <View className="flex-1 justify-end bg-black/30">
+      <View
+        className="flex-1 justify-end bg-black/30"
+        style={{ paddingLeft: insets.left, paddingRight: insets.right }}
+      >
         <View
           className="gap-4 rounded-t-[24px] bg-systemBackground px-5 pb-8 pt-5"
+          style={readableColumn}
           testID="speaker-merge-sheet"
         >
           <Text accessibilityRole="header" className="text-lg font-semibold text-label">

@@ -5,6 +5,7 @@ const {
   connectTimeoutError,
   tagWebSocketError,
 } = require("./streamingCloseError");
+const { WARM_IDLE_TIMEOUT_MS, WarmConnectionIdleTimer } = require("./warmConnectionIdleTimer");
 
 const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 30000;
@@ -14,7 +15,7 @@ const KEEPALIVE_INTERVAL_MS = 15000;
 // Corti's WSS transport: OAuth token in the query, a JSON config message after
 // open, then raw PCM frames. Mirrors the AssemblyAI/Deepgram streaming classes.
 class CortiStreaming {
-  constructor() {
+  constructor(options = {}) {
     this.ws = null;
     this.sessionId = null;
     this.isConnected = false;
@@ -45,6 +46,14 @@ class CortiStreaming {
     this.warmSessionId = null;
     this.warmSessionStartedAt = null;
     this.keepAliveInterval = null;
+    this.warmIdleTimeoutMs = options?.warmIdleTimeoutMs ?? WARM_IDLE_TIMEOUT_MS;
+    this._warmIdle = new WarmConnectionIdleTimer({
+      defaultTimeoutMs: this.warmIdleTimeoutMs,
+      onTimeout: () => {
+        debugLogger.debug("Corti warm connection idle timeout reached, closing connection");
+        this.cleanupWarmConnection();
+      },
+    });
   }
 
   buildWebSocketUrl(options) {
@@ -201,6 +210,24 @@ class CortiStreaming {
     }
   }
 
+  get warmIdleTimer() {
+    return this._warmIdle.timer;
+  }
+
+  startWarmIdleTimer(timeoutMs) {
+    this._warmIdle.start(timeoutMs);
+  }
+
+  stopWarmIdleTimer() {
+    this._warmIdle.stop();
+  }
+
+  resetWarmIdleTimer(timeoutMs) {
+    if (this.hasWarmConnection()) {
+      this._warmIdle.start(timeoutMs);
+    }
+  }
+
   // Pre-open the socket and finish the config handshake before recording, so the
   // first words aren't lost waiting for CONFIG_ACCEPTED. Mirrors Deepgram/AssemblyAI.
   async warmup(options = {}) {
@@ -209,6 +236,9 @@ class CortiStreaming {
       throw new Error("Corti warmup requires token, environment, and tenant");
     }
     if (this.warmConnection) {
+      if (this.warmConnectionReady) {
+        this.resetWarmIdleTimer(options.idleTimeoutMs);
+      }
       debugLogger.debug(
         this.warmConnectionReady
           ? "Corti connection already warm"
@@ -257,6 +287,7 @@ class CortiStreaming {
           this.warmSessionId = message.sessionId || null;
           this.warmSessionStartedAt = Date.now();
           this.startKeepAlive();
+          this.startWarmIdleTimer(options.idleTimeoutMs);
           debugLogger.debug("Corti connection warmed up", { sessionId: this.warmSessionId });
           resolve();
         }
@@ -314,6 +345,7 @@ class CortiStreaming {
     }
 
     this.stopKeepAlive();
+    this.stopWarmIdleTimer();
     this.ws = this.warmConnection;
     this.isConnected = true;
     this.configAccepted = true;
@@ -357,13 +389,15 @@ class CortiStreaming {
 
   cleanupWarmConnection() {
     this.stopKeepAlive();
+    this.stopWarmIdleTimer();
     if (this.warmConnection) {
+      const socket = this.warmConnection;
+      this.warmConnection = null;
       try {
-        this.warmConnection.close(1000);
+        socket.close(1000);
       } catch (err) {
         // Ignore close errors
       }
-      this.warmConnection = null;
     }
     this.warmConnectionReady = false;
     this.warmConnectionOptions = null;

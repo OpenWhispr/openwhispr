@@ -341,6 +341,8 @@ public class AppGroupStorageModule: Module {
         // survives a clean quit the same way it survives jetsam — the keyboard
         // can still show/insert it on reopen (≤10 min). On-launch clearing (the
         // OnCreate path) still wipes it so a stale reply is never replayed later.
+        // Fresh one-shot request/action keys are kept on both paths: a keyboard
+        // tap racing this teardown relaunches the app, which then consumes them.
         self.initializeSharedState(preserveAgentResult: true)
         self.logMarker("onDestroy.dispatchedCleanup")
       }
@@ -367,14 +369,17 @@ public class AppGroupStorageModule: Module {
     // Hotkey dictation (plugins/hotkey-dictation): a fresh process has no JS
     // listeners yet, so a ready stamp from a previous process must not survive.
     defaults.removeObject(forKey: hotkeyJsReadyAtMsKey)
-    // Agent one-shot / per-job keys: cleared on every launch so stale requests
-    // from a previous session are never replayed. Config-mirror keys
-    // (keyboard_agent_enabled / applicable / name / share_context) are NOT
-    // cleared — they persist like the tone mirror keys.
-    defaults.removeObject(forKey: agentRequestKey)
+    // Agent per-job key: cleared on every launch so a job from a previous
+    // session is never replayed. Config-mirror keys (keyboard_agent_enabled /
+    // applicable / name / share_context) are NOT cleared — they persist like
+    // the tone mirror keys.
     defaults.removeObject(forKey: agentJobKey)
-    defaults.removeObject(forKey: agentActionKey)
-    defaults.removeObject(forKey: agentActionAtMsKey)
+    // Agent one-shot keys (request + regenerate action): only stale ones are
+    // cleared. The keyboard writes them and then opens the app, so when that
+    // tap cold-launches us they are the very thing this launch must consume;
+    // wiping them here turned an assistant tap from a dead app into a plain
+    // dictation. JS consumes fresh ones and enforces the same TTL itself.
+    clearStaleAgentOneShots(defaults)
     // The RESULT key holds a generated-but-not-yet-inserted reply. On graceful
     // termination keep it so the keyboard can still insert it on reopen (matches
     // its jetsam survival); on launch it's always cleared so it can't be replayed.
@@ -382,6 +387,35 @@ public class AppGroupStorageModule: Module {
       defaults.removeObject(forKey: agentResultKey)
     }
     defaults.synchronize()
+  }
+
+  // Mirrors FRESH_REQUEST_TTL_MS in src/lib/keyboardAgentSync.ts.
+  private static let agentOneShotFreshMs: Double = 15_000
+
+  private func clearStaleAgentOneShots(_ defaults: UserDefaults) {
+    let nowMs = Date().timeIntervalSince1970 * 1000
+    func isFresh(_ atMs: Double?) -> Bool {
+      guard let atMs = atMs, atMs > 0, atMs <= nowMs else { return false }
+      return nowMs - atMs <= Self.agentOneShotFreshMs
+    }
+
+    // Request: the timestamp lives inside the JSON payload (requestedAtMs).
+    var requestAtMs: Double?
+    if let raw = defaults.string(forKey: agentRequestKey),
+       let data = raw.data(using: .utf8),
+       let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+      requestAtMs = (payload["requestedAtMs"] as? NSNumber)?.doubleValue
+    }
+    if !isFresh(requestAtMs) {
+      defaults.removeObject(forKey: agentRequestKey)
+    }
+
+    // Action: the timestamp is the epoch-ms twin key, written as a string.
+    let actionAtMs = defaults.string(forKey: agentActionAtMsKey).flatMap { Double($0) }
+    if !isFresh(actionAtMs) {
+      defaults.removeObject(forKey: agentActionKey)
+      defaults.removeObject(forKey: agentActionAtMsKey)
+    }
   }
 
   private func setSharedRecordingState(

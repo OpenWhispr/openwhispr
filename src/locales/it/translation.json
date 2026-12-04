@@ -80,6 +80,7 @@
     "settings": "Impostazioni...",
     "help": "Aiuto",
     "learnMore": "Scopri di più",
+    "sendFeedback": "Invia feedback...",
     "file": "File",
     "closeWindow": "Chiudi finestra"
   },
@@ -1710,6 +1711,10 @@
       "system": {
         "description": "Aggiornamenti, archiviazione e strumenti di sviluppo",
         "label": "Sistema"
+      },
+      "help": {
+        "label": "Ottieni aiuto",
+        "description": "Segnala un problema, suggerisci un'idea o trova una risposta."
       }
     },
     "title": "Impostazioni"
@@ -2399,6 +2404,7 @@
         "modelsReady": "Modelli pronti",
         "deleteModels": "Elimina modelli"
       },
+      "fourierEnglishPilot": "Trascrive al termine della registrazione se la lingua selezionata è l’inglese e il dizionario è vuoto.",
       "transcriptionPreview": "Anteprima dal vivo",
       "transcriptionPreviewDescription": "Mostra la trascrizione in una finestra flottante prima della correzione",
       "aec": {
@@ -4292,6 +4298,9 @@
       "internalAttendeesConfirm": "Sì, avvia",
       "recordingDisabledByOrg": "La registrazione delle riunioni è disattivata dalla tua organizzazione.",
       "stoppedSarvamKeyChanged": "La registrazione è stata interrotta perché la chiave API di Sarvam è cambiata.",
+      "recordingInAnotherNote": "È in corso una registrazione in un’altra nota. Interrompila prima di avviarne una qui.",
+      "recordingSwitched": "Registrazione di “{{title}}” interrotta per trascrivere questa riunione.",
+      "recordingSwitchedUntitled": "Registrazione precedente interrotta per trascrivere questa riunione.",
       "noteUnavailable": "Questa nota non è più disponibile, quindi la registrazione non è stata avviata.",
       "stoppedAccountChanged": "La registrazione si è interrotta perché sei uscito dall'account o hai cambiato account.",
       "stoppedPolicyUnresolved": "La registrazione si è interrotta perché non è stato possibile verificare le impostazioni della tua organizzazione.",
@@ -4844,6 +4853,8 @@
     "currentStreak": "Serie attuale",
     "wordsPerMinute": "Parole al minuto",
     "dictations": "Dettature",
+    "timeSaved": "Tempo risparmiato",
+    "timeSavedDetail": "rispetto alla digitazione a {{wpm}} PPM",
     "allTime": "Da sempre",
     "days_one": "{{count}} giorno",
     "days_other": "{{count}} giorni",
@@ -4925,8 +4936,16 @@
       "disabled": "La classifica è disattivata",
       "leave": "Esci dalle classifiche",
       "leavePending": "Completeremo l'uscita dalle classifiche quando tornerai online.",
-      "allTime": "Da sempre",
-      "thisWeek": "Questa settimana",
+      "choosePeriod": "Scegli un periodo",
+      "ranges": {
+        "today": "Oggi",
+        "last_7_days": "Ultimi 7 giorni",
+        "last_4_weeks": "Ultime 4 settimane",
+        "last_6_months": "Ultimi 6 mesi",
+        "month_to_date": "Mese corrente",
+        "quarter_to_date": "Trimestre corrente",
+        "all": "Da sempre"
+      },
       "wpmValue": "{{count}} PPM",
       "dayValue_one": "{{count}} giorno",
       "dayValue_other": "{{count}} giorni",
@@ -4970,7 +4989,7 @@
     "dictionary": "Dizionario",
     "referral": "Ottieni un mese gratis",
     "settings": "Impostazioni",
-    "support": "Assistenza",
+    "getHelp": "Aiuto",
     "limitReached": "Limite cloud settimanale raggiunto",
     "limitReachedDescription": "Passa a Pro o usa la tua chiave API per un uso illimitato.",
     "viewPlans": "Vedi i piani",
@@ -4980,6 +4999,13 @@
     "upgradeZeroRetention": "Zero conservazione dei dati",
     "upgradeEnterpriseSecurity": "Sicurezza enterprise SOC 2 Type II, HIPAA, ISO27001",
     "learnMore": "Scopri di più",
+    "githubStar": {
+      "title": "OpenWhispr è open source",
+      "body": "Se ti fa risparmiare tempo, una stella su GitHub aiuta più persone a trovarlo.",
+      "localTitle": "La tua voce resta su questo dispositivo",
+      "localBody": "OpenWhispr è open source. Una stella su GitHub aiuta più persone a trovarlo.",
+      "action": "Metti una stella su GitHub"
+    },
     "integrations": "Integrazioni",
     "defaultUser": "Utente",
     "accountMenu": "Account: {{name}}",
@@ -5035,11 +5061,76 @@
     "localModelDownloading": "Il modello dell’assistente è ancora in download. La chat si attiverà quando sarà pronto.",
     "localModelMissing": "Scegli un modello per Chat nelle Impostazioni per chattare su questo dispositivo."
   },
-  "support": {
-    "documentation": "Documentazione",
-    "joinDiscord": "Unisciti a Discord",
-    "contactSupport": "Contatta il supporto",
-    "submitBug": "Segnala un bug"
+  "help": {
+    "open": "Apri",
+    "helpCenter": {
+      "title": "Centro assistenza",
+      "description": "Guide e risposte alle domande che ci fanno più spesso."
+    },
+    "feedback": {
+      "title": "Invia feedback",
+      "problem": {
+        "tab": "Problema",
+        "title": "Segnala un problema",
+        "description": "Raccontaci cosa è successo. Una persona legge ogni segnalazione e risponde via e-mail.",
+        "placeholder": "Cosa è successo, cosa ti aspettavi e cosa hai provato",
+        "send": "Invia segnalazione",
+        "sentTitle": "Grazie, la tua segnalazione è arrivata."
+      },
+      "idea": {
+        "tab": "Idea",
+        "title": "Suggerisci un'idea",
+        "description": "Cosa renderebbe OpenWhispr più utile? Raccontaci per cosa lo useresti.",
+        "placeholder": "Cosa vorresti che facesse OpenWhispr e in cosa ti aiuterebbe",
+        "send": "Invia idea",
+        "sentTitle": "Grazie, la tua idea è arrivata."
+      },
+      "addScreenshot": "Aggiungi screenshot",
+      "pasteHint": "oppure incollane uno nella casella di testo",
+      "removeScreenshot": "Rimuovi {{name}}",
+      "includeDiagnostics": "Includi versione dell'app, sistema operativo e riepilogo della configurazione",
+      "diagnosticsHint": "Ci aiuta a riprodurlo. Mai le tue note, trascrizioni, audio o chiavi API.",
+      "showDetails": "Mostra dettagli",
+      "hideDetails": "Nascondi dettagli",
+      "details": {
+        "appVersion": "Versione dell'app",
+        "os": "Sistema",
+        "locale": "Lingua",
+        "transcription": "Riconoscimento vocale",
+        "cleanup": "Pulizia con IA",
+        "plan": "Piano"
+      },
+      "replyTo": "Ti risponderemo a {{email}}",
+      "sentDescription": "Una persona risponderà a {{email}}, di solito entro un giorno lavorativo. Per aggiungere qualcosa, rispondi a quell'e-mail.",
+      "sendAnother": "Inviane un altro",
+      "errors": {
+        "failed": "Non siamo riusciti a inviarlo. Controlla la connessione e riprova.",
+        "rateLimited": "Oggi hai inviato molti feedback. Riprova più tardi oppure scrivi a support@openwhispr.com.",
+        "screenshotUnreadable": "Non è stato possibile leggere l'immagine. Prova con un PNG o JPEG.",
+        "screenshotTooLarge": "Questo screenshot è troppo grande per essere inviato. Provane uno più piccolo."
+      },
+      "email": {
+        "title": "Scrivici il tuo feedback via e-mail",
+        "description": "Accedi per inviarlo da qui, oppure scrivi a support@openwhispr.com. Versione dell'app e sistema operativo vengono inseriti nella bozza per te.",
+        "localOnlyDescription": "Scrivi a support@openwhispr.com. Versione dell'app e sistema operativo vengono inseriti nella bozza per te.",
+        "unverifiedDescription": "Verifica il tuo indirizzo email per inviarlo da qui, oppure scrivi a support@openwhispr.com. Versione dell'app e sistema operativo vengono inseriti nella bozza per te.",
+        "send": "Scrivi all'assistenza",
+        "signIn": "Accedi"
+      }
+    },
+    "community": {
+      "title": "Community",
+      "github": {
+        "title": "Apri una issue su GitHub",
+        "description": "Per bug tecnici con log o passaggi. Versione e sistema operativo sono già compilati.",
+        "action": "Nuova issue"
+      },
+      "discord": {
+        "title": "Community su Discord",
+        "description": "Fai domande e scopri come usano OpenWhispr le altre persone.",
+        "action": "Unisciti a Discord"
+      }
+    }
   },
   "postMigration": {
     "title": "Bentornato su OpenWhispr",
@@ -5335,6 +5426,40 @@
         "saved": "Ho salvato la mia chiave API di {{provider}}.",
         "done": "Ho finito nelle impostazioni."
       }
+    },
+    "noteApproval": {
+      "createHeader": "Creare “{{title}}” in {{space}}?",
+      "updateHeader": "Salvare le modifiche a “{{title}}”?",
+      "audienceTeam": "Tutti in {{space}} possono leggere questa nota.",
+      "audienceShared": "Questa nota è condivisa con altre persone.",
+      "audienceUnknown": "Altre persone potrebbero leggere questa nota.",
+      "folder": "Cartella: {{folder}}",
+      "newFolder": "Nuova cartella: {{folder}}",
+      "createsFolder": "Il salvataggio crea anche questa cartella.",
+      "fields": {
+        "title": "Titolo",
+        "content": "Note",
+        "summary": "Riepilogo IA",
+        "folder": "Cartella"
+      },
+      "empty": "(vuoto)",
+      "cleared": "Questo campo verrà svuotato.",
+      "noChanges": "Nessuna modifica visibile.",
+      "added": "Aggiunto:",
+      "removed": "Rimosso:",
+      "unchangedLines_one": "⋯ {{count}} riga invariata",
+      "unchangedLines_other": "⋯ {{count}} righe invariate",
+      "create": "Crea",
+      "save": "Salva",
+      "saving": "Salvataggio…",
+      "created": "Creata in {{space}}.",
+      "saved": "Salvato.",
+      "declinedCreate": "Annullato. La nota non è stata creata.",
+      "declinedUpdate": "Annullato. La nota non è stata modificata.",
+      "outdated": "Non salvato. La nota o la sua destinazione è cambiata.",
+      "folderCreated": "La cartella «{{folder}}» è stata creata.",
+      "failed": "Impossibile salvare la nota.",
+      "notSaved": "Non è stato salvato nulla."
     }
   },
   "agentWindow": {
@@ -5431,6 +5556,7 @@
       "disconnectConfirm": "Disconnettere {{email}}?",
       "disconnectDescription": "Le note delle riunioni non saranno più registrate da questo calendario.",
       "connectFailed": "Connessione non riuscita",
+      "identityConflict": "Questo indirizzo è già collegato su questo dispositivo. Scegli l’account Microsoft originale o scollega prima il suo calendario in OpenWhispr.",
       "connectFailedDescription": "Si è verificato un errore durante la connessione a Microsoft Calendar. Riprova."
     },
     "appleCalendar": {
@@ -5650,6 +5776,8 @@
         "addressHint": "Separa gli indirizzi con una virgola.",
         "invalidAddress": "{{address}} non è un indirizzo email completo come nome@esempio.com.",
         "invalidAddressAnnouncement": "Uno degli indirizzi non è un indirizzo email completo.",
+        "mixedDirectionAddress": "Impossibile inviare a {{address}} da qui: mescola testo da destra a sinistra e da sinistra a destra, quindi potrebbe non apparire come è scritto. Usa un altro indirizzo.",
+        "mixedDirectionAddressAnnouncement": "Uno degli indirizzi mescola testo da destra a sinistra e da sinistra a destra. Usa un altro indirizzo.",
         "sendsTo": "Invio a {{addresses}}",
         "missingTo": "Aggiungi almeno un indirizzo in A.",
         "tooManyRecipients": "Un'email può andare al massimo a {{max}} indirizzi, tra A e Cc.",

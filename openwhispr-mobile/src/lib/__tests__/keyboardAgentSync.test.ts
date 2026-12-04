@@ -44,6 +44,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 
 let mockAppStateListener: ((state: string) => void) | undefined;
 jest.mock('react-native', () => ({
+  Platform: require('./reactNativePlatformMock').mockIosPlatform,
   AppState: {
     addEventListener: (_type: string, listener: (state: string) => void) => {
       mockAppStateListener = listener;
@@ -249,8 +250,8 @@ describe('snapshotKeyboardAgentRequest', () => {
     expect(store.keyboard_agent_request).toBeUndefined();
   });
 
-  it('returns null and clears a stale request (>15s old)', () => {
-    const oldMs = Date.now() - 16_000;
+  it.each([-16_000, 60_000])('drops a request with timestamp offset %i ms', (offset) => {
+    const oldMs = Date.now() + offset;
     store.keyboard_agent_request = JSON.stringify({
       kind: 'compose',
       requestedAtMs: oldMs,
@@ -259,6 +260,16 @@ describe('snapshotKeyboardAgentRequest', () => {
     const result = snapshotKeyboardAgentRequest('job-1');
     expect(result).toBeNull();
     expect(store.keyboard_agent_request).toBeUndefined();
+  });
+
+  // Native launch no longer wipes the request key (it keeps fresh requests so a
+  // cold-launching keyboard tap survives), so these JS checks are the backstop.
+  it('returns null and clears a request with no requestedAtMs', () => {
+    store.keyboard_agent_request = JSON.stringify({ kind: 'compose' });
+
+    expect(snapshotKeyboardAgentRequest('job-1')).toBeNull();
+    expect(store.keyboard_agent_request).toBeUndefined();
+    expect(store.keyboard_agent_job).toBeUndefined();
   });
 
   it('consumes a fresh compose request: new sessionId, job written, request cleared', () => {
@@ -572,8 +583,8 @@ describe('consumeKeyboardAgentAction', () => {
     expect(store.keyboard_agent_action_at_ms).toBeUndefined();
   });
 
-  it('drops and clears a stale action (>15s per the at-ms twin)', () => {
-    const oldMs = Date.now() - 16_000;
+  it.each([-16_000, 60_000])('drops a action with timestamp offset %i ms', (offset) => {
+    const oldMs = Date.now() + offset;
     store.keyboard_agent_action = JSON.stringify({
       type: 'regenerate',
       sessionId: 'sess-1',
@@ -585,6 +596,18 @@ describe('consumeKeyboardAgentAction', () => {
     expect(consumeKeyboardAgentAction()).toBeNull();
     expect(store.keyboard_agent_action).toBeUndefined();
     expect(store.keyboard_agent_action_at_ms).toBeUndefined();
+  });
+
+  it('drops and clears an action whose at-ms twin is missing', () => {
+    store.keyboard_agent_action = JSON.stringify({
+      type: 'regenerate',
+      sessionId: 'sess-1',
+      requestId: 'req-1',
+      atMs: Date.now(),
+    });
+
+    expect(consumeKeyboardAgentAction()).toBeNull();
+    expect(store.keyboard_agent_action).toBeUndefined();
   });
 
   it('drops and clears an invalid JSON action', () => {

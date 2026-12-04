@@ -145,6 +145,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "meeting-start-refused",
     (callback) => (_event, code) => callback(code)
   ),
+  onMeetingRecordingSwitched: registerListener(
+    "meeting-recording-switched",
+    (callback) => (_event, stoppedTitle) => callback(stoppedTitle)
+  ),
   onStartDictation: registerListener("start-dictation", (callback) => () => callback()),
   onStopDictation: registerListener("stop-dictation", (callback) => () => callback()),
   onPrepareDictation: registerListener("prepare-dictation", (callback) => () => callback()),
@@ -664,10 +668,15 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("meeting-note-opened-without-recording", id),
   meetingNoteClosed: (id) => ipcRenderer.invoke("meeting-note-closed", id),
   getPlatform: () => process.platform,
+  getSystemInfo: () => ({
+    platform: process.platform,
+    arch: process.arch,
+    osVersion: process.getSystemVersion(),
+  }),
 
   // Cleanup function
-  cleanupApp: () => ipcRenderer.invoke("cleanup-app"),
-  relaunchApp: () => ipcRenderer.invoke("relaunch-app"),
+  cleanupApp: (expectedGeneration) => ipcRenderer.invoke("cleanup-app", expectedGeneration),
+  relaunchApp: (expectedGeneration) => ipcRenderer.invoke("relaunch-app", expectedGeneration),
   updateHotkey: (hotkey) => ipcRenderer.invoke("update-hotkey", hotkey),
   setHotkeyListeningMode: (enabled) => ipcRenderer.invoke("set-hotkey-listening-mode", enabled),
   getHotkeyModeInfo: (hotkey) => ipcRenderer.invoke("get-hotkey-mode-info", hotkey),
@@ -710,6 +719,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getPostMigrationState: () => ipcRenderer.invoke("get-post-migration-state"),
   getOAuthProtocolRegistered: () => ipcRenderer.invoke("get-oauth-protocol-registered"),
   getOAuthProtocol: () => ipcRenderer.invoke("get-oauth-protocol"),
+  beginDesktopOAuthSignIn: () => ipcRenderer.invoke("auth-begin-oauth-signin"),
   markBundleMigrated: () => ipcRenderer.invoke("mark-bundle-migrated"),
   markBundleMigrationDismissed: () => ipcRenderer.invoke("mark-bundle-migration-dismissed"),
   getUpdateStatus: () => ipcRenderer.invoke("get-update-status"),
@@ -935,7 +945,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   resumeMediaPlayback: () => ipcRenderer.invoke("resume-media-playback"),
   getModelCacheRoot: () => ipcRenderer.invoke("get-model-cache-root"),
   openWhisperModelsFolder: () => ipcRenderer.invoke("open-whisper-models-folder"),
-  authClearSession: () => ipcRenderer.invoke("auth-clear-session"),
+  authClearSession: (expectedGeneration) =>
+    ipcRenderer.invoke("auth-clear-session", expectedGeneration),
   authGetToken: () => ipcRenderer.invoke("auth-get-token"),
   authGetTokenState: () => ipcRenderer.invoke("auth-get-token-state"),
   authSetToken: (token, expectedGeneration) =>
@@ -1250,8 +1261,15 @@ contextBridge.exposeInMainWorld("electronAPI", {
   ),
 
   // Settings shortcut (Cmd+, / Ctrl+,)
-  onShowSettings: registerListener("show-settings", (callback) => () => callback()),
-  getPendingSettingsSection: () => ipcRenderer.invoke("get-pending-settings-section"),
+  onShowSettings: registerListener(
+    "show-settings",
+    (callback) => (_event, request) => callback(request)
+  ),
+  getSettingsDocumentId: () => ipcRenderer.invoke("settings-document-id"),
+  setSettingsHostReady: (hostId, ready, documentId) =>
+    ipcRenderer.send("settings-host-ready", hostId, ready, documentId),
+  acknowledgeSettingsOpen: (hostId, requestId) =>
+    ipcRenderer.send("settings-open-consumed", hostId, requestId),
 
   // Accessibility permission events (macOS)
   onAccessibilityMissing: (callback) => {
@@ -1568,6 +1586,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getPendingTranscriptions: () => ipcRenderer.invoke("db-get-pending-transcriptions"),
   getTranscriptionByClientId: (clientId) =>
     ipcRenderer.invoke("db-get-transcription-by-client-id", clientId),
+  getTranscriptionByCloudId: (cloudId) =>
+    ipcRenderer.invoke("db-get-transcription-by-cloud-id", cloudId),
   upsertTranscriptionFromCloud: (cloudTranscription, expectedAuthGeneration) =>
     ipcRenderer.invoke(
       "db-upsert-transcription-from-cloud",
@@ -1633,8 +1653,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("db-shared-dictionary-apply-hides", workspaceId, change),
   replaceSharedDictionaryHides: (workspaceId, hidden) =>
     ipcRenderer.invoke("db-shared-dictionary-replace-hides", workspaceId, hidden),
-  clearSharedDictionary: (workspaceId) =>
-    ipcRenderer.invoke("db-shared-dictionary-clear", workspaceId),
+  clearSharedDictionary: (workspaceId, expectedGeneration) =>
+    ipcRenderer.invoke("db-shared-dictionary-clear", workspaceId, expectedGeneration),
   pruneSharedDictionary: (keepWorkspaceIds) =>
     ipcRenderer.invoke("db-shared-dictionary-prune", keepWorkspaceIds),
   setSharedDictionaryHints: (promptHints, hotwordHints) =>
@@ -1780,6 +1800,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   ),
   onMeetingAutoEndRequested: registerListener(
     "meeting-auto-end-requested",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingStopRequested: registerListener(
+    "meeting-stop-requested",
     (callback) => (_event, data) => callback(data)
   ),
   getMeetingNotificationDestination: () =>

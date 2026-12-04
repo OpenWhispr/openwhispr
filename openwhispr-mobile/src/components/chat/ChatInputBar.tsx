@@ -1,11 +1,12 @@
 import { useRef } from 'react';
-import { View, type TextInput } from 'react-native';
+import { View, type TextInputInstance } from 'react-native';
 import type { ChatVoiceInput } from '@/hooks/useChatVoiceInput';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { NO_SPEECH_ERROR_MESSAGE } from '@/lib/permissions';
 import { safeHaptics } from '@/lib/utils';
 import { ChatComposer } from './ChatComposer';
 import { ChatComposerNotice } from './ChatComposerNotice';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 const COMPOSER_KEYBOARD_GAP = 10;
 // The listening mic and Stop share a spot, so a double tap on the mic would stop the question it
@@ -38,7 +39,7 @@ interface ChatInputBarProps {
   accessory?: React.ReactNode;
   /** A line above the composer, e.g. naming the chat that's working. */
   notice?: React.ReactNode;
-  inputRef?: React.Ref<TextInput>;
+  inputRef?: React.Ref<TextInputInstance>;
 }
 
 /** The composer, which also listens to a spoken question, kept above the keyboard. */
@@ -84,10 +85,13 @@ export function ChatInputBar({
   return (
     <View
       className="px-4 pt-2"
-      style={{
-        paddingBottom:
-          keyboardHeight > 0 ? keyboardHeight + COMPOSER_KEYBOARD_GAP : restingBottomPadding,
-      }}
+      style={[
+        readableColumn,
+        {
+          paddingBottom:
+            keyboardHeight > 0 ? keyboardHeight + COMPOSER_KEYBOARD_GAP : restingBottomPadding,
+        },
+      ]}
     >
       {accessory}
       {notice ??

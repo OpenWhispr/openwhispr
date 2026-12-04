@@ -1,3 +1,7 @@
+// Record the shell's VITE_AUTH_URL before any .env file is loaded into process.env,
+// so main resolves the auth server in Vite's order (shell first, then the files).
+require("./src/helpers/authSessionUrl").captureShellEnv(process.env);
+
 // Chromium picks the display backend before JS runs, so appendSwitch is too
 // late — the flag has to come from a relaunch.
 const { XWAYLAND_FLAG, shouldForceXWayland } = require("./src/helpers/xwayland");
@@ -563,9 +567,13 @@ function initializeCoreManagers() {
       env: process.env,
       openExternal: (url) => require("./src/helpers/externalUrlOpener").openExternalUrl(url),
       writeClipboard: (text, webContents) => clipboardManager.writeClipboard(text, webContents),
-      // Read only when revoking a Gmail login on the calendar's Google project;
-      // the calendar manager is created below.
-      getGoogleCalendarAccounts: () => googleCalendarManager?.getAccounts() ?? [],
+      // Read only when revoking a Gmail login on the calendar's Google project.
+      // Every OpenWhispr account's calendar logins count, not just the signed-in
+      // one's: the grant is the Google user's.
+      getGoogleCalendarAccounts: () =>
+        (databaseManager?.getAllGoogleTokens() ?? []).map((login) => ({
+          email: login.google_email,
+        })),
       broadcast: broadcastToWindows,
       notifyStatusChanged: () => void connectorManager?.notifyStatusChanged(),
     }),
@@ -891,8 +899,6 @@ app.on("open-url", (event, url) => {
   }
 
   void handleOAuthDeepLink(url);
-
-  windowManager?.showControlPanel();
 });
 
 const pendingAffiliateDeepLinks = [];
@@ -1069,18 +1075,7 @@ function handleInvitationDeepLink(deepLinkUrl) {
 }
 
 function resolveAuthUrl() {
-  const fs = require("fs");
-  const envPath = path.join(__dirname, "src", "dist", "runtime-env.json");
-  let runtimeEnv = {};
-  try {
-    if (fs.existsSync(envPath)) runtimeEnv = JSON.parse(fs.readFileSync(envPath, "utf8"));
-  } catch {}
-  return (
-    process.env.AUTH_URL ||
-    process.env.VITE_AUTH_URL ||
-    runtimeEnv.VITE_AUTH_URL ||
-    "https://auth.openwhispr.com"
-  );
+  return require("./src/helpers/authSessionUrl").getRendererAuthUrl({ appRoot: __dirname });
 }
 
 function getOauthCookieName() {
@@ -1093,7 +1088,8 @@ function getOauthCookieName() {
 // for the raw session.token the bearer plugin expects.
 async function exchangeSignedTokenForRawBearer(signedToken) {
   try {
-    const res = await net.fetch(`${resolveAuthUrl()}/api/auth/get-session`, {
+    const { getSessionUrl } = require("./src/helpers/authSessionUrl");
+    const res = await net.fetch(getSessionUrl(resolveAuthUrl()), {
       headers: { Cookie: `${getOauthCookieName()}=${signedToken}` },
       signal: AbortSignal.timeout(5000),
       useSessionCookies: false,
@@ -1129,7 +1125,7 @@ async function migrateCookieToBearerToken() {
     const rawToken = await exchangeSignedTokenForRawBearer(cookies[0].value);
     if (!rawToken) return;
 
-    tokenStore.set(rawToken);
+    if (!tokenStore.set(rawToken).success) return;
     await session.defaultSession.cookies.remove(authUrl, cookieName);
     if (debugLogger) debugLogger.debug("Migrated cookie to bearer token");
   } catch (err) {
@@ -1144,11 +1140,11 @@ async function migrateCookieToBearerToken() {
 // Persist the bearer token and reload the control panel so the renderer's
 // authClient sends `Authorization: Bearer <token>` on its next request.
 async function applySessionTokenAndRefresh(token) {
-  if (!token) return;
-  if (!isLiveWindow(windowManager?.controlPanelWindow)) return;
+  if (!token) return false;
+  if (!isLiveWindow(windowManager?.controlPanelWindow)) return false;
 
   const tokenStore = require("./src/helpers/tokenStore");
-  tokenStore.set(token);
+  if (!tokenStore.set(token).success) return false;
 
   const appUrl = DevServerManager.getAppUrl(true);
   if (appUrl) {
@@ -1167,20 +1163,139 @@ async function applySessionTokenAndRefresh(token) {
     });
   }
   windowManager.showControlPanel();
+  return true;
+}
+
+const oauthDeepLinkGuard = require("./src/helpers/oauthDeepLinkGuard");
+
+async function fetchSessionUser(bearerToken) {
+  try {
+    const { getSessionUrl } = require("./src/helpers/authSessionUrl");
+    const res = await net.fetch(getSessionUrl(resolveAuthUrl()), {
+      headers: { Authorization: `Bearer ${bearerToken}` },
+      signal: AbortSignal.timeout(5000),
+      useSessionCookies: false,
+    });
+    if (res.status === 401 || res.status === 403) {
+      return { status: "invalid" };
+    }
+    if (!res.ok) {
+      return { status: "error" };
+    }
+    const data = await res.json();
+    if (!data?.user?.id) {
+      return { status: "invalid" };
+    }
+    return {
+      status: "valid",
+      user: { id: String(data.user.id), email: data.user.email || null },
+    };
+  } catch (err) {
+    if (debugLogger) {
+      debugLogger.warn("OAuth session check failed", { error: err?.message });
+    }
+    return { status: "error" };
+  }
+}
+
+async function confirmAccountSwitch({ currentEmail, incomingEmail }) {
+  const parent = isLiveWindow(windowManager?.controlPanelWindow)
+    ? windowManager.controlPanelWindow
+    : undefined;
+  const detail =
+    currentEmail && incomingEmail
+      ? `You are signed in as ${currentEmail}. Continuing will sign in as ${incomingEmail} and sync new notes and dictations to that account.`
+      : incomingEmail
+        ? `Continuing will replace your current session with ${incomingEmail} and sync new notes and dictations to that account.`
+        : "Continuing will replace your current signed-in session and sync new notes and dictations to the new account.";
+  const options = {
+    type: "warning",
+    buttons: ["Cancel", "Switch account"],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+    title: "Switch OpenWhispr account?",
+    message: "Replace your current OpenWhispr session?",
+    detail,
+  };
+  const { response } = parent
+    ? await dialog.showMessageBox(parent, options)
+    : await dialog.showMessageBox(options);
+  return response === 1;
+}
+
+async function completeDesktopOAuthSignIn({ bearerToken, signedToken, state, source }) {
+  const check = oauthDeepLinkGuard.validateCallback({ state });
+  if (!check.ok) {
+    if (debugLogger) {
+      debugLogger.warn("Rejected OAuth callback", { source, reason: check.reason });
+    }
+    return { accepted: false, reason: check.reason };
+  }
+
+  let rawToken = bearerToken || null;
+  if (!rawToken && signedToken) {
+    rawToken = await exchangeSignedTokenForRawBearer(signedToken);
+  }
+  if (!rawToken) {
+    return { accepted: false, reason: "invalid_token" };
+  }
+
+  const tokenStore = require("./src/helpers/tokenStore");
+  const decision = await oauthDeepLinkGuard.resolveSessionReplacement({
+    currentToken: tokenStore.get(),
+    incomingToken: rawToken,
+    fetchSessionUser,
+  });
+
+  if (decision.action === "reject") {
+    if (debugLogger) {
+      debugLogger.warn("Rejected OAuth callback token", { source, reason: decision.reason });
+    }
+    return { accepted: false, reason: decision.reason };
+  }
+
+  if (decision.action === "confirm") {
+    const confirmed = await confirmAccountSwitch(decision);
+    if (!confirmed) {
+      oauthDeepLinkGuard.consume(check.id);
+      if (debugLogger) {
+        debugLogger.info("User declined OAuth account switch", { source });
+      }
+      return { accepted: false, reason: "user_cancelled" };
+    }
+  }
+
+  if (!oauthDeepLinkGuard.consume(check.id)) {
+    return { accepted: false, reason: "already_consumed" };
+  }
+
+  if (!(await applySessionTokenAndRefresh(rawToken))) {
+    return { accepted: false, reason: "token_store_failed" };
+  }
+  return { accepted: true };
 }
 
 async function handleOAuthDeepLink(deepLinkUrl) {
   try {
-    const parsed = new URL(deepLinkUrl);
-    const bearerToken = parsed.searchParams.get("bearer_token");
-    if (bearerToken) {
-      void applySessionTokenAndRefresh(bearerToken);
+    const verdict = oauthDeepLinkGuard.validateCallbackDeepLink(deepLinkUrl, OAUTH_PROTOCOL);
+    if (verdict.kind === "noop") {
+      windowManager?.showControlPanel();
       return;
     }
-    const signedToken = parsed.searchParams.get("token");
-    if (!signedToken) return;
-    const rawToken = await exchangeSignedTokenForRawBearer(signedToken);
-    if (rawToken) void applySessionTokenAndRefresh(rawToken);
+    if (verdict.kind !== "callback") {
+      if (debugLogger) {
+        debugLogger.warn("Ignored unexpected OAuth deep link", { reason: verdict.reason });
+      }
+      return;
+    }
+    const parsed = new URL(deepLinkUrl);
+    await completeDesktopOAuthSignIn({
+      bearerToken: parsed.searchParams.get("bearer_token") || null,
+      signedToken: parsed.searchParams.get("token") || null,
+      state: verdict.state,
+      source: "deep-link",
+    });
   } catch (err) {
     if (debugLogger) debugLogger.error("Failed to handle OAuth deep link:", err);
   }
@@ -1217,8 +1332,10 @@ function parseJsonBody(req) {
   });
 }
 
-function writeCorsHeaders(res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+function writeCorsHeaders(res, allowOrigin) {
+  if (!allowOrigin) return;
+  res.setHeader("Access-Control-Allow-Origin", allowOrigin);
+  res.setHeader("Vary", "Origin");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 }
@@ -1229,7 +1346,18 @@ function startAuthBridgeServer() {
   }
 
   authBridgeServer = http.createServer(async (req, res) => {
-    writeCorsHeaders(res);
+    const bridgeCheck = oauthDeepLinkGuard.validateAuthBridgeRequest({
+      origin: req.headers.origin,
+      secFetchSite: req.headers["sec-fetch-site"],
+      authUrl: resolveAuthUrl(),
+    });
+    if (!bridgeCheck.allowed) {
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Forbidden");
+      return;
+    }
+
+    writeCorsHeaders(res, bridgeCheck.allowOrigin);
     if (req.method === "OPTIONS") {
       res.writeHead(204);
       res.end();
@@ -1243,11 +1371,17 @@ function startAuthBridgeServer() {
       return;
     }
 
-    let token = requestUrl.searchParams.get("bearer_token") || requestUrl.searchParams.get("token");
-    if (!token && req.method === "POST") {
+    let bearerToken = requestUrl.searchParams.get("bearer_token");
+    let signedToken = requestUrl.searchParams.get("token");
+    let state =
+      requestUrl.searchParams.get("desktop_state") || requestUrl.searchParams.get("state") || null;
+
+    if (!bearerToken && !signedToken && req.method === "POST") {
       try {
         const body = await parseJsonBody(req);
-        token = body?.bearer_token || body?.token || null;
+        bearerToken = body?.bearer_token || null;
+        signedToken = body?.token || null;
+        state = body?.desktop_state || body?.state || state;
       } catch (error) {
         res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
         res.end(error.message || "Invalid request");
@@ -1255,13 +1389,24 @@ function startAuthBridgeServer() {
       }
     }
 
-    if (!token) {
+    if (!bearerToken && !signedToken) {
       res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("Missing token");
       return;
     }
 
-    void applySessionTokenAndRefresh(token);
+    const result = await completeDesktopOAuthSignIn({
+      bearerToken,
+      signedToken,
+      state,
+      source: "auth-bridge",
+    });
+
+    if (!result.accepted) {
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Sign-in request was not initiated by OpenWhispr or was declined");
+      return;
+    }
 
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     res.end(
@@ -1443,11 +1588,12 @@ async function startApp() {
   });
 
   ipcMain.on("floating-icon-auto-hide-changed", (_event, enabled) => {
-    windowManager.setFloatingIconAutoHide(enabled);
-    environmentManager.saveFloatingIconAutoHide(enabled);
+    const normalized = enabled === true;
+    windowManager.setFloatingIconAutoHide(normalized);
+    environmentManager.saveFloatingIconAutoHide(normalized);
     // Relay to the floating icon window so it can react immediately
     if (windowManager.mainWindow && !windowManager.mainWindow.isDestroyed()) {
-      windowManager.mainWindow.webContents.send("floating-icon-auto-hide-changed", enabled);
+      windowManager.mainWindow.webContents.send("floating-icon-auto-hide-changed", normalized);
     }
   });
 
@@ -1457,8 +1603,11 @@ async function startApp() {
   });
 
   ipcMain.on("panel-start-position-changed", (_event, position) => {
-    windowManager.setPanelStartPosition(position);
-    environmentManager.savePanelStartPosition(position);
+    const normalized = ["bottom-right", "center", "bottom-left"].includes(position)
+      ? position
+      : "bottom-right";
+    windowManager.setPanelStartPosition(normalized);
+    environmentManager.savePanelStartPosition(normalized);
   });
 
   dockManager.init();

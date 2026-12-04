@@ -9,6 +9,7 @@
 // who never select an enterprise provider.
 
 const { isAllowedAzureEndpoint } = require("./enterpriseManagedConfig.mjs");
+const { bedrockRegion, vertexLocation } = require("./cloudRegions");
 
 async function getEnterpriseAIModel(provider, model, apiKey, enterprise, options = {}) {
   switch (provider) {
@@ -89,7 +90,7 @@ function createManagedAnthropicModel(model, enterprise, thinkingOverride) {
 
 async function createBedrockModel(model, enterprise) {
   const { createAmazonBedrock } = require("@ai-sdk/amazon-bedrock");
-  const region = enterprise?.bedrockRegion || "us-east-1";
+  const region = bedrockRegion(enterprise?.bedrockRegion);
   const explicitCredentialSource = enterprise?.managedCredentialProvider
     ? "managed credential provider"
     : enterprise?.bedrockProfile
@@ -184,7 +185,7 @@ function createVertexModel(model, apiKey, enterprise) {
   }
   return createVertex({
     project: enterprise?.vertexProject,
-    location: enterprise?.vertexLocation || "us-central1",
+    location: vertexLocation(enterprise?.vertexLocation),
   })(model);
 }
 

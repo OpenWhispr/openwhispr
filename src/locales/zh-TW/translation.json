@@ -80,6 +80,7 @@
     "settings": "設定...",
     "help": "說明",
     "learnMore": "瞭解更多",
+    "sendFeedback": "傳送意見回饋...",
     "file": "檔案",
     "closeWindow": "關閉視窗"
   },
@@ -1710,6 +1711,10 @@
       "system": {
         "description": "更新、儲存與開發者工具",
         "label": "系統"
+      },
+      "help": {
+        "label": "取得協助",
+        "description": "回報問題、提出想法,或尋找答案。"
       }
     },
     "title": "設定"
@@ -2399,6 +2404,7 @@
         "modelsReady": "模型已就緒",
         "deleteModels": "刪除模型"
       },
+      "fourierEnglishPilot": "選擇英文且辭典為空時，會在錄音結束後轉錄。",
       "transcriptionPreview": "即時轉錄預覽",
       "transcriptionPreviewDescription": "在浮動視窗中顯示轉錄結果，再進行文字整理",
       "aec": {
@@ -4291,6 +4297,9 @@
       "internalAttendeesConfirm": "是，開始",
       "recordingDisabledByOrg": "您的組織已停用會議錄音。",
       "stoppedSarvamKeyChanged": "Sarvam API 金鑰已變更，錄製已停止。",
+      "recordingInAnotherNote": "另一則筆記正在錄音。請先停止該錄音，再於此處開始錄音。",
+      "recordingSwitched": "已停止錄製「{{title}}」，以轉寫此會議。",
+      "recordingSwitchedUntitled": "已停止先前的錄製，以轉寫此會議。",
       "noteUnavailable": "此筆記已無法使用，因此未開始錄製。",
       "stoppedAccountChanged": "由於您已登出或切換了帳號，錄音已停止。",
       "stoppedPolicyUnresolved": "由於無法檢查您的組織設定，錄音已停止。",
@@ -4822,6 +4831,8 @@
     "currentStreak": "目前連續天數",
     "wordsPerMinute": "每分鐘字數",
     "dictations": "聽寫次數",
+    "timeSaved": "節省的時間",
+    "timeSavedDetail": "相較於以 {{wpm}} 字/分鐘打字",
     "allTime": "全部時間",
     "days_one": "{{count}} 天",
     "days_other": "{{count}} 天",
@@ -4903,8 +4914,16 @@
       "disabled": "排行榜已停用",
       "leave": "退出排行榜",
       "leavePending": "恢復連線後，我們會完成退出排行榜。",
-      "allTime": "全部時間",
-      "thisWeek": "本週",
+      "choosePeriod": "選擇期間",
+      "ranges": {
+        "today": "今天",
+        "last_7_days": "過去 7 天",
+        "last_4_weeks": "過去 4 週",
+        "last_6_months": "過去 6 個月",
+        "month_to_date": "本月至今",
+        "quarter_to_date": "本季至今",
+        "all": "全部時間"
+      },
       "wpmValue": "{{count}} 字/分鐘",
       "dayValue_one": "{{count}} 天",
       "dayValue_other": "{{count}} 天",
@@ -4948,7 +4967,7 @@
     "dictionary": "字典",
     "referral": "獲得一個月免費",
     "settings": "設定",
-    "support": "支援",
+    "getHelp": "說明",
     "limitReached": "已達本週雲端上限",
     "limitReachedDescription": "升級至 Pro 或使用自己的 API Key 即可無限使用。",
     "viewPlans": "查看方案",
@@ -4958,6 +4977,13 @@
     "upgradeZeroRetention": "零資料保留",
     "upgradeEnterpriseSecurity": "企業級安全 SOC 2 Type II, HIPAA, ISO27001",
     "learnMore": "瞭解更多",
+    "githubStar": {
+      "title": "OpenWhispr 是開源的",
+      "body": "如果它幫你節省了時間,在 GitHub 上加顆星能讓更多人發現它。",
+      "localTitle": "你的聲音只留在這台裝置上",
+      "localBody": "OpenWhispr 是開源的。在 GitHub 上加顆星能讓更多人發現它。",
+      "action": "在 GitHub 上加星"
+    },
     "integrations": "整合",
     "defaultUser": "使用者",
     "accountMenu": "帳戶：{{name}}",
@@ -5013,11 +5039,76 @@
     "localModelDownloading": "助理模型仍在下載中。準備就緒後即可聊天。",
     "localModelMissing": "在設定中為「聊天」選擇一個模型，即可在此裝置上聊天。"
   },
-  "support": {
-    "documentation": "文件",
-    "joinDiscord": "加入 Discord",
-    "contactSupport": "聯絡支援",
-    "submitBug": "提交 Bug"
+  "help": {
+    "open": "開啟",
+    "helpCenter": {
+      "title": "說明中心",
+      "description": "最常被問到的問題的指南與解答。"
+    },
+    "feedback": {
+      "title": "傳送意見回饋",
+      "problem": {
+        "tab": "問題",
+        "title": "回報問題",
+        "description": "告訴我們發生了什麼事。每份回報都有專人閱讀,並以電子郵件回覆。",
+        "placeholder": "發生了什麼事、你預期的結果,以及你嘗試過的方法",
+        "send": "傳送回報",
+        "sentTitle": "謝謝,我們已收到你的回報。"
+      },
+      "idea": {
+        "tab": "想法",
+        "title": "提出想法",
+        "description": "怎樣能讓 OpenWhispr 更實用?告訴我們你會用它來做什麼。",
+        "placeholder": "你希望 OpenWhispr 做什麼,以及它能如何幫到你",
+        "send": "傳送想法",
+        "sentTitle": "謝謝,我們已收到你的想法。"
+      },
+      "addScreenshot": "新增螢幕截圖",
+      "pasteHint": "或直接貼到文字方塊中",
+      "removeScreenshot": "移除 {{name}}",
+      "includeDiagnostics": "包含應用程式版本、作業系統與設定摘要",
+      "diagnosticsHint": "協助我們重現問題。絕不包含你的筆記、轉錄、音訊或 API 金鑰。",
+      "showDetails": "顯示詳細資料",
+      "hideDetails": "隱藏詳細資料",
+      "details": {
+        "appVersion": "應用程式版本",
+        "os": "系統",
+        "locale": "語言",
+        "transcription": "語音轉文字",
+        "cleanup": "AI 清理",
+        "plan": "方案"
+      },
+      "replyTo": "我們會回覆到 {{email}}",
+      "sentDescription": "會有專人回覆到 {{email}},通常在一個工作日內。如需補充,直接回覆那封郵件即可。",
+      "sendAnother": "再傳一則",
+      "errors": {
+        "failed": "我們無法傳送。請檢查網路連線後再試一次。",
+        "rateLimited": "你今天傳送了很多意見回饋。請稍後再試,或寄信到 support@openwhispr.com。",
+        "screenshotUnreadable": "無法讀取該圖片。請嘗試 PNG 或 JPEG。",
+        "screenshotTooLarge": "該螢幕截圖太大,無法傳送。請嘗試較小的截圖。"
+      },
+      "email": {
+        "title": "透過電子郵件傳送意見回饋",
+        "description": "登入後可直接在這裡傳送,也可以寫信到 support@openwhispr.com。應用程式版本與作業系統會自動填入草稿。",
+        "localOnlyDescription": "請寫信到 support@openwhispr.com。應用程式版本與作業系統會自動填入草稿。",
+        "unverifiedDescription": "驗證電子郵件後可直接在這裡傳送,也可以寫信到 support@openwhispr.com。應用程式版本與作業系統會自動填入草稿。",
+        "send": "寫信給支援團隊",
+        "signIn": "登入"
+      }
+    },
+    "community": {
+      "title": "社群",
+      "github": {
+        "title": "在 GitHub 上提交 issue",
+        "description": "適用於附有記錄檔或重現步驟的技術問題。你的版本與作業系統已自動填寫。",
+        "action": "新增 issue"
+      },
+      "discord": {
+        "title": "Discord 社群",
+        "description": "提問,看看其他人是怎麼使用 OpenWhispr 的。",
+        "action": "加入 Discord"
+      }
+    }
   },
   "postMigration": {
     "title": "歡迎回到 OpenWhispr",
@@ -5313,6 +5404,40 @@
         "saved": "我已儲存我的 {{provider}} API 金鑰。",
         "done": "我已在設定中完成。"
       }
+    },
+    "noteApproval": {
+      "createHeader": "要在 {{space}} 中建立「{{title}}」嗎？",
+      "updateHeader": "要儲存對「{{title}}」的變更嗎？",
+      "audienceTeam": "{{space}} 中的所有人都能閱讀這則筆記。",
+      "audienceShared": "這則筆記已與其他人共用。",
+      "audienceUnknown": "其他人可能可以閱讀這則筆記。",
+      "folder": "資料夾：{{folder}}",
+      "newFolder": "新資料夾：{{folder}}",
+      "createsFolder": "儲存時也會建立這個資料夾。",
+      "fields": {
+        "title": "標題",
+        "content": "筆記",
+        "summary": "AI 摘要",
+        "folder": "資料夾"
+      },
+      "empty": "（空白）",
+      "cleared": "這個欄位將被清空。",
+      "noChanges": "沒有可見的變更。",
+      "added": "已新增：",
+      "removed": "已移除：",
+      "unchangedLines_one": "⋯ {{count}} 行未變更",
+      "unchangedLines_other": "⋯ {{count}} 行未變更",
+      "create": "建立",
+      "save": "儲存",
+      "saving": "正在儲存…",
+      "created": "已在 {{space}} 中建立。",
+      "saved": "已儲存。",
+      "declinedCreate": "已取消。未建立筆記。",
+      "declinedUpdate": "已取消。筆記未變更。",
+      "outdated": "未儲存。筆記或其儲存位置已變更。",
+      "folderCreated": "已建立資料夾「{{folder}}」。",
+      "failed": "無法儲存筆記。",
+      "notSaved": "未儲存任何內容。"
     }
   },
   "agentWindow": {
@@ -5409,6 +5534,7 @@
       "disconnectConfirm": "中斷 {{email}} 的連接？",
       "disconnectDescription": "將不再從此日曆記錄會議筆記。",
       "connectFailed": "連線失敗",
+      "identityConflict": "此裝置已連結這個電子郵件地址。請選擇原本的 Microsoft 帳戶，或先在 OpenWhispr 中解除其行事曆連結。",
       "connectFailedDescription": "連線 Microsoft Calendar 時發生錯誤。請再試一次。"
     },
     "appleCalendar": {
@@ -5628,6 +5754,8 @@
         "addressHint": "多個地址請以逗號分隔。",
         "invalidAddress": "{{address}} 不是完整的電子郵件地址（例如 name@example.com）。",
         "invalidAddressAnnouncement": "有一個地址不是完整的電子郵件地址。",
+        "mixedDirectionAddress": "無法從這裡傳送到 {{address}}：該地址混合了由右至左和由左至右的文字，可能無法依原樣顯示。請使用其他地址。",
+        "mixedDirectionAddressAnnouncement": "其中一個地址混合了由右至左和由左至右的文字。請使用其他地址。",
         "sendsTo": "傳送至 {{addresses}}",
         "missingTo": "請在收件者中至少新增一個地址。",
         "tooManyRecipients": "一封郵件最多可寄給 {{max}} 個地址（收件者和副本合計）。",

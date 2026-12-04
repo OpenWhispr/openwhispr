@@ -77,6 +77,7 @@ for (const surface of ["note chat", "agent window"]) {
               },
               // The note is in main's Private, all a chat reads with no workspace active.
               getPrivateSpaceId: async () => 1,
+              getSpaces: async () => [{ id: 1, kind: "private", name: "Private" }],
               getNote: async () => ({ ...stored }),
               updateNote: async (_id, updates, options) => {
                 assert.equal(options.undoable, true);

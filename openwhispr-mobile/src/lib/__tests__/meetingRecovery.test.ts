@@ -49,6 +49,7 @@ function makeDeps(notes: Note[], initialStorage: Record<string, string> = {}): H
   const calls: string[] = [];
   const deps: MeetingRecoveryDeps = {
     listNotes: jest.fn(() => notes),
+    releaseEmptyCapture: jest.fn(async () => false),
     markFailed: jest.fn((id: number) => {
       calls.push(`failed:${id}`);
     }),
