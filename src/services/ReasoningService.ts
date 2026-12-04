@@ -62,6 +62,7 @@ import {
   trackRequest,
 } from "./ai/requestCancellation";
 import { openCodeSessionHeaders } from "./ai/openCodeSession";
+import { openRouterHeaders } from "../utils/openRouter";
 import { createStreamingThinkFilter } from "./ai/streamingThinkFilter";
 import { extractApiErrorMessage } from "./ai/apiErrorMessage";
 import {
@@ -491,6 +492,7 @@ class ReasoningService extends BaseReasoningService {
         const headers: Record<string, string> = {
           "Content-Type": "application/json",
           ...openCodeHeaders,
+          ...openRouterHeaders(endpoint),
         };
         if (apiKey) {
           headers["Authorization"] = `Bearer ${apiKey}`;
@@ -942,6 +944,7 @@ class ReasoningService extends BaseReasoningService {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       ...openCodeSessionHeaders(endpoint),
+      ...openRouterHeaders(endpoint),
     };
     if (apiKey) {
       headers["Authorization"] = `Bearer ${apiKey}`;

@@ -8,6 +8,7 @@ import type { InferenceMode } from "../../types/electron";
 import { getTinfoilLanguageModel } from "./tinfoilClient";
 import { API_ENDPOINTS } from "../../config/constants";
 import { openCodeSessionHeaders } from "./openCodeSession";
+import { openRouterHeaders } from "../../utils/openRouter";
 import {
   assertAgentAllowedByPolicy,
   assertReasoningAllowedByPolicy,
@@ -77,7 +78,7 @@ async function createAIModel(
       return createOpenAI({
         apiKey,
         baseURL,
-        headers: openCodeSessionHeaders(baseURL),
+        headers: { ...openCodeSessionHeaders(baseURL), ...openRouterHeaders(baseURL) },
       }).chat(model);
     case "openrouter": {
       const reasoning = opts?.disableThinking
@@ -89,6 +90,7 @@ async function createAIModel(
       return createOpenAI({
         apiKey,
         baseURL,
+        headers: openRouterHeaders(baseURL),
         ...(reasoning ? { fetch: withReasoning(reasoning) } : {}),
       }).chat(model);
     }

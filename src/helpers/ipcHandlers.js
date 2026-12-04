@@ -466,6 +466,7 @@ const {
   createUploadSlots,
   withoutChunkAnalytics,
 } = require("./cloudChunkPolicy");
+const { openRouterHeaders } = require("../utils/openRouter.ts");
 const { transcribeOpenRouterChunks } = require("./openRouterChunkedUpload");
 const { isAudioPolicyRefusal } = require("./audioPolicyRefusals");
 
@@ -10973,7 +10974,7 @@ class IPCHandlers {
           }
           const requestsSegments = supportsWhisperSegments(provider, route.model);
           if (requestsSegments) formData.append("response_format", "verbose_json");
-          const headers = {};
+          const headers = openRouterHeaders(endpoint);
           if (provider === "mistral") {
             headers["x-api-key"] = apiKey;
           } else if (apiKey) {
@@ -16075,7 +16076,10 @@ class IPCHandlers {
                 });
               }
               const url = new URL(route.endpoint);
-              const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined;
+              const headers = {
+                ...openRouterHeaders(route.endpoint),
+                ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+              };
               const { text, warning, failedChunks, totalChunks } = await transcribeOpenRouterChunks(
                 {
                   inputPath: sourcePath,
