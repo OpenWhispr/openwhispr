@@ -46,18 +46,9 @@ const SLOT_POLL_INTERVAL_MS = 1000;
 
 // Self-speculative prompt-lookup decoding for copy-heavy workloads (dictation
 // cleanup copies ~80-90% of input tokens verbatim). Uses no extra weights or
-// RAM, produces identical greedy outputs, and falls back cleanly if an older
-// llama-server binary rejects --spec-type.
-const PROMPT_LOOKUP_ARGS = [
-  "--spec-type",
-  "ngram-simple",
-  "--spec-ngram-simple-size-n",
-  "2",
-  "--spec-ngram-simple-size-m",
-  "16",
-  "--spec-ngram-simple-min-hits",
-  "1",
-];
+// disk files, produces bit-exact greedy outputs, stays fast on non-copy chat,
+// and falls back cleanly if an older llama-server binary rejects --spec-type.
+const PROMPT_LOOKUP_ARGS = ["--spec-type", "ngram-cache", "--spec-draft-n-max", "32"];
 
 function portTakenError(port) {
   const error = new Error(`another process is listening on llama-server's port ${port}`);
