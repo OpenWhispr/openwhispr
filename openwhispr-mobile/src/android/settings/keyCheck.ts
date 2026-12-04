@@ -62,29 +62,29 @@ type ElevenLabsDetail = {
   code?: string;
   status?: string;
   param?: string;
-  message?: string;
-  type?: string;
   loc?: unknown[];
 };
 
-/** The answer a key ElevenLabs accepted gets for a request with no audio (desktop's check). */
+/**
+ * The answer a key ElevenLabs accepted gets for a request with no audio (desktop's check). Any
+ * refusal that names the file counts, so a reworded message doesn't lock a working key out.
+ */
 function isElevenLabsMissingFile(detail: ElevenLabsDetail | ElevenLabsDetail[] | undefined) {
-  if (Array.isArray(detail)) {
-    const [error] = detail;
-    return (
-      detail.length === 1 &&
-      ['missing', 'value_error.missing'].includes(error?.type ?? '') &&
-      Array.isArray(error.loc) &&
-      error.loc.length === 2 &&
-      error.loc[0] === 'body' &&
-      error.loc[1] === 'file'
+  if (Array.isArray(detail))
+    return detail.some(
+      (error) => Array.isArray(error?.loc) && error.loc[error.loc.length - 1] === 'file',
     );
+  return detail?.param === 'file';
+}
+
+/** A body that isn't JSON reads as no body; a failure while reading it is the request's own. */
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
   }
-  return (
-    detail?.code === 'invalid_parameters' &&
-    detail.param === 'file' &&
-    detail.message === 'Must provide either file or a URL parameter.'
-  );
 }
 
 /**
@@ -96,7 +96,7 @@ async function classifyElevenLabs(response: Response): Promise<KeyCheckResult> {
   if (response.ok || status === 402) return { state: 'connected' };
   const result = classifyStatus(status);
   if (![400, 401, 422].includes(status)) return result;
-  const body = (await response.json().catch(() => null)) as {
+  const body = (await readJson(response)) as {
     detail?: ElevenLabsDetail | ElevenLabsDetail[];
   } | null;
   const detail = body?.detail;
@@ -107,10 +107,8 @@ async function classifyElevenLabs(response: Response): Promise<KeyCheckResult> {
     (detail?.code === 'invalid_api_key' || detail?.status === 'invalid_api_key')
   )
     return { state: 'failed', reason: 'rejected', status };
-  // Only the expected missing-file answer confirms the key.
-  return isElevenLabsMissingFile(detail)
-    ? { state: 'connected' }
-    : { state: 'unverified', reason: 'status', status };
+  // ElevenLabs answered, so anything but the missing-file refusal is its error, not no answer.
+  return isElevenLabsMissingFile(detail) ? { state: 'connected' } : result;
 }
 
 export async function checkProviderKey(
