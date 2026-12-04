@@ -32,7 +32,8 @@ const PROBES: Record<KeyProviderId, string> = {
   deepgram: 'https://api.deepgram.com/v1/auth/token',
   assemblyai: 'https://api.assemblyai.com/v2/transcript?limit=1',
   // A key scoped to speech to text can fail /v1/models, so it's checked as desktop does: a
-  // transcription request with a model and no audio (checkElevenLabsKey).
+  // transcription request with a model and no audio (classifyElevenLabs; desktop's
+  // testElevenLabsKey).
   elevenlabs: 'https://api.elevenlabs.io/v1/speech-to-text',
   openrouter: 'https://openrouter.ai/api/v1/key',
 };
@@ -82,7 +83,8 @@ async function readJson(response: Response): Promise<unknown> {
   try {
     return await response.json();
   } catch (error) {
-    if (error instanceof SyntaxError) return null;
+    // By name: a fetch from another realm throws a SyntaxError that fails instanceof.
+    if ((error as Error | undefined)?.name === 'SyntaxError') return null;
     throw error;
   }
 }
