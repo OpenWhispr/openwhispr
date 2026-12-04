@@ -16,7 +16,6 @@ import {
   setProviderCredential,
   subscribeProviderCredentialChanges,
 } from '@/services/providers/ProviderCredentials';
-import { discoverProviderModels } from '@/services/providers/ProviderExecution';
 import type { ProcessingMode, UserConfig } from '@/android/types';
 import i18n from '../strings';
 import {
@@ -233,12 +232,40 @@ export function normalizeServer(value: string): string {
 }
 
 const SPEECH_MODEL = /whisper|transcri|parakeet|speech|asr|stt|canary|moonshine|voxtral|nova/i;
-/** A server's models, split into the ones that transcribe and the ones that write text. */
-export function splitModels(models: string[]): { speech: string[]; text: string[] } {
-  return {
-    speech: models.filter((model) => SPEECH_MODEL.test(model)),
-    text: models.filter((model) => !SPEECH_MODEL.test(model) && !/embed/i.test(model)),
-  };
+/** faster-whisper's own size names, which some servers list as is ("large-v3", "distil-small.en"). */
+const WHISPER_SIZE = /^(distil-)?(tiny|base|small|medium|large|turbo)(-v\d)?(-turbo)?(\.en)?$/i;
+/** Models that neither transcribe nor write text: voices, embeddings, voice detection. */
+const NEITHER =
+  /embed|kokoro|piper|silero|wespeaker|pyannote|rerank|(^|[^a-z])(tts|vad)([^a-z]|$)/i;
+/** What a server that says what its models do (Speaches) calls a transcription model. */
+const SPEECH_TASK = 'automatic-speech-recognition';
+/** OpenAI's speech model name, which most OpenAI-compatible speech servers answer to. */
+export const DEFAULT_SERVER_SPEECH_MODEL = 'whisper-1';
+
+type ListedModel = string | { id: string; task?: string };
+/**
+ * A server's models, split into the ones that transcribe and the ones that write text. A model
+ * whose server says what it does (`task`) goes by that; any other goes by its name.
+ */
+export function splitModels(models: ListedModel[]): { speech: string[]; text: string[] } {
+  const speech: string[] = [];
+  const text: string[] = [];
+  for (const model of models) {
+    const { id, task } = typeof model === 'string' ? { id: model, task: undefined } : model;
+    if (task) {
+      if (task === SPEECH_TASK) speech.push(id);
+      // text-to-speech, speaker-embedding, voice-activity-detection, speaker-diarization…
+      else if (!/speech|speaker|voice|embed|diariz/i.test(task) && !NEITHER.test(id)) text.push(id);
+    } else if (SPEECH_MODEL.test(id) || WHISPER_SIZE.test(id)) speech.push(id);
+    else if (!NEITHER.test(id)) text.push(id);
+  }
+  return { speech, text };
+}
+
+// Metro loads ProviderExecution.android.ts, which can also probe a speech server's address.
+function providerExecution() {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require('@/services/providers/ProviderExecution') as typeof import('@/services/providers/ProviderExecution.android');
 }
 
 export type ServerCheck = KeyCheckResult & {
@@ -256,25 +283,41 @@ export type ServerCheck = KeyCheckResult & {
  * else an address that couldn't be reached.
  */
 export async function checkCustomServer(endpoint: string, apiKey?: string): Promise<ServerCheck> {
-  try {
-    const key = apiKey?.trim() || undefined;
-    // The shared discovery only sends a typed key for a route that names where it'd be stored.
-    const credentialRef = key
-      ? await getProviderCredentialReference('custom', endpoint)
-      : undefined;
-    const found = await discoverProviderModels({
+  const { discoverProviderModels, probeTranscriptionEndpoint } = providerExecution();
+  const key = apiKey?.trim() || undefined;
+  // The shared execution only sends a typed key on a route that names where it'd be stored, and
+  // that reference is per address: the /v1 base a bare address resolves to has its own.
+  const route = async (base: string, modelId: string) => {
+    const credentialRef = key ? await getProviderCredentialReference('custom', base) : undefined;
+    return {
       route: {
-        mode: 'providers',
-        scope: 'cleanup',
+        mode: 'providers' as const,
+        scope: 'cleanup' as const,
         providerId: 'custom',
-        modelId: 'check',
-        endpoint,
+        modelId,
+        endpoint: base,
         ...(credentialRef ? { credentialRef } : {}),
       },
       apiKey: key,
-    });
-    const { speech, text } = splitModels(found.models.map((model) => model.id));
-    return { state: 'connected', speech, text, endpoint: found.endpoint ?? endpoint };
+    };
+  };
+  // A speech server that lists no speech model, or no models at all, can still transcribe: its
+  // transcription address answers a request with no audio (desktop's check). It then runs on
+  // OpenAI's speech model name.
+  const transcribesAt = async (base: string) =>
+    probeTranscriptionEndpoint(await route(base, DEFAULT_SERVER_SPEECH_MODEL)).catch(() => null);
+  try {
+    const found = await discoverProviderModels(await route(endpoint, 'check'));
+    const base = found.endpoint ?? endpoint;
+    const { speech, text } = splitModels(found.models);
+    if (!speech.length && (await transcribesAt(base)))
+      return {
+        state: 'connected',
+        speech: [DEFAULT_SERVER_SPEECH_MODEL, ...text],
+        text,
+        endpoint: base,
+      };
+    return { state: 'connected', speech, text, endpoint: base };
   } catch (error) {
     const code = (error as { code?: string }).code;
     if (code === 'INVALID_CREDENTIAL') return { state: 'failed', reason: 'rejected' };
@@ -284,6 +327,14 @@ export async function checkCustomServer(endpoint: string, apiKey?: string): Prom
       (error as Error).message === 'Invalid provider endpoint'
     )
       return { state: 'failed', reason: 'status', invalidAddress: true };
+    const base = await transcribesAt(endpoint);
+    if (base)
+      return {
+        state: 'connected',
+        speech: [DEFAULT_SERVER_SPEECH_MODEL],
+        text: [],
+        endpoint: base,
+      };
     return { state: 'failed', reason: 'network' };
   }
 }

@@ -1,8 +1,10 @@
 import type { UserConfig } from '@/android/types';
 
 const mockDiscover = jest.fn();
+const mockProbe = jest.fn(async (): Promise<string | null> => null);
 jest.mock('@/services/providers/ProviderExecution', () => ({
   discoverProviderModels: (...args: unknown[]) => mockDiscover(...args),
+  probeTranscriptionEndpoint: (...args: unknown[]) => mockProbe(...(args as [])),
 }));
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 const mockKeys = new Map<string, string>();
@@ -128,6 +130,67 @@ describe('Processing · Fable’s take', () => {
     expect(
       places.splitModels(['whisper-large-v3', 'llama-3.3-70b', 'parakeet-tdt', 'nomic-embed-text']),
     ).toEqual({ speech: ['whisper-large-v3', 'parakeet-tdt'], text: ['llama-3.3-70b'] });
+  });
+
+  it('reads a speech server’s models by what it says they do, and faster-whisper size names', () => {
+    // Speaches lists its installed models with a task: voices and voice detection are neither.
+    expect(
+      places.splitModels([
+        { id: 'Systran/faster-whisper-small', task: 'automatic-speech-recognition' },
+        { id: 'my-finetune-ct2', task: 'automatic-speech-recognition' },
+        { id: 'speaches-ai/Kokoro-82M-v1.0-ONNX', task: 'text-to-speech' },
+        { id: 'silero_vad_v5', task: 'voice-activity-detection' },
+      ]),
+    ).toEqual({ speech: ['Systran/faster-whisper-small', 'my-finetune-ct2'], text: [] });
+    expect(
+      places.splitModels(['large-v3', 'distil-large-v3', 'small.en', 'turbo', 'kokoro', 'qwen3']),
+    ).toEqual({ speech: ['large-v3', 'distil-large-v3', 'small.en', 'turbo'], text: ['qwen3'] });
+  });
+
+  it('offers dictation on a speech server whose list names no speech model, or that has no list', async () => {
+    // Lists only voices, but its transcription address answers: dictation on whisper-1.
+    mockDiscover.mockResolvedValueOnce({
+      models: [{ id: 'speaches-ai/Kokoro-82M-v1.0-ONNX', task: 'text-to-speech' }],
+      endpoint: 'http://192.168.1.4:8000/v1',
+    });
+    mockProbe.mockResolvedValueOnce('http://192.168.1.4:8000/v1');
+    expect(await places.checkCustomServer('http://192.168.1.4:8000', 'k')).toMatchObject({
+      state: 'connected',
+      speech: ['whisper-1'],
+      text: [],
+      endpoint: 'http://192.168.1.4:8000/v1',
+    });
+    expect(mockProbe).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        route: expect.objectContaining({
+          endpoint: 'http://192.168.1.4:8000/v1',
+          modelId: 'whisper-1',
+        }),
+        apiKey: 'k',
+      }),
+    );
+    // No model list at all: the probe alone makes it a speech server.
+    mockDiscover.mockRejectedValueOnce(Object.assign(new Error('404'), { code: 'NOT_FOUND' }));
+    mockProbe.mockResolvedValueOnce('http://192.168.1.4:9000/v1');
+    expect(await places.checkCustomServer('http://192.168.1.4:9000')).toMatchObject({
+      state: 'connected',
+      speech: ['whisper-1'],
+      text: [],
+      endpoint: 'http://192.168.1.4:9000/v1',
+    });
+    // A text-only server whose transcription address doesn't answer stays text-only.
+    mockDiscover.mockResolvedValueOnce({ models: [{ id: 'llama3' }], endpoint: 'http://h/v1' });
+    mockProbe.mockResolvedValueOnce(null);
+    expect(await places.checkCustomServer('http://h')).toMatchObject({
+      state: 'connected',
+      speech: [],
+      text: ['llama3'],
+    });
+    // A server that lists speech models is never probed.
+    mockProbe.mockClear();
+    mockDiscover.mockResolvedValueOnce({ models: [{ id: 'whisper-1' }], endpoint: 'http://h/v1' });
+    await places.checkCustomServer('http://h');
+    expect(mockProbe).not.toHaveBeenCalled();
   });
 
   it('reads an unreachable server as a failed address, and a 401 as a refused key', async () => {

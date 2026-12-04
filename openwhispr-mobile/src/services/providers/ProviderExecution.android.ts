@@ -88,6 +88,8 @@ export interface ProviderExecution {
   transcribeWithProvider(input: ProviderTranscriptionInput): Promise<PlatformTranscription>;
   discoverProviderModels(input: ProviderSetupInput): Promise<ProviderModelDiscovery>;
   testProviderConnection(input: ProviderSetupInput): Promise<ProviderConnectionResult>;
+  /** The base whose /audio/transcriptions answers, or null when none does. */
+  probeTranscriptionEndpoint(input: ProviderSetupInput): Promise<string | null>;
 }
 
 export interface ProviderSetupInput {
@@ -98,7 +100,8 @@ export interface ProviderSetupInput {
 }
 
 export interface ProviderModelDiscovery {
-  models: Array<{ id: string; name: string }>;
+  /** `task`: what the server says a model does (Speaches says `automatic-speech-recognition`). */
+  models: Array<{ id: string; name: string; task?: string }>;
   verification: 'catalog-only';
   /** The base that answered; a bare custom server origin may resolve to its /v1 API. */
   endpoint: string;
@@ -550,7 +553,7 @@ async function listModels(
   input: ProviderSetupInput,
   endpoint: string,
   apiKey: string | null,
-): Promise<Array<{ id: string; name: string }>> {
+): Promise<Array<{ id: string; name: string; task?: string }>> {
   const { route } = input;
   const response = await safeRequest(dependencies, route, buildApiUrl(endpoint, '/models'), {
     method: 'GET',
@@ -560,12 +563,13 @@ async function listModels(
   const payload = objectValue(await parseJson(response, route.providerId));
   const entries = Array.isArray(payload?.data) ? payload.data : [];
   const models = entries
-    .map((entry): { id: string; name: string } | null => {
+    .map((entry): { id: string; name: string; task?: string } | null => {
       const model = objectValue(entry);
       const id = nonEmptyText(model?.id);
-      return id ? { id, name: nonEmptyText(model?.name) || id } : null;
+      const task = nonEmptyText(model?.task);
+      return id ? { id, name: nonEmptyText(model?.name) || id, ...(task ? { task } : {}) } : null;
     })
-    .filter((model): model is { id: string; name: string } => model !== null)
+    .filter((model): model is { id: string; name: string; task?: string } => model !== null)
     .sort((first, second) => first.name.localeCompare(second.name));
   if (!models.length) {
     throw new ProviderExecutionError(
@@ -574,6 +578,41 @@ async function listModels(
     );
   }
   return models;
+}
+
+// A speech server may list no speech model (faster-whisper servers that load a model on use,
+// or name it `large-v3`), or no models at all. Like desktop's check, a transcription request
+// with no audio proves the address without transcribing anything: 400 or 422 means something
+// there takes transcriptions. The model is not checked. The native transport sends every body
+// as JSON, so the request is JSON too.
+async function probeTranscription(
+  dependencies: ProviderExecutionDependencies,
+  input: ProviderSetupInput,
+): Promise<string | null> {
+  const { route } = input;
+  const { endpoint, apiKey } = await prepareRoute(route, dependencies.getCredential);
+  const candidates =
+    route.providerId === 'custom' ? getModelListBaseCandidates(endpoint) : [endpoint];
+  const body = JSON.stringify({ model: route.modelId });
+  for (const candidate of candidates) {
+    try {
+      const response = await dependencies.request(buildApiUrl(candidate, '/audio/transcriptions'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey) },
+        body,
+        redirect: 'manual',
+        signal: input.signal,
+      });
+      if (response.status === 400 || response.status === 422) return candidate;
+    } catch (error) {
+      const failure = normalizeTransportFailure(error, route.providerId);
+      if (failure.name === 'AbortError') throw failure;
+      // A server that can't be reached isn't there at /v1 either.
+      if (failure instanceof ProviderExecutionError && SAME_AT_EVERY_BASE.has(failure.code))
+        return null;
+    }
+  }
+  return null;
 }
 
 async function testConnection(
@@ -679,6 +718,13 @@ export function createProviderExecution(
           testConnection(withTypedKey(scoped, input.apiKey), { ...input, signal }),
         'test',
       ),
+    probeTranscriptionEndpoint: (input) =>
+      execute(
+        input,
+        (scoped, signal) =>
+          probeTranscription(withTypedKey(scoped, input.apiKey), { ...input, signal }),
+        'probe',
+      ),
   };
 }
 
@@ -688,3 +734,4 @@ export const processProviderText = defaultExecution.processProviderText;
 export const transcribeWithProvider = defaultExecution.transcribeWithProvider;
 export const discoverProviderModels = defaultExecution.discoverProviderModels;
 export const testProviderConnection = defaultExecution.testProviderConnection;
+export const probeTranscriptionEndpoint = defaultExecution.probeTranscriptionEndpoint;
