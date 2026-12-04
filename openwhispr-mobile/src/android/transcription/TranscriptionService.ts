@@ -38,6 +38,7 @@ import { transcriptionPolicyErrorFromResponse } from '@/android/shared/services/
 import { transcriptionLifecycle } from '@/android/transcription/transcriptionLifecycle';
 import { uploadTranscriptionAudio } from '@/android/transcription/uploadTranscriptionAudio';
 import { dlog } from '@/android/lib/debugLog';
+import { elevenLabsKeytermTiers } from '@/android/providers/elevenlabs';
 import { rememberSentWords, runFor } from '@/android/dictation/dictationLog';
 
 // How many dictionary words went with a request, and how many there were: counts, never the words.
@@ -1158,12 +1159,14 @@ export class TranscriptionService {
           : undefined;
         const promptLimit = dictionaryPromptLimit(route);
         const byokTiers = buildDictationHintTiers(isDictationContext(request.requestContext));
-        const prompt = formatDictionaryPrompt(byokTiers, promptLimit, {
+        const elevenLabs = route.providerId === 'elevenlabs';
+        const promptTiers = elevenLabs ? elevenLabsKeytermTiers(byokTiers) : byokTiers;
+        const prompt = formatDictionaryPrompt(promptTiers, promptLimit, {
           sharedChars: sharedDictionaryPromptChars(promptLimit),
           sharedWords: MAX_SHARED_KEYTERMS,
           // ElevenLabs keeps the first 100 terms of a prompt that opens with shared words, so
           // shared words stop where the user's own would be cut.
-          ...(route.providerId === 'elevenlabs' && { totalTerms: ELEVENLABS_MAX_KEYTERMS }),
+          ...(elevenLabs && { totalTerms: ELEVENLABS_MAX_KEYTERMS }),
         });
         dlog.info('dict', 'provider.request', {
           run: runFor(recoveryJobId),

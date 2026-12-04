@@ -23,15 +23,40 @@ export const SCRIBE_SILENCE_MARKER = '[pause]';
 // ElevenLabs lists Filipino rather than Tagalog.
 const LANGUAGE_CODES: Record<string, string> = { tl: 'fil' };
 
+const normalizeKeyterm = (raw: string): string => raw.replace(KEYTERM_WHITESPACE, ' ').trim();
+
+/** Whether ElevenLabs takes this dictionary term as a keyterm rather than refusing the request. */
+export function isElevenLabsKeyterm(raw: string): boolean {
+  const term = normalizeKeyterm(raw);
+  return (
+    !!term &&
+    [...term].length <= ELEVENLABS_MAX_KEYTERM_CHARS &&
+    term.split(' ').length <= MAX_KEYTERM_WORDS &&
+    !FORBIDDEN_KEYTERM_CHARS.test(term)
+  );
+}
+
+/**
+ * The dictionary tiers with the terms ElevenLabs would refuse taken out, so they don't use up
+ * the 100-term budget before the keyterms are picked. Tier order (personal first) is kept.
+ */
+export function elevenLabsKeytermTiers(tiers: string[][]): string[][] {
+  return tiers.map((tier) =>
+    tier
+      .map((entry) =>
+        promptTerms(entry, Number.MAX_SAFE_INTEGER).filter(isElevenLabsKeyterm).join(', '),
+      )
+      .filter(Boolean),
+  );
+}
+
 /** Dictionary words ElevenLabs takes as keyterms: deduplicated, each within its limits. */
 export function elevenLabsKeyterms(terms: string[]): string[] {
   const seen = new Set<string>();
   const kept: string[] = [];
   for (const raw of terms) {
-    const term = raw.replace(KEYTERM_WHITESPACE, ' ').trim();
-    if (!term || [...term].length > ELEVENLABS_MAX_KEYTERM_CHARS) continue;
-    if (term.split(' ').length > MAX_KEYTERM_WORDS) continue;
-    if (FORBIDDEN_KEYTERM_CHARS.test(term)) continue;
+    if (!isElevenLabsKeyterm(raw)) continue;
+    const term = normalizeKeyterm(raw);
     const key = term.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
