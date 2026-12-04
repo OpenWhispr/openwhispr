@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { useMemo, type ReactElement } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { TabScreenHeader } from '@/components/ui/TabScreenHeader';
@@ -80,6 +80,18 @@ function MeetingRow({
 export default function UpcomingMeetingsScreen(): ReactElement {
   const { meetings, now } = useTodaysMeetings();
   const openMeeting = useOpenMeetingNote();
+  // Coming up leads with the meeting to show first (one just started, else the next to start);
+  // here the day reads in order, with that meeting marked.
+  const lead = meetings[0];
+  const byTime = useMemo(
+    () =>
+      [...meetings].sort(
+        (left, right) =>
+          Date.parse(left.event.startAt) - Date.parse(right.event.startAt) ||
+          Date.parse(left.event.endAt) - Date.parse(right.event.endAt),
+      ),
+    [meetings],
+  );
   return (
     <View className="flex-1 bg-systemBackground">
       <TabScreenHeader
@@ -95,12 +107,12 @@ export default function UpcomingMeetingsScreen(): ReactElement {
             style={{ borderCurve: 'continuous' }}
             className="overflow-hidden rounded-[18px] bg-secondarySystemGroupedBackground"
           >
-            {meetings.map((meeting, index) => (
+            {byTime.map((meeting, index) => (
               <View key={meeting.event.id}>
                 {index > 0 ? <View className="ml-[92px] h-px bg-separator/50" /> : null}
                 <MeetingRow
                   meeting={meeting}
-                  next={index === 0}
+                  next={meeting === lead}
                   now={now}
                   onPress={() => openMeeting(meeting)}
                 />

@@ -77,6 +77,22 @@ describe('googleCalendarSync', () => {
     expect(normalizeCalendarEvent({ id: 'cancelled', status: 'cancelled' }, 'primary')).toBeNull();
   });
 
+  it('keeps the event type and transparency, so Coming up can leave non-meetings out', () => {
+    const times = {
+      start: { dateTime: '2026-06-23T09:00:00Z' },
+      end: { dateTime: '2026-06-23T17:00:00Z' },
+    };
+    expect(
+      normalizeCalendarEvent(
+        { id: 'focus', eventType: 'focusTime', transparency: 'opaque', ...times },
+        'primary',
+      ),
+    ).toEqual(expect.objectContaining({ eventType: 'focusTime', transparency: 'opaque' }));
+    expect(normalizeCalendarEvent({ id: 'plain', ...times }, 'primary')).toEqual(
+      expect.objectContaining({ eventType: null, transparency: null }),
+    );
+  });
+
   it('full CalendarList sync stores token and marks absent calendars deleted', async () => {
     const { repo } = createCalendarRepo();
     const account = repo.upsertAccount({ googleSubject: 'google-sub-1' });

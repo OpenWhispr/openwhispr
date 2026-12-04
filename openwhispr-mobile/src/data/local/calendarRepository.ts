@@ -387,6 +387,8 @@ export class LocalCalendarRepository implements CalendarRepository {
             attendeesJson: event.attendees ? JSON.stringify(event.attendees) : null,
             updated: event.updated ?? null,
             htmlLink: event.htmlLink ?? null,
+            eventType: event.eventType ?? null,
+            transparency: event.transparency ?? null,
           })),
         )
         .onConflictDoUpdate({
@@ -410,6 +412,8 @@ export class LocalCalendarRepository implements CalendarRepository {
             attendeesJson: sql`excluded.attendees_json`,
             updated: sql`excluded.updated`,
             htmlLink: sql`excluded.html_link`,
+            eventType: sql`excluded.event_type`,
+            transparency: sql`excluded.transparency`,
             updatedAt: sql`(datetime('now'))`,
           },
         })

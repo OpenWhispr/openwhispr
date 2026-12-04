@@ -256,6 +256,44 @@ describe('runMigrations — spaces', () => {
     ).not.toThrow();
   });
 
+  it('adds event type and transparency to stored calendar events, leaving old rows included', () => {
+    raw.exec(`
+      CREATE TABLE google_calendar_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL,
+        calendar_local_id INTEGER NOT NULL,
+        google_calendar_id TEXT NOT NULL,
+        google_event_id TEXT NOT NULL,
+        start_at TEXT NOT NULL,
+        end_at TEXT NOT NULL
+      );
+      INSERT INTO google_calendar_events
+        (account_id, calendar_local_id, google_calendar_id, google_event_id, start_at, end_at)
+        VALUES (1, 1, 'primary', 'old', '2026-06-24T09:00:00.000Z', '2026-06-24T10:00:00.000Z');
+    `);
+
+    const { runMigrations } = loadMigrate();
+    runMigrations();
+    runMigrations();
+
+    expect(
+      raw
+        .prepare(
+          "SELECT google_event_id, event_type, transparency FROM google_calendar_events WHERE google_event_id = 'old'",
+        )
+        .get(),
+    ).toEqual({ google_event_id: 'old', event_type: null, transparency: null });
+  });
+
+  it('creates calendar events with event type and transparency on a fresh install', () => {
+    const { runMigrations } = loadMigrate();
+    runMigrations();
+    const columns = (
+      raw.prepare('PRAGMA table_info(google_calendar_events)').all() as { name: string }[]
+    ).map((column) => column.name);
+    expect(columns).toEqual(expect.arrayContaining(['event_type', 'transparency']));
+  });
+
   it('creates the chat tables', () => {
     const { runMigrations } = loadMigrate();
     runMigrations();

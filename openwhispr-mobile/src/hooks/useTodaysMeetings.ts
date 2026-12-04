@@ -4,9 +4,10 @@ import { useFocusEffect } from 'expo-router';
 import { calendarRepository } from '@/data/calendarRepository';
 import { notesRepository } from '@/data';
 import type { GoogleCalendarAccount, GoogleCalendarEvent } from '@/data/calendarTypes';
+import type { CalendarLinkedNote } from '@/data/types';
 import {
-  calendarEventKey,
-  calendarEventKeyFromNote,
+  createMeetingNoteFinder,
+  getTodaysCalendarEvents,
   getTodaysMeetings,
 } from '@/lib/calendar/upcomingMeetings';
 import { parseNoteTimestamp } from '@/lib/parseNoteTimestamp';
@@ -34,7 +35,8 @@ function isStale(account: GoogleCalendarAccount, now: number): boolean {
 }
 
 /**
- * Today's remaining meetings for Coming up, each with the note already taken for it. `connected`
+ * Today's remaining meetings for Coming up, the one to show first leading, each with the note
+ * already taken for it. `connected`
  * is whether any Google Calendar is connected at all, so the section knows whether to show.
  */
 export function useTodaysMeetings(): {
@@ -78,25 +80,25 @@ export function useTodaysMeetings(): {
   );
 
   const minute = Math.floor(now.getTime() / 60_000);
-  const events = useMemo(() => {
+  // Today's meetings, and every stored copy of today's events, which a note's link is resolved
+  // against: a note made from one copy of a meeting is found from the copy the list shows.
+  const { events, knownEvents } = useMemo(() => {
     try {
-      return getTodaysMeetings(accounts, calendarRepository, new Date(minute * 60_000));
+      const at = new Date(minute * 60_000);
+      return {
+        events: getTodaysMeetings(accounts, calendarRepository, at),
+        knownEvents: getTodaysCalendarEvents(accounts, calendarRepository, at),
+      };
     } catch (error) {
       Sentry.captureException(error, { tags: { feature: 'coming-up' } });
-      return [];
+      return { events: [], knownEvents: [] };
     }
   }, [accounts, minute]);
 
-  const [noteIdsByKey, setNoteIdsByKey] = useState<Map<string, number>>(new Map());
+  const [linkedNotes, setLinkedNotes] = useState<CalendarLinkedNote[]>([]);
   useEffect(() => {
     try {
-      const byKey = new Map<string, number>();
-      for (const note of notesRepository.getCalendarLinkedNotes()) {
-        const key = calendarEventKeyFromNote(note.calendarEventId);
-        // The newest note wins when one meeting has several.
-        if (key && (byKey.get(key) ?? -1) < note.id) byKey.set(key, note.id);
-      }
-      setNoteIdsByKey(byKey);
+      setLinkedNotes(notesRepository.getCalendarLinkedNotes());
     } catch (error) {
       Sentry.captureException(error, { tags: { feature: 'coming-up' } });
     }
@@ -104,12 +106,13 @@ export function useTodaysMeetings(): {
 
   const meetings = useMemo(() => {
     const accountsById = new Map(accounts.map((account) => [account.id, account]));
+    const findNote = createMeetingNoteFinder(linkedNotes, knownEvents);
     return events.map((event) => ({
       event,
       account: accountsById.get(event.accountId),
-      noteId: noteIdsByKey.get(calendarEventKey(event)) ?? null,
+      noteId: findNote(event),
     }));
-  }, [accounts, events, noteIdsByKey]);
+  }, [accounts, events, knownEvents, linkedNotes]);
 
   return {
     connected: accounts.some((account) => account.status === 'connected'),

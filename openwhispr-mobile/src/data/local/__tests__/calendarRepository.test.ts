@@ -185,6 +185,45 @@ describe('LocalCalendarRepository', () => {
     ).toHaveLength(1);
   });
 
+  it('stores and updates an event’s type and transparency', () => {
+    const { repo, db } = createCalendarRepo();
+    const account = repo.upsertAccount({ googleSubject: 'google-sub-1' });
+    repo.upsertCalendars(account.id, [{ googleCalendarId: 'primary', selected: true }]);
+    const calendar = repo.getCalendarByGoogleId(account.id, 'primary')!;
+    const write = (eventType: string | null, transparency: string | null) =>
+      repo.replaceEventsForCalendarWindow({
+        accountId: account.id,
+        calendarLocalId: calendar.id,
+        googleCalendarId: calendar.googleCalendarId,
+        windowStart: '2026-06-23T00:00:00.000Z',
+        windowEnd: '2026-06-30T00:00:00.000Z',
+        events: [
+          {
+            googleCalendarId: calendar.googleCalendarId,
+            googleEventId: 'block',
+            startAt: '2026-06-24T09:00:00.000Z',
+            endAt: '2026-06-24T17:00:00.000Z',
+            eventType,
+            transparency,
+          },
+        ],
+      });
+    const stored = () =>
+      db
+        .select({
+          eventType: googleCalendarEvents.eventType,
+          transparency: googleCalendarEvents.transparency,
+        })
+        .from(googleCalendarEvents)
+        .where(eq(googleCalendarEvents.googleEventId, 'block'))
+        .get();
+
+    write('focusTime', 'opaque');
+    expect(stored()).toEqual({ eventType: 'focusTime', transparency: 'opaque' });
+    write(null, 'transparent');
+    expect(stored()).toEqual({ eventType: null, transparency: 'transparent' });
+  });
+
   it('upserts an event whose stored row no longer overlaps the sync window (rescheduled across syncs)', () => {
     const { repo, db } = createCalendarRepo();
     const account = repo.upsertAccount({ googleSubject: 'google-sub-1' });

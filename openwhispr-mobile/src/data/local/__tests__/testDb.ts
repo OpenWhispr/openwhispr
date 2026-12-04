@@ -227,6 +227,8 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       attendees_json TEXT,
       updated TEXT,
       html_link TEXT,
+      event_type TEXT,
+      transparency TEXT,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     );
