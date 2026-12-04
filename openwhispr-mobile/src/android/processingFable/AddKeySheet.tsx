@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Linking, Pressable, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { useHome } from '../home/kit';
 import { BottomSheet, TextAction, showToast, useSettings } from '../settings/kit';
@@ -72,7 +71,7 @@ function addedMessage(t: FableT, source: Source, count: number): string {
 
 /**
  * The provider list that slides into the sheet (picker B): one card of providers ordered by reach,
- * then the custom server's card. It scrolls once it is taller than the screen leaves room for.
+ * then the custom server's card. The sheet's page scrolls it once it's taller than the screen.
  */
 function ProviderList({
   t,
@@ -83,11 +82,6 @@ function ProviderList({
   current: Source;
   onChoose: (source: Source) => void;
 }) {
-  const { height, fontScale } = useWindowDimensions();
-  const { top, bottom } = useSafeAreaInsets();
-  // What the sheet keeps around the list: its handle, title (it grows with the font) and padding,
-  // the navigation bar, and a strip of the screen above the sheet.
-  const reserved = top + bottom + 64 + 26 * fontScale + 48;
   const row = (id: Source) => (
     <RadioRow
       key={id}
@@ -103,19 +97,11 @@ function ProviderList({
     />
   );
   return (
-    // It reaches the sheet's edges, and pads back in, so the cards' shadows aren't clipped.
-    <ScrollView
-      style={{
-        maxHeight: Math.max(240, height - reserved),
-        marginHorizontal: -16,
-        marginVertical: -8,
-      }}
-      contentContainerStyle={{ gap: 12, paddingHorizontal: 16, paddingVertical: 8 }}
-      showsVerticalScrollIndicator={false}
-    >
+    // Inside SlideIn's own scroll view, which pads around it so the cards' shadows aren't clipped.
+    <View style={{ gap: 12 }}>
       <SheetCard>{SOURCE_LIST.providers.map(row)}</SheetCard>
       <SheetCard>{row(SOURCE_LIST.own)}</SheetCard>
-    </ScrollView>
+    </View>
   );
 }
 

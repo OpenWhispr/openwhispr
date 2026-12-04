@@ -10,6 +10,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
 import { useHome } from '../home/kit';
@@ -279,7 +280,11 @@ export function SlideIn({
   children: React.ReactNode;
 }) {
   const reduceMotion = useReduceMotion();
-  const { height } = useWindowDimensions();
+  const { height, fontScale } = useWindowDimensions();
+  const { top, bottom } = useSafeAreaInsets();
+  // What the sheet keeps around the page: its handle, title (it grows with the font) and padding,
+  // the status and navigation bars, and a strip of the screen above the sheet.
+  const reserved = Math.max(200, top + bottom + 64 + 26 * fontScale + 48);
   const value = useRef(new Animated.Value(1)).current;
   const first = useRef(true);
   useEffect(() => {
@@ -311,8 +316,11 @@ export function SlideIn({
       }}
     >
       <ScrollView
-        // The status bar, the sheet's handle and title, and a little of the screen above stay.
-        style={{ maxHeight: height - 200, marginHorizontal: -16, marginVertical: -8 }}
+        style={{
+          maxHeight: Math.max(240, height - reserved),
+          marginHorizontal: -16,
+          marginVertical: -8,
+        }}
         contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 8, gap: 16 }}
         keyboardShouldPersistTaps="handled"
       >
