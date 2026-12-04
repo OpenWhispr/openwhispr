@@ -6,6 +6,7 @@ import { withAndroidInference } from './inferenceQueue';
 import { MOONSHINE_MODELS } from './moonshineModels';
 import { Platform } from 'react-native';
 import { MEETING_MODELS } from './meetingModels';
+import { GIGAAM_TITLE } from './gigaamStrings';
 import { dlog, startTimer } from './lib/debugLog';
 
 export const ANDROID_MODELS = {
@@ -37,6 +38,25 @@ export const ANDROID_MODELS = {
         name: 'tokens.txt',
         bytes: 93939,
         sha256: 'd58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d',
+      },
+    ],
+  },
+  'gigaam-v4-ctc': {
+    title: GIGAAM_TITLE,
+    kind: 'speech',
+    bytes: 242081780,
+    files: [
+      {
+        name: 'model.int8.onnx',
+        bytes: 242080937,
+        sha256: '0f61ec8ca69517cb68e24531c5000053b80ab84cf7071cc294571edfae493462',
+        url: 'https://huggingface.co/ai-babai/gigaam-v4-onnx/resolve/b383b237364db47ff2e0682cde51be5396c97b7b/ctc-e2e/model.int8.onnx',
+      },
+      {
+        name: 'tokens.txt',
+        bytes: 843,
+        sha256: 'c6a37fab667d53c37e66835c90083808daa116c3993c5e93ce518b5a3896de6e',
+        url: 'https://huggingface.co/ai-babai/gigaam-v4-onnx/resolve/b383b237364db47ff2e0682cde51be5396c97b7b/ctc-e2e/tokens.txt',
       },
     ],
   },

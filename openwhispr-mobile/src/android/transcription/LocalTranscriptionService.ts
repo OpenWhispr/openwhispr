@@ -12,10 +12,11 @@ import {
   type LocalEngineChoice,
 } from '@/android/shared/services/transcription/localEngine';
 import { dlog, startTimer } from '@/android/lib/debugLog';
+import { GIGAAM_TITLE } from '@/android/gigaamStrings';
 import { failureFields } from '@/android/dictation/dictationLog';
 
 export interface LocalEngineDescriptor {
-  engine: 'parakeet' | 'whisper' | 'moonshine';
+  engine: 'parakeet' | 'whisper' | 'moonshine' | 'gigaam';
   version?: ParakeetVersion;
   label: string;
 }
@@ -205,6 +206,7 @@ export class LocalTranscriptionService {
       const { selectedSpeechModel } =
         require('@/android/speechSelection') as typeof import('@/android/speechSelection');
       const model = selectedSpeechModel();
+      if (model === 'gigaam-v4-ctc') return { engine: 'gigaam', label: GIGAAM_TITLE };
       if (model !== 'parakeet-v3')
         return {
           engine: 'moonshine',

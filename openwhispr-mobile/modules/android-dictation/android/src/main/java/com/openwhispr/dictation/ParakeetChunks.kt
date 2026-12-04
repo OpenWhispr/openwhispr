@@ -19,9 +19,11 @@ object ParakeetChunks {
     Window(maxOf(0, start - CONTEXT), minOf(samples, end + CONTEXT), start, end)
   }
 
-  fun read(file: RandomAccessFile, window: Window): FloatArray {
-    val data = ByteArray((window.end - window.start) * 2)
-    file.seek(44L + window.start * 2L)
+  fun read(file: RandomAccessFile, window: Window): FloatArray = read(file, window.start, window.end)
+
+  fun read(file: RandomAccessFile, start: Int, end: Int): FloatArray {
+    val data = ByteArray((end - start) * 2)
+    file.seek(44L + start * 2L)
     file.readFully(data)
     val buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
     return FloatArray(data.size / 2) { buffer.short.toFloat() / 32768f }

@@ -18,7 +18,7 @@ export type AndroidTextModelId = 'qwen-small' | 'qwen-balanced' | 'qwen35-2b';
 
 export interface UserConfig {
   androidTextModel?: AndroidTextModelId;
-  androidSpeechModel?: 'parakeet-v3' | 'moonshine-tiny' | 'moonshine-small';
+  androidSpeechModel?: 'parakeet-v3' | 'moonshine-tiny' | 'moonshine-small' | 'gigaam-v4-ctc';
   androidHistoryDays?: number;
   insightsSyncEnabled?: boolean;
   androidBubbleSize?: number;

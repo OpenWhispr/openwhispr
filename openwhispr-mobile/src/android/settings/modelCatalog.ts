@@ -8,12 +8,13 @@ import {
   type AndroidModelId,
 } from '../models';
 import { canTranscribeMeetings } from '../speechSelection';
+import { GIGAAM_TITLE } from '../gigaamStrings';
 import type { SettingsKey } from './strings';
 
 export type ModelKind = 'speech' | 'text' | 'diarization';
 
 /** The Settings names and lines for each on-device model, best first in each kind. */
-export const MODEL_ROWS: {
+const MODEL_METADATA: {
   id: AndroidModelId;
   kind: ModelKind;
   name: string;
@@ -26,6 +27,12 @@ export const MODEL_ROWS: {
     name: 'Parakeet v3',
     line: 'languages25',
     recommended: true,
+  },
+  {
+    id: 'gigaam-v4-ctc',
+    kind: 'speech',
+    name: GIGAAM_TITLE,
+    line: 'gigaamLanguages',
   },
   { id: 'moonshine-small', kind: 'speech', name: 'Moonshine Small', line: 'englishOnly' },
   { id: 'moonshine-tiny', kind: 'speech', name: 'Moonshine Tiny', line: 'englishOnlyFastest' },
@@ -46,6 +53,8 @@ export const MODEL_ROWS: {
     line: 'meetingSpeakersBody',
   },
 ];
+
+export const MODEL_ROWS = MODEL_METADATA.filter(({ id }) => id in ANDROID_MODELS);
 
 /** The speech models a meeting on the phone can be recorded with, in catalog order. */
 export const meetingModelRows = () =>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { View, Alert } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Text } from '@/components/ui/Text';
 import { useConfigStore } from '@/android/store/useConfigStore';
 import { useProcessingModeStore } from '@/android/shared/store/useProcessingModeStore';
@@ -21,8 +22,19 @@ import {
 import { Button, Card, Row, useUiStyles } from './ui';
 import type { AndroidSpeechModelId } from './speechSelection';
 import type { AndroidTextModelId, UserConfig } from '@/android/types';
-import { speechModelSupportsLanguages } from './speechCapabilities';
+import { settingsT } from './settings/strings';
+import { speechLanguageError, speechModelSupportsLanguages } from './speechCapabilities';
 import { getPreferredTranscriptionLanguages } from '@/android/shared/lib/transcriptionLanguage';
+
+function modelDescription(id: AndroidModelId, t: TFunction): string {
+  if (id === 'gigaam-v4-ctc') return settingsT('gigaamLanguages');
+  if (ANDROID_MODELS[id].kind === 'diarization') return t('meetingSpeakerModelBody');
+  if (id === 'qwen-small') return t('modelLight');
+  if (id === 'parakeet-v3') return t('modelParakeet');
+  if (id.startsWith('moonshine-')) return t('modelMoonshine');
+  return t('modelBalanced');
+}
+
 export function ModelsContent({ onNavigate }: { onNavigate?: () => void } = {}) {
   const { t } = useTranslation();
   const styles = useUiStyles();
@@ -174,22 +186,10 @@ export function ModelsContent({ onNavigate }: { onNavigate?: () => void } = {}) 
                   />
                   {(expandedModel === id || progress[id] !== undefined) && (
                     <>
-                      <Text style={styles.caption}>
-                        {t(
-                          kind === 'diarization'
-                            ? 'meetingSpeakerModelBody'
-                            : id === 'qwen-small'
-                              ? 'modelLight'
-                              : id === 'parakeet-v3'
-                                ? 'modelParakeet'
-                                : id.startsWith('moonshine-')
-                                  ? 'modelMoonshine'
-                                  : 'modelBalanced',
-                        )}
-                      </Text>
+                      <Text style={styles.caption}>{modelDescription(id, t)}</Text>
                       {!languageSupported && (
                         <Text style={styles.body}>
-                          {t(id === 'parakeet-v3' ? 'unsupportedLanguage' : 'moonshineEnglishOnly')}
+                          {speechLanguageError(id as AndroidSpeechModelId)}
                         </Text>
                       )}
                       {!modelSupported(id) ? (

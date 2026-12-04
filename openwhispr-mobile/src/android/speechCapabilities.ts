@@ -1,4 +1,5 @@
 import type { AndroidSpeechModelId } from './speechSelection';
+import i18n from './strings';
 
 export const PARAKEET_LANGUAGES = new Set([
   'bg',
@@ -33,10 +34,15 @@ export function speechModelSupportsLanguages(
 ): boolean {
   return languages.every((language) => {
     const base = language.toLowerCase().split(/[-_]/)[0];
-    return (
-      base === 'auto' || (model === 'parakeet-v3' ? PARAKEET_LANGUAGES.has(base) : base === 'en')
-    );
+    if (base === 'auto') return true;
+    if (model === 'parakeet-v3') return PARAKEET_LANGUAGES.has(base);
+    return base === 'en' || (model === 'gigaam-v4-ctc' && base === 'ru');
   });
+}
+
+export function speechLanguageError(model: AndroidSpeechModelId): string {
+  if (model === 'gigaam-v4-ctc') return i18n.t('gigaamLanguageRequired');
+  return i18n.t(model === 'parakeet-v3' ? 'unsupportedLanguage' : 'moonshineEnglishOnly');
 }
 
 /** The listed languages a speech model can't transcribe, in the order listed. */

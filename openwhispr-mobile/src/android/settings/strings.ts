@@ -245,6 +245,7 @@ export const settingsEnglish = {
   downloadProblem: 'Download problem',
   cancelDownload: 'Cancel download of {{model}}',
   downloadModel: 'Download {{model}}',
+  gigaamLanguages: 'English and Russian',
   languages25: '25 languages',
   englishOnly: 'English only',
   englishOnlyFastest: 'English only, fastest',
