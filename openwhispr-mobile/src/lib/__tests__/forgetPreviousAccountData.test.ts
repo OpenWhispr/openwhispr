@@ -1,6 +1,8 @@
 const mockCaptureException = jest.fn();
-jest.mock('@sentry/react-native', () => ({
-  captureException: (...args: unknown[]) => mockCaptureException(...args),
+jest.mock('@/lib/sentry', () => ({
+  Sentry: {
+    captureException: (...args: unknown[]) => mockCaptureException(...args),
+  },
 }));
 
 const mockClearTranscripts = jest.fn();
@@ -13,9 +15,9 @@ jest.mock('@/services/calendar/GoogleCalendarService', () => ({
   forgetAllGoogleCalendarAccounts: () => mockForgetCalendars(),
 }));
 
-const mockCalendarSetState = jest.fn();
+const mockCalendarReset = jest.fn();
 jest.mock('@/store/useGoogleCalendarStore', () => ({
-  useGoogleCalendarStore: { setState: (...args: unknown[]) => mockCalendarSetState(...args) },
+  useGoogleCalendarStore: { getState: () => ({ reset: mockCalendarReset }) },
 }));
 
 const mockInitializeActions = jest.fn();
@@ -45,9 +47,9 @@ describe('forgetPreviousAccountData', () => {
     forgetPreviousAccountData();
     await flush();
 
-    expect(mockClearTranscripts).toHaveBeenCalledTimes(1);
+    expect(mockClearTranscripts).toHaveBeenCalledWith({ clearMemoryImmediately: true });
     expect(mockForgetCalendars).toHaveBeenCalledTimes(1);
-    expect(mockCalendarSetState).toHaveBeenCalledWith({ accounts: [], calendarsByAccountId: {} });
+    expect(mockCalendarReset).toHaveBeenCalledTimes(1);
     expect(mockInitializeActions).toHaveBeenCalledTimes(1);
     expect(mockResetPrompts).toHaveBeenCalledTimes(1);
     expect(mockCaptureException).not.toHaveBeenCalled();
@@ -63,6 +65,7 @@ describe('forgetPreviousAccountData', () => {
     await flush();
 
     expect(mockForgetCalendars).toHaveBeenCalledTimes(1);
+    expect(mockCalendarReset).toHaveBeenCalledTimes(1);
     expect(mockInitializeActions).toHaveBeenCalledTimes(1);
     expect(mockResetPrompts).toHaveBeenCalledTimes(1);
     expect(mockCaptureException).toHaveBeenCalledWith(failure, {
@@ -77,8 +80,8 @@ describe('forgetPreviousAccountData', () => {
     forgetPreviousAccountData();
     await flush();
 
-    // The cached rows are cleared from the screen even though the Keychain erase failed.
-    expect(mockCalendarSetState).toHaveBeenCalledWith({ accounts: [], calendarsByAccountId: {} });
+    // The store is reset even though the Keychain erase failed.
+    expect(mockCalendarReset).toHaveBeenCalledTimes(1);
     expect(mockCaptureException).toHaveBeenCalledWith(failure, {
       tags: { sync: 'account-switch-wipe', step: 'google-calendar' },
     });

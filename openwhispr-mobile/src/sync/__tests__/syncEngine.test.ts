@@ -74,8 +74,11 @@ jest.mock('@/data', () => ({
 }));
 
 const mockFetchUsage = jest.fn();
+const mockForgetPreviousAccountData = jest.fn();
 jest.mock('@/lib/chat/chatHistory', () => ({ clearChatHistory: jest.fn() }));
-jest.mock('@/lib/forgetPreviousAccountData', () => ({ forgetPreviousAccountData: jest.fn() }));
+jest.mock('@/lib/forgetPreviousAccountData', () => ({
+  forgetPreviousAccountData: () => mockForgetPreviousAccountData(),
+}));
 jest.mock('@/data/remote/usageApi', () => ({
   fetchUsage: (...args: unknown[]) => mockFetchUsage(...args),
 }));
@@ -527,6 +530,7 @@ describe('paygate rework: team-only sync when the personal gate is closed', () =
     await flush();
 
     expect(notesRepository.wipeAllSyncableData).toHaveBeenCalled();
+    expect(mockForgetPreviousAccountData).toHaveBeenCalledTimes(1);
     expect(notesRepository.setSyncState).toHaveBeenCalledWith('sync.user_id', 'user-1');
   });
 
@@ -714,6 +718,7 @@ describe('subscription cache reset on account switch (fix round 1, Finding 4)', 
     requestSync('foreground');
     await flush();
     expect(notesRepository.wipeAllSyncableData).toHaveBeenCalled();
+    expect(mockForgetPreviousAccountData).toHaveBeenCalledTimes(1);
     // The wipe removed user-1's voice profiles, so the store must drop them too.
     expect(mockLoadVoiceProfiles).toHaveBeenCalled();
     expect(mockSetNotesState).toHaveBeenCalledWith({ meetingSpeakerEmbeddingsByNoteId: {} });

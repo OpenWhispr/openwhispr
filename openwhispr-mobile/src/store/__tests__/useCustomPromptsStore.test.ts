@@ -146,6 +146,33 @@ describe('useCustomPromptsStore writes', () => {
     expect(getActiveCustomCleanupPrompt()).toBeUndefined();
   });
 
+  it('reset() clears remaining keys and in-memory state while rethrowing storage removal errors', () => {
+    const storage = createFakeLocalStorage({
+      'customPrompt.cleanup': 'Previous cleanup prompt.',
+      'customPrompt.cleanup.updatedAt': '10',
+      'customPrompt.translate': 'Previous translate prompt.',
+    });
+    const removeFailure = new Error('storage locked');
+    globalThis.localStorage = {
+      ...storage,
+      removeItem: (key: string) => {
+        if (key === 'customPrompt.cleanup') throw removeFailure;
+        storage.removeItem(key);
+      },
+    };
+    jest.resetModules();
+    const { useCustomPromptsStore } = require('@/store/useCustomPromptsStore') as StoreModule;
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    expect(() => useCustomPromptsStore.getState().reset()).toThrow(removeFailure);
+
+    expect(storage.getItem('customPrompt.cleanup.updatedAt')).toBeNull();
+    expect(storage.getItem('customPrompt.translate')).toBeNull();
+    expect(useCustomPromptsStore.getState().customPrompts.cleanup).toBe('');
+    expect(useCustomPromptsStore.getState().updatedAt).toEqual({});
+    warn.mockRestore();
+  });
+
   it('still updates state when the storage write throws', () => {
     const storage = createFakeLocalStorage();
     globalThis.localStorage = {

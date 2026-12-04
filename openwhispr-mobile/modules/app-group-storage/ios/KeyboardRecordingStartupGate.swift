@@ -30,15 +30,47 @@ struct KeyboardRecordingStartupGate {
 // other apps can't write) just before posting. Each stamp starts one recording.
 enum DarwinStartRequest {
   static let maxAgeMs: Int64 = 10_000
+  // Tolerate minor backward wall-clock adjustments (NTP) without accepting arbitrary future stamps.
+  static let maxFutureSkewMs: Int64 = 1_000
   // How long the start observer keeps looking for a stamp that hasn't reached
-  // the app's process yet: about 1 s, well inside the keyboard's 2.4 s wait
-  // for the recording before it falls back.
+  // the app's process yet: about 1 s, well inside the hotkey (2.0 s) and
+  // keyboard (2.4 s) waits before they fall back.
   static let recheckIntervalMs = 100
   static let maxRechecks = 10
 
-  static func isFresh(stampMs: String?, nowMs: Int64, maxAgeMs: Int64 = DarwinStartRequest.maxAgeMs) -> Bool {
+  static func isFresh(
+    stampMs: String?,
+    nowMs: Int64,
+    maxAgeMs: Int64 = DarwinStartRequest.maxAgeMs,
+    maxFutureSkewMs: Int64 = DarwinStartRequest.maxFutureSkewMs
+  ) -> Bool {
     guard let stampMs, let requestedAtMs = Int64(stampMs) else { return false }
-    let ageMs = nowMs - requestedAtMs
-    return ageMs >= 0 && ageMs <= maxAgeMs
+    let (ageMs, overflow) = nowMs.subtractingReportingOverflow(requestedAtMs)
+    if overflow { return false }
+    return ageMs >= -maxFutureSkewMs && ageMs <= maxAgeMs
+  }
+}
+
+enum DarwinStopRequestOutcome: Equatable {
+  case none
+  case stop
+  case waitingForStamp
+  case stale
+}
+
+// Any app can post stopRecording, so a recording stops only when the App Group
+// holds a stop request stamped at or after the clip began. If the flag arrives
+// before its timestamp finishes propagating across cfprefsd, wait rather than
+// deleting the request.
+enum DarwinStopRequest {
+  static func evaluate(
+    stopRequested: String?, stopRequestedAtMs: String?, clipStartedAtMs: Int64
+  ) -> DarwinStopRequestOutcome {
+    guard stopRequested == "1" else { return .none }
+    guard let stopRequestedAtMs, let requestedAtMs = Int64(stopRequestedAtMs), requestedAtMs > 0
+    else {
+      return .waitingForStamp
+    }
+    return requestedAtMs >= clipStartedAtMs ? .stop : .stale
   }
 }

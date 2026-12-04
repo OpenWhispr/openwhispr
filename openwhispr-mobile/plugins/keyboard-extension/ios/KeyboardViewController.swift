@@ -6999,13 +6999,11 @@ private struct KeyboardHandoffProvider {
 
   func requestStop() {
     guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    let stoppedAt = String(Int64(Date().timeIntervalSince1970 * 1000))
+    defaults.set(stoppedAt, forKey: stopRequestedAtMsKey)
     defaults.set("1", forKey: stopRequestedKey)
-    defaults.set(String(Int(Date().timeIntervalSince1970 * 1000)), forKey: stopRequestedAtMsKey)
     defaults.set("transcribing", forKey: transcriptionStatusKey)
-    defaults.set(
-      String(Int(Date().timeIntervalSince1970 * 1000)),
-      forKey: transcriptionStatusUpdatedAtMsKey
-    )
+    defaults.set(stoppedAt, forKey: transcriptionStatusUpdatedAtMsKey)
     // The app stops on the Darwin post only for the stop request above, so flush it first.
     defaults.synchronize()
     postDarwinNotification(Self.darwinStopNotificationName)
@@ -7017,6 +7015,7 @@ private struct KeyboardHandoffProvider {
 
   func requestCancel() {
     guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    defaults.removeObject(forKey: startRequestedAtMsKey)
     defaults.set("1", forKey: cancelRequestedKey)
     requestStop()
     KeyboardLog.echo("MARKER provider.requestCancel")
@@ -7031,6 +7030,7 @@ private struct KeyboardHandoffProvider {
   /// already written for this job, leaving the status idle.
   func cancelProcessingJob() {
     guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    defaults.removeObject(forKey: startRequestedAtMsKey)
     defaults.set("1", forKey: cancelRequestedKey)
     defaults.removeObject(forKey: pendingTranscriptKey)
     defaults.removeObject(forKey: pendingTranscriptJobIdKey)
@@ -7161,7 +7161,9 @@ private struct KeyboardHandoffProvider {
 
   func requestStart() {
     if let defaults = UserDefaults(suiteName: appGroupId) {
-      let jobId = "\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString)"
+      let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+      let nowMsString = String(nowMs)
+      let jobId = "\(nowMs)-\(UUID().uuidString)"
       defaults.set("0", forKey: stopRequestedKey)
       defaults.removeObject(forKey: cancelRequestedKey)
       defaults.removeObject(forKey: stopRequestedAtMsKey)
@@ -7174,12 +7176,9 @@ private struct KeyboardHandoffProvider {
       defaults.set(jobId, forKey: recordingJobIdKey)
       // The app starts on the Darwin post only for this stamp: any app can
       // post the name, only our own targets can write the App Group.
-      defaults.set(String(Int(Date().timeIntervalSince1970 * 1000)), forKey: startRequestedAtMsKey)
+      defaults.set(nowMsString, forKey: startRequestedAtMsKey)
       defaults.set("recording", forKey: transcriptionStatusKey)
-      defaults.set(
-        String(Int(Date().timeIntervalSince1970 * 1000)),
-        forKey: transcriptionStatusUpdatedAtMsKey
-      )
+      defaults.set(nowMsString, forKey: transcriptionStatusUpdatedAtMsKey)
       defaults.removeObject(forKey: transcriptionErrorKey)
       // Flush before the Darwin post: the app's start handler records under
       // whatever job id it reads, and a stale snapshot here is how recordings

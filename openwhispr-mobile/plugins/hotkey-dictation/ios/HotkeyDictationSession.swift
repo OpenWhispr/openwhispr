@@ -89,8 +89,8 @@ final class HotkeyDictationSession {
   /// Mirrors KeyboardHandoffProvider.requestStop.
   func stop() {
     let stoppedAt = String(Self.nowMs())
-    defaults.set("1", forKey: HotkeyKeys.stopRequested)
     defaults.set(stoppedAt, forKey: HotkeyKeys.stopRequestedAtMs)
+    defaults.set("1", forKey: HotkeyKeys.stopRequested)
     defaults.set("transcribing", forKey: HotkeyKeys.transcriptionStatus)
     defaults.set(stoppedAt, forKey: HotkeyKeys.transcriptionStatusUpdatedAtMs)
     defaults.synchronize()

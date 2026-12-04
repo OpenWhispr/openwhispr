@@ -8,6 +8,11 @@ import {
 } from '@/services/calendar/GoogleCalendarService';
 import { syncSelectedGoogleCalendarEventWindow } from '@/services/calendar/googleCalendarSync';
 import type { ExchangeGoogleCalendarCodeInput } from '@/services/calendar/googleCalendarAuth';
+import {
+  bumpGoogleCalendarGeneration,
+  getGoogleCalendarGeneration,
+  isGoogleCalendarGenerationCurrent,
+} from '@/services/calendar/googleCalendarAccountGeneration';
 import { getErrorMessage } from '@/lib/utils';
 
 type AccountFlagMap = Record<number, boolean>;
@@ -27,7 +32,7 @@ interface GoogleCalendarState extends CalendarSnapshot {
   error: string | null;
 
   load: () => Promise<void>;
-  connect: (input: ExchangeGoogleCalendarCodeInput) => Promise<GoogleCalendarAccount>;
+  connect: (input: ExchangeGoogleCalendarCodeInput) => Promise<GoogleCalendarAccount | null>;
   refresh: (accountId: number) => Promise<void>;
   disconnect: (accountId: number) => Promise<void>;
   setCalendarSelected: (
@@ -37,7 +42,20 @@ interface GoogleCalendarState extends CalendarSnapshot {
   ) => Promise<void>;
   setAuthSessionActive: (active: boolean) => void;
   clearError: () => void;
+  reset: () => void;
 }
+
+const initialState = () => ({
+  accounts: [] as GoogleCalendarAccount[],
+  calendarsByAccountId: {} as Record<number, GoogleCalendar[]>,
+  isLoading: false,
+  isConnecting: false,
+  isAuthSessionActive: false,
+  refreshingAccountIds: {} as AccountFlagMap,
+  disconnectingAccountIds: {} as AccountFlagMap,
+  togglingCalendarIds: {} as AccountFlagMap,
+  error: null as string | null,
+});
 
 const readSnapshot = (): CalendarSnapshot => {
   const accounts = calendarRepository.getAccounts();
@@ -54,15 +72,7 @@ const flag = (state: AccountFlagMap, id: number, value: boolean): AccountFlagMap
 });
 
 export const useGoogleCalendarStore = create<GoogleCalendarState>((set) => ({
-  accounts: [],
-  calendarsByAccountId: {},
-  isLoading: false,
-  isConnecting: false,
-  isAuthSessionActive: false,
-  refreshingAccountIds: {},
-  disconnectingAccountIds: {},
-  togglingCalendarIds: {},
-  error: null,
+  ...initialState(),
 
   load: async () => {
     set({ isLoading: true, error: null });
@@ -74,12 +84,15 @@ export const useGoogleCalendarStore = create<GoogleCalendarState>((set) => ({
   },
 
   connect: async (input) => {
+    const startedAt = getGoogleCalendarGeneration();
     set({ isConnecting: true, error: null });
     try {
       const account = await connectGoogleCalendarAccount(input);
+      if (!isGoogleCalendarGenerationCurrent(startedAt)) return null;
       set({ ...readSnapshot(), isConnecting: false });
       return account;
     } catch (error) {
+      if (!isGoogleCalendarGenerationCurrent(startedAt)) return null;
       set({
         ...readSnapshot(),
         isConnecting: false,
@@ -90,17 +103,20 @@ export const useGoogleCalendarStore = create<GoogleCalendarState>((set) => ({
   },
 
   refresh: async (accountId) => {
+    const startedAt = getGoogleCalendarGeneration();
     set((state) => ({
       refreshingAccountIds: flag(state.refreshingAccountIds, accountId, true),
       error: null,
     }));
     try {
       await refreshGoogleCalendarAccount(accountId);
+      if (!isGoogleCalendarGenerationCurrent(startedAt)) return;
       set((state) => ({
         ...readSnapshot(),
         refreshingAccountIds: flag(state.refreshingAccountIds, accountId, false),
       }));
     } catch (error) {
+      if (!isGoogleCalendarGenerationCurrent(startedAt)) return;
       set((state) => ({
         ...readSnapshot(),
         refreshingAccountIds: flag(state.refreshingAccountIds, accountId, false),
@@ -111,17 +127,20 @@ export const useGoogleCalendarStore = create<GoogleCalendarState>((set) => ({
   },
 
   disconnect: async (accountId) => {
+    const startedAt = getGoogleCalendarGeneration();
     set((state) => ({
       disconnectingAccountIds: flag(state.disconnectingAccountIds, accountId, true),
       error: null,
     }));
     try {
       await disconnectGoogleCalendarAccount(accountId);
+      if (!isGoogleCalendarGenerationCurrent(startedAt)) return;
       set((state) => ({
         ...readSnapshot(),
         disconnectingAccountIds: flag(state.disconnectingAccountIds, accountId, false),
       }));
     } catch (error) {
+      if (!isGoogleCalendarGenerationCurrent(startedAt)) return;
       set((state) => ({
         ...readSnapshot(),
         disconnectingAccountIds: flag(state.disconnectingAccountIds, accountId, false),
@@ -132,6 +151,7 @@ export const useGoogleCalendarStore = create<GoogleCalendarState>((set) => ({
   },
 
   setCalendarSelected: async (accountId, calendarLocalId, selected) => {
+    const startedAt = getGoogleCalendarGeneration();
     set((state) => ({
       togglingCalendarIds: flag(state.togglingCalendarIds, calendarLocalId, true),
       error: null,
@@ -141,11 +161,13 @@ export const useGoogleCalendarStore = create<GoogleCalendarState>((set) => ({
       if (selected) {
         await syncSelectedGoogleCalendarEventWindow(accountId);
       }
+      if (!isGoogleCalendarGenerationCurrent(startedAt)) return;
       set((state) => ({
         ...readSnapshot(),
         togglingCalendarIds: flag(state.togglingCalendarIds, calendarLocalId, false),
       }));
     } catch (error) {
+      if (!isGoogleCalendarGenerationCurrent(startedAt)) return;
       set((state) => ({
         ...readSnapshot(),
         togglingCalendarIds: flag(state.togglingCalendarIds, calendarLocalId, false),
@@ -157,4 +179,8 @@ export const useGoogleCalendarStore = create<GoogleCalendarState>((set) => ({
 
   setAuthSessionActive: (active) => set({ isAuthSessionActive: active }),
   clearError: () => set({ error: null }),
+  reset: () => {
+    bumpGoogleCalendarGeneration();
+    set(initialState());
+  },
 }));

@@ -60,6 +60,9 @@ interface TranscriptState {
   // list, so a write before the first read would replace history with one row.
   isLoaded: boolean;
   error: string | null;
+  // Incremented at the start of clearTranscripts() so in-flight keyboard orphan
+  // cleanups can tell the history was wiped (or the account switched) mid-flight.
+  clearGeneration: number;
 
   loadTranscripts: () => Promise<void>;
   addTranscript: (transcript: AddTranscriptInput, mayWrite?: () => boolean) => Promise<void>;
@@ -71,7 +74,7 @@ interface TranscriptState {
   updateTranscript: (id: string, updates: Partial<Transcript>) => Promise<void>;
   deleteTranscript: (id: string) => Promise<void>;
   setCurrentTranscript: (transcript: Transcript | null) => void;
-  clearTranscripts: () => Promise<void>;
+  clearTranscripts: (options?: { clearMemoryImmediately?: boolean }) => Promise<void>;
 }
 
 export function createTranscriptId(): string {
@@ -271,6 +274,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
     isLoading: false,
     isLoaded: false,
     error: null,
+    clearGeneration: 0,
 
     loadTranscripts: () => {
       inFlightLoad ??= exclusive(readHistory).finally(() => {
@@ -605,17 +609,24 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
 
     // Erases the whole history: Privacy & Data's Clear history, and when another account signs in
     // on this device. Storage is read inside the queue rather than loaded into the store first, so
-    // a cold store never shows the rows it is erasing. Interrupted provider jobs go too, since the
-    // next load would turn them into history rows; jobs still running, the keyboard's own job and
-    // audio a retry is using are left to their owners.
-    clearTranscripts: async () => {
+    // a cold store never shows the rows it is erasing. Interrupted provider jobs and undelivered
+    // keyboard transcripts go too; jobs still running, the keyboard's own active job and audio a
+    // retry is using are left to their owners.
+    clearTranscripts: async (options) => {
+      const inMemoryBeforeClear = get().transcripts;
+      set((state) => ({
+        clearGeneration: state.clearGeneration + 1,
+        ...(options?.clearMemoryImmediately
+          ? { transcripts: [], currentTranscript: null }
+          : undefined),
+      }));
       try {
         await exclusive(async () => {
           set({ isLoading: true, error: null });
           // Stored rows are read best-effort, so corrupted storage can still be cleared; rows only
           // in memory count too, so none of their audio is left behind.
           const fromStorage = await StorageService.getTranscripts().catch((): Transcript[] => []);
-          const stored = [...fromStorage, ...get().transcripts];
+          const stored = [...fromStorage, ...inMemoryBeforeClear, ...get().transcripts];
           await StorageService.clearTranscripts();
           set({ transcripts: [], currentTranscript: null, isLoaded: true });
 
@@ -629,12 +640,19 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
 
             // Only treat keyboard_recording_job_id as live while a handoff or capture is active;
             // a finished handoff leaves the id behind until the keyboard consumes or relaunches.
-            const handoffActive =
-              useHandoffStore.getState().isActive ||
-              AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_ACTIVE) === '1';
-            const activeKeyboardJobId = handoffActive
-              ? AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID)
-              : null;
+            let activeKeyboardJobId: string | null = null;
+            try {
+              const handoffActive =
+                useHandoffStore.getState().isActive ||
+                AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_ACTIVE) === '1';
+              activeKeyboardJobId = handoffActive
+                ? AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_RECORDING_JOB_ID)
+                : null;
+            } catch (cleanupError) {
+              if (__DEV__) {
+                console.warn('[transcripts] failed to read active keyboard job:', cleanupError);
+              }
+            }
 
             // Drop idle provider recovery entries so an interrupted dictation isn't restored on next load.
             try {
@@ -651,16 +669,30 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               }
             }
 
-            // Drop any idle orphaned Cloud raw transcript so orphanPoll won't re-insert it.
-            const orphanJobId = AppGroupStorage.getItem(
-              APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID,
-            );
-            if (!activeKeyboardJobId || orphanJobId !== activeKeyboardJobId) {
-              AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT);
-              AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID);
-              AppGroupStorage.removeItem(
-                APP_GROUP_KEYS.KEYBOARD_ORPHANED_TRANSCRIPT_CLEANED_JOB_ID,
+            // Drop idle orphaned raw and undelivered pending transcripts so neither orphanPoll nor
+            // the keyboard can resurface or paste them after history is cleared or accounts switch.
+            try {
+              const orphanJobId = AppGroupStorage.getItem(
+                APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID,
               );
+              if (!activeKeyboardJobId || orphanJobId !== activeKeyboardJobId) {
+                AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT);
+                AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID);
+                AppGroupStorage.removeItem(
+                  APP_GROUP_KEYS.KEYBOARD_ORPHANED_TRANSCRIPT_CLEANED_JOB_ID,
+                );
+              }
+              const pendingJobId = AppGroupStorage.getItem(
+                APP_GROUP_KEYS.KEYBOARD_PENDING_TRANSCRIPT_JOB_ID,
+              );
+              if (!activeKeyboardJobId || pendingJobId !== activeKeyboardJobId) {
+                AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_PENDING_TRANSCRIPT);
+                AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_PENDING_TRANSCRIPT_JOB_ID);
+              }
+            } catch (cleanupError) {
+              if (__DEV__) {
+                console.warn('[transcripts] failed to clear keyboard slots:', cleanupError);
+              }
             }
 
             // Drop queued keyboard direct-dictation outbox records and cancel any in-flight drain.

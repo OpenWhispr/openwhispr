@@ -1,4 +1,4 @@
-import * as Sentry from '@sentry/react-native';
+import { Sentry } from '@/lib/sentry';
 
 function report(name: string): (error: unknown) => void {
   return (error) => {
@@ -26,16 +26,16 @@ export function forgetPreviousAccountData(): void {
   step('transcripts', () => {
     const { useTranscriptStore } =
       require('@/store/useTranscriptStore') as typeof import('@/store/useTranscriptStore');
-    return useTranscriptStore.getState().clearTranscripts();
+    return useTranscriptStore.getState().clearTranscripts({ clearMemoryImmediately: true });
   });
   step('google-calendar', () => {
     const { forgetAllGoogleCalendarAccounts } =
       require('@/services/calendar/GoogleCalendarService') as typeof import('@/services/calendar/GoogleCalendarService');
     const { useGoogleCalendarStore } =
       require('@/store/useGoogleCalendarStore') as typeof import('@/store/useGoogleCalendarStore');
-    // The cached rows are gone when this returns; the Keychain erase follows.
+    // The cached rows and generation fence update before the first await; Keychain erase follows.
     const forgotten = forgetAllGoogleCalendarAccounts();
-    useGoogleCalendarStore.setState({ accounts: [], calendarsByAccountId: {} });
+    useGoogleCalendarStore.getState().reset();
     return forgotten;
   });
   step('actions', () => {

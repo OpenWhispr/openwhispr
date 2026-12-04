@@ -1,4 +1,5 @@
 import { Buffer } from 'buffer';
+import { bumpGoogleCalendarGeneration } from '../googleCalendarAccountGeneration';
 import {
   decodeGoogleIdToken,
   deleteGoogleCalendarTokens,
@@ -220,5 +221,40 @@ describe('googleCalendarAuth', () => {
       code: 'invalid_grant',
       message: 'Token has been expired or revoked.',
     } satisfies Partial<GoogleCalendarAuthError>);
+  });
+
+  it('does not write refreshed tokens back to storage after an account-switch wipe', async () => {
+    const storage = new MemorySecureStore();
+    await saveGoogleCalendarTokens(
+      'google-sub-1',
+      token({ accessToken: 'expired-access', expiresAt: 1 }),
+      storage,
+    );
+    let resolveHttp!: (response: Response) => void;
+    const httpClient = jest.fn().mockReturnValue(
+      new Promise<Response>((resolve) => {
+        resolveHttp = resolve;
+      }),
+    );
+
+    const pending = refreshStoredGoogleCalendarToken(
+      { clientId: 'client-id', googleSubject: 'google-sub-1' },
+      { storage, httpClient },
+    );
+
+    // Wait until token refresh reaches the network call, then simulate account switch wipe.
+    await Promise.resolve();
+    bumpGoogleCalendarGeneration();
+    await deleteGoogleCalendarTokens('google-sub-1', storage);
+
+    resolveHttp(
+      jsonResponse(true, 200, {
+        access_token: 'late-access-token',
+        expires_in: 3600,
+      }),
+    );
+    await pending;
+
+    expect(await getGoogleCalendarTokens('google-sub-1', storage)).toBeNull();
   });
 });

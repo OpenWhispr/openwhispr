@@ -196,4 +196,48 @@ describe('useGoogleCalendarStore', () => {
     expect(mockSyncSelectedGoogleCalendarEventWindow).not.toHaveBeenCalled();
     expect(useGoogleCalendarStore.getState().togglingCalendarIds[10]).toBe(false);
   });
+
+  it('reset() clears accounts, flags, auth session state and errors, and fences in-flight ops', async () => {
+    const refresh = deferred<void>();
+    mockRefreshGoogleCalendarAccount.mockReturnValueOnce(refresh.promise);
+    useGoogleCalendarStore.setState({
+      accounts: [account()],
+      calendarsByAccountId: { 1: [calendar()] },
+      isLoading: true,
+      isConnecting: true,
+      isAuthSessionActive: true,
+      disconnectingAccountIds: { 1: true },
+      togglingCalendarIds: { 10: true },
+      error: 'Previous account error',
+    });
+
+    const pendingRefresh = useGoogleCalendarStore.getState().refresh(1);
+    expect(useGoogleCalendarStore.getState().refreshingAccountIds[1]).toBe(true);
+
+    useGoogleCalendarStore.getState().reset();
+    expect(useGoogleCalendarStore.getState()).toEqual(
+      expect.objectContaining({
+        accounts: [],
+        calendarsByAccountId: {},
+        isLoading: false,
+        isConnecting: false,
+        isAuthSessionActive: false,
+        refreshingAccountIds: {},
+        disconnectingAccountIds: {},
+        togglingCalendarIds: {},
+        error: null,
+      }),
+    );
+
+    // Late rejection from the previous account must not pollute the cleared store.
+    refresh.reject(new Error('Previous account token revoked'));
+    await expect(pendingRefresh).resolves.toBeUndefined();
+    expect(useGoogleCalendarStore.getState()).toEqual(
+      expect.objectContaining({
+        accounts: [],
+        refreshingAccountIds: {},
+        error: null,
+      }),
+    );
+  });
 });
