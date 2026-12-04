@@ -13,12 +13,14 @@ struct AutocorrectParameters {
   /// u typed for ü, a for ä, o for ö, ss for ß: the quick way to type them on a keyboard
   /// that has them only behind a held key.
   var accentSubstitution = 0.6
-  /// A letter for one that sounds the same in the language (Spanish b/v, c/s/z; French s/x, d/t).
-  var soundAlikeSubstitution = 1.4
+  /// A letter for one that sounds the same in the language (English c/s, i/y; Spanish b/v,
+  /// c/s/z; French s/x, d/t). English spelling is the least regular of the four, so the
+  /// sound says least there.
+  var soundAlikeSubstitution = 2.4
   /// The Spanish h, which is silent, left out ("ito" for "hito").
   var missedSilentLetter = 1.2
   var transposition = 1.4
-  var missedLetter = 2.1
+  var missedLetter = 1.5
   /// The second of a double letter missed ("accomodate").
   var missedDoubleLetter = 0.5
   var extraLetter = 3.3
@@ -31,9 +33,11 @@ struct AutocorrectParameters {
   /// A second edit in the same word costs this much more.
   var secondEditPenalty = 0.6
   /// log10 P that a typed word the lexicon lacks is what the user meant.
-  var unknownWord = -8.0
+  var unknownWord = -8.8
+  /// The same for a capitalised word at the start of a sentence, which may be a name.
+  var unknownSentenceStart = -8.0
   /// The same for a capitalised word mid-sentence, which is usually a name.
-  var unknownName = -7.0
+  var unknownName = -7.4
   /// Per letter beyond four, taken off both of the above: the longer an unknown word, the
   /// less likely it sits one slip from a real word by chance.
   var unknownLengthPenalty = 0.4
@@ -42,23 +46,23 @@ struct AutocorrectParameters {
   /// scores as its stem less this…
   var inflectedPenalty = 1.0
   /// …but never above this: a form more frequent than the lexicon's rarest words would be in
-  /// the lexicon, so "woulds" is no likelier than they are.
-  var inflectedCeiling = -7.6
+  /// the lexicon, so "woulds" is no likelier than they are, and "arguement" gives way to
+  /// "argument".
+  var inflectedCeiling = -8.8
   /// Typed with a capital mid-sentence, a correction to a word the lexicon writes in lower
   /// case costs this: the capital says name (or, in German, noun).
-  var lowerCaseForCapitalised = 0.9
+  var lowerCaseForCapitalised = 1.2
   /// Typed in lower case, a correction to a word the lexicon only has capitalised costs this.
   var capitalisedForLowerCase = 0.9
   /// A correction has to beat the typed word by this much.
   var margin = 0.05
-  /// …and by this much when the typed word is a word itself ("form" → "from"). English can
-  /// afford a small margin since capitalisation-only changes are no longer made for people
-  /// who write in lower case; German keeps the larger one.
-  var realWordMargin = 0.6
+  /// …and by this much when the typed word is a word itself ("form" → "from").
+  var realWordMargin = 1.0
   /// A typed word rarer than this (log10 frequency) gives way without the word before
-  /// vouching for its replacement, when that is commoner by `rareRealWordLead`. Off by
-  /// default: English and German keep every real word unless the sentence says otherwise.
-  var rareRealWord = -Double.infinity
+  /// vouching for its replacement, when that is commoner by `rareRealWordLead` ("teh", which
+  /// the word list has, for "the"). Off in German, which keeps every real word unless the
+  /// sentence says otherwise.
+  var rareRealWord = -5.4
   var rareRealWordLead = 3.0
   /// What reading one typed word as two with a missed space costs.
   var missedSpace = 2.0
@@ -74,6 +78,9 @@ struct AutocorrectParameters {
   /// Added to either margin when the correction is the typed word with another regular
   /// ending.
   var otherFormMargin = 1.4
+  /// …and this as well when the typed word is itself a regular form the lexicon lacks
+  /// ("evacuates" stays, whatever `inflectedCeiling` makes of it against other words).
+  var inflectedFormMargin = 1.2
   /// log10 P of a German compound of known words that the lexicon lacks: only a listed
   /// word a slip away and far likelier replaces it ("Lebenstil" → "Lebensstil").
   var compoundWord = -7.0
@@ -86,12 +93,46 @@ struct AutocorrectParameters {
   /// How much less a completion counts than a correction of the same probability, when
   /// ranking the bar's alternatives.
   var completionPenalty = 0.4
+  /// Typed in lower case, letters the lexicon only has as a name ("emil" beside "Emil") give
+  /// way to another word that beats the name by this much, without the word before having
+  /// to vouch for it ("teo" → "two"). English only.
+  var lowerCaseNameMargin = 1.6
+  /// A correction of an unknown word typed with a capital mid-sentence that only doubles a
+  /// letter or drops one of a pair costs this: names double letters as they please
+  /// ("Tammi" is not "Tami", nor "Masoud" "Massoud"). English only.
+  var nameDoubleLetter = 2.2
+  /// A typed real word gives way to a word the word before it has not been seen with when
+  /// that word beats it by this much, the sentence's say being the candidates' own scores
+  /// ("get cheap aur" → "air"). English only; elsewhere the word before has to vouch.
+  var unsupportedRealWordMargin = 1.4
+  /// A real word typed with a capital mid-sentence reads as a name and stays, unless the word
+  /// before it has been seen with the correction, which then has to beat it by this much
+  /// ("the Unites States"). English only.
+  var nameRealWordMargin = 1.0
+  /// A run of two or three letters typed twice ("oppositition", "admininistrative").
+  var repeatedChunk = 2.0
+  /// Two vowels swapped: the commonest misspelling of all ("recieve", "wierd", "peice").
+  var vowelTransposition = 0.7
+  /// Two letters swapped around the one between them ("nessecary", "precedessor").
+  var distantTransposition = 3.0
 
   init(language: TypingLanguage = .english) {
     switch language {
     case .english: return
     case .german: break
     case .spanish, .french:
+      missedLetter = 2.1
+      lowerCaseForCapitalised = 0.9
+      soundAlikeSubstitution = 1.4
+      realWordMargin = 0.6
+      inflectedFormMargin = 0
+      lowerCaseNameMargin = .infinity
+      nameDoubleLetter = 0
+      unsupportedRealWordMargin = .infinity
+      nameRealWordMargin = .infinity
+      repeatedChunk = .infinity
+      vowelTransposition = .infinity
+      distantTransposition = .infinity
       // The plain letters are how an accented word is typed, so the form with the accent
       // needs less of a lead than an apostrophe does in English. French asks for more: "a"
       // and "à" are both everywhere, and the word before often can't tell them apart.
@@ -99,6 +140,7 @@ struct AutocorrectParameters {
       // The word lists are larger than the English one, as the German is: fewer strangers,
       // and more rare words that a slip in a common one happens to spell.
       unknownWord = -8.5
+      unknownSentenceStart = -8.5
       unknownName = -7.5
       rareRealWord = -5.5
       rareRealWordLead = 1.6
@@ -108,6 +150,15 @@ struct AutocorrectParameters {
     }
     realWordMargin = 1.0
     otherFormMargin = 1.0
+    inflectedFormMargin = 0
+    rareRealWord = -.infinity
+    lowerCaseNameMargin = .infinity
+    nameDoubleLetter = 0
+    unsupportedRealWordMargin = .infinity
+    nameRealWordMargin = .infinity
+    repeatedChunk = .infinity
+    vowelTransposition = .infinity
+    distantTransposition = .infinity
     // The German keyboard has umlaut keys, and "schon" and "schön" are both words.
     accentSubstitution = 1.8
     missedLetter = 1.7
@@ -115,6 +166,7 @@ struct AutocorrectParameters {
     extraDoubleLetter = 2.3
     // The lexicon is half again as large and the words longer: fewer strangers.
     unknownWord = -8.8
+    unknownSentenceStart = -8.8
     unknownLengthPenalty = 0.6
     inflectedCeiling = -9.4
     margin = 0.45
@@ -182,6 +234,7 @@ final class Autocorrector {
     parameters = AutocorrectParameters(language: language)
     soundAlikes = Autocorrector.soundAlikePairs(language)
   }
+
 
   // MARK: Correction
 
@@ -269,7 +322,8 @@ final class Autocorrector {
       let extra = Double(max(0, key.count - 4))
       typedScore = capitalisedMidSentence
         ? parameters.unknownName - parameters.nameLengthPenalty * extra
-        : parameters.unknownWord - parameters.unknownLengthPenalty * extra
+        : (shape == .capitalised ? parameters.unknownSentenceStart : parameters.unknownWord)
+          - parameters.unknownLengthPenalty * extra
     }
     if keptAsTyped.contains(typedLower) {
       result.typedIsKnown = true
@@ -319,6 +373,11 @@ final class Autocorrector {
       // How the word was capitalised says what kind of word was meant.
       if capitalisedMidSentence {
         if hit.edits > 0, !hasCapital(id) { score -= parameters.lowerCaseForCapitalised }
+        if hit.edits == 1, sameKey.isEmpty, parameters.nameDoubleLetter > 0,
+          Autocorrector.differByADoubledLetter(key, lexicon.key(of: lexicon.word(id)))
+        {
+          score -= parameters.nameDoubleLetter
+        }
       } else if shape == .lower, hasCapital(id) {
         score -= parameters.capitalisedForLowerCase
       }
@@ -339,6 +398,7 @@ final class Autocorrector {
       return form.count > 1 && form == form.uppercased()
     }
     var best = scored.first
+    var gateMargin: Double?
     if let top = best, top.edits > 0, !sameKey.isEmpty, !onlyShouted {
       let typedAsName = shape == .capitalised && !sentenceStart
       let contextSupports = previousID.map { lexicon.pairLog10(previous: $0, word: top.id) != nil } ?? false
@@ -353,16 +413,31 @@ final class Autocorrector {
         && typedFrequency < parameters.rareRealWord
         && lexicon.log10Frequency(top.id) > typedFrequency + parameters.rareRealWordLead
       if typedAsName || !(contextSupports || rare) {
-        // Fall back to the best 0-edit form ("epica" → "épica", "dont" → "don't",
-        // "donnes" → "donnés") instead of letting a rejected slip block it.
-        best = scored.first { $0.edits == 0 && lexicon.word($0.id).lowercased() != typedLower }
+        // Letters that are only a name ("teo" beside "Teo"), typed without its capital, are
+        // weaker evidence of a word: one that beats the name clearly stays the correction.
+        let name = typedID == nil && shape == .lower
+          ? scored.first { $0.edits == 0 && lexicon.word($0.id).lowercased() == typedLower }
+          : nil
+        if name.map({ top.score > $0.score + parameters.lowerCaseNameMargin }) != true {
+          let allowed = typedAsName
+            ? (contextSupports ? parameters.nameRealWordMargin : .infinity)
+            : parameters.unsupportedRealWordMargin
+          if typedID != nil, allowed < .infinity {
+            // The slip stays in the running, but has to win by this much.
+            gateMargin = allowed
+          } else {
+            // Fall back to the best 0-edit form ("epica" → "épica", "dont" → "don't",
+            // "donnes" → "donnés") instead of letting a rejected slip block it.
+            best = scored.first { $0.edits == 0 && lexicon.word($0.id).lowercased() != typedLower }
+          }
+        }
       }
     }
     var replacementScore = -Double.infinity
     func tryCandidate(_ candidate: Candidate) {
       var needed: Double
       if typedID != nil {
-        needed = candidate.edits == 0 ? parameters.sameKeyMargin : parameters.realWordMargin
+        needed = candidate.edits == 0 ? parameters.sameKeyMargin : (gateMargin ?? parameters.realWordMargin)
       } else {
         needed = parameters.margin
       }
@@ -370,6 +445,7 @@ final class Autocorrector {
       // word before says little about which form was meant.
       if candidate.edits > 0, areFormsOfOneWord(key, lexicon.key(of: lexicon.word(candidate.id))) {
         needed += parameters.otherFormMargin
+        if inflected { needed += parameters.inflectedFormMargin }
       }
       if candidate.score > typedScore + needed {
         let replacement = shape.apply(to: lexicon.word(candidate.id), sentenceStart: sentenceStart)
@@ -447,6 +523,17 @@ final class Autocorrector {
     return true
   }
 
+  /// "Tammi" and "Tami", "Masoud" and "Massoud": one key is the other with a letter doubled.
+  static func differByADoubledLetter(_ a: [UInt16], _ b: [UInt16]) -> Bool {
+    let (short, long) = a.count < b.count ? (a, b) : (b, a)
+    guard long.count == short.count + 1 else { return false }
+    var index = 0
+    while index < short.count, short[index] == long[index] { index += 1 }
+    // `index` is the first place they part: the extra letter sits there, after its twin.
+    guard index > 0, long[index] == long[index - 1] else { return false }
+    return Array(long[(index + 1)...]) == Array(short[index...])
+  }
+
   /// Whether the lexicon writes the word with a capital ("Monday", "iPhone", German nouns).
   private func hasCapital(_ id: Int) -> Bool {
     let word = lexicon.word(id)
@@ -517,13 +604,15 @@ final class Autocorrector {
   }
 
   /// Letters written for each other because they sound alike: a spelling mistake, where a
-  /// neighbouring key is a slip. Spanish b/v, c/s/z, g/j, s/x, i/y, c/k/q, m/n
+  /// neighbouring key is a slip. English c/s, s/z, c/k, i/y ("dispence", "nuisanse",
+  /// "lazyness", "hyjack"); Spanish b/v, c/s/z, g/j, s/x, i/y, c/k/q, m/n
   /// ("nesesario", "dirije", "estremo"); French s/x, c/s/z, g/j, d/t, c/k/q, m/n, i/y
   /// ("bijous", "bizard"). Typed code << 16 | intended code, both ways.
   private static func soundAlikePairs(_ language: TypingLanguage) -> Set<UInt32> {
     let pairs: [String]
     switch language {
-    case .english, .german: pairs = []
+    case .english: pairs = ["cs", "sz", "ck", "iy"]
+    case .german: pairs = []
     case .spanish: pairs = ["bv", "cs", "sz", "cz", "gj", "sx", "iy", "ck", "kq", "mn"]
     case .french: pairs = ["sx", "cs", "sz", "gj", "dt", "ck", "kq", "mn", "iy"]
     }
@@ -604,14 +693,33 @@ final class Autocorrector {
         }
         let extra = cost + editCost(base, at: position, edits: edits)
         if extra <= budget { visit(node, position + 1, extra, edits + 1, .extra, previous) }
+        // A run of two or three letters typed twice ("oppositition").
+        if parameters.repeatedChunk < .infinity {
+          for length in 2...3 where position >= length && position + length <= count {
+            if (0..<length).allSatisfy({ key[position + $0] == key[position - length + $0] }) {
+              let chunk = cost + editCost(parameters.repeatedChunk, at: position, edits: edits)
+              if chunk <= budget { visit(node, position + length, chunk, edits + 1, .extra, previous) }
+            }
+          }
+        }
       }
       // Two letters swapped.
       if position + 1 < count, key[position + 1] != typed,
         let firstSwap = lexicon.child(of: node, character: key[position + 1]),
         let secondSwap = lexicon.child(of: firstSwap, character: typed)
       {
-        let swapped = cost + editCost(parameters.transposition, at: position, edits: edits)
+        let bothVowels = Autocorrector.vowels.contains(typed) && Autocorrector.vowels.contains(key[position + 1])
+        let swapped = cost + editCost(bothVowels ? min(parameters.transposition, parameters.vowelTransposition) : parameters.transposition, at: position, edits: edits)
         if swapped <= budget { visit(secondSwap, position + 2, swapped, edits + 1, .none, typed) }
+      }
+      // Two letters swapped around the one between them ("nessecary", "precedessor").
+      if parameters.distantTransposition < .infinity, position + 2 < count, key[position + 2] != typed,
+        let first = lexicon.child(of: node, character: key[position + 2]),
+        let middle = lexicon.child(of: first, character: key[position + 1]),
+        let last = lexicon.child(of: middle, character: typed)
+      {
+        let swapped = cost + editCost(parameters.distantTransposition, at: position, edits: edits)
+        if swapped <= budget { visit(last, position + 3, swapped, edits + 1, .none, typed) }
       }
     }
     visit(TypingLexicon.root, 0, 0, 0, .none, 0)
@@ -745,7 +853,8 @@ final class Autocorrector {
       if language != .english || Autocorrector.englishTakes(ending, after: stem) { offer(stem) }
       guard language == .english else { continue }
       if ["ed", "ing", "er", "ers", "est", "able", "ings"].contains(ending) {
-        offer(stem + [0x65])  // hop(e) + ing
+        // hop(e) + ing; a soft c or g keeps its e before "-able" ("changeable").
+        if !(ending == "able" && (stem.last == 0x63 || stem.last == 0x67)) { offer(stem + [0x65]) }
         // A doubled consonant: "stopped" → stop.
         if stem.count >= 4, stem[stem.count - 1] == stem[stem.count - 2] { offer(Array(stem.dropLast())) }
       }
@@ -756,12 +865,20 @@ final class Autocorrector {
     return best
   }
 
+  private static let yToIEndings: Set<String> = ["s", "ed", "er", "ers", "est", "ness", "ly", "ful", "less", "ment", "ments"]
+
   /// English spelling's say in which ending a word takes as it stands: "-d" only after e
   /// ("googled", never "wheeld"), "-es" after a sibilant or o and "-s" elsewhere, and no
-  /// vowel ending straight after e ("hoping", never "hopeing").
+  /// vowel ending straight after e ("hoping", never "hopeing"), y to i after a consonant, and
+  /// "-ally" after "-ic".
   private static func englishTakes(_ ending: String, after stem: [UInt16]) -> Bool {
     guard let last = stem.last else { return false }
     let before = stem.count > 1 ? stem[stem.count - 2] : 0
+    // A y after a consonant turns to i before an ending ("laziness", "dictionaries",
+    // "happily"), all but "-ing": "lazyness" is a misspelling, not a form.
+    if last == 0x79, !vowels.contains(before), yToIEndings.contains(ending) { return false }
+    // "-ic" takes "-ally" ("automatically", never "automaticly").
+    if ending == "ly", last == 0x63, before == 0x69 { return false }
     // s, x, z, ch, sh
     let sibilant = last == 0x73 || last == 0x78 || last == 0x7A || (last == 0x68 && (before == 0x63 || before == 0x73))
     switch ending {

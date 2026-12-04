@@ -163,6 +163,36 @@ extension TypingTests {
     // …while a capitalised word a slip from a known one is mended.
     expect("Lodnon", "London", "flew to")
     expect("Hixden", "Hidden", "to")
+    // A sound-alike or doubled-letter misspelling with no usable context.
+    expect("dispence", "dispense", "1")
+    expect("wass", "was", "1")
+    // A lexicon entry that is far rarer than the word one swap away gives way to it.
+    expect("teh", "the", "1")
+    // A regular ending the spelling rules do not allow does not protect the word.
+    expect("lazyness", "laziness", "1")
+    expect("automaticly", "automatically", "1")
+    expect("arguement", "argument", "1")
+    expect("interchangable", "interchangeable", "1")
+    // A syllable typed twice, two vowels swapped, two letters swapped around a
+    // third.
+    expect("oppositition", "opposition", "1")
+    expect("peice", "piece", "1")
+    expect("prevelant", "prevalent", "1")
+    // A real word gives way on the sentence's evidence alone, and a capitalised one when the
+    // word before vouches for the correction.
+    expect("precedessor", "predecessor", "1")
+    expect("probalibity", "probability", "1")
+    expect("mya", "may", "the students")
+    expect("Untied", "United", "in the")
+    expect("gerbil", "gerbil", "a")
+    expect("liquefy", "liquefy", "to")
+    expect("parakeets", "parakeets", "two")
+    expect("griddles", "griddles", "the")
+    expect("Kim", "Kim", "ask")
+    // A word the larger word list has.
+    // A regular form of a known word and an unknown name stay as typed.
+    expect("evacuates", "evacuates", "the crew")
+    expect("Masoud", "Masoud", "in")
   }
 
   private static func runGermanAutocorrectTests(_ environment: BenchEnvironment) {

@@ -56,7 +56,8 @@ CONFIG = {
         "leipzig": {"news": "leipzig-eng-news", "web": "leipzig-eng-web", "wiki": "leipzig-eng-wiki"},
         "tatoeba": "tatoeba-eng",
         "single_letter_words": {"a", "i"},
-        "max_words": 100_000,
+        "max_words": 140_000,
+        "min_count": 6,
     },
     "de": {
         "letters": "abcdefghijklmnopqrstuvwxyzäöüß",
