@@ -24,8 +24,17 @@ async function isPortAvailable(port) {
   return true;
 }
 
-async function findAvailablePort(rangeStart, rangeEnd) {
-  for (let port = rangeStart; port <= rangeEnd; port++) {
+async function findAvailablePort(rangeStart, rangeEnd, { startAfter } = {}) {
+  const size = rangeEnd - rangeStart + 1;
+  if (size <= 0) {
+    throw new Error(`No available ports in range ${rangeStart}-${rangeEnd}`);
+  }
+  const offset =
+    Number.isInteger(startAfter) && startAfter >= rangeStart && startAfter <= rangeEnd
+      ? (startAfter - rangeStart + 1) % size
+      : 0;
+  for (let i = 0; i < size; i++) {
+    const port = rangeStart + ((offset + i) % size);
     if (await isPortAvailable(port)) return port;
   }
   throw new Error(`No available ports in range ${rangeStart}-${rangeEnd}`);

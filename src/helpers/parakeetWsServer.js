@@ -16,6 +16,7 @@ const {
   getAvailableParallelism,
 } = require("../utils/serverUtils");
 const {
+  MAX_UNKNOWN_OWNER_CHECKS,
   getPortListenerOwnership,
   isLiveChild,
   warnPortOwnerUnchecked,
@@ -40,8 +41,12 @@ const STARTUP_TIMEOUT_MS = 60000;
 const QWEN3_ASR_STARTUP_TIMEOUT_MS = 180000;
 // How often an unanswered port-owner lookup is asked again during startup
 const OWNER_RETRY_INTERVAL_MS = 500;
+// Short grace retries if the OS socket table lags slightly behind "Listening on:"
+const NONE_OWNER_MAX_RETRIES = 2;
+const NONE_OWNER_RETRY_INTERVAL_MS = 50;
 
 function waitOrAbort(ms, signal) {
+  if (signal.aborted) return Promise.reject(signal.reason);
   return new Promise((resolve, reject) => {
     const onAbort = () => {
       clearTimeout(timer);
@@ -138,6 +143,7 @@ class ParakeetWsServer {
   constructor() {
     this.process = null;
     this.port = null;
+    this.takenPort = null;
     this.ready = false;
     this.modelName = null;
     this.modelDir = null;
@@ -257,7 +263,7 @@ class ParakeetWsServer {
           stopSignal.throwIfAborted();
           if (!hotwords || isLocalModelPolicyRefusal(error)) throw error;
           // The dictionary has nothing to do with who listens on the port
-          if (error.portShared) throw error;
+          if (error.portShared || error.portUnowned) throw error;
           // A dictionary sherpa cannot read must not cost local transcription.
           debugLogger.warn("parakeet-ws failed to start with hotwords, starting without them", {
             error: error.message,
@@ -282,7 +288,9 @@ class ParakeetWsServer {
     if (!wsBinary) throw new Error(`sherpa-onnx ${runtime} WS server binary not found`);
     if (!fs.existsSync(modelDir)) throw new Error(`Model directory not found: ${modelDir}`);
 
-    const port = await findAvailablePort(PORT_RANGE_START, PORT_RANGE_END);
+    const port = await findAvailablePort(PORT_RANGE_START, PORT_RANGE_END, {
+      startAfter: this.takenPort,
+    });
     stopSignal.throwIfAborted();
     this.port = port;
     this.modelName = modelName;
@@ -485,17 +493,28 @@ class ParakeetWsServer {
 
     let owner = ready ? await this._checkPortOwner() : "none";
     stopSignal.throwIfAborted();
-    // A slow or failed netstat/lsof call may succeed next time: ask again
-    // until the startup deadline, then fall back to the ready line.
+    // Retry briefly on transient "unknown" lookups or socket-table lag ("none")
+    // without stalling startup until the full deadline.
+    let unknownChecks = owner === "unknown" ? 1 : 0;
+    let noneRetries = 0;
     while (
-      owner === "unknown" &&
+      ready &&
       this.process === child &&
       isLiveChild(child) &&
-      Date.now() - startTime + OWNER_RETRY_INTERVAL_MS < startupTimeoutMs
+      ((owner === "unknown" &&
+        unknownChecks < MAX_UNKNOWN_OWNER_CHECKS &&
+        Date.now() - startTime + OWNER_RETRY_INTERVAL_MS < startupTimeoutMs) ||
+        (owner === "none" &&
+          noneRetries < NONE_OWNER_MAX_RETRIES &&
+          Date.now() - startTime + NONE_OWNER_RETRY_INTERVAL_MS < startupTimeoutMs))
     ) {
-      await waitOrAbort(OWNER_RETRY_INTERVAL_MS, stopSignal);
+      const retryDelay =
+        owner === "unknown" ? OWNER_RETRY_INTERVAL_MS : NONE_OWNER_RETRY_INTERVAL_MS;
+      if (owner === "none") noneRetries++;
+      await waitOrAbort(retryDelay, stopSignal);
       owner = await this._checkPortOwner();
       stopSignal.throwIfAborted();
+      if (owner === "unknown") unknownChecks++;
     }
     // A successful OS lookup can arrive after the child's close event.
     if (!ready || this.process !== child || this.port !== port || !isLiveChild(child)) {
@@ -513,8 +532,12 @@ class ParakeetWsServer {
     if (owner === "unknown" || owner === "unavailable") {
       warnPortOwnerUnchecked(debugLogger, "parakeet-ws", port, owner);
     } else if (owner === "none") {
-      throw new Error(`parakeet-ws reported ready but nothing listens on port ${port}`);
+      throw Object.assign(
+        new Error(`parakeet-ws reported ready but nothing listens on port ${port}`),
+        { portUnowned: true }
+      );
     } else if (owner === "other") {
+      this.takenPort = port;
       debugLogger.warn("parakeet-ws port is shared with another process", { port: this.port });
       throw Object.assign(new Error("parakeet-ws shares its port with another process"), {
         portShared: true,

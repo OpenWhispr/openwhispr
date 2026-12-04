@@ -867,7 +867,11 @@ test("an old server exiting late does not take the new server's handle with it",
 
 test(
   "another process answering on the port before the server binds it is never taken for it",
-  { skip: process.platform !== "linux" && "reads the Linux socket tables" },
+  {
+    skip:
+      !["linux", "darwin"].includes(process.platform) &&
+      "verifies real loopback listener ownership on Unix",
+  },
   async (t) => {
     // The port was only probed free; the server binds it once it is up, and
     // whoever listens there first answers /health in its place
@@ -1404,6 +1408,29 @@ test("a llama port-owner lookup tool that can't run trusts the health answer at 
     120000
   );
   assert.ok(Date.now() - startedAt < 10000);
+  assert.equal(manager.ready, true);
+});
+
+test("a llama port-owner lookup that stays unknown fails open after the cap without waiting for the deadline", async (t) => {
+  const manager = new LlamaServerManager();
+  t.after(() => manager.stop());
+  manager.port = 8221;
+  manager.checkHealth = async () => true;
+  let checks = 0;
+  manager.checkPortOwner = async () => {
+    checks++;
+    return "unknown";
+  };
+  const startedAt = Date.now();
+
+  await manager._startWithBinary(
+    process.execPath,
+    ["-e", "setInterval(() => {}, 1000)"],
+    process.env,
+    120000
+  );
+  assert.ok(Date.now() - startedAt < 10000);
+  assert.equal(checks, 3);
   assert.equal(manager.ready, true);
 });
 

@@ -12,12 +12,13 @@ const { app } = require("electron");
 const debugLogger = require("./debugLogger");
 const { killProcess } = require("../utils/process");
 const {
-  isPortAvailable,
+  findAvailablePort,
   getAvailableParallelism,
   isExecutableFile,
   resolveBinaryPath,
 } = require("../utils/serverUtils");
 const {
+  MAX_UNKNOWN_OWNER_CHECKS,
   getPortListenerOwnership,
   isLiveChild,
   waitForChildClose,
@@ -367,6 +368,7 @@ class WhisperServerManager extends EventEmitter {
     this.process = null;
     this.hostname = "127.0.0.1";
     this.port = null;
+    this.takenPort = null;
     this.ready = false;
     this.isRemote = false;
     this.modelPath = null;
@@ -567,10 +569,7 @@ class WhisperServerManager extends EventEmitter {
   }
 
   async findAvailablePort() {
-    for (let port = PORT_RANGE_START; port <= PORT_RANGE_END; port++) {
-      if (await isPortAvailable(port)) return port;
-    }
-    throw new Error(`No available ports in range ${PORT_RANGE_START}-${PORT_RANGE_END}`);
+    return findAvailablePort(PORT_RANGE_START, PORT_RANGE_END, { startAfter: this.takenPort });
   }
 
   async start(modelPath, options = {}) {
@@ -933,6 +932,7 @@ class WhisperServerManager extends EventEmitter {
     // This saves 0-400ms average vs 500ms polling
     const STARTUP_POLL_INTERVAL_MS = 100;
     let lastOwner = null;
+    let consecutiveUnknowns = 0;
     const child = this.process;
     const port = this.port;
 
@@ -958,7 +958,10 @@ class WhisperServerManager extends EventEmitter {
         const error = new Error(
           `whisper-server process died during startup${details ? `: ${details}` : ""}`
         );
-        if (bindError) error.portConflict = true;
+        if (bindError) {
+          this.takenPort = port;
+          error.portConflict = true;
+        }
         throw error;
       }
     };
@@ -983,15 +986,19 @@ class WhisperServerManager extends EventEmitter {
         lastOwner = await this.checkPortOwner();
         await assertStarting();
         if (lastOwner === "other") {
+          this.takenPort = port;
           throw Object.assign(
             new Error(`another process is listening on whisper-server's port ${port}`),
             { portConflict: true }
           );
         }
-        if (lastOwner === "unavailable")
-          warnPortOwnerUnchecked(debugLogger, "whisper-server", port, lastOwner);
-        if (lastOwner === "child" || lastOwner === "unavailable") return markReady();
-        // "unknown" keeps polling: a slow or failed netstat/lsof call may succeed next time.
+        consecutiveUnknowns = lastOwner === "unknown" ? consecutiveUnknowns + 1 : 0;
+        const unchecked =
+          lastOwner === "unavailable" || consecutiveUnknowns >= MAX_UNKNOWN_OWNER_CHECKS;
+        if (unchecked) warnPortOwnerUnchecked(debugLogger, "whisper-server", port, lastOwner);
+        if (lastOwner === "child" || unchecked) return markReady();
+      } else {
+        consecutiveUnknowns = 0;
       }
 
       await new Promise((resolve) => setTimeout(resolve, STARTUP_POLL_INTERVAL_MS));

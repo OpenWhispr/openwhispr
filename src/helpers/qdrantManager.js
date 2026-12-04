@@ -11,6 +11,7 @@ const {
   gracefulStopProcess,
 } = require("../utils/serverUtils");
 const {
+  MAX_UNKNOWN_OWNER_CHECKS,
   getPortListenerOwnership,
   isLiveChild,
   warnPortOwnerUnchecked,
@@ -48,6 +49,7 @@ class QdrantManager extends EventEmitter {
     super();
     this.process = null;
     this.port = null;
+    this.takenPort = null;
     this.ready = false;
     this.startupPromise = null;
     this.healthCheckInterval = null;
@@ -99,7 +101,9 @@ class QdrantManager extends EventEmitter {
     const binaryPath = this.getBinaryPath();
     if (!binaryPath) throw new Error("qdrant binary not found");
 
-    this.port = await findAvailablePort(PORT_RANGE_START, PORT_RANGE_END);
+    this.port = await findAvailablePort(PORT_RANGE_START, PORT_RANGE_END, {
+      startAfter: this.takenPort,
+    });
 
     // A deliberate stop (app quit) can land during the port scan, when there
     // is no process for it to kill; abort instead of spawning a child that
@@ -195,6 +199,7 @@ class QdrantManager extends EventEmitter {
     const startTime = Date.now();
     let pollCount = 0;
     let lastOwner = null;
+    let consecutiveUnknowns = 0;
 
     while (Date.now() - startTime < STARTUP_TIMEOUT_MS) {
       pollCount++;
@@ -219,10 +224,19 @@ class QdrantManager extends EventEmitter {
         );
       }
 
-      // "unknown" keeps polling: a slow or failed netstat/lsof call may
-      // succeed next time. A lookup that can't run falls back to the health answer.
-      if (owner === "unavailable") warnPortOwnerUnchecked(debugLogger, "qdrant", port, owner);
-      if (owner === "child" || owner === "unavailable") {
+      if (owner === "other") {
+        this.takenPort = port;
+        throw Object.assign(new Error(`another process is listening on qdrant's port ${port}`), {
+          portConflict: true,
+        });
+      }
+
+      // "unknown" retries briefly so a slow or briefly failing lookup can
+      // succeed, then falls back to the health answer instead of stalling.
+      consecutiveUnknowns = owner === "unknown" ? consecutiveUnknowns + 1 : 0;
+      const unchecked = owner === "unavailable" || consecutiveUnknowns >= MAX_UNKNOWN_OWNER_CHECKS;
+      if (unchecked) warnPortOwnerUnchecked(debugLogger, "qdrant", port, owner);
+      if (owner === "child" || unchecked) {
         this.ready = true;
         debugLogger.debug("qdrant ready", {
           startupTimeMs: Date.now() - startTime,

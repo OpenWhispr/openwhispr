@@ -22,10 +22,14 @@ const path = require("node:path");
 //               won't help
 // Callers that can't get an answer accept the health check, with a warning.
 const TOOL_TIMEOUT_MS = 5000;
+// Consecutive "unknown" lookups on an already-healthy server before falling back
+// to its health/ready answer rather than stalling startup until the full deadline.
+const MAX_UNKNOWN_OWNER_CHECKS = 3;
 
 // Launch failures that persist: the tool is missing or not allowed to run.
 // Others (EAGAIN, EMFILE, ENFILE, a timeout) may pass and stay "unknown".
 const UNRUNNABLE_TOOL_CODES = new Set(["ENOENT", "EACCES", "EPERM", "UNKNOWN"]);
+const PROC_PERMISSION_CODES = new Set(["EACCES", "EPERM"]);
 
 function toolUnrunnable(error) {
   return Boolean(error && typeof error.code === "string" && UNRUNNABLE_TOOL_CODES.has(error.code));
@@ -96,10 +100,15 @@ function linuxOwnership(port, pid, deps) {
     try {
       text = deps.readFileSync(table, "utf8");
     } catch (error) {
-      // tcp6 is absent without IPv6; without the IPv4 table there is nothing to go on
-      if (table === "/proc/net/tcp") return "unknown";
-      if (error?.code !== "ENOENT") return "unknown";
-      continue;
+      // tcp6 is absent without IPv6; missing or restricted /proc tables won't
+      // become readable on the next poll either.
+      if (table === "/proc/net/tcp") {
+        return error?.code === "ENOENT" || PROC_PERMISSION_CODES.has(error?.code)
+          ? "unavailable"
+          : "unknown";
+      }
+      if (error?.code === "ENOENT") continue;
+      return PROC_PERMISSION_CODES.has(error?.code) ? "unavailable" : "unknown";
     }
     inodes.push(...parseProcNetTcpListeners(text, port));
   }
@@ -111,7 +120,7 @@ function linuxOwnership(port, pid, deps) {
     fds = deps.readdirSync(fdDir);
   } catch (error) {
     if (error?.code === "ENOENT") return "none";
-    return "unknown";
+    return PROC_PERMISSION_CODES.has(error?.code) ? "unavailable" : "unknown";
   }
   const childSockets = new Set();
   let unreadableFd = false;
@@ -216,10 +225,10 @@ function warnPortOwnerUnchecked(logger, name, port, owner) {
 }
 
 module.exports = {
+  MAX_UNKNOWN_OWNER_CHECKS,
   isLiveChild,
   waitForChildClose,
   getPortListenerOwnership,
   warnPortOwnerUnchecked,
-  parseProcNetTcpListeners,
   parseNetstatListeners,
 };

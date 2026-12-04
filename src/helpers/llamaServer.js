@@ -9,13 +9,14 @@ const path = require("path");
 const http = require("http");
 const debugLogger = require("./debugLogger");
 const { killProcess } = require("../utils/process");
-const { isPortAvailable } = require("../utils/serverUtils");
+const { findAvailablePort } = require("../utils/serverUtils");
 const { app } = require("electron");
 const sidecarPidFile = require("./sidecarPidFile");
 const { BIN_SUBDIR: LLAMA_VULKAN_BIN_SUBDIR } = require("./llamaVulkanManager");
 const { LLAMA_SERVER_BIN_SUBDIR } = require("./llamaCppRelease");
 const { BASELINE_CONTEXT_SIZE } = require("./llamaContextPolicy");
 const {
+  MAX_UNKNOWN_OWNER_CHECKS,
   getPortListenerOwnership,
   isLiveChild,
   warnPortOwnerUnchecked,
@@ -260,13 +261,7 @@ class LlamaServerManager {
   async findAvailablePort() {
     // A listener on one specific address can pass the bind probes, so the scan
     // starts past the port last found taken and comes back to it only last.
-    const size = PORT_RANGE_END - PORT_RANGE_START + 1;
-    const first = this.takenPort ? this.takenPort + 1 - PORT_RANGE_START : 0;
-    for (let i = 0; i < size; i++) {
-      const port = PORT_RANGE_START + ((first + i) % size);
-      if (await isPortAvailable(port)) return port;
-    }
-    throw new Error(`No available ports in range ${PORT_RANGE_START}-${PORT_RANGE_END}`);
+    return findAvailablePort(PORT_RANGE_START, PORT_RANGE_END, { startAfter: this.takenPort });
   }
 
   async start(modelPath, options = {}) {
@@ -810,6 +805,7 @@ class LlamaServerManager {
 
       const startTime = Date.now();
       let pollCount = 0;
+      let consecutiveUnknowns = 0;
 
       const poll = async () => {
         if (settled) return;
@@ -856,11 +852,15 @@ class LlamaServerManager {
           settle(() => reject(portTakenError(port)));
           return;
         }
-        // "unknown" keeps polling: a slow or failed netstat/lsof call may
-        // succeed next time. A lookup that can't run, or is still unanswered
-        // at the deadline, falls back to the health answer.
+        // "unknown" retries briefly so a slow or briefly failing netstat/lsof
+        // call can succeed, then falls back to the health answer instead of
+        // stalling until the full startup deadline.
+        consecutiveUnknowns = owner === "unknown" ? consecutiveUnknowns + 1 : 0;
         const unchecked =
-          owner === "unavailable" || (owner === "unknown" && Date.now() - startTime >= timeoutMs);
+          owner === "unavailable" ||
+          (owner === "unknown" &&
+            (consecutiveUnknowns >= MAX_UNKNOWN_OWNER_CHECKS ||
+              Date.now() - startTime >= timeoutMs));
         if (unchecked) warnPortOwnerUnchecked(debugLogger, "llama-server", port, owner);
         if (owner === "child" || unchecked) {
           this.ready = true;

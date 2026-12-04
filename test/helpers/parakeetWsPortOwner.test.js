@@ -155,3 +155,85 @@ test(
     assert.equal(spawns().length, 1);
   }
 );
+
+test(
+  "the next parakeet-ws port scan starts past a port another process shared",
+  unixOnly,
+  async (t) => {
+    const { server, modelDir } = setUp(t);
+    server._checkPortOwner = async () => "other";
+
+    await assert.rejects(server.start("orukeet-v0.1.0", modelDir, "offline"), { portShared: true });
+    const takenPort = server.takenPort;
+    assert.ok(Number.isInteger(takenPort));
+
+    server._checkPortOwner = async () => "child";
+    await server.start("orukeet-v0.1.0", modelDir, "offline");
+    assert.equal(server.ready, true);
+    assert.notEqual(server.port, takenPort);
+  }
+);
+
+test(
+  "a parakeet-ws port-owner lookup that stays unknown fails open after the cap",
+  unixOnly,
+  async (t) => {
+    const { server, modelDir, spawns } = setUp(t);
+    let checks = 0;
+    server._checkPortOwner = async () => {
+      checks++;
+      return "unknown";
+    };
+    const startedAt = Date.now();
+
+    await server.start("orukeet-v0.1.0", modelDir, "offline");
+    assert.ok(Date.now() - startedAt < 10000);
+    assert.equal(checks, 3);
+    assert.equal(server.ready, true);
+    assert.equal(spawns().length, 1);
+  }
+);
+
+test(
+  "parakeet-ws retries briefly on owner === none, and persistent none skips hotwords fallback",
+  unixOnly,
+  async (t) => {
+    // 1) Transient socket-table lag ("none" once, then "child") succeeds
+    {
+      const { server, modelDir, spawns } = setUp(t);
+      const answers = ["none", "child"];
+      let checks = 0;
+      server._checkPortOwner = async () => {
+        checks++;
+        return answers.shift() ?? "child";
+      };
+
+      await server.start("orukeet-v0.1.0", modelDir, "offline");
+      assert.equal(server.ready, true);
+      assert.equal(checks, 2);
+      assert.equal(spawns().length, 1);
+    }
+
+    // 2) Persistent "none" after grace retries fails with portUnowned and skips hotwords fallback
+    {
+      const { server, modelDir, spawns } = setUp(t);
+      let checks = 0;
+      server._checkPortOwner = async () => {
+        checks++;
+        return "none";
+      };
+
+      await assert.rejects(
+        server.start("orukeet-v0.1.0", modelDir, "offline", null, {
+          score: 2,
+          words: ["Kisfeld"],
+        }),
+        { portUnowned: true }
+      );
+      assert.equal(checks, 3);
+      assert.equal(server.ready, false);
+      assert.equal(server.process, null);
+      assert.equal(spawns().length, 1);
+    }
+  }
+);

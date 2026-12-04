@@ -181,12 +181,63 @@ test("Linux: every listener on the port must be the child's", async () => {
   assert.equal(await getPortListenerOwnership(8178, 42, linuxDeps({ tcp6 })), "other");
 });
 
-test("Linux: tables that can't be read are unknown", async () => {
-  assert.equal(await getPortListenerOwnership(8178, 42, linuxDeps({ tcp: eacces() })), "unknown");
-  assert.equal(await getPortListenerOwnership(8178, 42, linuxDeps({ tcp6: eacces() })), "unknown");
-  assert.equal(await getPortListenerOwnership(8178, 42, linuxDeps({ fds: eacces() })), "unknown");
+test("Linux: missing or permission-denied /proc entries are unavailable; transient errors are unknown", async () => {
+  const eperm = () => Object.assign(new Error("EPERM"), { code: "EPERM" });
+  const eio = () => Object.assign(new Error("EIO"), { code: "EIO" });
+  assert.equal(
+    await getPortListenerOwnership(8178, 42, linuxDeps({ tcp: enoent() })),
+    "unavailable"
+  );
+  assert.equal(
+    await getPortListenerOwnership(8178, 42, linuxDeps({ tcp: eacces() })),
+    "unavailable"
+  );
+  assert.equal(
+    await getPortListenerOwnership(8178, 42, linuxDeps({ tcp: eperm() })),
+    "unavailable"
+  );
+  assert.equal(await getPortListenerOwnership(8178, 42, linuxDeps({ tcp: eio() })), "unknown");
+  assert.equal(
+    await getPortListenerOwnership(8178, 42, linuxDeps({ tcp6: eacces() })),
+    "unavailable"
+  );
+  assert.equal(
+    await getPortListenerOwnership(8178, 42, linuxDeps({ tcp6: eperm() })),
+    "unavailable"
+  );
+  assert.equal(await getPortListenerOwnership(8178, 42, linuxDeps({ tcp6: eio() })), "unknown");
+  assert.equal(
+    await getPortListenerOwnership(8178, 42, linuxDeps({ fds: eacces() })),
+    "unavailable"
+  );
+  assert.equal(
+    await getPortListenerOwnership(8178, 42, linuxDeps({ fds: eperm() })),
+    "unavailable"
+  );
+  assert.equal(await getPortListenerOwnership(8178, 42, linuxDeps({ fds: eio() })), "unknown");
   // A child that has exited has no descriptors
   assert.equal(await getPortListenerOwnership(8178, 42, linuxDeps({ fds: enoent() })), "none");
+});
+
+test("findAvailablePort rotates past startAfter and guards out-of-range values", async () => {
+  const start = 16384 + (process.pid % 512) * 32;
+  const base = await findAvailablePort(start, start + 10);
+  const rangeEnd = base + 3;
+
+  // Starts after `base` instead of returning `base` again
+  const next = await findAvailablePort(base, rangeEnd, { startAfter: base });
+  assert.ok(next > base && next <= rangeEnd);
+
+  // At the end of the range, wraps back to the beginning
+  const wrapped = await findAvailablePort(base, rangeEnd, { startAfter: rangeEnd });
+  assert.ok(wrapped >= base && wrapped <= rangeEnd);
+  assert.notEqual(wrapped, rangeEnd);
+
+  // Out-of-range startAfter values fall back safely to rangeStart
+  const below = await findAvailablePort(base, rangeEnd, { startAfter: base - 100 });
+  assert.ok(below >= base && below <= rangeEnd);
+  const above = await findAvailablePort(base, rangeEnd, { startAfter: rangeEnd + 100 });
+  assert.ok(above >= base && above <= rangeEnd);
 });
 
 test("Linux: unreadable descriptors are unknown unless every listener is accounted for", async () => {

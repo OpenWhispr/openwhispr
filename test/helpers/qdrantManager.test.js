@@ -45,6 +45,7 @@ function loadManager({ gracefulStop } = {}) {
     // Who the OS says listens on the port (see portListenerOwner)
     portOwner: "child",
     ownerChecks: [],
+    findPortCalls: [],
   };
 
   const defaultGracefulStop = async (proc) => {
@@ -90,13 +91,21 @@ function loadManager({ gracefulStop } = {}) {
     }
     if (request === "../utils/serverUtils") {
       return {
-        findAvailablePort: async () => {
+        findAvailablePort: async (rangeStart, rangeEnd, options = {}) => {
+          state.findPortCalls.push({ rangeStart, rangeEnd, options });
           if (state.failNextFindPort) {
             state.failNextFindPort = false;
             throw new Error("no ports");
           }
           if (state.portGate) await state.portGate;
-          return 6333;
+          const size = rangeEnd - rangeStart + 1;
+          const offset =
+            Number.isInteger(options.startAfter) &&
+            options.startAfter >= rangeStart &&
+            options.startAfter <= rangeEnd
+              ? (options.startAfter - rangeStart + 1) % size
+              : 0;
+          return rangeStart + offset;
         },
         resolveBinaryPath: () => "/fake/bin/qdrant",
         gracefulStopProcess: (proc) => (gracefulStop || defaultGracefulStop)(proc),
@@ -168,21 +177,24 @@ test("start spawns qdrant, writes the pid entry, and stop clears it", async () =
   assert.deepEqual(state.pidFileOps[state.pidFileOps.length - 1], ["clear", "qdrant"]);
 });
 
-test("an answer from a port another process listens on is never taken for qdrant", async (t) => {
+test("an answer from a port another process listens on fails qdrant immediately and rotates past it", async (t) => {
   const { manager, state } = loadManager();
   t.after(() => manager.stop());
   // Something answers /healthz, but the listener there is not the child
   state.portOwner = "other";
 
-  const started = manager.start();
-  await new Promise((resolve) => setTimeout(resolve, 250));
+  await assert.rejects(manager.start(), { portConflict: true });
   assert.equal(manager.isReady(), false);
-  assert.deepEqual(state.ownerChecks[0], { port: 6333, pid: 1001 });
+  assert.equal(manager.process, null);
+  assert.equal(manager.takenPort, 6333);
+  assert.deepEqual(state.ownerChecks, [{ port: 6333, pid: 1001 }]);
 
-  // qdrant itself then can't bind the port and exits
-  state.spawnCalls[0].emit("close", 1);
-  await assert.rejects(started, /qdrant process died during startup/);
-  assert.equal(manager.isReady(), false);
+  // Next start rotates past the taken port
+  state.portOwner = "child";
+  await manager.start();
+  assert.equal(manager.isReady(), true);
+  assert.equal(manager.getPort(), 6334);
+  assert.equal(state.findPortCalls.at(-1).options.startAfter, 6333);
 });
 
 test("a late owner check cannot revive an exited qdrant or prevent a retry", async (t) => {
@@ -211,7 +223,7 @@ test("a final startup timeout stops qdrant even before an index is attached", as
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const { manager, state } = loadManager();
   t.after(() => manager.stop());
-  state.portOwner = "other";
+  state.healthy = false;
   const rejected = assert.rejects(manager.start(), /qdrant failed to start within/);
   await flushPromises();
   t.mock.timers.tick(30000);
@@ -501,6 +513,18 @@ test("a qdrant port-owner lookup tool that can't run trusts the health answer at
 
   await manager.start();
   assert.equal(state.ownerChecks.length, 1);
+  assert.equal(manager.isReady(), true);
+});
+
+test("a qdrant port-owner lookup that stays unknown fails open after the cap without waiting 30s", async (t) => {
+  const { manager, state } = loadManager();
+  t.after(() => manager.stop());
+  state.portOwner = "unknown";
+  const startedAt = Date.now();
+
+  await manager.start();
+  assert.ok(Date.now() - startedAt < 5000);
+  assert.equal(state.ownerChecks.length, 3);
   assert.equal(manager.isReady(), true);
 });
 

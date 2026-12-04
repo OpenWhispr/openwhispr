@@ -16,7 +16,6 @@ const { pcm16Mono16kWav } = require("./harness/wavFixtures");
 const unixOnly = {
   skip: !["linux", "darwin"].includes(process.platform) && "spawns a shell-script stand-in",
 };
-const linuxOnly = { skip: process.platform !== "linux" && "Linux port conflict fixture" };
 
 const STAND_IN = `
 const http = require("node:http");
@@ -101,7 +100,7 @@ test("a server that binds its own port is ready and transcribes", unixOnly, asyn
 
 test(
   "another process answering on the port while the model loads is never used",
-  linuxOnly,
+  unixOnly,
   async (t) => {
     const { manager, modelPath } = setUp(t);
     const port = await freePort();
@@ -123,7 +122,7 @@ test(
 
 test(
   "a connection to a process that answered and stepped aside carries nothing",
-  linuxOnly,
+  unixOnly,
   async (t) => {
     const { manager, modelPath } = setUp(t);
     const port = await freePort();
@@ -198,6 +197,42 @@ test(
     // Ready at once rather than at the startup deadline
     await manager.start(modelPath);
     assert.ok(Date.now() - startedAt < 10000);
+    assert.equal(manager.ready, true);
+  }
+);
+
+test("the next whisper port scan starts past a port another process holds", unixOnly, async (t) => {
+  const { manager, modelPath } = setUp(t);
+  const firstPort = await manager.findAvailablePort();
+  let useFixedPort = true;
+  const realFindPort = manager.findAvailablePort.bind(manager);
+  manager.findAvailablePort = () => (useFixedPort ? Promise.resolve(firstPort) : realFindPort());
+  manager.checkHealth = async () => true;
+  manager.checkPortOwner = async () => "other";
+
+  await assert.rejects(manager.start(modelPath), { portConflict: true });
+  assert.equal(manager.takenPort, firstPort);
+
+  useFixedPort = false;
+  assert.notEqual(await manager.findAvailablePort(), firstPort);
+});
+
+test(
+  "a whisper port-owner lookup that stays unknown fails open after the cap without waiting 30s",
+  unixOnly,
+  async (t) => {
+    const { manager, modelPath } = setUp(t);
+    manager.checkHealth = async () => true;
+    let checks = 0;
+    manager.checkPortOwner = async () => {
+      checks++;
+      return "unknown";
+    };
+    const startedAt = Date.now();
+
+    await manager.start(modelPath);
+    assert.ok(Date.now() - startedAt < 10000);
+    assert.equal(checks, 3);
     assert.equal(manager.ready, true);
   }
 );
