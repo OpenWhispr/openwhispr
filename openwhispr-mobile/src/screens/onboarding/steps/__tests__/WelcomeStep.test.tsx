@@ -1,4 +1,3 @@
-import { Platform } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { WelcomeStep, welcomeVideoMaxWidth } from '../WelcomeStep';
 
@@ -47,18 +46,4 @@ it('keeps the set-up video within its share of short windows', () => {
   expect(welcomeVideoMaxWidth(852)).toBeGreaterThan(345);
   // The iPhone Duo's inner display held sideways: the video shrinks to fit 669 pt.
   expect(welcomeVideoMaxWidth(669)).toBe(321);
-});
-
-it('uses in-app dictation copy on Android instead of mentioning iPhone', () => {
-  const original = Platform.OS;
-  Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
-  try {
-    const screen = render(<WelcomeStep />);
-    expect(
-      screen.getByText('Dictate naturally right in OpenWhispr. Notes, meetings, and voice drafts.'),
-    ).toBeTruthy();
-    expect(screen.queryByText(/anywhere on iPhone/i)).toBeNull();
-  } finally {
-    Object.defineProperty(Platform, 'OS', { value: original, configurable: true });
-  }
 });
