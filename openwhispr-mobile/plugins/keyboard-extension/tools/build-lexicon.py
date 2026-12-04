@@ -283,7 +283,12 @@ def drop_likely_typos(counts, config, web, edited, curated, totals):
     for key, count in key_counts.items():
         if len(key) < shortest:
             continue
-        if dominant[key] != dominant[key].lower() or curated[key] >= 2:
+        if dominant[key] != dominant[key].lower():
+            continue
+        if config.get("fold") and doubled_misspelling(key, count, key_counts, curated):
+            dropped.append(key)
+            continue
+        if curated[key] >= 2:
             continue
         expected_edited = web[key] * edited_per_web
         if edited[key] >= 3 and edited[key] >= 0.12 * expected_edited:
@@ -308,6 +313,20 @@ def drop_likely_typos(counts, config, web, edited, curated, totals):
     gone = set(dropped)
     print(f"  dropped {len(gone)} likely typos, e.g. {sorted(gone, key=lambda k: -key_counts[k])[:40]}")
     return {form: count for form, count in counts.items() if key_of(form) not in gone}
+
+
+def doubled_misspelling(key, count, key_counts, curated):
+    """A letter doubled or undoubled is the misspelling news text makes too ("tranquilité",
+    "courrir", "japonnais", "traffic"), so the web-against-edited comparison misses it. Such a
+    spelling goes when the other is ten times as common, unless proofread Tatoeba sentences
+    use it more than a stray typo's worth ("perro" beside "pero")."""
+    rivals = []
+    for i in range(len(key)):
+        rivals.append(key[:i] + key[i + 1:] if i and key[i] == key[i - 1] else key[:i] + key[i] + key[i:])
+    rivals = [rival for rival in set(rivals) if key_counts.get(rival, 0) >= 10 * count]
+    if not rivals:
+        return False
+    return curated[key] < 5
 
 
 def merge_missing_accents(counts, config, curated):

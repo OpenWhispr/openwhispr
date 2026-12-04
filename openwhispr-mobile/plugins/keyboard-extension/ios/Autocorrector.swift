@@ -13,6 +13,10 @@ struct AutocorrectParameters {
   /// u typed for ü, a for ä, o for ö, ss for ß: the quick way to type them on a keyboard
   /// that has them only behind a held key.
   var accentSubstitution = 0.6
+  /// A letter for one that sounds the same in the language (Spanish b for v, s for c).
+  var soundAlikeSubstitution = 1.8
+  /// The Spanish h, which is silent, left out ("ito" for "hito").
+  var missedSilentLetter = 1.2
   var transposition = 1.4
   var missedLetter = 2.1
   /// The second of a double letter missed ("accomodate").
@@ -89,8 +93,17 @@ struct AutocorrectParameters {
     case .german: break
     case .spanish, .french:
       // The plain letters are how an accented word is typed, so the form with the accent
-      // needs less of a lead than an apostrophe does in English.
-      sameKeyMargin = 0.5
+      // needs less of a lead than an apostrophe does in English. French asks for more: "a"
+      // and "à" are both everywhere, and the word before often can't tell them apart.
+      sameKeyMargin = language == .spanish ? 0.2 : 0.3
+      // The word lists are larger than the English one, as the German is: fewer strangers,
+      // and more rare words that a slip in a common one happens to spell.
+      unknownWord = -8.5
+      unknownName = -7.5
+      rareRealWord = -5.5
+      rareRealWordLead = 2.5
+      inflectedCeiling = language == .spanish ? -8.8 : -8.2
+      if language == .spanish { otherFormMargin = 1.0 }
       return
     }
     realWordMargin = 1.0
@@ -153,6 +166,7 @@ final class Autocorrector {
   var learned: SupplementaryWords
   /// Words whose correction the user undid: never corrected again this session.
   var keptAsTyped: Set<String> = []
+  private let soundAlikes: Set<UInt32>
 
   /// The user turned down a correction of this word; however it is capitalised next time,
   /// it stays as typed.
@@ -164,6 +178,7 @@ final class Autocorrector {
     self.geometry = geometry
     learned = SupplementaryWords(folding: lexicon.foldsAccents)
     parameters = AutocorrectParameters(language: language)
+    soundAlikes = Autocorrector.soundAlikePairs(language)
   }
 
   // MARK: Correction
@@ -468,11 +483,35 @@ final class Autocorrector {
     // One way only: the plain letter is the quick way to type the accented one, but nobody
     // holds a key for ü and means u.
     if KeyGeometry.unaccented(intended) == typed { return parameters.accentSubstitution }
-    if geometry.areNeighbours(typed, intended) { return parameters.adjacentSubstitution }
+    let soundsAlike = soundAlikes.contains(UInt32(typed) << 16 | UInt32(intended))
+    if geometry.areNeighbours(typed, intended) {
+      return soundsAlike ? min(parameters.adjacentSubstitution, parameters.soundAlikeSubstitution) : parameters.adjacentSubstitution
+    }
+    if soundsAlike { return parameters.soundAlikeSubstitution }
     if Autocorrector.vowels.contains(typed), Autocorrector.vowels.contains(intended) {
       return parameters.vowelSubstitution
     }
     return parameters.farSubstitution
+  }
+
+  /// Letters written for each other because they sound alike: a spelling mistake, where a
+  /// neighbouring key is a slip. Spanish b and v, c, s and z, g and j, s and x, i and y
+  /// ("desicion", "dirije", "estremo"); French s and x, c and s, s and z, g and j, d and t
+  /// ("bijous", "bizard"). Typed code << 16 | intended code, both ways.
+  private static func soundAlikePairs(_ language: TypingLanguage) -> Set<UInt32> {
+    let pairs: [String]
+    switch language {
+    case .english, .german: pairs = []
+    case .spanish: pairs = ["bv", "cs", "sz", "cz", "gj", "sx", "iy", "ck", "kq"]
+    case .french: pairs = ["sx", "cs", "sz", "gj", "dt", "ck", "kq"]
+    }
+    var result = Set<UInt32>()
+    for pair in pairs {
+      let units = Array(pair.utf16)
+      result.insert(UInt32(units[0]) << 16 | UInt32(units[1]))
+      result.insert(UInt32(units[1]) << 16 | UInt32(units[0]))
+    }
+    return result
   }
 
   private enum LastEdit { case none, extra, missed }
@@ -523,7 +562,8 @@ final class Autocorrector {
         if substituted <= budget { visit(child, position + 1, substituted, edits + 1, .none, character) }
         // This letter missed.
         if last != .extra {
-          let base = character == previous ? parameters.missedDoubleLetter : parameters.missedLetter
+          var base = character == previous ? parameters.missedDoubleLetter : parameters.missedLetter
+          if character == 0x68, language == .spanish { base = min(base, parameters.missedSilentLetter) }
           let missed = cost + editCost(base, at: position, edits: edits)
           if missed <= budget { visit(child, position, missed, edits + 1, .missed, character) }
         }
@@ -633,7 +673,7 @@ final class Autocorrector {
 
   // Spanish and French endings are written as the folded keys have them, without accents.
   private static let spanishEndings = ["s", "es", "a", "o", "as", "os", "mente", "ito", "ita", "itos", "itas", "ando", "iendo", "ado", "ada", "ados", "adas", "ido", "ida", "idos", "idas", "ar", "er", "ir", "an", "en", "aba", "aban", "aron", "ieron", "ara", "aran", "cion", "ciones", "isimo", "isima", "le", "lo", "la", "los", "las", "se", "me", "te", "nos"]
-  private static let frenchEndings = ["s", "e", "es", "x", "ee", "ees", "er", "ez", "ent", "ant", "ais", "ait", "aient", "ons", "ions", "iez", "era", "ont", "ment", "ement", "tion", "tions", "eur", "eurs", "euse", "euses", "ique", "iques", "able", "ables", "ite", "ites", "ne", "nes", "le", "les"]
+  private static let frenchEndings = ["s", "e", "es", "ee", "ees", "er", "ez", "ent", "ant", "ais", "ait", "aient", "ons", "ions", "iez", "era", "ont", "ment", "ement", "tion", "tions", "eur", "eurs", "euse", "euses", "ique", "iques", "able", "ables", "ite", "ites", "ne", "nes", "le", "les"]
 
   private static let endings: [TypingLanguage: [String]] = [
     .english: englishEndings, .german: germanEndings, .spanish: spanishEndings, .french: frenchEndings,

@@ -65,7 +65,7 @@ extension TypingTests {
     case .english: words = ["hello", "people", "there", "were", "letter", "quite"]
     case .german: words = ["hallo", "schön", "straße", "zwischen", "können", "für"]
     case .spanish: words = ["hola", "gracias", "también", "mañana", "pequeño", "tiempo"]
-    case .french: words = ["bonjour", "merci", "être", "français", "déjà", "aujourd'hui"]
+    case .french: words = ["bonjour", "merci", "voilà", "français", "déjà", "aujourd'hui"]
     }
     let folding = lexicon.foldsAccents
     for word in words {
