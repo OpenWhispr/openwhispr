@@ -134,3 +134,24 @@ it('keeps Automatic on Whisper base for auto-detect', async () => {
   expect(await screen.findByText(/Using Whisper base\./)).toBeTruthy();
   expect(isSelected('Automatic')).toBe(true);
 });
+
+it.each([false, true])(
+  'hides the Automatic status when v3 is picked (Whisper installed: %s)',
+  async (whisperDownloaded) => {
+    mockLanguages = [];
+    mockAvailability = { ...mockAvailability, parakeetV2Downloaded: false, whisperDownloaded };
+    render(<OnDeviceModelSection scope="dictation" picked="parakeet-v3" />);
+    await screen.findByText('Auto-detect is limited to 25 European languages.');
+    expect(isSelected('Parakeet v3')).toBe(true);
+    expect(screen.queryByText(/Using |doesn't cover your languages/i)).toBeNull();
+  },
+);
+
+it('explains the auto-detect limit when Automatic falls back to v3', async () => {
+  mockLanguages = [];
+  mockAvailability = { ...mockAvailability, parakeetV2Downloaded: false, whisperDownloaded: false };
+  render(<OnDeviceModelSection scope="upload" picked={undefined} />);
+  await screen.findByText(/Using Parakeet v3\. Auto-detect is limited to 25 European languages\./);
+  expect(isSelected('Automatic')).toBe(true);
+  expect(screen.queryByText(/doesn't cover your languages/i)).toBeNull();
+});
