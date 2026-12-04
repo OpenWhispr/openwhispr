@@ -63,7 +63,6 @@ import {
   SORT_LABEL_KEYS,
   type SortKey,
 } from "./dictionary/dictionaryViewModel";
-import { useSettings } from "../hooks/useSettings";
 import { useListsOwnerRevision } from "../hooks/useListsOwnerRevision";
 import { getSettings } from "../stores/settingsStore";
 import { useWorkspace } from "../hooks/useWorkspace";
@@ -189,11 +188,9 @@ function DictionaryPage({
   listsOwner,
 }: DictionaryViewProps & { listsOwner: number }): ReactElement {
   const { t, i18n } = useTranslation();
-  const {
-    customDictionary,
-    updateCustomDictionary: updateStoredDictionary,
-    snippets,
-  } = useSettings();
+  const customDictionary = useSettingsStore((settings) => settings.customDictionary);
+  const updateStoredDictionary = useSettingsStore((settings) => settings.updateCustomDictionary);
+  const snippets = useSettingsStore((settings) => settings.snippets);
   const updateCustomDictionary = useCallback(
     (changes: { add?: string[]; remove?: string[] }): void =>
       updateStoredDictionary(changes, listsOwner),

@@ -2308,6 +2308,16 @@ class IPCHandlers {
   }
 
   setupHandlers() {
+    ipcMain.handle("settings-document-id", (event) =>
+      this.windowManager.getSettingsDocumentId(event)
+    );
+    ipcMain.on("settings-host-ready", (event, hostId, ready, documentId) =>
+      this.windowManager.setSettingsHostReady(event, hostId, ready, documentId)
+    );
+    ipcMain.on("settings-open-consumed", (event, hostId, requestId) =>
+      this.windowManager.acknowledgeSettingsOpen(event, hostId, requestId)
+    );
+
     this._remoteStreamPolicies = new Map();
     // One pill recording owns both its socket and its optional whole-audio upload.
     // Closing the socket is a normal step before fallback and doesn't release this owner.
@@ -2782,8 +2792,9 @@ class IPCHandlers {
       this._onboardingDemoSession = null;
     };
 
-    ipcMain.handle("onboarding-set-active", (_event, active) => {
+    ipcMain.handle("onboarding-set-active", (event, active) => {
       if (typeof active !== "boolean") return false;
+      this.windowManager.setSettingsBlocked(event, active);
       const result = this.windowManager.setOnboardingActive(active);
       // The dictation panel can show the GPU pack notice only once the normal
       // app is up: until then it stays hidden.
@@ -17777,10 +17788,6 @@ class IPCHandlers {
 
     ipcMain.handle("get-pending-note-navigation", async () => {
       return this.windowManager?.consumePendingNoteNavigation() ?? null;
-    });
-
-    ipcMain.handle("get-pending-settings-section", async () => {
-      return this.windowManager?.consumePendingSettingsSection() ?? null;
     });
 
     ipcMain.handle("meeting-notification-ready", async (event) => {

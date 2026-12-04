@@ -47,19 +47,16 @@ const MOCKS = {
       download() {},
       install() {},
     });`,
-  "/hooks/useSettings": `
-    export const useSettings = () => new Proxy({}, { get: () => undefined });
-  `,
   "/hooks/useUsage": "export const useUsage = () => null;",
   "/hooks/useJoinableWorkspaces":
     "export const useJoinableWorkspaces = () => ({ workspaces: [] });",
-  "/hooks/useGpuBannerAvailability": "export const useGpuBannerAvailability = () => false;",
   "/hooks/useSignInCloudNudge": "export const useSignInCloudNudge = () => {};",
   "/services/SyncService.js":
     "export const syncService = { setNoteOpen() {}, start() {}, stop() {} };",
   "./UpgradePrompt": NULL_COMPONENT,
   "./PostMigrationOnboarding": NULL_COMPONENT,
   "./RequiredModelsBanner": "export const RequiredModelsBanner = () => null;",
+  "./GpuAccelerationBanner": "export const GpuAccelerationBanner = () => null;",
   "./ControlPanelSidebar": NULL_COMPONENT,
   "./ControlPanelTopBar": "export default (props) => props.actions ?? null;",
   "./HistoryView": NULL_COMPONENT,
@@ -159,9 +156,19 @@ async function mount(
       minAppVersion: null,
     },
   });
+  const { SettingsHost } = await vite.ssrLoadModule("/components/SettingsHost.tsx");
   const { default: ControlPanel } = await vite.ssrLoadModule("/components/ControlPanel.tsx");
+  let settingsNavigation = null;
   root = createRoot(container);
-  await React.act(async () => root.render(React.createElement(ControlPanel)));
+  await React.act(async () =>
+    root.render(
+      React.createElement(SettingsHost, null, (navigation) => {
+        settingsNavigation = navigation;
+        return React.createElement(ControlPanel, { settingsNavigation: navigation });
+      })
+    )
+  );
+  calls.settingsNavigation = settingsNavigation;
   return calls;
 }
 
@@ -393,13 +400,13 @@ test("hotkey navigation does not snap to side-panel while another note owns a re
 test("note navigation closes an open Settings modal before showing the recording note", async (t) => {
   let onNotePending;
   globalThis.__settingsMounted = false;
-  const { vite } = await mount(
+  t.after(() => delete globalThis.__settingsMounted);
+  const { vite, settingsNavigation } = await mount(
     t,
     null,
     "automatic",
     {},
     {
-      getPendingSettingsSection: async () => "general",
       getPendingNoteNavigation: async () => null,
       onNoteNavigationPending: (cb) => {
         onNotePending = cb;
@@ -429,6 +436,7 @@ test("note navigation closes an open Settings modal before showing the recording
       `,
     }
   );
+  await React.act(async () => settingsNavigation.getState().openSettings("general"));
   await until(() => typeof onNotePending === "function" && globalThis.__settingsMounted === true);
   globalThis.window.electronAPI.getPendingNoteNavigation = async () => ({
     noteId: 8,
@@ -486,7 +494,6 @@ test("History retry cleans Sarvam's English output and translates it back to a H
     {
       "./HistoryView":
         "export default (props) => { globalThis.__historyRetry = props.onRetryTranscription; return null; };",
-      "/hooks/useSettings": "export const useSettings = () => ({ useCleanupModel: true });",
       "/services/ReasoningService":
         "export default { processText: (...args) => globalThis.__retryReason(...args) };",
     }

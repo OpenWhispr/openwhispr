@@ -18,9 +18,15 @@ function addTeardown(t, teardown) {
   });
 }
 
-function installBrowserGlobals(t, { initialStorage = {}, window: windowProps = {} } = {}) {
-  const originalWindow = globalThis.window;
-  const originalLocalStorage = globalThis.localStorage;
+function installBrowserGlobals(
+  t,
+  { initialStorage = {}, window: windowProps = {}, windowInstance = null, globals = {} } = {}
+) {
+  const saved = [];
+  const install = (name, value) => {
+    saved.push([name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  };
   const values = new Map(Object.entries(initialStorage));
   const storage = {
     getItem: (key) => (values.has(key) ? values.get(key) : null),
@@ -32,8 +38,7 @@ function installBrowserGlobals(t, { initialStorage = {}, window: windowProps = {
       return values.size;
     },
   };
-  globalThis.localStorage = storage;
-  globalThis.window = {
+  const browserWindow = windowInstance ?? {
     innerWidth: 1200,
     localStorage: storage,
     addEventListener() {},
@@ -44,11 +49,14 @@ function installBrowserGlobals(t, { initialStorage = {}, window: windowProps = {
     electronAPI: {},
     ...windowProps,
   };
+  install("window", browserWindow);
+  install("localStorage", browserWindow.localStorage ?? storage);
+  for (const [name, value] of Object.entries(globals)) install(name, value);
   t.after(() => {
-    if (originalWindow === undefined) delete globalThis.window;
-    else globalThis.window = originalWindow;
-    if (originalLocalStorage === undefined) delete globalThis.localStorage;
-    else globalThis.localStorage = originalLocalStorage;
+    for (const [name, descriptor] of saved.reverse()) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
   });
   return { window: globalThis.window, storage };
 }
@@ -233,7 +241,7 @@ async function createRendererServer(
     cachePrefix = "openwhispr-renderer-test-",
     mockModules = {},
     noExternal = false,
-    resolveAlias = {},
+    resolveAlias = { "@": path.resolve(__dirname, "../../src") },
   } = {}
 ) {
   const { createServer } = await import("vite");
