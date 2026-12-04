@@ -167,9 +167,10 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
       rules.isAssemblyAiRewriteAllowedByPolicy(state)
     );
   }
-  const proxy = /^proxy-(xai|mistral|corti|tinfoil|gemini|elevenlabs|sarvam)-transcription$/.exec(
-    channel
-  );
+  const proxy =
+    /^proxy-(xai|mistral|corti|tinfoil|gemini|elevenlabs|sarvam|cohere)-transcription$/.exec(
+      channel
+    );
   if (proxy) return transcription({ mode: "providers", provider: proxy[1] });
   if (channel === "cloud-agent-stream-start")
     return rules.isAgentAllowed(state) && llm("openwhispr");

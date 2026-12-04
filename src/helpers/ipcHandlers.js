@@ -303,6 +303,7 @@ const { transcribeWithSarvam, SARVAM_UPLOAD_LIMITS } = require("./sarvamTranscri
 const { transcribeWithGemini } = require("./geminiTranscription");
 const { transcribeAssemblyAiRecording } = require("./assemblyAiDictation");
 const { transcribeWithElevenLabs } = require("./elevenLabsTranscription");
+const { transcribeWithCohere } = require("./cohereTranscription");
 const AudioStorageManager = require("./audioStorage");
 const { SkillLibrary } = require("./skills/skillLibrary");
 const { registerSkillsIpc } = require("./skills/skillsIpc");
@@ -656,6 +657,14 @@ async function postMultipart(
 
 async function transcribeElevenLabsSpeech(options) {
   const result = await transcribeWithElevenLabs(options);
+  if (!result.text) {
+    throw Object.assign(new Error("No speech detected in audio"), { code: "NO_SPEECH_DETECTED" });
+  }
+  return result;
+}
+
+async function transcribeCohereSpeech(options) {
+  const result = await transcribeWithCohere(options);
   if (!result.text) {
     throw Object.assign(new Error("No speech detected in audio"), { code: "NO_SPEECH_DETECTED" });
   }
@@ -2484,7 +2493,8 @@ class IPCHandlers {
         if (
           channel === "proxy-assemblyai-transcription" ||
           channel === "proxy-sarvam-transcription" ||
-          channel === "proxy-elevenlabs-transcription"
+          channel === "proxy-elevenlabs-transcription" ||
+          channel === "proxy-cohere-transcription"
         )
           operation.liveDictationSenderId = event.sender.id;
         // Retry and file routing can select a different provider. Capture the
@@ -7698,6 +7708,22 @@ class IPCHandlers {
       })
     );
 
+    // Cohere Transcribe 2 posts multipart audio to api.cohere.com/v2/audio/transcriptions.
+    handleProviderTranscription(
+      "proxy-cohere-transcription",
+      serializeIpcError(async (_event, { audioBuffer, model, language }, signal) => {
+        return await transcribeCohereSpeech({
+          signal,
+          audioBuffer: Buffer.from(audioBuffer),
+          model,
+          fileName: "audio.webm",
+          contentType: "audio/webm",
+          language,
+          apiKey: this.environmentManager.getCohereKey(),
+        });
+      })
+    );
+
     // Headers and redirect mode for a request to the self-hosted speech server of `surface`
     // ("dictation" or "upload"), with the custom key for a route that takes one (Orukeet's).
     const selfHostedRequest = (surface, route) => {
@@ -10865,6 +10891,17 @@ class IPCHandlers {
             apiKey: this.environmentManager.getElevenlabsKey(),
           });
           result = { text, source: "elevenlabs", model: route.model };
+        } else if (route.transport === "proxied" && route.provider === "cohere") {
+          const { text } = await transcribeCohereSpeech({
+            signal,
+            audioBuffer: buffer,
+            model: route.model,
+            fileName: "audio.webm",
+            contentType: "audio/webm",
+            language: route.language,
+            apiKey: this.environmentManager.getCohereKey(),
+          });
+          result = { text, source: "cohere", model: route.model };
         } else {
           // mistral/xai have no OpenAI-compatible endpoint — main talks to them
           // directly; everything else consumes the route endpoint as-is.
@@ -16241,6 +16278,22 @@ class IPCHandlers {
               if (diarize) {
                 debugLogger.warn("ElevenLabs diarization returned no usable speaker segments");
               }
+              return { success: true, text, ...(segments ? { segments } : {}) };
+            }
+
+            if (route.transport === "proxied" && route.provider === "cohere") {
+              // No language hint, as for the other uploads: a file is often not
+              // in the dictation language, and Transcribe 2 supports language="auto".
+              const { text, segments: grouped } = await transcribeCohereSpeech({
+                audioBuffer: fs.readFileSync(realByok),
+                signal,
+                model: route.model,
+                fileName: path.basename(realByok),
+                contentType: providerContentType(realByok),
+                timestamps,
+                apiKey: apiKey || this.environmentManager.getCohereKey(),
+              });
+              const segments = grouped ? mapVerboseSegments({ text, segments: grouped }) : null;
               return { success: true, text, ...(segments ? { segments } : {}) };
             }
 

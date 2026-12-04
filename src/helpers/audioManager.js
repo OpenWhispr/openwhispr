@@ -794,6 +794,15 @@ const PROXY_TRANSCRIPTION_PROVIDERS = {
     rejectOrStripEcho: ({ text, acceptedKeyterms = [] }, _payload, settings) =>
       rejectOrStripKeytermEcho(text, acceptedKeyterms, settings, sanitizeElevenLabsKeyterms),
   },
+  cohere: {
+    displayName: "Cohere",
+    ipc: () => window.electronAPI?.proxyCohereTranscription,
+    buildPayload: ({ audioBuffer, model, language }) => ({
+      audioBuffer,
+      model,
+      language,
+    }),
+  },
   xai: {
     displayName: "xAI",
     ipc: () => window.electronAPI?.proxyXaiTranscription,
@@ -3176,6 +3185,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       tinfoil: ["tinfoilApiKey"],
       gemini: ["geminiApiKey"],
       elevenlabs: ["elevenlabsApiKey"],
+      cohere: ["cohereApiKey"],
       groq: ["groqApiKey"],
       xai: ["xaiApiKey"],
       assemblyai: ["assemblyaiApiKey"],
@@ -3291,6 +3301,17 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       if (!apiKey?.trim()) {
         throw providerError(PROVIDER_ERROR_CODES.KEY_MISSING, {
           provider: "ElevenLabs",
+          surface: "transcription",
+        });
+      }
+    } else if (provider === "cohere") {
+      apiKey = s.cohereApiKey;
+      if (!apiKey?.trim()) {
+        apiKey = await window.electronAPI.getCohereKey?.();
+      }
+      if (!apiKey?.trim()) {
+        throw providerError(PROVIDER_ERROR_CODES.KEY_MISSING, {
+          provider: "Cohere",
           surface: "transcription",
         });
       }

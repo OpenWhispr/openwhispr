@@ -24,6 +24,9 @@ const ENDPOINTS = {
   // The transcription route checks the key before the body, so a request without audio is
   // refused as unauthorised or as invalid, and transcribes nothing.
   elevenlabs: "https://api.elevenlabs.io/v1/speech-to-text",
+  // Cohere's transcription route authenticates the Bearer key before validating the body,
+  // so a request without audio confirms the key without transcribing anything.
+  cohere: "https://api.cohere.com/v2/audio/transcriptions",
 };
 // Listing the key's projects proves the key too: used only if Deepgram retires the route above.
 const DEEPGRAM_PROJECTS_ENDPOINT = "https://api.deepgram.com/v1/projects";
@@ -507,6 +510,7 @@ async function testProviderConnection(
   }
   if (provider === "deepgram") return testDeepgramKey(request, fetchImpl);
   if (provider === "elevenlabs") return testElevenLabsKey(request, fetchImpl);
+  if (provider === "cohere") return testCohereKey(request, config.model, fetchImpl);
 
   const model = String(config?.model || "").trim();
   let failure = null;
@@ -635,6 +639,26 @@ async function testElevenLabsKey(request, fetchImpl) {
       }
       // Only the expected missing-file response confirms the key was accepted.
       return isElevenLabsMissingFile(detail) ? null : { ...failure, unverified: true };
+    },
+    { method: "POST", body }
+  );
+  return failure ? { success: false, ...failure } : { success: true };
+}
+
+// Cohere authenticates the Bearer key before validating the multipart body, so a
+// transcription request with a model and no audio answers 400/422 once the key is
+// accepted, without transcribing anything.
+async function testCohereKey(request, model, fetchImpl) {
+  const body = new FormData();
+  body.set("model", String(model || "").trim() || "transcribe-2.0");
+  body.set("language", "auto");
+  const failure = await probe(
+    request.endpoint,
+    request,
+    fetchImpl,
+    async (response) => {
+      if (response.ok || response.status === 400 || response.status === 422) return null;
+      return describeStatusFailure(response.status, "cohere");
     },
     { method: "POST", body }
   );

@@ -93,6 +93,7 @@ export function useVoiceDraft({
       deepgramApiKey: state.deepgramApiKey,
       assemblyaiApiKey: state.assemblyaiApiKey,
       elevenlabsApiKey: state.elevenlabsApiKey,
+      cohereApiKey: state.cohereApiKey,
       openrouterApiKey: state.openrouterApiKey,
       customTranscriptionApiKey: state.customTranscriptionApiKey,
     }))

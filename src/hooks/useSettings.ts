@@ -108,6 +108,7 @@ export interface ApiKeySettings {
   deepgramApiKey: string;
   assemblyaiApiKey: string;
   elevenlabsApiKey: string;
+  cohereApiKey: string;
   customTranscriptionApiKey: string;
   cleanupCustomApiKey: string;
 }

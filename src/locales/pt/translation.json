@@ -3521,6 +3521,8 @@
         "elevenlabs_scribe_v3": "A transcrição multilíngue mais precisa",
         "elevenlabs_scribe_v2": "Transcrição multilíngue precisa",
         "elevenlabs_scribe_v3_live": "Transcrição ao vivo para gravação de notas",
+        "cohere_transcribe_2_0": "Transcrição multilíngue de alta precisão (14 idiomas, detecção automática)",
+        "cohere_transcribe_2_0_nano": "Transcrição multilíngue rápida e leve (14 idiomas, detecção automática)",
         "gemini_3_5_transcribe_live": "Fala para texto em streaming em tempo real",
         "corti_transcribe": "Transcrição médica de nível clínico",
         "xai_grok_stt": "Reconhecimento de voz de alta precisão pela xAI",
