@@ -17,27 +17,43 @@ fetch leipzig-eng-wiki "$L/eng_wikipedia_2016_1M.tar.gz" corpus.tar.gz &
 fetch leipzig-deu-news "$L/deu_news_2020_1M.tar.gz" corpus.tar.gz &
 fetch leipzig-deu-web "$L/deu-de_web-public_2019_1M.tar.gz" corpus.tar.gz &
 fetch leipzig-deu-wiki "$L/deu_wikipedia_2021_1M.tar.gz" corpus.tar.gz &
+fetch leipzig-spa-news "$L/spa_news_2020_1M.tar.gz" corpus.tar.gz &
+fetch leipzig-spa-web "$L/spa_web_2016_1M.tar.gz" corpus.tar.gz &
+fetch leipzig-spa-wiki "$L/spa_wikipedia_2021_1M.tar.gz" corpus.tar.gz &
+fetch leipzig-fra-news "$L/fra_news_2020_1M.tar.gz" corpus.tar.gz &
+fetch leipzig-fra-web "$L/fra-fr_web_2013_1M.tar.gz" corpus.tar.gz &
+fetch leipzig-fra-wiki "$L/fra_wikipedia_2021_1M.tar.gz" corpus.tar.gz &
 fetch tatoeba-eng https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2 sentences.tsv.bz2 &
 fetch tatoeba-deu https://downloads.tatoeba.org/exports/per_language/deu/deu_sentences.tsv.bz2 sentences.tsv.bz2 &
+fetch tatoeba-spa https://downloads.tatoeba.org/exports/per_language/spa/spa_sentences.tsv.bz2 sentences.tsv.bz2 &
+fetch tatoeba-fra https://downloads.tatoeba.org/exports/per_language/fra/fra_sentences.tsv.bz2 sentences.tsv.bz2 &
 # Benchmark sources (independent of the bundle)
 U=https://raw.githubusercontent.com/UniversalDependencies
 for s in train dev test; do
   fetch ud-en-ewt "$U/UD_English-EWT/master/en_ewt-ud-$s.conllu" "$s.conllu"
   fetch ud-de-gsd "$U/UD_German-GSD/master/de_gsd-ud-$s.conllu" "$s.conllu"
+  fetch ud-es-gsd "$U/UD_Spanish-GSD/master/es_gsd-ud-$s.conllu" "$s.conllu"
+  fetch ud-fr-gsd "$U/UD_French-GSD/master/fr_gsd-ud-$s.conllu" "$s.conllu"
 done
 fetch ud-en-ewt "$U/UD_English-EWT/master/LICENSE.txt" LICENSE.txt
 fetch ud-de-gsd "$U/UD_German-GSD/master/LICENSE.txt" LICENSE.txt
+fetch ud-es-gsd "$U/UD_Spanish-GSD/master/LICENSE.txt" LICENSE.txt
+fetch ud-fr-gsd "$U/UD_French-GSD/master/LICENSE.txt" LICENSE.txt
 H=https://raw.githubusercontent.com/hermitdave/FrequencyWords/master
 fetch opensubtitles-freq "$H/content/2018/en/en_50k.txt" en_50k.txt
 fetch opensubtitles-freq "$H/content/2018/de/de_50k.txt" de_50k.txt
+fetch opensubtitles-freq "$H/content/2018/es/es_50k.txt" es_50k.txt
+fetch opensubtitles-freq "$H/content/2018/fr/fr_50k.txt" fr_50k.txt
 fetch opensubtitles-freq "$H/LICENSE" LICENSE
 fetch wikipedia-misspellings-en "https://en.wikipedia.org/wiki/Wikipedia:Lists_of_common_misspellings/For_machines?action=raw" list.txt
 for page in A B C D E F G H I J K L M N O PQ R S T U V W XYZ; do
   fetch wikipedia-tippfehler-de "https://de.wikipedia.org/wiki/Wikipedia:Liste_von_Tippfehlern/$page?action=raw" "$page.txt"
 done
+fetch wikipedia-corrector-es "https://es.wikipedia.org/wiki/Wikipedia:Corrector_ortogr%C3%A1fico/Listado?action=raw" list.txt
+fetch wikipedia-fautes-fr "https://fr.wikipedia.org/wiki/Wikip%C3%A9dia:Liste_de_fautes_d%27orthographe_courantes?action=raw" list.txt
 # Emoji (Unicode License v3)
 C=https://raw.githubusercontent.com/unicode-org/cldr/main/common
-for l in en de; do
+for l in en de es fr; do
   fetch cldr "$C/annotations/$l.xml" "annotations-$l.xml"
   fetch cldr "$C/annotationsDerived/$l.xml" "annotationsDerived-$l.xml"
 done

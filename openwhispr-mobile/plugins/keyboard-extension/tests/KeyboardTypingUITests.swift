@@ -255,12 +255,27 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     TypingSettings.storeOtherLanguage(in: defaults)
     checks.check("other language: stored value turns typing help off", !TypingSettings(defaults: defaults).typingHelpEnabled)
     checks.check(
-      "unset on a device with neither English nor German: no typing help",
-      !TypingSettings(defaults: nil, preferredLanguages: ["fr-FR"]).typingHelpEnabled
-        && !TypingSettings(defaults: nil, preferredLanguages: ["fr-CH", "it-CH"]).typingHelpEnabled
+      "unset on a device with no language the keyboard has a word list for: no typing help",
+      !TypingSettings(defaults: nil, preferredLanguages: ["it-IT"]).typingHelpEnabled
+        && !TypingSettings(defaults: nil, preferredLanguages: ["it-CH", "pt-PT"]).typingHelpEnabled
+    )
+    let frenchDevice = TypingSettings(defaults: nil, preferredLanguages: ["fr-FR", "en-US"])
+    checks.check(
+      "unset on a French device: French with typing help, on AZERTY",
+      frenchDevice.typingHelpEnabled && frenchDevice.language == .french && frenchDevice.layout == .azerty
     )
     checks.check(
-      "unset on a device that lists English or German anywhere: typing help",
+      "French is typed on QWERTY in Canada and QWERTZ in Switzerland",
+      TypingSettings(defaults: nil, preferredLanguages: ["fr-CA"]).layout == .qwerty
+        && TypingSettings(defaults: nil, preferredLanguages: ["fr-CH", "it-CH"]).layout == .qwertz
+    )
+    let spanishDevice = TypingSettings(defaults: nil, preferredLanguages: ["es-MX", "en-US"])
+    checks.check(
+      "unset on a Spanish device: Spanish with typing help, on QWERTY",
+      spanishDevice.typingHelpEnabled && spanishDevice.language == .spanish && spanishDevice.layout == .qwerty
+    )
+    checks.check(
+      "unset on a device that lists a language with a word list anywhere: typing help",
       TypingSettings(defaults: nil, preferredLanguages: ["en-ZA", "af-ZA"]).typingHelpEnabled
         && TypingSettings(defaults: nil, preferredLanguages: ["af-ZA", "en-ZA"]).typingHelpEnabled
         && TypingSettings(defaults: nil, preferredLanguages: ["fr-FR", "de-DE"]).typingHelpEnabled
@@ -490,6 +505,26 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     switching.uiTestPickLanguage(.german)
     switching.view.layoutIfNeeded()
     checks.check("language switch: German keys, QWERTZ by default", String(switching.uiTestLetterRows[0]) == "qwertzuiopü")
+    switching.uiTestPickLanguage(.french)
+    switching.view.layoutIfNeeded()
+    checks.check(
+      "language switch: French keys, AZERTY with its apostrophe key by default",
+      String(switching.uiTestLetterRows[0]) == "azertyuiop" && String(switching.uiTestLetterRows[1]) == "qsdfghjklm"
+        && String(switching.uiTestLetterRows[2]) == "wxcvbn'" && switching.uiTestKey("'") != nil
+    )
+    switching.uiTestPickLanguage(.spanish)
+    switching.view.layoutIfNeeded()
+    checks.check(
+      "language switch: Spanish keys, QWERTY with ñ after l",
+      String(switching.uiTestLetterRows[0]) == "qwertyuiop" && String(switching.uiTestLetterRows[1]) == "asdfghjklñ"
+        && switching.uiTestKey("ñ") != nil
+    )
+    let (spanish, spanishProxy, _) = makeTypingKeyboard(language: .spanish)
+    spanish.uiTestType("Tambien ")
+    checks.check("es: the accent is put in at the space", spanishProxy.documentContextBeforeInput == "También ")
+    let (french, frenchProxy, _) = makeTypingKeyboard(language: .french, layout: .azerty)
+    french.uiTestType("Cest l'ete ")
+    checks.check("fr: the apostrophe and the accents are put in", frenchProxy.documentContextBeforeInput == "C'est l'été ")
 
     // Swiss French: è, é and à where German has its umlauts, typed and capitalised like any
     // letter, with no typing help (there is no French word list).

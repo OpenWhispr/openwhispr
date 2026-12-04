@@ -21,6 +21,8 @@ export const KEYBOARD_TYPING_KEYS = {
 export const KEYBOARD_TYPING_LANGUAGES: { value: KeyboardTypingLanguage; label: string }[] = [
   { value: 'en', label: 'English' },
   { value: 'de', label: 'Deutsch' },
+  { value: 'es', label: 'Español' },
+  { value: 'fr', label: 'Français' },
   { value: 'fr_CH', label: 'Français (Suisse)' },
   { value: 'other', label: 'Other (no typing help)' },
 ];
@@ -28,6 +30,7 @@ export const KEYBOARD_TYPING_LANGUAGES: { value: KeyboardTypingLanguage; label: 
 export const KEYBOARD_TYPING_LAYOUTS: { value: KeyboardTypingLayout; label: string }[] = [
   { value: 'qwerty', label: 'QWERTY' },
   { value: 'qwertz', label: 'QWERTZ' },
+  { value: 'azerty', label: 'AZERTY' },
 ];
 
 // Anything else in a saved config reads as unset, so the keyboard's own default applies.

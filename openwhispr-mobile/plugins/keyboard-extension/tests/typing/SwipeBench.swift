@@ -26,11 +26,14 @@ enum SwipeSimulator {
   /// noise (`noise` key widths, standard deviation), corners are cut, and the finger is
   /// sampled at 60–120 Hz while its speed varies by ±30%.
   static func path(
-    for word: String, geometry: KeyGeometry, noise: Double = 0.2, generator: inout SeededGenerator
+    for word: String, geometry: KeyGeometry, noise: Double = 0.2, folding: Bool = false,
+    generator: inout SeededGenerator
   ) -> [CGPoint]? {
     var aims: [CGPoint] = []
     var lastKey: CGPoint?
-    for code in TypingLexicon.key(of: word) {
+    // `folding`: the keyboard has no accent keys, so an accented letter is swiped over its
+    // plain one (`TypingLexicon.foldsAccents`).
+    for code in TypingLexicon.key(of: word, folding: folding) {
       guard let centre = geometry.centre(code) else { return nil }
       // A double letter is one stop on its key.
       if let lastKey, lastKey.x == centre.x, lastKey.y == centre.y { continue }
@@ -135,8 +138,8 @@ enum SwipeBench {
       weight += count
       // Drawn even for a word the lexicon lacks, so every word's path stays the same when
       // the lexicon changes.
-      let path = SwipeSimulator.path(for: word, geometry: geometry, generator: &generator)
-      let known = lexicon.ids(forKey: TypingLexicon.key(of: word)).contains { lexicon.word($0).lowercased() == word }
+      let path = SwipeSimulator.path(for: word, geometry: geometry, folding: lexicon.foldsAccents, generator: &generator)
+      let known = lexicon.ids(forKey: lexicon.key(of: word)).contains { lexicon.word($0).lowercased() == word }
       guard known, let path else {
         missing += 1
         if verbose { print("MISSING \(word)") }

@@ -15,6 +15,7 @@ enum TypingTests {
   }
 
   static func run(plugin: URL) -> Bool {
+    runRomanceLayoutTests()
     runHitTargetTests(plugin: plugin)
     runTrackpadTests()
     runEmojiTests(plugin: plugin)

@@ -22,6 +22,22 @@ enum EmojiCategoryID: String, CaseIterable {
     case (.objects, .german): return "Objekte"
     case (.symbols, .german): return "Symbole"
     case (.flags, .german): return "Flaggen"
+    case (.smileys, .spanish): return "Emojis y personas"
+    case (.animals, .spanish): return "Animales y naturaleza"
+    case (.food, .spanish): return "Comida y bebida"
+    case (.activity, .spanish): return "Actividades"
+    case (.travel, .spanish): return "Viajes y lugares"
+    case (.objects, .spanish): return "Objetos"
+    case (.symbols, .spanish): return "Símbolos"
+    case (.flags, .spanish): return "Banderas"
+    case (.smileys, .french): return "Émoticônes et personnes"
+    case (.animals, .french): return "Animaux et nature"
+    case (.food, .french): return "Nourriture et boissons"
+    case (.activity, .french): return "Activités"
+    case (.travel, .french): return "Voyages et lieux"
+    case (.objects, .french): return "Objets"
+    case (.symbols, .french): return "Symboles"
+    case (.flags, .french): return "Drapeaux"
     }
   }
 }

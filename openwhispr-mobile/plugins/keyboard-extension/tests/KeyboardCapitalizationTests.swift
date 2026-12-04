@@ -20,6 +20,8 @@ enum KeyboardCapitalizationTests {
     let sentences: [(String?, Bool)] = [
       (nil, true), ("", true), ("Hi", false), ("Hi ", false), ("Hi, ", false), ("Hi.", false), ("Hi. ", true),
       ("Hi!  ", true), ("Hi?", false), ("Hi\n", true), ("e.g.", false), ("github.", false), ("Hi\n ", true),
+      // Spanish's opening marks: the word after one starts as it would without it.
+      ("\u{00BF}", true), ("Hola. \u{00BF}", true), ("Hola \u{00BF}", false), ("\u{00A1}", true), ("y \u{00A1}", false),
     ]
     for (context, expected) in sentences {
       expect(AutoCapitalization.sentences.capitalizesNext(after: context), expected, "sentences(\(String(describing: context)))")

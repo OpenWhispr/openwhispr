@@ -6,8 +6,10 @@ same downloads gives the same bytes. The test splits are frozen: their SHA-256 h
 tests/benchmarks/README.md, and this script refuses to overwrite a test split that differs.
 
 Sources (see data/LICENSES.md):
-- Universal Dependencies English-EWT and German-GSD (CC BY-SA 4.0): sentences.
-- Wikipedia "Lists of common misspellings/For machines" and "Liste von Tippfehlern" (CC BY-SA 4.0).
+- Universal Dependencies English-EWT, German-GSD, Spanish-GSD and French-GSD (CC BY-SA 4.0):
+  sentences.
+- Wikipedia "Lists of common misspellings/For machines", "Liste von Tippfehlern", "Corrector
+  ortográfico/Listado" and "Liste de fautes d'orthographe courantes" (CC BY-SA 4.0).
 - OpenSubtitles 2018 frequency lists from hermitdave/FrequencyWords (CC BY-SA 4.0): swipe words.
 """
 
@@ -21,7 +23,18 @@ PLUGIN = Path(__file__).resolve().parents[1]
 CACHE = PLUGIN / "data/.cache"
 OUT = PLUGIN / "tests/benchmarks"
 
-LETTERS = {"en": "abcdefghijklmnopqrstuvwxyz", "de": "abcdefghijklmnopqrstuvwxyzäöüß"}
+LETTERS = {
+    "en": "abcdefghijklmnopqrstuvwxyz",
+    "de": "abcdefghijklmnopqrstuvwxyzäöüß",
+    "es": "abcdefghijklmnopqrstuvwxyzáéíóúüñ",
+    "fr": "abcdefghijklmnopqrstuvwxyzàâæçéèêëîïôœùûüÿ",
+}
+# The letter a key types for an accented one on a keyboard without accent keys (Spanish and
+# French). ñ has a key of its own on the Spanish keyboard.
+UNACCENTED = {
+    **dict.fromkeys("àáâ", "a"), "æ": "ae", "ç": "c", **dict.fromkeys("èéêë", "e"), **dict.fromkeys("íîï", "i"),
+    **dict.fromkeys("óô", "o"), "œ": "oe", **dict.fromkeys("ùúûü", "u"), "ÿ": "y",
+}
 
 # Key rows per (language, layout), as the keyboard draws them. German QWERTZ has umlaut keys;
 # ß is typed by holding s, so it has no key of its own.
@@ -30,6 +43,10 @@ ROWS = {
     ("en", "qwertz"): ["qwertzuiop", "asdfghjkl", "yxcvbnm"],
     ("de", "qwertz"): ["qwertzuiopü", "asdfghjklöä", "yxcvbnm"],
     ("de", "qwerty"): ["qwertyuiopü", "asdfghjklöä", "zxcvbnm"],
+    # Spanish has an ñ key. French AZERTY also has an apostrophe key beside n; it is left out
+    # here, so a slip never puts an apostrophe in a word.
+    ("es", "qwerty"): ["qwertyuiop", "asdfghjklñ", "zxcvbnm"],
+    ("fr", "azerty"): ["azertyuiop", "qsdfghjklm", "wxcvbn"],
 }
 
 
@@ -136,9 +153,75 @@ def german_misspellings():
     return pairs
 
 
+def spanish_misspellings():
+    """Lines " wrong|parameter|right (note), other (note)" of the spell-checker gadget's list."""
+    pairs = {}
+    for line in (CACHE / "wikipedia-corrector-es/list.txt").read_text(encoding="utf-8").splitlines():
+        fields = line.split("|")
+        if not line.startswith(" ") or len(fields) != 3:
+            continue
+        wrong, parameter, right = (field.strip() for field in fields)
+        # "cs" entries only fix capitals ("adsl" → "ADSL"). Notes in brackets say when the
+        # correction applies; a comma outside them separates several corrections.
+        right = re.sub(r"\s*\([^()]*\)", "", right).strip()
+        if parameter or "," in right or not plain_word(wrong, "es") or not plain_word(right, "es"):
+            continue
+        if wrong.lower() != right.lower():
+            pairs[wrong] = right
+    return pairs
+
+
+def french_misspellings():
+    """{{Suggestion|recherche=energie|<nowiki>energie(s?)</nowiki>|énergie$1}}: the list is
+    regular expressions for a bot. The words to search for (`recherche`, or the pattern when it
+    is a plain word) are run through the pattern to get their correction."""
+    pairs = {}
+    text = (CACHE / "wikipedia-fautes-fr/list.txt").read_text(encoding="utf-8")
+    for template in re.findall(r"\{\{Suggestion\|((?:[^{}]|\{[^{}]*\})*)\}\}", text):
+        patterns = re.findall(r"<nowiki>(.*?)</nowiki>", template)
+        fields = re.sub(r"<nowiki>.*?</nowiki>", "\0", template).split("|")
+        named = dict(field.split("=", 1) for field in fields if re.match(r"\s*[a-z0-9]+\s*=", field))
+        positional = [field.strip() for field in fields if not re.match(r"\s*[a-z0-9]+\s*=", field)]
+        if len(positional) != 2:  # several corrections, or none
+            continue
+        pattern = patterns[0] if positional[0] == "\0" and len(patterns) == 1 else positional[0]
+        replacement = re.sub(r"\$(\d)", r"\\g<\1>", positional[1])
+        searches = [value.strip() for name, value in named.items() if name.strip().startswith("recherche")]
+        for wrong in searches or [pattern]:
+            if not plain_word(wrong, "fr"):
+                continue
+            try:
+                match = re.fullmatch(pattern, wrong)
+                right = match.expand(replacement) if match else None
+            except (re.error, IndexError):
+                continue
+            if right and plain_word(right, "fr") and wrong.lower() != right.lower():
+                pairs[wrong] = right
+    return pairs
+
+
 # --- Synthetic near-miss typos ---------------------------------------------------------------
 
-WORD = re.compile(r"^[\"'(\[„“‚‘]*([^\W\d_]+(?:'[^\W\d_]+)?)[\"').,!?:;\]“”’‘…]*$")
+WORD = re.compile(r"^[\"'(\[„“‚‘«¿¡]*([^\W\d_]+(?:'[^\W\d_]+)?)[\"').,!?:;\]“”’‘…]*$")
+
+
+# French elisions are words of their own in the word list ("l'", "qu'"): what follows one is the
+# next word. Kept in step with tools/build-lexicon.py.
+ELISIONS = {"fr": {"l", "d", "j", "n", "s", "c", "m", "t", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu", "quelqu", "presqu"}}
+
+
+def word_at(tokens, index, language):
+    """(up to three tokens before the word, the word) for the word in a token, or None. After
+    an elision the word is what follows it, and the context ends with the elision."""
+    match = WORD.match(tokens[index])
+    if not match:
+        return None
+    word = match.group(1)
+    before = tokens[max(0, index - 3):index]
+    head, _, rest = word.partition("'")
+    if rest and head.lower() in ELISIONS.get(language, ()):
+        before, word = before + [head + "'"], rest
+    return " ".join(before), word
 
 
 def typo_for(word, language, near, rng):
@@ -184,16 +267,16 @@ def typos(sentences, language, layout, seed, count):
     for sentence in sentences:
         tokens = sentence.split(" ")
         for index, token in enumerate(tokens):
-            match = WORD.match(token)
-            if not match:
+            found = word_at(tokens, index, language)
+            if not found:
                 continue
-            word = match.group(1)
+            context, word = found
             if len(word) < 3 or not plain_word(word, language):
                 continue
             # All-capitals tokens are mostly acronyms, which no keyboard corrects.
             if len(word) > 1 and word.isupper():
                 continue
-            candidates.append((" ".join(tokens[max(0, index - 3):index]), word))
+            candidates.append((context, word))
     rng.shuffle(candidates)
     rows = []
     for context, word in candidates:
@@ -203,6 +286,39 @@ def typos(sentences, language, layout, seed, count):
         if len(rows) == count:
             break
     return rows
+
+
+# --- Words typed without their accents -------------------------------------------------------
+
+
+def unaccented(word):
+    plain = ""
+    for letter in word:
+        base = UNACCENTED.get(letter.lower(), letter.lower())
+        plain += base.upper() if letter.isupper() and len(base) == 1 else (base.capitalize() if letter.isupper() else base)
+    return plain
+
+
+def accents(sentences, language, seed, count):
+    """`up to three words before<TAB>the word without its accents<TAB>the word`, for the words
+    of the sentences that have one: what a Spanish or French keyboard, which has no accent
+    keys, is typed and has to turn back into the word."""
+    rng = random.Random(seed)
+    rows = []
+    for sentence in sentences:
+        tokens = sentence.split(" ")
+        for index, token in enumerate(tokens):
+            found = word_at(tokens, index, language)
+            if not found:
+                continue
+            context, word = found
+            if not plain_word(word, language) or (len(word) > 1 and word.isupper()):
+                continue
+            typed = unaccented(word)
+            if typed != word:
+                rows.append(f"{context}\t{typed}\t{word}")
+    rng.shuffle(rows)
+    return rows[:count]
 
 
 # --- Swipe words -----------------------------------------------------------------------------
@@ -215,6 +331,7 @@ def swipe_words(language, count=10000):
         # A swipe needs two keys; apostrophes are skipped by the path ("dont" → "don't").
         if len(word.replace("'", "")) < 2 or not plain_word(word, language):
             continue
+        # French elisions ("qu'") are in the list as words; they are typed, not swiped.
         if word.startswith("'") or word.endswith("'"):
             continue
         rows.append(f"{word}\t{frequency}")
@@ -223,8 +340,13 @@ def swipe_words(language, count=10000):
     return rows
 
 
-def main():
-    for language, folder, layout in (("en", "ud-en-ewt", "qwerty"), ("de", "ud-de-gsd", "qwertz")):
+def main(only):
+    """`only`: the languages to build (all when empty), for a machine without every download."""
+    misspellings = {"en": english_misspellings, "de": german_misspellings, "es": spanish_misspellings, "fr": french_misspellings}
+    sources = (("en", "ud-en-ewt", "qwerty"), ("de", "ud-de-gsd", "qwertz"), ("es", "ud-es-gsd", "qwerty"), ("fr", "ud-fr-gsd", "azerty"))
+    for language, folder, layout in sources:
+        if only and language not in only:
+            continue
         dev = ud_sentences(folder, "dev")
         test = ud_sentences(folder, "test")
         write(f"sentences.{language}.dev.txt", dev, frozen=False)
@@ -232,7 +354,10 @@ def main():
         write(f"typos.{language}-{layout}.dev.tsv", typos(dev, language, layout, 1101, 5000), frozen=False)
         write(f"typos.{language}-{layout}.test.tsv", typos(test, language, layout, 2202, 5000), frozen=True)
 
-        pairs = english_misspellings() if language == "en" else german_misspellings()
+        if language in ("es", "fr"):
+            write(f"accents.{language}.dev.tsv", accents(dev, language, 3303, 5000), frozen=False)
+            write(f"accents.{language}.test.tsv", accents(test, language, 4404, 5000), frozen=True)
+        pairs = misspellings[language]()
         for split in ("dev", "test"):
             rows = [f"{wrong}\t{right}" for wrong, right in sorted(pairs.items()) if split_of(wrong) == split]
             write(f"misspellings.{language}.{split}.tsv", rows, frozen=split == "test")
@@ -240,4 +365,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

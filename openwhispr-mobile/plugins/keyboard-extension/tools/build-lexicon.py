@@ -2,14 +2,18 @@
 
     python3 -I tools/build-lexicon.py en
     python3 -I tools/build-lexicon.py de
+    python3 -I tools/build-lexicon.py es
+    python3 -I tools/build-lexicon.py fr
 
 Reads the corpora `tools/fetch-sources.sh` downloaded into data/.cache (Leipzig Corpora Collection
 and Tatoeba; see data/LICENSES.md) and writes ios/Resources/lexicon-<lang>.bin, the file
-`TypingLexicon.swift` maps into memory. Deterministic: the same downloads give the same bytes.
+`TypingLexicon.swift` maps into memory. Deterministic: the same downloads give the same bytes
+(Tatoeba's export changes daily, so a later download gives a different file: a shipped lexicon is
+only rebuilt on purpose, and its benchmarks run again).
 
 File layout (little endian), all offsets from the start of the file:
 
-    header   "OWLX", version u32, wordCount u32, nodeCount u32, pairCount u32, then one u32 offset
+    header   "OWLX", version u32 (1, or 2 when keys are folded; see below), wordCount u32, nodeCount u32, pairCount u32, then one u32 offset
              per section in the order below
     strings  wordCount+1 u32 offsets into the blob, then the UTF-8 blob (the words as written)
     unigram  wordCount u8: round(-log10(p) * 25), capped at 255
@@ -25,6 +29,12 @@ File layout (little endian), all offsets from the start of the file:
 Words are sorted by key, then by count, highest first. A key is the word in lower case without
 apostrophes, so "dont" finds "don't" and "sie" finds both "sie" and "Sie". Word 0 is the
 sentence start, with an empty string.
+
+Spanish and French (version 2) fold their keys: accents are dropped too (é → e, ç → c, œ → oe;
+ñ stays, it has a key of its own), so "ete" finds "été" and "esta" finds both "esta" and "está".
+Those keyboards have no accent keys, and the accent is what autocorrect adds. French elisions
+("l'", "qu'", "jusqu'") are words of their own, written with their apostrophe, and what
+follows one is the next word: "l'homme" is "l'" then "homme".
 """
 
 import bz2
@@ -55,6 +65,31 @@ CONFIG = {
         "single_letter_words": set(),
         "max_words": 140_000,
     },
+    "es": {
+        "letters": "abcdefghijklmnopqrstuvwxyzáéíóúüñ",
+        "leipzig": {"news": "leipzig-spa-news", "web": "leipzig-spa-web", "wiki": "leipzig-spa-wiki"},
+        "tatoeba": "tatoeba-spa",
+        "single_letter_words": {"a", "e", "o", "u", "y"},
+        "max_words": 140_000,
+        "fold": True,
+    },
+    "fr": {
+        "letters": "abcdefghijklmnopqrstuvwxyzàâæçéèêëîïôœùûüÿ",
+        "leipzig": {"news": "leipzig-fra-news", "web": "leipzig-fra-web", "wiki": "leipzig-fra-wiki"},
+        "tatoeba": "tatoeba-fra",
+        "single_letter_words": {"a", "à", "y"},
+        "max_words": 140_000,
+        "fold": True,
+        # Written before a vowel with an apostrophe in place of their last letter. Kept in step
+        # with TypingLanguage.elisions (ios/KeyGeometry.swift).
+        "elisions": {"l", "d", "j", "n", "s", "c", "m", "t", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu", "quelqu", "presqu"},
+    },
+}
+# What a folded key drops, kept in step with TypingLexicon.fold (ios/TypingLexicon.swift).
+FOLD = {
+    **dict.fromkeys("àáâãäå", "a"), "æ": "ae", "ç": "c", **dict.fromkeys("èéêë", "e"),
+    **dict.fromkeys("ìíîï", "i"), **dict.fromkeys("òóôõö", "o"), "œ": "oe",
+    **dict.fromkeys("ùúûü", "u"), **dict.fromkeys("ýÿ", "y"),
 }
 MIN_COUNT = 12
 MIN_PAIR_COUNT = 3
@@ -66,6 +101,25 @@ WARNED = set()
 
 def key_of(form):
     return form.lower().replace("'", "")
+
+
+def trie_key(form, config):
+    """The key a word is filed under: `key_of`, without its accents where the language folds."""
+    key = key_of(form)
+    return "".join(FOLD.get(c, c) for c in key) if config.get("fold") else key
+
+
+def split_elisions(form, elisions):
+    """"l'homme" → ["l'", "homme"], "qu'aujourd'hui" → ["qu'", "aujourd'hui"]."""
+    parts = []
+    while "'" in form:
+        head, _, rest = form.partition("'")
+        if head.lower() not in elisions or not rest:
+            break
+        parts.append(head + "'")
+        form = rest
+    parts.append(form)
+    return parts
 
 
 def sentences(config):
@@ -96,7 +150,7 @@ def sentences(config):
         print(f"  missing {config['tatoeba']}, skipped", file=sys.stderr)
 
 
-def tokens(sentence, letters):
+def tokens(sentence, letters, elisions=frozenset()):
     """(form or None, starts a sentence). None stands for a number or a word outside the
     alphabet: it is no word, and no word pair spans it."""
     result = []
@@ -105,17 +159,19 @@ def tokens(sentence, letters):
         if SENTENCE_BREAK.search(sentence, cursor, match.start()):
             starts = True
         cursor = match.end()
-        form = match.group().replace("’", "'")
-        if form[0].isdigit() or any(c not in letters and c != "'" for c in form.lower()):
-            result.append((None, starts))
-        else:
-            result.append((form, starts))
-        starts = False
+        whole = match.group().replace("’", "'")
+        for form in split_elisions(whole, elisions) if elisions else (whole,):
+            if form[0].isdigit() or any(c not in letters and c != "'" for c in form.lower()):
+                result.append((None, starts))
+            else:
+                result.append((form, starts))
+            starts = False
     return result
 
 
 def choose_vocabulary(language, config):
     letters = set(config["letters"])
+    elisions = frozenset(config.get("elisions", ()))
     inside = Counter()   # form -> count away from a sentence start
     initial = Counter()  # form -> count at a sentence start
     web = Counter()      # key -> count in the web corpus
@@ -123,7 +179,7 @@ def choose_vocabulary(language, config):
     curated = Counter()  # key -> count in Tatoeba, whose sentences are proofread
     totals = Counter()
     for kind, sentence in sentences(config):
-        for form, starts in tokens(sentence, letters):
+        for form, starts in tokens(sentence, letters, elisions):
             if form is None:
                 continue
             (initial if starts else inside)[form] += 1
@@ -179,7 +235,8 @@ def choose_vocabulary(language, config):
     counts = {}
     for folded, (kept, _) in forms.items():
         key = key_of(folded)
-        if len(key) == 1 and key not in config["single_letter_words"]:
+        elision = folded.endswith("'") and folded[:-1] in elisions
+        if len(key) == 1 and key not in config["single_letter_words"] and not elision:
             continue
         if len(key) > 28 or not key:
             continue
@@ -188,6 +245,8 @@ def choose_vocabulary(language, config):
                 counts[form] = count
 
     counts = drop_likely_typos(counts, config, web, edited, curated, totals)
+    if config.get("fold"):
+        counts = merge_missing_accents(counts, config, curated)
     ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[: config["max_words"]]
     return dict(ranked)
 
@@ -214,8 +273,11 @@ def drop_likely_typos(counts, config, web, edited, curated, totals):
         if key not in dominant or count > counts[dominant[key]]:
             dominant[key] = form
     dropped = []
+    # Where keys are folded a missing accent is the commonest slip of all ("ca" for "ça"), and
+    # the two share a trie key, so the typo would stand as a word beside the real one.
+    shortest = 2 if config.get("fold") else 3
     for key, count in key_counts.items():
-        if len(key) < 3:
+        if len(key) < shortest:
             continue
         if dominant[key] != dominant[key].lower() or curated[key] >= 2:
             continue
@@ -244,13 +306,63 @@ def drop_likely_typos(counts, config, web, edited, curated, totals):
     return {form: count for form, count in counts.items() if key_of(form) not in gone}
 
 
+def merge_missing_accents(counts, config, curated):
+    """Text typed without accents ("tambien", "etait", "coeur") is common enough on the web, and
+    in news, to pass for words. Left in, such a spelling would be a word of its own under the
+    same key as the real one, and typing it would no longer be corrected. A spelling without
+    accents goes when the same letters with accents are ten times as common, or as soon as
+    they are written with a ligature ("cœur"); so does a clipped elision ("qu" beside "qu'").
+    Its count goes to the commonest accented spelling.
+
+    News and Wikipedia write in the third person and the past ("llamó", "quedó"), so by their
+    counts alone the everyday "llamo" and "quedo" would go too. Proofread Tatoeba sentences
+    are conversation: a plain spelling they use at least a fifth as often as the accented one
+    is a word and stays. A rare word that really has no accent and that Tatoeba has no use for
+    ("publico") still goes: the keyboard then offers the accented word, and keeps the plain
+    one once its correction is undone."""
+    def fold(text):
+        return "".join(FOLD.get(c, c) for c in text)
+
+    groups = defaultdict(list)
+    for form in counts:
+        groups[trie_key(form, config)].append(form)
+    merged = dict(counts)
+    gone = []
+    for forms in groups.values():
+        if len(forms) < 2:
+            continue
+        lowered = Counter()
+        for form in forms:
+            lowered[form.lower()] += counts[form]
+        for form in forms:
+            low = form.lower()
+            if fold(low) != low:
+                continue
+            rivals = [other for other in lowered if other != low and (fold(other) != other or other.endswith("'"))]
+            if not rivals:
+                continue
+            rival = max(rivals, key=lambda other: (lowered[other], other))
+            ligature = "œ" in rival or "æ" in rival
+            if lowered[rival] < (0.2 if ligature else 10) * lowered[low]:
+                continue
+            plain, accented = curated[key_of(low)], curated[key_of(rival)]
+            if not ligature and not rival.endswith("'") and plain >= 3 and plain >= 0.2 * accented:
+                continue
+            target = max((f for f in forms if f.lower() == rival), key=lambda f: (counts[f], f))
+            merged[target] += merged.pop(form)
+            gone.append(form)
+    print(f"  merged {len(gone)} spellings without their accents, e.g. {sorted(gone, key=lambda f: -counts[f])[:40]}")
+    return merged
+
+
 def count_pairs(config, ids, forms_by_key):
     letters = set(config["letters"])
+    elisions = frozenset(config.get("elisions", ()))
     pairs = Counter()
     shift = 1 << 20
     for _, sentence in sentences(config):
         previous = 0
-        for form, starts in tokens(sentence, letters):
+        for form, starts in tokens(sentence, letters, elisions):
             if starts:
                 previous = 0
             if form is None:
@@ -259,7 +371,7 @@ def count_pairs(config, ids, forms_by_key):
             word = ids.get(form)
             if word is None:
                 # A sentence start or shouting: the spelling it has mid-sentence.
-                options = forms_by_key.get(key_of(form))
+                options = forms_by_key.get(trie_key(form, config))
                 if options:
                     lowered = form[0].lower() + form[1:]
                     word = ids.get(lowered, options[0])
@@ -275,10 +387,10 @@ def build(language):
     counts = choose_vocabulary(language, config)
     total = sum(counts.values())
 
-    ordered = sorted(counts, key=lambda form: (key_of(form), -counts[form], form))
+    ordered = sorted(counts, key=lambda form: (trie_key(form, config), -counts[form], form))
     words = [""] + ordered  # 0 is the sentence start
     ids = {form: index for index, form in enumerate(words) if index}
-    keys = [""] + [key_of(form) for form in ordered]
+    keys = [""] + [trie_key(form, config) for form in ordered]
     forms_by_key = defaultdict(list)
     for index in range(1, len(words)):
         forms_by_key[keys[index]].append(index)
@@ -379,7 +491,8 @@ def build(language):
     for section in sections:
         section_offsets.append(cursor)
         cursor += len(section)
-    header = b"OWLX" + struct.pack("<4I", 1, len(words), len(nodes), len(pair_values))
+    version = 2 if config.get("fold") else 1
+    header = b"OWLX" + struct.pack("<4I", version, len(words), len(nodes), len(pair_values))
     header += struct.pack(f"<{len(sections)}I", *section_offsets)
 
     OUT.mkdir(parents=True, exist_ok=True)

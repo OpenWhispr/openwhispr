@@ -7,13 +7,16 @@ extension TypingTests {
   static func runAutocorrectTests(plugin: URL) {
     runEnglishAutocorrectTests(BenchEnvironment(plugin: plugin, language: .english, layout: .qwerty, split: "dev"))
     runGermanAutocorrectTests(BenchEnvironment(plugin: plugin, language: .german, layout: .qwertz, split: "dev"))
+    runSpanishTests(BenchEnvironment(plugin: plugin, language: .spanish, layout: .qwerty, split: "dev"))
+    runFrenchTests(BenchEnvironment(plugin: plugin, language: .french, layout: .azerty, split: "dev"))
     runDocumentAndLearningTests(plugin: plugin)
     runSessionTests(BenchEnvironment(plugin: plugin, language: .english, layout: .qwerty, split: "dev"))
     // The keyboard asks for the word list to be read ahead as it appears.
-    for language in [TypingLanguage.english, .german] {
+    let commonWords: [TypingLanguage: String] = [.english: "the", .german: "der", .spanish: "que", .french: "que"]
+    for language in TypingLanguage.allCases {
       let lexicon = BenchEnvironment(plugin: plugin, language: language, layout: .qwerty, split: "dev").lexicon()
       check("\(language.rawValue) lexicon accepts the read-ahead hint", lexicon.prefetch())
-      check("\(language.rawValue) lexicon still answers after it", lexicon.id(of: language == .english ? "the" : "der") != nil)
+      check("\(language.rawValue) lexicon still answers after it", lexicon.id(of: commonWords[language] ?? "") != nil)
     }
   }
 
@@ -119,12 +122,14 @@ extension TypingTests {
 
   /// `expect("teh", "the", after: "this is")` checks the correction; a word expected to stay
   /// is its own expectation.
-  private static func checker(_ environment: BenchEnvironment) -> (String, String, String) -> Void {
+  static func checker(_ environment: BenchEnvironment) -> (String, String, String) -> Void {
     let session = TypingSession(corrector: environment.corrector())
     session.policy = TypingFieldPolicy(autocorrects: true, suggests: false, learns: false)
     let language = environment.language.rawValue
     return { word, expected, context in
-      let result = AutocorrectBench.typed(word, after: context.isEmpty ? "" : context + " ", session: session)
+      // A French elision is followed directly by its word.
+      let before = context.isEmpty || context.hasSuffix("'") ? context : context + " "
+      let result = AutocorrectBench.typed(word, after: before, session: session)
       let label = word == expected ? "\"\(word)\" stays" : "\"\(word)\" → \"\(expected)\""
       check("\(language): \(label)\(context.isEmpty ? "" : " after \"\(context)\"")\(result == expected ? "" : " (got \"\(result)\")")", result == expected)
     }

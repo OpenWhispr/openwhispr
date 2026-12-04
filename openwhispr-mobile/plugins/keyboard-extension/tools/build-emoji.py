@@ -37,7 +37,7 @@ from pathlib import Path
 PLUGIN = Path(__file__).resolve().parents[1]
 CACHE = PLUGIN / "data/.cache"
 OUT = PLUGIN / "ios/Resources/emoji.bin"
-LANGUAGES = ("en", "de")
+LANGUAGES = ("en", "de", "es", "fr")
 
 # Apple's tab order. Apple shows Smileys & Emotion and People & Body as one category and
 # Activity before Travel & Places; emoji-test.txt has them the other way round.
@@ -79,6 +79,29 @@ STOP_WORDS = {
         aufnehmen auswerfen blasen damen funkeln herren kreuz mal minus pause plus stopp taste
         verboten warnung wiedergabe wiederholen zurückspulen
     """.split(),
+    "es": """
+        a al algo ante así aún bien cada casi como con contra cosa cual cuando de del desde día
+        donde dos durante el ella ellos en entre era es esa ese eso esta este esto fin fue gente
+        ha hace hacia han hasta hay hombre hoy la las le lo los más me mi mientras mucho mujer
+        muy nada ni no nos nuevo nunca o otra otro para pero poco por porque que qué quien se
+        según ser si sí sin sobre solo su sus también tan te tiempo tiene todo tras tu tú un
+        una uno vez y ya yo
+        abajo arriba atrás derecha izquierda libre final pronto vale
+        aduana advertencia ala aseos borrar busca cáncer colisión consigna detener división
+        entradas expulsar fiscal grabar infante información leo libra llama marcadores mate menos
+        números obras pausa pico pila prohibido repetir reproducir retroceso símbolos teclas
+    """.split(),
+    "fr": """
+        à alors après au aussi autre aux avant avec bien bon car ce cela ces cette chose comme
+        dans de des deux donc du elle en encore entre est et été être fait femme fin fois gens
+        homme ici il ils je jour la là le les leur lui mais me même moi mon ne non nous nouveau
+        on ou où par pas peu plus pour quand que qui rien sa sans se si son sous sur ta te temps
+        toi ton tous tout très tu un une vers vous y
+        bas droite fille fin gauche haut libre retour suivant
+        adulte alternance avocat balance bois cancer coche consigne croix décamper dés douane
+        éclat fil garde jean lit moins montre muet page partition pièce pile pique poissons porte
+        reçu siège souris tente touches vierge
+    """.split(),
 }
 
 # Hand-picked words whose obvious emoji isn't named that word.
@@ -96,6 +119,22 @@ CURATED_WORDS = {
         "danke": "🙏", "kaffee": "☕", "bier": "🍺", "wein": "🍷", "sonne": "☀️", "stern": "⭐",
         "musik": "🎵", "geld": "💰", "auto": "🚗", "haus": "🏠", "handy": "📱", "kuchen": "🍰",
         "weihnachten": "🎄", "glückwunsch": "🎉",
+    },
+    "es": {
+        "corazón": "❤️", "amor": "❤️", "perro": "🐶", "gato": "🐱", "feliz": "😊",
+        "triste": "😢", "risa": "😂", "jaja": "😂", "beso": "😘", "fiesta": "🎉",
+        "cumpleaños": "🎂", "gracias": "🙏", "café": "☕", "cerveza": "🍺", "vino": "🍷",
+        "sol": "☀️", "estrella": "⭐", "música": "🎵", "dinero": "💰", "coche": "🚗",
+        "carro": "🚗", "casa": "🏠", "móvil": "📱", "celular": "📱", "pastel": "🍰",
+        "tarta": "🍰", "navidad": "🎄", "felicidades": "🎉", "enhorabuena": "🎉",
+    },
+    "fr": {
+        "cœur": "❤️", "amour": "❤️", "chien": "🐶", "chat": "🐱", "heureux": "😊",
+        "triste": "😢", "rire": "😂", "mdr": "😂", "bisou": "😘", "bisous": "😘", "fête": "🎉",
+        "anniversaire": "🎂", "merci": "🙏", "café": "☕", "bière": "🍺", "vin": "🍷",
+        "soleil": "☀️", "étoile": "⭐", "musique": "🎵", "argent": "💰", "voiture": "🚗",
+        "maison": "🏠", "téléphone": "📱", "portable": "📱", "gâteau": "🍰", "noël": "🎄",
+        "félicitations": "🎉", "bravo": "👏", "lion": "🦁", "taureau": "🐂",
     },
 }
 

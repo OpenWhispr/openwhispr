@@ -3,10 +3,10 @@ import Foundation
 /// The typing engines' benchmarks and unit tests, built with plain swiftc (no UIKit).
 ///
 ///     keyboard-typing <plugin dir> test
-///     keyboard-typing <plugin dir> autocorrect <en|de> <dev|test> [-v] [name=value …]
-///     keyboard-typing <plugin dir> swipe <en|de> <qwerty|qwertz> <dev|test> [-v]
+///     keyboard-typing <plugin dir> autocorrect <en|de|es|fr> <dev|test> [-v] [name=value …]
+///     keyboard-typing <plugin dir> swipe <en|de|es|fr> <qwerty|qwertz|azerty> <dev|test> [-v]
 ///     keyboard-typing <plugin dir> swipe-real <en|de> [-v] [name=value …]
-///     keyboard-typing <plugin dir> targets <en|de> <qwerty|qwertz> <dev|test>
+///     keyboard-typing <plugin dir> targets <en|de|es|fr> <qwerty|qwertz|azerty> <dev|test>
 @main
 enum TypingMain {
   static func main() {
@@ -31,7 +31,7 @@ enum TypingMain {
 
     func environment(layoutAt index: Int?) -> BenchEnvironment {
       guard let language = positional.first.flatMap(TypingLanguage.init(rawValue:)) else {
-        fatalError("Expected a language: en or de")
+        fatalError("Expected a language: en, de, es or fr")
       }
       let layout = index.flatMap { positional.indices.contains($0) ? KeyLayoutKind(rawValue: positional[$0]) : nil }
         ?? language.defaultLayout

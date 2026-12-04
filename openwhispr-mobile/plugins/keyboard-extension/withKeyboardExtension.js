@@ -16,7 +16,13 @@ const EXTENSION_NAME = 'OpenWhisprKeyboard';
 const EXTENSION_BUNDLE_ID_SUFFIX = 'keyboard';
 // Data files in ios/Resources, bundled flat into the keyboard's .appex so
 // `Bundle.main.resourceURL/<name>` resolves at runtime.
-const RESOURCE_FILES = ['lexicon-en.bin', 'lexicon-de.bin', 'emoji.bin'];
+const RESOURCE_FILES = [
+  'lexicon-en.bin',
+  'lexicon-de.bin',
+  'lexicon-es.bin',
+  'lexicon-fr.bin',
+  'emoji.bin',
+];
 // Copied from ios/ into the generated project and wired into the keyboard target. `source`
 // is the path inside ios/ when it differs from the name the file gets in the project.
 const EXTENSION_FILES = [

@@ -84,6 +84,8 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
   it.each([
     ['menu-en', 'en'],
     ['menu-de', 'de'],
+    ['menu-es', 'es'],
+    ['menu-fr', 'fr'],
   ] as const)('writes the typing language picked with %s', (testID, language) => {
     render(<KeyboardSettingsScreen />);
     fireEvent.press(screen.getByTestId(testID));
@@ -94,6 +96,7 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
   it.each([
     ['menu-qwerty', 'qwerty'],
     ['menu-qwertz', 'qwertz'],
+    ['menu-azerty', 'azerty'],
   ] as const)('writes the layout picked with %s', (testID, layout) => {
     render(<KeyboardSettingsScreen />);
     fireEvent.press(screen.getByTestId(testID));

@@ -243,7 +243,7 @@ export default function KeyboardSettingsScreen() {
             icon="character.bubble"
             mdIcon="Languages"
             title="Typing language"
-            subtitle="Suggestions and autocorrect work in English and German"
+            subtitle="Suggestions and autocorrect work in English, German, Spanish and French"
             rightElement={
               <TypingPicker
                 label="Typing language"

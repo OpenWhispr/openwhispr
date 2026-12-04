@@ -46,6 +46,8 @@ extension TypingTests {
 
         // Between two keys the expected letter wins; without a word to go on the nearer key does.
         guard let u = geometry.centresByCode[0x75], let i = geometry.centresByCode[0x69] else { continue }
+        // The top-left key: a on AZERTY, q elsewhere.
+        let corner: UInt16 = layout == .azerty ? 0x61 : 0x71
         let towardI = CGPoint(x: (u.x + i.x) / 2 + 2, y: u.y)
         check("\(name): fixed targets type the nearer key", model.fixedLetter(at: towardI) == 0x69)
         check("\(name): after q the boundary leans toward u", model.letter(at: towardI, prefix: [0x71], previousID: nil) == 0x75)
@@ -56,8 +58,8 @@ extension TypingTests {
         )
         check(
           "\(name): a tap outside the letter area types the nearest key",
-          model.letter(at: CGPoint(x: -20, y: -30), prefix: [], previousID: nil) == 0x71
-            && model.fixedLetter(at: CGPoint(x: -20, y: -30)) == 0x71
+          model.letter(at: CGPoint(x: -20, y: -30), prefix: [], previousID: nil) == corner
+            && model.fixedLetter(at: CGPoint(x: -20, y: -30)) == corner
         )
       }
     }
