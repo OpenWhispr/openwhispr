@@ -1261,8 +1261,15 @@ contextBridge.exposeInMainWorld("electronAPI", {
   ),
 
   // Settings shortcut (Cmd+, / Ctrl+,)
-  onShowSettings: registerListener("show-settings", (callback) => () => callback()),
-  getPendingSettingsSection: () => ipcRenderer.invoke("get-pending-settings-section"),
+  onShowSettings: registerListener(
+    "show-settings",
+    (callback) => (_event, request) => callback(request)
+  ),
+  getSettingsDocumentId: () => ipcRenderer.invoke("settings-document-id"),
+  setSettingsHostReady: (hostId, ready, documentId) =>
+    ipcRenderer.send("settings-host-ready", hostId, ready, documentId),
+  acknowledgeSettingsOpen: (hostId, requestId) =>
+    ipcRenderer.send("settings-open-consumed", hostId, requestId),
 
   // Accessibility permission events (macOS)
   onAccessibilityMissing: (callback) => {

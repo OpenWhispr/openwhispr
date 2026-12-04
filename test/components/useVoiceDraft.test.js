@@ -86,8 +86,6 @@ async function mountVoiceDraft(
     cachePrefix: "openwhispr-voice-draft-test-",
     mockModules: {
       ...SIGNED_OUT_AUTH_MOCK,
-      "/hooks/useSettings": `import { useSettingsStore } from "/stores/settingsStore.ts";
-        export const useSettings = () => useSettingsStore();`,
       "/services/fileTranscription": `
         export const transcribeFile = async (_path, config, _diarize, options) => {
           globalThis.__voiceDraftTranscribed.push({ ...config, requestId: options.requestId });
