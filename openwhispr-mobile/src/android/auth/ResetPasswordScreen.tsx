@@ -22,6 +22,10 @@ import {
   forgetResetEmail,
   pendingResetEmail,
   readResetOutcome,
+  rememberResetDone,
+  resetDoneFor,
+  signedInAs,
+  type ResetDone,
 } from './passwordReset';
 import { rememberSignInMethod } from './authErrors';
 import { useAuthT } from './strings';
@@ -48,13 +52,22 @@ export function ResetPasswordScreen({
   const t = useAuthT();
   const insets = useSafeAreaInsets();
   const signIn = useAuthStore((state) => state.signIn);
+  const user = useAuthStore((state) => state.user);
   const [email] = useState(() => pendingResetEmail());
-  const [stage, setStage] = useState<Stage>(invalid || !token ? 'expired' : 'form');
+  // When the new password signs in to another account, Root rebuilds the navigator and reopens
+  // this screen for the same link: the copy that saved is gone, so the outcome lives outside it
+  // (passwordReset.ts). Read once, so a screen left open past the link's hour doesn't change.
+  const [done, setDone] = useState<ResetDone | null>(() => resetDoneFor(token));
+  const [stage, setStage] = useState<Stage>(() =>
+    done ? 'done' : invalid || !token ? 'expired' : 'form',
+  );
   const [password, setPassword] = useState('');
   const [shown, setShown] = useState(false);
   const [tooShort, setTooShort] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [signedIn, setSignedIn] = useState(false);
+  // Only while this phone is still signed in as the reset account: the same link opened again
+  // after a sign-out or a switch to another account says to sign in.
+  const signedIn = done?.signedIn !== false && signedInAs(user, done?.email);
   const mounted = useRef(true);
   useEffect(
     () => () => {
@@ -77,6 +90,13 @@ export function ResetPasswordScreen({
     } catch {
       outcome = { kind: 'network' as const };
     }
+    let result: ResetDone = { signedIn: false, email };
+    if (outcome.kind === 'saved') {
+      // Before the sign-in, which unmounts this screen when it changes the account: the link
+      // is spent either way.
+      forgetResetEmail();
+      rememberResetDone(token, { signedIn: email ? null : false, email });
+    }
     if (outcome.kind === 'saved' && email) {
       // No second sign-in: the new password signs this phone in.
       try {
@@ -84,17 +104,17 @@ export function ResetPasswordScreen({
       } catch {
         useAuthStore.setState({ isLoading: false });
       }
-      const user = useAuthStore.getState().user;
-      const ok = !!user && !user.isAnonymous && user.email.toLowerCase() === email.toLowerCase();
+      const ok = signedInAs(useAuthStore.getState().user, email);
       if (ok) rememberSignInMethod(email, 'email');
       // The sign-in's own error has nowhere to show here; the success screen says what to do.
       useAuthStore.getState().clearError();
-      if (mounted.current) setSignedIn(ok);
+      result = { signedIn: ok, email };
+      rememberResetDone(token, result);
     }
     if (!mounted.current) return;
     setSaving(false);
     if (outcome.kind === 'saved') {
-      forgetResetEmail();
+      setDone(result);
       setStage('done');
     } else if (outcome.kind === 'invalidToken') setStage('expired');
     else if (outcome.kind === 'tooShort') setTooShort(true);

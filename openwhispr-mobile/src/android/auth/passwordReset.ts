@@ -95,3 +95,49 @@ export function forgetResetEmail(): void {
     /* only a convenience */
   }
 }
+
+// A link whose reset went through, so a second copy of its screen shows Password updated rather
+// than an empty form. Root rebuilds the navigator when the new password signs the phone in and
+// reopens this screen with the same token (accountRoute.ts); the copy that saved is gone by then.
+// `signedIn` is null while that sign-in is still running. Kept no longer than the link lives.
+const DONE_KEY = 'android-password-reset-done';
+
+export type ResetDone = { signedIn: boolean | null; email: string | null };
+
+export function rememberResetDone(token: string, done: ResetDone, now = Date.now()): void {
+  try {
+    localStorage.setItem(DONE_KEY, JSON.stringify({ token, ...done, at: now }));
+  } catch {
+    /* only a convenience */
+  }
+}
+
+export function resetDoneFor(token: string | undefined, now = Date.now()): ResetDone | null {
+  if (!token) return null;
+  try {
+    const raw = localStorage.getItem(DONE_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as {
+      token?: unknown;
+      signedIn?: unknown;
+      email?: unknown;
+      at?: unknown;
+    };
+    if (value.token !== token || typeof value.at !== 'number') return null;
+    if (now - value.at > LINK_LIFETIME_MS) return null;
+    return {
+      signedIn: typeof value.signedIn === 'boolean' ? value.signedIn : null,
+      email: typeof value.email === 'string' ? value.email : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The phone is signed in, as a real account, with the email the reset was for. */
+export function signedInAs(
+  user: { email: string; isAnonymous?: boolean } | null | undefined,
+  email: string | null | undefined,
+): boolean {
+  return !!user && !!email && !user.isAnonymous && user.email.toLowerCase() === email.toLowerCase();
+}
