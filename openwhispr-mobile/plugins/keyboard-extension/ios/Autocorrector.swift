@@ -56,6 +56,9 @@ struct AutocorrectParameters {
   /// What reading one typed word as a French elision and the word after it costs
   /// ("jai" → "j'ai"): the apostrophe is the keystroke most often skipped.
   var missedApostrophe = 1.0
+  /// …and by how much that reading has to beat the typed word when it is a word itself
+  /// ("quelle" → "qu'elle").
+  var elisionMargin = 0.6
   /// Added to either margin when the correction is the typed word with another regular
   /// ending.
   var otherFormMargin = 1.4
@@ -296,13 +299,20 @@ final class Autocorrector {
     // have been seen with the replacement ("away form" → "from"). Frequency alone is not
     // evidence ("Kim" is not "I'm"), and a real word typed with a capital mid-sentence is a
     // name and stays.
-    var mayReplace = true
-    if let best = scored.first, best.edits > 0, !sameKey.isEmpty {
+    var best = scored.first
+    if let top = best, top.edits > 0, !sameKey.isEmpty {
       let typedAsName = shape == .capitalised && !sentenceStart
-      let contextSupports = previousID.map { lexicon.pairLog10(previous: $0, word: best.id) != nil } ?? false
-      mayReplace = !typedAsName && contextSupports
+      let contextSupports = previousID.map { lexicon.pairLog10(previous: $0, word: top.id) != nil } ?? false
+      if typedAsName || !contextSupports {
+        // The letters are a word only with an accent or apostrophe the typed word lacks
+        // ("epica", "dont"): that word is the correction, whatever else is a slip away.
+        best = typedID == nil
+          ? scored.first { $0.edits == 0 && lexicon.word($0.id).lowercased() != typedLower }
+          : nil
+      }
     }
-    if let best = scored.first, typedScore < 0, !deliberate, mayReplace {
+    var replacementScore = -Double.infinity
+    if let best, typedScore < 0, !deliberate {
       var needed: Double
       if typedID != nil {
         needed = best.edits == 0 ? parameters.sameKeyMargin : parameters.realWordMargin
@@ -316,16 +326,22 @@ final class Autocorrector {
       }
       if best.score > typedScore + needed {
         let replacement = shape.apply(to: lexicon.word(best.id), sentenceStart: sentenceStart)
-        if replacement != typed { result.replacement = replacement }
+        if replacement != typed {
+          result.replacement = replacement
+          replacementScore = best.score
+        }
       }
     }
     // A missed space: two known words run together ("withthis"). Offered only for a word the
     // lexicon doesn't have, and only when it beats both leaving the word and any single-word
     // correction.
-    if typedID == nil, sameKey.isEmpty, typedScore < 0, apostrophes == 0, !deliberate,
-      let split = splitCorrection(of: typed, key: key, previousID: previousID),
-      split.score > typedScore + parameters.margin,
-      split.score > (result.replacement == nil ? -Double.infinity : (scored.first?.score ?? -Double.infinity))
+    // The letters of a word the lexicon has can still be an elision and its word with the
+    // apostrophe left out ("quelle" for "qu'elle"), which has to be much the likelier reading.
+    let unknown = typedID == nil && sameKey.isEmpty
+    if unknown || !language.elisions.isEmpty, typedScore < 0, apostrophes == 0, !deliberate,
+      let split = splitCorrection(of: typed, key: key, previousID: previousID, elisionsOnly: !unknown),
+      split.score > typedScore + (unknown ? parameters.margin : parameters.elisionMargin),
+      split.score > replacementScore
     {
       result.replacement = split.text
     }
@@ -503,7 +519,9 @@ final class Autocorrector {
 
   /// The likeliest way to read `typed` as two known words with a space left out, keeping the
   /// letters as typed.
-  private func splitCorrection(of typed: String, key: [UInt16], previousID: Int?) -> (text: String, score: Double)? {
+  private func splitCorrection(of typed: String, key: [UInt16], previousID: Int?, elisionsOnly: Bool = false)
+    -> (text: String, score: Double)?
+  {
     let letters = Array(typed)
     let elisions = language.elisions
     // Apostrophes are not in the key, so positions only line up for plain letters (which
@@ -524,7 +542,7 @@ final class Autocorrector {
         leftID = elision
       } else {
         // Few words have one letter; anything else needs two on each side.
-        guard key.count >= 4, left.count >= 2 || single.contains(left[0]), let id = lexicon.ids(forKey: left).first
+        guard !elisionsOnly, key.count >= 4, left.count >= 2 || single.contains(left[0]), let id = lexicon.ids(forKey: left).first
         else { continue }
         leftID = id
       }

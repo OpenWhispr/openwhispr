@@ -174,6 +174,59 @@ enum SwipeBench {
   }
 }
 
+/// Swipes every word of the benchmark sentences in its place, so the decoder has the word
+/// before it to go on, as it does in the keyboard. The word list above has no sentences, and
+/// words that share a path ("its" and "it's"; "esta" and "está", "ou" and "où", of which
+/// Spanish and French have many among their commonest words) can only be told apart by one.
+enum SwipeSentencesBench {
+  static func run(_ environment: BenchEnvironment, verbose: Bool) {
+    let lexicon = environment.lexicon()
+    let geometry = environment.geometry()
+    let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry)
+    for (name, value) in environment.overrides { decoder.parameters.set(name, value) }
+    var generator = SeededGenerator(seed: SwipeBench.seed(for: environment.split) ^ 0x5E17)
+    let elisions = environment.language.elisions
+    let edges = CharacterSet.punctuationCharacters.union(.symbols)
+    var words = 0, top1 = 0, top3 = 0, missing = 0
+
+    for sentence in environment.lines("sentences.\(environment.language.rawValue).\(environment.split).txt") {
+      var previousID: Int? = TypingLexicon.sentenceStart
+      for token in sentence.split(separator: " ") {
+        defer { previousID = TargetsBench.previous(after: token, lexicon: lexicon, elisions: elisions) }
+        var word = token.trimmingCharacters(in: edges.subtracting(CharacterSet(charactersIn: "'\u{2019}")))
+          .replacingOccurrences(of: "\u{2019}", with: "'")
+        var before = previousID
+        // What follows an elision is the word that is swiped; the elision is typed.
+        while let apostrophe = word.firstIndex(of: "'"), elisions.contains(word[..<apostrophe].lowercased()) {
+          before = lexicon.id(of: word[..<apostrophe].lowercased() + "'")
+          word = String(word[word.index(after: apostrophe)...])
+        }
+        word = word.trimmingCharacters(in: CharacterSet(charactersIn: "'"))
+        // Shouting is typed, and one key is a tap.
+        guard word.count >= 2, word.allSatisfy({ $0.isLetter || $0 == "'" }), !(word.count > 1 && word == word.uppercased()),
+          let path = SwipeSimulator.path(for: word, geometry: geometry, folding: lexicon.foldsAccents, generator: &generator),
+          Set(lexicon.key(of: word)).count >= 2
+        else { continue }
+        let lower = word.lowercased()
+        words += 1
+        guard lexicon.ids(forKey: lexicon.key(of: word)).contains(where: { lexicon.word($0).lowercased() == lower }) else {
+          missing += 1
+          continue
+        }
+        let candidates = decoder.decode(path: path, previousID: before, limit: 3).map { $0.lowercased() }
+        if candidates.first == lower { top1 += 1 }
+        if candidates.contains(lower) { top3 += 1 }
+        if verbose, candidates.first != lower {
+          print("\(candidates.contains(lower) ? "SECOND" : "MISS") \(lower) → \(candidates.joined(separator: " "))")
+        }
+      }
+    }
+    print("Swipe in sentences \(environment.language.rawValue)/\(environment.layout.rawValue) \(environment.split): \(words) words, \(percent(missing, words)) not in the lexicon (counted as failures)")
+    print("  top-1 \(percent(top1, words))  top-3 \(percent(top3, words))")
+    print("  of the words in the lexicon: top-1 \(percent(top1, words - missing))  top-3 \(percent(top3, words - missing))")
+  }
+}
+
 /// Real swipes recorded on a phone (tests/benchmarks/swipe-traces.real.<lang>.jsonl): each
 /// line has the word that was meant, the key positions at the time and the finger's path.
 /// The simulated benchmark says whether the decoder works; this says whether it works on

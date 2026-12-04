@@ -156,6 +156,7 @@ def german_misspellings():
 def spanish_misspellings():
     """Lines " wrong|parameter|right (note), other (note)" of the spell-checker gadget's list."""
     pairs = {}
+    common = {line.partition(" ")[0] for line in (CACHE / "opensubtitles-freq/es_50k.txt").read_text(encoding="utf-8").splitlines()}
     for line in (CACHE / "wikipedia-corrector-es/list.txt").read_text(encoding="utf-8").splitlines():
         fields = line.split("|")
         if not line.startswith(" ") or len(fields) != 3:
@@ -166,7 +167,10 @@ def spanish_misspellings():
         right = re.sub(r"\s*\([^()]*\)", "", right).strip()
         if parameter or "," in right or not plain_word(wrong, "es") or not plain_word(right, "es"):
             continue
-        if wrong.lower() != right.lower():
+        # The list spells out every inflection of every word it covers ("abietáceas"), where
+        # the English one is of common misspellings: kept are the corrections among the 50,000
+        # most common words of the OpenSubtitles list, which holds 87% of the English list's.
+        if wrong.lower() != right.lower() and right.lower() in common:
             pairs[wrong] = right
     return pairs
 

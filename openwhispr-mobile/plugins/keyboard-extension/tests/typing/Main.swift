@@ -5,6 +5,7 @@ import Foundation
 ///     keyboard-typing <plugin dir> test
 ///     keyboard-typing <plugin dir> autocorrect <en|de|es|fr> <dev|test> [-v] [name=value …]
 ///     keyboard-typing <plugin dir> swipe <en|de|es|fr> <qwerty|qwertz|azerty> <dev|test> [-v]
+///     keyboard-typing <plugin dir> swipe-sentences <en|de|es|fr> <qwerty|qwertz|azerty> <dev|test> [-v]
 ///     keyboard-typing <plugin dir> swipe-real <en|de> [-v] [name=value …]
 ///     keyboard-typing <plugin dir> targets <en|de|es|fr> <qwerty|qwertz|azerty> <dev|test>
 @main
@@ -47,6 +48,8 @@ enum TypingMain {
       AutocorrectBench.run(environment(layoutAt: nil), verbose: verbose)
     case "swipe":
       SwipeBench.run(environment(layoutAt: 1), verbose: verbose)
+    case "swipe-sentences":
+      SwipeSentencesBench.run(environment(layoutAt: 1), verbose: verbose)
     case "swipe-real":
       SwipeRealBench.run(environment(layoutAt: nil), verbose: verbose)
     case "targets":

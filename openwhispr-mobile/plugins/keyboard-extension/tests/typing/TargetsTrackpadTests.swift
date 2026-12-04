@@ -4,7 +4,7 @@ import Foundation
 extension TypingTests {
   static func runHitTargetTests(plugin: URL) {
     let prefixes = ["", "q", "t", "th", "s", "sc", "a", "e", "i", "n", "un", "be", "wh", "ge", "ei", "zu", "x", "xqzj"]
-      .map(TypingLexicon.key(of:))
+      .map { TypingLexicon.key(of: $0) }
     for language in TypingLanguage.allCases {
       for layout in KeyLayoutKind.allCases {
         let environment = BenchEnvironment(plugin: plugin, language: language, layout: layout, split: "dev")

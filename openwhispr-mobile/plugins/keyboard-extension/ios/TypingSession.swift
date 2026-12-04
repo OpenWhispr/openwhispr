@@ -103,7 +103,7 @@ final class TypingSession {
   /// the last French elision in it ("l'ami" → "ami"), which is a word of its own.
   var composing: Substring {
     let run = wordRun(endingAt: tail.endIndex)
-    return run[wordStart(in: run)...]
+    return run[lastWordStart(in: run)...]
   }
 
   private func wordRun(endingAt end: String.Index) -> Substring {
@@ -117,7 +117,7 @@ final class TypingSession {
   }
 
   /// Where the last word of a run of letters and apostrophes starts: after its elisions.
-  private func wordStart(in run: Substring) -> String.Index {
+  private func lastWordStart(in run: Substring) -> String.Index {
     let elisions = corrector.language.elisions
     var start = run.startIndex
     guard !elisions.isEmpty else { return start }
@@ -149,7 +149,7 @@ final class TypingSession {
       // "l'ami": the word before is the elision, as the word list writes it.
       if TypingSession.isApostrophe(last) {
         let run = wordRun(endingAt: head.endIndex)
-        if wordStart(in: run) == run.endIndex {
+        if lastWordStart(in: run) == run.endIndex {
           let letters = run.dropLast()
           let start = letters.lastIndex(where: TypingSession.isApostrophe).map { letters.index(after: $0) } ?? letters.startIndex
           return Context(previous: letters[start...].lowercased() + "'", sentenceStart: false, glued: false)
@@ -182,7 +182,7 @@ final class TypingSession {
       return Context(previous: nil, sentenceStart: false, glued: false)
     }
     let previous = String(word.reversed())
-    return Context(previous: String(previous[wordStart(in: previous[...])...]), sentenceStart: false, glued: false)
+    return Context(previous: String(previous[lastWordStart(in: previous[...])...]), sentenceStart: false, glued: false)
   }
 
   // MARK: Keys

@@ -203,7 +203,15 @@ final class SwipeDecoder {
     words.sort { $0.score > $1.score }
     var result: [String] = []
     var seen = Set<String>()
+    // Where keys leave accents out, one path can be several words ("esta", "está", "ésta"):
+    // two of them at most, so a word with other keys ("estas") still gets a place.
+    var perKey: [[UInt16]: Int] = [:]
     for entry in words where seen.insert(entry.folded).inserted {
+      if lexicon.foldsAccents {
+        let key = lexicon.key(of: entry.word)
+        guard perKey[key, default: 0] < 2 else { continue }
+        perKey[key, default: 0] += 1
+      }
       result.append(entry.word)
       if result.count == limit { break }
     }

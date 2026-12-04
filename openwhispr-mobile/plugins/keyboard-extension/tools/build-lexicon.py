@@ -247,6 +247,8 @@ def choose_vocabulary(language, config):
     counts = drop_likely_typos(counts, config, web, edited, curated, totals)
     if config.get("fold"):
         counts = merge_missing_accents(counts, config, curated)
+    if "ñ" in config["letters"]:
+        counts = merge_missing_tildes(counts, curated)
     ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[: config["max_words"]]
     return dict(ranked)
 
@@ -352,6 +354,37 @@ def merge_missing_accents(counts, config, curated):
             merged[target] += merged.pop(form)
             gone.append(form)
     print(f"  merged {len(gone)} spellings without their accents, e.g. {sorted(gone, key=lambda f: -counts[f])[:40]}")
+    return merged
+
+
+def merge_missing_tildes(counts, curated):
+    """ñ has a key of its own, and a key of its own in the trie, but text typed without it
+    ("Espana", "nino", "anos") is as common as text typed without accents. An n spelling goes
+    when the same word with ñ is ten times as common, unless proofread Tatoeba sentences use
+    it at least a fifth as often ("una" beside "uña" is safe either way). Its count goes to
+    the ñ spelling, and typing it is then corrected as the slip it is."""
+    lowered = Counter()
+    for form, count in counts.items():
+        lowered[form.lower()] += count
+    by_lower = defaultdict(list)
+    for form in counts:
+        by_lower[form.lower()].append(form)
+    merged = dict(counts)
+    gone = []
+    for low in sorted(lowered):
+        rivals = [low[:i] + "ñ" + low[i + 1:] for i, c in enumerate(low) if c == "n"]
+        rivals = [rival for rival in rivals if lowered.get(rival, 0) >= 10 * lowered[low]]
+        if not rivals:
+            continue
+        rival = max(rivals, key=lambda other: (lowered[other], other))
+        plain, tilde = curated[key_of(low)], curated[key_of(rival)]
+        if plain >= 3 and plain >= 0.2 * tilde:
+            continue
+        target = max(by_lower[rival], key=lambda f: (counts[f], f))
+        for form in by_lower[low]:
+            merged[target] += merged.pop(form)
+            gone.append(form)
+    print(f"  merged {len(gone)} spellings with n for ñ, e.g. {sorted(gone, key=lambda f: -counts[f])[:40]}")
     return merged
 
 
