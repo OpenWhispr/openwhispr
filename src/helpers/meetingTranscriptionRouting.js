@@ -1,6 +1,6 @@
 import { resolveSarvamMode, sarvamKeyterms } from "../utils/sarvam.js";
 import { getProviderLanguageHint } from "../utils/languageSupport.ts";
-import { isSecureWebSocketEndpoint } from "../utils/urlUtils";
+import { isSecureWebSocketEndpoint } from "../utils/urlUtils.ts";
 
 // Note recording only offers providers the main process will actually run:
 // meeting prepare/start check ALLOWED_MEETING_PROVIDERS (derived from the

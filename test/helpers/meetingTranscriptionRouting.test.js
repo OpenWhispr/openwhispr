@@ -416,3 +416,19 @@ test("BYOK ElevenLabs streams Scribe Realtime with the dictionary as keyterms", 
     }
   );
 });
+
+// ipcHandlers.js requires this module in Electron's main process, whose loader
+// resolves a relative import only with its file extension. The tests run under
+// tsx, which resolves extensionless imports, so load it in plain Node as well.
+test("the main process can load this module without a TypeScript loader", () => {
+  const { spawnSync } = require("node:child_process");
+  const modulePath = path.join(__dirname, "../../src/helpers/meetingTranscriptionRouting.js");
+  const env = { ...process.env };
+  delete env.NODE_OPTIONS;
+  const result = spawnSync(process.execPath, ["-e", `require(${JSON.stringify(modulePath)})`], {
+    encoding: "utf8",
+    env,
+    timeout: 30000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+});
