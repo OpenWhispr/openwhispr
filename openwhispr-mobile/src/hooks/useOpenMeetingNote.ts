@@ -3,7 +3,8 @@ import { router, useFocusEffect } from 'expo-router';
 import { notesRepository } from '@/data';
 import { calendarRepository } from '@/data/calendarRepository';
 import type { TodaysMeeting } from '@/hooks/useTodaysMeetings';
-import { buildCalendarMeetingContext } from '@/lib/calendar/meetingContext';
+import { buildCalendarMeetingContext, meetingCalendarContext } from '@/lib/calendar/meetingContext';
+import { calendarOwnerUserId, canUseCalendar } from '@/lib/calendar/calendarAccountStatus';
 import { createMeetingNoteFinder, getTodaysCalendarEvents } from '@/lib/calendar/upcomingMeetings';
 import { Sentry } from '@/lib/sentry';
 import { safeHaptics } from '@/lib/utils';
@@ -37,12 +38,14 @@ export function useOpenMeetingNote(): (meeting: TodaysMeeting) => void {
       try {
         // Read again rather than trusting the list: a quick second tap must not make a second
         // note, and a note made from another calendar's copy of the meeting is the same note.
-        const userId = useAuthStore.getState().user?.id;
+        const userId = calendarOwnerUserId(useAuthStore.getState().user);
         const accounts = calendarRepository.getAccounts();
         if (
           !userId ||
           meeting.account?.ownerUserId !== userId ||
-          !accounts.some((account) => account.id === meeting.event.accountId)
+          !accounts.some(
+            (account) => account.id === meeting.event.accountId && canUseCalendar(account),
+          )
         ) {
           openedAt.current = null;
           return;
@@ -51,9 +54,23 @@ export function useOpenMeetingNote(): (meeting: TodaysMeeting) => void {
           notesRepository.getCalendarLinkedNotes(userId),
           getTodaysCalendarEvents(accounts, calendarRepository),
         );
+        const calendarRow = calendarRepository.getCalendarByGoogleId(
+          meeting.event.accountId,
+          meeting.event.googleCalendarId,
+        );
+        const calendarContext =
+          calendarRow && meeting.account
+            ? meetingCalendarContext(
+                meeting.event.googleCalendarId,
+                !!calendarRow.isPrimary,
+                meeting.account.email,
+              )
+            : null;
         const noteId =
           findNote(meeting.event) ??
-          createCalendarMeetingNote(buildCalendarMeetingContext(meeting.event, meeting.account)).id;
+          createCalendarMeetingNote(
+            buildCalendarMeetingContext(meeting.event, meeting.account, calendarContext),
+          ).id;
         router.push(`/(tabs)/(notes)/${noteId}`);
       } catch (error) {
         openedAt.current = null;

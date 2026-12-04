@@ -112,6 +112,7 @@ function setUp({ startedMinimized, controlPanel, destroyed = [] }) {
     mainWindow,
     controlPanelWindow,
     setOnboardingActive: () => true,
+    setSettingsBlocked: () => {},
   };
   const take = (window) =>
     handlers.get("take-gpu-pack-migration-notice")({ sender: window.webContents });

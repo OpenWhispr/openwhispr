@@ -29,7 +29,8 @@ test("a board participation refusal supersedes the mount's older joined answer",
           user: { id: "user-a" }, refetch: async () => {},
         });
       `,
-      "/hooks/useSettings": "export const useSettings = () => ({ dataRetentionEnabled: true });",
+      "/stores/settingsStore":
+        "export const useSettingsStore = (selector) => selector({ dataRetentionEnabled: true });",
       "/lib/auth": "export const signInWithSSO = async () => ({});",
       "/lib/authRequestContext": `
         export const getValidatedAuthGeneration = () => 7;

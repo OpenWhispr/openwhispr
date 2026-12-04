@@ -1289,7 +1289,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var typedOnSymbolPage = false
   private var isShiftEnabled = true
   private var isCapsLocked = false
-  private var lastShiftTapDate: Date?
+  /// The last shift tap that could start a double tap (CACurrentMediaTime, as lastKeystrokeAt).
+  private var lastShiftTapAt: CFTimeInterval?
 
   private var deleteRepeatTimer: Timer?
   private var deleteRepeatCount = 0
@@ -1584,7 +1585,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       isAgentRecordingActive = KeyboardHandoffProvider.shared.hasAgentJobForCurrentRecording()
       enterRecordingMode()
     } else if !consumedPendingTranscript && !resumeFreshHandoffState() {
-      refreshRecordButton()
+      // Launch can reset shared status before the app starts regenerating.
+      if isAgentGenerating, agentActionMinUpdatedAtMs != nil {
+        enterAgentGenerating()
+      } else {
+        refreshRecordButton()
+      }
     }
     logRecordMarker("viewDidAppear", extra: "consumedPending=\(consumedPendingTranscript)")
     startHandoffObservers()
@@ -1594,6 +1600,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   override func didReceiveMemoryWarning() {
     super.didReceiveMemoryWarning()
     directDictation?.releaseLocalModelWhenIdle()
+    swipeDecoder?.releaseIndex()
   }
 
   override func viewWillDisappear(_ animated: Bool) {
@@ -1730,29 +1737,20 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   @objc private func handleShiftTapped() {
     playKeyClick()
-    let now = Date()
-
-    if isCapsLocked {
-      isCapsLocked = false
-      isShiftEnabled = false
-      lastShiftTapDate = nil
-      refreshShiftState()
-      return
-    }
-
-    if isShiftEnabled,
-      let previousTap = lastShiftTapDate,
-      now.timeIntervalSince(previousTap) < 0.33
-    {
-      isCapsLocked = true
-      isShiftEnabled = true
-    } else {
-      isCapsLocked = false
-      isShiftEnabled.toggle()
-    }
-
-    lastShiftTapDate = now
+    let tap = ShiftKeyTap.after(
+      isEnabled: isShiftEnabled, isCapsLocked: isCapsLocked, at: CACurrentMediaTime(),
+      previousTap: lastShiftTapAt, lastKeystroke: lastKeystrokeAt
+    )
+    isShiftEnabled = tap.isEnabled
+    isCapsLocked = tap.isCapsLocked
+    lastShiftTapAt = tap.tapTime
     refreshShiftState()
+  }
+
+  /// A key typed without stamping lastKeystrokeAt (the emoji search field, the double-space
+  /// period): the next shift tap is a single tap, not the second of a pair.
+  private func endShiftDoubleTap() {
+    lastShiftTapAt = nil
   }
 
   @objc private func handleBackspaceTapped(_ sender: KeyButton? = nil) {
@@ -1845,6 +1843,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let prior = chars[chars.count - 2]
     guard prior.isLetter || prior.isNumber else { return false }
 
+    endShiftDoubleTap()
     textDocumentProxy.deleteBackward()
     insertUntracked(". ")
     typing?.noteDeletedBackward()
@@ -2238,8 +2237,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   ///     its cold-start `runAgentAction` replay; the gesture writes the action
   ///     + at-ms twin first (NO recording is started for a regenerate wake).
   private func setupAgentReviewWakeLinks() {
-    guard let regenerateURL = makeReviewWakeURL(intent: "agent-action"),
-          let followUpURL = makeReviewWakeURL(intent: nil) else { return }
+    guard let regenerateURL = makeKeyboardWakeURL(intent: "agent-action"),
+          let followUpURL = makeKeyboardWakeURL(intent: "agent-recording") else { return }
 
     agentReviewRegenerateWakeLink = installWakeLink(url: regenerateURL, over: agentReviewRegenerateButton)
     agentReviewFollowUpWakeLink = installWakeLink(url: followUpURL, over: agentReviewFollowUpButton)
@@ -2263,21 +2262,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     agentReviewFollowUpButton.addGestureRecognizer(followUpPress)
   }
 
-  /// Builds a keyboard-dictation wake URL carrying the host return info. `intent`
-  /// (e.g. "agent-action") lets the app's URL handler route the wake to a
-  /// non-recording path; nil is the normal recording handoff.
-  private func makeReviewWakeURL(intent: String?) -> URL? {
+  private func makeKeyboardWakeURL(intent: String) -> URL? {
     let provider = KeyboardHandoffProvider.shared
     var components = URLComponents(string: "\(Self.appUrlScheme)://keyboard-dictation")!
-    components.queryItems = [URLQueryItem(name: "source", value: "keyboard")]
-    if let intent {
-      components.queryItems?.append(URLQueryItem(name: "intent", value: intent))
-    }
+    components.queryItems = [
+      URLQueryItem(name: "source", value: "keyboard"),
+      URLQueryItem(name: "intent", value: intent)
+    ]
     if let scheme = provider.hostUrlScheme(from: self) {
       components.queryItems?.append(URLQueryItem(name: "returnScheme", value: scheme))
     }
     if let bundle = provider.detectHostBundleID(from: self) {
       components.queryItems?.append(URLQueryItem(name: "hostBundle", value: bundle))
+      if intent == "dictation" { hostIsOwnApp = provider.isContainingAppBundle(bundle) }
     }
     return components.url
   }
@@ -2289,7 +2286,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard gesture.state == .ended,
           agentReviewRegenerateWakeLink?.view.isUserInteractionEnabled == true,
           !agentReviewSessionId.isEmpty else { return }
-    KeyboardHandoffProvider.shared.writeAgentRegenerateAction(sessionId: agentReviewSessionId)
+    let atMs = KeyboardHandoffProvider.shared.writeAgentRegenerateAction(sessionId: agentReviewSessionId)
+    enterAgentRegenerating(minUpdatedAtMs: atMs)
     logRecordMarker("handleRegenerateWakePress", extra: "session=\(agentReviewSessionId)")
   }
 
@@ -2301,6 +2299,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
           agentReviewFollowUpWakeLink?.view.isUserInteractionEnabled == true,
           !agentReviewSessionId.isEmpty else { return }
     KeyboardHandoffProvider.shared.writeAgentFollowUpRequest(sessionId: agentReviewSessionId)
+    KeyboardHandoffProvider.shared.markHandoffIntent(agent: true)
+    isAgentActionInFlight = true
     isAgentRecordingActive = true
     logRecordMarker("handleFollowUpWakePress", extra: "session=\(agentReviewSessionId)")
     hideAgentReviewCard(clearState: false)
@@ -2730,6 +2730,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// A key's text: through the typing session, which may correct the word it ends.
   private func typeText(_ text: String) {
     if isEmojiSearching {
+      endShiftDoubleTap()
       // The letter keys type the emoji search, not the document.
       if text == "\n" { endEmojiSearch() } else { emojiPanel?.appendSearch(text) }
       return
@@ -2778,6 +2779,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// one character.
   private func deleteBackwardOnce() {
     if isEmojiSearching {
+      endShiftDoubleTap()
       emojiPanel?.deleteSearchBackward()
       return
     }
@@ -3347,20 +3349,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     showIssueState(title: "Open OpenWhispr")
   }
 
-  /// The dictation deep link the agent button hands off with when the background
-  /// session isn't ready — identical to the record button's, since the app keys
-  /// the agent path off the presence of keyboard_agent_request, not the URL.
   private func setupAgentLink() {
-    let provider = KeyboardHandoffProvider.shared
-    var components = URLComponents(string: "\(Self.appUrlScheme)://keyboard-dictation")!
-    components.queryItems = [URLQueryItem(name: "source", value: "keyboard")]
-    if let scheme = provider.hostUrlScheme(from: self) {
-      components.queryItems?.append(URLQueryItem(name: "returnScheme", value: scheme))
-    }
-    if let bundle = provider.detectHostBundleID(from: self) {
-      components.queryItems?.append(URLQueryItem(name: "hostBundle", value: bundle))
-    }
-    guard let url = components.url else { return }
+    guard let url = makeKeyboardWakeURL(intent: "agent-recording") else { return }
 
     let hosting = UIHostingController(rootView: DictationLinkView(url: url))
     hosting.view.backgroundColor = .clear
@@ -3428,17 +3418,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let provider = KeyboardHandoffProvider.shared
     provider.storeHostReturnInfo(from: self)
 
-    var components = URLComponents(string: "\(Self.appUrlScheme)://keyboard-dictation")!
-    components.queryItems = [URLQueryItem(name: "source", value: "keyboard")]
-    if let scheme = provider.hostUrlScheme(from: self) {
-      components.queryItems?.append(URLQueryItem(name: "returnScheme", value: scheme))
-    }
-    if let bundle = provider.detectHostBundleID(from: self) {
-      components.queryItems?.append(URLQueryItem(name: "hostBundle", value: bundle))
-      hostIsOwnApp = provider.isContainingAppBundle(bundle)
-    }
-
-    guard let url = components.url else { return }
+    guard let url = makeKeyboardWakeURL(intent: "dictation") else { return }
 
     let hosting = UIHostingController(rootView: DictationLinkView(url: url) { [weak self] openURL in
       self?.openURLAction = openURL
@@ -3573,6 +3553,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     playKeyClick()
     if isEmojiSearching {
+      endShiftDoubleTap()
       emojiPanel?.appendSearchWord(cased(best))
     } else {
       lastKeystrokeAt = CACurrentMediaTime()
@@ -5022,8 +5003,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
          let updatedAtMs = result.updatedAtMs,
          Date().timeIntervalSince1970 * 1000 - updatedAtMs < Double(DirectAssistantResult.restoreWindowMs) {
         logRecordMarker("viewDidAppear.resumedStatus", extra: "status=agent_ready")
-        dismissDirectAssistantIfPresent()
-        showAgentReviewCard(result)
+        guard agentResultSatisfiesAction(result) else {
+          enterAgentGenerating()
+          return true
+        }
+        handleAgentReady(result)
         return true
       }
       provider.clearAgentResult()
@@ -5394,7 +5378,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // the app can recover the handoff when the deep link never reaches JS
       // (cold-launch getInitialURL races deliver null and the tap dies).
       if dictationLinkHosting?.view.isUserInteractionEnabled == true {
-        KeyboardHandoffProvider.shared.markHandoffIntent()
+        isAgentRecordingActive = false
+        KeyboardHandoffProvider.shared.markHandoffIntent(agent: false)
       }
     case .cancelled, .failed:
       setRecordButtonPressed(false)
@@ -5551,7 +5536,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // recording that follows becomes an agent job because the request is set.
       isAgentRecordingActive = true
       logRecordMarker("handleAgentButtonTapped.handoff")
-      provider.markHandoffIntent()
+      provider.markHandoffIntent(agent: true)
     }
   }
 
@@ -5718,6 +5703,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         exitRecordingMode()
       } else {
         logRecordMarker("poll.transitionToInactive.unexpected")
+        // The recording is over: the canvas goes, or it stays up over the issue until the
+        // keyboard is dismissed.
+        hideRecordingCanvas()
+        resetVoiceMeterBars()
         if !consumePendingTranscriptIfAvailable(trigger: "unexpectedInactive") {
           showIssueState(title: "Recording interrupted")
         }
@@ -6203,6 +6192,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // Capture waits for the page to load.
     direct.attach(to: view)
     let before = direct.state
+    KeyboardHandoffProvider.shared.clearAgentRequest()
+    isAgentRecordingActive = false
     direct.start()
     // A start that changed nothing (the snapshot changed since the pill was drawn, or it failed
     // the same way again) sends no state change: put the pill back rather than leave it dead.
@@ -6219,6 +6210,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     clearRecordButtonTargets()
 
+    KeyboardHandoffProvider.shared.clearAgentRequest()
+    isAgentRecordingActive = false
     cancelledProcessingJobId = nil
     isRemoteRecordingActive = false
     didRequestStopForCurrentSession = false
@@ -6320,8 +6313,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// instruction and generating a reply. Shows the purple "Writing" pill with a
   /// cancel X and polls for the result.
   private func enterAgentGenerating() {
+    // Reappearing mid-regeneration must retain the action's rejection threshold.
+    if !isAgentGenerating { agentActionMinUpdatedAtMs = nil }
     isAgentGenerating = true
-    agentActionMinUpdatedAtMs = nil
     showAgentWritingState()
     waitForAgentResult()
   }
@@ -6395,17 +6389,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             self.handleAgentReady(result)
             return
           }
-          // Action wait only: the readable result is the pre-action one the app
-          // hasn't rewritten yet. Keep waiting (the app-death/timeout guards
-          // below still apply) rather than treating this as a missing result.
+          // A pre-action result must still reach the timeout check below.
+        } else {
+          // Allow a few ticks for the result write to catch up with the status.
+          if attempts > 8 { self.handleAgentError(detail: nil) }
           return
         }
-        // Status says ready but no readable result; keep polling a few ticks
-        // (Darwin/write races), then give up.
-        if attempts > 8 {
-          self.handleAgentError(detail: nil)
-        }
-        return
       }
 
       if status == "agent_error" {
@@ -6889,6 +6878,7 @@ private struct KeyboardHandoffProvider {
   private let audioLevelKey = "keyboard_audio_level"
   private let stopRequestedKey = "keyboard_stop_requested"
   private let stopRequestedAtMsKey = "keyboard_stop_requested_at_ms"
+  private let startRequestedAtMsKey = "keyboard_start_requested_at_ms"
   private let cancelRequestedKey = "keyboard_cancel_requested"
   private let shownAtMsKey = "keyboard_shown_at_ms"
   private let shownAtVersionKey = "keyboard_shown_version"
@@ -7336,13 +7326,13 @@ private struct KeyboardHandoffProvider {
 
   func requestStop() {
     guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    let stoppedAt = String(Int64(Date().timeIntervalSince1970 * 1000))
+    defaults.set(stoppedAt, forKey: stopRequestedAtMsKey)
     defaults.set("1", forKey: stopRequestedKey)
-    defaults.set(String(Int(Date().timeIntervalSince1970 * 1000)), forKey: stopRequestedAtMsKey)
     defaults.set("transcribing", forKey: transcriptionStatusKey)
-    defaults.set(
-      String(Int(Date().timeIntervalSince1970 * 1000)),
-      forKey: transcriptionStatusUpdatedAtMsKey
-    )
+    defaults.set(stoppedAt, forKey: transcriptionStatusUpdatedAtMsKey)
+    // The app stops on the Darwin post only for the stop request above, so flush it first.
+    defaults.synchronize()
     postDarwinNotification(Self.darwinStopNotificationName)
     let state = recordingStateSnapshot()
     KeyboardLog.echo(
@@ -7352,6 +7342,7 @@ private struct KeyboardHandoffProvider {
 
   func requestCancel() {
     guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    defaults.removeObject(forKey: startRequestedAtMsKey)
     defaults.set("1", forKey: cancelRequestedKey)
     requestStop()
     KeyboardLog.echo("MARKER provider.requestCancel")
@@ -7366,6 +7357,7 @@ private struct KeyboardHandoffProvider {
   /// already written for this job, leaving the status idle.
   func cancelProcessingJob() {
     guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    defaults.removeObject(forKey: startRequestedAtMsKey)
     defaults.set("1", forKey: cancelRequestedKey)
     defaults.removeObject(forKey: pendingTranscriptKey)
     defaults.removeObject(forKey: pendingTranscriptJobIdKey)
@@ -7496,7 +7488,9 @@ private struct KeyboardHandoffProvider {
 
   func requestStart() {
     if let defaults = UserDefaults(suiteName: appGroupId) {
-      let jobId = "\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString)"
+      let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+      let nowMsString = String(nowMs)
+      let jobId = "\(nowMs)-\(UUID().uuidString)"
       defaults.set("0", forKey: stopRequestedKey)
       defaults.removeObject(forKey: cancelRequestedKey)
       defaults.removeObject(forKey: stopRequestedAtMsKey)
@@ -7507,11 +7501,11 @@ private struct KeyboardHandoffProvider {
       defaults.removeObject(forKey: orphanedRawTranscriptKey)
       defaults.removeObject(forKey: orphanedRawTranscriptJobIdKey)
       defaults.set(jobId, forKey: recordingJobIdKey)
+      // The app starts on the Darwin post only for this stamp: any app can
+      // post the name, only our own targets can write the App Group.
+      defaults.set(nowMsString, forKey: startRequestedAtMsKey)
       defaults.set("recording", forKey: transcriptionStatusKey)
-      defaults.set(
-        String(Int(Date().timeIntervalSince1970 * 1000)),
-        forKey: transcriptionStatusUpdatedAtMsKey
-      )
+      defaults.set(nowMsString, forKey: transcriptionStatusUpdatedAtMsKey)
       defaults.removeObject(forKey: transcriptionErrorKey)
       // Flush before the Darwin post: the app's start handler records under
       // whatever job id it reads, and a stale snapshot here is how recordings
@@ -7571,10 +7565,13 @@ private struct KeyboardHandoffProvider {
 
   /// Stamped on every Activate tap so the main app can recover the handoff if
   /// the deep link itself never arrives (cold-launch getInitialURL race).
-  func markHandoffIntent() {
+  func markHandoffIntent(agent: Bool) {
     guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
     defaults.removeObject(forKey: cancelRequestedKey)
-    defaults.set(String(Int(Date().timeIntervalSince1970 * 1000)), forKey: handoffIntentAtMsKey)
+    if !agent { defaults.removeObject(forKey: agentRequestKey) }
+    // Keep the tap kind and timestamp together even if launch cleanup drops the request.
+    let stamp = String(Int(Date().timeIntervalSince1970 * 1000))
+    defaults.set(agent ? "agent:" + stamp : stamp, forKey: handoffIntentAtMsKey)
     defaults.synchronize()
     KeyboardLog.echo("MARKER provider.markHandoffIntent")
   }

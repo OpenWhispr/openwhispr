@@ -82,7 +82,11 @@ const focusScreen = (): void => {
     mockFocusCleanup = mockFocusEffect?.();
   });
 };
-jest.mock('expo-router/react-navigation', () => ({ useHeaderHeight: () => 0 }));
+const mockNavigation = { getState: jest.fn() };
+jest.mock('expo-router/react-navigation', () => ({
+  useHeaderHeight: () => 0,
+  useNavigation: () => mockNavigation,
+}));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
@@ -131,9 +135,16 @@ jest.mock('@/lib/calendar/meetingSuggestions', () => ({
 }));
 // One state object, as the real store returns: a fresh accounts array each render would re-run
 // the calendar effect forever.
-const mockCalendarState = { accounts: [], load: jest.fn(async () => undefined) };
+const mockCalendarState = {
+  accountRevision: 0,
+  accounts: [],
+  load: jest.fn(async () => undefined),
+};
 jest.mock('@/store/useGoogleCalendarStore', () => ({
-  useGoogleCalendarStore: (selector: (state: unknown) => unknown) => selector(mockCalendarState),
+  useGoogleCalendarStore: Object.assign(
+    (selector: (state: unknown) => unknown) => selector(mockCalendarState),
+    { getState: () => mockCalendarState },
+  ),
 }));
 jest.mock('@/hooks/useSuperwallGate', () => ({
   useSuperwallGate: () => ({
@@ -177,6 +188,7 @@ const flush = async (): Promise<void> => {
 beforeEach(() => {
   jest.clearAllMocks();
   mockParams = {};
+  mockNavigation.getState.mockReset();
   mockCloudRecordingProps = null;
   mockRegisteredGate = null;
   mockCloudMeeting = false;
@@ -231,6 +243,35 @@ describe('MeetingRecordScreen', () => {
     });
     expect(mockSession.startLocal).not.toHaveBeenCalled();
     expect(mockSession.startCloud).not.toHaveBeenCalled();
+  });
+
+  it.each(['Coming up', 'live meeting'])('returns to the original %s editor', (origin) => {
+    mockParams = origin === 'Coming up' ? { noteId: '42' } : {};
+    mockNavigation.getState.mockReturnValue({
+      index: 2,
+      routes: [
+        { name: 'index' },
+        { name: '[id]', params: { id: '42' } },
+        { name: 'meeting-record' },
+      ],
+    });
+    mockSession = createSession({ phase: 'processing', path: 'local', noteId: 42 });
+    render(<Harness />);
+    act(() => setSessionAndRerender(createSession({ finishedNoteId: 42 })));
+    expect(router.back).toHaveBeenCalledTimes(1);
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('keeps an unrelated editor underneath the finished note', () => {
+    mockNavigation.getState.mockReturnValue({
+      index: 1,
+      routes: [{ name: '[id]', params: { id: '43' } }, { name: 'meeting-record' }],
+    });
+    mockSession = createSession({ phase: 'processing', path: 'local', noteId: 42 });
+    render(<Harness />);
+    act(() => setSessionAndRerender(createSession({ finishedNoteId: 42 })));
+    expect(router.back).not.toHaveBeenCalled();
+    expect(router.replace).toHaveBeenCalledWith('/(tabs)/(notes)/42');
   });
 
   it('replaces to the note when finishedNoteId is set', () => {
@@ -459,6 +500,18 @@ describe('MeetingRecordScreen', () => {
       spaceId: 4,
       context: null,
     });
+  });
+
+  it('discards pending recording input across an account switch', async () => {
+    render(<MeetingRecordScreen />);
+    fireEvent.press(screen.getByTestId('speaker-count-submit'));
+    await flush();
+    await flush();
+    expect(mockRegisteredGate).not.toBeNull();
+    mockCalendarState.accountRevision += 1;
+    mockRegisteredGate?.feature?.();
+    await flush();
+    expect(mockSession.startLocal).not.toHaveBeenCalled();
   });
 
   it('starts a cloud meeting through the session', async () => {

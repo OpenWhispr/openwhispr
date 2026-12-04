@@ -290,6 +290,47 @@ private extension KeyboardViewController {
     showAgentReviewCard(AgentResult(versions: ["Hi"], activeIndex: 0, sessionId: "s", jobId: "j", updatedAtMs: nil))
   }
   func touchTestRegenerate() { enterAgentRegenerating(minUpdatedAtMs: 0) }
+  func checkRegenerateResume(_ checks: inout TouchChecks) {
+    guard let defaults = KeyboardHandoffProvider.shared.sharedDefaults() else {
+      checks.check("regenerate: the App Group suite opens", false)
+      return
+    }
+    let keys = ["keyboard_agent_result", "keyboard_transcription_status",
+                "keyboard_transcription_status_updated_at_ms", "keyboard_recording_job_id"]
+    let saved = keys.map { defaults.object(forKey: $0) }
+    defer {
+      stopWaitingForAgentResult()
+      for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+    }
+    let now = Int64(Date().timeIntervalSince1970 * 1000)
+    func ready(_ stamp: Int64) {
+      defaults.set("agent_ready", forKey: "keyboard_transcription_status")
+      defaults.set(
+        #"{"versions":["Updated"],"sessionId":"s","jobId":"\#(stamp)-test","updatedAtMs":\#(stamp)}"#,
+        forKey: "keyboard_agent_result")
+    }
+    defaults.removeObject(forKey: "keyboard_recording_job_id")
+    defaults.set(String(now), forKey: "keyboard_transcription_status_updated_at_ms")
+    touchTestShowAgentResult()
+    enterAgentRegenerating(minUpdatedAtMs: now)
+    stopWaitingForAgentResult()
+    ready(now)
+    checks.check("reply arrived while away: controls usable again",
+      resumeFreshHandoffState() && isAgentReviewShown && agentReviewVersions == ["Updated"]
+        && !isAgentGenerating && !isAgentActionInFlight && agentActionMinUpdatedAtMs == nil)
+
+    enterAgentRegenerating(minUpdatedAtMs: now + 1)
+    stopWaitingForAgentResult()
+    checks.check("previous reply cannot complete the next action",
+      resumeFreshHandoffState() && !isAgentReviewShown && waitForAgentResultTimer?.isValid == true)
+    defaults.set("agent_generating", forKey: "keyboard_transcription_status")
+    checks.check("return during generation preserves the action",
+      resumeFreshHandoffState() && agentActionMinUpdatedAtMs == now + 1)
+    rememberRejectedAgentGeneration()
+    ready(now + 1)
+    checks.check("late rejected reply stays hidden", !resumeFreshHandoffState() && !isAgentReviewShown)
+  }
+
   func touchTestAgentError() { handleAgentError(detail: nil) }
   func touchTestEndCardAction() {
     stopWaitingForAgentResult()
@@ -923,6 +964,8 @@ private enum KeyboardTouchTests {
     card.touchTestShowAgentResult()
     card.touchTestDismissCard()
     checks.check("card dismissed: Apple's height again", height() == keyboardHeight)
+
+    card.checkRegenerateResume(&checks)
 
     // A docked iPad keyboard keeps the height it had before the rebuild.
     TestEnvironment.tablet = true

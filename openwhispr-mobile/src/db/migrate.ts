@@ -257,6 +257,7 @@ export function runMigrations(): void {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       google_subject TEXT NOT NULL,
       owner_user_id TEXT,
+      credential_ref TEXT,
       email TEXT,
       display_name TEXT,
       granted_scopes TEXT,
@@ -401,6 +402,7 @@ export function runMigrations(): void {
   // kept stay NULL and count as meetings until the next event sync rewrites them.
   // Legacy connections have no trustworthy owner. Only Google reauthorization claims them.
   addColumnIfMissing('google_calendar_accounts', 'owner_user_id', 'TEXT');
+  addColumnIfMissing('google_calendar_accounts', 'credential_ref', 'TEXT');
   addColumnIfMissing('google_calendar_events', 'event_type', 'TEXT');
   addColumnIfMissing('google_calendar_events', 'transparency', 'TEXT');
 
@@ -442,9 +444,11 @@ export function runMigrations(): void {
   tryAlter(
     'CREATE INDEX IF NOT EXISTS idx_speaker_profiles_email ON speaker_profiles(email) WHERE email IS NOT NULL',
   );
-  tryAlter(
-    'CREATE UNIQUE INDEX IF NOT EXISTS idx_google_calendar_accounts_subject ON google_calendar_accounts(google_subject)',
-  );
+  rawDb.execSync(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_google_calendar_accounts_owner_subject
+      ON google_calendar_accounts(owner_user_id, google_subject);
+    DROP INDEX IF EXISTS idx_google_calendar_accounts_subject;
+  `);
   tryAlter(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_google_calendars_account_calendar ON google_calendars(account_id, google_calendar_id)',
   );

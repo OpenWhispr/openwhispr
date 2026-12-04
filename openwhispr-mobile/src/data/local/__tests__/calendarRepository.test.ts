@@ -366,6 +366,19 @@ it('hides legacy connections until reauthorized and keeps them scoped across acc
   expect(other.getAccounts()).toEqual([]);
   expect(other.getAccountByGoogleSubject('legacy')).toBeNull();
   expect(other.getAccountById(claimed.id)).toBeNull();
-  expect(() => other.upsertAccount({ googleSubject: 'legacy' })).toThrow();
+  const second = other.upsertAccount({ googleSubject: 'legacy', credentialRef: 'second' });
+  expect(second.id).not.toBe(claimed.id);
+  expect(other.hasAnotherGoogleConnection(second.id)).toBe(true);
+  const [firstCalendar] = repo.upsertCalendars(claimed.id, [
+    { googleCalendarId: 'primary', isPrimary: true },
+  ]);
+  repo.setCalendarListSyncToken(claimed.id, 'first-sync');
+  expect(other.getCalendars(claimed.id)).toEqual([]);
+  expect(other.getCalendarListSyncToken(claimed.id)).toBeNull();
+  other.setCalendarSelected(firstCalendar.id, false);
+  other.clearCalendarCacheForAccount(claimed.id);
+  other.deleteAccountData(claimed.id);
+  expect(repo.getSelectedCalendars(claimed.id)).toEqual([firstCalendar]);
+  expect(repo.getCalendarListSyncToken(claimed.id)).toBe('first-sync');
   expect(repo.getAccounts()).toEqual([claimed]);
 });

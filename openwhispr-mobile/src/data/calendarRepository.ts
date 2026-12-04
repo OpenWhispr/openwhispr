@@ -1,12 +1,18 @@
+import { calendarOwnerUserId } from '@/lib/calendar/calendarAccountStatus';
 import { LocalCalendarRepository } from './local/calendarRepository';
 import type { CalendarRepository } from './calendarTypes';
 
 let defaultCalendarRepository: LocalCalendarRepository | null = null;
 
+// Invalidate outstanding authorizations even if the same user signs in again.
+export function resetCalendarRepository(): void {
+  defaultCalendarRepository = null;
+}
+
 export function getCalendarRepository(): CalendarRepository {
   const { useAuthStore } = require('@/store/useAuthStore') as typeof import('@/store/useAuthStore');
 
-  const ownerUserId = useAuthStore.getState().user?.id ?? null;
+  const ownerUserId = calendarOwnerUserId(useAuthStore.getState().user);
   if (defaultCalendarRepository?.ownerUserId !== ownerUserId) {
     defaultCalendarRepository = new LocalCalendarRepository(undefined, ownerUserId);
   }
