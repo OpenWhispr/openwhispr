@@ -15,6 +15,8 @@ class InsertionService : AccessibilityService() {
   companion object {
     var instance: InsertionService? = null; private set
     private const val TAG = "OpenWhisprLearn"
+    /** How long after a paste the clipboard gets its earlier content back: after the editor has read it. */
+    private const val CLIPBOARD_RESTORE_MS = 600L
   }
   private data class Target(val node: AccessibilityNodeInfo, val text: String, val start: Int, val end: Int)
   private var target: Target? = null
@@ -117,9 +119,48 @@ class InsertionService : AccessibilityService() {
     } finally { node.recycle() }
   }
   fun clearTarget() { target?.node?.recycle(); target = null }
+  private var containedLogged: Int? = null
+  /**
+   * The node the keyboard types into. Usually the input-focused node itself; when that isn't a text box
+   * (Samsung Notes' note body is a focused ScrollView), the one text box inside it ([BubblePolicy.containedField]).
+   * Otherwise the focused node as it is, which callers then read as not editable.
+   */
   private fun focusedField(): AccessibilityNodeInfo? {
     val root = rootInActiveWindow ?: return null
-    return try { root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } finally { root.recycle() }
+    val focus = try { root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } finally { root.recycle() } ?: return null
+    if (focus.isEditable) return focus
+    val inner = runCatching { containedField(focus) }.getOrNull() ?: return focus
+    val key = focus.hashCode()
+    if (key != containedLogged) {
+      containedLogged = key
+      // Classes and capabilities only, never text.
+      val actions = inner.actionList.map { it.id }
+      DebugLog.event('I', "ins", "contained_field", "pkg" to focus.packageName, "container" to focus.className,
+        "field" to inner.className, "set_text" to (AccessibilityNodeInfo.ACTION_SET_TEXT in actions),
+        "paste" to (AccessibilityNodeInfo.ACTION_PASTE in actions), "caret" to inner.textSelectionStart)
+    }
+    focus.recycle()
+    return inner
+  }
+  /** The text box inside [container], read breadth first a few levels down; never descends into a text box. */
+  private fun containedField(container: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    val found = mutableListOf<AccessibilityNodeInfo>()
+    var level = listOf(container)
+    var read = 0
+    repeat(BubblePolicy.CONTAINED_FIELD_DEPTH) {
+      val next = mutableListOf<AccessibilityNodeInfo>()
+      for (node in level) for (i in 0 until node.childCount) {
+        if (read++ >= BubblePolicy.CONTAINED_FIELD_NODES) break
+        val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+        if (child.isEditable) found += child else next += child
+      }
+      level.forEach { if (it !== container) it.recycle() }
+      level = next
+    }
+    level.forEach { if (it !== container) it.recycle() }
+    val pick = BubblePolicy.containedField(found.map { it.isFocused })
+    found.forEachIndexed { i, node -> if (i != pick) node.recycle() }
+    return pick?.let { found[it] }
   }
   fun captureTarget(): String {
     // A new dictation ends the watch on the last one's field.
@@ -148,6 +189,32 @@ class InsertionService : AccessibilityService() {
     } finally { node.recycle() }
   }
 
+  /**
+   * Pastes [words] into [node] through the clipboard, for an editor that takes paste but not set-text. What
+   * was on the clipboard goes back a moment later, when Android lets the service read it; when it doesn't
+   * (Android 10+ keeps the clipboard from apps without focus), the clipboard is emptied instead.
+   */
+  private fun paste(node: AccessibilityNodeInfo, words: String): Boolean {
+    val clipboard = getSystemService(android.content.ClipboardManager::class.java) ?: return false
+    val previous = runCatching { clipboard.primaryClip }.getOrNull()
+    val clip = android.content.ClipData.newPlainText("OpenWhispr", words)
+    // Marked sensitive, so keyboards don't offer the words as a clipboard suggestion afterwards.
+    if (Build.VERSION.SDK_INT >= 33) clip.description.extras =
+      android.os.PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    if (!runCatching { clipboard.setPrimaryClip(clip) }.isSuccess) return false
+    val pasted = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+    // Put the clipboard back; when Android kept it from the service, empty it rather than leave the words
+    // there for the keyboard's clipboard suggestion.
+    handler.postDelayed({
+      runCatching {
+        if (previous != null) clipboard.setPrimaryClip(previous)
+        else if (Build.VERSION.SDK_INT >= 28) clipboard.clearPrimaryClip()
+      }
+    }, CLIPBOARD_RESTORE_MS)
+    DebugLog.event('I', "ins", "paste", "ok" to pasted, "restored" to (previous != null))
+    return pasted
+  }
+
   private fun select(node: AccessibilityNodeInfo, start: Int, end: Int) =
     node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
       putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, start)
@@ -160,8 +227,9 @@ class InsertionService : AccessibilityService() {
    */
   fun insert(text: String, highlight: Boolean = false, run: String? = null, done: (Boolean) -> Unit) {
     val pkg = targetApp
+    var method = InsertMethod.SET_TEXT
     fun outcome(ok: Boolean, reason: String) {
-      DebugLog.event(if (ok) 'I' else 'W', "ins", "result", "run" to run, "method" to "set_text", "ok" to ok,
+      DebugLog.event(if (ok) 'I' else 'W', "ins", "result", "run" to run, "method" to method.wire, "ok" to ok,
         "reason" to reason, "pkg" to pkg, "chars" to text.length)
       done(ok)
     }
@@ -175,26 +243,39 @@ class InsertionService : AccessibilityService() {
       else InsertionPlan.plan(captured.text, captured.start, captured.end, currentText, start, end, text)
     if (plan == null) { current.recycle(); clearTarget(); return outcome(false, if (current != captured.node) "field_changed" else "no_plan") }
     val result = plan.text
-    val inserted = current.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
-      putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, result)
-    })
+    val actions = current.actionList.map { it.id }
+    method = InsertionPlan.method(AccessibilityNodeInfo.ACTION_SET_TEXT in actions, AccessibilityNodeInfo.ACTION_PASTE in actions)
     val wordsStart = plan.cursor - (result.length - (currentText.length - (end - start)))
-    if (inserted) {
-      if (highlight && wordsStart in 0..plan.cursor) select(current, wordsStart, plan.cursor) else select(current, plan.cursor, plan.cursor)
+    val inserted = when (method) {
+      InsertMethod.SET_TEXT -> current.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, result)
+      }).also { ok ->
+        if (ok) {
+          if (highlight && wordsStart in 0..plan.cursor) select(current, wordsStart, plan.cursor) else select(current, plan.cursor, plan.cursor)
+        }
+      }
+      // The paste replaces the selection, or goes in at the caret, as typing would; the caret ends after it.
+      InsertMethod.PASTE -> paste(current, InsertionPlan.pasted(plan, start))
     }
     clearTarget()
-    if (!inserted) { current.recycle(); return outcome(false, "set_text_refused") }
-    // Some editors acknowledge an action without applying it. Verify the result;
-    // never retry a write because that can duplicate text in another application.
-    handler.postDelayed({
+    if (!inserted) { current.recycle(); return outcome(false, "${method.wire}_refused") }
+    // Some editors acknowledge an action without applying it. Verify the result, reading the field again a
+    // few times, since some (Samsung Notes' note body) report the new text a moment late. Only the reads
+    // repeat: never retry a write, because that can duplicate text in another application.
+    fun verify(attempt: Int) {
       val after = runCatching { if (current.refresh()) readField(current).text else null }.getOrNull()
       val verified = after != null && InsertionPlan.landed(currentText, after, text)
+      if (!verified && after != null && attempt + 1 < InsertionPlan.VERIFY_DELAYS_MS.size) {
+        handler.postDelayed({ verify(attempt + 1) }, InsertionPlan.VERIFY_DELAYS_MS[attempt + 1]); return
+      }
       if (after == null) DebugLog.event('W', "ins", "field_gone", "run" to run, "pkg" to pkg)
+      if (verified && attempt > 0) DebugLog.event('I', "ins", "verified_late", "run" to run, "attempt" to attempt)
       if (verified && highlight && wordsStart >= 0)
         handler.postDelayed({ settleHighlight(wordsStart, plan.cursor) }, BubbleMenuPolicy.EDIT_HIGHLIGHT_MS)
       // Dictionary's C11: watch the field for a word the user fixes after the paste.
       if (verified && !current.isPassword) runCatching { startWatch(current, after!!) }
       current.recycle(); complete(verified)
-    }, 150)
+    }
+    handler.postDelayed({ verify(0) }, InsertionPlan.VERIFY_DELAYS_MS[0])
   }
 }
