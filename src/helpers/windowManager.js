@@ -1,5 +1,6 @@
 const { app, screen, BrowserWindow, dialog, ipcMain } = require("electron");
 const debugLogger = require("./debugLogger");
+const { getRecordingWakeLock } = require("./recordingWakeLock");
 const tokenStore = require("./tokenStore");
 const accountScopeBinding = require("./accountScopeBinding");
 const {
@@ -129,6 +130,7 @@ class WindowManager {
     this._panelStartPosition = "bottom-right";
     this._activeHorizontalDirection = null;
     this._isDictatingToggle = false;
+    this.recordingWakeLock = getRecordingWakeLock();
     this._dictationLifecycleState = DICTATION_LIFECYCLE.IDLE;
     this._dictationAttempt = null;
     this._pendingMeetingNoteNavigation = null;
@@ -1093,9 +1095,9 @@ class WindowManager {
   // Talking to the assistant is the user recording too: it must not read as a
   // meeting starting.
   syncUserRecording() {
-    this.meetingDetectionEngine?.setUserRecording(
-      this._isDictatingToggle || Boolean(this.agentWindow?.isRecording())
-    );
+    const recording = this._isDictatingToggle || Boolean(this.agentWindow?.isRecording());
+    this.meetingDetectionEngine?.setUserRecording(recording);
+    this.recordingWakeLock?.setActive("dictation", recording);
   }
 
   isDictationProcessing() {
