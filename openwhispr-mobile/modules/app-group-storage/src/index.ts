@@ -361,7 +361,8 @@ export const APP_GROUP_KEYS = {
   // App → keyboard: hide the example instructions until this time (ms), while onboarding's
   // voice assistant step says what to dictate.
   KEYBOARD_AGENT_HINTS_HIDDEN_UNTIL_MS: 'keyboard_agent_hints_hidden_until_ms',
-  // Agent mode — one-shot / per-job keys (cleared on app launch)
+  // Agent mode — one-shot / per-job keys. On app launch the job and result are cleared; the
+  // request and action only once stale, so the launch a keyboard tap causes can consume them.
   KEYBOARD_AGENT_REQUEST: 'keyboard_agent_request',
   KEYBOARD_AGENT_JOB: 'keyboard_agent_job',
   KEYBOARD_AGENT_RESULT: 'keyboard_agent_result',

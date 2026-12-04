@@ -21,7 +21,7 @@ public class AppGroupStorageModule: Module {
   private let orphanedRawTranscriptKey = "keyboard_orphaned_raw_transcript"
   private let recordingJobIdKey = "keyboard_recording_job_id"
   private let preferredRecordingFormatKey = "keyboard_recording_format"
-  // Agent mode — one-shot / per-job keys cleared on launch
+  // Agent mode — per-job key cleared on launch; one-shot request/action cleared once stale
   private let agentRequestKey = "keyboard_agent_request"
   private let agentJobKey = "keyboard_agent_job"
   private let agentResultKey = "keyboard_agent_result"
@@ -358,14 +358,28 @@ public class AppGroupStorageModule: Module {
     // Hotkey dictation (plugins/hotkey-dictation): a fresh process has no JS
     // listeners yet, so a ready stamp from a previous process must not survive.
     defaults.removeObject(forKey: hotkeyJsReadyAtMsKey)
-    // Agent one-shot / per-job keys: cleared on every launch so stale requests
-    // from a previous session are never replayed. Config-mirror keys
+    // Agent keys. The per-job key never outlives its process. The one-shot
+    // request and action are written by the keyboard just before it opens the
+    // app, so a cold launch caused by that tap must leave them for JS to consume
+    // (keyboardAgentSync applies the same TTL and clears them); only stale ones,
+    // left by an earlier session, are removed here. Config-mirror keys
     // (keyboard_agent_enabled / applicable / name / share_context) are NOT
     // cleared — they persist like the tone mirror keys.
-    defaults.removeObject(forKey: agentRequestKey)
     defaults.removeObject(forKey: agentJobKey)
-    defaults.removeObject(forKey: agentActionKey)
-    defaults.removeObject(forKey: agentActionAtMsKey)
+    let nowMs = Date().timeIntervalSince1970 * 1000
+    if !AgentOneShotFreshness.isFreshRequest(
+      defaults.string(forKey: agentRequestKey), nowMs: nowMs)
+    {
+      defaults.removeObject(forKey: agentRequestKey)
+    }
+    if !AgentOneShotFreshness.isFreshAction(
+      defaults.string(forKey: agentActionKey),
+      atMs: defaults.string(forKey: agentActionAtMsKey),
+      nowMs: nowMs)
+    {
+      defaults.removeObject(forKey: agentActionKey)
+      defaults.removeObject(forKey: agentActionAtMsKey)
+    }
     // The RESULT key holds a generated-but-not-yet-inserted reply. On graceful
     // termination keep it so the keyboard can still insert it on reopen (matches
     // its jetsam survival); on launch it's always cleared so it can't be replayed.

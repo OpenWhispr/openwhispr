@@ -14,6 +14,8 @@ const MAX_VERSIONS = 5;
 const MAX_VERSION_CHARS = 2_000; // ~2 KB per version
 const MAX_PAYLOAD_CHARS = 8_000; // ~8 KB total safety budget
 
+// Native launch cleanup keeps the request and action for this long too
+// (AgentOneShotFreshness.swift), so a tap that cold-launches the app is still consumed here.
 const FRESH_REQUEST_TTL_MS = 15_000;
 
 // A deadline rather than a flag, so a step the app never left (killed mid-onboarding) stops

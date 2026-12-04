@@ -133,6 +133,8 @@ jobs:
         run: sh openwhispr-mobile/scripts/test-keyboard-direct.sh
       - name: Run meeting capture lease tests
         run: bash openwhispr-mobile/modules/app-group-storage/tests/run-capture-lease-tests.sh
+      - name: Run keyboard agent one-shot freshness tests
+        run: bash openwhispr-mobile/modules/app-group-storage/tests/run-agent-one-shot-tests.sh
       - name: Run meeting capture health tests
         run: sh openwhispr-mobile/modules/live-pcm-streaming/tests/run-capture-health-tests.sh
       - name: Run meeting recording writer tests
