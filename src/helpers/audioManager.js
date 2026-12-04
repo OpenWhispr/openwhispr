@@ -67,6 +67,7 @@ import {
   localDateKey,
   resolveAnalyticsMode,
 } from "./analytics";
+import * as settingsStoreModule from "../stores/settingsStore";
 import {
   getSettings,
   useSettingsStore,
@@ -3168,6 +3169,26 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     }
 
     const provider = s.cloudTranscriptionProvider || "openai";
+    const providerSecretKeys = {
+      custom: ["customTranscriptionApiKey"],
+      mistral: ["mistralApiKey"],
+      corti: ["cortiClientId", "cortiClientSecret"],
+      tinfoil: ["tinfoilApiKey"],
+      gemini: ["geminiApiKey"],
+      elevenlabs: ["elevenlabsApiKey"],
+      groq: ["groqApiKey"],
+      xai: ["xaiApiKey"],
+      assemblyai: ["assemblyaiApiKey"],
+      openrouter: ["openrouterApiKey"],
+      deepgram: ["deepgramApiKey"],
+      sarvam: ["sarvamApiKey"],
+      openai: ["openaiApiKey"],
+    }[provider] || ["openaiApiKey"];
+    if (typeof settingsStoreModule.waitForSecretPublication === "function") {
+      await Promise.all(
+        providerSecretKeys.map((key) => settingsStoreModule.waitForSecretPublication(key))
+      );
+    }
 
     // Check cache (invalidate if provider changed)
     if (this.cachedApiKey !== null && this.cachedApiKeyProvider === provider) {
@@ -4614,6 +4635,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       });
       unsubscribePolicy = usePolicyStore.subscribe(stopIfDisallowed);
       stopIfDisallowed();
+      if (!managedResolution && route.provider === "sarvam") {
+        await settingsStoreModule.waitForSecretPublication?.("sarvamApiKey");
+      }
       const apiKey =
         managedResolution || route.provider === "sarvam" ? null : await this.getAPIKey();
       throwIfRecordingCancelled(wasCancelled);

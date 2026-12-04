@@ -52,6 +52,30 @@ export function parseSelfHostedSttHeaders(serialized) {
 }
 
 /**
+ * Preserve editable blank rows on surfaces whose persisted headers are unchanged.
+ * @param {SelfHostedSttHeaders} current
+ * @param {string} serialized
+ * @returns {SelfHostedSttHeaders}
+ */
+export function reconcileSelfHostedSttHeaders(current, serialized) {
+  const published = parseSelfHostedSttHeaders(serialized);
+  for (const surface of ["dictation", "upload"]) {
+    const saved = published[surface];
+    const currentRows = rowsOf(current?.[surface]);
+    const local = currentRows.filter(hasContent);
+    if (
+      local.length === saved.length &&
+      local.every(
+        (row, index) => row.name === saved[index].name && row.value === saved[index].value
+      )
+    ) {
+      published[surface] = currentRows;
+    }
+  }
+  return published;
+}
+
+/**
  * The stored form, without empty rows: "" once neither server has a header, so clearing the
  * last one deletes the secret.
  * @param {SelfHostedSttHeaders} headers

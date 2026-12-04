@@ -6,6 +6,7 @@ import {
   selectLocalServerPrefs,
 } from "../stores/settingsStore";
 import logger from "../utils/logger";
+import { subscribeAgentNameChanges } from "../utils/agentName";
 import { useLocalStorage } from "./useLocalStorage";
 import type {
   ChineseScriptPreference,
@@ -161,6 +162,8 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       );
     });
   }, []);
+
+  useEffect(subscribeAgentNameChanges, []);
 
   // Refresh the in-memory store from main-process broadcasts (auto-learn, sync
   // pulls) without re-triggering a sync — that would loop, since pulls emit the
