@@ -8,6 +8,8 @@ jest.mock('@/services/transcription/wordLimit', () =>
 import { bubbleFailure, bubbleMode } from '../bubbleOutcome';
 import { WordLimitError } from '@/services/transcription/wordLimit';
 import { AccountRequiredError } from '@/lib/accountRequiredError';
+import { ProviderExecutionError } from '../providers/ProviderExecutionError';
+import { statusError } from '../providers/http';
 
 const messages = {
   noSpeech: 'We didn’t hear anything.',
@@ -67,6 +69,28 @@ describe('bubbleFailure: each failure gets its own status tab', () => {
     ['no network', new TypeError('Network request failed'), false, 'offline', true],
     ['a timeout', new Error('The request timed out'), false, 'offline', true],
     ['anything else', new Error('Server error 500'), false, 'failed', true],
+    // The person's own key: its 401 and 429 are never OpenWhispr's sign-in or words.
+    ['an own key refused', statusError('OpenAI', 401), false, 'key-problem', true],
+    ['an own key forbidden', statusError('OpenAI', 403), false, 'key-problem', true],
+    ['an own key out of credit', statusError('OpenAI', 402), false, 'key-problem', true],
+    [
+      'an own key out of quota, reported as a 401 (ElevenLabs)',
+      new ProviderExecutionError('PROVIDER_QUOTA_EXCEEDED', 'ElevenLabs quota exceeded.', {
+        status: 401,
+      }),
+      false,
+      'key-problem',
+      true,
+    ],
+    ['an own key rate limited', statusError('OpenAI', 429), false, 'failed', true],
+    ['an own key provider down', statusError('OpenAI', 503), false, 'failed', true],
+    [
+      'any other own-key 401',
+      new ProviderExecutionError('PROVIDER_REQUEST_FAILED', 'Refused.', { status: 401 }),
+      false,
+      'failed',
+      true,
+    ],
   ])('%s', (_name, error, noSpeech, message, keep) => {
     expect(bubbleFailure(error, noSpeech, messages)).toEqual({ message, keep });
   });

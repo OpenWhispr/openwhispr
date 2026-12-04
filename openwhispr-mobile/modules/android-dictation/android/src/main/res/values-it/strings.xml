@@ -34,6 +34,8 @@
   <string name="ow_status_turn_on_typing">Attiva la scrittura</string>
   <string name="ow_status_signed_out">Sei disconnesso</string>
   <string name="ow_status_sign_in">Accedi</string>
+  <string name="ow_status_key_problem">Controlla la tua chiave API</string>
+  <string name="ow_status_see_keys">Vedi chiavi</string>
   <string name="ow_status_model_needed">Serve scaricare un modello</string>
   <string name="ow_status_download">Scarica</string>
   <string name="ow_status_failed">Non ha funzionato</string>

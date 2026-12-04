@@ -22,6 +22,8 @@ enum class StatusMessage(val wire: String, val hasAction: Boolean) {
   MIC_OFF("mic-off", true),
   COPIED("copied", true),
   SIGN_IN("sign-in", true),
+  /** The person's own provider key was refused or is out of credit. */
+  KEY_PROBLEM("key-problem", true),
   MODEL_NEEDED("model-needed", true),
   FAILED("failed", true),
   /** The meeting service holds the microphone. */

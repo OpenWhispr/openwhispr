@@ -596,6 +596,7 @@ class DictationService : Service() {
     StatusMessage.MIC_OFF -> getString(R.string.ow_status_mic_off) to getString(R.string.ow_status_allow)
     StatusMessage.COPIED -> getString(R.string.ow_status_copied) to getString(R.string.ow_status_turn_on_typing)
     StatusMessage.SIGN_IN -> getString(R.string.ow_status_signed_out) to getString(R.string.ow_status_sign_in)
+    StatusMessage.KEY_PROBLEM -> getString(R.string.ow_status_key_problem) to getString(R.string.ow_status_see_keys)
     StatusMessage.MODEL_NEEDED -> getString(R.string.ow_status_model_needed) to getString(R.string.ow_status_download)
     StatusMessage.FAILED -> getString(R.string.ow_status_failed) to getString(R.string.ow_bubble_retry)
     StatusMessage.MEETING_RECORDING -> getString(R.string.ow_status_meeting_recording) to getString(R.string.ow_status_stop_to_dictate)
@@ -609,7 +610,8 @@ class DictationService : Service() {
       StatusMessage.OFFLINE, StatusMessage.FAILED -> { tab.hide(); retry() }
       StatusMessage.OUT_OF_WORDS -> { tab.hide(); dismiss(); openApp("onOpenPlans") }
       StatusMessage.SIGN_IN -> { tab.hide(); dismiss(); openApp("onOpenSignIn") }
-      StatusMessage.MODEL_NEEDED -> { tab.hide(); dismiss(); openApp("onOpenModels") }
+      // Processing holds the downloaded models and the person's own keys alike.
+      StatusMessage.MODEL_NEEDED, StatusMessage.KEY_PROBLEM -> { tab.hide(); dismiss(); openApp("onOpenModels") }
       // The meeting screen, or its notification, is where it stops: open the app.
       StatusMessage.MEETING_RECORDING -> { tab.hide(); dismiss(); openApp("onOpenApp") }
       StatusMessage.MIC_OFF -> {

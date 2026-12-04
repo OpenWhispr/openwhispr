@@ -15,7 +15,7 @@ class BubbleModesTest {
   }
 
   @Test fun `every message the app sends has its own tab, and only Still writing has no action`() {
-    for (wire in listOf("no-speech", "offline", "out-of-words", "sign-in", "model-needed", "failed"))
+    for (wire in listOf("no-speech", "offline", "out-of-words", "sign-in", "key-problem", "model-needed", "failed"))
       assertTrue(wire, StatusMessage.fromWire(wire)!!.hasAction)
     assertFalse(StatusMessage.STILL_WRITING.hasAction)
     assertNull(StatusMessage.fromWire("unknown"))
@@ -34,7 +34,7 @@ class BubbleModesTest {
   }
 
   @Test fun `a failed take's tab stays 7 s, the others 4 s`() {
-    for (message in listOf(StatusMessage.NO_SPEECH, StatusMessage.OFFLINE, StatusMessage.FAILED, StatusMessage.OUT_OF_WORDS, StatusMessage.MIC_OFF))
+    for (message in listOf(StatusMessage.NO_SPEECH, StatusMessage.OFFLINE, StatusMessage.FAILED, StatusMessage.OUT_OF_WORDS, StatusMessage.KEY_PROBLEM, StatusMessage.MIC_OFF))
       assertEquals(message.name, 7000L, BubbleMenuPolicy.holdFor(message))
     assertEquals(4000L, BubbleMenuPolicy.holdFor(StatusMessage.SAVED))
     assertEquals(4000L, BubbleMenuPolicy.holdFor(StatusMessage.COPIED))
