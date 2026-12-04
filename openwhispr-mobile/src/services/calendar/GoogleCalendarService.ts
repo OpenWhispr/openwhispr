@@ -12,6 +12,7 @@ import {
   type ExchangeGoogleCalendarCodeInput,
 } from './googleCalendarAuth';
 import {
+  CalendarConnectionChangedError,
   syncGoogleCalendarList,
   syncSelectedGoogleCalendarEventWindow,
 } from './googleCalendarSync';
@@ -20,6 +21,21 @@ import { captureGoogleCalendarException } from './googleCalendarTelemetry';
 interface GoogleCalendarServiceDeps {
   repo?: CalendarRepository;
 }
+
+class CalendarAccountChangedError extends Error {
+  constructor() {
+    super('Account changed. Connect Google Calendar again.');
+    this.name = 'CalendarAccountChangedError';
+  }
+}
+
+const isCurrentConnection = (
+  repo: CalendarRepository,
+  account: Pick<GoogleCalendarAccount, 'id' | 'credentialRef'>,
+): boolean => {
+  const current = repo.getAccountById(account.id);
+  return current !== null && current.credentialRef === account.credentialRef;
+};
 
 const serializeScopes = (scopes: string[]): string => scopes.join(' ');
 
@@ -30,13 +46,16 @@ export async function connectGoogleCalendarAccount(
   const repo = deps.repo ?? getCalendarRepository();
   try {
     const { identity, tokens } = await exchangeGoogleCalendarCode(input);
+    if (!deps.repo && getCalendarRepository() !== repo) {
+      throw new CalendarAccountChangedError();
+    }
     const credentialRef = randomUUID();
     await saveGoogleCalendarTokens(credentialRef, tokens);
     let account: GoogleCalendarAccount;
     let previous: GoogleCalendarAccount | null;
     try {
       if (!deps.repo && getCalendarRepository() !== repo) {
-        throw new Error('Account changed. Connect Google Calendar again.');
+        throw new CalendarAccountChangedError();
       }
       previous = repo.getAccountByGoogleSubject(identity.sub);
       account = repo.upsertAccount({
@@ -58,12 +77,23 @@ export async function connectGoogleCalendarAccount(
       : repo.hasAnotherGoogleConnection(account.id)
         ? null
         : identity.sub;
-    if (retired) await deleteGoogleCalendarTokens(retired);
-    await syncGoogleCalendarList(account.id, { repo });
-    await syncSelectedGoogleCalendarEventWindow(account.id, { repo });
+    if (retired) {
+      try {
+        await deleteGoogleCalendarTokens(retired);
+      } catch (cleanupError) {
+        captureGoogleCalendarException(cleanupError, 'connect_cleanup');
+      }
+    }
+    const synced = await syncGoogleCalendarList(account.id, { repo });
+    if (synced) await syncSelectedGoogleCalendarEventWindow(account.id, { repo });
     return repo.getAccountById(account.id) ?? account;
   } catch (error) {
-    captureGoogleCalendarException(error, 'connect');
+    if (
+      !(error instanceof CalendarAccountChangedError) &&
+      !(error instanceof CalendarConnectionChangedError)
+    ) {
+      captureGoogleCalendarException(error, 'connect');
+    }
     throw error;
   }
 }
@@ -73,8 +103,14 @@ export async function refreshGoogleCalendarAccount(
   deps: GoogleCalendarServiceDeps = {},
 ): Promise<void> {
   const repo = deps.repo ?? getCalendarRepository();
-  await syncGoogleCalendarList(accountId, { repo });
-  await syncSelectedGoogleCalendarEventWindow(accountId, { repo });
+  try {
+    const synced = await syncGoogleCalendarList(accountId, { repo });
+    if (!synced) return;
+    await syncSelectedGoogleCalendarEventWindow(accountId, { repo });
+  } catch (error) {
+    if (error instanceof CalendarConnectionChangedError) return;
+    throw error;
+  }
 }
 
 export async function disconnectGoogleCalendarAccount(
@@ -90,7 +126,7 @@ export async function disconnectGoogleCalendarAccount(
     const tokenToRevoke = tokens?.refreshToken ?? tokens?.accessToken;
     if (
       tokenToRevoke &&
-      repo.getAccountById(accountId)?.credentialRef === account.credentialRef &&
+      isCurrentConnection(repo, account) &&
       !repo.hasAnotherGoogleConnection(accountId)
     ) {
       await revokeGoogleCalendarToken(tokenToRevoke);
@@ -99,7 +135,7 @@ export async function disconnectGoogleCalendarAccount(
     captureGoogleCalendarException(error, 'disconnect_revoke');
   } finally {
     // A reconnect while revocation was pending owns a new credential.
-    if (repo.getAccountById(accountId)?.credentialRef === account.credentialRef) {
+    if (isCurrentConnection(repo, account)) {
       repo.deleteAccountData(accountId);
     }
     await deleteGoogleCalendarTokens(ref);

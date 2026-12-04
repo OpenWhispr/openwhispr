@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { Alert, Platform } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
+import { calendarOwnerUserId } from '@/lib/calendar/calendarAccountStatus';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useGoogleCalendarStore } from '@/store/useGoogleCalendarStore';
 import { getErrorMessage, safeHaptics } from '@/lib/utils';
@@ -31,11 +32,12 @@ export function useGoogleCalendarConnect(): {
   const setAuthSessionActive = useGoogleCalendarStore((state) => state.setAuthSessionActive);
 
   const connect = useCallback(async (): Promise<boolean> => {
+    const ownerId = calendarOwnerUserId(user);
     const current = (): boolean =>
-      useAuthStore.getState().user?.id === user?.id &&
+      calendarOwnerUserId(useAuthStore.getState().user) === ownerId &&
       useGoogleCalendarStore.getState().accountRevision === revision;
     if (!current() || useGoogleCalendarStore.getState().isAuthSessionActive) return false;
-    if (!user) {
+    if (!ownerId) {
       Alert.alert('Sign in required', 'Sign in to connect Google Calendar.');
       return false;
     }

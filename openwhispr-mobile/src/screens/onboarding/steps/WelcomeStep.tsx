@@ -1,4 +1,5 @@
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
+import { hasOpenWhisprKeyboard } from '@/lib/keyboardPlatform';
 import { useEffect } from 'react';
 import {
   StyleSheet,
@@ -66,12 +67,15 @@ function getExpoVideoModule(): ExpoVideoModule | null {
 
 export function WelcomeStep() {
   const { goNext } = useOnboardingStep('welcome');
+  const subtitle = hasOpenWhisprKeyboard()
+    ? 'Dictate naturally anywhere on iPhone. Emails, messages, notes and AI chats.'
+    : 'Dictate naturally right in OpenWhispr. Notes, meetings, and voice drafts.';
 
   return (
     <OnboardingShell
       title="Security-first speech to text"
       titleAccent="Security-first"
-      subtitle="Dictate naturally anywhere on iPhone. Emails, messages, notes and AI chats."
+      subtitle={subtitle}
       ctaLabel="Set up"
       onCta={goNext}
     >

@@ -10,7 +10,7 @@ export function CalendarSyncNotice({ issue }: { issue: CalendarIssue }) {
       accessibilityRole="button"
       accessibilityHint="Opens Google Calendar settings"
       onPress={() => router.push('/(account)/google-calendar')}
-      className="px-4 py-3"
+      className="px-4 py-3 active:opacity-70"
     >
       <Text className="text-[15px] text-secondaryLabel">
         {issue === 'needs_reconnect'

@@ -14,6 +14,7 @@ const createMeetingAutoEndController = require("./meetingAutoEndController");
 const { createMeetingAudioActivityMonitor } = require("./meetingAudioActivityMonitor");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { isIgnorableCaptureApp } = require("./meetingCaptureApps");
+const { mobileGoogleEventId } = require("./calendarNoteLink");
 
 const IMMINENT_THRESHOLD_MS = 5 * 60 * 1000;
 const AUTO_END_TICK_MS = 1000;
@@ -639,6 +640,7 @@ class MeetingDetectionEngine {
       meetingDestinationContext(db, owner, this.windowManager.meetingRecentDestinations);
     const eventId = notificationCalendarEventId(owner);
     const calendarEvent = eventId ? db.getCalendarEventById(eventId) : null;
+    const eventProvider = owner.detection?.event?.provider ?? calendarEvent?.provider ?? null;
     const attendeeRefusal =
       owner.prompt.recordingRefusal ?? this._attendeeRefusal(calendarEvent, eventId);
     if (attendeeRefusal) {
@@ -649,7 +651,7 @@ class MeetingDetectionEngine {
     // meeting opens that note, and one for any other meeting stops it first.
     // Under manual transcription policy, the card only opens a note without capturing.
     if (this._recordingSession && !this._isManualTranscriptionStart()) {
-      if (this._isRecordingCalendarEvent(eventId)) {
+      if (this._isRecordingCalendarEvent(eventId, eventProvider)) {
         await this._showActiveRecordingNote({ activate: action !== "join" });
         if (this.windowManager.isMeetingNotificationOwner?.(owner) !== false) {
           this.activeDetections.delete(owner.prompt.detectionId);
@@ -662,7 +664,10 @@ class MeetingDetectionEngine {
     let note = owner.committedNoteId
       ? db.getNote(owner.committedNoteId)
       : eventId
-        ? db.getOwnNoteByCalendarEventId(eventId, { throwOnError: true })
+        ? db.getOwnNoteByCalendarEventId(eventId, {
+            throwOnError: true,
+            provider: eventProvider,
+          })
         : null;
     const matches = (ref, row) =>
       ref &&
@@ -686,6 +691,7 @@ class MeetingDetectionEngine {
         folderId: folder.id,
         spaceId: folder.space_id,
         eventId,
+        provider: eventProvider,
         participants: tagEventAttendeesJson(calendarEvent?.attendees, eventId),
       });
       note = result.note;
@@ -735,12 +741,19 @@ class MeetingDetectionEngine {
     return mode != null && mode !== "automatic";
   }
 
-  _isRecordingCalendarEvent(eventId) {
+  _isRecordingCalendarEvent(eventId, provider = null) {
     if (!this._recordingSession || !eventId) return false;
     if (this._recordingSession.calendarEventId === eventId) return true;
+    if (
+      provider === "google" &&
+      mobileGoogleEventId(this._recordingSession.calendarEventId) === eventId
+    ) {
+      return true;
+    }
     const { noteId } = this._recordingSession;
     return (
-      noteId != null && this.databaseManager.getOwnNoteByCalendarEventId(eventId)?.id === noteId
+      noteId != null &&
+      this.databaseManager.getOwnNoteByCalendarEventId(eventId, { provider })?.id === noteId
     );
   }
 
@@ -861,11 +874,14 @@ class MeetingDetectionEngine {
     // calendar joins open the event's note without capturing, beside the recording.
     const manualStart = trigger !== "hotkey" && this._isManualTranscriptionStart();
     if (this._recordingSession && !code && !options?.notesOnly && !manualStart) {
-      if (this._isRecordingCalendarEvent(event.id)) return this._showActiveRecordingNote(options);
+      if (this._isRecordingCalendarEvent(event.id, event.provider ?? null))
+        return this._showActiveRecordingNote(options);
       await this._stopRecordingForSwitch();
     }
 
-    let note = this.databaseManager.getOwnNoteByCalendarEventId(event.id);
+    let note = this.databaseManager.getOwnNoteByCalendarEventId(event.id, {
+      provider: event.provider ?? null,
+    });
     let folderId = note?.folder_id ?? null;
     if (!note?.id) {
       note = this.databaseManager.saveNote(event.summary || "New note", "", "meeting")?.note;

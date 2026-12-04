@@ -11,6 +11,7 @@ import { useConfigToggle } from '@/hooks/useConfigToggle';
 import { useToast } from '@/hooks/useToast';
 import { confirmDestructive } from '@/lib/alerts';
 import { WORKFLOW_LABELS, WORKFLOWS, cloudAccessFor, workflowSummary } from '@/lib/aiWorkflows';
+import { hasOpenWhisprKeyboard } from '@/lib/keyboardPlatform';
 import { getLocalReasoningReadiness } from '@/lib/localReasoning';
 import type { InferenceSelection, MobileInferenceScope } from '@/lib/mobileProviders';
 import {
@@ -155,11 +156,15 @@ export default function AIModelsScreen(): React.JSX.Element {
       ? localReasoningStatusLabel(localReadiness)
       : undefined;
 
+  const visibleWorkflows = hasOpenWhisprKeyboard()
+    ? WORKFLOWS
+    : WORKFLOWS.filter((scope) => scope !== 'agent');
+
   return (
     <View className="flex-1 bg-systemBackground">
       <SettingsScreen>
         <SettingsSection title="Workflows">
-          {WORKFLOWS.map((scope) => (
+          {visibleWorkflows.map((scope) => (
             <SettingsRow
               key={scope}
               iconStyle="line"

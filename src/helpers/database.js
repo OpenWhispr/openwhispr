@@ -10159,36 +10159,42 @@ class DatabaseManager {
   // event the same id, so a teammate's synced note for the meeting must never
   // match, or both apps record into one note. Ownership follows ownsNote() in
   // spacePermissions.ts, plus Personal rows synced before owners were recorded.
-  getOwnNoteByCalendarEventId(eventId, { throwOnError = false } = {}) {
+  getOwnNoteByCalendarEventId(eventId, { throwOnError = false, provider = null } = {}) {
     // An unlinked note stores "", which must never match.
     if (!eventId) return null;
     try {
       if (!this.db) throw new Error("Database not initialized");
-      const events = this._calendarEventScope();
       const accountScope = this._accountScopeCondition("notes");
+      let matchSql;
+      let matchParams;
+      if (provider === "google") {
+        matchSql =
+          "(notes.calendar_event_id = ? OR mobile_google_event_id(notes.calendar_event_id) = ?)";
+        matchParams = [eventId, eventId];
+      } else if (provider) {
+        matchSql = "notes.calendar_event_id = ?";
+        matchParams = [eventId];
+      } else {
+        const events = this._calendarEventScope();
+        matchSql = `(notes.calendar_event_id = ? OR
+                 (mobile_google_event_id(notes.calendar_event_id) = ?
+                   AND NOT EXISTS (SELECT 1 FROM calendar_events WHERE id = ? AND provider != 'google' AND ${events.sql})))`;
+        matchParams = [eventId, eventId, eventId, ...events.params];
+      }
       return (
         this.db
           .prepare(
             `SELECT notes.* FROM notes
              JOIN spaces ON spaces.id = notes.space_id
              WHERE notes.deleted_at IS NULL AND notes.calendar_event_id IS NOT NULL
-               AND (notes.calendar_event_id = ? OR
-                 (mobile_google_event_id(notes.calendar_event_id) = ?
-                   AND NOT EXISTS (SELECT 1 FROM calendar_events WHERE id = ? AND provider != 'google' AND ${events.sql})))
+               AND ${matchSql}
                AND ${accountScope.sql}
                AND (notes.cloud_id IS NULL OR notes.owner_user_id = ?
                  OR (notes.owner_user_id IS NULL AND spaces.kind = 'private'))
              ORDER BY datetime(notes.created_at) DESC, notes.id DESC
              LIMIT 1`
           )
-          .get(
-            eventId,
-            eventId,
-            eventId,
-            ...events.params,
-            ...accountScope.params,
-            this.activeAccountId
-          ) || null
+          .get(...matchParams, ...accountScope.params, this.activeAccountId) || null
       );
     } catch (error) {
       debugLogger.error(
@@ -10201,10 +10207,17 @@ class DatabaseManager {
     }
   }
 
-  createMeetingNoteForNotification({ title, folderId, spaceId, eventId, participants }) {
+  createMeetingNoteForNotification({
+    title,
+    folderId,
+    spaceId,
+    eventId,
+    provider = null,
+    participants,
+  }) {
     return this.db.transaction(() => {
       const existing = eventId
-        ? this.getOwnNoteByCalendarEventId(eventId, { throwOnError: true })
+        ? this.getOwnNoteByCalendarEventId(eventId, { throwOnError: true, provider })
         : null;
       if (existing) return { created: false, note: existing };
       const { note } = this.saveNote(title, "", "meeting", null, null, folderId, spaceId);

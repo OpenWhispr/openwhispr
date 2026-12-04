@@ -320,6 +320,7 @@ async function recoverOrphan(
   if (
     note.transcriptionStatus === 'recording' &&
     calendarEventKeyFromNote(note.calendarEventId ?? null) != null &&
+    !note.transcript &&
     !deps.hasTranscript(note.id) &&
     (!note.sourceFile || isManagedMeetingAudioUri(note.id, note.sourceFile)) &&
     (await deps.releaseEmptyCapture(note.id))
@@ -712,7 +713,11 @@ export function createMeetingRecoveryDeps(input: {
     releaseEmptyCapture: async (noteId) => {
       const uri = meetingRecordingUri(noteId);
       if (!(await discardEmptyRecording(uri).catch(() => false))) return false;
-      if (repository.getNoteById(noteId)?.sourceFile === uri) {
+      const current = repository.getNoteById(noteId);
+      if (!current || current.deletedAt != null || current.transcriptionStatus !== 'recording') {
+        return false;
+      }
+      if (current.sourceFile === uri) {
         repository.updateNoteMeta(noteId, { sourceFile: null });
       }
       useNotesStore.getState().transitionStatus(noteId, 'idle');

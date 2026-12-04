@@ -79,3 +79,17 @@ it('finishes normally when the account stays current', async () => {
   expect(mockCalendar.setAuthSessionActive).toHaveBeenLastCalledWith(false);
   expect(mockHaptics).toHaveBeenCalled();
 });
+
+it('blocks anonymous sessions from connecting Google Calendar', async () => {
+  (mockSession as { user: { id: string; isAnonymous?: boolean } | null }).user = {
+    id: 'anon-1',
+    isAnonymous: true,
+  };
+  const { result } = renderHook(() => useGoogleCalendarConnect());
+  expect(await result.current.connect()).toBe(false);
+  expect(mockPrompt).not.toHaveBeenCalled();
+  expect(Alert.alert).toHaveBeenCalledWith(
+    'Sign in required',
+    'Sign in to connect Google Calendar.',
+  );
+});

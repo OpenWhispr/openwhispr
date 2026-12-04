@@ -263,6 +263,7 @@ export async function startRealtimeMeetingWs(
   // The native writer gave up on the meeting's file (`recording-failed`).
   let recordingFailed = false;
   let micStopped = false;
+  let micStopPromise: Promise<void> | null = null;
   // Flips false on the first release so every exit path can call releaseLease safely.
   let leaseHeld = false;
   // Legs committed and waiting for their last turn; `sawReply` is set once the server
@@ -444,8 +445,8 @@ export async function startRealtimeMeetingWs(
     releaseCaptureLease('meeting-cloud');
   };
 
-  const stopMic = (): void => {
-    if (micStopped) return;
+  const stopMic = (): Promise<void> => {
+    if (micStopped) return micStopPromise ?? Promise.resolve();
     micStopped = true;
     frameSub?.remove();
     frameSub = null;
@@ -455,9 +456,14 @@ export async function startRealtimeMeetingWs(
     recordingFailedSub = null;
     // Release only once the native stop has settled: re-arming the keyboard's warm mic while
     // this teardown is still deactivating the audio session is the bug the lease prevents.
-    Promise.resolve(LivePCMStreaming.stop())
-      .catch(() => {})
-      .finally(releaseLease);
+    let nativeStop: Promise<unknown>;
+    try {
+      nativeStop = Promise.resolve(LivePCMStreaming.stop());
+    } catch {
+      nativeStop = Promise.resolve();
+    }
+    micStopPromise = nativeStop.catch(() => {}).finally(releaseLease);
+    return micStopPromise;
   };
 
   const clearTimers = (): void => {
@@ -807,7 +813,7 @@ export async function startRealtimeMeetingWs(
   const finishSession = async (): Promise<void> => {
     // The mic goes first so nothing more is captured, then the held audio is sent and
     // committed so the last turn is transcribed before the socket closes.
-    stopMic();
+    const micDone = stopMic();
     clearTimers();
     flush();
     // Stopped while no socket was open (mid-reconnect): what the ring holds is lost to the stream.
@@ -815,13 +821,13 @@ export async function startRealtimeMeetingWs(
     const ws = currentWs;
     currentWs = null;
     if (ws) void finishLeg(ws);
-    // Also waits for a leg a recent rotation is still retiring.
-    await Promise.all([...drainPromises]);
+    // Wait for both native capture/writer teardown and any retiring socket legs.
+    await Promise.all([micDone, ...drainPromises]);
   };
 
   const stop = (): Promise<void> => {
     if (stopPromise) return stopPromise;
-    if (terminated) return Promise.resolve();
+    if (terminated) return micStopPromise ?? Promise.resolve();
     terminated = true;
     stopPromise = finishSession();
     return stopPromise;

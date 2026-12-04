@@ -40,14 +40,18 @@ const SUGGESTION_EVENT_POOL = 50;
 
 const loadSuggestions = (): ChatSuggestion[] => {
   const now = new Date();
-  const { accounts } = useGoogleCalendarStore.getState();
-  const events = getMeetingCalendarEventSuggestions(
-    accounts,
-    calendarRepository,
-    now,
-    SUGGESTION_EVENT_POOL,
-  );
-  return buildChatSuggestions({ events, now });
+  try {
+    const { accounts } = useGoogleCalendarStore.getState();
+    const events = getMeetingCalendarEventSuggestions(
+      accounts,
+      calendarRepository,
+      now,
+      SUGGESTION_EVENT_POOL,
+    );
+    return buildChatSuggestions({ events, now });
+  } catch {
+    return buildChatSuggestions({ events: [], now });
+  }
 };
 
 const pushConversation = (conversationId: string): void => {

@@ -60,6 +60,8 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
   const [count, setCount] = useState<number | undefined>(undefined);
   const [calendarEvents, setCalendarEvents] = useState<GoogleCalendarEvent[]>([]);
   const [selectedCalendarEventId, setSelectedCalendarEventId] = useState<number | null>(null);
+  // Tracks a calendar note created from the picker so retrying after an empty stop reuses it.
+  const lastCalendarNoteRef = useRef<{ eventId: number; noteId: number } | null>(null);
   // A download or paywall that resolves after the user has left must not start a meeting.
   const mountedRef = useRef(true);
   const gateAbortRef = useRef<AbortController | null>(null);
@@ -190,6 +192,17 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
     if (session.phase !== 'idle') setHandedOff(false);
   }, [session.phase]);
 
+  useEffect(() => {
+    if (
+      session.phase !== 'idle' &&
+      session.noteId != null &&
+      selectedCalendarEventId != null &&
+      !targetNote
+    ) {
+      lastCalendarNoteRef.current = { eventId: selectedCalendarEventId, noteId: session.noteId };
+    }
+  }, [session.noteId, session.phase, selectedCalendarEventId, targetNote]);
+
   const accountsById = useMemo(
     () => new Map(googleCalendarAccounts.map((account) => [account.id, account])),
     [googleCalendarAccounts],
@@ -235,9 +248,36 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
     }
   }, [googleCalendarAccounts, phase]);
 
-  const buildStartInput = (expected: number | undefined): MeetingStartInput =>
-    targetNote
-      ? { expectedSpeakerCount: expected, context: null, noteId: targetNote.id }
+  const resolveReusableCalendarNote = () => {
+    if (targetNote || !selectedCalendarEvent) return null;
+    const recent = lastCalendarNoteRef.current;
+    if (!recent || recent.eventId !== selectedCalendarEvent.id || !getNoteById) return null;
+    const note = getNoteById(recent.noteId);
+    if (
+      !note ||
+      note.deletedAt != null ||
+      note.noteType !== 'meeting' ||
+      (note.transcriptionStatus ?? 'idle') !== 'idle' ||
+      note.sourceFile ||
+      note.transcript ||
+      (selectedMeetingContext?.calendarEventId &&
+        note.calendarEventId !== selectedMeetingContext.calendarEventId)
+    ) {
+      return null;
+    }
+    return note;
+  };
+
+  const buildStartInput = (
+    expected: number | undefined,
+    reusedNoteId: number | undefined = resolveReusableCalendarNote()?.id,
+  ): MeetingStartInput =>
+    targetNote || reusedNoteId != null
+      ? {
+          expectedSpeakerCount: expected,
+          context: null,
+          noteId: targetNote?.id ?? reusedNoteId,
+        }
       : {
           expectedSpeakerCount: expected,
           folderId: startedIn.folderId,
@@ -256,17 +296,18 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
 
   // A private note stays on this device, so recording into one takes the on-device path even in
   // Cloud mode.
-  const isCloudMeeting = (): boolean =>
+  const isCloudMeeting = (noteIdForCheck?: number): boolean =>
     canRunCloudMeeting(
       useAuthStore.getState().user,
       useProcessingModeStore.getState().activeMode,
-    ) && !(targetNote && getNoteById(targetNote.id)?.isPrivate === 1);
+    ) && !(noteIdForCheck != null && getNoteById?.(noteIdForCheck)?.isPrivate === 1);
 
   const begin = async (expected: number | undefined): Promise<void> => {
     if (useGoogleCalendarStore.getState().accountRevision !== revision) return;
     // A meeting already running is shown instead of the prompt; never start a second one.
     if (sessionRef.current.phase !== 'idle') return;
-    const target = targetNote ? getNoteById(targetNote.id) : null;
+    const reused = resolveReusableCalendarNote();
+    const target = targetNote ? getNoteById(targetNote.id) : reused;
     if (params.noteId != null && !target) {
       alertMeetingStartFailed(MEETING_NOTE_UNAVAILABLE);
       return;
@@ -279,10 +320,10 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
       return;
     }
     setCount(expected);
-    const input = buildStartInput(expected);
+    const input = buildStartInput(expected, reused?.id);
     // Cloud realtime path (signed in + not private): stream live captions instead of the
     // on-device whisper + diarizer pipeline, skipping the on-device model gates below.
-    if (isCloudMeeting()) {
+    if (isCloudMeeting(target?.id)) {
       sessionRef.current.startCloud(input);
       return;
     }

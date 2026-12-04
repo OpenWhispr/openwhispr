@@ -6,8 +6,9 @@ import { notesRepository } from '@/data';
 import type { GoogleCalendarAccount, GoogleCalendarEvent } from '@/data/calendarTypes';
 import { useAuthStore } from '@/store/useAuthStore';
 import {
-  canUseCalendar,
   calendarIssue,
+  calendarOwnerUserId,
+  canUseCalendar,
   type CalendarIssue,
 } from '@/lib/calendar/calendarAccountStatus';
 import {
@@ -51,7 +52,7 @@ export function useTodaysMeetings(): {
   meetings: TodaysMeeting[];
   now: Date;
 } {
-  const userId = useAuthStore((state) => state.user?.id);
+  const userId = useAuthStore((state) => calendarOwnerUserId(state.user));
   const storedAccounts = useGoogleCalendarStore((state) => state.accounts);
   const accounts = useMemo(
     () => storedAccounts.filter((account) => !!userId && account.ownerUserId === userId),
@@ -65,7 +66,7 @@ export function useTodaysMeetings(): {
 
   const refreshStale = useCallback(() => {
     const current = useGoogleCalendarStore.getState();
-    if (!userId || userId !== useAuthStore.getState().user?.id) return;
+    if (!userId || userId !== calendarOwnerUserId(useAuthStore.getState().user)) return;
     const at = Date.now();
     for (const account of current.accounts) {
       if (account.ownerUserId !== userId) continue;
@@ -81,8 +82,24 @@ export function useTodaysMeetings(): {
         .then(refreshStale)
         .catch(() => undefined);
       const timer = setInterval(() => setNow(new Date()), TICK_MS);
+      // Ignore pure inactive -> active flickers (Control Center, Face ID) while still catching
+      // iOS background -> inactive -> active foreground returns.
+      let wasBackground = AppState.currentState === 'background';
+      let sawInactive = false;
       const subscription = AppState.addEventListener('change', (next) => {
+        if (next === 'background') {
+          wasBackground = true;
+          return;
+        }
+        if (next === 'inactive') {
+          sawInactive = true;
+          return;
+        }
         if (next !== 'active') return;
+        const fromInactiveOnly = sawInactive && !wasBackground;
+        wasBackground = false;
+        sawInactive = false;
+        if (fromInactiveOnly) return;
         setNow(new Date());
         refreshStale();
       });

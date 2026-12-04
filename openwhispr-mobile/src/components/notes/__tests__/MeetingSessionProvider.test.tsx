@@ -954,6 +954,55 @@ describe('MeetingSessionProvider', () => {
         expect(mockState.transitionStatus).toHaveBeenCalledWith(11, 'failed');
         expect(mockState.transitionStatus).not.toHaveBeenCalledWith(11, 'idle');
       });
+
+      it('preserves a cloud recording when getInfoAsync throws transiently', async () => {
+        const recordingUri = 'file:///docs/meeting-audio/11.wav';
+        mockGetInfoAsync.mockRejectedValue(new Error('disk busy'));
+        mockCloud.stop.mockResolvedValue({ utterances: [], droppedWindows: [], recordingUri });
+        renderProvider();
+        act(() => {
+          session.startCloud(existing);
+        });
+        await act(async () => {
+          await session.stop();
+        });
+
+        expect(mockDeleteAsync).not.toHaveBeenCalled();
+        expect(mockState.finalizeCloudMeeting).toHaveBeenCalled();
+      });
+
+      it('does not delete a 44-byte file or release the note when cloud stop() rejects', async () => {
+        mockGetInfoAsync.mockResolvedValue({ exists: true, size: 44 });
+        mockCloud.stop.mockRejectedValue(new Error('stop failed'));
+        renderProvider();
+        act(() => {
+          session.startCloud(existing);
+        });
+        await act(async () => {
+          await session.stop();
+        });
+
+        expect(mockDeleteAsync).not.toHaveBeenCalled();
+        expect(mockState.transitionStatus).toHaveBeenCalledWith(11, 'failed');
+        expect(mockState.transitionStatus).not.toHaveBeenCalledWith(11, 'idle');
+      });
+
+      it('fails without deleting when local copyAsync throws after capturing real audio', async () => {
+        mockGetInfoAsync.mockResolvedValueOnce({ exists: true, size: 4096 });
+        mockGetInfoAsync.mockResolvedValueOnce({ exists: false });
+        mockCopyAsync.mockRejectedValueOnce(new Error('disk full'));
+        renderProvider();
+        await act(async () => {
+          await session.startLocal(input);
+        });
+        await act(async () => {
+          await session.stop();
+        });
+
+        expect(mockState.deleteNote).not.toHaveBeenCalled();
+        expect(mockState.transitionStatus).toHaveBeenCalledWith(42, 'failed');
+        expect(alertMeetingStartFailed).not.toHaveBeenCalled();
+      });
     });
   });
 

@@ -9,6 +9,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useGoogleCalendarStore } from '@/store/useGoogleCalendarStore';
 import type { GoogleCalendar, GoogleCalendarAccount } from '@/data/calendarTypes';
 import { confirmDestructive } from '@/lib/alerts';
+import { calendarOwnerUserId } from '@/lib/calendar/calendarAccountStatus';
 import { cn, getErrorMessage, safeHaptics } from '@/lib/utils';
 import { BRAND, iosColor } from '@/config/colors';
 import {
@@ -160,9 +161,10 @@ function Notice({ title, message, tone = 'neutral' }: NoticeProps) {
 type ConnectPanelProps = {
   onConnect: () => void;
   connecting: boolean;
+  disabled?: boolean;
 };
 
-function ConnectPanel({ onConnect, connecting }: ConnectPanelProps) {
+function ConnectPanel({ onConnect, connecting, disabled }: ConnectPanelProps) {
   return (
     <View
       style={styles.continuous}
@@ -187,6 +189,7 @@ function ConnectPanel({ onConnect, connecting }: ConnectPanelProps) {
           mdIcon="Link"
           onPress={onConnect}
           loading={connecting}
+          disabled={disabled}
           fullWidth
         />
       </View>
@@ -213,6 +216,7 @@ function OAuthDiagnosticsPanel() {
 type AccountBlockProps = {
   account: GoogleCalendarAccount;
   calendars: GoogleCalendar[];
+  connecting: boolean;
   refreshing: boolean;
   disconnecting: boolean;
   togglingCalendarIds: Record<number, boolean>;
@@ -226,9 +230,17 @@ type AccountBlockProps = {
   ) => void;
 };
 
+function accountErrorCopy(account: GoogleCalendarAccount): string | null {
+  if (account.status === 'needs_reconnect') {
+    return 'Google Calendar access expired or was revoked. Reconnect to resume syncing.';
+  }
+  return account.lastError || null;
+}
+
 function AccountBlock({
   account,
   calendars,
+  connecting,
   refreshing,
   disconnecting,
   togglingCalendarIds,
@@ -239,6 +251,9 @@ function AccountBlock({
 }: AccountBlockProps) {
   const visibleCalendars = calendars.filter((calendar) => !calendar.deletedAt);
   const selectedCount = visibleCalendars.filter((calendar) => calendar.selected === 1).length;
+  const errorMessage = accountErrorCopy(account);
+  const needsReconnect = account.status === 'needs_reconnect';
+  const hasSyncError = account.status === 'error';
 
   return (
     <View
@@ -275,39 +290,81 @@ function AccountBlock({
           </View>
         </View>
 
-        {account.lastError ? (
+        {errorMessage ? (
           <View style={styles.continuous} className="mt-3 rounded-lg bg-systemRed/10 px-3 py-2.5">
-            <Text className="text-xs leading-4 text-systemRed">{account.lastError}</Text>
+            <Text className="text-xs leading-4 text-systemRed">{errorMessage}</Text>
           </View>
         ) : null}
 
-        <View className="mt-4 flex-row gap-2">
-          <ActionButton
-            label="Refresh"
-            icon="arrow.clockwise"
-            mdIcon="RefreshCw"
-            onPress={() => onRefresh(account)}
-            loading={refreshing}
-            disabled={disconnecting}
-          />
-          {account.status === 'needs_reconnect' || account.status === 'error' ? (
-            <ActionButton
-              label="Reconnect"
-              icon="link"
-              mdIcon="Link"
-              onPress={onReconnect}
-              disabled={refreshing || disconnecting}
-            />
-          ) : null}
-          <ActionButton
-            label="Disconnect"
-            icon="trash"
-            mdIcon="Trash2"
-            onPress={() => onDisconnect(account)}
-            loading={disconnecting}
-            disabled={refreshing}
-            destructive
-          />
+        <View className="mt-4 gap-2">
+          {needsReconnect ? (
+            <>
+              <ActionButton
+                label="Reconnect"
+                icon="link"
+                mdIcon="Link"
+                onPress={onReconnect}
+                loading={connecting}
+                disabled={refreshing || disconnecting}
+                fullWidth
+              />
+              <ActionButton
+                label="Disconnect"
+                icon="trash"
+                mdIcon="Trash2"
+                onPress={() => onDisconnect(account)}
+                loading={disconnecting}
+                disabled={connecting || refreshing}
+                destructive
+                fullWidth
+              />
+            </>
+          ) : (
+            <>
+              <View className="flex-row gap-2">
+                <ActionButton
+                  label="Refresh"
+                  icon="arrow.clockwise"
+                  mdIcon="RefreshCw"
+                  onPress={() => onRefresh(account)}
+                  loading={refreshing}
+                  disabled={connecting || disconnecting}
+                />
+                {hasSyncError ? (
+                  <ActionButton
+                    label="Reconnect"
+                    icon="link"
+                    mdIcon="Link"
+                    onPress={onReconnect}
+                    loading={connecting}
+                    disabled={refreshing || disconnecting}
+                  />
+                ) : (
+                  <ActionButton
+                    label="Disconnect"
+                    icon="trash"
+                    mdIcon="Trash2"
+                    onPress={() => onDisconnect(account)}
+                    loading={disconnecting}
+                    disabled={connecting || refreshing}
+                    destructive
+                  />
+                )}
+              </View>
+              {hasSyncError ? (
+                <ActionButton
+                  label="Disconnect"
+                  icon="trash"
+                  mdIcon="Trash2"
+                  onPress={() => onDisconnect(account)}
+                  loading={disconnecting}
+                  disabled={connecting || refreshing}
+                  destructive
+                  fullWidth
+                />
+              ) : null}
+            </>
+          )}
         </View>
       </View>
 
@@ -466,7 +523,7 @@ export default function GoogleCalendarIntegrationScreen() {
     );
   }
 
-  if (!user) {
+  if (!calendarOwnerUserId(user)) {
     return (
       <SettingsScreen>
         <Notice
@@ -485,11 +542,18 @@ export default function GoogleCalendarIntegrationScreen() {
     );
   }
 
+  const anyDisconnecting = Object.values(disconnectingAccountIds).some(Boolean);
+  const showTopError = !!error && !accounts.some((account) => account.lastError === error);
+
   return (
     <SettingsScreen>
-      {error ? <Notice title="Google Calendar error" message={error} tone="error" /> : null}
+      {showTopError ? <Notice title="Google Calendar error" message={error} tone="error" /> : null}
 
-      <ConnectPanel onConnect={handleConnect} connecting={isConnecting} />
+      <ConnectPanel
+        onConnect={handleConnect}
+        connecting={isConnecting}
+        disabled={anyDisconnecting}
+      />
       <OAuthDiagnosticsPanel />
 
       {isLoading ? (
@@ -508,6 +572,7 @@ export default function GoogleCalendarIntegrationScreen() {
             key={account.id}
             account={account}
             calendars={calendarsByAccountId[account.id] ?? []}
+            connecting={isConnecting}
             refreshing={!!refreshingAccountIds[account.id]}
             disconnecting={!!disconnectingAccountIds[account.id]}
             togglingCalendarIds={togglingCalendarIds}

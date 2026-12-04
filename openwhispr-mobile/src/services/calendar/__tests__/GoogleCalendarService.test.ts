@@ -4,7 +4,12 @@ import {
   clearOwnedGoogleCalendars,
   connectGoogleCalendarAccount,
   disconnectGoogleCalendarAccount,
+  refreshGoogleCalendarAccount,
 } from '../GoogleCalendarService';
+import {
+  syncGoogleCalendarList,
+  syncSelectedGoogleCalendarEventWindow,
+} from '../googleCalendarSync';
 import {
   calendarCredentialRef,
   exchangeGoogleCalendarCode,
@@ -73,4 +78,18 @@ it('isolates credentials for a shared Google subject and retires only the previo
   await clearOwnedGoogleCalendars('B', second);
   expect(second.getAccounts()).toEqual([]);
   expect(await getGoogleCalendarTokens(calendarCredentialRef(b))).toBeNull();
+});
+
+it('stops refresh without starting event sync when calendar list sync detects a stale connection', async () => {
+  const db = createMemoryRepository().db as unknown as ConstructorParameters<
+    typeof LocalCalendarRepository
+  >[0];
+  const repo = new LocalCalendarRepository(db, 'A');
+  const account = repo.upsertAccount({ googleSubject: 'subject', credentialRef: 'ref-1' });
+  (syncGoogleCalendarList as jest.Mock).mockResolvedValueOnce(false);
+  (syncSelectedGoogleCalendarEventWindow as jest.Mock).mockClear();
+
+  await refreshGoogleCalendarAccount(account.id, { repo });
+
+  expect(syncSelectedGoogleCalendarEventWindow).not.toHaveBeenCalled();
 });

@@ -7,8 +7,12 @@ import {
   disconnectGoogleCalendarAccount,
   refreshGoogleCalendarAccount,
 } from '@/services/calendar/GoogleCalendarService';
-import { syncSelectedGoogleCalendarEventWindow } from '@/services/calendar/googleCalendarSync';
+import {
+  CalendarConnectionChangedError,
+  syncSelectedGoogleCalendarEventWindow,
+} from '@/services/calendar/googleCalendarSync';
 import type { ExchangeGoogleCalendarCodeInput } from '@/services/calendar/googleCalendarAuth';
+import { calendarOwnerUserId } from '@/lib/calendar/calendarAccountStatus';
 import { getErrorMessage } from '@/lib/utils';
 
 type AccountFlagMap = Record<number, boolean>;
@@ -105,7 +109,13 @@ export const useGoogleCalendarStore = create<GoogleCalendarState>((set) => ({
     updateCalendar(
       async () => {
         calendarRepository.setCalendarSelected(calendarLocalId, selected);
-        if (selected) await syncSelectedGoogleCalendarEventWindow(accountId);
+        if (selected) {
+          try {
+            await syncSelectedGoogleCalendarEventWindow(accountId);
+          } catch (error) {
+            if (!(error instanceof CalendarConnectionChangedError)) throw error;
+          }
+        }
       },
       (state, active) => ({
         togglingCalendarIds: flag(state.togglingCalendarIds, calendarLocalId, active),
@@ -127,8 +137,14 @@ async function updateCalendar<T>(
   const revision = getState().accountRevision;
   const finish = (error: string | null): void => {
     if (getState().accountRevision !== revision) throw new Error('Calendar account changed.');
-    setState((state) => ({ ...busy(state, false), error }));
-    setState(readSnapshot());
+    let snapshot: CalendarSnapshot | null = null;
+    try {
+      snapshot = readSnapshot();
+    } catch (snapshotError) {
+      setState((state) => ({ ...busy(state, false), error }));
+      throw snapshotError;
+    }
+    setState((state) => ({ ...busy(state, false), ...snapshot, error }));
   };
   setState((state) => ({ ...busy(state, true), error: null }));
   let result: T;
@@ -142,13 +158,13 @@ async function updateCalendar<T>(
   return result;
 }
 
-let ownerId: string | undefined;
+let ownerId: string | null | undefined;
 
 // Registered before auth initialization. Clear the in-memory view synchronously even if the next
 // owner's calendar read fails. The repository keeps each owner's rows separately.
 export function startCalendarAccountObserver(): () => void {
   const observe = (): void => {
-    const id = useAuthStore.getState().user?.id;
+    const id = calendarOwnerUserId(useAuthStore.getState().user);
     if (id === ownerId) return;
     ownerId = id;
     resetCalendarRepository();
@@ -158,5 +174,9 @@ export function startCalendarAccountObserver(): () => void {
     }));
   };
   observe();
-  return useAuthStore.subscribe(observe);
+  const unsubscribe = useAuthStore.subscribe(observe);
+  return () => {
+    unsubscribe();
+    ownerId = undefined;
+  };
 }

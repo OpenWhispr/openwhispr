@@ -32,7 +32,7 @@ import {
 } from '@/lib/notes/meetingCapture';
 import { DEFAULT_MEETING_TITLE } from '@/lib/notes/meetingConstants';
 import { errorCode } from '@/lib/notes/meetingPostPass';
-import { discardEmptyRecording } from '@/lib/notes/wavRange';
+import { discardEmptyRecording, WAV_HEADER_BYTES } from '@/lib/notes/wavRange';
 import { showMicPermissionAlert } from '@/lib/permissions';
 import { Sentry } from '@/lib/sentry';
 import { excludeMeetingFileFromBackup, meetingRecordingUri } from '@/lib/transcriptAudio';
@@ -515,6 +515,7 @@ export function MeetingSessionProvider({
       if (isCurrentGeneration(generation)) returnToIdle();
     };
     setPhase('processing');
+    let recorderStopped = false;
     // Everything after the phase change is inside the try: a throw outside it would leave the
     // session in 'processing' for the rest of the process, refusing every new meeting.
     try {
@@ -524,20 +525,19 @@ export function MeetingSessionProvider({
         meetingStartedAtRef.current == null ? 0 : Date.now() - meetingStartedAtRef.current,
       );
       const uri = await recording.stopRecordingRaw();
+      recorderStopped = true;
       onCaptureStopped();
       if (
         !uri ||
         finishingNoteId == null ||
         (await discardEmptyRecording(uri).catch(() => false))
       ) {
-        saveRawNotesNow();
         if (finishingNoteId != null) {
           finishEmptyCapture(finishingNoteId, finishingExistingNote, fence, generation);
         }
         settleIdle();
         return;
       }
-      saveRawNotesNow();
       const stableUri = `${FileSystem.documentDirectory}meeting-${finishingNoteId}.wav`;
       await FileSystem.copyAsync({ from: uri, to: stableUri });
       await excludeMeetingFileFromBackup(stableUri);
@@ -560,9 +560,12 @@ export function MeetingSessionProvider({
       alertIfPartialCapture(coverage);
     } catch (error) {
       if (finishingNoteId != null) {
-        const empty = finishingExistingNote && (await linkManagedRecording(finishingNoteId));
-        if (empty) finishEmptyCapture(finishingNoteId, true, fence, generation);
-        else failNoteSafely(finishingNoteId);
+        // Empty local captures already returned before copyAsync; a failure here means copying or
+        // transcribing real audio failed, so never delete the note or discard audio as "empty".
+        if (recorderStopped) {
+          await linkManagedRecording(finishingNoteId, { deleteIfEmpty: false });
+        }
+        failNoteSafely(finishingNoteId);
       }
       reportFinishFailure('meeting-local-finish-failed', error);
       settleIdle();
@@ -590,18 +593,19 @@ export function MeetingSessionProvider({
     setPhase('processing');
     // Set once the recording is on the note, so a failure afterwards doesn't look for it again.
     let recordingLinked = false;
+    let recorderStopped = false;
     try {
       const result = await cloudMeeting.stop();
+      recorderStopped = true;
       if (finishingNoteId == null) {
         settleIdle();
         return;
       }
-      saveRawNotesNow();
       // Stop can win the race with the first frame even without a stream error.
       // Check the managed path too: a session that never attached can return no URI.
       if (!result.utterances.some((turn) => turn.text.trim())) {
         const uri = result.recordingUri ?? meetingRecordingUri(finishingNoteId);
-        if (await discardEmptyRecording(uri)) {
+        if (await discardEmptyRecording(uri).catch(() => false)) {
           finishEmptyCapture(finishingNoteId, finishingExistingNote, fence, generation);
           settleIdle();
           return;
@@ -647,9 +651,11 @@ export function MeetingSessionProvider({
       });
     } catch (error) {
       if (finishingNoteId != null) {
-        const empty = !recordingLinked && (await linkManagedRecording(finishingNoteId));
-        if (finishingExistingNote && empty)
-          finishEmptyCapture(finishingNoteId, true, fence, generation);
+        const empty =
+          !recordingLinked &&
+          (await linkManagedRecording(finishingNoteId, { deleteIfEmpty: recorderStopped }));
+        if (recorderStopped && empty)
+          finishEmptyCapture(finishingNoteId, finishingExistingNote, fence, generation);
         else failNoteSafely(finishingNoteId);
       }
       reportFinishFailure('meeting-finalize-failed', error);
@@ -659,11 +665,21 @@ export function MeetingSessionProvider({
 
   // A stop that failed before the recording was linked: the file the capture module wrote at the
   // note's managed path is still the meeting, and a failed note keeping it is what Retry needs.
-  // Returns true only when the managed path is known to hold no audio.
-  const linkManagedRecording = async (id: number): Promise<boolean> => {
+  // Returns true only when `deleteIfEmpty` is true and the managed path is known to hold no audio.
+  const linkManagedRecording = async (
+    id: number,
+    { deleteIfEmpty = true }: { deleteIfEmpty?: boolean } = {},
+  ): Promise<boolean> => {
     try {
       const uri = meetingRecordingUri(id);
-      if (await discardEmptyRecording(uri)) return true;
+      if (deleteIfEmpty) {
+        if (await discardEmptyRecording(uri)) return true;
+      } else {
+        const info = await FileSystem.getInfoAsync(uri);
+        if (!info.exists || typeof info.size !== 'number' || info.size <= WAV_HEADER_BYTES) {
+          return false;
+        }
+      }
       notesRepository.updateNoteMeta(id, { sourceFile: uri });
     } catch (linkError) {
       Sentry.captureException(linkError, {
@@ -685,7 +701,8 @@ export function MeetingSessionProvider({
     const id = noteIdRef.current;
     const fence = accountFenceRef.current;
     const existingNote = existingNoteRef.current;
-    const keepNote = existingNote || rawNotesRef.current.trim() !== '';
+    const isCalendarNote = id != null && !!notesRepository.getNoteById(id)?.calendarEventId;
+    const keepNote = existingNote || isCalendarNote || rawNotesRef.current.trim() !== '';
     // Before the session lets go of the note: the debounce stops with the meeting.
     if (keepNote) saveRawNotesNow();
     // First, so the store no longer refuses to delete the live meeting's note.
@@ -695,8 +712,8 @@ export function MeetingSessionProvider({
     // or the launch repair would link it to a kept note for a Retry the org refuses again.
     FileSystem.deleteAsync(meetingRecordingUri(id), { idempotent: true }).catch(() => undefined);
     // Another account's note is never deleted from here, and nothing about it is shown.
-    if (existingNote && isOwnAccount(fence)) {
-      // The note was there before the meeting: it goes back to waiting for a recording.
+    if ((existingNote || isCalendarNote) && isOwnAccount(fence)) {
+      // The note was there before the meeting (or linked to a calendar event): wait for a retry.
       resetNoteToUnrecorded(id);
     } else if (keepNote || !isOwnAccount(fence)) {
       failNoteSafely(id);

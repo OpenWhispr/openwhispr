@@ -928,15 +928,45 @@ describe('startRealtimeMeetingWs — capture lease', () => {
       }),
     );
 
-    void session.stop();
+    const stopSettled = jest.fn();
+    const stopped = session.stop().then(stopSettled);
+    // Even after the WebSocket leg finishes draining, stop() must wait for LivePCMStreaming.stop().
+    lastLeg().emit(commitEmpty);
     await flushMicro();
     expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
     expect(releaseCaptureLease).not.toHaveBeenCalled();
+    expect(stopSettled).not.toHaveBeenCalled();
 
     finishStop();
-    await flushMicro();
+    await stopped;
+    expect(stopSettled).toHaveBeenCalledTimes(1);
     expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
     expect(releaseCaptureLease).toHaveBeenCalledWith('meeting-cloud');
+  });
+
+  it('stop() still waits for LivePCMStreaming.stop() when no socket is open', async () => {
+    let finishStop: () => void = () => undefined;
+    (LivePCMStreaming.stop as jest.Mock).mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishStop = resolve;
+      }),
+    );
+    // Recording-backed session starts capture before the first socket connects.
+    const session = await startRealtimeMeetingWs(
+      { recordingUri: 'file:///docs/meeting-1.wav' },
+      {},
+      { wsFactory },
+    );
+
+    const stopSettled = jest.fn();
+    const stopped = session.stop().then(stopSettled);
+    await flushMicro();
+    expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
+    expect(stopSettled).not.toHaveBeenCalled();
+
+    finishStop();
+    await stopped;
+    expect(stopSettled).toHaveBeenCalledTimes(1);
   });
 
   it('still releases when the native stop rejects', async () => {

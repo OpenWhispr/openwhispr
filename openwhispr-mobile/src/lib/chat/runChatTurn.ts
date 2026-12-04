@@ -108,7 +108,7 @@ export const createDefaultChatTurnDeps = (): ChatTurnDeps => ({
   getConnectedCalendarAccounts: () => {
     const { useGoogleCalendarStore } =
       require('@/store/useGoogleCalendarStore') as typeof import('@/store/useGoogleCalendarStore');
-    return useGoogleCalendarStore.getState().accounts.filter(canUseCalendar);
+    return useGoogleCalendarStore.getState().accounts;
   },
   getCalendarEvents: (accounts, now) => {
     const { calendarRepository } = require('@/data') as typeof import('@/data');
@@ -361,10 +361,14 @@ export async function runChatTurn(
       : [];
 
   const accounts = readAccounts(deps);
-  let calendar: ChatCalendar = accounts === null ? 'unavailable' : null;
-  if (accounts && accounts.length > 0) {
+  const usableAccounts = accounts ? accounts.filter(canUseCalendar) : null;
+  let calendar: ChatCalendar =
+    accounts === null || (accounts.length > 0 && usableAccounts?.length === 0)
+      ? 'unavailable'
+      : null;
+  if (usableAccounts && usableAccounts.length > 0) {
     setStep({ id: 'calendar', status: 'active', label: 'Checking your calendar…' });
-    const events = readEvents(deps, accounts, now);
+    const events = readEvents(deps, usableAccounts, now);
     if (events === null) {
       calendar = 'unavailable';
       removeStep('calendar');

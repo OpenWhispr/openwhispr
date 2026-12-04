@@ -12,6 +12,7 @@ import { useUsageStore } from '@/store/useUsageStore';
 import { useSyncStore } from '@/sync/useSyncStore';
 import { requestSync } from '@/sync/syncEngine';
 import { formatRelativeTime, safeHaptics } from '@/lib/utils';
+import { hasOpenWhisprKeyboard } from '@/lib/keyboardPlatform';
 import { confirmDestructive } from '@/lib/alerts';
 
 const RELATIVE_TICK_MS = 30_000;
@@ -177,14 +178,16 @@ export default function PrivacyDataScreen() {
           }
           showChevron={false}
         />
-        <SettingsRow
-          iconStyle="line"
-          icon="text.cursor"
-          mdIcon="TextCursor"
-          title="Voice Assistant Context"
-          description="Selected text is always sent to the cloud service when you use the Voice Assistant. If Share Cursor Context is on, the surrounding text near your cursor is also sent. This setting is off by default and can be changed in Voice Assistant settings."
-          showChevron={false}
-        />
+        {hasOpenWhisprKeyboard() ? (
+          <SettingsRow
+            iconStyle="line"
+            icon="text.cursor"
+            mdIcon="TextCursor"
+            title="Voice Assistant Context"
+            description="Selected text is always sent to the cloud service when you use the Voice Assistant. If Share Cursor Context is on, the surrounding text near your cursor is also sent. This setting is off by default and can be changed in Voice Assistant settings."
+            showChevron={false}
+          />
+        ) : null}
         <SettingsRow
           iconStyle="line"
           icon="clock.arrow.circlepath"

@@ -12,6 +12,7 @@ import { Text } from '@/components/ui/Text';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
 import { useOnboardingStore } from '@/store/useOnboardingStore';
+import { hasOpenWhisprKeyboard } from '@/lib/keyboardPlatform';
 import { describeOnboardingError } from '@/lib/onboardingErrors';
 
 interface AppTarget {
@@ -141,15 +142,19 @@ const TARGETS: AppTarget[] = [
 ];
 
 export function GraduationStep() {
+  const showKeyboardTargets = hasOpenWhisprKeyboard();
   const finish = useOnboardingStore((s) => s.finish);
   const completing = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [installedKeys, setInstalledKeys] = useState<Set<string>>(() => {
-    return new Set(TARGETS.filter((t) => t.alwaysAvailable).map((t) => t.key));
+    return showKeyboardTargets
+      ? new Set(TARGETS.filter((t) => t.alwaysAvailable).map((t) => t.key))
+      : new Set();
   });
 
   useEffect(() => {
+    if (!showKeyboardTargets) return;
     let cancelled = false;
     const probeTargets = TARGETS.filter((t) => !t.alwaysAvailable);
 
@@ -184,9 +189,9 @@ export function GraduationStep() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [showKeyboardTargets]);
 
-  const visibleTargets = TARGETS.filter((t) => installedKeys.has(t.key));
+  const visibleTargets = showKeyboardTargets ? TARGETS.filter((t) => installedKeys.has(t.key)) : [];
 
   const complete = useCallback(
     async (url?: string): Promise<void> => {
@@ -211,7 +216,11 @@ export function GraduationStep() {
     <OnboardingShell
       title="Start speaking instead of typing."
       titleAccent="speaking"
-      subtitle="Try OpenWhispr anywhere — tap and hold the globe key in any app to switch keyboards."
+      subtitle={
+        showKeyboardTargets
+          ? 'Try OpenWhispr anywhere — tap and hold the globe key in any app to switch keyboards.'
+          : 'You’re ready to dictate notes, record meetings, and speak right inside OpenWhispr.'
+      }
       ctaLabel="Start using OpenWhispr"
       onCta={() => complete()}
       ctaLoading={busy}
@@ -221,23 +230,25 @@ export function GraduationStep() {
           {error}
         </Text>
       ) : null}
-      <ScrollView
-        contentContainerStyle={{
-          flexDirection: 'row',
-          flexWrap: 'wrap',
-          gap: 12,
-          paddingBottom: 16,
-        }}
-      >
-        {visibleTargets.map((target) => (
-          <TargetCard
-            key={target.key}
-            target={target}
-            disabled={busy}
-            onPress={() => void complete(target.url)}
-          />
-        ))}
-      </ScrollView>
+      {showKeyboardTargets ? (
+        <ScrollView
+          contentContainerStyle={{
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            gap: 12,
+            paddingBottom: 16,
+          }}
+        >
+          {visibleTargets.map((target) => (
+            <TargetCard
+              key={target.key}
+              target={target}
+              disabled={busy}
+              onPress={() => void complete(target.url)}
+            />
+          ))}
+        </ScrollView>
+      ) : null}
     </OnboardingShell>
   );
 }

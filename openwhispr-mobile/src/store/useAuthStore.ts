@@ -211,6 +211,10 @@ export const useAuthStore = create<AuthStore>((set) => ({
         console.warn('[auth] account deleted but provider keys were not erased:', error);
       });
       try {
+        // Invalidate any in-flight calendar connect before wiping the deleted user's rows/tokens.
+        const { resetCalendarRepository } =
+          require('@/data/calendarRepository') as typeof import('@/data/calendarRepository');
+        resetCalendarRepository();
         const { clearOwnedGoogleCalendars } =
           require('@/services/calendar/GoogleCalendarService') as typeof import('@/services/calendar/GoogleCalendarService');
         if (deletedUserId) await clearOwnedGoogleCalendars(deletedUserId);

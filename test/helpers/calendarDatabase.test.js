@@ -175,6 +175,9 @@ test("synced mobile links resolve to Google instances without losing link metada
   assert.equal(db.getCalendarEventById(mobileLink(id)).id, id);
   assert.equal(db.getCalendarEventById(mobileLink("other")), null);
   assert.equal(db.getCalendarEventById("{broken"), null);
+  db.upsertCalendarEvents([restEvent("microsoft", "ms", id)]);
+  assert.equal(db.getOwnNoteByCalendarEventId(id, { provider: "google" }).id, note.id);
+  assert.equal(db.getOwnNoteByCalendarEventId(id, { provider: "microsoft" }), null);
   db.removeStaleCalendarEvents("google", "cal", []);
   assert.equal(db.getCalendarEventById(mobileLink(id)).attendees_omitted, 1);
   assert.equal(db.getCalendarEventById(next), null);
