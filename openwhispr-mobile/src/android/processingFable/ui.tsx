@@ -287,11 +287,14 @@ export function SlideIn({
   const reserved = Math.max(200, top + bottom + 64 + 26 * fontScale + 48);
   const value = useRef(new Animated.Value(1)).current;
   const first = useRef(true);
+  const scroll = useRef<ScrollView>(null);
   useEffect(() => {
     if (first.current) {
       first.current = false;
       return;
     }
+    // Both pages of a sheet share this scroll view, so a new page starts at its top.
+    scroll.current?.scrollTo({ y: 0, animated: false });
     if (reduceMotion) return;
     value.setValue(0);
     Animated.timing(value, {
@@ -316,13 +319,16 @@ export function SlideIn({
       }}
     >
       <ScrollView
+        ref={scroll}
         style={{
-          maxHeight: Math.max(240, height - reserved),
+          // Never taller than the old cap, which a split-screen window under 440 dp would pass.
+          maxHeight: Math.min(height - 200, Math.max(240, height - reserved)),
           marginHorizontal: -16,
           marginVertical: -8,
         }}
         contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 8, gap: 16 }}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
         {children}
       </ScrollView>
