@@ -2909,7 +2909,7 @@
             "rebootTitle": "If reloading didn't help, reboot",
             "rebootDesc": "On some distros, udev changes only apply after a full reboot. Restart your computer and come back to re-check.",
             "step1Title": "Create a udev rule",
-            "step1Desc": "This rule grants access to /dev/uinput for users in the input group.",
+            "step1Desc": "This rule grants access to /dev/uinput for pasting.",
             "step2Title": "Reload udev rules",
             "step2Desc": "Apply the new rule without rebooting."
           },

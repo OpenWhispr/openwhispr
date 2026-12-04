@@ -97,11 +97,10 @@ async function ensureYdotool() {
   const daemonRunning = isYdotooldRunning();
   const hasService = serviceFileExists();
   const hasUinput = isUinputAccessible();
-  const hasGroup = userInInputGroup();
 
   log.debug(
     "ydotool check",
-    { hasYdotool, hasYdotoold, daemonRunning, hasService, hasUinput, hasGroup },
+    { hasYdotool, hasYdotoold, daemonRunning, hasService, hasUinput },
     "clipboard"
   );
 
@@ -143,11 +142,6 @@ async function ensureYdotool() {
   if (!hasUinput) {
     missing.push(
       '- /dev/uinput is not accessible. Add a udev rule:\n  echo \'KERNEL=="uinput", GROUP="input", MODE="0660", TAG+="uaccess"\' | sudo tee /etc/udev/rules.d/70-uinput.rules\n  sudo udevadm control --reload-rules && sudo udevadm trigger /dev/uinput'
-    );
-  }
-  if (!hasGroup) {
-    missing.push(
-      "- Your user is not in the 'input' group. Run: sudo usermod -aG input $USER\n  (requires logout/login to take effect)"
     );
   }
   if (hasYdotoold && !hasService) {
