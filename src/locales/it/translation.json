@@ -5724,8 +5724,7 @@
           "unknown": "Impossibile confermare le modifiche. Controlla {{destination}} in Salesforce prima di riprovare."
         },
         "savedLabel": "Salvato"
-      },
-      "sendsAs": "Verrà inviato così"
+      }
     },
     "policyOff": "La tua organizzazione ha disattivato i connettori.",
     "email": {

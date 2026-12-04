@@ -1,6 +1,6 @@
 // Run with: npx electron test/native/approvalEditing.cjs
 // A synthetic DOM cannot reproduce Chromium's editing history or caret movement.
-const { app, BrowserWindow } = require("electron");
+const { app, BrowserWindow, clipboard } = require("electron");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -99,9 +99,14 @@ async function check() {
   await undo();
 
   await focus("[data-approval-field=subject]");
-  await contents.insertText("Co\u00adoperation\u2028meeting");
+  // A paste is cleaned as it lands, so the field shows what Send sends.
+  clipboard.writeText("Co\u00adoperation\u2028meeting");
+  contents.paste();
+  await run(
+    "new Promise((resolve) => (function wait() { field.value === 'Recap' ? setTimeout(wait, 10) : resolve(); })())"
+  );
   assert.equal((await draft()).subject, "Cooperation meeting");
-  assert.ok(await run('document.body.innerText.includes("Cooperation meeting")'));
+  assert.equal(await run("field.value"), "Cooperation meeting");
   await undo();
   assert.equal((await draft()).subject, "Recap");
   await redo();

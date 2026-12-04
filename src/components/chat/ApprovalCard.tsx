@@ -27,7 +27,7 @@ import {
   salesforceOutcomeKey,
 } from "../../utils/salesforceApprovalFields";
 import { SalesforceApprovalFields } from "./SalesforceApprovalFields";
-import { describedBy, useApprovalText } from "./useApprovalText";
+import { useApprovalText } from "./useApprovalText";
 import { singleLine, withoutHiddenCharacters } from "../../helpers/connectors/outgoingText";
 import { EmailApprovalFields } from "./EmailApprovalFields";
 import { IssueApprovalFields } from "./IssueApprovalFields";
@@ -67,19 +67,16 @@ function BodyField({
     preserveText ? (text) => text : withoutHiddenCharacters
   );
   return editing ? (
-    <>
-      <textarea
-        data-approval-field="body"
-        aria-label={label}
-        {...(invalidBecause ? { "aria-invalid": true } : {})}
-        {...describedBy(invalidBecause, body.describedBy)}
-        dir="auto"
-        value={body.value}
-        onChange={body.onChange}
-        className={INLINE_TEXT_FIELD}
-      />
-      {body.preview}
-    </>
+    <textarea
+      data-approval-field="body"
+      aria-label={label}
+      {...(invalidBecause ? { "aria-invalid": true, "aria-describedby": invalidBecause } : {})}
+      dir="auto"
+      value={body.value}
+      onChange={body.onChange}
+      onPaste={body.onPaste}
+      className={INLINE_TEXT_FIELD}
+    />
   ) : (
     <p
       className="whitespace-pre-wrap break-words leading-6 text-foreground agent:leading-snug"
@@ -291,17 +288,16 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
           <input
             aria-label={t("connectors.approval.titleLabel")}
             className={INLINE_TITLE_FIELD}
-            {...describedBy(title.describedBy)}
             dir="auto"
             value={title.value}
             onChange={title.onChange}
+            onPaste={title.onPaste}
           />
         ) : (
           <p className="mb-1 font-medium" dir="auto">
             {draft.title}
           </p>
         ))}
-      {title.preview}
       <BodyField
         preserveText={entry.connectorId === "salesforce"}
         value={body}

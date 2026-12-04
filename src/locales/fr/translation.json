@@ -6090,8 +6090,7 @@
           "unknown": "Impossible de confirmer les modifications. Vérifiez {{destination}} dans Salesforce avant de réessayer."
         },
         "savedLabel": "Enregistré"
-      },
-      "sendsAs": "Sera envoyé ainsi"
+      }
     },
     "policyOff": "Votre organisation a désactivé les connecteurs.",
     "email": {

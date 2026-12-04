@@ -1,7 +1,7 @@
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { recipientLabel, RIGHT_TO_LEFT } from "../../helpers/connectors/emailCompose";
-import { describedBy, useApprovalText } from "./useApprovalText";
+import { useApprovalText } from "./useApprovalText";
 import { singleLineOutgoingText } from "../../helpers/connectors/outgoingText";
 import {
   addressEditorText,
@@ -238,15 +238,14 @@ function EmailFieldsEditor({
           aria-label={t("connectors.approval.email.subjectLabel")}
           data-approval-field="subject"
           {...validity(invalid.subject)}
-          {...describedBy(invalid.subject && problemsId, subject.describedBy)}
           type="text"
           className={cn(INLINE_FIELD, "font-medium")}
           dir="auto"
           value={subject.value}
           onChange={subject.onChange}
+          onPaste={subject.onPaste}
         />
       </HeaderRow>
-      {subject.preview}
     </>
   );
 }

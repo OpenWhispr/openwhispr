@@ -201,110 +201,74 @@ test("RTL recipients stay in separate bidi paragraphs in both editable address l
   assert.deepEqual(patches.at(-1), { cc: [idn, number, "dana@example.com"] });
 });
 
-test("a line break in Subject becomes a space in the outgoing preview", async (t) => {
+test("a line break in Subject becomes a space in what Send sends", async (t) => {
   const { container, patches } = await mountEditor(t);
 
   await React.act(async () =>
     type(field(container, "subjectLabel"), "Q3\r\nBcc: evil@attacker.test")
   );
   assert.deepEqual(patches.at(-1), { subject: "Q3 Bcc: evil@attacker.test" });
-  assert.ok(container.textContent.includes("Q3 Bcc: evil@attacker.test"));
-  assert.ok(container.textContent.includes("connectors.approval.sendsAs"));
-  // The field is described by the preview, and its label is a live region.
-  const subject = field(container, "subjectLabel");
-  const previewId = subject.getAttribute("aria-describedby");
-  assert.ok(previewId);
-  const preview = findElement(container, (element) => element.getAttribute?.("id") === previewId);
-  assert.ok(preview.textContent.includes("Q3 Bcc: evil@attacker.test"));
-  const status = findElement(container, (element) => element.getAttribute?.("role") === "status");
-  assert.equal(status.textContent, "connectors.approval.sendsAs");
 });
 
-test("characters that draw nothing are dropped without a preview, since the field looks the same", async (t) => {
+test("typed characters that draw nothing are dropped from what Send sends, and the field keeps its text", async (t) => {
   const { container, patches } = await mountEditor(t);
   const subject = field(container, "subjectLabel");
-  const status = findElement(container, (element) => element.getAttribute?.("role") === "status");
-  assert.ok(status, "the live region is mounted before anything is announced");
 
   await React.act(async () => type(subject, "Hello\u200b team\u00ad\u2060"));
   assert.deepEqual(patches.at(-1), { subject: "Hello team" });
   assert.equal(subject.value, "Hello\u200b team\u00ad\u2060");
-  assert.equal(container.textContent.includes("connectors.approval.sendsAs"), false);
-  assert.equal(subject.getAttribute("aria-describedby"), null);
-  assert.equal(status.textContent, "");
 });
 
-test("a direction mark dropped from right-to-left text shows the preview, since order can change", async (t) => {
+test("pasted text is cleaned as it is pasted, so the field shows what Send sends", async (t) => {
   const { container, patches } = await mountEditor(t);
   const subject = field(container, "subjectLabel");
-  await React.act(async () => type(subject, "\u05E9\u05DC\u05D5\u05DD \u200eC++"));
-  assert.deepEqual(patches.at(-1), { subject: "\u05E9\u05DC\u05D5\u05DD C++" });
-  assert.ok(container.textContent.includes("connectors.approval.sendsAs"));
-  assert.ok(subject.getAttribute("aria-describedby"));
+  // Like Chromium: insertText replaces the selection.
+  subject.ownerDocument.execCommand = (command, _, text) => {
+    assert.equal(command, "insertText");
+    const { value, selectionStart, selectionEnd } = subject;
+    type(subject, value.slice(0, selectionStart) + text + value.slice(selectionEnd));
+    return true;
+  };
+  const paste = (text) => ({
+    type: "paste",
+    bubbles: true,
+    cancelBubble: false,
+    clipboardData: { getData: (format) => (format === "text/plain" ? text : "") },
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    stopPropagation() {
+      this.cancelBubble = true;
+    },
+  });
+
+  subject.selectionStart = 0;
+  subject.selectionEnd = subject.value.length;
+  const hidden = paste("abc\u202edef\r\nBcc: x");
+  await React.act(async () => subject.dispatchEvent(hidden));
+  assert.equal(hidden.defaultPrevented, true);
+  assert.equal(subject.value, "abcdef Bcc: x");
+  assert.deepEqual(patches.at(-1), { subject: "abcdef Bcc: x" });
+
+  // A mark is judged beside the text it lands next to: a Hebrew date keeps its
+  // right-to-left mark, though the pasted piece alone would lose it.
+  await React.act(async () => type(subject, "\u05EA\u05D0\u05E8\u05D9\u05DA 12"));
+  subject.selectionStart = subject.selectionEnd = subject.value.length;
+  const date = paste("\u200f/05\u200b");
+  await React.act(async () => subject.dispatchEvent(date));
+  assert.equal(date.defaultPrevented, true);
+  assert.equal(subject.value, "\u05EA\u05D0\u05E8\u05D9\u05DA 12\u200f/05");
+
+  // Clean text keeps the browser's own paste.
+  subject.selectionStart = 0;
+  subject.selectionEnd = subject.value.length;
+  const clean = paste("Q3 plan");
+  await React.act(async () => subject.dispatchEvent(clean));
+  assert.equal(clean.defaultPrevented, undefined);
 });
 
 test("Cc stays out of the way unless the email has one", async (t) => {
   const { container } = await mountEditor(t, FIELDS, { showCc: false });
   assert.ok(field(container, "toLabel"));
   assert.equal(field(container, "ccLabel"), null);
-});
-
-test("a dropped bidi override shows the preview in any script, since it reorders the field", async (t) => {
-  const { container, patches } = await mountEditor(t);
-  const subject = field(container, "subjectLabel");
-  await React.act(async () => type(subject, "abc‮def"));
-  assert.deepEqual(patches.at(-1), { subject: "abcdef" });
-  assert.ok(container.textContent.includes("connectors.approval.sendsAs"));
-  assert.ok(subject.getAttribute("aria-describedby"));
-
-  await React.act(async () => type(subject, "Q3 ⁧plan⁩"));
-  assert.deepEqual(patches.at(-1), { subject: "Q3 plan" });
-  assert.ok(container.textContent.includes("connectors.approval.sendsAs"));
-});
-
-test("while nothing previews, the live region is the only element and takes no layout slot", async (t) => {
-  installBrowserGlobals(t);
-  const vite = await createRendererServer(t, {
-    cachePrefix: "openwhispr-email-fields-test-",
-    noExternal: ["react-i18next"],
-    mockModules: {
-      "react-i18next": `export const useTranslation = () => ({ t: (key) => key });`,
-    },
-  });
-  const { EmailApprovalFields } = await vite.ssrLoadModule(
-    "/components/chat/EmailApprovalFields.tsx"
-  );
-  const { IssueApprovalFields } = await vite.ssrLoadModule(
-    "/components/chat/IssueApprovalFields.tsx"
-  );
-  const statuses = (markup) => markup.match(/<p[^>]*role="status"[^>]*>/g) ?? [];
-  const editing = { editing: true, problem: null, problemsId: "p", onChange() {} };
-
-  const email = renderToStaticMarkup(
-    React.createElement(EmailApprovalFields, { ...VIEW, ...editing, fields: FIELDS })
-  );
-  assert.deepEqual(statuses(email), ['<p role="status" class="sr-only">']);
-  assert.doesNotMatch(email, /my-1 min-w-0/);
-
-  const issue = renderToStaticMarkup(
-    React.createElement(IssueApprovalFields, {
-      ...editing,
-      verb: "issue",
-      fields: { title: "Bug", body: "Steps" },
-    })
-  );
-  assert.equal(statuses(issue).length, 2);
-  // Between the title and the body sits only the out-of-flow live region.
-  assert.match(issue, /<input[^>]*><p role="status" class="sr-only"><\/p><textarea/);
-
-  // A comment has no title, so no title preview or second live region.
-  const comment = renderToStaticMarkup(
-    React.createElement(IssueApprovalFields, {
-      ...editing,
-      verb: "comment",
-      fields: { title: "", body: "Thanks" },
-    })
-  );
-  assert.equal(statuses(comment).length, 1);
-  assert.match(comment, /^<div class="space-y-2"><textarea/);
 });

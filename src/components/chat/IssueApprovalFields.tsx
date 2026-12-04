@@ -1,6 +1,6 @@
 import { useId, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { describedBy, useApprovalText } from "./useApprovalText";
+import { useApprovalText } from "./useApprovalText";
 import {
   singleLineOutgoingText,
   withoutHiddenCharacters,
@@ -39,7 +39,6 @@ function IssueFieldsLayout({
 }: IssueFieldsLayoutProps): ReactElement {
   const { t } = useTranslation();
   const hasTitle = verb === "issue";
-  // A comment has no title: no field, so no preview or live region either.
   const title = useApprovalText(
     editing && hasTitle ? fields.title : undefined,
     (title) => onChange({ title }),
@@ -55,12 +54,14 @@ function IssueFieldsLayout({
   // Both fields are described by the live notes (who Send notifies), and an
   // invalid one by what blocks Send too.
   const description = (
-    isInvalid: boolean,
-    previewId: string | undefined
-  ): { "aria-invalid"?: true; "aria-describedby"?: string } => ({
-    ...(isInvalid ? { "aria-invalid": true } : {}),
-    ...describedBy(isInvalid && problemsId, notesId, previewId),
-  });
+    isInvalid: boolean
+  ): { "aria-invalid"?: true; "aria-describedby"?: string } => {
+    const describedBy = [isInvalid ? problemsId : null, notesId].filter(Boolean).join(" ");
+    return {
+      ...(isInvalid ? { "aria-invalid": true } : {}),
+      ...(describedBy ? { "aria-describedby": describedBy } : {}),
+    };
+  };
 
   if (!editing) {
     return (
@@ -82,26 +83,26 @@ function IssueFieldsLayout({
       {hasTitle && (
         <input
           aria-label={t("connectors.approval.issue.titleLabel")}
-          {...description(titleInvalid, title.describedBy)}
+          {...description(titleInvalid)}
           type="text"
           className={INLINE_TITLE_FIELD}
           dir="auto"
           value={title.value}
           onChange={title.onChange}
+          onPaste={title.onPaste}
         />
       )}
-      {title.preview}
       <textarea
         aria-label={t(
           hasTitle ? "connectors.approval.issue.bodyLabel" : "connectors.approval.comment.bodyLabel"
         )}
-        {...description(bodyInvalid, body.describedBy)}
+        {...description(bodyInvalid)}
         className={INLINE_TEXT_FIELD}
         dir="auto"
         value={body.value}
         onChange={body.onChange}
+        onPaste={body.onPaste}
       />
-      {body.preview}
     </div>
   );
 }

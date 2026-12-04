@@ -5730,8 +5730,7 @@
           "unknown": "Não foi possível confirmar as alterações. Verifique {{destination}} no Salesforce antes de tentar novamente."
         },
         "savedLabel": "Salvo"
-      },
-      "sendsAs": "Será enviado assim"
+      }
     },
     "policyOff": "Sua organização desativou os conectores.",
     "email": {
