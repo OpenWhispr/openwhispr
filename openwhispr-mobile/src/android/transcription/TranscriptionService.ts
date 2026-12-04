@@ -1204,8 +1204,10 @@ export class TranscriptionService {
       case 'byok': {
         const { resolveMobileProviderRoute } =
           require('@/lib/inferenceRouting') as typeof import('@/lib/inferenceRouting');
+        // Metro loads ProviderExecution.android.ts here; typed as that, since it takes
+        // `speakerTurns` and returns the provider's `turns`.
         const { transcribeWithProvider } =
-          require('@/services/providers/ProviderExecution') as typeof import('@/services/providers/ProviderExecution');
+          require('@/services/providers/ProviderExecution') as typeof import('@/services/providers/ProviderExecution.android');
         const scope = request.requestContext === 'file' ? 'upload' : 'dictation';
         // Local Mode keeps dictation on this iPhone, but an upload goes to the provider saved for
         // uploads.
@@ -1286,6 +1288,8 @@ export class TranscriptionService {
           language,
           prompt: prompt || undefined,
           routeSnapshot,
+          // Try again on a key meeting: the provider's speakers keep the transcript's labels.
+          speakerTurns: request.purpose === 'meeting' && request.requestContext === 'file',
           ...transcriptionLifecycle.signalOptions(request),
         }).catch((error: unknown) => {
           // Silence leaves nothing to recover, and every caller discards the audio.
