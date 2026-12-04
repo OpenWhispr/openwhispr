@@ -113,8 +113,9 @@ const EXPECTED_NATIVE_FIELD_DIRECTIONS = {
   // An answer card's title and message: prose in any script.
   "src/components/chat/ApprovalCard.tsx": ["auto", "auto"],
   "src/components/chat/ChatInput.tsx": ["auto"],
-  // To, Cc, Subject: people's names and prose in any script.
-  "src/components/chat/EmailApprovalFields.tsx": ["auto", "auto", "auto"],
+  // To and Cc share one LTR address editor. Lists containing RTL text
+  // put each recipient on its own line. The subject is prose in any script.
+  "src/components/chat/EmailApprovalFields.tsx": ["ltr", "auto"],
   // Title and description, or a comment: prose in any script.
   "src/components/chat/IssueApprovalFields.tsx": ["auto", "auto"],
   // An API key, always LTR; a typed answer in any script.

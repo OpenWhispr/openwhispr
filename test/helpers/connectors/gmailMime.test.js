@@ -220,6 +220,20 @@ test("addresses must be bare and valid: names, hidden characters and lists are r
   }
 });
 
+test("a mixed-direction From address can still send to valid recipients, while mixed-direction recipients stay refused", async () => {
+  const { buildRawMessage } = await load();
+  const mixed = "\u05D3\u05E0\u05D9@example.com";
+  const sent = buildRawMessage({ ...BASE, from: mixed });
+  assert.equal(sent.ok, true);
+  assert.ok(splitMessage(sent.raw).headers.includes(`From: ${mixed}`));
+
+  for (const attempt of [{ to: [mixed] }, { cc: [mixed] }]) {
+    const refused = buildRawMessage({ ...BASE, ...attempt });
+    assert.equal(refused.ok, false, JSON.stringify(attempt));
+    assert.equal(refused.errorCode, "invalid_recipients", JSON.stringify(attempt));
+  }
+});
+
 // Task 6 controller ruling: the CR/LF check (LINE_BREAK) only catches \r and
 // \n. Any other C0 control character in an address must still be kept out of
 // the header line verbatim — here it's caught by isValidEmailAddress's
