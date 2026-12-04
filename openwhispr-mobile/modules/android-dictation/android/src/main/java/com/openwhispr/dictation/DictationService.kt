@@ -121,6 +121,8 @@ class DictationService : Service() {
   private var shownLogged: Boolean? = null
   private val maximumRecording = Runnable { if (state == BubbleState.LISTENING) { why = "cap_5m"; finish(false) } }
   private val unhide = Runnable { unhide() }
+  /** A resting own-key take the person never came back for goes, as any other failed take does. */
+  private val keyTakeExpired = Runnable { if (keyTakeResting) { why = "key_take_expired"; dismiss() } }
   private val idleShrink = Runnable { idle = true; updateShrink() }
   private val stillWriting = Runnable { if (state == BubbleState.PROCESSING) showTab(StatusMessage.STILL_WRITING) }
   /** The tick has eased back to the icon: only now may the Ready bubble shrink (Josh, 20 Nov). */
@@ -302,7 +304,13 @@ class DictationService : Service() {
       if (state == BubbleState.PROCESSING) { deliver("onCancel"); setState(BubbleState.READY) }
       // Dismiss, so a recording the bubble parked for Retry is deleted rather than left behind; a take
       // the person's own key refused waits while they fix the key.
-      if (state == BubbleState.RETRY) { if (keyTake != null) { keyTakeResting = true; offerKeyTake = true } else dismiss() }
+      if (state == BubbleState.RETRY) {
+        if (keyTake == null) dismiss()
+        else {
+          keyTakeResting = true; offerKeyTake = true
+          handler.removeCallbacks(keyTakeExpired); handler.postDelayed(keyTakeExpired, BubblePolicy.KEY_TAKE_REST_MS)
+        }
+      }
       if (state == BubbleState.RECOVER) setState(BubbleState.READY)
       // Home shows the saved text, so it has been seen.
       if (unseen) { unseen = false; face?.unseen = false }
@@ -321,10 +329,14 @@ class DictationService : Service() {
           else -> "policy"
         })
     }
-    // Offered in a text box outside the app, so Retry types into the box the person is in.
-    if (offerKeyTake && !appVisible && typing && state == BubbleState.RETRY) {
+    // Offered in a text box outside the app, so Retry types into the box the person is in. Without
+    // typing access there is no box to wait for: offered as soon as the app is left.
+    if (offerKeyTake && !appVisible && (typing || InsertionService.instance == null) && state == BubbleState.RETRY) {
       offerKeyTake = false
-      handler.post { val message = keyTake; if (message != null && state == BubbleState.RETRY && !appVisible) showTab(message, again = true) }
+      handler.post {
+        val message = keyTake
+        if (message != null && state == BubbleState.RETRY && !appVisible && root?.visibility == View.VISIBLE) showTab(message, again = true)
+      }
     }
     if (!visible && dragging) endDrag()
     if (!visible) { closeMenu(); if (tab.showing) tab.hide(false); learnedTab?.hide(false) }
@@ -568,7 +580,7 @@ class DictationService : Service() {
     // A new dictation takes the bubble's place; the learned tab goes at once.
     if (value != BubbleState.READY) learnedTab?.hide(false)
     state = value
-    if (value != BubbleState.RETRY) { keyTake = null; keyTakeResting = false; offerKeyTake = false }
+    if (value != BubbleState.RETRY) { keyTake = null; keyTakeResting = false; offerKeyTake = false; handler.removeCallbacks(keyTakeExpired) }
     if (value != BubbleState.PROCESSING && tab.showing && previous == BubbleState.PROCESSING && !offering(value)) tab.hide()
     when (value) {
       BubbleState.LISTENING -> { tab.hide(); face?.badge = mode; face?.show(BubbleFace.Look.LISTENING); popCancel() }
@@ -668,7 +680,7 @@ class DictationService : Service() {
   private fun fail(message: StatusMessage) {
     why = message.wire
     keyTake = message.takeIf { BubbleMenuPolicy.waitsForKey(it) }
-    keyTakeResting = false; offerKeyTake = false
+    keyTakeResting = false; offerKeyTake = false; handler.removeCallbacks(keyTakeExpired)
     setState(BubbleState.RETRY)
     face?.shake(dp(4f))
     face?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)

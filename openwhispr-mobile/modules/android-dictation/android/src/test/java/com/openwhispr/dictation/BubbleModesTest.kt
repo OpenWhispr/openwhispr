@@ -102,6 +102,10 @@ class BubbleModesTest {
     assertEquals(15 * 60 * 1000L, BubblePolicy.HIDE_FOR_MS)
   }
 
+  @Test fun `a take the person's own key refused rests 15 minutes after their last visit to the app`() {
+    assertEquals(15 * 60 * 1000L, BubblePolicy.KEY_TAKE_REST_MS)
+  }
+
   @Test fun `the menu follows the bubble's size, within readable bounds`() {
     assertEquals(1f, BubbleMenuPolicy.menuScale(1f), 0f)
     assertEquals(1.125f, BubbleMenuPolicy.menuScale(1.125f), 0f)

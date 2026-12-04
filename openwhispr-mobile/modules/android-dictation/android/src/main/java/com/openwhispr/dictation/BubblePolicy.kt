@@ -34,6 +34,8 @@ data class BubbleAppearance(
 object BubblePolicy {
   /** Dragging the bubble onto ✕ hides it for 15 minutes. */
   const val HIDE_FOR_MS = 15 * 60 * 1000L
+  /** How long a take the person's own key refused rests after their last visit to the app. */
+  const val KEY_TAKE_REST_MS = 15 * 60 * 1000L
   const val IDLE_SHRINK_MS = 5000L
 
   /**
