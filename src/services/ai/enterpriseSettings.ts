@@ -12,13 +12,16 @@ import {
 } from "../../stores/enterpriseIdentityStore";
 
 const ENTERPRISE_SECRET_KEYS: Record<string, readonly string[]> = {
-  anthropic: ["anthropicApiKey"],
   bedrock: ["bedrockAccessKeyId", "bedrockSecretAccessKey", "bedrockSessionToken"],
   azure: ["azureApiKey"],
   vertex: ["vertexApiKey"],
 };
 
-export async function waitForEnterpriseSecretPublication(provider: string): Promise<void> {
+export async function waitForEnterpriseSecretPublication(
+  provider: string,
+  settings?: EnterpriseCallSettings
+): Promise<void> {
+  if (settings?.managedContext) return;
   const wait = settingsStore.waitForSecretPublication as
     ((storeKey: string) => Promise<void>) | undefined;
   const keys = ENTERPRISE_SECRET_KEYS[provider];

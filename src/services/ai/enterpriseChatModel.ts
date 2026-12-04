@@ -87,8 +87,8 @@ export function createEnterpriseChatModel(
       }
 
       options.abortSignal?.throwIfAborted();
-      await waitForEnterpriseSecretPublication(provider);
       const config = settingsForStep();
+      await waitForEnterpriseSecretPublication(provider, config);
       const streamId = crypto.randomUUID();
       let removeAbortListener: (() => void) | undefined;
       let unsubscribe: (() => void) | undefined;

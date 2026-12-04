@@ -4635,6 +4635,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       });
       unsubscribePolicy = usePolicyStore.subscribe(stopIfDisallowed);
       stopIfDisallowed();
+      if (!managedResolution && route.provider === "sarvam") {
+        await settingsStoreModule.waitForSecretPublication?.("sarvamApiKey");
+      }
       const apiKey =
         managedResolution || route.provider === "sarvam" ? null : await this.getAPIKey();
       throwIfRecordingCancelled(wasCancelled);

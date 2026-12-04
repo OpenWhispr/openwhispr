@@ -27,7 +27,6 @@ export const enterpriseProvider: InferenceProvider = {
       throw new Error(`Unsupported enterprise provider: ${provider}`);
     }
     const enterpriseId = provider as EnterpriseTextProvider;
-    await waitForEnterpriseSecretPublication(enterpriseId);
 
     logger.logReasoning("ENTERPRISE_START", { provider: enterpriseId, model, agentName });
 
@@ -37,6 +36,12 @@ export const enterpriseProvider: InferenceProvider = {
       provider === "anthropic"
         ? getCloudModel(model, "anthropic")?.supportsTemperature === true
         : getOpenAiApiConfig(model).supportsTemperature;
+
+    const callSettings = getEnterpriseCallSettings(
+      enterpriseId,
+      config.inferenceScope || "dictationCleanup"
+    );
+    await waitForEnterpriseSecretPublication(enterpriseId, callSettings);
 
     const startTime = Date.now();
     const signal = requestSignal(config.requestId);
@@ -51,7 +56,7 @@ export const enterpriseProvider: InferenceProvider = {
         provider: enterpriseId,
         supportsTemperature,
         timeoutMs: getLlmRequestTimeoutSeconds({ scope: config.inferenceScope }) * 1000,
-        ...getEnterpriseCallSettings(enterpriseId, config.inferenceScope || "dictationCleanup"),
+        ...callSettings,
       });
     } finally {
       signal?.removeEventListener("abort", cancel);

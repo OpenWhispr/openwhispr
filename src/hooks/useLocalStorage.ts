@@ -21,30 +21,35 @@ export function useLocalStorage<T>(
   const serialize = options?.serialize || JSON.stringify;
   const deserialize = options?.deserialize || JSON.parse;
 
-  const [value, setStored] = useState<T>(() => readStoredValue(key, defaultValue, deserialize));
+  const [state, setState] = useState<{ key: string; value: T }>(() => ({
+    key,
+    value: readStoredValue(key, defaultValue, deserialize),
+  }));
+
+  const isKeyChange = state.key !== key;
+  const value = isKeyChange ? readStoredValue(key, defaultValue, deserialize) : state.value;
 
   // Callers put these setters in Effect dependency arrays (e.g. usePermissions.ts),
   // so their identity must stay stable across renders while still reading the latest
   // value, serializer, and default via refs.
   const current = useRef(value);
   const serializeRef = useRef(serialize);
-  const deserializeRef = useRef(deserialize);
   const defaultValueRef = useRef(defaultValue);
   serializeRef.current = serialize;
-  deserializeRef.current = deserialize;
   defaultValueRef.current = defaultValue;
 
   const activeKeyRef = useRef(key);
   const mutatedKeyRef = useRef<string | null>(null);
+  if (activeKeyRef.current !== key) {
+    activeKeyRef.current = key;
+    current.current = value;
+    mutatedKeyRef.current = null;
+  }
 
   // Direct preference readers need missing defaults, but an abandoned render must not write them.
   useEffect(() => {
-    if (activeKeyRef.current !== key) {
-      activeKeyRef.current = key;
-      mutatedKeyRef.current = null;
-      const next = readStoredValue(key, defaultValueRef.current, deserializeRef.current);
-      current.current = next;
-      setStored(() => next);
+    if (state.key !== key) {
+      setState({ key, value: current.current });
     }
     if (mutatedKeyRef.current === key) return;
     try {
@@ -55,6 +60,7 @@ export function useLocalStorage<T>(
     } catch {
       // Default persistence is best effort, as before.
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
   const setValue = useCallback(
@@ -64,8 +70,7 @@ export function useLocalStorage<T>(
         localStorage.setItem(key, serializeRef.current(valueToStore));
         mutatedKeyRef.current = key;
         current.current = valueToStore;
-        // Updater form, so a function-typed T is stored rather than called.
-        setStored(() => valueToStore);
+        setState({ key, value: valueToStore });
       } catch (error) {
         console.error(`Error setting localStorage key "${key}":`, error);
       }
@@ -79,8 +84,7 @@ export function useLocalStorage<T>(
       mutatedKeyRef.current = key;
       const fallback = defaultValueRef.current;
       current.current = fallback;
-      // Updater form, so a function-typed T is stored rather than called.
-      setStored(() => fallback);
+      setState({ key, value: fallback });
     } catch (error) {
       console.error(`Error removing localStorage key "${key}":`, error);
     }

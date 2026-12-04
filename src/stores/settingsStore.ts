@@ -1777,21 +1777,26 @@ type SecretProvider = keyof typeof SECRET_IPC_SAVERS;
 const secretWriteVersions: Record<string, number> = {};
 
 const secretGetters: Record<string, keyof Window["electronAPI"]> = {};
-const secretSaveRequests: Record<string, Promise<boolean> | undefined> = {};
+type SecretSaveOutcome = { published: boolean; persisted: boolean };
+const secretSaveRequests: Record<string, Promise<SecretSaveOutcome> | undefined> = {};
 
-async function saveSecret(provider: SecretProvider, key: string): Promise<boolean> {
-  if (!isBrowser) return false;
+async function saveSecret(provider: SecretProvider, key: string): Promise<SecretSaveOutcome> {
+  if (!isBrowser) return { published: false, persisted: false };
   try {
     const save = window.electronAPI?.[SECRET_IPC_SAVERS[provider]] as
       ((key: string) => Promise<{ success?: boolean; code?: string }>) | undefined;
     const result = await save?.(key);
-    if (!result?.success) logger.warn("Failed to persist secret", { provider }, "settings");
+    const persisted = result?.success === true;
+    if (!persisted) logger.warn("Failed to persist secret", { provider }, "settings");
     // A disk failure still acknowledges current main-process memory; a failed
     // IPC publication must not let inference silently fall back to an old key.
-    return result?.success === true || result?.code === "SECRET_PERSIST_FAILED";
+    return {
+      published: persisted || result?.code === "SECRET_PERSIST_FAILED",
+      persisted,
+    };
   } catch {
     logger.warn("Failed to publish secret", { provider }, "settings");
-    return false;
+    return { published: false, persisted: false };
   }
 }
 
@@ -1799,7 +1804,7 @@ async function saveSecret(provider: SecretProvider, key: string): Promise<boolea
 export async function waitForSecretPublication(storeKey: string): Promise<void> {
   let request = secretSaveRequests[storeKey];
   while (request) {
-    const published = await request;
+    const { published } = await request;
     if (request === secretSaveRequests[storeKey]) {
       if (!published) {
         throw Object.assign(new Error("Credential publication failed"), {
@@ -4530,16 +4535,20 @@ export async function initializeSettings(): Promise<void> {
       );
 
       if (localStorage.getItem("_dictationAgentSeeded") === "key-pending") {
-        const { chatAgentCustomApiKey, setDictationAgentCustomApiKey } =
+        const { chatAgentCustomApiKey, dictationAgentCustomApiKey, setDictationAgentCustomApiKey } =
           useSettingsStore.getState();
         const chatHydrated =
           !unmigratedKeys.has("chatAgentCustomApiKey") &&
           canApplyHydratedSecret("chatAgentCustomApiKey");
         if (chatHydrated) {
-          if (chatAgentCustomApiKey && ownsSecret("dictationAgentCustomApiKey")) {
+          if (
+            chatAgentCustomApiKey &&
+            !dictationAgentCustomApiKey &&
+            ownsSecret("dictationAgentCustomApiKey")
+          ) {
             setDictationAgentCustomApiKey(chatAgentCustomApiKey);
             const seedRequest = secretSaveRequests["dictationAgentCustomApiKey"];
-            if (!seedRequest || (await seedRequest)) {
+            if (!seedRequest || (await seedRequest).persisted) {
               localStorage.setItem("_dictationAgentSeeded", "1");
             }
           } else {

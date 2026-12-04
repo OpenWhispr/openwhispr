@@ -304,12 +304,14 @@ class EnvironmentManager {
     return persist.then(
       () => {
         if (secretWriteQueues.get(envVarName) === persist) {
+          secretWriteQueues.delete(envVarName);
           failedPersistKeys.delete(envVarName);
         }
         return { success: true, version };
       },
       (error) => {
         if (secretWriteQueues.get(envVarName) === persist) {
+          secretWriteQueues.delete(envVarName);
           failedPersistKeys.add(envVarName);
         }
         debugLogger.error(

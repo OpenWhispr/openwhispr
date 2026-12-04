@@ -168,8 +168,24 @@ test("inline object defaults and inline serialize keep setters stable, respect r
   await React.act(async () => root.render(React.createElement(Owner, { storageKey: "keyA" })));
   assert.equal(storage.getItem("keyA"), null, "re-render does not undo remove()");
 
-  // Switching key dynamically re-reads the new key's stored value.
-  await React.act(async () => root.render(React.createElement(Owner, { storageKey: "keyB" })));
+  // Switching key dynamically re-reads the new key immediately without a torn first render.
+  const seenOnKeyB = [];
+  function KeyChangeObserver({ storageKey }) {
+    latest = useLocalStorage(
+      storageKey,
+      { count: 0 },
+      { serialize: (v) => JSON.stringify(v), deserialize: (s) => JSON.parse(s) }
+    );
+    if (storageKey === "keyB") seenOnKeyB.push(latest[0]);
+    return null;
+  }
+  await React.act(async () =>
+    root.render(React.createElement(KeyChangeObserver, { storageKey: "keyA" }))
+  );
+  await React.act(async () =>
+    root.render(React.createElement(KeyChangeObserver, { storageKey: "keyB" }))
+  );
+  assert.deepEqual(seenOnKeyB[0], { count: 7 }, "first render of new key sees new key's value");
   assert.deepEqual(latest[0], { count: 7 });
   await React.act(async () => latest[1]((prev) => ({ count: prev.count + 1 })));
   assert.deepEqual(latest[0], { count: 8 });

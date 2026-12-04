@@ -211,6 +211,38 @@ test("scope-key migration preserves ownership when main version is already > 0 a
   });
   await initFailingSeed();
   assert.equal(localStorage.getItem("_dictationAgentSeeded"), "key-pending");
+
+  // Disk persistence failure while seeding also keeps key-pending unlatched.
+  const diskFailApi = {
+    getChatAgentCustomKey: async () => "fake-chat-key",
+    getDictationAgentCustomKey: async () => "",
+    saveDictationAgentCustomKey: async () => ({ success: false, code: "SECRET_PERSIST_FAILED" }),
+  };
+  const { initializeSettings: initDiskFailSeed } = await load(t, diskFailApi, {
+    _dictationAgentSeeded: "key-pending",
+  });
+  await initDiskFailSeed();
+  assert.equal(localStorage.getItem("_dictationAgentSeeded"), "key-pending");
+
+  // An already-configured Voice Assistant key must never be overwritten on retry.
+  let overwriteWrites = 0;
+  const existingDictationApi = {
+    getChatAgentCustomKey: async () => "fake-chat-key",
+    getDictationAgentCustomKey: async () => "fake-existing-dictation-key",
+    saveDictationAgentCustomKey: async () => {
+      overwriteWrites++;
+      return { success: true };
+    },
+  };
+  const { useSettingsStore: existingStore, initializeSettings: initExisting } = await load(
+    t,
+    existingDictationApi,
+    { _dictationAgentSeeded: "key-pending" }
+  );
+  await initExisting();
+  assert.equal(existingStore.getState().dictationAgentCustomApiKey, "fake-existing-dictation-key");
+  assert.equal(overwriteWrites, 0);
+  assert.equal(localStorage.getItem("_dictationAgentSeeded"), "1");
 });
 
 test("header publications preserve local empty rows and apply peer edits per speech surface", async (t) => {
