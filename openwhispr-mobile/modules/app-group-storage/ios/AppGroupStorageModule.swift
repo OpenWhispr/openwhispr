@@ -101,6 +101,10 @@ public class AppGroupStorageModule: Module {
   private var hardwareKeyboardObserverTokens: [NSObjectProtocol] = []
 
   private var isObservingStopNotification: Bool = false
+  // Guards isObservingStartNotification and startRecheckGeneration across the
+  // JS thread (startNativeRecording) and main (Darwin observer / rechecks).
+  // Leaf lock: never held across UserDefaults I/O or audioPipelineLock.
+  private let darwinStartObserverLock = NSLock()
   private var isObservingStartNotification: Bool = false
   private var startRecheckGeneration: UInt64 = 0
   private var isObservingStatusNotification: Bool = false
@@ -1016,6 +1020,12 @@ public class AppGroupStorageModule: Module {
     stopMeteringTimer()
     removeDarwinStopObserver()
 
+    // Clear any start stamp written while the start observer was off and re-arm
+    // before advertising active=0 so a rapid next tap during WAV finalization
+    // queues on main instead of being missed or wiped.
+    clearPendingStartRequest()
+    addDarwinStartObserver()
+
     let engineRunning = isAudioEngineRunning() && isInputFlowing()
     setSharedRecordingState(active: false, ready: engineRunning, clearStopRequested: true, clearAudioLevel: true)
     setKeyboardStatus("transcribing")
@@ -1044,10 +1054,6 @@ public class AppGroupStorageModule: Module {
       ])
       logMarker("stopRecording.missingFileUrl", extra: "reason=\(reason)")
     }
-
-    // A request stamped while the start observer was off must not start a later clip.
-    clearPendingStartRequest()
-    addDarwinStartObserver()
 
     if engineRunning {
       setWarmMicState(isWarm: true)
@@ -1092,10 +1098,10 @@ public class AppGroupStorageModule: Module {
     let levelString = String(format: "%.3f", max(0, min(1, level)))
     defaults.set(levelString, forKey: "keyboard_audio_level")
 
-    checkStopRequest(defaults: defaults, startedAtMs: startedAtMs)
+    checkStopRequest(defaults: defaults, startedAtMs: startedAtMs, source: "metering")
   }
 
-  private func checkStopRequest(defaults: UserDefaults, startedAtMs: Int64) {
+  private func checkStopRequest(defaults: UserDefaults, startedAtMs: Int64, source: String) {
     let stopRequested = defaults.string(forKey: stopRequestedKey)
     let stopRequestedAtMsRaw = defaults.string(forKey: stopRequestedAtMsKey)
     switch DarwinStopRequest.evaluate(
@@ -1107,15 +1113,15 @@ public class AppGroupStorageModule: Module {
       return
     case .stop:
       logMarker(
-        "metering.stopRequestedObserved",
+        "\(source).stopRequestedObserved",
         extra: "stopAtMs=\(stopRequestedAtMsRaw ?? "") clipStartMs=\(startedAtMs)"
       )
-      stopRecording(reason: "metering.stopRequested")
+      stopRecording(reason: "\(source).stopRequested")
     case .stale:
       defaults.removeObject(forKey: stopRequestedKey)
       defaults.removeObject(forKey: stopRequestedAtMsKey)
       logMarker(
-        "metering.ignoredStaleStopRequest",
+        "\(source).ignoredStaleStopRequest",
         extra: "stopAtMs=\(stopRequestedAtMsRaw ?? "") clipStartMs=\(startedAtMs)"
       )
     }
@@ -1620,7 +1626,7 @@ public class AppGroupStorageModule: Module {
           module.audioStateLock.unlock()
           guard active, let defaults = UserDefaults(suiteName: module.appGroupId) else { return }
           defaults.synchronize()
-          module.checkStopRequest(defaults: defaults, startedAtMs: startedAtMs)
+          module.checkStopRequest(defaults: defaults, startedAtMs: startedAtMs, source: "darwin")
         }
       },
       AppGroupStorageModule.darwinStopNotificationName as CFString,
@@ -1683,20 +1689,23 @@ public class AppGroupStorageModule: Module {
     defaults.synchronize()
   }
 
-  /// Takes a fresh start request out of the App Group; true only when one was
-  /// waiting and is recent. Only removes the key once verified fresh so a
-  /// stale cfprefsd snapshot cannot clobber a concurrent write from the keyboard.
-  private func consumeStartRequest(_ defaults: UserDefaults) -> Bool {
+  /// Takes a fresh start request out of the App Group and returns its job id.
+  /// Only removes the stamp once both the fresh stamp and a non-empty job id
+  /// are visible so a stale cfprefsd snapshot or lagging key can retry cleanly.
+  private func consumeStartRequest(_ defaults: UserDefaults) -> String? {
     guard
       let stamp = defaults.string(forKey: startRequestedAtMsKey),
       DarwinStartRequest.isFresh(
-        stampMs: stamp, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+        stampMs: stamp, nowMs: Int64(Date().timeIntervalSince1970 * 1000)),
+      let jobId = defaults.string(forKey: recordingJobIdKey)?
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+      !jobId.isEmpty
     else {
-      return false
+      return nil
     }
     defaults.removeObject(forKey: startRequestedAtMsKey)
     defaults.synchronize()
-    return true
+    return jobId
   }
 
   // Darwin notifications carry no sender and any app can post ours, so the
@@ -1704,10 +1713,13 @@ public class AppGroupStorageModule: Module {
   // request the keyboard or hotkey stamped in the App Group, under the job id
   // it wrote there.
   private func handleDarwinStartNotification(rechecksLeft: Int, generation: UInt64) {
-    guard isObservingStartNotification && generation == startRecheckGeneration else { return }
+    darwinStartObserverLock.lock()
+    let isCurrent = isObservingStartNotification && generation == startRecheckGeneration
+    darwinStartObserverLock.unlock()
+    guard isCurrent else { return }
     guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
     defaults.synchronize()
-    guard consumeStartRequest(defaults) else {
+    guard let jobId = consumeStartRequest(defaults) else {
       if rechecksLeft > 0 {
         // The senders flush before posting, but synchronize() doesn't promise
         // this process sees another's write at once: keep looking for a while
@@ -1723,10 +1735,6 @@ public class AppGroupStorageModule: Module {
       }
       return
     }
-    guard let jobId = sharedRecordingJobId() else {
-      logMarker("darwinStartObserver.ignoredNoJobId")
-      return
-    }
     let ready = defaults.string(forKey: hotkeyJsReadyAtMsKey)?.hasPrefix("\(getpid()):") == true
     if recordingStartupGate.requestStart(
       jobId: jobId, isReady: ready,
@@ -1738,8 +1746,13 @@ public class AppGroupStorageModule: Module {
   }
 
   private func addDarwinStartObserver() {
-    guard !isObservingStartNotification else { return }
+    darwinStartObserverLock.lock()
+    guard !isObservingStartNotification else {
+      darwinStartObserverLock.unlock()
+      return
+    }
 
+    isObservingStartNotification = true
     let center = CFNotificationCenterGetDarwinNotifyCenter()
     let observer = Unmanaged.passUnretained(self).toOpaque()
 
@@ -1751,8 +1764,14 @@ public class AppGroupStorageModule: Module {
         let module = Unmanaged<AppGroupStorageModule>.fromOpaque(observer).takeUnretainedValue()
         DispatchQueue.main.async {
           module.logMarker("darwinStartObserver.received")
+          module.darwinStartObserverLock.lock()
+          guard module.isObservingStartNotification else {
+            module.darwinStartObserverLock.unlock()
+            return
+          }
           module.startRecheckGeneration &+= 1
           let generation = module.startRecheckGeneration
+          module.darwinStartObserverLock.unlock()
           module.handleDarwinStartNotification(
             rechecksLeft: DarwinStartRequest.maxRechecks,
             generation: generation)
@@ -1762,14 +1781,18 @@ public class AppGroupStorageModule: Module {
       nil,
       .deliverImmediately
     )
+    darwinStartObserverLock.unlock()
 
-    isObservingStartNotification = true
     logMarker("darwinStartObserver.added")
   }
 
   private func removeDarwinStartObserver() {
+    darwinStartObserverLock.lock()
     startRecheckGeneration &+= 1
-    guard isObservingStartNotification else { return }
+    guard isObservingStartNotification else {
+      darwinStartObserverLock.unlock()
+      return
+    }
 
     let center = CFNotificationCenterGetDarwinNotifyCenter()
     let observer = Unmanaged.passUnretained(self).toOpaque()
@@ -1782,6 +1805,7 @@ public class AppGroupStorageModule: Module {
     )
 
     isObservingStartNotification = false
+    darwinStartObserverLock.unlock()
     logMarker("darwinStartObserver.removed")
   }
 

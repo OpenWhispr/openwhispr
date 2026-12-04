@@ -81,6 +81,10 @@ final class HotkeyDictationSession {
     let started = await HotkeyDecision.waitUntil(
       timeoutMs: HotkeyDecision.warmStartTimeoutMs, nowMs: Self.nowMs, sleepMs: Self.sleepMs
     ) { self.isRecording }
+    if !started {
+      defaults.removeObject(forKey: HotkeyKeys.startRequestedAtMs)
+      defaults.synchronize()
+    }
     Self.log.info(
       "start jobId=\(jobId, privacy: .public) started=\(started, privacy: .public) latencyMs=\(Self.nowMs() - startedAt, privacy: .public)")
     return started ? jobId : nil

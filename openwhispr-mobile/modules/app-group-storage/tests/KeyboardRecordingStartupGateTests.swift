@@ -70,6 +70,10 @@ struct KeyboardRecordingStartupGateTests {
     precondition(
       DarwinStopRequest.evaluate(stopRequested: "1", stopRequestedAtMs: "0", clipStartedAtMs: clipStart) == .waitingForStamp)
     precondition(
+      DarwinStopRequest.evaluate(stopRequested: "1", stopRequestedAtMs: "abc", clipStartedAtMs: clipStart) == .waitingForStamp)
+    precondition(
+      DarwinStopRequest.evaluate(stopRequested: "1", stopRequestedAtMs: "-1", clipStartedAtMs: clipStart) == .waitingForStamp)
+    precondition(
       DarwinStopRequest.evaluate(stopRequested: "1", stopRequestedAtMs: String(clipStart - 1), clipStartedAtMs: clipStart) == .stale)
     precondition(
       DarwinStopRequest.evaluate(stopRequested: "1", stopRequestedAtMs: String(clipStart), clipStartedAtMs: clipStart) == .stop)
