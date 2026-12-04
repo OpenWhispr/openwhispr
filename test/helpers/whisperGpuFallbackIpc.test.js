@@ -68,6 +68,17 @@ test("a proven failure at dictation time is kept for the session and announced",
   assert.deepEqual(sent, ["cuda-fallback-notification"]);
 });
 
+test("a proven failure while the VRAM guard holds the GPU back is only re-read by the cards", () => {
+  const { whisperManager, handlers, synced } = setup();
+  handlers.whisperVramGuard = { isHoldingGpuBack: () => true };
+
+  whisperManager.serverManager.emit("cuda-fallback", { fallbackBackend: "cpu", proven: true });
+
+  assert.deepEqual(synced, []);
+  assert.deepEqual(whisperManager.getFailedGpuBackends(), ["cuda"]);
+  assert.deepEqual(sent, ["whisper-gpu-status-changed"]);
+});
+
 test("a proven failure in a wake re-warm is kept for the session and only re-read by the cards", () => {
   const { whisperManager, synced } = setup();
   whisperManager._rewarmInFlight = true;

@@ -271,6 +271,7 @@ const diarizationHost = (endpoint) => {
   return null;
 };
 const { createLocalCleanupPrewarm } = require("./localCleanupPrewarm");
+const { WhisperVramGuard } = require("./whisperVramGuard");
 const { resolveLocalServerNeeds, shouldStopLocalServer } = require("./localServerPolicy");
 const autoStart = require("./autoStart");
 const { getRelaunchOptions, getRelaunchWaiter } = require("./autoStartPolicy");
@@ -952,6 +953,9 @@ class IPCHandlers {
     this.databaseManager = managers.databaseManager;
     this.clipboardManager = managers.clipboardManager;
     this.whisperManager = managers.whisperManager;
+    this.whisperVramGuard = new WhisperVramGuard(this.whisperManager, {
+      onGpuStatusChanged: () => broadcastToWindows("whisper-gpu-status-changed"),
+    });
     this.parakeetManager = managers.parakeetManager;
     const localModelManager = require("./modelManagerBridge").default;
     this._initLocalModelPolicy(localModelManager);
@@ -2107,7 +2111,11 @@ class IPCHandlers {
     // WhisperManager keeps a proven backend's failure for the session only, so it
     // isn't remembered here, and a wake re-warm retries it on its own, so its CPU
     // fallback there isn't announced either: the cards only re-read. See #2265.
-    const isSilent = (proven) => proven && this.whisperManager.isRewarmingAfterWake();
+    // Nor is one while the VRAM guard holds the model off a full GPU: it takes
+    // the GPU back once there is room (#3601).
+    const isSilent = (proven) =>
+      proven &&
+      (this.whisperManager.isRewarmingAfterWake() || this.whisperVramGuard?.isHoldingGpuBack());
     serverManager.on("cuda-fallback", ({ reason, fallbackBackend, proven }) => {
       if (!proven) this._recordWhisperGpuFailure("cuda", reason);
       if (fallbackBackend !== "cpu" || isSilent(proven)) {
@@ -8444,6 +8452,10 @@ class IPCHandlers {
       // No workspace policy governs this, so it applies before the policy settles.
       const modelManager = require("./modelManagerBridge").default;
       modelManager.serverManager.setKeepResident(prefs.keepLocalModelLoaded === true);
+
+      // Opt-in, outside the policy gate too: it only unloads and reloads what runs (#3601).
+      this.whisperVramGuard.setEnabled(prefs.freeGpuMemoryUnderPressure === true);
+      this.whisperVramGuard.setDictationModel(speechEngine === "whisper" ? prefs.model : null);
 
       // A signed-in window whose workspace policy is still loading reports
       // unclamped modes, so it neither pre-warms nor stops the shared

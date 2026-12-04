@@ -5513,7 +5513,11 @@
     "blockedByWindows": "Windows hat diese Datei blockiert. Die intelligente App-Steuerung, eine Richtlinie zur Anwendungssteuerung oder Antivirensoftware kann heruntergeladene GPU-Pakete blockieren.",
     "remove": "Entfernen",
     "dismiss": "Nicht jetzt",
-    "cancel": "Abbrechen"
+    "cancel": "Abbrechen",
+    "freeUnderPressure": {
+      "label": "GPU-Speicher für andere Apps freigeben",
+      "help": "Entlädt das Modell, wenn der GPU-Speicher knapp wird, etwa während ein Spiel läuft, und lädt es wieder, sobald Platz ist oder du ein Diktat startest. Nur NVIDIA-GPUs."
+    }
   },
   "app": {
     "toasts": {

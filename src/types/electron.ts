@@ -2644,6 +2644,7 @@ declare global {
           model?: string;
           language?: string;
           keepLocalModelLoaded: boolean;
+          freeGpuMemoryUnderPressure: boolean;
           policySettled: boolean;
         }
       ) => Promise<void>;
