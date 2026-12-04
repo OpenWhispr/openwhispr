@@ -1140,11 +1140,11 @@ async function migrateCookieToBearerToken() {
 // Persist the bearer token and reload the control panel so the renderer's
 // authClient sends `Authorization: Bearer <token>` on its next request.
 async function applySessionTokenAndRefresh(token) {
-  if (!token) return;
-  if (!isLiveWindow(windowManager?.controlPanelWindow)) return;
+  if (!token) return false;
+  if (!isLiveWindow(windowManager?.controlPanelWindow)) return false;
 
   const tokenStore = require("./src/helpers/tokenStore");
-  if (!tokenStore.set(token).success) return;
+  if (!tokenStore.set(token).success) return false;
 
   const appUrl = DevServerManager.getAppUrl(true);
   if (appUrl) {
@@ -1163,13 +1163,15 @@ async function applySessionTokenAndRefresh(token) {
     });
   }
   windowManager.showControlPanel();
+  return true;
 }
 
 const oauthDeepLinkGuard = require("./src/helpers/oauthDeepLinkGuard");
 
 async function fetchSessionUser(bearerToken) {
   try {
-    const res = await net.fetch(`${resolveAuthUrl()}/api/auth/get-session`, {
+    const { getSessionUrl } = require("./src/helpers/authSessionUrl");
+    const res = await net.fetch(getSessionUrl(resolveAuthUrl()), {
       headers: { Authorization: `Bearer ${bearerToken}` },
       signal: AbortSignal.timeout(5000),
       useSessionCookies: false,
@@ -1268,7 +1270,9 @@ async function completeDesktopOAuthSignIn({ bearerToken, signedToken, state, sou
     return { accepted: false, reason: "already_consumed" };
   }
 
-  await applySessionTokenAndRefresh(rawToken);
+  if (!(await applySessionTokenAndRefresh(rawToken))) {
+    return { accepted: false, reason: "token_store_failed" };
+  }
   return { accepted: true };
 }
 
@@ -1584,11 +1588,12 @@ async function startApp() {
   });
 
   ipcMain.on("floating-icon-auto-hide-changed", (_event, enabled) => {
-    windowManager.setFloatingIconAutoHide(enabled);
-    environmentManager.saveFloatingIconAutoHide(enabled);
+    const normalized = enabled === true;
+    windowManager.setFloatingIconAutoHide(normalized);
+    environmentManager.saveFloatingIconAutoHide(normalized);
     // Relay to the floating icon window so it can react immediately
     if (windowManager.mainWindow && !windowManager.mainWindow.isDestroyed()) {
-      windowManager.mainWindow.webContents.send("floating-icon-auto-hide-changed", enabled);
+      windowManager.mainWindow.webContents.send("floating-icon-auto-hide-changed", normalized);
     }
   });
 
@@ -1598,8 +1603,11 @@ async function startApp() {
   });
 
   ipcMain.on("panel-start-position-changed", (_event, position) => {
-    windowManager.setPanelStartPosition(position);
-    environmentManager.savePanelStartPosition(position);
+    const normalized = ["bottom-right", "center", "bottom-left"].includes(position)
+      ? position
+      : "bottom-right";
+    windowManager.setPanelStartPosition(normalized);
+    environmentManager.savePanelStartPosition(normalized);
   });
 
   dockManager.init();

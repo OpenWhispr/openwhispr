@@ -5,10 +5,13 @@ const DEFAULT_AUTH_URL = "https://auth.openwhispr.com";
 const DEV_ENV_FILES = [".env.development.local", ".env.development", ".env.local", ".env"];
 
 // Better Auth adds /api/auth only when the configured base URL has no path.
+function getAuthBasePath(authUrl) {
+  return new URL(authUrl).pathname.replace(/\/+$/, "") || "/api/auth";
+}
+
 function getSessionUrl(authUrl) {
   const url = new URL(authUrl);
-  const basePath = url.pathname.replace(/\/+$/, "") || "/api/auth";
-  url.pathname = `${basePath}/get-session`;
+  url.pathname = `${getAuthBasePath(authUrl)}/get-session`;
   return url.href;
 }
 
@@ -82,6 +85,7 @@ module.exports = {
   DEFAULT_AUTH_URL,
   captureShellEnv,
   forgetRendererEnvFiles,
+  getAuthBasePath,
   getRendererAuthUrl,
   getSessionUrl,
   resolveRendererAuthUrl,

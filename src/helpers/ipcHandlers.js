@@ -41,7 +41,11 @@ const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
 const tokenStore = require("./tokenStore");
 const oauthDeepLinkGuard = require("./oauthDeepLinkGuard");
 const accountScopeBinding = require("./accountScopeBinding");
-const { getRendererAuthUrl: getRendererAuthUrlFor, getSessionUrl } = require("./authSessionUrl");
+const {
+  getAuthBasePath,
+  getRendererAuthUrl: getRendererAuthUrlFor,
+  getSessionUrl,
+} = require("./authSessionUrl");
 const affiliateLinks = require("./affiliateLinks");
 const { createNoteFilesSync } = require("./noteFilesSync");
 const { registerProductHelpIpc, remoteHelpPolicyState } = require("./productHelp");
@@ -154,6 +158,22 @@ function generationChanged(expectedGeneration) {
   return (
     expectedGeneration !== undefined && expectedGeneration !== tokenStore.getState().generation
   );
+}
+
+function normalizeCloudApiPath(rawPath) {
+  if (typeof rawPath !== "string") return "";
+  let pathname;
+  try {
+    pathname = new URL(rawPath, "https://api.example.test").pathname;
+  } catch {
+    return "";
+  }
+  try {
+    pathname = decodeURIComponent(pathname);
+  } catch {
+    // Keep the undecoded pathname when percent-encoding is malformed.
+  }
+  return pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
 }
 
 // Folder and account deletes hand main the rows of other local accounts' notes
@@ -4397,26 +4417,18 @@ class IPCHandlers {
             error: "Local account cleanup must match the signed-in account",
           };
         }
-        completedDeletion = null;
         try {
+          const fence = captureAuthFence(tokenStore, expectedGeneration);
           // cleanup-app revokes the remaining logins after this account's
           // rows are gone. Ordinary account deletion only removes them locally.
           if (options?.erasingDevice === true) {
             await this.googleCalendarManager?.revokeTokens(accountId);
-            const current = tokenStore.getState();
-            if (!current.token || current.generation !== expectedGeneration) {
-              return {
-                success: false,
-                code: "AUTH_CONTEXT_CHANGED",
-                error: "Authentication context changed during calendar cleanup",
-              };
-            }
+            fence.assertCurrent();
           }
           // Best effort; each revoke has a 5s deadline (connectorManager.js).
           // Erasing the device takes the calendar logins with it, so a grant
           // Gmail shares with a calendar is revoked too: cleanup-app runs
           // after this and finds no Gmail login left to revoke.
-          const fence = captureAuthFence(tokenStore, expectedGeneration);
           await this.connectorManager?.disconnectAll(
             { erasingDevice: options?.erasingDevice === true },
             accountId
@@ -4429,6 +4441,7 @@ class IPCHandlers {
           const result = this.databaseManager.deleteAccountData(accountId, {
             remoteDeletionConfirmed,
           });
+          if (completedDeletion?.generation === state.generation) completedDeletion = null;
           let productEventsFailure;
           try {
             this.productEvents?.purge(accountId);
@@ -4458,7 +4471,14 @@ class IPCHandlers {
           if (productEventsFailure) throw productEventsFailure;
           return { success: true, ...withoutOtherAccountsNotes(result) };
         } catch (error) {
-          return { success: false, code: "LOCAL_ACCOUNT_CLEANUP_FAILED", error: error.message };
+          return {
+            success: false,
+            code:
+              error?.code === "AUTH_CONTEXT_CHANGED"
+                ? "AUTH_CONTEXT_CHANGED"
+                : "LOCAL_ACCOUNT_CLEANUP_FAILED",
+            error: error.message,
+          };
         }
       }
     );
@@ -6798,6 +6818,11 @@ class IPCHandlers {
         this.enterpriseIdentityManager?.clear();
       } catch (e) {
         errors.push(`Enterprise settings: ${e.message}`);
+      }
+      try {
+        accountScopeBinding.clear();
+      } catch (e) {
+        errors.push(`Account scope binding: ${e.message}`);
       }
       try {
         for (const fileName of [
@@ -9270,8 +9295,15 @@ class IPCHandlers {
     // Electron doesn't auto-attach jar cookies on top of our explicit headers.
     const controlOrigins = () =>
       [getApiUrl(), getRendererAuthUrl()].filter(Boolean).map((url) => new URL(url).origin);
-    const networkAllowed = (url) =>
-      devicePolicyNetworkAllowed(this.effectivePolicyManager.getCurrent(), url, controlOrigins());
+    const networkAllowed = (url) => {
+      const authUrl = getRendererAuthUrl();
+      return devicePolicyNetworkAllowed(
+        this.effectivePolicyManager.getCurrent(),
+        url,
+        controlOrigins(),
+        authUrl ? getAuthBasePath(authUrl) : null
+      );
+    };
     this.isProductNetworkAllowed = networkAllowed;
     const proxyFetch = async (url, init = {}) => {
       const operation = this._productRequestContext.getStore();
@@ -15601,7 +15633,10 @@ class IPCHandlers {
 
     handleRemoteProduct("cloud-api-request", async (_event, opts) => {
       const operation = this._productRequestContext.getStore();
-      if (opts?.method?.toUpperCase() === "DELETE" && opts.path === "/api/auth/delete-account") {
+      if (
+        opts?.method?.toUpperCase() === "DELETE" &&
+        normalizeCloudApiPath(opts.path) === "/api/auth/delete-account"
+      ) {
         const state = tokenStore.getState();
         const binding = accountScopeBinding.read();
         if (

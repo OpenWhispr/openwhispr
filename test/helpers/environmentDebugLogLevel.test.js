@@ -185,7 +185,7 @@ test("a line break in a saved value adds no variable to .env or the environment"
   const saves = trackSaves(environmentManager);
   t.mock.method(require("../../src/helpers/debugLogger"), "warn", () => {});
 
-  for (const lineBreak of ["\n", "\r", "\r\n", "#\u2028", "#\u2029"]) {
+  for (const lineBreak of ["\n", "\r", "\r\n", "#\u2028", "#\u2029", "\0"]) {
     environmentManager.saveBedrockRegion(`us-east-1${lineBreak}INJECTED_BY_TEST=1`);
     environmentManager.saveActivationMode("push");
     await saves.last;
@@ -224,6 +224,53 @@ test("settings toggles store only the values their getters accept", async (t) =>
   assert.equal(saved.START_MINIMIZED, "true");
   assert.equal(saved.FLOATING_ICON_AUTO_HIDE, "true");
   assert.equal(saved.PANEL_START_POSITION, "center");
+});
+
+test("main.js normalizes floating-icon-auto-hide-changed and panel-start-position-changed", () => {
+  const source = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+  const start = source.indexOf('  ipcMain.on("floating-icon-auto-hide-changed",');
+  const end = source.indexOf("\n  dockManager.init();", start);
+  assert.ok(start >= 0 && end > start, "main.js settings listeners must be present");
+
+  const listeners = new Map();
+  const recorded = {
+    autoHide: [],
+    relayed: [],
+    savedAutoHide: [],
+    position: [],
+    savedPosition: [],
+  };
+  vm.runInNewContext(source.slice(start, end), {
+    ipcMain: { on: (channel, fn) => listeners.set(channel, fn) },
+    debugLogger: null,
+    windowManager: {
+      setFloatingIconAutoHide: (v) => recorded.autoHide.push(v),
+      setPanelStartPosition: (v) => recorded.position.push(v),
+      mainWindow: {
+        isDestroyed: () => false,
+        webContents: { send: (ch, v) => recorded.relayed.push([ch, v]) },
+      },
+    },
+    environmentManager: {
+      saveFloatingIconAutoHide: (v) => recorded.savedAutoHide.push(v),
+      saveStartMinimized: () => {},
+      savePanelStartPosition: (v) => recorded.savedPosition.push(v),
+    },
+  });
+
+  listeners.get("floating-icon-auto-hide-changed")({}, "true\nINJECTED=1");
+  listeners.get("floating-icon-auto-hide-changed")({}, true);
+  listeners.get("panel-start-position-changed")({}, "center\nINJECTED=1");
+  listeners.get("panel-start-position-changed")({}, "bottom-left");
+
+  assert.deepEqual(recorded.autoHide, [false, true]);
+  assert.deepEqual(recorded.savedAutoHide, [false, true]);
+  assert.deepEqual(recorded.relayed, [
+    ["floating-icon-auto-hide-changed", false],
+    ["floating-icon-auto-hide-changed", true],
+  ]);
+  assert.deepEqual(recorded.position, ["bottom-right", "bottom-left"]);
+  assert.deepEqual(recorded.savedPosition, ["bottom-right", "bottom-left"]);
 });
 
 test("a line break dotenv unescapes at launch is not written back as a line", async (t) => {

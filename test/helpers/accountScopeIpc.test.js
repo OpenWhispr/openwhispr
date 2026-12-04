@@ -491,6 +491,81 @@ test("remote deletion still permits matching cleanup after a guest verdict", asy
   assert.equal(unverified.requestSent, false);
 });
 
+test("DELETE /api/auth/delete-account path variants stay gated by the verified binding", async (t) => {
+  useTestApi(t);
+  tokenState = { token: "unverified-delete-variants", generation: 118 };
+  assert.deepEqual(await setScope(null, 118), { success: true });
+  let fetchCalls = 0;
+  t.mock.method(electronStub.net, "fetch", async () => {
+    fetchCalls += 1;
+    return Response.json({ success: true });
+  });
+  for (const variant of [
+    "/api/auth/delete-account?",
+    "/api/auth/delete-account/",
+    "/api/auth/./delete-account",
+    "/api/auth//delete-account",
+    "/api/auth/%64elete-account",
+  ]) {
+    const response = await handlers.get("cloud-api-request")(
+      {},
+      { method: "DELETE", path: variant, expectedAuthGeneration: 118 }
+    );
+    assert.equal(response.success, false, variant);
+    assert.equal(response.code, "AUTH_CONTEXT_UNVALIDATED", variant);
+    assert.equal(response.requestSent, false, variant);
+  }
+  assert.equal(fetchCalls, 0);
+});
+
+test("delete-account-data retry succeeds after a transient failure once binding was cleared", async (t) => {
+  const deleted = trackLocalAccountCleanup(t);
+  useTestApi(t);
+  tokenState = { token: "retry-after-transient-failure", generation: 119 };
+  assert.deepEqual(await setScope("departing", 119), { success: true });
+  t.mock.method(electronStub.net, "fetch", async () => Response.json({ success: true }));
+  const remote = await handlers.get("cloud-api-request")(
+    {},
+    { method: "DELETE", path: "/api/auth/delete-account", expectedAuthGeneration: 119 }
+  );
+  assert.equal(remote.success, true);
+  assert.deepEqual(await setScope(null, 119), { success: true });
+
+  let failOnce = true;
+  connectorManager.disconnectAll = async () => {
+    if (failOnce) {
+      failOnce = false;
+      throw new Error("transient revoke failure");
+    }
+  };
+
+  const cleanup = handlers.get("delete-account-data");
+  const failed = await cleanup({}, "departing", 119);
+  assert.equal(failed.success, false);
+  assert.equal(failed.code, "LOCAL_ACCOUNT_CLEANUP_FAILED");
+  assert.deepEqual(deleted, []);
+
+  const retried = await cleanup({}, "departing", 119);
+  assert.equal(retried.success, true);
+  assert.deepEqual(deleted, ["departing"]);
+
+  const afterSuccess = await cleanup({}, "departing", 119);
+  assert.equal(afterSuccess.code, "ACCOUNT_MISMATCH");
+});
+
+test("delete-account-data preserves AUTH_CONTEXT_CHANGED when session changes during connector cleanup", async (t) => {
+  const deleted = trackLocalAccountCleanup(t);
+  tokenState = { token: "connector-fence-token", generation: 120 };
+  assert.deepEqual(await setScope("departing", 120), { success: true });
+  connectorManager.disconnectAll = async () => {
+    tokenState = { token: "replacement-token", generation: 121 };
+  };
+  const result = await handlers.get("delete-account-data")({}, "departing", 120);
+  assert.equal(result.success, false);
+  assert.equal(result.code, "AUTH_CONTEXT_CHANGED");
+  assert.deepEqual(deleted, []);
+});
+
 for (const change of ["credential replacement", "remote work retirement"]) {
   test(`a dispatched deletion still respects ${change} after guest refresh`, async (t) => {
     useTestApi(t);
