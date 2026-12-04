@@ -104,6 +104,12 @@ test("pending local model availability distinguishes active, installed, and orph
     "missing"
   );
   assert.equal(getPendingLocalModelAvailability("dictation", dictation, {}), "unknown");
+  assert.equal(
+    getPendingLocalModelAvailability("dictation", dictation, {
+      whisper: [{ model: dictation.modelId, success: false, downloaded: false, code: "EACCES" }],
+    }),
+    "unknown"
+  );
 });
 
 test("local setup remembers a row still downloading and lets the tray apply it", async () => {

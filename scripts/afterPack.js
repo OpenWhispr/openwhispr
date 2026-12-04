@@ -12,12 +12,14 @@
 //    on distros that restrict unprivileged user namespaces).
 // 3. Fails the build if required binaries (ffmpeg-static, ps-list vendor exe,
 //    onnx worker script) are missing from app.asar.unpacked/.
+// 4. Fails the build if a ggml library sits beside whisper-server in bin/.
 
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
 const { Arch } = require("app-builder-lib");
 const { buildLinuxWrapperScript } = require("./lib/linux-launcher");
+const { signWindowsNativeModules } = require("./lib/windows-signatures");
 const {
   shouldVerifyLinuxSqliteBaseline,
   verifyLinuxSqliteBaseline,
@@ -26,6 +28,8 @@ const {
   WINDOWS_ONNXRUNTIME_PRIVATE_NAME,
   WINDOWS_ONNXRUNTIME_UPSTREAM_NAME,
 } = require("./download-sherpa-onnx");
+const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("../src/helpers/whisperCppRelease");
+const { LLAMA_SERVER_BIN_SUBDIR } = require("../src/helpers/llamaCppRelease");
 
 // ---------------------------------------------------------------------------
 // macOS resource binary signing
@@ -270,6 +274,49 @@ function verifyWindowsKeyListener(binDir) {
   }
 }
 
+// compile:winpaste and download:windows-fast-paste only warn as well. Without
+// the helper every paste goes through PowerShell SendKeys, which is seconds
+// slower and fails where App Control runs PowerShell in Constrained Language
+// Mode; selection editing and the media key lose their native path too.
+function verifyWindowsFastPaste(binDir) {
+  const helperPath = path.join(binDir, "windows-fast-paste.exe");
+  if (!fs.existsSync(helperPath)) {
+    throw new Error(
+      `afterPack: missing ${helperPath} — run npm run compile:winpaste on Windows (downloads the prebuilt binary, or compiles with MSVC, MinGW or Clang); Windows paste would fall back to PowerShell SendKeys`
+    );
+  }
+}
+
+// whisper-server's ggml_backend_load_all() loads every ggml library in its own
+// folder. llama.cpp's, built against another ggml version, abort it at startup
+// on Windows (1.12.1), so they belong in bin/llama (download-llama-server.js).
+const GGML_LIBRARY = /^(lib)?ggml.*\.(dll|dylib|so(\.\d+)*)$/i;
+
+function verifyNoGgmlBesideWhisperServer(binDir) {
+  if (!fs.existsSync(binDir)) return;
+  const strays = fs.readdirSync(binDir).filter((name) => GGML_LIBRARY.test(name));
+  if (strays.length > 0) {
+    throw new Error(
+      `afterPack: ${strays.join(", ")} must not ship in ${binDir} — whisper-server loads every ggml library beside it and crashes on another build's; run npm run download:llama-server to move llama.cpp into bin/llama`
+    );
+  }
+}
+
+// llama.cpp's DLLs import the MSVC runtime, which its archive doesn't ship, and
+// Windows only finds it beside the exe. Without it local AI dies at load on PCs
+// without the VC++ redistributable.
+function verifyWindowsLlamaRuntime(binDir) {
+  const llamaDir = path.join(binDir, LLAMA_SERVER_BIN_SUBDIR);
+  const missing = WINDOWS_MSVC_RUNTIME_LIBRARIES.filter(
+    (library) => !fs.existsSync(path.join(llamaDir, library))
+  );
+  if (missing.length > 0) {
+    throw new Error(
+      `afterPack: ${missing.join(", ")} missing from ${llamaDir} — run npm run download:whisper-cpp, then npm run download:llama-server; llama-server would die at load on PCs without the VC++ redistributable`
+    );
+  }
+}
+
 function verifyUnpackedBinaries(context) {
   const unpackedDir = path.join(resolveResourcesDir(context), "app.asar.unpacked");
   const unpackedModulesDir = path.join(unpackedDir, "node_modules");
@@ -309,6 +356,8 @@ function verifyUnpackedBinaries(context) {
     const binDir = path.join(resolveResourcesDir(context), "bin");
     verifyWindowsOnnxRuntimePrivatized(binDir);
     verifyWindowsKeyListener(binDir);
+    verifyWindowsFastPaste(binDir);
+    verifyWindowsLlamaRuntime(binDir);
   }
 
   console.log("  afterPack: verified unpacked bundled binaries");
@@ -346,12 +395,17 @@ exports.default = async function (context) {
   wrapLinuxBinary(context);
   verifyMeetingAecHelper(context);
   verifyUnpackedBinaries(context);
+  verifyNoGgmlBesideWhisperServer(path.join(resolveResourcesDir(context), "bin"));
   if (shouldVerifyLinuxSqliteBaseline(context.electronPlatformName, Arch[context.arch])) {
     verifyLinuxSqliteBaseline(context.appOutDir, `${context.packager.executableName}-app`);
   }
   registerMacResourceBinariesForSigning(context);
+  await signWindowsNativeModules(context);
 };
 
 exports.verifyWindowsOnnxRuntimePrivatized = verifyWindowsOnnxRuntimePrivatized;
 exports.verifyWindowsKeyListener = verifyWindowsKeyListener;
+exports.verifyWindowsFastPaste = verifyWindowsFastPaste;
+exports.verifyNoGgmlBesideWhisperServer = verifyNoGgmlBesideWhisperServer;
+exports.verifyWindowsLlamaRuntime = verifyWindowsLlamaRuntime;
 exports.verifyRegistryPinned = verifyRegistryPinned;

@@ -1,5 +1,8 @@
 const rules = require("../stores/policyRules.ts");
 
+// These authenticate with saved credentials whatever the mode says.
+const SAVED_KEY_PROVIDERS = new Set(["corti-realtime", "tinfoil-realtime", "elevenlabs-realtime"]);
+
 // A verdict still on its way for an identity nothing says is managed (no
 // device policy, no server calling the policy unresolvable) restricts no
 // channel; new remote work waits for it all the same (mayStart in ipcHandlers).
@@ -32,10 +35,7 @@ function realtimeSelection(options = {}, provider = options.provider ?? "openai-
   if (provider === "local") return { mode: "local", provider };
   if (provider === "enterprise-realtime")
     return { mode: "enterprise", provider: options.managedContext?.provider };
-  // These use the saved key whatever the mode says (SAVED_KEY_PROVIDERS).
-  const byok =
-    options.mode === "byok" ||
-    ["tinfoil-realtime", "corti-realtime", "elevenlabs-realtime"].includes(provider);
+  const byok = options.mode === "byok" || SAVED_KEY_PROVIDERS.has(provider);
   return {
     mode: byok ? "providers" : "openwhispr",
     provider: provider === "orukeet" ? "custom" : provider.replace(/-realtime$/, ""),
@@ -50,10 +50,16 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
     const method = (request?.method || "GET").toUpperCase();
     let path;
     try {
-      path = new URL(args[0]?.path, "https://api.example.test").pathname.replace(/\/+$/, "");
+      path = decodeURIComponent(new URL(args[0]?.path, "https://api.example.test").pathname)
+        .replace(/\/{2,}/g, "/")
+        .replace(/\/+$/, "");
     } catch {
       return false;
     }
+    // The dedicated enterprise IPC binds inference to the active workspace,
+    // configuration generation and device policy before attaching the session.
+    if (/^\/api\/workspaces\/[^/]+\/enterprise-providers\/anthropic\/messages$/.test(path))
+      return false;
     const share = /^\/api\/notes\/[^/]+\/(share|access)(\/.*)?$/.exec(path);
     if (share && !["GET", "DELETE"].includes(method)) {
       if (share[1] === "share" && !share[2] && method === "PATCH")
@@ -123,6 +129,9 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
   if (/^(gcal|mcal)-/.test(channel)) return true;
   const requiresAgent =
     channel === "enterprise-stream-start" ||
+    (channel === "process-enterprise-reasoning" &&
+      args[3]?.provider === "anthropic" &&
+      ["dictationAgent", "chatIntelligence"].includes(args[3].managedContext?.inferenceScope)) ||
     (channel === "cloud-reason" && args[1]?.requestPurpose === "agent") ||
     ([
       "process-local-reasoning",
@@ -158,15 +167,40 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
       rules.isAssemblyAiRewriteAllowedByPolicy(state)
     );
   }
-  const proxy = /^proxy-(xai|mistral|corti|tinfoil|gemini|elevenlabs)-transcription$/.exec(channel);
+  const proxy = /^proxy-(xai|mistral|corti|tinfoil|gemini|elevenlabs|sarvam)-transcription$/.exec(
+    channel
+  );
   if (proxy) return transcription({ mode: "providers", provider: proxy[1] });
   if (channel === "cloud-agent-stream-start")
     return rules.isAgentAllowed(state) && llm("openwhispr");
   if (channel === "cloud-reason") return llm("openwhispr");
   if (channel === "process-local-reasoning") return llm("local");
   if (channel === "process-anthropic-reasoning") return llm("providers", "anthropic");
-  if (channel === "process-enterprise-reasoning") return llm("enterprise", args[3]?.provider);
-  if (channel === "enterprise-stream-start") return llm("enterprise", args[0]?.provider);
+  if (channel === "process-enterprise-reasoning") {
+    const config = args[3];
+    if (
+      config?.provider === "anthropic" &&
+      config.screenContext &&
+      !rules.isScreenContextAllowed(state)
+    )
+      return false;
+    return llm("enterprise", config?.provider);
+  }
+  if (channel === "enterprise-stream-start") {
+    const payload = args[0];
+    if (payload?.provider === "anthropic" && !rules.isScreenContextAllowed(state)) {
+      const prompt = payload.options?.prompt;
+      if (
+        Array.isArray(prompt) &&
+        prompt.some(
+          (message) =>
+            Array.isArray(message?.content) && message.content.some((part) => part?.type === "file")
+        )
+      )
+        return false;
+    }
+    return llm("enterprise", payload?.provider);
+  }
   if (channel === "test-enterprise-connection") return llm("enterprise", args[0]);
   if (channel === "bedrock-list-models") return llm("enterprise", "bedrock");
   if (channel === "get-tinfoil-chat-models") return llm("providers", "tinfoil");
@@ -195,6 +229,7 @@ function runningOperationAllowed(snapshot, accountId, appVersion, channel, args)
 }
 
 module.exports = {
+  SAVED_KEY_PROVIDERS,
   policyRefusalKey,
   productOperationAllowed,
   productPolicyState,

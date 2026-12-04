@@ -20,6 +20,7 @@ const { createAbortError } = require("./abortError");
 const sidecarPidFile = require("./sidecarPidFile");
 const { parseOfflineMessage, createOnlineAccumulator } = require("./parakeetWsResult");
 const { getModelType, getSherpaModelType } = require("./parakeetModelInfo");
+const { decoderArgs } = require("./qwen3AsrBundle");
 const { pcm16ToFloat32 } = require("../utils/audioUtils");
 const {
   computeTranscriptionTimeoutMs,
@@ -29,6 +30,9 @@ const {
 const PORT_RANGE_START = 6006;
 const PORT_RANGE_END = 6029;
 const STARTUP_TIMEOUT_MS = 60000;
+// Qwen3-ASR loads three ONNX sessions, a 1.7B decoder among them, from about
+// 2.4 GB of files that antivirus may still be scanning right after download.
+const QWEN3_ASR_STARTUP_TIMEOUT_MS = 180000;
 const HEALTH_CHECK_INTERVAL_MS = 5000;
 const FLOAT32_BYTES_PER_SAMPLE = 4;
 const ONLINE_CHUNK_BYTES = 8000 * FLOAT32_BYTES_PER_SAMPLE;
@@ -129,20 +133,15 @@ class ParakeetWsServer {
     this.stopController = new AbortController();
     this.activeTranscriptions = new Set();
     this.healthCheckInterval = null;
-    this.cachedBinaryPaths = {};
   }
 
   getWsBinaryPath(runtime = "offline") {
-    if (this.cachedBinaryPaths[runtime]) return this.cachedBinaryPaths[runtime];
-
     const platformArch = `${process.platform}-${process.arch}`;
     const prefix = runtime === "online" ? "sherpa-onnx-online-ws" : "sherpa-onnx-ws";
     const binaryName =
       process.platform === "win32" ? `${prefix}-${platformArch}.exe` : `${prefix}-${platformArch}`;
 
-    const resolved = resolveBinaryPath(binaryName);
-    if (resolved) this.cachedBinaryPaths[runtime] = resolved;
-    return resolved;
+    return resolveBinaryPath(binaryName);
   }
 
   isAvailable(runtime = "offline") {
@@ -268,8 +267,10 @@ class ParakeetWsServer {
     this.modelRuntime = runtime;
     this.language = language;
 
-    const modelArgs =
-      getModelType(modelName) === "cohere-transcribe"
+    const qwen = getModelType(modelName) === "qwen3-asr";
+    const modelArgs = qwen
+      ? decoderArgs(modelDir)
+      : getModelType(modelName) === "cohere-transcribe"
         ? [
             `--cohere-transcribe-encoder=${path.join(modelDir, "encoder.int8.onnx")}`,
             `--cohere-transcribe-decoder=${path.join(modelDir, "decoder.int8.onnx")}`,
@@ -290,7 +291,7 @@ class ParakeetWsServer {
       });
     }
     const args = [
-      `--tokens=${path.join(modelDir, "tokens.txt")}`,
+      ...(qwen ? [] : [`--tokens=${path.join(modelDir, "tokens.txt")}`]),
       ...modelArgs,
       ...(runtime === "offline" && sherpaModelType ? [`--model-type=${sherpaModelType}`] : []),
       `--port=${this.port}`,
@@ -307,7 +308,10 @@ class ParakeetWsServer {
             // covers it app-side.
             "--warm-up=0",
           ]
-        : [`--num-threads=${INTRA_OP_THREADS}`, `--num-work-threads=${OFFLINE_WORK_THREADS}`]),
+        : [
+            `--num-threads=${INTRA_OP_THREADS}`,
+            `--num-work-threads=${qwen ? 1 : OFFLINE_WORK_THREADS}`,
+          ]),
     ];
 
     let hotwordsDir = null;
@@ -429,12 +433,16 @@ class ParakeetWsServer {
 
   async _waitForReady(readySignal, getProcessInfo, stopSignal) {
     const startTime = Date.now();
+    const startupTimeoutMs =
+      getModelType(this.modelName) === "qwen3-asr"
+        ? QWEN3_ASR_STARTUP_TIMEOUT_MS
+        : STARTUP_TIMEOUT_MS;
     let timeout;
     let onStop;
     const startupDeadline = new Promise((_, reject) => {
       timeout = setTimeout(
-        () => reject(new Error(`parakeet-ws failed to start within ${STARTUP_TIMEOUT_MS}ms`)),
-        STARTUP_TIMEOUT_MS
+        () => reject(new Error(`parakeet-ws failed to start within ${startupTimeoutMs}ms`)),
+        startupTimeoutMs
       );
       onStop = () => reject(stopSignal.reason);
       stopSignal.addEventListener("abort", onStop, { once: true });
@@ -491,7 +499,8 @@ class ParakeetWsServer {
 
   // The online runtime is a single stream and takes segments in order.
   get maxConcurrentDecodes() {
-    return this.modelRuntime === "online" ? 1 : OFFLINE_DECODE_CONCURRENCY;
+    if (this.modelRuntime === "online" || getModelType(this.modelName) === "qwen3-asr") return 1;
+    return OFFLINE_DECODE_CONCURRENCY;
   }
 
   // The optional signal cancels pending transcription when its caller stops.
@@ -521,10 +530,10 @@ class ParakeetWsServer {
       return this._transcribeOnline(samplesBuffer, signal);
     }
 
-    return this._transcribeOffline(samplesBuffer, sampleRate, signal);
+    return this._transcribeOffline(samplesBuffer, sampleRate, signal, getModelType(this.modelName));
   }
 
-  _transcribeOffline(samplesBuffer, sampleRate, signal) {
+  _transcribeOffline(samplesBuffer, sampleRate, signal, modelType) {
     const timeoutMs = computeTranscriptionTimeoutMs(
       samplesBuffer.length / FLOAT32_BYTES_PER_SAMPLE / sampleRate
     );
@@ -602,7 +611,7 @@ class ParakeetWsServer {
           resultPreview: result.slice(0, 200),
         });
 
-        resolve({ text: parseOfflineMessage(result), elapsed });
+        resolve({ text: parseOfflineMessage(result, modelType), elapsed });
       });
 
       ws.on("error", (error) => {

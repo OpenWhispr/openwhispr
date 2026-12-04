@@ -1,5 +1,7 @@
 const { meetingAttendeeVerdict, meetingAttendeeRefusalCode } = require("./meetingAttendeePolicy");
 const {
+  PARTICIPANT_NOTICE_METHOD,
+  blocksExternalAttendees,
   requiresParticipantNotification,
   requiresMeetingAdmission,
 } = require("./meetingRecordingPolicy");
@@ -49,7 +51,7 @@ function createMeetingRecordingAdmission({
 
   function verdict(attempt) {
     const meetings = getPolicy();
-    if ((meetings?.externalAttendees ?? "allowed") === "allowed") return "allow";
+    if (!blocksExternalAttendees(meetings)) return "allow";
     const link = readInvite(attempt.noteId);
     if (!link || (link.eventId && attempt.eventId && link.eventId !== attempt.eventId)) {
       return "unverifiable";
@@ -103,7 +105,9 @@ function createMeetingRecordingAdmission({
       if (!current()) return cancelled;
       if (denied) return denied;
       if (verdict(attempt) === "confirm") {
-        attempt.confirmed = await confirmInternal(owner, controller.signal);
+        attempt.confirmed = await Promise.resolve()
+          .then(() => confirmInternal(owner, controller.signal))
+          .catch(() => false);
         if (!current() || !attempt.confirmed) return cancelled;
         // The feature may have been switched off while the native sheet was open.
         const updatedFailure = await resolveFeature();
@@ -113,14 +117,16 @@ function createMeetingRecordingAdmission({
       const code = refusal(attempt);
       if (code) return { success: false, code };
       if (requiresParticipantNotification(getPolicy())) {
-        const told = await confirmNotification(owner, controller.signal);
+        const told = await Promise.resolve()
+          .then(() => confirmNotification(owner, controller.signal))
+          .catch(() => false);
         if (!current() || !told) return cancelled;
         const deniedAfterNotice = await resolveFeature();
         if (!current()) return cancelled;
         if (deniedAfterNotice) return deniedAfterNotice;
         const attendeeRefusal = refusal(attempt);
         if (attendeeRefusal) return { success: false, code: attendeeRefusal };
-        attempt.notificationMethod = "told-by-member";
+        attempt.notificationMethod = PARTICIPANT_NOTICE_METHOD;
       }
       attempt.approved = true;
       return attempt.notificationMethod
@@ -143,7 +149,7 @@ function createMeetingRecordingAdmission({
     if (code) return { success: false, code };
     if (requiresParticipantNotification(getPolicy()) && !recording.notificationMethod)
       return { success: false, code: noticeRequired };
-    if (!matches && (getPolicy()?.externalAttendees ?? "allowed") !== "allowed") {
+    if (!matches && blocksExternalAttendees(getPolicy())) {
       return { success: false, code: unverifiable };
     }
     return { success: true, recording };
@@ -189,6 +195,7 @@ function createMeetingRecordingAdmission({
       }
     },
     activeRefusal: () => active?.refusal ?? null,
+    hasActive: (owner) => Boolean(active && !active.refusal && (!owner || active.owner === owner)),
     end(sessionId) {
       if (active?.sessionId === sessionId) active = null;
     },

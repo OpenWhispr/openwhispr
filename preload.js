@@ -11,6 +11,7 @@ const BYOK_KEY_BRIDGES = [
   { base: "groq", get: "getGroqKey", save: "saveGroqKey" },
   { base: "xai", get: "getXaiKey", save: "saveXaiKey" },
   { base: "mistral", get: "getMistralKey", save: "saveMistralKey" },
+  { base: "sarvam", get: "getSarvamKey", save: "saveSarvamKey" },
   { base: "openrouter", get: "getOpenrouterKey", save: "saveOpenrouterKey" },
   { base: "tinfoil", get: "getTinfoilKey", save: "saveTinfoilKey" },
   { base: "corti", get: "getCortiKey", save: "saveCortiKey" },
@@ -90,6 +91,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   agentWindowSetLayout: (request) => ipcRenderer.invoke("agent-window-set-layout", request),
   agentWindowHide: () => ipcRenderer.invoke("agent-window-hide"),
   agentWindowSetDragging: (dragging) => ipcRenderer.send("agent-window-drag", dragging),
+  agentWindowRequestStarted: () => ipcRenderer.send("agent-window-request-started"),
   agentWindowSetVoiceState: (state, attempt) =>
     ipcRenderer.invoke("agent-window-voice-state", state, attempt),
   openAgentWindow: () => ipcRenderer.invoke("open-agent-window"),
@@ -142,6 +144,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onMeetingStartRefused: registerListener(
     "meeting-start-refused",
     (callback) => (_event, code) => callback(code)
+  ),
+  onMeetingRecordingSwitched: registerListener(
+    "meeting-recording-switched",
+    (callback) => (_event, stoppedTitle) => callback(stoppedTitle)
   ),
   onStartDictation: registerListener("start-dictation", (callback) => () => callback()),
   onStopDictation: registerListener("stop-dictation", (callback) => () => callback()),
@@ -537,11 +543,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Local Whisper functions (whisper.cpp)
   transcribeLocalWhisper: (audioBlob, options) =>
     ipcRenderer.invoke("transcribe-local-whisper", audioBlob, options),
-  checkWhisperInstallation: () => ipcRenderer.invoke("check-whisper-installation"),
+  checkWhisperInstallation: (verifyExecutable) =>
+    ipcRenderer.invoke("check-whisper-installation", verifyExecutable),
   downloadWhisperModel: (modelName) => ipcRenderer.invoke("download-whisper-model", modelName),
   onWhisperDownloadProgress: registerListener("whisper-download-progress"),
   checkModelStatus: (modelName) => ipcRenderer.invoke("check-model-status", modelName),
   listWhisperModels: () => ipcRenderer.invoke("list-whisper-models"),
+  isMeetingSpeechModelInUse: (family, model) =>
+    ipcRenderer.invoke("is-meeting-speech-model-in-use", family, model),
   deleteWhisperModel: (modelName) => ipcRenderer.invoke("delete-whisper-model", modelName),
   deleteAllWhisperModels: () => ipcRenderer.invoke("delete-all-whisper-models"),
   cancelWhisperDownload: () => ipcRenderer.invoke("cancel-whisper-download"),
@@ -601,7 +610,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Local Parakeet (NVIDIA) functions
   transcribeLocalParakeet: (audioBlob, options) =>
     ipcRenderer.invoke("transcribe-local-parakeet", audioBlob, options),
-  checkParakeetInstallation: () => ipcRenderer.invoke("check-parakeet-installation"),
+  checkParakeetInstallation: (verifyRuntime) =>
+    ipcRenderer.invoke("check-parakeet-installation", verifyRuntime),
   downloadParakeetModel: (modelName) => ipcRenderer.invoke("download-parakeet-model", modelName),
   onParakeetDownloadProgress: registerListener("parakeet-download-progress"),
   checkParakeetModelStatus: (modelName) =>
@@ -658,6 +668,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("meeting-note-opened-without-recording", id),
   meetingNoteClosed: (id) => ipcRenderer.invoke("meeting-note-closed", id),
   getPlatform: () => process.platform,
+  getSystemInfo: () => ({
+    platform: process.platform,
+    arch: process.arch,
+    osVersion: process.getSystemVersion(),
+  }),
 
   // Cleanup function
   cleanupApp: () => ipcRenderer.invoke("cleanup-app"),
@@ -704,6 +719,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getPostMigrationState: () => ipcRenderer.invoke("get-post-migration-state"),
   getOAuthProtocolRegistered: () => ipcRenderer.invoke("get-oauth-protocol-registered"),
   getOAuthProtocol: () => ipcRenderer.invoke("get-oauth-protocol"),
+  beginDesktopOAuthSignIn: () => ipcRenderer.invoke("auth-begin-oauth-signin"),
   markBundleMigrated: () => ipcRenderer.invoke("mark-bundle-migrated"),
   markBundleMigrationDismissed: () => ipcRenderer.invoke("mark-bundle-migration-dismissed"),
   getUpdateStatus: () => ipcRenderer.invoke("get-update-status"),
@@ -737,7 +753,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   listRetiredLocalModels: (inUse) => ipcRenderer.invoke("list-retired-local-models", inUse),
   deleteRetiredLocalModels: (inUse) => ipcRenderer.invoke("delete-retired-local-models", inUse),
   modelDelete: (modelId) => ipcRenderer.invoke("model-delete", modelId),
-  modelDeleteAll: () => ipcRenderer.invoke("model-delete-all"),
+  modelDeleteAll: (options) => ipcRenderer.invoke("model-delete-all", options),
   modelCheckRuntime: () => ipcRenderer.invoke("model-check-runtime"),
   modelCancelDownload: (modelId) => ipcRenderer.invoke("model-cancel-download", modelId),
   onModelDownloadProgress: registerListener("model-download-progress"),
@@ -751,6 +767,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   proxyAssemblyAiTranscription: (data) =>
     ipcRenderer.invoke("proxy-assemblyai-transcription", data),
   proxyMistralTranscription: (data) => ipcRenderer.invoke("proxy-mistral-transcription", data),
+  proxySarvamTranscription: (data) => ipcRenderer.invoke("proxy-sarvam-transcription", data),
   proxyGeminiTranscription: (data) => ipcRenderer.invoke("proxy-gemini-transcription", data),
   proxyElevenlabsTranscription: (data) =>
     ipcRenderer.invoke("proxy-elevenlabs-transcription", data),
@@ -828,7 +845,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Node-only SDKs (AWS/Azure/Google credential providers) can resolve.
   processEnterpriseReasoning: (text, modelId, agentName, config) =>
     ipcRenderer.invoke("process-enterprise-reasoning", text, modelId, agentName, config),
-  cancelEnterpriseReasoning: () => ipcRenderer.send("enterprise-reasoning-cancel"),
+  cancelEnterpriseReasoning: (...args) => ipcRenderer.send("enterprise-reasoning-cancel", ...args),
   enterpriseStreamStart: (payload) => ipcRenderer.invoke("enterprise-stream-start", payload),
   enterpriseStreamCancel: (streamId) => ipcRenderer.invoke("enterprise-stream-cancel", streamId),
   onEnterpriseStreamPart: registerListener(
@@ -914,6 +931,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   requestSystemAudioAccess: () => ipcRenderer.invoke("request-system-audio-access"),
   openMicrophoneSettings: () => ipcRenderer.invoke("open-microphone-settings"),
   openSoundInputSettings: () => ipcRenderer.invoke("open-sound-input-settings"),
+  openRecordingDevicesSettings: () => ipcRenderer.invoke("open-recording-devices-settings"),
   openAccessibilitySettings: () => ipcRenderer.invoke("open-accessibility-settings"),
   openSystemAudioSettings: () => ipcRenderer.invoke("open-system-audio-settings"),
   openScreenRecordingSettings: () => ipcRenderer.invoke("open-screen-recording-settings"),
@@ -973,6 +991,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("transcribe-audio-file-cloud", filePath, options),
   cancelUploadTranscription: (requestId) =>
     ipcRenderer.invoke("cancel-upload-transcription", requestId),
+  getSarvamKeyGeneration: () => ipcRenderer.invoke("get-sarvam-key-generation"),
   transcribeAudioFileByok: (options) => ipcRenderer.invoke("transcribe-audio-file-byok", options),
   onUploadTranscriptionProgress: registerListener(
     "upload-transcription-progress",
@@ -1100,6 +1119,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   meetingTranscriptionStop: (expectedSessionId, reason) =>
     ipcRenderer.invoke("meeting-transcription-stop", expectedSessionId, reason),
   meetingTranscriptionCancel: () => ipcRenderer.invoke("meeting-transcription-cancel"),
+  onMeetingTranscriptionStartProgress: registerListener(
+    "meeting-transcription-start-progress",
+    (callback) => (_event, sessionId, phase) => callback(sessionId, phase)
+  ),
   onMeetingTranscriptionSegment: registerListener(
     "meeting-transcription-segment",
     (callback) => (_event, data) => callback(data)
@@ -1144,9 +1167,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Dictation realtime streaming
   dictationRealtimeWarmup: (options) => ipcRenderer.invoke("dictation-realtime-warmup", options),
   dictationRealtimeStart: (options) => ipcRenderer.invoke("dictation-realtime-start", options),
-  dictationRealtimeSend: (buffer) => ipcRenderer.send("dictation-realtime-send", buffer),
-  dictationRealtimeFinalize: () => ipcRenderer.invoke("dictation-realtime-finalize"),
-  dictationRealtimeStop: () => ipcRenderer.invoke("dictation-realtime-stop"),
+  dictationRealtimeSend: (buffer, captureId) =>
+    ipcRenderer.send("dictation-realtime-send", buffer, captureId),
+  reserveSarvamDictation: (captureId) => ipcRenderer.send("dictation-realtime-reserve", captureId),
+  releaseSarvamDictation: (captureId) => ipcRenderer.send("dictation-realtime-release", captureId),
+  dictationRealtimeFinalize: (captureId) =>
+    ipcRenderer.invoke("dictation-realtime-finalize", captureId),
+  dictationRealtimeStop: (captureId) => ipcRenderer.invoke("dictation-realtime-stop", captureId),
   onDictationRealtimePartial: registerListener(
     "dictation-realtime-partial",
     (callback) => (_event, data) => callback(data)
@@ -1216,7 +1243,17 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on("dictation-key-active", listener);
     return () => ipcRenderer.removeListener("dictation-key-active", listener);
   },
-  onWindowsPushToTalkUnavailable: registerListener("windows-ptt-unavailable"),
+  onWindowsPushToTalkUnavailable: registerListener(
+    "windows-ptt-unavailable",
+    (callback) => (_event, data) => callback(data)
+  ),
+  getPendingWindowsListenerBlocked: () =>
+    ipcRenderer.invoke("get-pending-windows-listener-blocked"),
+  onLinuxHotkeyUnrecognized: registerListener(
+    "linux-hotkey-unrecognized",
+    (callback) => (_event, hotkey) => callback(hotkey)
+  ),
+  takeLinuxHotkeyRefusals: () => ipcRenderer.invoke("take-linux-hotkey-refusals"),
   onLinuxPttPermissionDenied: registerListener(
     "linux-ptt-permission-denied",
     (callback) => () => callback()
@@ -1541,6 +1578,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getPendingTranscriptions: () => ipcRenderer.invoke("db-get-pending-transcriptions"),
   getTranscriptionByClientId: (clientId) =>
     ipcRenderer.invoke("db-get-transcription-by-client-id", clientId),
+  getTranscriptionByCloudId: (cloudId) =>
+    ipcRenderer.invoke("db-get-transcription-by-cloud-id", cloudId),
   upsertTranscriptionFromCloud: (cloudTranscription, expectedAuthGeneration) =>
     ipcRenderer.invoke(
       "db-upsert-transcription-from-cloud",
@@ -1753,6 +1792,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   ),
   onMeetingAutoEndRequested: registerListener(
     "meeting-auto-end-requested",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingStopRequested: registerListener(
+    "meeting-stop-requested",
     (callback) => (_event, data) => callback(data)
   ),
   getMeetingNotificationDestination: () =>

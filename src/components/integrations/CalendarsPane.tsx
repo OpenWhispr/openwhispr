@@ -161,8 +161,10 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
   const [appleSourceNames, setAppleSourceNames] = useState<string[]>([]);
   const [confirmAppleDisconnect, setConfirmAppleDisconnect] = useState(false);
   const [appleConnectError, setAppleConnectError] = useState<"denied" | "failed" | null>(null);
-  // i18n prefix of the provider whose OAuth flow failed, e.g. "integrations.googleCalendar"
-  const [oauthErrorKey, setOauthErrorKey] = useState<string | null>(null);
+  const [oauthError, setOauthError] = useState<{
+    provider: "google" | "microsoft";
+    identityConflict?: boolean;
+  } | null>(null);
   const systemAudio = useSystemAudioPermission();
   const { request: requestSystemAudioAccess } = systemAudio;
   const needsSystemAudioGrant = !systemAudio.granted && canManageSystemAudioInApp(systemAudio);
@@ -172,7 +174,7 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
     setIsConnecting(true);
     try {
       if ((await connectCalendar("google")) === "failed") {
-        setOauthErrorKey("integrations.googleCalendar");
+        setOauthError({ provider: "google" });
       }
     } finally {
       setIsConnecting(false);
@@ -182,8 +184,12 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
   const startMicrosoftOAuth = useCallback(async () => {
     setIsMsConnecting(true);
     try {
-      if ((await connectCalendar("microsoft")) === "failed") {
-        setOauthErrorKey("integrations.microsoftCalendar");
+      const result = await connectCalendar("microsoft");
+      if (result === "failed" || result === "microsoft_identity_conflict") {
+        setOauthError({
+          provider: "microsoft",
+          identityConflict: result === "microsoft_identity_conflict",
+        });
       }
     } finally {
       setIsMsConnecting(false);
@@ -460,10 +466,16 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
       />
 
       <AlertDialog
-        open={!!oauthErrorKey}
-        onOpenChange={(open) => !open && setOauthErrorKey(null)}
-        title={oauthErrorKey ? t(`${oauthErrorKey}.connectFailed`) : ""}
-        description={oauthErrorKey ? t(`${oauthErrorKey}.connectFailedDescription`) : ""}
+        open={!!oauthError}
+        onOpenChange={(open) => !open && setOauthError(null)}
+        title={oauthError ? t(`integrations.${oauthError.provider}Calendar.connectFailed`) : ""}
+        description={
+          oauthError?.identityConflict
+            ? t("integrations.microsoftCalendar.identityConflict")
+            : oauthError
+              ? t(`integrations.${oauthError.provider}Calendar.connectFailedDescription`)
+              : ""
+        }
         onOk={() => {}}
       />
     </IntegrationsPane>

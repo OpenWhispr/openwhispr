@@ -471,3 +471,137 @@ test("a card left with no pack to show or offer hides, not the deleted pack", as
     await picker.unmount();
   }
 });
+
+test("#3511: a Windows blocked launch shows the Smart App Control hint on the failed card", async (t) => {
+  const blockedReason = "could not launch (UNKNOWN)";
+  const packs = onlyCuda(failedWith(blockedReason));
+  const picker = await mountPicker(t, packs.vulkan, packs.cuda);
+  try {
+    assert.ok(picker.shows(hasText(blockedReason)));
+    assert.ok(
+      picker.shows((node) =>
+        String(node.props?.children ?? "").includes("Windows blocked this file.")
+      )
+    );
+  } finally {
+    await picker.unmount();
+  }
+});
+
+test("#3511: a failed Remove keeps showing the folder path even when no GPU pack is offered afterward", async (t) => {
+  const noVulkan = vulkanPack({
+    downloaded: false,
+    hasNvidiaGpu: true,
+    vulkan: { available: false },
+  });
+  const packs = onlyCuda({ gpuInfo: OLD_NVIDIA, ...failedWith("could not launch (UNKNOWN)") });
+  const picker = await mountPicker(t, noVulkan, packs.cuda);
+  const lockedDir = "C:\\Users\\test\\AppData\\Roaming\\open-whispr\\bin\\whisper-cuda";
+  globalThis.window.electronAPI.deleteCudaWhisperBinary = async () => ({
+    success: false,
+    error: "EBUSY: resource busy",
+    path: lockedDir,
+  });
+  try {
+    await picker.click("Remove");
+    // Main switched CUDA off and broadcast a re-read where no GPU pack is eligible
+    await picker.fire("changed", { cuda: cudaPack({ gpuInfo: OLD_NVIDIA }) });
+
+    assert.ok(picker.shows(hasText(lockedDir)), "the folder to delete manually stays visible");
+    assert.ok(
+      picker.shows((node) =>
+        String(node.props?.children ?? "").includes("CUDA acceleration is now off")
+      )
+    );
+  } finally {
+    await picker.unmount();
+  }
+});
+
+test("#3511: Remove disables actions while delete is in flight and prevents concurrent calls", async (t) => {
+  const packs = onlyCuda(failedWith("could not launch (UNKNOWN)"));
+  const picker = await mountPicker(t, packs.vulkan, packs.cuda);
+  let resolveDelete;
+  let deleteCalls = 0;
+  let retryCalls = 0;
+  globalThis.window.electronAPI.deleteCudaWhisperBinary = () => {
+    deleteCalls++;
+    return new Promise((resolve) => {
+      resolveDelete = resolve;
+    });
+  };
+  globalThis.window.electronAPI.whisperGpuRetry = async () => {
+    retryCalls++;
+    return { willRestart: false };
+  };
+  try {
+    const removeBtn = picker.find(isButton("Remove"));
+    const retryBtn = picker.find(isButton("Retry GPU acceleration"));
+    await React.act(async () => {
+      onClickOf(removeBtn, "Remove")();
+      // Second Remove and Retry while the first delete is still awaiting retries
+      onClickOf(removeBtn, "Remove")();
+      onClickOf(retryBtn, "Retry GPU acceleration")();
+    });
+    assert.equal(deleteCalls, 1);
+    assert.equal(retryCalls, 0);
+    assert.equal(picker.find(isButton("Remove")).props.disabled, true);
+
+    await React.act(async () => {
+      resolveDelete({ success: true });
+    });
+    await settle();
+    assert.equal(picker.shows(isFailedCard), false, "failed card cleared once Remove resolved");
+  } finally {
+    await picker.unmount();
+  }
+});
+
+test("#3511: re-enabling CUDA from another tab clears a stale CUDA remove-failure notice", async (t) => {
+  const packs = onlyCuda(failedWith("could not launch (UNKNOWN)"));
+  const picker = await mountPicker(t, packs.vulkan, packs.cuda);
+  const lockedDir = "C:\\Users\\test\\AppData\\Roaming\\open-whispr\\bin\\whisper-cuda";
+  globalThis.window.electronAPI.deleteCudaWhisperBinary = async () => ({
+    success: false,
+    error: "EBUSY: resource busy",
+    path: lockedDir,
+  });
+  try {
+    await picker.click("Remove");
+    assert.ok(picker.shows(hasText(lockedDir)));
+
+    // Another Settings tab re-enabled CUDA and main broadcast the status change
+    const enabled = onlyCuda({ inUse: true });
+    await picker.fire("changed", { cuda: enabled.cuda, status: enabled.vulkan });
+
+    assert.equal(
+      picker.shows(hasText(lockedDir)),
+      false,
+      "stale remove-failure notice is cleared once the same backend is downloaded again"
+    );
+  } finally {
+    await picker.unmount();
+  }
+});
+
+test("#3511: an IPC rejection during Remove does not falsely claim acceleration is off", async (t) => {
+  const packs = onlyCuda(failedWith("could not launch (UNKNOWN)"));
+  const picker = await mountPicker(t, packs.vulkan, packs.cuda);
+  globalThis.window.electronAPI.deleteCudaWhisperBinary = async () => {
+    throw new Error("IPC channel closed");
+  };
+  try {
+    await picker.click("Remove");
+
+    assert.equal(
+      picker.shows((node) =>
+        String(node.props?.children ?? "").includes("CUDA acceleration is now off")
+      ),
+      false
+    );
+    assert.equal(picker.shows(isFailedCard), true, "pack state stays unchanged on raw IPC error");
+    assert.equal(picker.find(isButton("Remove")).props.disabled, false, "buttons re-enabled");
+  } finally {
+    await picker.unmount();
+  }
+});

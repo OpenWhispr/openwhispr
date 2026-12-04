@@ -15,6 +15,13 @@ const {
 const { getSafeTempDir } = require("./safeTempDir");
 const { createAbortError } = require("./abortError");
 const ParakeetWsServer = require("./parakeetWsServer");
+const ParakeetCoreMlServer = require("./parakeetCoreMlServer");
+const {
+  isAppleSiliconMac,
+  getCoreMlModelSpec,
+  getCoreMlModelDir,
+  isCoreMlBundleDownloaded,
+} = require("./parakeetCoreMlCatalog");
 const { splitAtPauses } = require("./parakeetSegmentation");
 const {
   getModelRuntime,
@@ -60,8 +67,24 @@ async function mapWithConcurrency(items, limit, fn) {
 class ParakeetServerManager {
   constructor() {
     this.wsServer = new ParakeetWsServer();
+    this.coreMlServer = new ParakeetCoreMlServer();
     this.dictionaryProvider = () => [];
     this.hotwordsRefreshTimer = null;
+  }
+
+  isCoreMlDownloaded(modelName) {
+    const modelDir = path.join(this.getModelsDir(), modelName);
+    return isCoreMlBundleDownloaded(modelName, modelDir);
+  }
+
+  shouldUseCoreMl(modelName) {
+    return (
+      isAppleSiliconMac() &&
+      getModelRuntime(modelName) === "offline" &&
+      this.coreMlServer.isAvailable() &&
+      Boolean(getCoreMlModelSpec(modelName)) &&
+      this.isCoreMlDownloaded(modelName)
+    );
   }
 
   // provider returns the dictionary, highest priority first.
@@ -107,28 +130,35 @@ class ParakeetServerManager {
   }
 
   getBinaryPath(runtime) {
-    return this.wsServer.getWsBinaryPath(runtime);
+    const wsPath = this.wsServer.getWsBinaryPath(runtime);
+    if (wsPath) return wsPath;
+    if (runtime === "offline") return this.coreMlServer.getBinaryPath();
+    return null;
   }
 
   isAvailable(runtime) {
+    if (runtime === "offline" && this.coreMlServer.isAvailable()) return true;
     return this.wsServer.isAvailable(runtime);
   }
 
   hasAnyWsBinary() {
-    return this.wsServer.hasAnyWsBinary();
+    return this.wsServer.hasAnyWsBinary() || this.coreMlServer.isAvailable();
   }
 
   getModelsDir() {
     return getModelsDirForService("parakeet");
   }
 
-  isModelDownloaded(modelName) {
+  isModelDownloaded(modelName, fileExists = fs.existsSync) {
     const modelDir = path.join(this.getModelsDir(), modelName);
-    if (!fs.existsSync(modelDir)) return false;
-
-    return getRequiredModelFiles(modelName).every((file) =>
-      fs.existsSync(path.join(modelDir, file))
-    );
+    if (
+      isAppleSiliconMac() &&
+      this.coreMlServer.isAvailable() &&
+      isCoreMlBundleDownloaded(modelName, modelDir)
+    ) {
+      return true;
+    }
+    return getRequiredModelFiles(modelName).every((file) => fileExists(path.join(modelDir, file)));
   }
 
   async _ensureWav(audioBuffer) {
@@ -196,7 +226,9 @@ class ParakeetServerManager {
     // An already-cancelled upload skips the ffmpeg conversion entirely.
     throwIfAborted();
 
-    const releaseTranscription = this.wsServer.reserveTranscription();
+    const useCoreMl = this.shouldUseCoreMl(modelName);
+    const activeServer = useCoreMl ? this.coreMlServer : this.wsServer;
+    const releaseTranscription = activeServer.reserveTranscription();
     let filesToCleanup = [];
     try {
       const wav = await this._ensureWav(audioBuffer);
@@ -204,22 +236,32 @@ class ParakeetServerManager {
       filesToCleanup = wav.filesToCleanup;
       throwIfAborted();
       const runtime = getModelRuntime(modelName);
-      // Awaiting unconditionally also covers a startup's warm-up completion.
-      await this.wsServer.start(
-        modelName,
-        modelDir,
-        runtime,
-        resolveModelLanguage(modelName, language),
-        this._hotwordsFor(modelName),
-        { transcription: releaseTranscription }
-      );
+      if (useCoreMl) {
+        if (this.wsServer.process) await this.wsServer.stop();
+        await this.coreMlServer.start(modelName, getCoreMlModelDir(modelDir));
+      } else {
+        if (this.coreMlServer.process) await this.coreMlServer.stop();
+        // Awaiting unconditionally also covers a startup's warm-up completion.
+        await this.wsServer.start(
+          modelName,
+          modelDir,
+          runtime,
+          resolveModelLanguage(modelName, language),
+          this._hotwordsFor(modelName),
+          { transcription: releaseTranscription }
+        );
+      }
       throwIfAborted();
 
       const samples = wavToFloat32Samples(wavBuffer);
       const durationSeconds = samples.length / BYTES_PER_SAMPLE / SAMPLE_RATE;
 
       const rms = computeFloat32RMS(samples);
-      debugLogger.debug("Parakeet audio analysis", { durationSeconds, rms });
+      debugLogger.debug("Parakeet audio analysis", {
+        durationSeconds,
+        rms,
+        backend: useCoreMl ? "coreml-ane" : "sherpa-onnx",
+      });
       if (rms < SILENCE_RMS_THRESHOLD) {
         return { text: "", elapsed: 0 };
       }
@@ -231,9 +273,10 @@ class ParakeetServerManager {
             ? COHERE_MAX_SEGMENT_SECONDS
             : MAX_SEGMENT_SECONDS;
       const segments = splitAtPauses(samples, { sampleRate: SAMPLE_RATE, maxSegmentSeconds });
+      const transcribeOpts = useCoreMl ? { signal, language } : { signal };
 
       if (segments.length === 1) {
-        const result = await this.wsServer.transcribe(samples, SAMPLE_RATE, { signal });
+        const result = await activeServer.transcribe(samples, SAMPLE_RATE, transcribeOpts);
         if (result.text?.trim()) return result;
         throwIfAborted();
         // The RMS gate above already established audible audio, so an empty
@@ -243,7 +286,7 @@ class ParakeetServerManager {
           rms,
           samplesBytes: samples.length,
         });
-        const retry = await this.wsServer.transcribe(samples, SAMPLE_RATE, { signal });
+        const retry = await activeServer.transcribe(samples, SAMPLE_RATE, transcribeOpts);
         return { ...retry, elapsed: (result.elapsed || 0) + (retry.elapsed || 0) };
       }
 
@@ -256,7 +299,7 @@ class ParakeetServerManager {
 
       const decodeSegment = async (segment, segmentIndex) => {
         throwIfAborted();
-        const first = await this.wsServer.transcribe(segment, SAMPLE_RATE, { signal });
+        const first = await activeServer.transcribe(segment, SAMPLE_RATE, transcribeOpts);
         if (first.text || computeFloat32RMS(segment) < SILENCE_RMS_THRESHOLD) return first;
         throwIfAborted();
         // An empty decode of audible audio silently amputates the transcript
@@ -265,7 +308,7 @@ class ParakeetServerManager {
           segmentIndex,
           segmentDuration: segment.length / BYTES_PER_SAMPLE / SAMPLE_RATE,
         });
-        const retry = await this.wsServer.transcribe(segment, SAMPLE_RATE, { signal });
+        const retry = await activeServer.transcribe(segment, SAMPLE_RATE, transcribeOpts);
         if (!retry.text) {
           debugLogger.warn("Parakeet segment still empty after retry; transcript truncated", {
             segmentIndex,
@@ -283,7 +326,7 @@ class ParakeetServerManager {
       // server's work threads side by side instead of in four serial passes.
       const results = await mapWithConcurrency(
         segments,
-        this.wsServer.maxConcurrentDecodes,
+        activeServer.maxConcurrentDecodes,
         decodeSegment
       );
       const text = results
@@ -317,16 +360,29 @@ class ParakeetServerManager {
 
   async startServer(modelName, language) {
     const runtime = getModelRuntime(modelName);
+    const modelDir = path.join(this.getModelsDir(), modelName);
+
+    if (this.shouldUseCoreMl(modelName)) {
+      try {
+        if (this.wsServer.process) await this.wsServer.stop();
+        await this.coreMlServer.start(modelName, getCoreMlModelDir(modelDir));
+        return { success: true, port: this.coreMlServer.port, backend: "coreml-ane" };
+      } catch (error) {
+        debugLogger.error("Failed to start parakeet CoreML server", { error: error.message });
+        return { success: false, reason: error.message, code: error.code };
+      }
+    }
+
     if (!this.wsServer.isAvailable(runtime)) {
       return { success: false, reason: "parakeet WS server binary not found" };
     }
 
-    const modelDir = path.join(this.getModelsDir(), modelName);
     if (!this.isModelDownloaded(modelName)) {
       return { success: false, reason: `Model "${modelName}" not downloaded` };
     }
 
     try {
+      if (this.coreMlServer.process) await this.coreMlServer.stop();
       await this.wsServer.start(
         modelName,
         modelDir,
@@ -344,10 +400,16 @@ class ParakeetServerManager {
   async stopServer() {
     clearTimeout(this.hotwordsRefreshTimer);
     this.hotwordsRefreshTimer = null;
-    await this.wsServer.stop();
+    await Promise.all([this.wsServer.stop(), this.coreMlServer.stop()]);
   }
 
   getServerStatus() {
+    if (
+      (this.coreMlServer.ready && this.coreMlServer.process !== null) ||
+      this.coreMlServer.startupPromise !== null
+    ) {
+      return this.coreMlServer.getStatus();
+    }
     return this.wsServer.getStatus();
   }
 

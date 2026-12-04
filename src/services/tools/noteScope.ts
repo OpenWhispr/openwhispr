@@ -17,6 +17,12 @@ export interface NoteScope {
    * edit it wherever it is.
    */
   openNoteId?: number | null;
+  /**
+   * The chat can show a card and wait on it: a note other people read (a teamspace's, or a
+   * shared one) is written only after the user approves it there. Without it, the note tools
+   * refuse to write such a note.
+   */
+  askApproval?: boolean;
 }
 
 /** Whether a note is the scope's to read or change; a note outside it is answered as not found. */

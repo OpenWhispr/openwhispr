@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { PlatformColor, TextInput } from 'react-native';
+import { PlatformColor, TextInput, type TextInputInstance } from 'react-native';
 import { FormSheet } from '@/components/ui/FormSheet';
 import { AppFont } from '@/lib/fonts';
 import { safeHaptics } from '@/lib/utils';
@@ -12,7 +12,7 @@ type NewFolderSheetProps = {
 };
 
 export function NewFolderSheet({ visible, onClose, onCreate }: NewFolderSheetProps) {
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const [name, setName] = useState('');
 
   useEffect(() => {

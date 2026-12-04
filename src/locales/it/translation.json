@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "Identifica ed etichetta i partecipanti",
         "description": "Se disattivato, le trascrizioni mostrano \"Tu\" e \"Altri\""
+      },
+      "micChannel": {
+        "title": "Canale del microfono",
+        "description": "L’ingresso dell’interfaccia audio a cui è collegato il microfono. Scegli Ingresso 2 se Registrazione note non sente nulla da un microfono sul secondo ingresso.",
+        "input1": "Ingresso 1",
+        "input2": "Ingresso 2"
       }
     }
   },
@@ -74,6 +80,7 @@
     "settings": "Impostazioni...",
     "help": "Aiuto",
     "learnMore": "Scopri di più",
+    "sendFeedback": "Invia feedback...",
     "file": "File",
     "closeWindow": "Chiudi finestra"
   },
@@ -127,6 +134,7 @@
       "holdNeedsReleaseKey": "Tieni premuto per parlare richiede un tasto di cui macOS rilevi il rilascio: Globo, un tasto destro come Opzione destra o una scorciatoia con modificatore. Tocca funziona con qualsiasi tasto.",
       "holdNeedsRegularKey": "Per usare Tieni premuto, aggiungi un tasto normale alla scorciatoia, ad esempio Control+Alt+Space. Il desktop non può rilevare la pressione prolungata dei soli tasti modificatori.",
       "holdNeedsGnomePortal": "Per usare Tieni premuto, GNOME ha bisogno del portale delle scorciatoie globali, incluso da GNOME 48 in poi. Tocca funziona anche senza.",
+      "holdKeyNotRecognized": "Per usare Tieni premuto, scegli un'altra scorciatoia: il listener di tasti di OpenWhispr non riconosce un tasto di \"{{hotkey}}\". Tocca funziona con questa.",
       "registrationFailed": "Impossibile registrare \"{{hotkey}}\". Potrebbe essere in uso da un'altra applicazione.",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" richiede il listener di tasti di Windows, che manca in questa installazione. Scegli una scorciatoia con un tasto normale.",
       "updateFailedCheckFormat": "Impossibile aggiornare la scorciatoia a \"{{hotkey}}\". Verifica che il formato sia valido.",
@@ -164,7 +172,8 @@
     "close": "Chiudi"
   },
   "windows": {
-    "pttUnavailable": "Il listener di tasti di OpenWhispr non è disponibile."
+    "pttUnavailable": "Il listener di tasti di OpenWhispr non è disponibile.",
+    "listenerBlocked": "Windows ha bloccato il listener di tasti di OpenWhispr, cosa che può fare un antivirus. Finché non riavvii OpenWhispr, la dettatura usa \"{{hotkey}}\" in modalità Tocca, e Tieni premuto e le scorciatoie di soli tasti modificatori sono disattivati."
   },
   "common": {
     "continue": "Continua",
@@ -414,6 +423,8 @@
           "endpointNotFound": "L’endpoint non espone un elenco di modelli compatibile con OpenAI.",
           "transcriptionEndpointNotFound": "Questo indirizzo non accetta trascrizioni.",
           "modelNotFound": "Il modello selezionato non è disponibile presso questo provider.",
+          "sarvamSeatBudgetExhausted": "La tua licenza Sarvam AI ha raggiunto il limite di spesa. Aumenta il limite per continuare.",
+          "sarvamNoCredits": "Il tuo account Sarvam AI non ha più crediti. Aggiungi crediti per continuare.",
           "providerStatus": "Il provider ha restituito lo stato {{status}}.",
           "timeout": "Il test di connessione è scaduto.",
           "network": "Impossibile raggiungere il provider.",
@@ -464,6 +475,7 @@
         "line": {
           "requiredByOrganization": "Richiesto dalla tua organizzazione",
           "organizationModelsUnrunnable": "Nessuno dei modelli approvati dalla tua organizzazione funziona su questo computer",
+          "languageNotLocal": "Whisper non trascrive {{languages}}, quindi rileva la lingua da solo. I provider cloud come Sarvam AI supportano più lingue.",
           "offToFit": "Disattivato per rientrare nello spazio libero di questo computer",
           "failed": "Download non riuscito. Controlla la connessione e riprova"
         },
@@ -948,7 +960,9 @@
     "modelCard": "Scheda del modello",
     "deleteModel": {
       "title": "Elimina modello",
-      "description": "Vuoi davvero eliminare questo modello? Per usarlo di nuovo dovrai riscaricarlo."
+      "description": "Vuoi davvero eliminare questo modello? Per usarlo di nuovo dovrai riscaricarlo.",
+      "recordingInProgress": "Interrompi la registrazione prima di eliminare il modello in uso.",
+      "usedByNoteRecording": "La registrazione note usa {{model}}. Se lo elimini, dovrai scegliere un’altra opzione di trascrizione prima della prossima registrazione."
     },
     "parakeet": {
       "multilingual": "25 lingue",
@@ -981,6 +995,14 @@
       "transportNote": "Tinfoil trasmette con Voxtral Mini 4B ed elabora i batch con Voxtral Small 24B.",
       "docsLink": "Leggi la documentazione"
     },
+    "sarvam": {
+      "outputMode": "Modalità di trascrizione",
+      "codemix": "Lingue miste (mantieni le parole inglesi in caratteri latini)",
+      "transcribe": "Trascrivi nella lingua parlata",
+      "verbatim": "Trascrivi parola per parola",
+      "translate": "Traduci in inglese",
+      "translit": "Traslittera in caratteri latini"
+    },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr invia a ElevenLabs i termini compatibili del tuo dizionario. ElevenLabs applica un sovrapprezzo del 20% quando vengono inclusi."
     }
@@ -996,14 +1018,20 @@
         "screenContextSkipped": "Contesto dello schermo ignorato",
         "cloudLimitReached": "Limite cloud settimanale raggiunto",
         "providerRateLimited": "Limite di velocità del provider",
-        "outOfCredits": "Crediti esauriti"
+        "outOfCredits": "Crediti esauriti",
+        "micPermissionDenied": "Accesso al microfono negato",
+        "micNotFound": "Nessun microfono trovato",
+        "micInUse": "Microfono in uso",
+        "micMuted": "Microfono disattivato"
       },
       "fallback": {
         "title": "Modalità fallback",
         "description": "Whisper locale non riuscito. Utilizzata l'API OpenAI."
       },
       "errorActions": {
-        "viewTranscript": "Visualizza trascrizione"
+        "viewTranscript": "Visualizza trascrizione",
+        "openSoundSettings": "Impostazioni audio",
+        "soundSettingsFailed": "Apertura non riuscita"
       },
       "noAudio": {
         "title": "Non abbiamo capito",
@@ -1013,6 +1041,16 @@
         "title": "Comando senza risposta",
         "description": "L'account è cambiato prima che finisse. La trascrizione si trova nella cronologia dell'account con cui l'hai pronunciato.",
         "descriptionNotSaved": "L'account è cambiato prima che finisse. Ripetilo per chiedere ora."
+      },
+      "commandWorkspaceChanged": {
+        "title": "Comando senza risposta",
+        "description": "Il tuo account o workspace è cambiato prima che l'assistente potesse rispondere. Ripetilo per chiedere ora."
+      },
+      "workspaceChanged": {
+        "title": "Dettatura interrotta",
+        "description": "Il tuo account o workspace è cambiato mentre dettavi.",
+        "descriptionSaved": "Il tuo account o workspace è cambiato mentre dettavi. La trascrizione si trova nella tua cronologia.",
+        "descriptionAudioSaved": "Il tuo account o workspace è cambiato mentre dettavi. La tua registrazione è salvata nella cronologia per riprovare."
       },
       "micDisconnected": {
         "title": "Microfono disconnesso",
@@ -1047,7 +1085,12 @@
         "providerKeyMissing": "Nessuna chiave API impostata per il tuo provider di trascrizione. Aggiungila in Impostazioni → Riconoscimento vocale.",
         "cleanupTruncated": "Il modello IA ha esaurito lo spazio prima di finire la pulizia della dettatura.",
         "cleanupDuplicated": "La pulizia con IA ha ripetuto la trascrizione. Il testo originale è stato conservato.",
-        "cleanupEmptyReply": "Il modello IA ha restituito una risposta vuota invece della dettatura pulita."
+        "cleanupEmptyReply": "Il modello IA ha restituito una risposta vuota invece della dettatura pulita.",
+        "micPermissionDenied": "Concedi l'autorizzazione al microfono nelle impostazioni di sistema e riprova.",
+        "micNotFound": "Nessun microfono rilevato. Collega un microfono e riprova.",
+        "micInUse": "Il microfono è in uso da parte di un'altra applicazione. Chiudi le altre app e riprova.",
+        "micInUseWindows": "Chiudi l’app che usa il microfono e riprova. Per impedire il controllo esclusivo, apri Impostazioni → Sistema → Audio → Altre impostazioni audio (Pannello di controllo audio in Windows 10) → Registrazione. Nelle proprietà del microfono, apri Avanzate e deseleziona «Consenti alle applicazioni di assumere il controllo esclusivo del dispositivo». Applica la modifica, chiudi la finestra Audio e torna al campo di testo prima di riprovare.",
+        "micMuted": "I tuoi microfoni sono rimasti disattivati e non hanno registrato audio. Controlla le impostazioni di ingresso audio e riprova."
       },
       "translationFallback": {
         "unreachableTitle": "Traduzione non disponibile",
@@ -1668,6 +1711,10 @@
       "system": {
         "description": "Aggiornamenti, archiviazione e strumenti di sviluppo",
         "label": "Sistema"
+      },
+      "help": {
+        "label": "Ottieni aiuto",
+        "description": "Segnala un problema, suggerisci un'idea o trova una risposta."
       }
     },
     "title": "Impostazioni"
@@ -1996,6 +2043,9 @@
       },
       "hotkey": {
         "activationMode": "Modalità di attivazione",
+        "gnomeHoldReleaseHint": "Se la registrazione non si ferma quando rilasci i tasti, rilascia prima {{key}}.",
+        "gnomeHoldSetupTitle": "La registrazione può fermarsi qualunque sia l'ordine dei tasti",
+        "gnomeHoldSetupDescription": "Con l'accesso ai dispositivi di input della tastiera, la registrazione si ferma qualunque tasto rilasci per primo.",
         "description": "La combinazione di tasti che avvia e ferma la dettatura vocale",
         "resetToDefault": "Ripristina a {{hotkey}}",
         "title": "Scorciatoia di dettatura",
@@ -2037,6 +2087,9 @@
         "disableAllDescription": "Silenzia tutto tranne i messaggi di errore",
         "meetingDetection": "Rilevamento riunioni",
         "meetingDetectionDescription": "Avvisa quando viene rilevata una riunione per avviare la registrazione",
+        "ignoredApps": "App ignorate",
+        "ignoredAppsDescription": "Il rilevamento delle riunioni non avvisa quando queste app usano il microfono",
+        "stopIgnoringApp": "Non ignorare più",
         "calendarReminders": "Promemoria calendario",
         "calendarRemindersDescription": "Avvisa quando una riunione programmata sta per iniziare"
       },
@@ -2351,6 +2404,7 @@
         "modelsReady": "Modelli pronti",
         "deleteModels": "Elimina modelli"
       },
+      "fourierEnglishPilot": "Trascrive al termine della registrazione se la lingua selezionata è l’inglese e il dizionario è vuoto.",
       "transcriptionPreview": "Anteprima dal vivo",
       "transcriptionPreviewDescription": "Mostra la trascrizione in una finestra flottante prima della correzione",
       "aec": {
@@ -3475,6 +3529,8 @@
         "openai_whisper_1": "Modello Whisper originale",
         "groq_whisper_large_v3_turbo": "Velocità 216x in tempo reale",
         "groq_whisper_large_v3": "Modello Large v3, veloce e preciso",
+        "sarvam_v4": "22 lingue indiane, inglese internazionale e termini del dizionario",
+        "sarvam_v3": "22 lingue indiane e inglese indiano",
         "mistral_voxtral_mini_latest": "Trascrizione multilingue veloce",
         "gemini_3_5_transcribe": "Riconoscimento vocale Gemini di Google",
         "elevenlabs_scribe_v3": "La trascrizione multilingue più accurata",
@@ -3914,9 +3970,13 @@
       "transcriptEmptyTitle": "Ancora nessuna trascrizione",
       "transcriptEmptyDescription": "Avvia una registrazione e tutto ciò che viene detto apparirà qui.",
       "startRecording": "Avvia registrazione",
+      "retryingConnection": "Riconnessione in corso per avviare la trascrizione…",
+      "connectionStartFailed": "La trascrizione non è partita. Controlla la connessione e riprova.",
+      "retryConnection": "Riprova la connessione",
       "generateSummary": "Genera riepilogo AI",
       "generateWithTemplate": "Genera con {{template}}",
       "startWriting": "Inizia a scrivere...",
+      "tabToLeave": "Premi Esc, poi Tab o Maiusc+Tab per uscire dall’editor.",
       "staleIndicator": "Il contenuto è cambiato dall'ultimo miglioramento",
       "live": "Dal vivo",
       "transcript": "Trascrizione",
@@ -4046,7 +4106,6 @@
           "matchCase": "Maiuscole/minuscole",
           "close": "Chiudi"
         },
-        "count": "Parole: {{words}} · Caratteri: {{chars}}",
         "link": {
           "header": "Collega nota",
           "empty": "Digita il titolo di una nota…",
@@ -4186,6 +4245,21 @@
       "disabledByOrg": "Il caricamento di audio è disattivato dalla tua organizzazione."
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "Scegli come trascrivere questa nota",
+        "missing": "{{model}} non è più installato. La registrazione non è iniziata.",
+        "availableAgain": "{{model}} è di nuovo disponibile. La registrazione non è iniziata.",
+        "inventoryError": "Impossibile verificare i modelli installati. La registrazione non è iniziata.",
+        "installedModels": "Modelli installati",
+        "languages": "Lingue supportate: {{total}}",
+        "recordWith": "Registra con {{model}}",
+        "dictation": "Già installato e in uso per la dettatura. Sarà il modello per la registrazione delle note.",
+        "local": "Già installato. Sarà il modello per la registrazione delle note.",
+        "cloud": "Usa il cloud per questa registrazione",
+        "cloudDisclosure": "L’audio di questa registrazione verrà inviato a OpenWhispr per la trascrizione.",
+        "download": "Scarica un modello locale",
+        "choose": "Scegli la trascrizione"
+      },
       "title": "Note delle riunioni",
       "description": "Trascrizioni e riassunti strutturati",
       "back": "Indietro",
@@ -4198,6 +4272,12 @@
       "systemAudioSilent": {
         "title": "Nessun audio della riunione rilevato finora",
         "description": "Finora solo il tuo microfono ha captato suoni. Sei in una videochiamata? Verifica che l'audio della riunione venga riprodotto su questo computer e non sia disattivato. Stai registrando di persona? Puoi ignorare questo avviso: il tuo microfono cattura la stanza."
+      },
+      "micInput2": {
+        "title": "Il microfono potrebbe essere sull’ingresso 2",
+        "description": "L’ingresso 1 è silenzioso mentre l’ingresso 2 capta la voce. Usare l’ingresso 2 per Registrazione note?",
+        "switch": "Passa all’ingresso 2",
+        "keep": "Mantieni ingresso 1"
       },
       "systemAudioInterrupted": {
         "title": "Audio della riunione interrotto",
@@ -4215,6 +4295,7 @@
       "externalAttendeesUnverifiable": "OpenWhispr non ha potuto verificare tutte le persone invitate. La tua organizzazione consente la trascrizione solo delle riunioni interne.",
       "externalAttendeesStopped": "La registrazione è stata interrotta perché tra gli invitati c’è una persona esterna alla tua organizzazione. Puoi continuare a prendere appunti.",
       "participantNoticeRequired": "Avvisa tutti prima di registrare",
+      "participantNoticeRefused": "La tua organizzazione richiede di avvisare tutti prima di registrare. Avvia di nuovo la registrazione per confermare.",
       "participantNotice": "Sto usando OpenWhispr per trascrivere questa riunione.",
       "participantNoticeInstructions": "Leggi l’avviso ad alta voce o invialo nella chat della riunione. La registrazione inizia quando hai avvisato tutti.",
       "copyParticipantNotice": "Copia avviso",
@@ -4226,6 +4307,11 @@
       "internalAttendeesConfirm": "Sì, avvia",
       "internalAttendeesContinue": "Sì, continua",
       "recordingDisabledByOrg": "La registrazione delle riunioni è disattivata dalla tua organizzazione.",
+      "stoppedSarvamKeyChanged": "La registrazione è stata interrotta perché la chiave API di Sarvam è cambiata.",
+      "recordingInAnotherNote": "È in corso una registrazione in un’altra nota. Interrompila prima di avviarne una qui.",
+      "recordingSwitched": "Registrazione di “{{title}}” interrotta per trascrivere questa riunione.",
+      "recordingSwitchedUntitled": "Registrazione precedente interrotta per trascrivere questa riunione.",
+      "noteUnavailable": "Questa nota non è più disponibile, quindi la registrazione non è stata avviata.",
       "stoppedAccountChanged": "La registrazione si è interrotta perché sei uscito dall'account o hai cambiato account.",
       "stoppedPolicyUnresolved": "La registrazione si è interrotta perché non è stato possibile verificare le impostazioni della tua organizzazione.",
       "stoppedWorkspaceChanged": "La registrazione si è interrotta perché hai cambiato workspace.",
@@ -4463,6 +4549,7 @@
         "finalizing": "Finalizzazione dei partecipanti…",
         "justYou": "Solo tu",
         "assumedHint": "si presumono 2 — modifica se sono di più",
+        "assumedHintAuto": "si presumono 2 — gli altri vengono rilevati automaticamente",
         "speakersLabel": "Partecipanti",
         "labelToggle": "Etichetta i partecipanti",
         "toggleAria": "Attiva/disattiva l'identificazione dei partecipanti per questa registrazione",
@@ -4776,6 +4863,8 @@
     "currentStreak": "Serie attuale",
     "wordsPerMinute": "Parole al minuto",
     "dictations": "Dettature",
+    "timeSaved": "Tempo risparmiato",
+    "timeSavedDetail": "rispetto alla digitazione a {{wpm}} PPM",
     "allTime": "Da sempre",
     "days_one": "{{count}} giorno",
     "days_other": "{{count}} giorni",
@@ -4857,8 +4946,16 @@
       "disabled": "La classifica è disattivata",
       "leave": "Esci dalle classifiche",
       "leavePending": "Completeremo l'uscita dalle classifiche quando tornerai online.",
-      "allTime": "Da sempre",
-      "thisWeek": "Questa settimana",
+      "choosePeriod": "Scegli un periodo",
+      "ranges": {
+        "today": "Oggi",
+        "last_7_days": "Ultimi 7 giorni",
+        "last_4_weeks": "Ultime 4 settimane",
+        "last_6_months": "Ultimi 6 mesi",
+        "month_to_date": "Mese corrente",
+        "quarter_to_date": "Trimestre corrente",
+        "all": "Da sempre"
+      },
       "wpmValue": "{{count}} PPM",
       "dayValue_one": "{{count}} giorno",
       "dayValue_other": "{{count}} giorni",
@@ -4902,7 +4999,7 @@
     "dictionary": "Dizionario",
     "referral": "Ottieni un mese gratis",
     "settings": "Impostazioni",
-    "support": "Assistenza",
+    "getHelp": "Aiuto",
     "limitReached": "Limite cloud settimanale raggiunto",
     "limitReachedDescription": "Passa a Pro o usa la tua chiave API per un uso illimitato.",
     "viewPlans": "Vedi i piani",
@@ -4912,6 +5009,13 @@
     "upgradeZeroRetention": "Zero conservazione dei dati",
     "upgradeEnterpriseSecurity": "Sicurezza enterprise SOC 2 Type II, HIPAA, ISO27001",
     "learnMore": "Scopri di più",
+    "githubStar": {
+      "title": "OpenWhispr è open source",
+      "body": "Se ti fa risparmiare tempo, una stella su GitHub aiuta più persone a trovarlo.",
+      "localTitle": "La tua voce resta su questo dispositivo",
+      "localBody": "OpenWhispr è open source. Una stella su GitHub aiuta più persone a trovarlo.",
+      "action": "Metti una stella su GitHub"
+    },
     "integrations": "Integrazioni",
     "defaultUser": "Utente",
     "accountMenu": "Account: {{name}}",
@@ -4967,11 +5071,76 @@
     "localModelDownloading": "Il modello dell’assistente è ancora in download. La chat si attiverà quando sarà pronto.",
     "localModelMissing": "Scegli un modello per Chat nelle Impostazioni per chattare su questo dispositivo."
   },
-  "support": {
-    "documentation": "Documentazione",
-    "joinDiscord": "Unisciti a Discord",
-    "contactSupport": "Contatta il supporto",
-    "submitBug": "Segnala un bug"
+  "help": {
+    "open": "Apri",
+    "helpCenter": {
+      "title": "Centro assistenza",
+      "description": "Guide e risposte alle domande che ci fanno più spesso."
+    },
+    "feedback": {
+      "title": "Invia feedback",
+      "problem": {
+        "tab": "Problema",
+        "title": "Segnala un problema",
+        "description": "Raccontaci cosa è successo. Una persona legge ogni segnalazione e risponde via e-mail.",
+        "placeholder": "Cosa è successo, cosa ti aspettavi e cosa hai provato",
+        "send": "Invia segnalazione",
+        "sentTitle": "Grazie, la tua segnalazione è arrivata."
+      },
+      "idea": {
+        "tab": "Idea",
+        "title": "Suggerisci un'idea",
+        "description": "Cosa renderebbe OpenWhispr più utile? Raccontaci per cosa lo useresti.",
+        "placeholder": "Cosa vorresti che facesse OpenWhispr e in cosa ti aiuterebbe",
+        "send": "Invia idea",
+        "sentTitle": "Grazie, la tua idea è arrivata."
+      },
+      "addScreenshot": "Aggiungi screenshot",
+      "pasteHint": "oppure incollane uno nella casella di testo",
+      "removeScreenshot": "Rimuovi {{name}}",
+      "includeDiagnostics": "Includi versione dell'app, sistema operativo e riepilogo della configurazione",
+      "diagnosticsHint": "Ci aiuta a riprodurlo. Mai le tue note, trascrizioni, audio o chiavi API.",
+      "showDetails": "Mostra dettagli",
+      "hideDetails": "Nascondi dettagli",
+      "details": {
+        "appVersion": "Versione dell'app",
+        "os": "Sistema",
+        "locale": "Lingua",
+        "transcription": "Riconoscimento vocale",
+        "cleanup": "Pulizia con IA",
+        "plan": "Piano"
+      },
+      "replyTo": "Ti risponderemo a {{email}}",
+      "sentDescription": "Una persona risponderà a {{email}}, di solito entro un giorno lavorativo. Per aggiungere qualcosa, rispondi a quell'e-mail.",
+      "sendAnother": "Inviane un altro",
+      "errors": {
+        "failed": "Non siamo riusciti a inviarlo. Controlla la connessione e riprova.",
+        "rateLimited": "Oggi hai inviato molti feedback. Riprova più tardi oppure scrivi a support@openwhispr.com.",
+        "screenshotUnreadable": "Non è stato possibile leggere l'immagine. Prova con un PNG o JPEG.",
+        "screenshotTooLarge": "Questo screenshot è troppo grande per essere inviato. Provane uno più piccolo."
+      },
+      "email": {
+        "title": "Scrivici il tuo feedback via e-mail",
+        "description": "Accedi per inviarlo da qui, oppure scrivi a support@openwhispr.com. Versione dell'app e sistema operativo vengono inseriti nella bozza per te.",
+        "localOnlyDescription": "Scrivi a support@openwhispr.com. Versione dell'app e sistema operativo vengono inseriti nella bozza per te.",
+        "unverifiedDescription": "Verifica il tuo indirizzo email per inviarlo da qui, oppure scrivi a support@openwhispr.com. Versione dell'app e sistema operativo vengono inseriti nella bozza per te.",
+        "send": "Scrivi all'assistenza",
+        "signIn": "Accedi"
+      }
+    },
+    "community": {
+      "title": "Community",
+      "github": {
+        "title": "Apri una issue su GitHub",
+        "description": "Per bug tecnici con log o passaggi. Versione e sistema operativo sono già compilati.",
+        "action": "Nuova issue"
+      },
+      "discord": {
+        "title": "Community su Discord",
+        "description": "Fai domande e scopri come usano OpenWhispr le altre persone.",
+        "action": "Unisciti a Discord"
+      }
+    }
   },
   "postMigration": {
     "title": "Bentornato su OpenWhispr",
@@ -5010,6 +5179,8 @@
     "redownloadNeededDescription": "Questa versione di OpenWhispr non può usare il pacchetto GPU installato. Scaricalo di nuovo per riattivare l'accelerazione GPU.",
     "redownloadButton": "Scarica di nuovo il pacchetto GPU",
     "downloadFailed": "Impossibile scaricare il pacchetto GPU.",
+    "removeFailed": "Impossibile rimuovere tutti i file {{backend}}, quindi l'accelerazione {{backend}} è disattivata. Per liberare spazio, chiudi OpenWhispr ed elimina questa cartella:",
+    "blockedByWindows": "Windows ha bloccato questo file. Il Controllo intelligente delle app, un criterio di controllo delle applicazioni o un antivirus possono bloccare i pacchetti GPU scaricati.",
     "remove": "Rimuovi",
     "dismiss": "Non ora",
     "cancel": "Annulla"
@@ -5019,6 +5190,9 @@
       "hotkeyChanged": {
         "title": "Scorciatoia modificata",
         "description": "\"{{original}}\" non era disponibile. Verrà usato \"{{fallback}}\" al suo posto. Puoi modificarlo nelle Impostazioni."
+      },
+      "keyListenerBlocked": {
+        "title": "Listener di tasti bloccato"
       },
       "hotkeyUnavailable": {
         "title": "Scorciatoia non disponibile",
@@ -5262,6 +5436,40 @@
         "saved": "Ho salvato la mia chiave API di {{provider}}.",
         "done": "Ho finito nelle impostazioni."
       }
+    },
+    "noteApproval": {
+      "createHeader": "Creare “{{title}}” in {{space}}?",
+      "updateHeader": "Salvare le modifiche a “{{title}}”?",
+      "audienceTeam": "Tutti in {{space}} possono leggere questa nota.",
+      "audienceShared": "Questa nota è condivisa con altre persone.",
+      "audienceUnknown": "Altre persone potrebbero leggere questa nota.",
+      "folder": "Cartella: {{folder}}",
+      "newFolder": "Nuova cartella: {{folder}}",
+      "createsFolder": "Il salvataggio crea anche questa cartella.",
+      "fields": {
+        "title": "Titolo",
+        "content": "Note",
+        "summary": "Riepilogo IA",
+        "folder": "Cartella"
+      },
+      "empty": "(vuoto)",
+      "cleared": "Questo campo verrà svuotato.",
+      "noChanges": "Nessuna modifica visibile.",
+      "added": "Aggiunto:",
+      "removed": "Rimosso:",
+      "unchangedLines_one": "⋯ {{count}} riga invariata",
+      "unchangedLines_other": "⋯ {{count}} righe invariate",
+      "create": "Crea",
+      "save": "Salva",
+      "saving": "Salvataggio…",
+      "created": "Creata in {{space}}.",
+      "saved": "Salvato.",
+      "declinedCreate": "Annullato. La nota non è stata creata.",
+      "declinedUpdate": "Annullato. La nota non è stata modificata.",
+      "outdated": "Non salvato. La nota o la sua destinazione è cambiata.",
+      "folderCreated": "La cartella «{{folder}}» è stata creata.",
+      "failed": "Impossibile salvare la nota.",
+      "notSaved": "Non è stato salvato nulla."
     }
   },
   "agentWindow": {
@@ -5282,7 +5490,8 @@
       "transcriptionFailed": "Impossibile trascrivere",
       "micUnavailable": "Microfono non disponibile",
       "regenerateFailed": "Impossibile rigenerare la risposta",
-      "dictationActive": "La dettatura sta usando il microfono"
+      "dictationActive": "La dettatura sta usando il microfono",
+      "answerAgain": "Rispondi di nuovo a questa domanda"
     },
     "composer": {
       "placeholder": "Detta o scrivi la tua domanda…",
@@ -5357,6 +5566,7 @@
       "disconnectConfirm": "Disconnettere {{email}}?",
       "disconnectDescription": "Le note delle riunioni non saranno più registrate da questo calendario.",
       "connectFailed": "Connessione non riuscita",
+      "identityConflict": "Questo indirizzo è già collegato su questo dispositivo. Scegli l’account Microsoft originale o scollega prima il suo calendario in OpenWhispr.",
       "connectFailedDescription": "Si è verificato un errore durante la connessione a Microsoft Calendar. Riprova."
     },
     "appleCalendar": {
@@ -6372,7 +6582,7 @@
     "openSettings": "Apri Impostazioni di Sistema",
     "connectCalendar": "Collega il tuo calendario",
     "connectCalendarDescription": "Vedi le tue riunioni e partecipa senza uscire da OpenWhispr.",
-    "connectCalendarButton": "Collega calendario"
+    "finishInBrowser": "Completa la connessione nel browser…"
   },
   "notesView": {
     "searchPlaceholder": "Cerca note…",
@@ -6865,6 +7075,7 @@
     "start": "Prendi appunti",
     "join": "Partecipa e trascrivi",
     "joinOnly": "Partecipa alla riunione",
+    "ignoreApp": "Non è una riunione? Non chiedere per {{app}}",
     "folders": {
       "choose": "Scegli cartella della riunione",
       "search": "Cerca cartelle",
@@ -6919,6 +7130,8 @@
     "noResponse": "Nessuna risposta da {{provider}}. Controlla la tua chiave API e la connessione.",
     "unknown": "{{provider}} ha restituito un errore imprevisto.",
     "keyMissing": "Nessuna chiave API impostata per {{provider}}. Aggiungila in Impostazioni → Modello linguistico.",
+    "credentialChanged": "La tua chiave API di {{provider}} è cambiata prima che la trascrizione finisse. Riprova per usare la nuova chiave.",
+    "settingsChanged": "Le impostazioni di trascrizione sono cambiate prima che la trascrizione finisse. Riprova.",
     "selfHosted": {
       "authFailed": "Il tuo server ha rifiutato la chiave API.",
       "accessDenied": "Il tuo server ha negato l’accesso. La chiave potrebbe non includere questo modello.",

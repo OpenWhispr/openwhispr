@@ -97,15 +97,26 @@ test("account rotation or cancellation during a confirmation cannot authorize ca
   }
 });
 
-test("a token change revokes an approved start only while external guests are blocked", async () => {
-  const { gate, state, args, owner } = fixture();
+test("a token change revokes an approved start when admission is required", async () => {
+  const { gate, state, args, owner } = fixture({
+    confirmNotification: async () => true,
+  });
   state.meetings.externalAttendees = "allowed";
+  state.meetings.participantNotification = "off";
   assert.equal((await gate.prepare(owner, args)).success, true);
   gate.cancelPending();
   assert.deepEqual(state.revoked, []);
   assert.equal(gate.start(owner, args).success, true);
   gate.end(args.sessionId);
+
   state.meetings.externalAttendees = "blocked";
+  assert.equal((await gate.prepare(owner, args)).success, true);
+  gate.cancelPending();
+  assert.deepEqual(state.revoked, [["session", "AUDIO_OPERATION_CANCELLED"]]);
+
+  state.revoked.length = 0;
+  state.meetings.externalAttendees = "allowed";
+  state.meetings.participantNotification = "required";
   assert.equal((await gate.prepare(owner, args)).success, true);
   gate.cancelPending();
   assert.deepEqual(state.revoked, [["session", "AUDIO_OPERATION_CANCELLED"]]);
@@ -196,4 +207,26 @@ test("a blocked guest gets no notice and notification enabled during startup rev
   state.meetings.participantNotification = "required";
   gate.recheck();
   assert.deepEqual(state.revoked, [[args.sessionId, "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED"]]);
+});
+
+test("hasActive enforces owner-bound active sessions and prompt errors cancel cleanly", async () => {
+  const { gate, state, args, owner } = fixture({
+    confirmNotification: async () => {
+      throw new Error("dialog failed");
+    },
+  });
+  state.meetings = { externalAttendees: "allowed", participantNotification: "required" };
+  assert.equal(gate.hasActive(owner), false);
+  assert.deepEqual(await gate.prepare(owner, args), {
+    success: false,
+    code: "AUDIO_OPERATION_CANCELLED",
+  });
+
+  state.meetings.participantNotification = "off";
+  assert.equal(gate.start(owner, args).success, true);
+  assert.equal(gate.hasActive(), true);
+  assert.equal(gate.hasActive(owner), true);
+  assert.equal(gate.hasActive(new EventEmitter()), false);
+  gate.end(args.sessionId);
+  assert.equal(gate.hasActive(owner), false);
 });

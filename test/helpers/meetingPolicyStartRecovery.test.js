@@ -54,6 +54,46 @@ test("policy refusal during preparation cannot replay or restore an automatic re
   assert.deepEqual(calls, ["handled", "note-only"]);
 });
 
+test("a request refused for another note's recording keeps that recording's layout", async () => {
+  const { handleMeetingRecordingRequest } =
+    await import("../../src/helpers/meetingRecordingRequest.ts");
+  for (const trigger of [undefined, "calendar-join", "hotkey"]) {
+    const calls = [];
+    await handleMeetingRecordingRequest({
+      args: { noteId: 2, noteTitle: "Meeting", folderId: null, autoEndEligible: true },
+      trigger,
+      canAutoStart: () => true,
+      startRecording: async () => "busy",
+      restoreFromMeetingMode: () => calls.push("restore"),
+      onSuppressed: () => calls.push("note-only"),
+      onHandled: () => calls.push("handled"),
+    });
+    assert.deepEqual(calls, ["handled", "note-only"]);
+  }
+});
+
+test("policy refusals release the note session and hotkey cancellations restore layout", async () => {
+  const { handleMeetingRecordingRequest } =
+    await import("../../src/helpers/meetingRecordingRequest.ts");
+  for (const [trigger, result, expected] of [
+    [undefined, false, ["handled", "restore", "note-only"]],
+    ["hotkey", false, ["handled", "restore", "note-only"]],
+    ["hotkey", "cancelled", ["handled", "restore", "note-only"]],
+    ["calendar-join", "cancelled", ["handled", "note-only"]],
+  ]) {
+    const calls = [];
+    await handleMeetingRecordingRequest({
+      args: { noteId: 3, noteTitle: "Meeting", folderId: null, autoEndEligible: true },
+      trigger,
+      startRecording: async () => result,
+      restoreFromMeetingMode: () => calls.push("restore"),
+      onSuppressed: () => calls.push("note-only"),
+      onHandled: () => calls.push("handled"),
+    });
+    assert.deepEqual(calls, expected, `${String(trigger)}:${String(result)}`);
+  }
+});
+
 function loadMeetingDetectionEngine() {
   const originalLoad = Module._load;
   Module._load = function loadWithMeetingMocks(request, parent, isMain) {
@@ -447,4 +487,75 @@ test("a suppressed request is consumed before delayed IPC so remount cannot repl
   notification.resolve();
   await pending;
   assert.equal(captures, 0);
+});
+
+test("another meeting can prompt and replace a background model chooser before capture", async (t) => {
+  const MeetingDetectionEngine = loadMeetingDetectionEngine();
+  const shown = [];
+  const navigations = [];
+  const engine = new MeetingDetectionEngine(
+    { getActiveMeetingState: () => ({}) },
+    Object.assign(new EventEmitter(), { stop() {} }),
+    Object.assign(new EventEmitter(), { stop() {}, resetPrompt() {} }),
+    {
+      notificationPrefs: {},
+      queueMeetingNoteNavigation: async (note) => navigations.push(note),
+      showMeetingNotification: (notice) => shown.push(notice),
+    },
+    {
+      getCalendarEventById: (id) => ({ id, end_time: new Date(Date.now() + 60_000).toISOString() }),
+      getOwnNoteByCalendarEventId: (id) => ({ id: id === "first" ? 17 : 42, folder_id: 4 }),
+    }
+  );
+  t.after(() => engine.stop());
+  const api = {
+    checkParakeetModelStatus: async () => ({ success: true, downloaded: false }),
+    meetingNoteOpenedWithoutRecording: async (id) => engine.markMeetingNoteOnly(id),
+  };
+  installBrowserGlobals(t, { window: { electronAPI: api } });
+  const vite = await createRendererServer(t, { cachePrefix: "meeting-pending-model-detection-" });
+  const { startRecording, stopRecording } = await vite.ssrLoadModule(
+    "/stores/meetingRecordingStore.ts"
+  );
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const recovery = await vite.ssrLoadModule("/stores/meetingModelRecovery.ts");
+  useSettingsStore.setState({
+    meetingTranscriptionMode: "local",
+    meetingLocalTranscriptionProvider: "nvidia",
+    meetingParakeetModel: "orukeet-v0.1.0",
+  });
+  t.after(() => stopRecording());
+  const join = async (eventId) => {
+    await engine.joinCalendarMeeting(eventId, "calendar-join", { startSource: "calendar-join" });
+    const { noteId, noteSessionId, folderId, startSource } = navigations.at(-1);
+    const waiting = Promise.withResolvers();
+    const unsubscribe = recovery.useMeetingModelRecovery.subscribe(({ request }) => {
+      if (request) waiting.resolve(request);
+    });
+    const result = startRecording({
+      noteId,
+      noteSessionId,
+      folderId,
+      startSource,
+      autoEndEligible: true,
+    });
+    const request = await waiting.promise;
+    unsubscribe();
+    return { result, request };
+  };
+  const first = await join("first");
+  assert.equal(first.request.background, true);
+  engine.handleCalendarReminder({ id: "first", summary: "First meeting" });
+  assert.equal(shown.length, 0, "the current note still suppresses its own event");
+  engine.handleCalendarReminder({ id: "second", summary: "Next meeting" });
+  assert.equal(shown.length, 1, "a pending model decision must allow an unrelated reminder");
+  const second = await join("second");
+  assert.equal(await first.result, "cancelled");
+  recovery.answerMeetingModelRecovery(first.request.sessionId, { kind: "cancel" });
+  assert.equal(
+    recovery.useMeetingModelRecovery.getState().request.sessionId,
+    second.request.sessionId
+  );
+  recovery.answerMeetingModelRecovery(second.request.sessionId, { kind: "cancel" });
+  assert.equal(await second.result, "cancelled");
 });

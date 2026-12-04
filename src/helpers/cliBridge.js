@@ -452,6 +452,7 @@ class CliBridge {
       }
       const lease = await ipc._localModelPolicy.authorize("transcription", match.model);
       ipc._localModelPolicy.release(lease);
+      if (match.error) throw Object.assign(new Error(match.error), { code: match.code });
       if (!match.downloaded) {
         const err = new Error(
           `Model '${match.model}' is not downloaded. Open OpenWhispr and download it under Settings → Speech to Text.`

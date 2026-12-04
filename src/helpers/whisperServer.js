@@ -11,7 +11,12 @@ const http = require("http");
 const { app } = require("electron");
 const debugLogger = require("./debugLogger");
 const { killProcess } = require("../utils/process");
-const { isPortAvailable, getAvailableParallelism } = require("../utils/serverUtils");
+const {
+  isPortAvailable,
+  getAvailableParallelism,
+  isExecutableFile,
+  resolveBinaryPath,
+} = require("../utils/serverUtils");
 const { getSafeTempDir } = require("./safeTempDir");
 const { convertToWav, isPcm16Mono16kWav } = require("./ffmpegUtils");
 const { createAbortError } = require("./abortError");
@@ -23,7 +28,10 @@ const {
   computeTranscriptionTimeoutMs,
   PCM16_MONO_16K_BYTES_PER_SECOND,
 } = require("./transcriptionTimeout");
-const { extractWhisperGpuFailureReason } = require("./whisperGpuFailureReason");
+const {
+  describeLaunchError,
+  extractWhisperGpuFailureReason,
+} = require("./whisperGpuFailureReason");
 
 const PORT_RANGE_START = 8178;
 const PORT_RANGE_END = 8199;
@@ -159,6 +167,43 @@ function getGpuSignature(options = {}) {
 // card can be below the CUDA build's kernel floor, where this one worked.
 function getGpuProofKey(gpuSignature, modelPath) {
   return `${gpuSignature}|${process.env.TRANSCRIPTION_GPU_UUID || ""}|${modelPath}`;
+}
+
+function buildWhisperSpawnEnv({
+  serverBinaryDir,
+  ffmpegDir = null,
+  usingCuda,
+  platform = process.platform,
+  baseEnv = process.env,
+}) {
+  const env = { ...baseEnv };
+  const pathSep = platform === "win32" ? ";" : ":";
+
+  if (platform === "win32") {
+    const safeTmp = getSafeTempDir();
+    env.TEMP = safeTmp;
+    env.TMP = safeTmp;
+    // ggml prints no backtrace on Windows, but its handler setup asserts and
+    // aborts when a ggml DLL from another build was loaded and unloaded in the
+    // process first (llama.cpp's DLLs beside whisper-server did that in 1.12.1)
+    env.GGML_NO_BACKTRACE = "1";
+  }
+
+  env.PATH =
+    (ffmpegDir ? ffmpegDir + pathSep : "") + serverBinaryDir + pathSep + (baseEnv.PATH || "");
+  if (platform === "linux" && usingCuda) {
+    env.LD_LIBRARY_PATH = [serverBinaryDir, baseEnv.LD_LIBRARY_PATH].filter(Boolean).join(":");
+  }
+
+  // Select GPU by UUID + PCI_BUS_ID order so the device is unambiguous. See #531.
+  if (usingCuda) {
+    env.CUDA_DEVICE_ORDER = "PCI_BUS_ID";
+    if (baseEnv.TRANSCRIPTION_GPU_UUID) {
+      env.CUDA_VISIBLE_DEVICES = baseEnv.TRANSCRIPTION_GPU_UUID;
+    }
+  }
+
+  return env;
 }
 
 function parseWhisperGpuBackend(output) {
@@ -313,7 +358,6 @@ class WhisperServerManager extends EventEmitter {
     this.modelPath = null;
     this.startupPromise = null;
     this.healthCheckInterval = null;
-    this.cachedServerBinaryPath = null;
     this.cachedFFmpegPath = null;
     this.canConvert = false;
     this.useCuda = false;
@@ -447,10 +491,8 @@ class WhisperServerManager extends EventEmitter {
       const gpuBinary = `whisper-server-${process.platform}-${process.arch}-${gpuBackend}${ext}`;
       const subdir = gpuBackend === "cuda" ? CUDA_BIN_SUBDIR : VULKAN_BIN_SUBDIR;
       const gpuPath = path.join(app.getPath("userData"), "bin", subdir, gpuBinary);
-      if (fs.existsSync(gpuPath)) return gpuPath;
+      if (isExecutableFile(gpuPath)) return gpuPath;
     }
-
-    if (this.cachedServerBinaryPath) return this.cachedServerBinaryPath;
 
     const platform = process.platform;
     const arch = process.arch;
@@ -461,33 +503,7 @@ class WhisperServerManager extends EventEmitter {
         : `whisper-server-${platformArch}`;
     const genericName = platform === "win32" ? "whisper-server.exe" : "whisper-server";
 
-    const candidates = [];
-
-    if (process.resourcesPath) {
-      candidates.push(
-        path.join(process.resourcesPath, "bin", binaryName),
-        path.join(process.resourcesPath, "bin", genericName)
-      );
-    }
-
-    candidates.push(
-      path.join(__dirname, "..", "..", "resources", "bin", binaryName),
-      path.join(__dirname, "..", "..", "resources", "bin", genericName)
-    );
-
-    for (const candidate of candidates) {
-      if (fs.existsSync(candidate)) {
-        try {
-          fs.statSync(candidate);
-          this.cachedServerBinaryPath = candidate;
-          return candidate;
-        } catch {
-          // Can't access binary
-        }
-      }
-    }
-
-    return null;
+    return resolveBinaryPath(binaryName, genericName);
   }
 
   isAvailable() {
@@ -636,30 +652,12 @@ class WhisperServerManager extends EventEmitter {
 
     // Check for FFmpeg first - only use --convert flag if FFmpeg is available
     const ffmpegPath = this.getFFmpegPath();
-    const spawnEnv = { ...process.env };
-    const pathSep = process.platform === "win32" ? ";" : ":";
-
-    if (process.platform === "win32") {
-      const safeTmp = getSafeTempDir();
-      spawnEnv.TEMP = safeTmp;
-      spawnEnv.TMP = safeTmp;
-    }
-
     const serverBinaryDir = path.dirname(serverBinary);
-    spawnEnv.PATH = serverBinaryDir + pathSep + (process.env.PATH || "");
-    if (process.platform === "linux" && usingCuda) {
-      spawnEnv.LD_LIBRARY_PATH = [serverBinaryDir, process.env.LD_LIBRARY_PATH]
-        .filter(Boolean)
-        .join(":");
-    }
-
-    // Select GPU by UUID + PCI_BUS_ID order so the device is unambiguous. See #531.
-    if (usingCuda) {
-      spawnEnv.CUDA_DEVICE_ORDER = "PCI_BUS_ID";
-      if (process.env.TRANSCRIPTION_GPU_UUID) {
-        spawnEnv.CUDA_VISIBLE_DEVICES = process.env.TRANSCRIPTION_GPU_UUID;
-      }
-    }
+    const spawnEnv = buildWhisperSpawnEnv({
+      serverBinaryDir,
+      ffmpegDir: ffmpegPath ? path.dirname(ffmpegPath) : null,
+      usingCuda,
+    });
 
     const args = buildWhisperServerArgs({
       modelPath,
@@ -674,10 +672,7 @@ class WhisperServerManager extends EventEmitter {
 
     // FFmpeg is required for pre-converting audio to 16kHz mono WAV
     this.canConvert = !!ffmpegPath;
-    if (ffmpegPath) {
-      const ffmpegDir = path.dirname(ffmpegPath);
-      spawnEnv.PATH = ffmpegDir + pathSep + spawnEnv.PATH;
-    } else {
+    if (!ffmpegPath) {
       debugLogger.warn("FFmpeg not found - whisper-server will only accept 16kHz mono WAV");
     }
 
@@ -693,14 +688,28 @@ class WhisperServerManager extends EventEmitter {
     });
 
     assertLocalModelOperation(this);
-    this.process = spawn(serverBinary, args, {
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-      env: spawnEnv,
-      cwd: serverBinaryDir,
-      detached: process.platform !== "win32",
-    });
-    sidecarPidFile.write("whisper", this.process.pid);
+    // A binary the OS refuses to start can throw here (see describeLaunchError),
+    // e.g. a GPU pack Smart App Control blocks (#3511). It takes the same GPU
+    // fallback below as a server that dies at startup.
+    let launchError = null;
+    try {
+      this.process = spawn(serverBinary, args, {
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        env: spawnEnv,
+        cwd: serverBinaryDir,
+        detached: process.platform !== "win32",
+      });
+    } catch (error) {
+      launchError = error;
+      this.process = null;
+      debugLogger.error("whisper-server could not be launched", {
+        error: error.message,
+        code: error.code,
+        cuda: usingCuda,
+        vulkan: usingVulkan,
+      });
+    }
 
     let stderrBuffer = "";
     let exitCode = null;
@@ -708,34 +717,39 @@ class WhisperServerManager extends EventEmitter {
     const getProcessInfo = () => ({ stderr: stderrBuffer, exitCode, signal: exitSignal });
     this._lastProcessInfo = getProcessInfo;
 
-    this.process.stdout.on("data", (data) => {
-      debugLogger.debug("whisper-server stdout", { data: data.toString().trim() });
-    });
+    if (this.process) {
+      sidecarPidFile.write("whisper", this.process.pid);
 
-    this.process.stderr.on("data", (data) => {
-      stderrBuffer += data.toString();
-      debugLogger.debug("whisper-server stderr", { data: data.toString().trim() });
-    });
+      this.process.stdout.on("data", (data) => {
+        debugLogger.debug("whisper-server stdout", { data: data.toString().trim() });
+      });
 
-    this.process.on("error", (error) => {
-      debugLogger.error("whisper-server process error", { error: error.message });
-      this.ready = false;
-    });
+      this.process.stderr.on("data", (data) => {
+        stderrBuffer += data.toString();
+        debugLogger.debug("whisper-server stderr", { data: data.toString().trim() });
+      });
 
-    this.process.on("close", (code, signal) => {
-      exitCode = code;
-      exitSignal = signal;
-      debugLogger.debug("whisper-server process exited", { code, signal });
-      this.ready = false;
-      this.process = null;
-      this.activeGpuBackend = null;
-      this.stopHealthCheck();
-      sidecarPidFile.clear("whisper");
-    });
+      this.process.on("error", (error) => {
+        debugLogger.error("whisper-server process error", { error: error.message });
+        this.ready = false;
+      });
+
+      this.process.on("close", (code, signal) => {
+        exitCode = code;
+        exitSignal = signal;
+        debugLogger.debug("whisper-server process exited", { code, signal });
+        this.ready = false;
+        this.process = null;
+        this.activeGpuBackend = null;
+        this.stopHealthCheck();
+        sidecarPidFile.clear("whisper");
+      });
+    }
 
     const startupTimeoutMs = usingVulkan ? VULKAN_STARTUP_TIMEOUT_MS : STARTUP_TIMEOUT_MS;
     let pinAction = { action: "none" };
     try {
+      if (launchError) throw launchError;
       await this.waitForReady(getProcessInfo, startupTimeoutMs);
       if (usingVulkan && !options.vulkanPinChecked) {
         pinAction = resolveVulkanPinAction({
@@ -764,9 +778,17 @@ class WhisperServerManager extends EventEmitter {
         // CPU neither exited nor timed out: its log or the check itself says why.
         // A CPU fallback is announced after the CPU start settles, failed or not:
         // the bundled build can run on the GPU itself (#2168).
-        const reason = err.gpuBackendMissing
-          ? extractWhisperGpuFailureReason(getProcessInfo()) || err.message
-          : extractWhisperGpuFailureReason({ ...getProcessInfo(), timeoutMs: startupTimeoutMs });
+        let reason;
+        if (err === launchError) {
+          reason = describeLaunchError(err);
+        } else if (err.gpuBackendMissing) {
+          reason = extractWhisperGpuFailureReason(getProcessInfo()) || err.message;
+        } else {
+          reason = extractWhisperGpuFailureReason({
+            ...getProcessInfo(),
+            timeoutMs: startupTimeoutMs,
+          });
+        }
         const backend = usingCuda ? "cuda" : "vulkan";
         const fallbackToVulkan = usingCuda && options.fallbackToVulkan === true;
         debugLogger.warn(
@@ -799,7 +821,10 @@ class WhisperServerManager extends EventEmitter {
           }
         }
       }
-      if (shouldFallbackToDefaultThreads(threadResolution)) {
+      // A binary that can't be launched (sync spawn throw or negative libuv
+      // errno) fails the same way at any thread count
+      const isLaunchFailure = err === launchError || (typeof exitCode === "number" && exitCode < 0);
+      if (!isLaunchFailure && shouldFallbackToDefaultThreads(threadResolution)) {
         const defaultThreadResolution = createThreadResolution(
           null,
           "auto-fallback",
@@ -1378,6 +1403,7 @@ class WhisperServerManager extends EventEmitter {
 
 module.exports = WhisperServerManager;
 module.exports.buildWhisperServerArgs = buildWhisperServerArgs;
+module.exports.buildWhisperSpawnEnv = buildWhisperSpawnEnv;
 module.exports.INFERENCE_DECODER_FIELDS = INFERENCE_DECODER_FIELDS;
 module.exports.parseVulkanDevices = parseVulkanDevices;
 module.exports.resolveVulkanPinAction = resolveVulkanPinAction;

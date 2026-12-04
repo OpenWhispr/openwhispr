@@ -15,6 +15,8 @@ function createDatabaseManager() {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
     PRAGMA foreign_keys = ON;
+    CREATE TABLE google_calendar_tokens (account_id TEXT, google_email TEXT);
+    CREATE TABLE microsoft_calendar_tokens (account_id TEXT, microsoft_email TEXT);
     CREATE TABLE spaces (
       id INTEGER PRIMARY KEY,
       client_space_id TEXT,

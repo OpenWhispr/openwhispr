@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "話者を識別してラベル付け",
         "description": "オフにすると、文字起こしには「あなた」と「他の人」と表示されます"
+      },
+      "micChannel": {
+        "title": "マイクのチャンネル",
+        "description": "オーディオインターフェースでマイクを接続している入力です。2番目の入力に接続したマイクの音をノート録音が拾わない場合は、入力 2 を選んでください。",
+        "input1": "入力 1",
+        "input2": "入力 2"
       }
     }
   },
@@ -74,6 +80,7 @@
     "settings": "設定...",
     "help": "ヘルプ",
     "learnMore": "詳細を見る",
+    "sendFeedback": "フィードバックを送信...",
     "file": "ファイル",
     "closeWindow": "ウィンドウを閉じる"
   },
@@ -127,6 +134,7 @@
       "holdNeedsReleaseKey": "ホールドして話すには、macOS が離したことを検知できるキーが必要です。Globe、右 Option のような右側のキー、または修飾キー付きのショートカットです。タップならどのキーでも使えます。",
       "holdNeedsRegularKey": "ホールドを使うには、Control+Alt+Space のようにショートカットに通常のキーを追加してください。デスクトップは修飾キーだけを押し続けていることを検知できません。",
       "holdNeedsGnomePortal": "ホールドを使うには、GNOME 48 以降に含まれるグローバルショートカットポータルが必要です。タップはポータルがなくても使えます。",
+      "holdKeyNotRecognized": "ホールドを使うには、別のショートカットを選んでください。OpenWhispr のキーリスナーは \"{{hotkey}}\" のキーの一つを認識できません。タップならこのショートカットでも使えます。",
       "registrationFailed": "\"{{hotkey}}\" を登録できませんでした。別のアプリケーションで使用されている可能性があります。",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" には Windows のキーリスナーが必要ですが、このインストールにはありません。通常のキーを使うショートカットを選んでください。",
       "updateFailedCheckFormat": "「{{hotkey}}」へのホットキーの更新に失敗しました。形式が正しいか確認してください。",
@@ -164,7 +172,8 @@
     "close": "閉じる"
   },
   "windows": {
-    "pttUnavailable": "OpenWhispr のキーリスナーを利用できません。"
+    "pttUnavailable": "OpenWhispr のキーリスナーを利用できません。",
+    "listenerBlocked": "Windows が OpenWhispr のキーリスナーをブロックしました。ウイルス対策ソフトが原因の場合があります。OpenWhispr を再起動するまで、音声入力は \"{{hotkey}}\" をタップモードで使用し、ホールドと修飾キーのみのショートカットは無効になります。"
   },
   "common": {
     "continue": "続ける",
@@ -414,6 +423,8 @@
           "endpointNotFound": "このエンドポイントは OpenAI 互換のモデル一覧を公開していません。",
           "transcriptionEndpointNotFound": "このアドレスでは文字起こしを受け付けていません。",
           "modelNotFound": "選択したモデルはこのプロバイダーでは利用できません。",
+          "sarvamSeatBudgetExhausted": "Sarvam AI のシートに設定された利用上限に達しました。続行するには上限を引き上げてください。",
+          "sarvamNoCredits": "Sarvam AI アカウントのクレジットが残っていません。続行するにはクレジットを追加してください。",
           "providerStatus": "プロバイダーがステータス {{status}} を返しました。",
           "timeout": "接続テストがタイムアウトしました。",
           "network": "プロバイダーに接続できませんでした。",
@@ -464,6 +475,7 @@
         "line": {
           "requiredByOrganization": "組織によって必須に設定されています",
           "organizationModelsUnrunnable": "組織が承認したモデルはどれもこのコンピュータでは動作しません",
+          "languageNotLocal": "Whisper は{{languages}}を文字起こしできないため、言語を自動で判別します。Sarvam AI などのクラウドプロバイダーは、より多くの言語に対応しています。",
           "offToFit": "このコンピュータの空き容量に収めるためオフにしています",
           "failed": "ダウンロードできませんでした。接続を確認して再試行してください"
         },
@@ -948,7 +960,9 @@
     "modelCard": "モデルカード",
     "deleteModel": {
       "title": "モデルを削除",
-      "description": "このモデルを削除してもよろしいですか？再度使用するにはダウンロードし直す必要があります。"
+      "description": "このモデルを削除してもよろしいですか？再度使用するにはダウンロードし直す必要があります。",
+      "recordingInProgress": "使用中のモデルを削除するには、先に録音を停止してください。",
+      "usedByNoteRecording": "ノート録音には {{model}} が使われています。削除すると、次回の録音前に別の文字起こし方法を選ぶ必要があります。"
     },
     "parakeet": {
       "multilingual": "25 言語対応",
@@ -981,6 +995,14 @@
       "transportNote": "Tinfoil はストリーミングに Voxtral Mini 4B を、バッチ処理に Voxtral Small 24B を使用します。",
       "docsLink": "ドキュメントを見る"
     },
+    "sarvam": {
+      "outputMode": "出力モード",
+      "codemix": "言語混在（英単語はラテン文字のまま）",
+      "transcribe": "話された言語で文字起こし",
+      "verbatim": "逐語的に文字起こし",
+      "translate": "英語に翻訳",
+      "translit": "ラテン文字に翻字"
+    },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr は辞書の用語のうち条件を満たすものを ElevenLabs に送信します。用語が含まれる場合、ElevenLabs の料金が 20% 高くなります。"
     }
@@ -996,14 +1018,20 @@
         "screenContextSkipped": "画面コンテキストをスキップしました",
         "cloudLimitReached": "週間のクラウド上限に達しました",
         "providerRateLimited": "プロバイダーのレート制限",
-        "outOfCredits": "クレジット不足"
+        "outOfCredits": "クレジット不足",
+        "micPermissionDenied": "マイクへのアクセスが拒否されました",
+        "micNotFound": "マイクが見つかりません",
+        "micInUse": "マイクが使用中です",
+        "micMuted": "マイクがミュートされています"
       },
       "fallback": {
         "title": "フォールバックモード",
         "description": "ローカル Whisper が失敗しました。代わりに OpenAI API を使用しました。"
       },
       "errorActions": {
-        "viewTranscript": "文字起こしを表示"
+        "viewTranscript": "文字起こしを表示",
+        "openSoundSettings": "サウンド設定",
+        "soundSettingsFailed": "設定を開けませんでした"
       },
       "noAudio": {
         "title": "聞き取れませんでした",
@@ -1013,6 +1041,16 @@
         "title": "コマンドに応答できませんでした",
         "description": "処理が終わる前にアカウントが切り替わりました。文字起こしは、話したときのアカウントの履歴にあります。",
         "descriptionNotSaved": "処理が終わる前にアカウントが切り替わりました。今すぐ尋ねるには、もう一度話しかけてください。"
+      },
+      "commandWorkspaceChanged": {
+        "title": "コマンドに応答できませんでした",
+        "description": "アシスタントが応答する前にアカウントまたはワークスペースが切り替わりました。今すぐ尋ねるには、もう一度話しかけてください。"
+      },
+      "workspaceChanged": {
+        "title": "ディクテーションを停止しました",
+        "description": "ディクテーション中にアカウントまたはワークスペースが切り替わりました。",
+        "descriptionSaved": "ディクテーション中にアカウントまたはワークスペースが切り替わりました。文字起こしは履歴にあります。",
+        "descriptionAudioSaved": "ディクテーション中にアカウントまたはワークスペースが切り替わりました。再試行できるよう録音が履歴に保存されました。"
       },
       "micDisconnected": {
         "title": "マイクが切断されました",
@@ -1047,7 +1085,12 @@
         "providerKeyMissing": "文字起こしプロバイダーのAPIキーが設定されていません。設定 → 音声認識 から追加してください。",
         "cleanupTruncated": "AI モデルの出力が上限に達し、ディクテーションのクリーンアップが完了しませんでした。",
         "cleanupDuplicated": "AI クリーンアップが文字起こしを繰り返しました。元のテキストを保持しました。",
-        "cleanupEmptyReply": "AI モデルが空の応答を返したため、クリーンアップされたテキストがありません。"
+        "cleanupEmptyReply": "AI モデルが空の応答を返したため、クリーンアップされたテキストがありません。",
+        "micPermissionDenied": "システム設定でマイクへのアクセスを許可してから、もう一度お試しください。",
+        "micNotFound": "マイクが検出されませんでした。マイクを接続してから、もう一度お試しください。",
+        "micInUse": "マイクは別のアプリケーションで使用されています。ほかのアプリを閉じてから、もう一度お試しください。",
+        "micInUseWindows": "マイクを使用中のアプリを閉じてから再試行してください。排他制御を防ぐには、Windows の設定 → システム → サウンド → サウンドの詳細設定（Windows 10 ではサウンド コントロール パネル）→ 録音を開きます。マイクのプロパティ → 詳細で「アプリケーションによりこのデバイスを排他的に制御できるようにする」のチェックを外してください。変更を適用し、サウンド画面を閉じて入力欄に戻ってから再試行してください。",
+        "micMuted": "マイクがミュートされたままで、音声を取得できませんでした。サウンド入力の設定を確認してから、もう一度お試しください。"
       },
       "translationFallback": {
         "unreachableTitle": "翻訳を利用できません",
@@ -1668,6 +1711,10 @@
       "system": {
         "description": "更新、ストレージ、開発者ツール",
         "label": "システム"
+      },
+      "help": {
+        "label": "ヘルプを見る",
+        "description": "問題の報告、アイデアの提案、答えの検索はこちらから。"
       }
     },
     "title": "設定"
@@ -1996,6 +2043,9 @@
       },
       "hotkey": {
         "activationMode": "起動モード",
+        "gnomeHoldReleaseHint": "キーを離しても録音が止まらない場合は、ほかのキーより先に {{key}} を離してください。",
+        "gnomeHoldSetupTitle": "どの順番でキーを離しても止まるようにする",
+        "gnomeHoldSetupDescription": "キーボード入力デバイスへのアクセス権があれば、どのキーを先に離しても録音が止まります。",
         "description": "音声ディクテーションの開始/停止に使用するキーの組み合わせ",
         "resetToDefault": "{{hotkey}}にリセット",
         "title": "ディクテーションホットキー",
@@ -2037,6 +2087,9 @@
         "disableAllDescription": "エラーメッセージ以外をすべて消音にする",
         "meetingDetection": "会議の検出",
         "meetingDetectionDescription": "会議が検出されたときに通知して録音を開始できるようにする",
+        "ignoredApps": "無視するアプリ",
+        "ignoredAppsDescription": "これらのアプリがマイクを使っても会議の確認を表示しません",
+        "stopIgnoringApp": "無視をやめる",
         "calendarReminders": "カレンダーリマインダー",
         "calendarRemindersDescription": "予定された会議がまもなく始まるときに通知する"
       },
@@ -2351,6 +2404,7 @@
         "modelsReady": "モデル準備完了",
         "deleteModels": "モデルを削除"
       },
+      "fourierEnglishPilot": "英語が選択され、辞書が空の場合に、録音の終了後に文字起こしします。",
       "transcriptionPreview": "リアルタイム文字起こしプレビュー",
       "transcriptionPreviewDescription": "クリーンアップ前にフローティングウィンドウで文字起こしを表示",
       "aec": {
@@ -3474,6 +3528,8 @@
         "openai_whisper_1": "オリジナル Whisper モデル",
         "groq_whisper_large_v3_turbo": "リアルタイムの 216 倍速",
         "groq_whisper_large_v3": "Large v3 モデル、高速かつ高精度",
+        "sarvam_v4": "インドの22言語、各地の英語、辞書の用語に対応",
+        "sarvam_v3": "インドの22言語とインド英語に対応",
         "mistral_voxtral_mini_latest": "高速多言語文字起こし",
         "gemini_3_5_transcribe": "GoogleのGemini音声文字起こし",
         "elevenlabs_scribe_v3": "最も高精度な多言語文字起こし",
@@ -3811,9 +3867,13 @@
       "transcriptEmptyTitle": "文字起こしはまだありません",
       "transcriptEmptyDescription": "録音を始めると、話した内容がここに表示されます。",
       "startRecording": "録音を開始",
+      "retryingConnection": "文字起こしを開始するため再接続しています…",
+      "connectionStartFailed": "文字起こしを開始できませんでした。接続を確認して、もう一度お試しください。",
+      "retryConnection": "再接続",
       "generateSummary": "AI要約を生成",
       "generateWithTemplate": "{{template}}で生成",
       "startWriting": "書き始める...",
+      "tabToLeave": "Esc キーを押してから Tab または Shift+Tab を押すと、エディターから移動できます。",
       "table": {
         "actions": "表の操作",
         "insertRowAbove": "上に行を挿入",
@@ -3935,7 +3995,6 @@
           "matchCase": "大文字と小文字を区別",
           "close": "閉じる"
         },
-        "count": "単語: {{words}} · 文字: {{chars}}",
         "link": {
           "header": "ノートへのリンク",
           "empty": "ノートのタイトルを入力…",
@@ -4269,6 +4328,21 @@
       "disabledByOrg": "組織によって音声のアップロードが無効にされています。"
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "このノートの文字起こし方法を選択",
+        "missing": "{{model}} はインストールされていません。録音はまだ始まっていません。",
+        "availableAgain": "{{model}} が再び使用できるようになりました。録音はまだ始まっていません。",
+        "inventoryError": "インストール済みのモデルを確認できませんでした。録音はまだ始まっていません。",
+        "installedModels": "インストール済みのモデル",
+        "languages": "対応言語数：{{total}}",
+        "recordWith": "{{model}} で録音",
+        "dictation": "インストール済みで、ディクテーションに使用中です。今後はノート録音にもこのモデルを使用します。",
+        "local": "インストール済みです。今後はノート録音にこのモデルを使用します。",
+        "cloud": "今回の録音にクラウドを使用",
+        "cloudDisclosure": "今回の録音の音声は、文字起こしのために OpenWhispr に送信されます。",
+        "download": "ローカルモデルをダウンロード",
+        "choose": "文字起こし方法を選択"
+      },
       "title": "議事録",
       "description": "文字起こしと構造化されたサマリー",
       "back": "戻る",
@@ -4281,6 +4355,12 @@
       "systemAudioSilent": {
         "title": "会議の音声がまだ検出されていません",
         "description": "これまでのところ、音声を拾っているのはマイクのみです。ビデオ会議中の場合は、会議の音声がこのコンピューターで再生されており、ミュートになっていないことを確認してください。対面で録音している場合は、この通知は無視してかまいません。マイクが室内の音を拾います。"
+      },
+      "micInput2": {
+        "title": "マイクが入力 2 に接続されている可能性があります",
+        "description": "入力 1 は無音ですが、入力 2 で音声を検出しています。ノート録音を入力 2 に切り替えますか？",
+        "switch": "入力 2 に切り替える",
+        "keep": "入力 1 のままにする"
       },
       "systemAudioInterrupted": {
         "title": "会議の音声が中断されました",
@@ -4298,6 +4378,7 @@
       "externalAttendeesUnverifiable": "OpenWhispr は招待者全員の所属を確認できませんでした。組織で文字起こしが許可されているのは内部会議のみです。",
       "externalAttendeesStopped": "組織外の人が招待されているため、録音を停止しました。引き続きメモを取れます。",
       "participantNoticeRequired": "録音前に参加者全員にお知らせください",
+      "participantNoticeRefused": "組織のポリシーにより、録音前に全員へ知らせる必要があります。確認のため、もう一度録音を開始してください。",
       "participantNotice": "この会議では OpenWhispr を使って文字起こしを行います。",
       "participantNoticeInstructions": "次の通知文を読み上げるか、会議のチャットに投稿してください。全員に伝えた後に録音が始まります。",
       "copyParticipantNotice": "通知文をコピー",
@@ -4309,6 +4390,11 @@
       "internalAttendeesConfirm": "はい、開始します",
       "internalAttendeesContinue": "はい、続行します",
       "recordingDisabledByOrg": "組織によって会議の録音が無効にされています。",
+      "stoppedSarvamKeyChanged": "Sarvam の API キーが変更されたため、録音を停止しました。",
+      "recordingInAnotherNote": "別のノートで録音中です。ここで録音を開始するには、先にそちらの録音を停止してください。",
+      "recordingSwitched": "このミーティングを文字起こしするため、「{{title}}」の録音を停止しました。",
+      "recordingSwitchedUntitled": "このミーティングを文字起こしするため、前の録音を停止しました。",
+      "noteUnavailable": "このノートは利用できなくなったため、録音を開始しませんでした。",
       "stoppedAccountChanged": "サインアウトまたはアカウントの切り替えにより、録音を停止しました。",
       "stoppedPolicyUnresolved": "組織の設定を確認できなかったため、録音を停止しました。",
       "stoppedWorkspaceChanged": "ワークスペースを切り替えたため、録音を停止しました。",
@@ -4384,6 +4470,7 @@
         "finalizing": "話者を確定中…",
         "justYou": "あなたのみ",
         "assumedHint": "2人と想定 — 違う場合は変更してください",
+        "assumedHintAuto": "2人と想定 — それ以上は自動で検出されます",
         "speakersLabel": "話者数",
         "labelToggle": "話者をラベル付け",
         "toggleAria": "この録音の話者識別を切り替える",
@@ -4754,6 +4841,8 @@
     "currentStreak": "現在の連続日数",
     "wordsPerMinute": "1分あたりの単語数",
     "dictations": "ディクテーション数",
+    "timeSaved": "節約した時間",
+    "timeSavedDetail": "{{wpm}} WPMでのタイピングと比較",
     "allTime": "全期間",
     "days_one": "{{count}} 日",
     "days_other": "{{count}} 日",
@@ -4835,8 +4924,16 @@
       "disabled": "リーダーボードは無効です",
       "leave": "リーダーボードから退出",
       "leavePending": "オンラインに戻り次第、リーダーボードからの退出を完了します。",
-      "allTime": "全期間",
-      "thisWeek": "今週",
+      "choosePeriod": "期間を選択",
+      "ranges": {
+        "today": "今日",
+        "last_7_days": "過去7日間",
+        "last_4_weeks": "過去4週間",
+        "last_6_months": "過去6か月",
+        "month_to_date": "今月",
+        "quarter_to_date": "今四半期",
+        "all": "全期間"
+      },
       "wpmValue": "{{count}} WPM",
       "dayValue_one": "{{count}}日",
       "dayValue_other": "{{count}}日",
@@ -4880,7 +4977,7 @@
     "dictionary": "辞書",
     "referral": "1か月無料を取得",
     "settings": "設定",
-    "support": "サポート",
+    "getHelp": "ヘルプ",
     "limitReached": "週間のクラウド上限に達しました",
     "limitReachedDescription": "Pro にアップグレードするか、自分の API キーを使用して無制限にご利用ください。",
     "viewPlans": "プランを見る",
@@ -4890,6 +4987,13 @@
     "upgradeZeroRetention": "データ保持ゼロ",
     "upgradeEnterpriseSecurity": "エンタープライズセキュリティ SOC 2 Type II, HIPAA, ISO27001",
     "learnMore": "詳しく見る",
+    "githubStar": {
+      "title": "OpenWhispr はオープンソースです",
+      "body": "お役に立てたら、GitHub でスターを付けてください。より多くの人に届きます。",
+      "localTitle": "あなたの声はこのデバイスに留まります",
+      "localBody": "OpenWhispr はオープンソースです。GitHub のスターが、より多くの人に届ける力になります。",
+      "action": "GitHub でスター"
+    },
     "integrations": "連携",
     "defaultUser": "ユーザー",
     "accountMenu": "アカウント：{{name}}",
@@ -4945,11 +5049,76 @@
     "localModelDownloading": "アシスタントのモデルをまだダウンロードしています。準備ができるとチャットが使えるようになります。",
     "localModelMissing": "このデバイスでチャットするには、設定で「チャット」のモデルを選択してください。"
   },
-  "support": {
-    "documentation": "ドキュメント",
-    "joinDiscord": "Discord に参加",
-    "contactSupport": "サポートに問い合わせ",
-    "submitBug": "バグを報告"
+  "help": {
+    "open": "開く",
+    "helpCenter": {
+      "title": "ヘルプセンター",
+      "description": "よくいただく質問へのガイドと回答です。"
+    },
+    "feedback": {
+      "title": "フィードバックを送信",
+      "problem": {
+        "tab": "問題",
+        "title": "問題を報告",
+        "description": "何が起きたか教えてください。すべての報告を人が読み、メールでお返事します。",
+        "placeholder": "起きたこと、期待していたこと、試したこと",
+        "send": "報告を送信",
+        "sentTitle": "ありがとうございます。報告を受け取りました。"
+      },
+      "idea": {
+        "tab": "アイデア",
+        "title": "アイデアを提案",
+        "description": "OpenWhispr がもっと便利になるには何が必要ですか。使い道を教えてください。",
+        "placeholder": "OpenWhispr にしてほしいことと、それがどう役立つか",
+        "send": "アイデアを送信",
+        "sentTitle": "ありがとうございます。アイデアを受け取りました。"
+      },
+      "addScreenshot": "スクリーンショットを追加",
+      "pasteHint": "またはテキストボックスに貼り付け",
+      "removeScreenshot": "{{name}} を削除",
+      "includeDiagnostics": "アプリのバージョン、OS、設定の概要を含める",
+      "diagnosticsHint": "問題の再現に役立ちます。ノート、文字起こし、音声、API キーは含まれません。",
+      "showDetails": "詳細を表示",
+      "hideDetails": "詳細を非表示",
+      "details": {
+        "appVersion": "アプリのバージョン",
+        "os": "システム",
+        "locale": "言語",
+        "transcription": "音声認識",
+        "cleanup": "AI クリーンアップ",
+        "plan": "プラン"
+      },
+      "replyTo": "{{email}} にお返事します",
+      "sentDescription": "担当者が {{email}} 宛てに、通常 1 営業日以内にお返事します。追記したいときは、そのメールに返信してください。",
+      "sendAnother": "続けて送信",
+      "errors": {
+        "failed": "送信できませんでした。接続を確認して、もう一度お試しください。",
+        "rateLimited": "本日はたくさんのフィードバックをお送りいただきました。しばらくしてからもう一度お試しいただくか、support@openwhispr.com までメールでご連絡ください。",
+        "screenshotUnreadable": "画像を読み込めませんでした。PNG か JPEG をお試しください。",
+        "screenshotTooLarge": "スクリーンショットのサイズが大きすぎて送信できません。小さいものをお試しください。"
+      },
+      "email": {
+        "title": "フィードバックをメールで送る",
+        "description": "サインインするとここから送信できます。support@openwhispr.com へ直接送ることもできます。アプリのバージョンと OS は下書きに入ります。",
+        "localOnlyDescription": "support@openwhispr.com までお送りください。アプリのバージョンと OS は下書きに入ります。",
+        "unverifiedDescription": "メールアドレスを確認するとここから送信できます。support@openwhispr.com へ直接送ることもできます。アプリのバージョンと OS は下書きに入ります。",
+        "send": "サポートにメール",
+        "signIn": "サインイン"
+      }
+    },
+    "community": {
+      "title": "コミュニティ",
+      "github": {
+        "title": "GitHub で issue を作成",
+        "description": "ログや手順がある技術的な不具合向けです。バージョンと OS は入力済みです。",
+        "action": "新しい issue"
+      },
+      "discord": {
+        "title": "Discord コミュニティ",
+        "description": "質問したり、ほかの人の使い方を見たりできます。",
+        "action": "Discord に参加"
+      }
+    }
   },
   "postMigration": {
     "title": "OpenWhispr へおかえりなさい",
@@ -4988,6 +5157,8 @@
     "redownloadNeededDescription": "このバージョンの OpenWhispr はインストール済みの GPU パックを使用できません。再ダウンロードすると GPU アクセラレーションが再び有効になります。",
     "redownloadButton": "GPU パックを再ダウンロード",
     "downloadFailed": "GPU パックをダウンロードできませんでした。",
+    "removeFailed": "{{backend}} のファイルをすべて削除できなかったため、{{backend}} アクセラレーションをオフにしました。空き容量を確保するには、OpenWhispr を終了してこのフォルダーを削除してください:",
+    "blockedByWindows": "Windows がこのファイルをブロックしました。スマート アプリ コントロール、アプリケーション制御ポリシー、またはウイルス対策ソフトウェアが、ダウンロードした GPU パックをブロックすることがあります。",
     "remove": "削除",
     "dismiss": "後で",
     "cancel": "キャンセル"
@@ -4997,6 +5168,9 @@
       "hotkeyChanged": {
         "title": "ホットキーが変更されました",
         "description": "\"{{original}}\" が使用できませんでした。代わりに \"{{fallback}}\" を使用します。設定で変更できます。"
+      },
+      "keyListenerBlocked": {
+        "title": "キーリスナーがブロックされました"
       },
       "hotkeyUnavailable": {
         "title": "ホットキーが使用できません",
@@ -5240,6 +5414,40 @@
         "saved": "{{provider}} の API キーを保存しました。",
         "done": "設定を完了しました。"
       }
+    },
+    "noteApproval": {
+      "createHeader": "{{space}} に「{{title}}」を作成しますか？",
+      "updateHeader": "「{{title}}」への変更を保存しますか？",
+      "audienceTeam": "{{space}} のメンバー全員がこのノートを閲覧できます。",
+      "audienceShared": "このノートは他のユーザーと共有されています。",
+      "audienceUnknown": "他のユーザーがこのノートを閲覧できる可能性があります。",
+      "folder": "フォルダ: {{folder}}",
+      "newFolder": "新しいフォルダ: {{folder}}",
+      "createsFolder": "保存するとこのフォルダも作成されます。",
+      "fields": {
+        "title": "タイトル",
+        "content": "メモ",
+        "summary": "AI 要約",
+        "folder": "フォルダ"
+      },
+      "empty": "（空）",
+      "cleared": "この項目は空になります。",
+      "noChanges": "目に見える変更はありません。",
+      "added": "追加:",
+      "removed": "削除:",
+      "unchangedLines_one": "⋯ 変更のない {{count}} 行",
+      "unchangedLines_other": "⋯ 変更のない {{count}} 行",
+      "create": "作成",
+      "save": "保存",
+      "saving": "保存中…",
+      "created": "{{space}} に作成しました。",
+      "saved": "保存しました。",
+      "declinedCreate": "キャンセルしました。ノートは作成されていません。",
+      "declinedUpdate": "キャンセルしました。ノートは変更されていません。",
+      "outdated": "保存されませんでした。ノートまたは保存先が変更されました。",
+      "folderCreated": "フォルダー「{{folder}}」が作成されました。",
+      "failed": "ノートを保存できませんでした。",
+      "notSaved": "何も保存されていません。"
     }
   },
   "agentWindow": {
@@ -5260,7 +5468,8 @@
       "transcriptionFailed": "文字起こしできませんでした",
       "micUnavailable": "マイクを開けませんでした",
       "regenerateFailed": "回答を再生成できませんでした",
-      "dictationActive": "音声入力がマイクを使用中です"
+      "dictationActive": "音声入力がマイクを使用中です",
+      "answerAgain": "この質問にもう一度答えてください"
     },
     "composer": {
       "placeholder": "質問を話すか入力してください…",
@@ -5335,6 +5544,7 @@
       "disconnectConfirm": "{{email}} を切断しますか？",
       "disconnectDescription": "このカレンダーからの会議メモは記録されなくなります。",
       "connectFailed": "接続に失敗しました",
+      "identityConflict": "このメールアドレスはこのデバイスですでに連携されています。元の Microsoft アカウントを選択するか、先に OpenWhispr でそのカレンダーの連携を解除してください。",
       "connectFailedDescription": "Microsoft Calendar への接続中にエラーが発生しました。もう一度お試しください。"
     },
     "appleCalendar": {
@@ -6350,7 +6560,7 @@
     "openSettings": "システム設定を開く",
     "connectCalendar": "カレンダーを接続",
     "connectCalendarDescription": "OpenWhispr を離れずに会議を確認して参加できます。",
-    "connectCalendarButton": "カレンダーを接続"
+    "finishInBrowser": "ブラウザで接続を完了してください…"
   },
   "notesView": {
     "searchPlaceholder": "ノートを検索…",
@@ -6843,6 +7053,7 @@
     "start": "メモを取る",
     "join": "参加して文字起こし",
     "joinOnly": "会議に参加",
+    "ignoreApp": "会議ではありませんか？{{app}} では確認しない",
     "folders": {
       "choose": "会議フォルダーを選択",
       "search": "フォルダーを検索",
@@ -6897,6 +7108,8 @@
     "noResponse": "{{provider}} から応答がありませんでした。APIキーと接続を確認してください。",
     "unknown": "{{provider}} から予期しないエラーが返されました。",
     "keyMissing": "{{provider}} のAPIキーが設定されていません。設定 → 言語モデル から追加してください。",
+    "credentialChanged": "文字起こしが完了する前に {{provider}} の API キーが変更されました。新しいキーで再試行してください。",
+    "settingsChanged": "文字起こしが完了する前に文字起こしの設定が変更されました。もう一度お試しください。",
     "selfHosted": {
       "authFailed": "サーバーがAPIキーを拒否しました。",
       "accessDenied": "サーバーがアクセスを拒否しました。キーがこのモデルに対応していない可能性があります。",

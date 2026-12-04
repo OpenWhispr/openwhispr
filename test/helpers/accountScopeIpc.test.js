@@ -445,6 +445,176 @@ test("a failed private-note claim can retry before the scope becomes a no-op", a
   assert.deepEqual(connectorCalls, []);
 });
 
+function watchCalendarScope(t) {
+  watchScopeWork(t);
+  const original = Object.getOwnPropertyDescriptors(fakeThis);
+  const overrides = {
+    _claimSignedOutCalendarLogins: ipcPrototype._claimSignedOutCalendarLogins,
+    _calendarAccountsChanged: ipcPrototype._calendarAccountsChanged,
+    _calendarClaimPending: false,
+    _pendingCalendarReloads: [],
+    _remoteCalendarsReady: false,
+    _remoteCalendarsStarted: false,
+    googleCalendarManager: null,
+    microsoftCalendarManager: null,
+  };
+  Object.assign(fakeThis, overrides);
+  databaseManager.claimSignedOutCalendarLogins = () => 0;
+  t.after(() => {
+    delete databaseManager.claimSignedOutCalendarLogins;
+    for (const name of Object.keys(overrides)) {
+      if (original[name]) Object.defineProperty(fakeThis, name, original[name]);
+      else delete fakeThis[name];
+    }
+  });
+}
+
+test("a failed guest calendar claim retries without rebroadcasting the account scope", async (t) => {
+  watchCalendarScope(t);
+  let attempts = 0;
+  let reloads = 0;
+  databaseManager.claimSignedOutCalendarLogins = () => {
+    if (++attempts === 1) throw new Error("temporary claim failure");
+    return 1;
+  };
+  fakeThis.googleCalendarManager = { accountChanged: () => reloads++ };
+  tokenState = { token: "guest-claim-token", generation: 81 };
+  await setScope("guest-claim-account", 81);
+  assert.equal(reloads, 1);
+  broadcasts.length = 0;
+  await setScope("guest-claim-account", 81);
+  await setScope("guest-claim-account", 81);
+  assert.equal(attempts, 2);
+  assert.equal(reloads, 2, "a successful claim reloads the newly visible logins once");
+  assert.deepEqual(broadcasts, []);
+});
+
+function installCalendarManagers(t, read) {
+  const Google = require("../../src/helpers/googleCalendarManager");
+  const Microsoft = require("../../src/helpers/microsoftCalendarManager");
+  const scheduler = { scheduleNextMeeting() {} };
+  const db = {
+    getGoogleAccounts: () => read("google"),
+    getMicrosoftAccounts: () => read("microsoft"),
+  };
+  const google = new Google(db, {}, scheduler);
+  const microsoft = new Microsoft(db, scheduler);
+  fakeThis.googleCalendarManager = google;
+  fakeThis.microsoftCalendarManager = microsoft;
+  google.fetchCalendars = microsoft.fetchCalendars = async () => {};
+  google.syncEvents = microsoft.syncEvents = async () => {};
+  t.after(() => {
+    google.stop();
+    microsoft.stop();
+  });
+  return { google, microsoft };
+}
+
+test("a failed calendar switch or sign-out clears addresses and retries only the failed provider", async (t) => {
+  watchCalendarScope(t);
+  const updates = [];
+  t.mock.method(electronStub.BrowserWindow, "getAllWindows", () => [
+    {
+      isDestroyed: () => false,
+      webContents: { send: (channel, data) => updates.push([channel, data.accounts]) },
+    },
+  ]);
+  let failing;
+  const read = (provider) => {
+    if (failing === provider) throw new Error("temporary read failure");
+    const email = `${databaseManager.activeAccountId ?? "guest"}@test`;
+    return provider === "google" ? [{ email }] : [{ email, tenantId: "tenant" }];
+  };
+  const { google, microsoft } = installCalendarManagers(t, read);
+  tokenState = { token: "calendar-switch-a", generation: 82 };
+  await setScope("a", 82);
+  google.start();
+  assert.equal(google.isConnected(), true);
+  assert.equal(microsoft.isConnected(), true);
+
+  for (const [provider, manager, channel] of [
+    ["google", google, "gcal"],
+    ["microsoft", microsoft, "mcal"],
+  ]) {
+    const previousSignal = manager._syncAbort.signal;
+    failing = provider;
+    updates.length = 0;
+    if (provider === "google") {
+      tokenState = { token: "calendar-switch-b", generation: 83 };
+      await setScope("b", 83);
+    } else {
+      handleAuthTokenChange({ token: null, generation: 84 });
+    }
+    assert.equal(previousSignal.aborted, true);
+    assert.equal(manager.isConnected(), false);
+    assert.equal(manager.syncRunner.timer, null);
+    assert.deepEqual(updates.find(([name]) => name === `${channel}-connection-changed`)[1], []);
+    assert.ok(updates.some(([name]) => name === `${channel}-events-synced`));
+
+    const retry = () => setScope(databaseManager.activeAccountId, tokenState.generation);
+    await retry();
+    const shouldRun = Boolean(manager._started);
+    failing = null;
+    updates.length = 0;
+    broadcasts.length = 0;
+    await retry();
+    await retry();
+    assert.deepEqual(updates, [
+      [`${channel}-connection-changed`, read(provider)],
+      [`${channel}-events-synced`, undefined],
+    ]);
+    assert.deepEqual(broadcasts, []);
+    assert.equal(manager.isConnected(), true);
+    assert.equal(Boolean(manager.syncRunner.timer), shouldRun);
+  }
+});
+
+test("policy starts both calendar providers independently and a retry respects a policy stop", async (t) => {
+  useProductLifecycle(t);
+  watchCalendarScope(t);
+  fakeThis.databaseManager = databaseManager;
+  t.mock.method(electronStub.net, "fetch", async () =>
+    Response.json({ data: { managed: false, policy: null, policyUpdatedAt: null } })
+  );
+  const move = async (account) => {
+    handleAuthTokenChange({ token: `policy-${account}`, generation: tokenState.generation + 1 });
+    await setScope(account, tokenState.generation);
+    await fakeThis.refreshEffectivePolicy();
+  };
+  let failRead = false;
+  const { google, microsoft } = installCalendarManagers(t, (provider) => {
+    const account = databaseManager.activeAccountId;
+    if (failRead && provider === "google" && (account === "c" || google._started))
+      throw new Error("temporary read failure");
+    return [{ email: `${account}@test` }];
+  });
+  await move("a");
+  ipcPrototype.startPolicyCalendars.call(fakeThis);
+  assert.ok(google.syncRunner.timer && microsoft.syncRunner.timer);
+
+  // B fails only on policy startup. C also fails on the initial scope reload.
+  for (const account of ["b", "c"]) {
+    failRead = true;
+    await move(account);
+    assert.equal(google.syncRunner.timer, null);
+    const healthyTimer = microsoft.syncRunner.timer;
+    assert.ok(healthyTimer);
+    assert.deepEqual(fakeThis._pendingCalendarReloads, [google]);
+    failRead = false;
+    if (account === "c") fakeThis._stopRemoteProductWork();
+    await setScope(account, tokenState.generation);
+    assert.deepEqual(fakeThis._pendingCalendarReloads, []);
+    if (account === "c") {
+      assert.equal(google.syncRunner.timer, null);
+      assert.equal(microsoft.syncRunner.timer, null);
+      fakeThis._startRemoteProductWork();
+    } else {
+      assert.equal(microsoft.syncRunner.timer, healthyTimer);
+    }
+    assert.ok(google.syncRunner.timer && microsoft.syncRunner.timer);
+  }
+});
+
 test("meeting prompt retirement precedes scope mutation and skips a true no-op", async () => {
   tokenState = { token: "meeting-test-token", generation: 20 };
   const originalManager = fakeThis.windowManager;
@@ -1641,6 +1811,56 @@ test("account deletion updates deleted and relocated note mirrors when the enter
   assert.deepEqual(rewritten, [relocatedNote]);
 });
 
+test("device erasure revokes the deleted account's Google logins, by refresh token, before removing its rows", async (t) => {
+  const originalTokenState = tokenState;
+  const originalManager = fakeThis.googleCalendarManager;
+  const calls = [];
+  const GoogleCalendarManager = require("../../src/helpers/googleCalendarManager");
+  const google = new GoogleCalendarManager({
+    getAllGoogleTokens: () => [
+      { account_id: "deleted-account", access_token: "expired", refresh_token: "deleted" },
+      { account_id: "deleted-account", access_token: "no-refresh" },
+      { account_id: "another-account", access_token: "other", refresh_token: "other" },
+    ],
+  });
+  google.oauth.revokeToken = async (token) => calls.push(`revoke ${token}`);
+  google.accountChanged = () => {};
+  t.after(() => {
+    fakeThis.googleCalendarManager = originalManager;
+    delete connectorManager.disconnectAll;
+    delete databaseManager.deleteAccountData;
+    tokenState = originalTokenState;
+  });
+  tokenState = { token: "delete-calendar-token", generation: 92 };
+  await setScope("deleted-account", 92);
+  fakeThis.googleCalendarManager = google;
+  connectorManager.disconnectAll = async ({ erasingDevice }) =>
+    calls.push(erasingDevice ? "revoke shared grants" : "keep shared grants");
+  databaseManager.deleteAccountData = () => {
+    calls.push("delete");
+    return { deletedNoteIds: [], relocatedNotes: [] };
+  };
+  const remove = (erasingDevice) =>
+    handlers.get("delete-account-data")({}, "deleted-account", 92, { erasingDevice });
+  assert.equal((await remove(false)).success, true);
+  assert.equal((await remove(true)).success, true);
+  assert.deepEqual(calls, [
+    "keep shared grants",
+    "delete",
+    "revoke deleted",
+    "revoke no-refresh",
+    "revoke shared grants",
+    "delete",
+  ]);
+
+  calls.length = 0;
+  google.oauth.revokeToken = async () => {
+    tokenState = { token: "replacement", generation: 93 };
+  };
+  assert.equal((await remove(true)).code, "AUTH_CONTEXT_CHANGED");
+  assert.deepEqual(calls, [], "a changed sign-in stops connector and local cleanup");
+});
+
 test("folder ownership evidence is fenced at the queued IPC boundary", async () => {
   tokenState = { token: "folder-claim-token", generation: 101 };
   await setScope("folder-claim-account", 101);
@@ -2046,6 +2266,151 @@ for (const boundary of ["sign-out", "account switch"]) {
   });
 }
 
+for (const boundary of ["token rotation", "account switch", "sign-out", "away and back"]) {
+  test(`a disconnected Sarvam capture retains its original account through batch fallback after ${boundary}`, async (t) => {
+    const { EventEmitter } = require("node:events");
+    const originalAccount = databaseManager.activeAccountId;
+    const originalToken = tokenState;
+    const overrides = [
+      "_dictationStreaming",
+      "_dictationConnectPromise",
+      "_dictationIdleTimer",
+      "environmentManager",
+    ];
+    const previous = Object.getOwnPropertyDescriptors(fakeThis);
+    let keyReads = 0;
+    Object.assign(fakeThis, {
+      _dictationStreaming: null,
+      _dictationConnectPromise: null,
+      _dictationIdleTimer: null,
+      environmentManager: {
+        getSarvamKey() {
+          keyReads++;
+          if (keyReads === 1) throw new Error("Network disconnected");
+          return "";
+        },
+      },
+    });
+    const messages = [];
+    const sender = Object.assign(new EventEmitter(), {
+      id: 17,
+      send: (channel, data) => messages.push({ channel, data }),
+    });
+    t.after(() => {
+      sender.emit("destroyed");
+      databaseManager.activeAccountId = originalAccount;
+      tokenState = originalToken;
+      for (const key of overrides) {
+        if (previous[key]) Object.defineProperty(fakeThis, key, previous[key]);
+        else delete fakeThis[key];
+      }
+    });
+    const signIn = async (accountId) => {
+      handleAuthTokenChange({ token: "test-bearer", generation: tokenState.generation + 1 });
+      await setScope(accountId, tokenState.generation);
+      await fakeThis.refreshEffectivePolicy();
+    };
+    await signIn("sarvam-owner");
+    eventHandlers.get("dictation-realtime-reserve")({ sender }, "take");
+    const first = await handlers.get("dictation-realtime-start")(
+      { sender },
+      {
+        provider: "sarvam",
+        mode: "byok",
+        model: "saaras:v4",
+        sarvamCaptureId: "take",
+      }
+    );
+    assert.equal(first.error, "Network disconnected");
+    assert.equal(fakeThis._dictationStreaming, null);
+    if (boundary === "sign-out") {
+      handleAuthTokenChange({ token: null, generation: tokenState.generation + 1 });
+    } else {
+      await signIn(boundary === "token rotation" ? "sarvam-owner" : "other");
+      if (boundary === "away and back") await signIn("sarvam-owner");
+    }
+    const result = await handlers.get("proxy-sarvam-transcription")(
+      { sender },
+      {
+        sarvamCaptureId: "take",
+        model: "saaras:v4",
+        audioBuffer: new Uint8Array(20).buffer,
+      }
+    );
+    const sameOwner = boundary === "token rotation";
+    assert.equal(result.code, sameOwner ? "API_KEY_MISSING" : "AUTH_CONTEXT_CHANGED");
+    assert.equal(keyReads, sameOwner ? 2 : 1);
+    assert.equal(
+      messages.some(
+        ({ data }) => data?.code === "AUTH_CONTEXT_CHANGED" && data.sarvamCaptureId === "take"
+      ),
+      !sameOwner
+    );
+  });
+}
+
+test("a Sarvam capture begun signed out falls back to batch for the account that signs in", async (t) => {
+  const { EventEmitter } = require("node:events");
+  const originalAccount = databaseManager.activeAccountId;
+  const originalToken = tokenState;
+  const overrides = [
+    "_dictationStreaming",
+    "_dictationConnectPromise",
+    "_dictationIdleTimer",
+    "environmentManager",
+  ];
+  const previous = Object.getOwnPropertyDescriptors(fakeThis);
+  let keyReads = 0;
+  Object.assign(fakeThis, {
+    _dictationStreaming: null,
+    _dictationConnectPromise: null,
+    _dictationIdleTimer: null,
+    environmentManager: {
+      getSarvamKey() {
+        keyReads++;
+        if (keyReads === 1) throw new Error("Network disconnected");
+        return "";
+      },
+    },
+  });
+  const messages = [];
+  const sender = Object.assign(new EventEmitter(), {
+    id: 18,
+    send: (channel, data) => messages.push({ channel, data }),
+  });
+  t.after(() => {
+    sender.emit("destroyed");
+    databaseManager.activeAccountId = originalAccount;
+    tokenState = originalToken;
+    for (const key of overrides) {
+      if (previous[key]) Object.defineProperty(fakeThis, key, previous[key]);
+      else delete fakeThis[key];
+    }
+  });
+  handleAuthTokenChange({ token: null, generation: tokenState.generation + 1 });
+  await fakeThis.refreshEffectivePolicy();
+  eventHandlers.get("dictation-realtime-reserve")({ sender }, "guest-take");
+  const first = await handlers.get("dictation-realtime-start")(
+    { sender },
+    { provider: "sarvam", mode: "byok", model: "saaras:v4", sarvamCaptureId: "guest-take" }
+  );
+  assert.equal(first.error, "Network disconnected");
+  handleAuthTokenChange({ token: "test-bearer", generation: tokenState.generation + 1 });
+  await setScope("new-member", tokenState.generation);
+  await fakeThis.refreshEffectivePolicy();
+  const result = await handlers.get("proxy-sarvam-transcription")(
+    { sender },
+    { sarvamCaptureId: "guest-take", model: "saaras:v4", audioBuffer: new Uint8Array(20).buffer }
+  );
+  // The fallback reached the key, so the recording was not dropped as another account's.
+  assert.equal(result.code, "API_KEY_MISSING");
+  assert.equal(keyReads, 2);
+  assert.equal(
+    messages.some(({ data }) => data?.code === "AUTH_CONTEXT_CHANGED"),
+    false
+  );
+});
+
 test("sign-out during a connecting stream preserves its late-socket cleanup", async (t) => {
   const { deferred } = require("./harness/deferred");
   const previous = {
@@ -2161,8 +2526,14 @@ for (const overlap of ["before account switch", "after account switch"]) {
         0,
         "account retirement drops held audio immediately"
       );
-      if (overlap === "after account switch")
-        assert.deepEqual(await duplicate(), { success: false, error: "Operation in progress" });
+      if (overlap === "after account switch") {
+        // Account retirement cancels the in-flight connect right away, so a start
+        // after the switch is no longer wedged on "Operation in progress" and
+        // starts fresh (never retaining the old account's socket).
+        const nextResult = await duplicate();
+        assert.equal(nextResult.success, false);
+        assert.notEqual(nextResult.error, "Operation in progress");
+      }
       if (peer.readyState === peer.OPEN)
         peer.send(JSON.stringify({ type: "Begin", id: "old-owner-session" }));
       assert.equal((await first).code, "AUTH_CONTEXT_CHANGED");
@@ -2179,7 +2550,8 @@ for (const overlap of ["before account switch", "after account switch"]) {
       assert.equal(streaming.onFinalTranscript, null);
       assert.equal(streaming.onError, null);
       assert.equal(streaming.onSessionEnd, null);
-      assert.equal(fakeThis.assemblyAiStreaming, null);
+      if (overlap === "before account switch") assert.equal(fakeThis.assemblyAiStreaming, null);
+      else assert.notEqual(fakeThis.assemblyAiStreaming, streaming);
     }
   );
 }
@@ -2628,7 +3000,13 @@ for (const provider of ["google", "microsoft"]) {
         new (require("../../src/helpers/agentStreamRequestRegistry"))();
       const entered = deferred(),
         finish = deferred();
-      const manager = provider === "google" ? new Manager({}, {}, {}) : new Manager({}, {});
+      // The connect saved its login for the account still signed in.
+      const savedLogin = {
+        getGoogleTokensByEmail: () => ({}),
+        getMicrosoftTokensByEmail: () => ({}),
+      };
+      const manager =
+        provider === "google" ? new Manager(savedLogin, {}, {}) : new Manager(savedLogin, {});
       let pending,
         signal,
         syncs = 0;
@@ -2713,6 +3091,8 @@ test("calendar product retirement blocks focus and wake until policy resumes aut
       getGoogleAccounts: () => accounts,
       getMicrosoftAccounts: () => accounts,
       getMicrosoftOwnAddresses: () => [],
+      getGoogleTokensByEmail: () => ({}),
+      getMicrosoftTokensByEmail: () => ({}),
     },
     { get: (value, key) => (key in value ? value[key] : () => {}) }
   );

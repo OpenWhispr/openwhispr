@@ -18,10 +18,12 @@ import { PrivateWorkspaceSwitcher } from '@/components/notes/PrivateWorkspaceSwi
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { groupNotesByDate } from '@/lib/groupNotesByDate';
 import { safeHaptics } from '@/lib/utils';
-import { confirmDestructive } from '@/lib/alerts';
+import { alertMeetingNoteNotDeletable, confirmDestructive } from '@/lib/alerts';
+import { useLiveMeetingNoteId } from '@/components/notes/liveMeetingNote';
 import { SyncStatusLabel } from '@/components/notes/SyncStatusLabel';
 import { useManualSyncRefresh } from '@/hooks/useManualSyncRefresh';
 import { Fab, FAB_BOTTOM_PADDING, type FabAction } from '@/components/ui/Fab';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 const FAB_ACTIONS: FabAction[] = [
   { id: 'note', label: 'New Note', icon: 'square.and.pencil', mdIcon: 'SquarePen' },
@@ -115,8 +117,15 @@ export default function FoldersScreen(): ReactElement {
     [setActiveNoteId],
   );
 
+  const liveMeetingNoteId = useLiveMeetingNoteId();
   const handleDeleteNote = useCallback(
     (id: number, restoreRow: RestoreRow) => {
+      // The store refuses it too; answering here keeps the swiped row from staying hidden.
+      if (id === liveMeetingNoteId) {
+        restoreRow();
+        alertMeetingNoteNotDeletable();
+        return;
+      }
       confirmDestructive(
         'Delete Note',
         'This note will be deleted permanently.',
@@ -127,7 +136,7 @@ export default function FoldersScreen(): ReactElement {
         { onCancel: restoreRow },
       );
     },
-    [deleteNote],
+    [deleteNote, liveMeetingNoteId],
   );
 
   const handleNewFolder = useCallback(() => {
@@ -199,10 +208,10 @@ export default function FoldersScreen(): ReactElement {
         onSearchChange={setSearchValue}
       />
       <ScrollView
-        contentContainerStyle={{
-          padding: SCROLL_PADDING,
-          paddingBottom: FAB_BOTTOM_PADDING,
-        }}
+        contentContainerStyle={[
+          readableColumn,
+          { padding: SCROLL_PADDING, paddingBottom: FAB_BOTTOM_PADDING },
+        ]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}

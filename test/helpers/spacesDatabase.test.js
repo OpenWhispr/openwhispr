@@ -533,7 +533,7 @@ test("migration 6 gives each account its own pending private space", (t) => {
 
   const migrated = relaunchFromVersion5(t, db);
   const after = migrated.db;
-  assert.equal(after.pragma("user_version", { simple: true }), 6);
+  assert.equal(after.pragma("user_version", { simple: true }), 7);
 
   const rows = privateRows(after);
   assert.equal(rows.length, 3);
@@ -977,7 +977,7 @@ test("migration 6 cut short completes on the next launch", (t) => {
   interrupted.db.close();
 
   const completed = relaunch(t);
-  assert.equal(completed.db.pragma("user_version", { simple: true }), 6);
+  assert.equal(completed.db.pragma("user_version", { simple: true }), 7);
   assert.equal(privateRows(completed.db).length, 3);
   assert.equal(noteRow(completed.db, aNote).space_id, pendingRowId(completed.db, "a"));
   assert.equal(noteRow(completed.db, bNote).space_id, pendingRowId(completed.db, "b"));
@@ -1010,7 +1010,7 @@ test("migration 6 reuses an account's pending row a stopped run already made", (
 
   const completed = relaunch(t);
   const after = completed.db;
-  assert.equal(after.pragma("user_version", { simple: true }), 6);
+  assert.equal(after.pragma("user_version", { simple: true }), 7);
   assert.equal(privateRows(after).length, 3);
   assert.equal(pendingRowId(after, "a"), aRow);
   assert.equal(noteRow(after, aMoved).space_id, aRow);
@@ -3934,6 +3934,74 @@ test("a note saved into a folder whose delete is pending lands at the top of its
   assert.equal(rawNote(db, recorded.note.id).deleted_at, null);
   assert.equal(rawNote(db, uploaded.note.id).deleted_at, null);
   assert.equal(db.saveNote("Plain", "x", "personal").folderFallback, undefined);
+});
+
+test("a guarded Private create keeps the pending-delete fallback; an approved one refuses", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const privateSpaceId = db.getPrivateSpaceId();
+  const folder = db.createFolder("Client").folder;
+  db.markFolderSynced(folder.id, "cloud-client");
+  assert.equal(db.deleteFolder(folder.id).success, true);
+
+  // The assistant's Private create_note passes a write guard without a destination.
+  const guarded = db.saveNote(
+    "Assistant",
+    "text",
+    "personal",
+    null,
+    null,
+    folder.id,
+    privateSpaceId,
+    null,
+    {}
+  );
+  assert.equal(guarded.success, true);
+  assert.deepEqual(guarded.folderFallback, { reason: "folder_deleted", folderId: folder.id });
+  assert.equal(guarded.note.folder_id, null);
+  assert.equal(guarded.note.space_id, privateSpaceId);
+
+  // A create approved on a card for that folder doesn't land elsewhere.
+  const approved = db.saveNote(
+    "Approved",
+    "text",
+    "personal",
+    null,
+    null,
+    folder.id,
+    privateSpaceId,
+    null,
+    { destination: { folder: { name: "Client", parentId: null } } }
+  );
+  assert.deepEqual(approved, { success: false, error: "Note destination changed" });
+});
+
+test("an approved teamspace create refuses its folder once that folder's delete is pending", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const team = createTestTeamSpace(db, { name: "Growth" }).space;
+  const folder = db.createFolder("Plans", team.id).folder;
+  db.markFolderSynced(folder.id, "cloud-plans");
+  // The shape guardApprovedDestination gives a team card: the teamspace and its folder.
+  const destination = { teamName: "Growth", folder: { name: "Plans", parentId: null } };
+  const create = (title) =>
+    db.saveNote(title, "text", "personal", null, null, folder.id, team.id, null, {
+      destination,
+    });
+
+  const before = create("Before the delete");
+  assert.equal(before.success, true);
+  assert.equal(before.note.folder_id, folder.id);
+
+  assert.equal(db.deleteFolder(folder.id).success, true);
+  assert.deepEqual(create("After the delete"), {
+    success: false,
+    error: "Note destination changed",
+  });
+  assert.equal(
+    db.db.prepare("SELECT COUNT(*) AS n FROM notes WHERE title = 'After the delete'").get().n,
+    0
+  );
 });
 
 test("a note can't be moved into a folder whose delete is pending", (t) => {

@@ -17,7 +17,7 @@ const MockText = require('react-native').Text;
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
 jest.mock('expo-router', () => ({ router: { push: (...args: unknown[]) => mockPush(...args) } }));
-jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
+jest.mock('expo-router/react-navigation', () => ({ useHeaderHeight: () => 0 }));
 jest.mock('@/components/ui/Toast', () => ({
   Toast: ({ message, visible, type }: { message: string; visible: boolean; type: string }) =>
     visible ? <MockText testID={`toast-${type}`}>{message}</MockText> : null,

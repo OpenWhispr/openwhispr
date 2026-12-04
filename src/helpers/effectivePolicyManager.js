@@ -1,6 +1,9 @@
 const { compareAppVersions } = require("./appVersion");
 const { isValidPolicyShape } = require("./policyValidation");
-const { requiresParticipantNotification } = require("./meetingRecordingPolicy");
+const {
+  blocksExternalAttendees,
+  requiresParticipantNotification,
+} = require("./meetingRecordingPolicy");
 
 function mergePolicies(policies) {
   if (!policies.length) return null;
@@ -54,9 +57,7 @@ function mergePolicies(policies) {
       )
         ? "required"
         : "off",
-      externalAttendees: policies.some(
-        (policy) => (policy.meetings?.externalAttendees ?? "allowed") !== "allowed"
-      )
+      externalAttendees: policies.some((policy) => blocksExternalAttendees(policy.meetings))
         ? "blocked"
         : "allowed",
       internalDomains: [
