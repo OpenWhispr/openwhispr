@@ -261,6 +261,11 @@ export const notesEnglish = {
   saveMarkdown: 'Save as Markdown',
   saveMarkdownBody: '.md file to share or save',
   // Cloud once
+  onDeviceSummaryTitle: 'Summary stays on this phone',
+  onDeviceSummaryBody:
+    'This meeting was recorded On device, so its summary is written on this phone too. Get a text model to write it.',
+  getTextModel: 'Get a text model',
+  notNow: 'Not now',
   cloudTitle: 'Write the summary on Cloud?',
   cloudBodyLocal:
     'You’re on Local Mode and this phone has no text model. Writing the summary sends this note to OpenWhispr Cloud once. Nothing else changes.',

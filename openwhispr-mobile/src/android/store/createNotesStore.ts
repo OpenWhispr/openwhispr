@@ -379,9 +379,16 @@ export function createNotesStore(
     return !!note && !note.deletedAt && note.noteType === 'meeting' && note.isPrivate !== 1;
   };
 
+  /**
+   * A private note, or a meeting while Meeting recording is On device, is written on this phone
+   * only: its title and summary use the phone's text model or nothing, never a key or Cloud.
+   */
+  const meetingStaysOnPhone = (note: Note): boolean =>
+    note.isPrivate === 1 || (!!lifecycle.canUseCloud && !lifecycle.canUseCloud());
+
   /** Where a meeting's summary can be written now: Cloud, this phone, or neither (none is written). */
   const meetingSummaryRoute = async (note: Note) => {
-    const routing = { isPrivateNote: note.isPrivate === 1 };
+    const routing = { isPrivateNote: meetingStaysOnPhone(note) };
     const canUseCloud = canUseCloudForMeetingNote(note);
     const notesMode = useConfigStore.getState().config?.inference?.notes?.mode;
     // On-Device notes take the chunked local path: a whole meeting rarely fits
@@ -429,7 +436,7 @@ export function createNotesStore(
     const contentHash = makeContentHash(generationInput);
     if (!generationInput.trim() || note.enhancedAtContentHash === contentHash) return;
 
-    const routing = { isPrivateNote: note.isPrivate === 1 };
+    const routing = { isPrivateNote: meetingStaysOnPhone(note) };
     const { canUseCloud, canUseLocal, notesMode } = await meetingSummaryRoute(note);
     checkpoint();
     const systemPrompt = buildActionSystemPrompt({
@@ -553,7 +560,7 @@ export function createNotesStore(
         if (transcriptText) {
           const { deriveLocalTitle, generateNoteTitle } =
             require('@/android/utils/generateTitle') as typeof import('@/android/utils/generateTitle');
-          const routing = { isPrivateNote: currentNote.isPrivate === 1 };
+          const routing = { isPrivateNote: meetingStaysOnPhone(currentNote) };
           const canUseLocalTitle = await shouldUseLocalReasoning(routing);
           checkpoint();
           const generatedTitle =

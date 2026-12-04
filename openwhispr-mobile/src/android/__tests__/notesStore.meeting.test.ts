@@ -2233,3 +2233,74 @@ describe('Android Cloud meeting ownership', () => {
     expect(mockAuthListeners.size).toBe(0);
   });
 });
+
+describe('Android On device meeting title and summary', () => {
+  const originalPlatform = Platform.OS;
+  const textModel =
+    require('@/android/LocalTextModel') as typeof import('@/android/LocalTextModel');
+  const setPhoneModel = (status: 'ready' | 'modelNotReady') =>
+    jest
+      .spyOn(textModel, 'androidTextReadiness')
+      .mockResolvedValue({ status, contextSize: 4096, tokenCounting: false });
+
+  beforeEach(() => {
+    Platform.OS = 'android';
+    useNotesStore = useAndroidNotesStore;
+    mockMeetingOnDevice = true;
+    // Signed in, with Note formatting on a key: the key must still never see this meeting.
+    mockAuthState.user = signedInUser;
+    mockConfigState.config.autoGenerateNoteTitle = true;
+    mockConfigState.config.inference = { notes: { mode: 'providers' } } as never;
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Untitled meeting',
+      noteType: 'meeting',
+      deletedAt: null,
+      isPrivate: 0,
+    });
+    (notesRepository.getActions as jest.Mock).mockReturnValue([
+      { id: 1, name: 'Generate Notes', prompt: 'Transform this meeting.', isDefault: 1 },
+    ]);
+    (notesRepository.getSegments as jest.Mock).mockReturnValue([segment('Discuss launch risks.')]);
+  });
+  afterEach(() => {
+    Platform.OS = originalPlatform;
+    mockMeetingOnDevice = false;
+    jest.restoreAllMocks();
+  });
+
+  it('writes the title and summary with the phone text model, never a key or Cloud', async () => {
+    setPhoneModel('ready');
+    (generateLocalMeetingNotes as jest.Mock).mockResolvedValueOnce('Phone summary');
+
+    await expect(useNotesStore.getState().willSummarizeMeeting(7)).resolves.toBe(true);
+    await useNotesStore.getState().runMeetingPipeline(7, 'file:///app/documents/meeting-7.wav', 2);
+
+    expect(mockGenerateNoteTitle).toHaveBeenCalledWith('Discuss launch risks.', {
+      isPrivateNote: true,
+      allowCloudFallback: false,
+    });
+    expect(notesRepository.updateNote).toHaveBeenCalledWith(7, {
+      title: 'Generated meeting title',
+    });
+    expect(generateLocalMeetingNotes).toHaveBeenCalledWith(7, expect.anything());
+    expect(ReasoningService.processText).not.toHaveBeenCalled();
+    expect(notesRepository.updateNote).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ enhancedContent: 'Phone summary' }),
+    );
+  });
+
+  it('keeps the meeting on the phone with no text model: a title made here, no summary', async () => {
+    setPhoneModel('modelNotReady');
+
+    await expect(useNotesStore.getState().willSummarizeMeeting(7)).resolves.toBe(false);
+    await useNotesStore.getState().runMeetingPipeline(7, 'file:///app/documents/meeting-7.wav', 2);
+
+    expect(mockGenerateNoteTitle).not.toHaveBeenCalled();
+    expect(mockDeriveLocalTitle).toHaveBeenCalledWith('Discuss launch risks.');
+    expect(generateLocalMeetingNotes).not.toHaveBeenCalled();
+    expect(ReasoningService.processText).not.toHaveBeenCalled();
+    expect(mockPromptLocalReasoningFallback).not.toHaveBeenCalled();
+  });
+});

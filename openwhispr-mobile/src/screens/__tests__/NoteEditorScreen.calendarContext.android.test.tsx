@@ -1127,6 +1127,56 @@ describe('NoteEditorScreen On-Device and provider routes', () => {
   });
 });
 
+describe('NoteEditorScreen On device meeting summary', () => {
+  let alertSpy: jest.SpyInstance;
+  beforeEach(() => {
+    alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    // Meeting recording On device, Note formatting on a key: the key must never see the meeting.
+    mockConfigState.config.inference = {
+      meeting: { mode: 'local' },
+      notes: {
+        mode: 'providers',
+        providerId: 'openai',
+        modelId: 'gpt',
+        credentialRef: 'provider.openai',
+      },
+    } as never;
+  });
+  afterEach(() => alertSpy.mockRestore());
+
+  it('writes the summary on the phone when it has a text model', async () => {
+    const { getByTestId } = render(<NoteEditorScreen />);
+    await act(async () => {
+      fireEvent.press(getByTestId('run-action-1'));
+    });
+    await waitFor(() => expect(ReasoningService.processText).toHaveBeenCalledTimes(1));
+    expect((ReasoningService.processText as jest.Mock).mock.calls[0][0].routing).toEqual(
+      expect.objectContaining({ isPrivateNote: true }),
+    );
+    expect(
+      (ReasoningService.processText as jest.Mock).mock.calls[0][0].routing.allowCloudFallback,
+    ).not.toBe(true);
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it('offers a text model, never the key or Cloud, when the phone has none', async () => {
+    mockAppleAvailability = 'deviceNotEligible';
+    const { getByTestId } = render(<NoteEditorScreen />);
+    await act(async () => {
+      fireEvent.press(getByTestId('run-action-1'));
+    });
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledTimes(1));
+    const [title, message, buttons] = alertSpy.mock.calls[0];
+    expect(title).toBe('Summary stays on this phone');
+    expect(message).toContain('recorded On device');
+    expect((buttons ?? []).map((button: { text: string }) => button.text)).toEqual([
+      'Not now',
+      'Get a text model',
+    ]);
+    expect(ReasoningService.processText).not.toHaveBeenCalled();
+  });
+});
+
 describe('NoteEditorScreen body tabs', () => {
   const plainNote = (overrides: Partial<Note> = {}): Note =>
     note({

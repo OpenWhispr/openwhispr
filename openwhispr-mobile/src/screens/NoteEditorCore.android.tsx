@@ -977,13 +977,25 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
         const run = (routing: ReasoningRoutingOptions): void => {
           if (isCurrent()) runSelectedAction(action, routing, isCurrent);
         };
-        const routing = { isPrivateNote: note?.isPrivate === 1 };
+        // A meeting recorded On device is written on this phone too, like its automatic summary.
+        const meetingStaysOnPhone = note?.noteType === 'meeting' && meetingOnDevice();
+        const routing = { isPrivateNote: note?.isPrivate === 1 || meetingStaysOnPhone };
         // On-Device never leaves this phone: no account, paywall, or fallback to another service.
-        if (notesMode === 'local') {
+        if (notesMode === 'local' || meetingStaysOnPhone) {
           const readiness = await getLocalReasoningReadiness();
           if (!isCurrent()) return;
           if (readiness.status === 'ready') {
             run(routing);
+            return;
+          }
+          if (meetingStaysOnPhone && notesMode !== 'local') {
+            Alert.alert(notesT('onDeviceSummaryTitle'), notesT('onDeviceSummaryBody'), [
+              { text: notesT('notNow'), style: 'cancel' },
+              {
+                text: notesT('getTextModel'),
+                onPress: () => router.push('/(account)/ai-models'),
+              },
+            ]);
             return;
           }
           Alert.alert(
@@ -1081,6 +1093,7 @@ export function createNoteEditorScreen(platform?: NoteEditorPlatform) {
       },
       [
         note?.isPrivate,
+        note?.noteType,
         notesMode,
         notesProviderId,
         providerNotes,
