@@ -52,7 +52,7 @@ private func parseArgs() -> ServerArgs {
             }
             args.port = p
         case "--help", "-h":
-            logErr("Usage: parakeet-coreml --model-dir <dir> [--version v3|v2|tdt110m] [--precision int8|int4] [--port 6030]")
+            logErr("Usage: parakeet-coreml --model-dir <dir> [--version v3|v2|tdt110m|unified] [--precision int8|int4] [--port 6030]")
             exit(0)
         default:
             logErr("Unknown argument: \(flag)")
@@ -67,11 +67,17 @@ private func parseArgs() -> ServerArgs {
     return args
 }
 
-private func parseModelVersion(_ raw: String) -> AsrModelVersion {
+private enum BackendKind {
+    case tdt(AsrModelVersion)
+    case unified
+}
+
+private func parseBackendKind(_ raw: String) -> BackendKind {
     switch raw.lowercased() {
-    case "v2": return .v2
-    case "v3": return .v3
-    case "tdt110m", "tdt-ctc-110m", "110m": return .tdtCtc110m
+    case "v2": return .tdt(.v2)
+    case "v3": return .tdt(.v3)
+    case "tdt110m", "tdt-ctc-110m", "110m": return .tdt(.tdtCtc110m)
+    case "unified", "parakeet-unified-en-0.6b": return .unified
     default:
         logErr("Unsupported --version: \(raw)")
         exit(2)
@@ -88,23 +94,19 @@ private func parsePrecision(_ raw: String) -> ParakeetEncoderPrecision {
     }
 }
 
-// Serializes AsrManager inference safely across concurrent HTTP connections.
-private actor TranscriberEngine {
-    private let manager: AsrManager
-    private let version: AsrModelVersion
-    private let versionLabel: String
-    private let supportsLanguageFilter: Bool
+private enum LoadedBackend {
+    case tdt(manager: AsrManager, version: AsrModelVersion, supportsLanguageFilter: Bool)
+    case unified(manager: UnifiedAsrManager)
+}
 
-    init(
-        manager: AsrManager,
-        version: AsrModelVersion,
-        versionLabel: String,
-        supportsLanguageFilter: Bool
-    ) {
-        self.manager = manager
-        self.version = version
+// Serializes CoreML/ANE inference safely across concurrent HTTP connections.
+private actor TranscriberEngine {
+    private let backend: LoadedBackend
+    private let versionLabel: String
+
+    init(backend: LoadedBackend, versionLabel: String) {
+        self.backend = backend
         self.versionLabel = versionLabel
-        self.supportsLanguageFilter = supportsLanguageFilter
     }
 
     func healthPayload() -> Data {
@@ -128,17 +130,23 @@ private actor TranscriberEngine {
             return Array(floats.prefix(sampleCount))
         }
 
-        var state = TdtDecoderState.make()
-        let language: Language? = (version == .v3 && supportsLanguageFilter)
-            ? languageHint.flatMap { Language(rawValue: $0) }
-            : nil
-
         let t0 = CFAbsoluteTimeGetCurrent()
-        let result = try await manager.transcribe(samples, decoderState: &state, language: language)
+        let text: String
+        switch backend {
+        case .tdt(let manager, let version, let supportsLanguageFilter):
+            var state = TdtDecoderState.make()
+            let language: Language? = (version == .v3 && supportsLanguageFilter)
+                ? languageHint.flatMap { Language(rawValue: $0) }
+                : nil
+            let result = try await manager.transcribe(samples, decoderState: &state, language: language)
+            text = result.text
+        case .unified(let manager):
+            text = try await manager.transcribe(samples)
+        }
         let elapsedMs = Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded())
 
         let obj: [String: Any] = [
-            "text": result.text,
+            "text": text,
             "processingMs": elapsedMs,
         ]
         return try JSONSerialization.data(withJSONObject: obj)
@@ -429,12 +437,63 @@ private func bindLoopbackSocket(port: UInt16) -> Int32 {
     return fd
 }
 
+private func runAcceptLoop(listenFd: Int32, engine: TranscriberEngine) {
+    while true {
+        var clientAddr = sockaddr_in()
+        var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let clientFd = withUnsafeMutablePointer(to: &clientAddr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                accept(listenFd, sockPtr, &clientLen)
+            }
+        }
+        if clientFd < 0 {
+            if errno == EINTR { continue }
+            break
+        }
+        Task {
+            defer { close(clientFd) }
+            guard let req = readHttpRequest(fd: clientFd) else {
+                sendJsonResponse(
+                    fd: clientFd,
+                    statusCode: 400,
+                    statusText: "Bad Request",
+                    body: Data("{\"error\":\"malformed request\"}".utf8)
+                )
+                return
+            }
+            if req.method == "GET" && req.path == "/health" {
+                let body = await engine.healthPayload()
+                sendJsonResponse(fd: clientFd, statusCode: 200, statusText: "OK", body: body)
+                return
+            }
+            if req.method == "POST" && req.path == "/transcribe" {
+                do {
+                    let lang = req.query["language"]
+                    let body = try await engine.transcribe(pcmData: req.body, languageHint: lang)
+                    sendJsonResponse(fd: clientFd, statusCode: 200, statusText: "OK", body: body)
+                } catch {
+                    let errObj = ["error": error.localizedDescription]
+                    let body = (try? JSONSerialization.data(withJSONObject: errObj)) ?? Data("{\"error\":\"transcribe failed\"}".utf8)
+                    sendJsonResponse(fd: clientFd, statusCode: 500, statusText: "Internal Server Error", body: body)
+                }
+                return
+            }
+            sendJsonResponse(
+                fd: clientFd,
+                statusCode: 404,
+                statusText: "Not Found",
+                body: Data("{\"error\":\"not found\"}".utf8)
+            )
+        }
+    }
+}
+
 @main
 struct ParakeetCoreMLMain {
     static func main() async {
         signal(SIGPIPE, SIG_IGN)
         let args = parseArgs()
-        let version = parseModelVersion(args.version)
+        let backendKind = parseBackendKind(args.version)
         let precision = parsePrecision(args.precision)
         let dirURL = URL(fileURLWithPath: args.modelDir, isDirectory: true)
 
@@ -449,21 +508,32 @@ struct ParakeetCoreMLMain {
         let engine: TranscriberEngine
         do {
             let t0 = CFAbsoluteTimeGetCurrent()
-            let (models, supportsLanguageFilter) = try await loadLocalAsrModels(
-                from: dirURL,
-                version: version,
-                precision: precision
-            )
-            let manager = AsrManager()
-            try await manager.loadModels(models)
+            let loaded: LoadedBackend
+            switch backendKind {
+            case .tdt(let version):
+                let (models, supportsLanguageFilter) = try await loadLocalAsrModels(
+                    from: dirURL,
+                    version: version,
+                    precision: precision
+                )
+                let manager = AsrManager()
+                try await manager.loadModels(models)
+                loaded = .tdt(
+                    manager: manager,
+                    version: version,
+                    supportsLanguageFilter: supportsLanguageFilter
+                )
+            case .unified:
+                let manager = UnifiedAsrManager(
+                    config: UnifiedConfig(family: .parakeetEnglish),
+                    encoderPrecision: .int8
+                )
+                try await manager.loadModels(from: dirURL)
+                loaded = .unified(manager: manager)
+            }
             let loadMs = Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded())
             logErr("Loaded CoreML Parakeet model (\(args.version), \(args.precision)) in \(loadMs) ms")
-            engine = TranscriberEngine(
-                manager: manager,
-                version: version,
-                versionLabel: args.version,
-                supportsLanguageFilter: supportsLanguageFilter
-            )
+            engine = TranscriberEngine(backend: loaded, versionLabel: args.version)
         } catch let error as LocalModelError {
             logErr(error.localizedDescription)
             exit(3)
@@ -494,57 +564,11 @@ struct ParakeetCoreMLMain {
 
         // Accept loop on a dedicated blocking thread, dispatching each client to Swift concurrency.
         let acceptQueue = DispatchQueue(label: "com.openwhispr.parakeet-coreml.accept")
-        await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in
-            acceptQueue.async {
-                while true {
-                    var clientAddr = sockaddr_in()
-                    var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
-                    let clientFd = withUnsafeMutablePointer(to: &clientAddr) { ptr in
-                        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                            accept(listenFd, sockPtr, &clientLen)
-                        }
-                    }
-                    if clientFd < 0 {
-                        if errno == EINTR { continue }
-                        break
-                    }
-                    Task {
-                        defer { close(clientFd) }
-                        guard let req = readHttpRequest(fd: clientFd) else {
-                            sendJsonResponse(
-                                fd: clientFd,
-                                statusCode: 400,
-                                statusText: "Bad Request",
-                                body: Data("{\"error\":\"malformed request\"}".utf8)
-                            )
-                            return
-                        }
-                        if req.method == "GET" && req.path == "/health" {
-                            let body = await engine.healthPayload()
-                            sendJsonResponse(fd: clientFd, statusCode: 200, statusText: "OK", body: body)
-                            return
-                        }
-                        if req.method == "POST" && req.path == "/transcribe" {
-                            do {
-                                let lang = req.query["language"]
-                                let body = try await engine.transcribe(pcmData: req.body, languageHint: lang)
-                                sendJsonResponse(fd: clientFd, statusCode: 200, statusText: "OK", body: body)
-                            } catch {
-                                let errObj = ["error": error.localizedDescription]
-                                let body = (try? JSONSerialization.data(withJSONObject: errObj)) ?? Data("{\"error\":\"transcribe failed\"}".utf8)
-                                sendJsonResponse(fd: clientFd, statusCode: 500, statusText: "Internal Server Error", body: body)
-                            }
-                            return
-                        }
-                        sendJsonResponse(
-                            fd: clientFd,
-                            statusCode: 404,
-                            statusText: "Not Found",
-                            body: Data("{\"error\":\"not found\"}".utf8)
-                        )
-                    }
-                }
-            }
+        acceptQueue.async {
+            runAcceptLoop(listenFd: listenFd, engine: engine)
+        }
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 3_600_000_000_000)
         }
     }
 }

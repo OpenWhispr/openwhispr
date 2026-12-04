@@ -73,7 +73,7 @@ if (
   process.exit(0);
 }
 
-log("Building macOS arm64 CoreML Parakeet sidecar (FluidAudio 0.15.5)...");
+log("Building macOS arm64 CoreML Parakeet sidecar (FluidAudio 0.18.5)...");
 const result = spawnSync("swift", ["build", "-c", "release", "--arch", "arm64"], {
   cwd: packageDir,
   stdio: "inherit",

@@ -7,6 +7,21 @@ const path = require("path");
 const COREML_SUBDIR = "coreml";
 
 const COREML_MODEL_CATALOG = {
+  "parakeet-unified-en-0.6b": {
+    kind: "hf-tree",
+    hfRepo: "FluidInference/parakeet-unified-en-0.6b-coreml",
+    version: "unified",
+    precision: "int8",
+    expectedSizeBytes: 613_000_000,
+    requiredEntries: [
+      "parakeet_unified_encoder_int8.mlmodelc",
+      "parakeet_unified_decoder.mlmodelc",
+      "parakeet_unified_joint_decision_single_step.mlmodelc",
+      "vocab.json",
+      "metadata.json",
+      "config.json",
+    ],
+  },
   "parakeet-tdt-0.6b-v3": {
     kind: "hf-tree",
     hfRepo: "FluidInference/parakeet-tdt-0.6b-v3-coreml",
