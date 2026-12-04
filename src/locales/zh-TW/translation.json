@@ -3535,6 +3535,8 @@
         "elevenlabs_scribe_v3": "最精準的多語言轉錄",
         "elevenlabs_scribe_v2": "精準的多語言轉錄",
         "elevenlabs_scribe_v3_live": "用於筆記錄音的即時轉錄",
+        "cohere_transcribe_2_0": "高精度多語言轉錄（14種語言，自動偵測）",
+        "cohere_transcribe_2_0_nano": "快速輕量多語言轉錄（14種語言，自動偵測）",
         "gemini_3_5_transcribe_live": "即時串流語音轉文字",
         "corti_transcribe": "臨床級醫療轉錄",
         "xai_grok_stt": "xAI 高精度語音辨識",

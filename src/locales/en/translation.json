@@ -3633,6 +3633,8 @@
         "elevenlabs_scribe_v3": "Most accurate multilingual transcription",
         "elevenlabs_scribe_v2": "Accurate multilingual transcription",
         "elevenlabs_scribe_v3_live": "Live transcription for note recording",
+        "cohere_transcribe_2_0": "High-accuracy multilingual transcription (14 languages, auto-detect)",
+        "cohere_transcribe_2_0_nano": "Fast, lightweight multilingual transcription (14 languages, auto-detect)",
         "gemini_3_5_transcribe_live": "Realtime streaming speech-to-text",
         "corti_transcribe": "Clinical-grade medical transcription",
         "xai_grok_stt": "High-accuracy speech recognition by xAI",

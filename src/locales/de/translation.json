@@ -3633,6 +3633,8 @@
         "elevenlabs_scribe_v3": "Präziseste mehrsprachige Transkription",
         "elevenlabs_scribe_v2": "Präzise mehrsprachige Transkription",
         "elevenlabs_scribe_v3_live": "Live-Transkription für Notizaufnahmen",
+        "cohere_transcribe_2_0": "Hochpräzise mehrsprachige Transkription (14 Sprachen, automatische Erkennung)",
+        "cohere_transcribe_2_0_nano": "Schnelle, schlanke mehrsprachige Transkription (14 Sprachen, automatische Erkennung)",
         "gemini_3_5_transcribe_live": "Spracherkennung per Echtzeit-Streaming",
         "corti_transcribe": "Medizinische Transkription in klinischer Qualität",
         "xai_grok_stt": "Hochpräzise Spracherkennung von xAI",

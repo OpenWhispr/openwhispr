@@ -1496,6 +1496,7 @@ export interface SettingsState
   setDeepgramApiKey: (key: string) => void;
   setAssemblyaiApiKey: (key: string) => void;
   setElevenlabsApiKey: (key: string) => void;
+  setCohereApiKey: (key: string) => void;
   setCustomTranscriptionApiKey: (key: string) => void;
   setCleanupCustomApiKey: (key: string) => void;
 
@@ -1758,6 +1759,7 @@ const SECRET_IPC_SAVERS = {
   deepgram: "saveDeepgramKey",
   assemblyai: "saveAssemblyAIKey",
   elevenlabs: "saveElevenlabsKey",
+  cohere: "saveCohereKey",
   customTranscription: "saveCustomTranscriptionKey",
   selfHostedSttHeaders: "saveSelfHostedSttHeaders",
   cleanupCustom: "saveCleanupCustomKey",
@@ -1833,6 +1835,7 @@ const STALE_SECRET_LOCALSTORAGE_KEYS = [
   "deepgramApiKey",
   "assemblyaiApiKey",
   "elevenlabsApiKey",
+  "cohereApiKey",
   "customTranscriptionApiKey",
   "selfHostedSttHeaders",
   "customReasoningApiKey",
@@ -1969,6 +1972,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   deepgramApiKey: "",
   assemblyaiApiKey: "",
   elevenlabsApiKey: "",
+  cohereApiKey: "",
   customTranscriptionApiKey: "",
   cleanupCustomApiKey: "",
 
@@ -2682,6 +2686,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setDeepgramApiKey: createSecretSetter("deepgramApiKey", "deepgram"),
   setAssemblyaiApiKey: createSecretSetter("assemblyaiApiKey", "assemblyai"),
   setElevenlabsApiKey: createSecretSetter("elevenlabsApiKey", "elevenlabs"),
+  setCohereApiKey: createSecretSetter("cohereApiKey", "cohere"),
   setCustomTranscriptionApiKey: createSecretSetter(
     "customTranscriptionApiKey",
     "customTranscription"
@@ -3184,6 +3189,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (keys.deepgramApiKey !== undefined) s.setDeepgramApiKey(keys.deepgramApiKey);
     if (keys.assemblyaiApiKey !== undefined) s.setAssemblyaiApiKey(keys.assemblyaiApiKey);
     if (keys.elevenlabsApiKey !== undefined) s.setElevenlabsApiKey(keys.elevenlabsApiKey);
+    if (keys.cohereApiKey !== undefined) s.setCohereApiKey(keys.cohereApiKey);
     if (keys.customTranscriptionApiKey !== undefined)
       s.setCustomTranscriptionApiKey(keys.customTranscriptionApiKey);
     if (keys.cleanupCustomApiKey !== undefined) s.setCleanupCustomApiKey(keys.cleanupCustomApiKey);
@@ -4443,6 +4449,7 @@ export async function initializeSettings(): Promise<void> {
         deepgram,
         assemblyai,
         elevenlabs,
+        cohere,
       ] = await Promise.all([
         window.electronAPI.getOpenAIKey?.(),
         window.electronAPI.getAnthropicKey?.(),
@@ -4472,6 +4479,7 @@ export async function initializeSettings(): Promise<void> {
         window.electronAPI.getDeepgramKey?.(),
         window.electronAPI.getAssemblyAIKey?.(),
         window.electronAPI.getElevenlabsKey?.(),
+        window.electronAPI.getCohereKey?.(),
       ]);
 
       const unmigratedKeys = new Set<string>();
@@ -4518,6 +4526,7 @@ export async function initializeSettings(): Promise<void> {
         deepgramApiKey: deepgram || "",
         assemblyaiApiKey: assemblyai || "",
         elevenlabsApiKey: elevenlabs || "",
+        cohereApiKey: cohere || "",
       };
       const canApplyHydratedSecret = (key: string) => {
         if (ownsSecret(key)) return true;

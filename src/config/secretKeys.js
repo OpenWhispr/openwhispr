@@ -94,6 +94,13 @@ const BYOK_API_KEYS = [
     save: "saveElevenlabsKey",
     storeKey: "elevenlabsApiKey",
   },
+  {
+    base: "cohere",
+    env: "COHERE_API_KEY",
+    get: "getCohereKey",
+    save: "saveCohereKey",
+    storeKey: "cohereApiKey",
+  },
   // Per-scope Custom-endpoint keys. Dictation cleanup's counterpart predates
   // this manifest and keeps its bespoke accessors (CUSTOM_CLEANUP_API_KEY).
   {

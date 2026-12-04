@@ -314,6 +314,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       deepgramApiKey: settings.deepgramApiKey,
       assemblyaiApiKey: settings.assemblyaiApiKey,
       elevenlabsApiKey: settings.elevenlabsApiKey,
+      cohereApiKey: settings.cohereApiKey,
       openrouterApiKey: settings.openrouterApiKey,
       customTranscriptionApiKey: settings.customTranscriptionApiKey,
     }))
@@ -329,6 +330,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     deepgramApiKey,
     assemblyaiApiKey,
     elevenlabsApiKey,
+    cohereApiKey,
     openrouterApiKey,
     customTranscriptionApiKey,
   } = apiKeys;
@@ -540,6 +542,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
                 deepgramApiKey,
                 assemblyaiApiKey,
                 elevenlabsApiKey,
+                cohereApiKey,
                 openrouterApiKey,
                 customTranscriptionApiKey,
               })
@@ -599,6 +602,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     deepgramApiKey,
     assemblyaiApiKey,
     elevenlabsApiKey,
+    cohereApiKey,
     openrouterApiKey,
     customTranscriptionApiKey,
     cortiClientId,
