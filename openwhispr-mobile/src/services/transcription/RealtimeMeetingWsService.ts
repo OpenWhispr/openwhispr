@@ -456,14 +456,15 @@ export async function startRealtimeMeetingWs(
     recordingFailedSub = null;
     // Release only once the native stop has settled: re-arming the keyboard's warm mic while
     // this teardown is still deactivating the audio session is the bug the lease prevents.
-    let nativeStop: Promise<unknown>;
+    let nativeStop: Promise<void>;
     try {
-      nativeStop = Promise.resolve(LivePCMStreaming.stop());
+      nativeStop = Promise.resolve(LivePCMStreaming.stop()).then(() => undefined);
     } catch {
       nativeStop = Promise.resolve();
     }
-    micStopPromise = nativeStop.catch(() => {}).finally(releaseLease);
-    return micStopPromise;
+    const stopTask = nativeStop.catch(() => undefined).finally(releaseLease);
+    micStopPromise = stopTask;
+    return stopTask;
   };
 
   const clearTimers = (): void => {
