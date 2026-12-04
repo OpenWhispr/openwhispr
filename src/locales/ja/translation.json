@@ -5615,6 +5615,8 @@
         "addressHint": "複数のアドレスはカンマで区切ってください。",
         "invalidAddress": "{{address}} は name@example.com のような完全なメールアドレスではありません。",
         "invalidAddressAnnouncement": "完全なメールアドレスではない宛先があります。",
+        "mixedDirectionAddress": "ここから {{address}} には送信できません。右から左に書く文字と左から右に書く文字が混在しているため、書かれたとおりに表示されない可能性があります。別のアドレスを使用してください。",
+        "mixedDirectionAddressAnnouncement": "右から左に書く文字と左から右に書く文字が混在しているアドレスがあります。別のアドレスを使用してください。",
         "sendsTo": "送信先: {{addresses}}",
         "missingTo": "宛先にアドレスを1つ以上入力してください。",
         "tooManyRecipients": "1通のメールの宛先は、宛先とCcを合わせて最大{{max}}件です。",

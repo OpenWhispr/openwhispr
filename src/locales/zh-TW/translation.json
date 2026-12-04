@@ -5615,6 +5615,8 @@
         "addressHint": "多個地址請以逗號分隔。",
         "invalidAddress": "{{address}} 不是完整的電子郵件地址（例如 name@example.com）。",
         "invalidAddressAnnouncement": "有一個地址不是完整的電子郵件地址。",
+        "mixedDirectionAddress": "無法從這裡傳送到 {{address}}：該地址混合了由右至左和由左至右的文字，可能無法依原樣顯示。請使用其他地址。",
+        "mixedDirectionAddressAnnouncement": "其中一個地址混合了由右至左和由左至右的文字。請使用其他地址。",
         "sendsTo": "傳送至 {{addresses}}",
         "missingTo": "請在收件者中至少新增一個地址。",
         "tooManyRecipients": "一封郵件最多可寄給 {{max}} 個地址（收件者和副本合計）。",

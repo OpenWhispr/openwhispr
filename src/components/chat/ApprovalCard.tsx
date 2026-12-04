@@ -21,6 +21,7 @@ import {
   recipientsLabel,
 } from "../../helpers/connectors/emailCompose";
 import { approvalCardFields } from "../../utils/approvalCardFields";
+import { isMixedDirectionAddress } from "../../utils/emailApprovalFields";
 import { issueProblemCopy, issueSentCopy, issueUnknownCopy } from "../../utils/issueApprovalFields";
 import {
   salesforceFieldsCopyText,
@@ -117,7 +118,12 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
   const emailProblemText = !problems
     ? null
     : problems.invalid.length > 0
-      ? t("connectors.approval.email.invalidAddress", { address: problems.invalid[0] })
+      ? t(
+          isMixedDirectionAddress(problems.invalid[0])
+            ? "connectors.approval.email.mixedDirectionAddress"
+            : "connectors.approval.email.invalidAddress",
+          { address: problems.invalid[0] }
+        )
       : problems.missingTo
         ? t("connectors.approval.email.missingTo")
         : problems.tooManyRecipients
@@ -137,7 +143,11 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
   // reader hears each new reason once instead of every partial address.
   const problemAnnouncement =
     problems && problems.invalid.length > 0
-      ? t("connectors.approval.email.invalidAddressAnnouncement")
+      ? t(
+          isMixedDirectionAddress(problems.invalid[0])
+            ? "connectors.approval.email.mixedDirectionAddressAnnouncement"
+            : "connectors.approval.email.invalidAddressAnnouncement"
+        )
       : problemText;
   const hasFieldLayout = Boolean(emailFields || issueFields || isSalesforceFields);
   // Copy takes the message itself, as the card shows it now; a field card's

@@ -1,6 +1,7 @@
 import {
   bareEmailAddress,
   emailBodyBytes,
+  isContactEmailAddress,
   isValidEmailAddress,
   MAX_EMAIL_BODY_BYTES,
   MAX_EMAIL_RECIPIENTS,
@@ -83,6 +84,19 @@ export function emailFieldProblems(fields: EmailFields): EmailFieldProblems {
     subjectTooLong: [...fields.subject].length > MAX_EMAIL_SUBJECT_LENGTH,
     bodyTooLong: emailBodyBytes(fields.body) > MAX_EMAIL_BODY_BYTES,
   };
+}
+
+/**
+ * A complete address the card refuses only because right-to-left text in its
+ * name part reorders how it is drawn (see isValidEmailAddress), so the card
+ * asks for another address instead of calling it incomplete.
+ */
+export function isMixedDirectionAddress(address: string): boolean {
+  return (
+    bareEmailAddress(address) === address.normalize("NFC") &&
+    isContactEmailAddress(address) &&
+    !isValidEmailAddress(address)
+  );
 }
 
 export function hasEmailFieldProblem(problems: EmailFieldProblems): boolean {

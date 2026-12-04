@@ -195,6 +195,8 @@ test("an email card with a bad or missing recipient, or past Gmail's limits, dis
     [["Josh <josh@acme.test>"], [], "invalidAddress"],
     [["josh"], [], "invalidAddress"],
     [["josh@acme.test"], ["sam@acme"], "invalidAddress"],
+    // Complete, but its right-to-left name part reorders how it's drawn.
+    [["\u05D3\u05E0\u05D9@example.com"], [], "mixedDirectionAddress"],
     [[], ["sam@acme.test"], "missingTo"],
     [many, [], "tooManyRecipients"],
     [["josh@acme.test"], [], "subjectTooLong", "x".repeat(251)],
@@ -205,7 +207,7 @@ test("an email card with a bad or missing recipient, or past Gmail's limits, dis
     )?.[1];
     assert.ok(reasonId, `${JSON.stringify({ to, cc })}: the card says why`);
     // The live region names the kind of problem, never a half-typed address.
-    const announced = problem === "invalidAddress" ? "invalidAddressAnnouncement" : problem;
+    const announced = /Address$/.test(problem) ? `${problem}Announcement` : problem;
     assert.match(
       markup,
       new RegExp(`aria-live="polite"[^>]*>connectors\\.approval\\.email\\.${announced}<`)

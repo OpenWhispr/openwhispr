@@ -5643,6 +5643,8 @@
         "addressHint": "Separe os endereços com vírgulas.",
         "invalidAddress": "{{address}} não é um endereço de e-mail completo como nome@exemplo.com.",
         "invalidAddressAnnouncement": "Um dos endereços não é um endereço de e-mail completo.",
+        "mixedDirectionAddress": "Não é possível enviar para {{address}} daqui: ele mistura texto da direita para a esquerda e da esquerda para a direita, então pode não aparecer como foi escrito. Use outro endereço.",
+        "mixedDirectionAddressAnnouncement": "Um dos endereços mistura texto da direita para a esquerda e da esquerda para a direita. Use outro endereço.",
         "sendsTo": "Enviado para {{addresses}}",
         "missingTo": "Adicione pelo menos um endereço em Para.",
         "tooManyRecipients": "Um e-mail pode ir para no máximo {{max}} endereços, somando Para e Cc.",
