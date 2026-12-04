@@ -3392,8 +3392,8 @@
           "cloudMeetings": "Transcription cloud des réunions",
           "meetingHoursValue": "{{used}} / {{limit}} h",
           "meetingHoursMonthly": "Réinitialisation le {{date}}. Les modèles locaux et vos propres clés API sont illimités.",
-          "meetingHoursAlmost": "Presque à la limite de ce mois-ci. Les modèles locaux et vos propres clés API sont illimités.",
-          "meetingHoursReached": "Limite atteinte jusqu’au {{date}}. Les modèles locaux et vos propres clés API fonctionnent toujours."
+          "meetingHoursAlmost": "Presque à la limite de ce mois-ci.",
+          "meetingHoursReached": "Limite atteinte jusqu’au {{date}}."
         },
         "stores": {
           "appStore": "App Store",
@@ -4892,7 +4892,11 @@
       "recordingSwitched": "Enregistrement de « {{title}} » arrêté pour transcrire cette réunion.",
       "recordingSwitchedUntitled": "Enregistrement précédent arrêté pour transcrire cette réunion.",
       "noteUnavailable": "Cette note n’est plus disponible, l’enregistrement n’a donc pas démarré.",
-      "meetingLimitReached": "Vous avez utilisé la transcription cloud des réunions prévue ce mois-ci. Passez à un forfait supérieur pour en avoir plus, ou basculez l’Enregistrement de notes vers un modèle local, qui est illimité.",
+      "meetingLimitReached": "Vous avez utilisé vos heures de transcription cloud des réunions de ce mois-ci. Passez à un forfait supérieur pour continuer à transcrire vos réunions dans le cloud.",
+      "meetingHoursUsedUp": {
+        "title": "Vous avez utilisé vos heures de réunion cloud de ce mois-ci",
+        "description": "Cette réunion a été transcrite en entier. Passez à un forfait supérieur pour continuer à transcrire vos réunions dans le cloud."
+      },
       "stoppedAccountChanged": "L’enregistrement s’est arrêté, car vous vous êtes déconnecté ou avez changé de compte.",
       "stoppedPolicyUnresolved": "L’enregistrement s’est arrêté, car les paramètres de votre organisation n’ont pas pu être vérifiés.",
       "stoppedWorkspaceChanged": "L’enregistrement s’est arrêté, car vous avez changé d’espace de travail.",

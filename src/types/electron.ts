@@ -4198,6 +4198,8 @@ declare global {
             | "AUDIO_OPERATION_CANCELLED";
         }) => void
       ) => () => void;
+      /** An OpenWhispr Cloud meeting that just stopped used up the month's meeting hours. */
+      onMeetingLimitReached?: (callback: () => void) => () => void;
       isMeetingRecordingDisabled?: () => Promise<boolean>;
       meetingRecordingRefused?: (details: {
         noteId: number | null;

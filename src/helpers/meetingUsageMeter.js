@@ -9,11 +9,20 @@ const REPORT_INTERVAL_MS = 5 * 60 * 1000;
 // (resolveMeetingTranscriptionOptions); BYOK, local and enterprise never do.
 const isCloudMeteredMeeting = (options) => options?.mode === "openwhispr";
 
-function createMeetingUsageMeter({ report, now = Date.now, intervalMs = REPORT_INTERVAL_MS }) {
+// The API's monthly usage, as a report returns it; limitSeconds is -1 when unlimited.
+const hasReachedMeetingLimit = (meeting) =>
+  meeting != null && meeting.limitSeconds >= 0 && meeting.usedSeconds >= meeting.limitSeconds;
+
+function createMeetingUsageMeter({
+  report,
+  onLimitReached,
+  now = Date.now,
+  intervalMs = REPORT_INTERVAL_MS,
+}) {
   const meters = new Map();
 
   const send = (sessionId, startedAt) =>
-    report({ sessionId, seconds: Math.floor((now() - startedAt) / 1000) }).catch(() => {});
+    report({ sessionId, seconds: Math.floor((now() - startedAt) / 1000) }).catch(() => null);
 
   return {
     start(sessionId) {
@@ -23,12 +32,15 @@ function createMeetingUsageMeter({ report, now = Date.now, intervalMs = REPORT_I
       timer.unref?.();
       meters.set(sessionId, { startedAt, timer });
     },
-    stop(sessionId) {
+    // The limit never cuts a meeting off: the one that uses up the month's hours
+    // runs to its end, and its final report is what says so.
+    async stop(sessionId) {
       const meter = meters.get(sessionId);
-      if (!meter) return Promise.resolve();
+      if (!meter) return;
       meters.delete(sessionId);
       clearInterval(meter.timer);
-      return send(sessionId, meter.startedAt);
+      const meeting = await send(sessionId, meter.startedAt);
+      if (hasReachedMeetingLimit(meeting)) onLimitReached(meeting);
     },
   };
 }

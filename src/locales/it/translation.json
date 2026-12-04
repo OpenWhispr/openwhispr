@@ -3292,8 +3292,8 @@
           "cloudMeetings": "Trascrizione cloud delle riunioni",
           "meetingHoursValue": "{{used}} / {{limit}} ore",
           "meetingHoursMonthly": "Si azzera il {{date}}. I modelli locali e le tue chiavi API sono illimitati.",
-          "meetingHoursAlmost": "Quasi al limite di questo mese. I modelli locali e le tue chiavi API sono illimitati.",
-          "meetingHoursReached": "Limite raggiunto fino al {{date}}. I modelli locali e le tue chiavi API funzionano ancora."
+          "meetingHoursAlmost": "Quasi al limite di questo mese.",
+          "meetingHoursReached": "Limite raggiunto fino al {{date}}."
         },
         "stores": {
           "appStore": "App Store",
@@ -4310,7 +4310,11 @@
       "recordingSwitched": "Registrazione di “{{title}}” interrotta per trascrivere questa riunione.",
       "recordingSwitchedUntitled": "Registrazione precedente interrotta per trascrivere questa riunione.",
       "noteUnavailable": "Questa nota non è più disponibile, quindi la registrazione non è stata avviata.",
-      "meetingLimitReached": "Hai usato la trascrizione cloud delle riunioni di questo mese. Passa a un piano superiore per averne di più, oppure imposta Registrazione note su un modello locale, che è illimitato.",
+      "meetingLimitReached": "Hai usato le ore di trascrizione cloud delle riunioni di questo mese. Passa a un piano superiore per continuare a trascrivere le riunioni nel cloud.",
+      "meetingHoursUsedUp": {
+        "title": "Hai usato le ore di riunioni cloud di questo mese",
+        "description": "Questa riunione è stata trascritta per intero. Passa a un piano superiore per continuare a trascrivere le riunioni nel cloud."
+      },
       "stoppedAccountChanged": "La registrazione si è interrotta perché sei uscito dall'account o hai cambiato account.",
       "stoppedPolicyUnresolved": "La registrazione si è interrotta perché non è stato possibile verificare le impostazioni della tua organizzazione.",
       "stoppedWorkspaceChanged": "La registrazione si è interrotta perché hai cambiato workspace.",

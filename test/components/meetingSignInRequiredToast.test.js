@@ -10,13 +10,14 @@ const { createRendererServer, installBrowserGlobals, installHookDom, installMicC
 // A Cloud note recording whose realtime-token request is refused used to toast
 // the server's bare "Invalid session" / "Not authenticated" (#2427).
 
-async function startWithResult(t, startResult) {
+async function mountMeetingRecording(t, startResult) {
   let root;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
     delete globalThis.__signInToasts;
     delete globalThis.__signInRequests;
     delete globalThis.__openedSections;
+    delete globalThis.__meetingLimitReached;
   });
   const noop = () => () => {};
   installBrowserGlobals(t, {
@@ -33,6 +34,10 @@ async function startWithResult(t, startResult) {
         onMeetingSystemAudioInterrupted: noop,
         onMeetingSystemAudioResumed: noop,
         onMeetingAutoEndRequested: noop,
+        onMeetingLimitReached: (callback) => {
+          globalThis.__meetingLimitReached = callback;
+          return () => {};
+        },
       },
     },
   });
@@ -53,6 +58,11 @@ async function startWithResult(t, startResult) {
   const { default: i18n } = await vite.ssrLoadModule("/i18n.ts");
   root = createRoot(container);
   await React.act(async () => root.render(React.createElement(Mount)));
+  return { i18n, store };
+}
+
+async function startWithResult(t, startResult) {
+  const { i18n, store } = await mountMeetingRecording(t, startResult);
   await React.act(async () =>
     store.startRecording({ noteId: null, noteTitle: null, folderId: null, autoEndEligible: false })
   );
@@ -121,7 +131,7 @@ test("exhausted connection retries while the note isn't open toast the translate
   assert.equal(toast.actions, undefined);
 });
 
-test("a meeting refused over the monthly limit explains it and offers plans or a local model", async (t) => {
+test("a meeting refused over the monthly limit explains it and offers only plans", async (t) => {
   const { toast, i18n } = await startWithResult(t, {
     success: false,
     error: "Monthly meeting transcription limit reached",
@@ -133,8 +143,25 @@ test("a meeting refused over the monthly limit explains it and offers plans or a
   assert.equal(toast.description, i18n.t("notes.meeting.meetingLimitReached"));
   assert.deepEqual(
     toast.actions.map((action) => action.label),
-    [i18n.t("sidebar.viewPlans"), i18n.t("providerErrors.openSettings")]
+    [i18n.t("sidebar.viewPlans")]
   );
-  for (const action of toast.actions) action.onClick();
-  assert.deepEqual(globalThis.__openedSections, ["plansBilling", "noteRecording"]);
+  toast.actions[0].onClick();
+  assert.deepEqual(globalThis.__openedSections, ["plansBilling"]);
+});
+
+test("the meeting that used up the month's cloud hours is followed by a notice offering only plans", async (t) => {
+  const { i18n } = await mountMeetingRecording(t);
+  await React.act(async () => globalThis.__meetingLimitReached());
+
+  const [toast] = globalThis.__signInToasts;
+  assert.ok(i18n.exists("notes.meeting.meetingHoursUsedUp.title"));
+  assert.equal(toast.title, i18n.t("notes.meeting.meetingHoursUsedUp.title"));
+  assert.equal(toast.description, i18n.t("notes.meeting.meetingHoursUsedUp.description"));
+  assert.equal(toast.variant, undefined);
+  assert.deepEqual(
+    toast.actions.map((action) => action.label),
+    [i18n.t("sidebar.viewPlans")]
+  );
+  toast.actions[0].onClick();
+  assert.deepEqual(globalThis.__openedSections, ["plansBilling"]);
 });

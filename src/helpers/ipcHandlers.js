@@ -14623,7 +14623,7 @@ class IPCHandlers {
         try {
           const apiUrl = getApiUrl();
           const authHeader = await getAuthHeaderFromWindow(null);
-          if (!apiUrl || !Object.keys(authHeader).length) return;
+          if (!apiUrl || !Object.keys(authHeader).length) return null;
           const response = await proxyFetch(`${apiUrl}/api/meeting-usage`, {
             method: "POST",
             headers: withPolicyHeaders({ "Content-Type": "application/json", ...authHeader }),
@@ -14635,11 +14635,15 @@ class IPCHandlers {
               { status: response.status },
               "meeting"
             );
+            return null;
           }
+          return (await response.json()).meeting;
         } catch (error) {
           debugLogger.warn("Meeting usage report failed", { error: error.message }, "meeting");
+          return null;
         }
       },
+      onLimitReached: () => this.windowManager.sendToControlPanel("meeting-limit-reached"),
     });
 
     const meetingTranscriptionLifecycle = createMeetingTranscriptionLifecycle({

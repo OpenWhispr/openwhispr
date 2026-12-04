@@ -3344,8 +3344,8 @@
           "cloudMeetings": "Transcripción de reuniones en la nube",
           "meetingHoursValue": "{{used}} / {{limit}} h",
           "meetingHoursMonthly": "Se restablece el {{date}}. Los modelos locales y tus propias claves de API son ilimitados.",
-          "meetingHoursAlmost": "Casi en el límite de este mes. Los modelos locales y tus propias claves de API son ilimitados.",
-          "meetingHoursReached": "Límite alcanzado hasta el {{date}}. Los modelos locales y tus propias claves de API siguen funcionando."
+          "meetingHoursAlmost": "Casi en el límite de este mes.",
+          "meetingHoursReached": "Límite alcanzado hasta el {{date}}."
         },
         "stores": {
           "appStore": "App Store",
@@ -4362,7 +4362,11 @@
       "recordingSwitched": "Se detuvo la grabación de «{{title}}» para transcribir esta reunión.",
       "recordingSwitchedUntitled": "Se detuvo la grabación anterior para transcribir esta reunión.",
       "noteUnavailable": "Esta nota ya no está disponible, así que la grabación no se inició.",
-      "meetingLimitReached": "Has usado la transcripción de reuniones en la nube de este mes. Mejora tu plan para tener más, o cambia la Grabación de notas a un modelo local, que es ilimitado.",
+      "meetingLimitReached": "Has usado las horas de transcripción de reuniones en la nube de este mes. Mejora tu plan para seguir transcribiendo reuniones en la nube.",
+      "meetingHoursUsedUp": {
+        "title": "Has usado las horas de reuniones en la nube de este mes",
+        "description": "Esta reunión se transcribió completa. Mejora tu plan para seguir transcribiendo reuniones en la nube."
+      },
       "stoppedAccountChanged": "La grabación se detuvo porque cerraste sesión o cambiaste de cuenta.",
       "stoppedPolicyUnresolved": "La grabación se detuvo porque no se pudieron comprobar los ajustes de tu organización.",
       "stoppedWorkspaceChanged": "La grabación se detuvo porque cambiaste de espacio de trabajo.",
