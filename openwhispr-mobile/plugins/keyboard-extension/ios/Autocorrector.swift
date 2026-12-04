@@ -59,6 +59,9 @@ struct AutocorrectParameters {
   /// …and by how much that reading has to beat the typed word when it is a word itself
   /// ("quelle" → "qu'elle").
   var elisionMargin = 0.6
+  /// A correction that leaves out an accent the user typed costs this ("crdó" is "creó", not
+  /// "creo").
+  var droppedAccent = 2.0
   /// Added to either margin when the correction is the typed word with another regular
   /// ending.
   var otherFormMargin = 1.4
@@ -273,16 +276,24 @@ final class Autocorrector {
     }
     for id in sameKey { found[id] = Found(cost: 0, edits: 0) }
 
+    // Accents typed on a word that is not one ("crdó") were typed on purpose all the same.
+    let typedAccents = typedID == nil && lexicon.hasAccents(typed) ? accentedLetters(of: typedLower) : []
     var scored: [Candidate] = []
     scored.reserveCapacity(found.count)
     for (id, hit) in found where !typedForms.contains(id) {
       // An apostrophe the user typed is never taken away.
       if apostrophes > 0, !lexicon.utf8(id).contains(0x27) { continue }
       if keepsAccents, hit.edits == 0 { continue }
+      // An elision is typed with its apostrophe: "m" is never "m'".
+      if apostrophes == 0, lexicon.utf8(id).last == 0x27 { continue }
+      let keepsTypedAccents = typedAccents.isEmpty || holds(typedAccents, in: accentedLetters(of: lexicon.word(id).lowercased()))
+      // The same letters without an accent that was typed ("Río" → "Rio") is no correction.
+      if !keepsTypedAccents, hit.edits == 0 { continue }
       // Two typed letters dropped is not a slip: it is usually a missed space ("Kimis" is
       // "Kim is", not "Kim"), which the split below handles.
       if hit.edits >= 2, key.count - lexicon.key(of: lexicon.word(id)).count >= 2 { continue }
       var score = lexicon.log10Probability(of: id, after: previousID) - hit.cost
+      if !keepsTypedAccents { score -= parameters.droppedAccent }
       // How the word was capitalised says what kind of word was meant.
       if capitalisedMidSentence {
         if hit.edits > 0, !hasCapital(id) { score -= parameters.lowerCaseForCapitalised }
@@ -299,8 +310,14 @@ final class Autocorrector {
     // have been seen with the replacement ("away form" → "from"). Frequency alone is not
     // evidence ("Kim" is not "I'm"), and a real word typed with a capital mid-sentence is a
     // name and stays.
+    // Typed in lower case, letters the lexicon only has as an acronym ("ets" beside "ETS")
+    // are no word.
+    let onlyShouted = shape == .lower && typedID == nil && sameKey.allSatisfy {
+      let form = lexicon.word($0)
+      return form.count > 1 && form == form.uppercased()
+    }
     var best = scored.first
-    if let top = best, top.edits > 0, !sameKey.isEmpty {
+    if let top = best, top.edits > 0, !sameKey.isEmpty, !onlyShouted {
       let typedAsName = shape == .capitalised && !sentenceStart
       let contextSupports = previousID.map { lexicon.pairLog10(previous: $0, word: top.id) != nil } ?? false
       if typedAsName || !contextSupports {
@@ -368,6 +385,21 @@ final class Autocorrector {
       }
     }
     return result
+  }
+
+  /// The accented letters of a word, in order, where the lexicon's keys leave accents out.
+  private func accentedLetters(of word: String) -> [Character] {
+    word.filter { lexicon.hasAccents(String($0)) }
+  }
+
+  /// Whether `letters` are among `others`, in the same order.
+  private func holds(_ letters: [Character], in others: [Character]) -> Bool {
+    var rest = others[...]
+    for letter in letters {
+      guard let index = rest.firstIndex(of: letter) else { return false }
+      rest = rest[rest.index(after: index)...]
+    }
+    return true
   }
 
   /// Whether the lexicon writes the word with a capital ("Monday", "iPhone", German nouns).

@@ -63,6 +63,7 @@ extension AutocorrectParameters {
     case "missedSpace": missedSpace = value
     case "missedApostrophe": missedApostrophe = value
     case "elisionMargin": elisionMargin = value
+    case "droppedAccent": droppedAccent = value
     case "sameKeyMargin": sameKeyMargin = value
     case "completionPenalty": completionPenalty = value
     default: fatalError("Unknown parameter \(name)")
