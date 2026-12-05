@@ -64,6 +64,10 @@ const {
   CONFIG_REFRESH_MS,
 } = require("./enterpriseIdentityManager");
 const { createMeetingRecordingAdmission } = require("./meetingRecordingAdmission");
+const {
+  requiresMeetingAdmission,
+  requiresParticipantNotification,
+} = require("./meetingRecordingPolicy");
 const { createEffectivePolicyManager } = require("./effectivePolicyManager");
 const { devicePolicyNetworkAllowed } = require("./devicePolicyNetwork");
 const {
@@ -9663,6 +9667,13 @@ class IPCHandlers {
       onChange: () => this._syncMeetingDetectorPolicy?.(),
       logger: debugLogger,
     });
+    const admissionDialogParent = (owner, signal) => {
+      const parent = BrowserWindow.fromWebContents(owner);
+      if (!parent || parent.isDestroyed() || signal.aborted) return null;
+      // A meeting hotkey may leave the panel behind the call.
+      if (parent === this.windowManager.controlPanelWindow) this.windowManager.showControlPanel();
+      return parent;
+    };
     this._meetingAdmission = createMeetingRecordingAdmission({
       getPolicy: () => this._audioFeaturePolicy.activeMeetingPolicy(),
       resolveFeature: () =>
@@ -9673,25 +9684,70 @@ class IPCHandlers {
       getEvent: (id) => this.databaseManager.getCalendarEventById(id),
       generation: () => tokenStore.getState().generation,
       confirmInternal: async (owner, signal) => {
-        const parent = BrowserWindow.fromWebContents(owner);
-        if (!parent || parent.isDestroyed() || signal.aborted) return false;
-        // A meeting hotkey leaves the panel behind the call; the question must be seen.
-        if (parent === this.windowManager.controlPanelWindow) this.windowManager.showControlPanel();
+        const parent = admissionDialogParent(owner, signal);
+        if (!parent) return false;
         const { response } = await require("electron").dialog.showMessageBox(parent, {
           type: "question",
           message: i18nMain.t("notes.meeting.internalAttendeesQuestion"),
           buttons: [
-            i18nMain.t("notes.meeting.internalAttendeesConfirm"),
+            i18nMain.t(
+              requiresParticipantNotification(this._audioFeaturePolicy.activeMeetingPolicy())
+                ? "notes.meeting.internalAttendeesContinue"
+                : "notes.meeting.internalAttendeesConfirm"
+            ),
             i18nMain.t("common.cancel"),
           ],
           defaultId: 1,
           cancelId: 1,
+          noLink: true,
           signal,
         });
         return response === 0;
       },
-      onRevoked: ({ owner, sessionId }, code, active) => {
+      confirmNotification: async (owner, signal) => {
+        const parent = admissionDialogParent(owner, signal);
+        if (!parent) return false;
+        const notice = i18nMain.t("notes.meeting.participantNotice");
+        let instructions = i18nMain.t("notes.meeting.participantNoticeInstructions");
+        while (!signal.aborted && !parent.isDestroyed()) {
+          if (parent === this.windowManager.controlPanelWindow && parent.isVisible?.() === false) {
+            this.windowManager.showControlPanel();
+          }
+          const { response } = await require("electron").dialog.showMessageBox(parent, {
+            type: "question",
+            message: i18nMain.t("notes.meeting.participantNoticeRequired"),
+            detail: `${instructions}\n\n${notice}`,
+            buttons: [
+              i18nMain.t("notes.meeting.copyParticipantNotice"),
+              i18nMain.t("notes.meeting.confirmParticipantNotice"),
+              i18nMain.t("common.cancel"),
+            ],
+            defaultId: 0,
+            cancelId: 2,
+            noLink: true,
+            signal,
+          });
+          if (signal.aborted || response !== 0) return !signal.aborted && response === 1;
+          try {
+            const copy = await this.clipboardManager.writeClipboard(notice, owner);
+            // Native Wayland apps can't paste a copy that only XWayland holds.
+            instructions = i18nMain.t(
+              !copy?.success
+                ? "notes.meeting.participantNoticeCopyFailed"
+                : copy.xwaylandOnly
+                  ? "notes.meeting.participantNoticeCopiedLimited"
+                  : "notes.meeting.participantNoticeCopied"
+            );
+          } catch {
+            instructions = i18nMain.t("notes.meeting.participantNoticeCopyFailed");
+          }
+        }
+        return false;
+      },
+      onRevoked: ({ owner, sessionId, noteId }, code, active) => {
         if (active) this._stopMeetingForPolicy(code, sessionId);
+        else if (code !== "AUDIO_OPERATION_CANCELLED")
+          auditMeetingRefusal({ code }, undefined, noteId);
         if (!owner?.isDestroyed?.()) {
           try {
             owner?.send?.("meeting-recording-admission-revoked", { sessionId, code });
@@ -14122,8 +14178,14 @@ class IPCHandlers {
       }
     };
 
-    const sendMeetingAudio = (audioBuffer, source, synthetic = false, capturedAt = null) => {
-      if (this._meetingAdmission?.activeRefusal()) return;
+    const sendMeetingAudio = (
+      audioBuffer,
+      source,
+      synthetic = false,
+      capturedAt = null,
+      sender = null
+    ) => {
+      if (this._meetingAdmission && !this._meetingAdmission.hasActive(sender)) return;
       const effective = this.effectivePolicyManager.getCurrent();
       if (
         this._audioFeaturePolicy.activeFailure("meeting") ||
@@ -14430,7 +14492,9 @@ class IPCHandlers {
 
     // capturedAt marks audio the renderer held while main connected; it is
     // clamped to the connect window so a renderer can't move the timeline.
-    ipcMain.on("meeting-transcription-send", (_event, audioBuffer, source, capturedAt) => {
+    ipcMain.on("meeting-transcription-send", (event, audioBuffer, source, capturedAt) => {
+      const sender = event?.sender ?? null;
+      if (this._meetingAdmission && !this._meetingAdmission.hasActive(sender)) return;
       const buffer = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
       if (source === "system") {
         const route = meetingSystemAudioHandover.acceptRendererChunk(buffer);
@@ -14449,7 +14513,8 @@ class IPCHandlers {
         false,
         blockEnd !== null && meetingConnectionOptions?.provider === "sarvam-realtime"
           ? captureStartFromDelivery(buffer, blockEnd)
-          : blockEnd
+          : blockEnd,
+        sender
       );
     });
 
@@ -14682,6 +14747,9 @@ class IPCHandlers {
             sessionId,
             noteId: transcriptionOptions.noteId,
             trigger: transcriptionOptions.startSource,
+            ...(admission.notificationMethod && {
+              notificationMethod: admission.notificationMethod,
+            }),
           });
           if (isCloudMeteredMeeting(transcriptionOptions)) meetingUsageMeter.start(sessionId);
         }
@@ -14722,10 +14790,7 @@ class IPCHandlers {
             ? options.sessionId
             : crypto.randomUUID();
         // A refused start must not replace the owner's current recording in the lifecycle queue.
-        if (
-          (this._audioFeaturePolicy.activeMeetingPolicy()?.externalAttendees ?? "allowed") !==
-          "allowed"
-        ) {
+        if (requiresMeetingAdmission(this._audioFeaturePolicy.activeMeetingPolicy())) {
           const admission = this._meetingAdmission.checkStart(event.sender, {
             ...options,
             sessionId,

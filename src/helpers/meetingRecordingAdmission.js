@@ -1,7 +1,14 @@
 const { meetingAttendeeVerdict, meetingAttendeeRefusalCode } = require("./meetingAttendeePolicy");
+const {
+  PARTICIPANT_NOTICE_METHOD,
+  blocksExternalAttendees,
+  requiresParticipantNotification,
+  requiresMeetingAdmission,
+} = require("./meetingRecordingPolicy");
 
 const cancelled = { success: false, code: "AUDIO_OPERATION_CANCELLED" };
 const unverifiable = "POLICY_ATTENDEES_UNVERIFIABLE";
+const noticeRequired = "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED";
 
 function createMeetingRecordingAdmission({
   getPolicy,
@@ -10,6 +17,7 @@ function createMeetingRecordingAdmission({
   getEvent,
   generation,
   confirmInternal,
+  confirmNotification,
   onRevoked,
 }) {
   const pending = new Map();
@@ -35,6 +43,7 @@ function createMeetingRecordingAdmission({
       // Pin the original event even if blocking is turned on later in the call.
       eventId: readInvite(noteId)?.eventId ?? null,
       confirmed: false,
+      notificationMethod: null,
       approved: false,
       refusal: null,
     };
@@ -42,7 +51,7 @@ function createMeetingRecordingAdmission({
 
   function verdict(attempt) {
     const meetings = getPolicy();
-    if ((meetings?.externalAttendees ?? "allowed") === "allowed") return "allow";
+    if (!blocksExternalAttendees(meetings)) return "allow";
     const link = readInvite(attempt.noteId);
     if (!link || (link.eventId && attempt.eventId && link.eventId !== attempt.eventId)) {
       return "unverifiable";
@@ -96,7 +105,9 @@ function createMeetingRecordingAdmission({
       if (!current()) return cancelled;
       if (denied) return denied;
       if (verdict(attempt) === "confirm") {
-        attempt.confirmed = await confirmInternal(owner, controller.signal);
+        attempt.confirmed = await Promise.resolve()
+          .then(() => confirmInternal(owner, controller.signal))
+          .catch(() => false);
         if (!current() || !attempt.confirmed) return cancelled;
         // The feature may have been switched off while the native sheet was open.
         const updatedFailure = await resolveFeature();
@@ -105,8 +116,22 @@ function createMeetingRecordingAdmission({
       }
       const code = refusal(attempt);
       if (code) return { success: false, code };
+      if (requiresParticipantNotification(getPolicy())) {
+        const told = await Promise.resolve()
+          .then(() => confirmNotification(owner, controller.signal))
+          .catch(() => false);
+        if (!current() || !told) return cancelled;
+        const deniedAfterNotice = await resolveFeature();
+        if (!current()) return cancelled;
+        if (deniedAfterNotice) return deniedAfterNotice;
+        const attendeeRefusal = refusal(attempt);
+        if (attendeeRefusal) return { success: false, code: attendeeRefusal };
+        attempt.notificationMethod = PARTICIPANT_NOTICE_METHOD;
+      }
       attempt.approved = true;
-      return { success: true };
+      return attempt.notificationMethod
+        ? { success: true, notificationMethod: attempt.notificationMethod }
+        : { success: true };
     } finally {
       if (!attempt.approved && pending.get(owner) === attempt) release(owner, attempt.sessionId);
     }
@@ -122,7 +147,9 @@ function createMeetingRecordingAdmission({
     const recording = matches ? attempt : newAttempt(owner, options);
     const code = refusal(recording);
     if (code) return { success: false, code };
-    if (!matches && (getPolicy()?.externalAttendees ?? "allowed") !== "allowed") {
+    if (requiresParticipantNotification(getPolicy()) && !recording.notificationMethod)
+      return { success: false, code: noticeRequired };
+    if (!matches && blocksExternalAttendees(getPolicy())) {
       return { success: false, code: unverifiable };
     }
     return { success: true, recording };
@@ -133,14 +160,20 @@ function createMeetingRecordingAdmission({
     if (!decision.success) return decision;
     release(owner, options.sessionId);
     active = decision.recording;
-    return { success: true };
+    return { success: true, notificationMethod: active.notificationMethod };
   }
 
   function recheck(noteId) {
     for (const attempt of [...pending.values(), active]) {
       if (!attempt || attempt.refusal || (!attempt.approved && attempt !== active)) continue;
       if (noteId !== undefined && noteId !== attempt.noteId) continue;
-      const code = refusal(attempt);
+      // This policy governs starts. A change while waiting for capture must
+      // invalidate the approval, even if the invite still allows recording.
+      const missingNotice =
+        attempt !== active &&
+        requiresParticipantNotification(getPolicy()) &&
+        !attempt.notificationMethod;
+      const code = refusal(attempt) ?? (missingNotice ? noticeRequired : null);
       if (!code) continue;
       attempt.refusal = code;
       if (attempt !== active) release(attempt.owner, attempt.sessionId);
@@ -157,11 +190,12 @@ function createMeetingRecordingAdmission({
     cancelPending() {
       for (const attempt of pending.values()) {
         release(attempt.owner, attempt.sessionId);
-        if (attempt.approved && (getPolicy()?.externalAttendees ?? "allowed") !== "allowed")
+        if (attempt.approved && requiresMeetingAdmission(getPolicy()))
           onRevoked(attempt, cancelled.code, false);
       }
     },
     activeRefusal: () => active?.refusal ?? null,
+    hasActive: (owner) => Boolean(active && !active.refusal && (!owner || active.owner === owner)),
     end(sessionId) {
       if (active?.sessionId === sessionId) active = null;
     },
