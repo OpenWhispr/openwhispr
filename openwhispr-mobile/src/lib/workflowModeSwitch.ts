@@ -29,8 +29,8 @@ function isSpeechScope(scope: MobileInferenceScope): scope is SpeechScope {
   return scope === 'dictation' || scope === 'upload';
 }
 
-async function transcriptionModelReady(): Promise<ModeSwitchResult | null> {
-  const readiness = await getPrivateModeReadiness().catch(() => null);
+async function transcriptionModelReady(scope: SpeechScope): Promise<ModeSwitchResult | null> {
+  const readiness = await getPrivateModeReadiness(undefined, scope).catch(() => null);
   if (!readiness) {
     Alert.alert('On-Device Unavailable', 'Unable to check the local model right now.');
     return 'refused';
@@ -114,7 +114,7 @@ export async function switchWorkflowMode(
   }
   if (mode === 'local') {
     const blocked = isSpeechScope(scope)
-      ? await transcriptionModelReady()
+      ? await transcriptionModelReady(scope)
       : await appleIntelligenceReady();
     if (blocked) return blocked;
   }

@@ -54,17 +54,34 @@ const ALREADY_RUNNING_MESSAGE = 'This model is already downloading.';
 
 /** One attempt at downloading a version. Cancellation is tracked here rather than per version. */
 interface DownloadRun {
-  /** Set by cancelParakeetDownload; every cancel check inside this run reads it. */
+  key: string;
+  /** A retry gets a new token and never clears this run's cancellation. */
   cancelled: boolean;
   /** The transfer currently in flight, so a cancel can abort it. Null between files. */
   resumable: FileSystem.DownloadResumable | null;
+  /** Settles once the native delegate has finished with the destination path. */
+  nativeTransfer?: Promise<FileSystem.FileSystemDownloadResult | undefined>;
 }
 
-// One transfer per version at a time; the store already serializes downloads. The map holds the
-// *current* run, but each run owns its cancelled flag: a run cancelled while it was still listing
-// files must stay cancelled even after a restart registers a replacement, otherwise it runs to
-// completion and renames its staging directory over the live run's.
-const activeRuns = new Map<ParakeetVersion, DownloadRun>();
+const activeRuns = new Map<string, DownloadRun>();
+const fileOperations = new Map<string, Promise<unknown>>();
+
+// Downloads for the same key share a staging directory. A pending cleanup or publish must
+// finish before a retry writes there. Listing and checksum reads don't hold this queue.
+function withModelFiles<T>(key: string, operation: () => Promise<T>): Promise<T> {
+  const previous = fileOperations.get(key);
+  const next = previous ? previous.then(operation, operation) : operation();
+  fileOperations.set(key, next);
+  const release = (): void => {
+    if (fileOperations.get(key) === next) fileOperations.delete(key);
+  };
+  next.then(release, release);
+  return next;
+}
+
+function throwIfCancelled(run: DownloadRun): void {
+  if (run.cancelled) throw new DownloadCancelledError();
+}
 
 class DownloadCancelledError extends Error {
   constructor() {
@@ -218,17 +235,24 @@ async function transfer(
   stalled: Promise<never>,
 ): Promise<FileSystem.FileSystemDownloadResult | undefined | null> {
   try {
-    return await Promise.race([start(), stalled]);
+    run.nativeTransfer = start();
+    return await Promise.race([run.nativeTransfer, stalled]);
   } catch (error) {
     if (error instanceof DownloadStalledError) throw error;
-    // A cancel deletes staging, so the native task can fail its final move instead of settling
-    // with no result. The user asked for that; it is not a broken connection.
+    // The delegate can reject while settling a cancelled task.
     if (run.cancelled) throw new DownloadCancelledError();
     if (__DEV__) {
       console.warn('[parakeetModelDownloader] transfer failed', error);
     }
     throw new Error(TRANSPORT_MESSAGE);
   }
+}
+
+async function deleteFailedFile({ run, destination }: OneFileDownload): Promise<void> {
+  await withModelFiles(run.key, async () => {
+    throwIfCancelled(run);
+    await FileSystem.deleteAsync(destination, { idempotent: true });
+  });
 }
 
 async function downloadOneFile(download: OneFileDownload): Promise<void> {
@@ -320,16 +344,14 @@ async function downloadOneFile(download: OneFileDownload): Promise<void> {
       // Raced against the give-up: a native pause that never settles must not park the loop here
       // forever, which is the one state where a stalled transfer neither fails nor finishes.
       await Promise.race([pausing, stalled]);
-      // Checked *after* that wait, not before it: a cancel landing while the pause was in flight
-      // has already deleted the staging directory, and a resume would start a fresh native task
-      // for a file nothing will ever install.
+      // A cancellation during pause must stop the loop before it starts a new native task.
       if (download.run.cancelled) throw new DownloadCancelledError();
       resumed = true;
       result = await transfer(download.run, () => resumable.resumeAsync(), stalled);
     }
 
     if (result.status < 200 || result.status >= 300) {
-      await FileSystem.deleteAsync(download.destination, { idempotent: true });
+      await deleteFailedFile(download);
       if (isRateLimited(result.status)) throw new Error(RATE_LIMIT_MESSAGE);
       if (resumed) throw new ResumeRejectedError(result.status);
       throw httpError(download.remotePath, result.status);
@@ -338,7 +360,7 @@ async function downloadOneFile(download: OneFileDownload): Promise<void> {
     // A truncated body or an HTML error page must never be installed as model weights.
     const info = await FileSystem.getInfoAsync(download.destination);
     if (!info.exists || info.size !== download.expectedSize) {
-      await FileSystem.deleteAsync(download.destination, { idempotent: true });
+      await deleteFailedFile(download);
       throw new Error('The downloaded model file was incomplete. Please try again.');
     }
   } finally {
@@ -380,74 +402,136 @@ export async function downloadParakeetModel(
   options: DownloadParakeetModelOptions = {},
 ): Promise<void> {
   const httpClient = options.httpClient ?? globalThis.fetch;
+  return downloadNativeModelFiles(
+    version,
+    async () => {
+      const spec = await ParakeetASR.modelSpec(version);
+      const revision = await fetchRevision(httpClient, spec.repo);
+      const files = await listParakeetRemoteFiles(spec.repo, revision, spec.entries, httpClient);
+      return {
+        repo: spec.repo,
+        installDirectory: `file://${spec.directory}`,
+        stagingDirectory: `file://${spec.stagingDirectory}`,
+        revision,
+        files,
+      };
+    },
+    options,
+  );
+}
+
+interface NativeModelDownload {
+  repo: string;
+  installDirectory: string;
+  stagingDirectory: string;
+  revision: string;
+  files: readonly ParakeetRemoteFile[];
+  verify?: (directory: string) => Promise<void>;
+}
+
+async function downloadStagedFiles(
+  { repo, revision, files, stagingDirectory }: NativeModelDownload,
+  run: DownloadRun,
+  onProgress?: (progress: number) => void,
+): Promise<void> {
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+  let completedBytes = 0;
+  const report = (activeBytes: number): void => {
+    if (totalBytes > 0) {
+      onProgress?.(Math.min((completedBytes + activeBytes) / totalBytes, 1));
+    }
+  };
+
+  for (const file of files) {
+    if (run.cancelled) throw new DownloadCancelledError();
+
+    const destination = `${stagingDirectory}/${file.path}`;
+    const existing = await FileSystem.getInfoAsync(destination);
+    if (existing.exists && existing.size === file.size) {
+      completedBytes += file.size;
+      report(0);
+      continue;
+    }
+
+    await withModelFiles(run.key, () => {
+      // A late file-info read may finish after cancellation has already cleared staging.
+      if (run.cancelled) return Promise.resolve();
+      const directory = FileSystem.makeDirectoryAsync(parentDirectoryOf(destination), {
+        intermediates: true,
+      });
+      // HuggingFace answers 500 for zero-byte files; FluidAudio creates them locally as well.
+      return file.size === 0
+        ? directory.then(() => FileSystem.writeAsStringAsync(destination, ''))
+        : directory;
+    });
+    if (file.size === 0) continue;
+
+    await downloadFile({
+      run,
+      remotePath: file.path,
+      url: `${HUGGINGFACE_BASE_URL}/${repo}/resolve/${revision}/${encodeURI(file.path)}`,
+      destination,
+      expectedSize: file.size,
+      onBytes: report,
+    });
+    completedBytes += file.size;
+    report(0);
+  }
+}
+
+/** Download and install an offline model with the shared resumable transport. */
+export async function downloadNativeModelFiles(
+  key: string,
+  spec: () => Promise<NativeModelDownload>,
+  options: DownloadParakeetModelOptions,
+): Promise<void> {
   // Two live runs would race each other's staging and install; a second finisher could replace a
   // complete install with an incomplete tree.
-  const current = activeRuns.get(version);
+  const current = activeRuns.get(key);
   if (current && !current.cancelled) {
     throw new Error(ALREADY_RUNNING_MESSAGE);
   }
-  const run: DownloadRun = { cancelled: false, resumable: null };
-  activeRuns.set(version, run);
+  const run: DownloadRun = { key, cancelled: false, resumable: null };
+  activeRuns.set(key, run);
 
   try {
-    const spec = await ParakeetASR.modelSpec(version);
-    const installDirectory = `file://${spec.directory}`;
-    const stagingDirectory = `file://${spec.stagingDirectory}`;
-    const revision = await fetchRevision(httpClient, spec.repo);
-    const files = await listParakeetRemoteFiles(spec.repo, revision, spec.entries, httpClient);
+    const download = await spec();
+    const { installDirectory, stagingDirectory, revision, verify } = download;
 
-    if (run.cancelled) throw new DownloadCancelledError();
-    await prepareStaging(stagingDirectory, revision);
+    await withModelFiles(key, () => {
+      throwIfCancelled(run);
+      return prepareStaging(stagingDirectory, revision);
+    });
 
-    const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
-    let completedBytes = 0;
-    const report = (activeBytes: number): void => {
-      if (totalBytes > 0) {
-        options.onProgress?.(Math.min((completedBytes + activeBytes) / totalBytes, 1));
+    await downloadStagedFiles(download, run, options.onProgress);
+    throwIfCancelled(run);
+
+    if (verify) {
+      try {
+        await verify(stagingDirectory);
+      } catch (error) {
+        await withModelFiles(key, async () => {
+          throwIfCancelled(run);
+          await FileSystem.deleteAsync(stagingDirectory, { idempotent: true });
+        });
+        throw error;
       }
-    };
-
-    for (const file of files) {
-      if (run.cancelled) throw new DownloadCancelledError();
-
-      const destination = `${stagingDirectory}/${file.path}`;
-      const existing = await FileSystem.getInfoAsync(destination);
-      if (existing.exists && existing.size === file.size) {
-        completedBytes += file.size;
-        report(0);
-        continue;
-      }
-
-      await FileSystem.makeDirectoryAsync(parentDirectoryOf(destination), { intermediates: true });
-      if (file.size === 0) {
-        // HuggingFace answers 500 for zero-byte files; FluidAudio creates them locally as well.
-        await FileSystem.writeAsStringAsync(destination, '');
-        continue;
-      }
-
-      await downloadFile({
-        run,
-        remotePath: file.path,
-        url: `${HUGGINGFACE_BASE_URL}/${spec.repo}/resolve/${revision}/${encodeURI(file.path)}`,
-        destination,
-        expectedSize: file.size,
-        onBytes: report,
-      });
-      completedBytes += file.size;
-      report(0);
     }
 
-    if (run.cancelled) throw new DownloadCancelledError();
-
-    // Only a complete, verified set ever lands where FluidAudio's modelsExist() looks; the move is a
-    // same-directory rename. Any leftover from FluidAudio's own (broken) downloader is replaced.
-    // The revision marker moves along: FluidAudio reads only the files it names, and keeping it
-    // means a failed move leaves staging reusable instead of forcing a full re-download.
-    await FileSystem.deleteAsync(installDirectory, { idempotent: true });
-    await FileSystem.moveAsync({ from: stagingDirectory, to: installDirectory });
+    await withModelFiles(key, async () => {
+      throwIfCancelled(run);
+      // A verified directory is published by a same-directory rename. A cancellation during
+      // removal of the old directory must stop before that rename.
+      await FileSystem.deleteAsync(installDirectory, { idempotent: true });
+      throwIfCancelled(run);
+      await FileSystem.moveAsync({ from: stagingDirectory, to: installDirectory });
+    });
+  } catch (error) {
+    throwIfCancelled(run);
+    throw error;
   } finally {
     // Deregister only if a restart hasn't already claimed the slot for its own run.
-    if (activeRuns.get(version) === run) activeRuns.delete(version);
+    if (activeRuns.get(key) === run) activeRuns.delete(key);
   }
 }
 
@@ -455,17 +539,23 @@ export async function downloadParakeetModel(
 export async function cancelParakeetDownload(version: ParakeetVersion): Promise<void> {
   // modelSpec below rejects off-iOS / in Expo Go, where deleteModel and release simply no-op.
   if (!ParakeetASR.isAvailable()) return;
-  const run = activeRuns.get(version);
-  if (run) {
-    run.cancelled = true;
-    // cancelAsync rather than pauseAsync: both settle the pending downloadAsync/resumeAsync, but
-    // a pause keeps the partial body (up to 445 MB) in tmp as resume data nothing will ever use,
-    // and iOS only reclaims it under storage pressure. A plain cancel discards it right away.
-    if (run.resumable) {
-      await run.resumable.cancelAsync().catch(() => undefined);
-    }
-  }
-  await FileSystem.deleteAsync(await stagingDirectoryUri(version), { idempotent: true });
+  await cancelNativeModelDownload(version, () => stagingDirectoryUri(version));
+}
+
+export async function cancelNativeModelDownload(
+  key: string,
+  stagingDirectory: () => Promise<string>,
+): Promise<void> {
+  const run = activeRuns.get(key);
+  if (run) run.cancelled = true;
+  await withModelFiles(key, async () => {
+    // Cancel discards partially downloaded bytes. Pause would retain them as resume data.
+    await run?.resumable?.cancelAsync().catch(() => undefined);
+    // URLSessionTask.cancel() requests cancellation. Its delegate must finish before the retry
+    // can reuse these paths, since the delegate performs the final move into staging.
+    await run?.nativeTransfer?.catch(() => undefined);
+    await FileSystem.deleteAsync(await stagingDirectory(), { idempotent: true });
+  });
 }
 
 /**
@@ -475,7 +565,10 @@ export async function cancelParakeetDownload(version: ParakeetVersion): Promise<
  */
 export async function stagedParakeetBytes(version: ParakeetVersion): Promise<number> {
   if (!ParakeetASR.isAvailable()) return 0;
-  const stagingDirectory = await stagingDirectoryUri(version);
+  return stagedNativeModelBytes(await stagingDirectoryUri(version));
+}
+
+export async function stagedNativeModelBytes(stagingDirectory: string): Promise<number> {
   // getInfoAsync sums a directory's contents recursively on iOS.
   const [staging, marker] = await Promise.all([
     FileSystem.getInfoAsync(stagingDirectory),

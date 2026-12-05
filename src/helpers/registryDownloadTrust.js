@@ -2,20 +2,9 @@
 // The app checks again because a stolen signing key skips CI, and the signature would then
 // be all that stands between a catalog and every install. The registry's reader already
 // limits downloads to huggingface.co and three GitHub owners, so publishers are checked here
-// for Hugging Face. Copied from registry/trusted-publishers.json: a model from a newer
-// publisher reaches installs from the app release that lists it.
-const TRUSTED_HF_PUBLISHERS = new Set([
-  "LiquidAI",
-  "Qwen",
-  "bartowski",
-  "ggerganov",
-  "ggml-org",
-  "google",
-  "mistralai",
-  "mradermacher",
-  "oruk",
-  "unsloth",
-]);
+// for Hugging Face. The app ships the publisher list approved for its own release.
+const { huggingFace } = require("../../model-registry/registry/trusted-publishers.json");
+const TRUSTED_HF_PUBLISHERS = new Set(huggingFace);
 
 const LOCATION_FIELDS = [
   "hfRepo",
@@ -26,7 +15,7 @@ const LOCATION_FIELDS = [
   "draftFileName",
   "downloadUrl",
 ];
-const HASH_FIELDS = ["sha256", "draftSha256"];
+const HASH_FIELDS = ["sha256", "draftSha256", "tokensSha256"];
 
 const publisherIsTrusted = (repo) => !repo || TRUSTED_HF_PUBLISHERS.has(repo.split("/")[0]);
 
@@ -34,6 +23,15 @@ function urlIsTrusted(value) {
   if (!value) return true;
   const url = new URL(value);
   return url.hostname !== "huggingface.co" || publisherIsTrusted(url.pathname.slice(1));
+}
+
+function preservesMovedArtifactHashes(model, shipped) {
+  return (
+    !!shipped.sha256 &&
+    model.sha256 === shipped.sha256 &&
+    model.tokensSha256 === shipped.tokensSha256 &&
+    (!model.draftFileName || (!!shipped.draftSha256 && model.draftSha256 === shipped.draftSha256))
+  );
 }
 
 function isTrusted(model, shipped) {
@@ -46,12 +44,7 @@ function isTrusted(model, shipped) {
   // a new hash, so a move must keep the hash this release shipped, and a hash this release
   // shipped is never dropped. A move together with a new hash needs an app release.
   const moved = LOCATION_FIELDS.some((field) => model[field] !== shipped[field]);
-  if (moved)
-    return (
-      !!shipped.sha256 &&
-      model.sha256 === shipped.sha256 &&
-      (!model.draftFileName || (!!shipped.draftSha256 && model.draftSha256 === shipped.draftSha256))
-    );
+  if (moved) return preservesMovedArtifactHashes(model, shipped);
   return HASH_FIELDS.every((field) => !shipped[field] || !!model[field]);
 }
 

@@ -1310,6 +1310,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
             LocalTranscriptionService.transcribe(uri, {
               language: opts.language,
               wordTimestamps: opts.wordTimestamps,
+              purpose: 'meeting',
             }),
           diarizer: diarizerAfterModelDownload(getDiarizer()),
           repo: notesRepository,
@@ -1799,7 +1800,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   isLocalAsrModelReady: async () => {
     const LocalTranscriptionService = loadLocalTranscriptionService();
     if (!LocalTranscriptionService.isAvailable()) return false;
-    return LocalTranscriptionService.isReadyForLanguage();
+    return LocalTranscriptionService.isReadyForLanguage('meeting');
   },
 
   // Shared, so a second caller can't start another download into the same model folder.

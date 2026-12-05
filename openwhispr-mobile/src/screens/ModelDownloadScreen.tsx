@@ -3,6 +3,7 @@ import { View, ScrollView, Pressable, ActivityIndicator, Alert } from 'react-nat
 import { Text } from '@/components/ui/Text';
 import { useRouter } from 'expo-router';
 import { LocalWhisperService } from '@/services/transcription/LocalWhisperService';
+import { LocalGigaamService } from '@/services/transcription/LocalGigaamService';
 import { LocalParakeetService } from '@/services/transcription/LocalParakeetService';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
 import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
@@ -25,7 +26,7 @@ export default function ModelDownloadScreen() {
   const [catalog, setCatalog] = useState<LocalModelCatalogEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isAvailable, setIsAvailable] = useState(false);
-  // Bytes a failed or interrupted Parakeet download left staged, per key (absent = none).
+  // Bytes a failed or interrupted download left staged, per key (absent = none).
   const [stagedBytes, setStagedBytes] = useState<Partial<Record<LocalModelKey, number>>>({});
   const downloads = useModelDownloadStore((state) => state.downloads);
   const completedCount = useModelDownloadStore((state) => state.completedCount);
@@ -63,9 +64,11 @@ export default function ModelDownloadScreen() {
     Promise.all([
       LocalParakeetService.stagedDownloadBytes('v2'),
       LocalParakeetService.stagedDownloadBytes('v3'),
+      LocalGigaamService.stagedDownloadBytes().catch(() => 0),
     ])
-      .then(([v2, v3]) => {
-        if (!stale) setStagedBytes({ 'parakeet-v2': v2, 'parakeet-v3': v3 });
+      .then(([v2, v3, gigaam]) => {
+        if (!stale)
+          setStagedBytes({ 'parakeet-v2': v2, 'parakeet-v3': v3, 'gigaam-v4-ctc': gigaam });
       })
       .catch(() => undefined);
     return () => {
@@ -90,6 +93,8 @@ export default function ModelDownloadScreen() {
           try {
             if (entry.key === 'whisper-base') {
               await LocalWhisperService.deleteModel('base');
+            } else if (entry.key === 'gigaam-v4-ctc') {
+              await LocalGigaamService.deleteModel();
             } else {
               await LocalParakeetService.deleteModel(entry.key === 'parakeet-v2' ? 'v2' : 'v3');
             }

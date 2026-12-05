@@ -5,12 +5,13 @@ import {
   type LocalEngineAvailability,
 } from '@/services/transcription/localEngine';
 
-export type LocalModelKey = 'whisper-base' | 'parakeet-v2' | 'parakeet-v3';
+export type LocalModelKey = 'whisper-base' | 'parakeet-v2' | 'parakeet-v3' | 'gigaam-v4-ctc';
 
 export const LOCAL_MODEL_TITLES: Record<LocalModelKey, string> = {
   'parakeet-v2': 'Parakeet v2',
   'parakeet-v3': 'Parakeet v3',
   'whisper-base': 'Whisper base',
+  'gigaam-v4-ctc': 'GigaAM v4 CTC',
 };
 
 export interface ModelLanguage {
@@ -26,6 +27,7 @@ export function localModelLanguages(model: LocalModelKey): ModelLanguage[] {
       if (code === 'auto') return false;
       if (model === 'whisper-base') return !!whisper;
       const base = code.split('-')[0];
+      if (model === 'gigaam-v4-ctc') return base === 'ru' || base === 'en';
       return model === 'parakeet-v2' ? base === 'en' : PARAKEET_V3_LANGUAGES.has(base);
     })
     .map(({ code, label, flag }) => ({ code, label, flag }))
@@ -55,11 +57,12 @@ export const LOCAL_MODEL_SIZE_BYTES: Record<LocalModelKey, number> = {
   'whisper-base': 142 * 1024 * 1024,
   'parakeet-v2': 443 * 1024 * 1024,
   'parakeet-v3': 461 * 1024 * 1024,
+  'gigaam-v4-ctc': 242081780,
 };
 
 export interface LocalModelCatalogEntry {
   key: LocalModelKey;
-  engineName: 'Parakeet' | 'Whisper';
+  engineName: 'Parakeet' | 'Whisper' | 'GigaAM';
   title: string;
   description: string;
   languagesNote: string;
@@ -118,6 +121,19 @@ export function getLocalModelCatalog(
       downloaded: availability.whisperDownloaded,
     },
   ];
+
+  if (availability.gigaam) {
+    entries.push({
+      key: 'gigaam-v4-ctc',
+      engineName: 'GigaAM',
+      title: LOCAL_MODEL_TITLES['gigaam-v4-ctc'],
+      description: 'Offline dictation with punctuation and automatic language detection.',
+      languagesNote: 'English and Russian',
+      sizeBytes: LOCAL_MODEL_SIZE_BYTES['gigaam-v4-ctc'],
+      recommended: false,
+      downloaded: availability.gigaam.downloaded,
+    });
+  }
 
   const visible = availability.parakeetSupported
     ? entries

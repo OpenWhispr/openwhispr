@@ -12,11 +12,13 @@ export interface LocalEngineAvailability {
   parakeetV2Downloaded: boolean;
   parakeetV3Downloaded: boolean;
   whisperDownloaded: boolean;
+  gigaam?: { downloaded: boolean };
 }
 
 export type LocalEngineChoice =
   | { engine: 'parakeet'; version: ParakeetVersion }
   | { engine: 'whisper' }
+  | { engine: 'gigaam' }
   | { engine: 'none'; preferred: 'parakeet-v2' | 'parakeet-v3' | 'whisper' };
 
 /**
@@ -95,6 +97,7 @@ export function localModelCoversLanguages(
 ): boolean {
   if (model === 'whisper-base') return true;
   const normalized = normalizeLanguages(languages);
+  if (model === 'gigaam-v4-ctc') return normalized.every((code) => code === 'ru' || code === 'en');
   if (normalized.length === 0) return false;
   if (model === 'parakeet-v2') return normalized.every((code) => code === 'en');
   return normalized.every((code) => PARAKEET_V3_LANGUAGES.has(code));
@@ -113,6 +116,7 @@ export function localModelTakesPick(model: LocalModelKey, languages: readonly st
 
 function isInstalled(model: LocalModelKey, availability: LocalEngineAvailability): boolean {
   if (model === 'whisper-base') return availability.whisperDownloaded;
+  if (model === 'gigaam-v4-ctc') return availability.gigaam?.downloaded ?? false;
   if (!availability.parakeetSupported) return false;
   return model === 'parakeet-v2'
     ? availability.parakeetV2Downloaded
@@ -128,6 +132,7 @@ const AUTOMATIC_ORDER: readonly LocalModelKey[] = ['parakeet-v2', 'parakeet-v3',
 const UNCOVERED_FALLBACK_ORDER: readonly LocalModelKey[] = ['parakeet-v3', 'parakeet-v2'];
 
 function choiceFor(model: LocalModelKey): Exclude<LocalEngineChoice, { engine: 'none' }> {
+  if (model === 'gigaam-v4-ctc') return { engine: 'gigaam' };
   return model === 'whisper-base'
     ? { engine: 'whisper' }
     : { engine: 'parakeet', version: model === 'parakeet-v2' ? 'v2' : 'v3' };
@@ -155,6 +160,8 @@ export function selectLocalEngine(
   }
   const model = AUTOMATIC_ORDER.find(usable) ?? UNCOVERED_FALLBACK_ORDER.find(installed);
   if (model) return choiceFor(model);
+  // A GigaAM-only installation can dictate before any of the default models are downloaded.
+  if (usable('gigaam-v4-ctc')) return { engine: 'gigaam' };
 
   const preferred = preferredEngineForLanguages(languages);
   return {

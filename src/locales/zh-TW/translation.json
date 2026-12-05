@@ -3521,6 +3521,7 @@
         "parakeet_unified_en_0_6b": "僅英語 ASR，最先進的準確度（平均 WER 5.91%）",
         "nemotron_speech_streaming_en_0_6b": "NVIDIA Nemotron 英語串流語音辨識",
         "nemotron_3_5_asr_streaming_0_6b": "NVIDIA Nemotron 多語言串流語音辨識，自動語言偵測（15 種語言）",
+        "gigaam_v4_ctc": "支援含標點符號的英語與俄語語音辨識",
         "orukeet": "針對多語言語音辨識微調的 Parakeet",
         "parakeet_tdt_110m_en": "適用於低階裝置的輕量英語 ASR，含標點"
       },

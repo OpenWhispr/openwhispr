@@ -60,7 +60,9 @@ function getParakeetModelConfig(modelName) {
   return {
     url: modelInfo.downloadUrl,
     sha256: modelInfo.sha256,
+    tokensSha256: modelInfo.tokensSha256,
     manifestUrl: modelInfo.manifestUrl,
+    sizeMb: modelInfo.sizeMb,
     size: modelInfo.expectedSizeBytes || modelInfo.sizeMb * 1_000_000,
     expectedSizeBytes: modelInfo.expectedSizeBytes,
     language: modelInfo.language,
@@ -71,6 +73,112 @@ function getParakeetModelConfig(modelName) {
 
 function getValidModelNames() {
   return Object.keys(modelRegistryData.parakeetModels);
+}
+
+function createParakeetDownload(model, report) {
+  const { signal, abort } = createDownloadSignal();
+  const download = {
+    model,
+    signal,
+    abort,
+    report,
+    phase: "progress",
+    percentage: 0,
+    downloadedBytes: 0,
+    totalBytes: 0,
+    onProgress(downloadedBytes, totalBytes) {
+      download.percentage = totalBytes > 0 ? Math.round((downloadedBytes / totalBytes) * 100) : 0;
+      download.downloadedBytes = downloadedBytes;
+      download.totalBytes = totalBytes;
+      report?.({
+        type: "progress",
+        model,
+        downloaded_bytes: downloadedBytes,
+        total_bytes: totalBytes,
+        percentage: download.percentage,
+      });
+    },
+    startInstalling() {
+      if (signal.aborted) throw Object.assign(new Error("Download cancelled"), { isAbort: true });
+      download.phase = "installing";
+      download.percentage = 100;
+      report?.({ type: "installing", model, percentage: 100 });
+    },
+  };
+  return download;
+}
+
+async function prepareDownloadDirectory(modelPath, modelConfig, modelType) {
+  const modelsDir = path.dirname(modelPath);
+  await fsPromises.mkdir(modelsDir, { recursive: true });
+  const alreadyStaged = modelType === "qwen3-asr" ? await stagedBytes(modelPath) : 0;
+  // CTC files move into place on the same volume; its model and tokens are separate files.
+  const requiredBytes = modelConfig.tokensSha256
+    ? Math.ceil(modelConfig.sizeMb * 1_000_000)
+    : Math.max(
+        0,
+        parakeetDownloadSpace(modelConfig.size, modelType, PARAKEET_DISK_SPACE_FACTOR) -
+          alreadyStaged
+      );
+  const space = await checkDiskSpace(modelsDir, requiredBytes);
+  if (!space.ok) {
+    throw new Error(
+      `Not enough disk space to install model. Need ~${Math.round(requiredBytes / 1_000_000)}MB, ` +
+        `only ${Math.round(space.availableBytes / 1_000_000)}MB available.`
+    );
+  }
+}
+
+async function canReuseArchive(archivePath, modelConfig, signal) {
+  try {
+    const stats = await fsPromises.stat(archivePath);
+    // A visibly truncated leftover would just fail extraction forever.
+    if (stats.size >= modelConfig.size * 0.9) {
+      if (modelConfig.sha256) await verifyFileSha256(archivePath, modelConfig.sha256, signal);
+      debugLogger.info("Reusing existing archive from previous attempt", {
+        archivePath,
+        size: stats.size,
+      });
+      return true;
+    }
+    if (stats.size > 0) {
+      await fsPromises.unlink(archivePath).catch(() => {});
+    }
+  } catch (error) {
+    if (signal.aborted) throw error;
+    await fsPromises.unlink(archivePath).catch(() => {});
+  }
+  return false;
+}
+
+async function verifyDownloadedArchive(archivePath, modelConfig, download) {
+  // Checking a large archive takes minutes; show its progress, still cancellable.
+  const archiveBytes = (await fsPromises.stat(archivePath)).size;
+  const verifying = (bytesRead) =>
+    download.report?.({
+      type: "verifying",
+      model: download.model,
+      percentage: Math.min(100, Math.round((bytesRead / archiveBytes) * 100)),
+    });
+  verifying(0);
+  try {
+    await validateModelArchive(
+      archivePath,
+      modelConfig.extractDir,
+      download.signal,
+      modelConfig.size,
+      verifying
+    );
+  } catch (validationError) {
+    if (
+      !validationError.isAbort &&
+      !download.signal.aborted &&
+      !isLocalModelPolicyRefusal(validationError)
+    ) {
+      await fsPromises.unlink(archivePath).catch(() => {});
+    }
+    throw validationError;
+  }
 }
 
 class ParakeetManager {
@@ -117,17 +225,17 @@ class ParakeetManager {
   }
 
   // Cohere models keep their weights in encoder.int8.onnx.data; transducers in
-  // encoder.int8.onnx; Apple Silicon CoreML bundles live in coreml/.
+  // encoder.int8.onnx, GigaAM in model.int8.onnx, and CoreML bundles in coreml/.
   _getModelWeightsSize(modelDir) {
-    const name = path.basename(modelDir);
-    if (getModelType(name) === "qwen3-asr") {
-      return getRequiredModelFiles(name).reduce(
+    const modelName = path.basename(modelDir);
+    if (getModelType(modelName) === "qwen3-asr") {
+      return getRequiredModelFiles(modelName).reduce(
         (bytes, file) =>
           bytes + (fs.statSync(path.join(modelDir, file), { throwIfNoEntry: false })?.size || 0),
         0
       );
     }
-    for (const file of ["encoder.int8.onnx.data", "encoder.int8.onnx"]) {
+    for (const file of ["encoder.int8.onnx.data", "encoder.int8.onnx", "model.int8.onnx"]) {
       try {
         return fs.statSync(path.join(modelDir, file)).size;
       } catch {}
@@ -148,7 +256,7 @@ class ParakeetManager {
       isSherpaLocalProvider(localTranscriptionProvider) &&
       parakeetModel &&
       getRunnableSpeechModel("parakeetModels", parakeetModel) &&
-      this.serverManager.isAvailable(getModelRuntime(parakeetModel))
+      this.serverManager.isAvailable(getModelRuntime(parakeetModel), parakeetModel)
     ) {
       if (this.serverManager.isModelDownloaded(parakeetModel)) {
         debugLogger.info("Pre-warming parakeet server", { model: parakeetModel });
@@ -381,7 +489,7 @@ class ParakeetManager {
     assertParakeetSupported();
     // An unknown model has no engine metadata; guessing one could run the wrong decoder.
     this.validateModelName(model);
-    const serverAvailable = this.serverManager.isAvailable(getModelRuntime(model));
+    const serverAvailable = this.serverManager.isAvailable(getModelRuntime(model), model);
 
     debugLogger.logSTTPipeline("transcribeLocalParakeet - start", {
       options,
@@ -495,220 +603,171 @@ class ParakeetManager {
       throw createDownloadInProgressError(modelName, this.currentDownloadProcess.model);
     }
 
-    // On macOS Apple Silicon, prefer native CoreML/ANE bundles when the sidecar
-    // binary and CoreML catalog entry exist; all other platforms use ONNX.
     const coreMlSpec =
-      isAppleSiliconMac() && this.serverManager?.coreMlServer?.isAvailable()
+      isAppleSiliconMac() && this.serverManager.coreMlServer?.isAvailable()
         ? getCoreMlModelSpec(modelName)
         : null;
     if (coreMlSpec) {
       return this._downloadCoreMlParakeetModel(modelName, modelPath, coreMlSpec, progressCallback);
     }
 
+    const download = createParakeetDownload(modelName, progressCallback);
+    const unbindPolicy = bindLocalModelDownload(this, download.abort);
+    this.currentDownloadProcess = download;
     const archivePath = path.join(modelsDir, `${modelName}.tar.bz2`);
-    const { signal, abort } = createDownloadSignal();
-    const unbindPolicy = bindLocalModelDownload(this, abort);
-    const downloadProcess = {
-      abort,
-      model: modelName,
-      phase: "progress",
-      percentage: 0,
-      downloadedBytes: 0,
-      totalBytes: 0,
-    };
-    this.currentDownloadProcess = downloadProcess;
-    let archiveRejected = false;
     const modelType = getModelType(modelName);
-
     try {
-      await fsPromises.mkdir(modelsDir, { recursive: true });
-
-      // A bundle resumes from what an earlier attempt verified, so only the rest needs room.
-      const alreadyStaged = modelType === "qwen3-asr" ? await stagedBytes(modelPath) : 0;
-      const requiredSpace = Math.max(
-        0,
-        parakeetDownloadSpace(modelConfig.size, modelType, PARAKEET_DISK_SPACE_FACTOR) -
-          alreadyStaged
-      );
-      const spaceCheck = await checkDiskSpace(modelsDir, requiredSpace);
-      if (!spaceCheck.ok) {
-        throw new Error(
-          `Not enough disk space to download and extract model. Need ~${Math.round(requiredSpace / 1_000_000)}MB, ` +
-            `only ${Math.round(spaceCheck.availableBytes / 1_000_000)}MB available.`
-        );
-      }
-
-      const onProgress = (downloadedBytes, totalBytes) => {
-        downloadProcess.percentage =
-          totalBytes > 0 ? Math.round((downloadedBytes / totalBytes) * 100) : 0;
-        downloadProcess.downloadedBytes = downloadedBytes;
-        downloadProcess.totalBytes = totalBytes;
-        if (progressCallback) {
-          progressCallback({
-            type: "progress",
-            model: modelName,
-            downloaded_bytes: downloadedBytes,
-            total_bytes: totalBytes,
-            percentage: totalBytes > 0 ? Math.round((downloadedBytes / totalBytes) * 100) : 0,
-          });
-        }
-      };
-      let archiveReady = false;
-      if (modelType === "qwen3-asr") {
+      await prepareDownloadDirectory(modelPath, modelConfig, modelType);
+      let fresh = true;
+      if (modelConfig.tokensSha256) {
+        await this._downloadCtcFiles(modelPath, modelConfig, download);
+      } else if (modelType === "qwen3-asr") {
         await installBundle(modelConfig, modelPath, {
           download: downloadFile,
-          signal,
-          onProgress,
+          signal: download.signal,
+          onProgress: download.onProgress,
           beforePublish: () => {
             assertLocalModelOperation(this);
-            downloadProcess.phase = "installing";
-            progressCallback?.({ type: "installing", model: modelName, percentage: 100 });
+            download.startInstalling();
           },
         });
       } else {
-        try {
-          const stats = await fsPromises.stat(archivePath);
-          // A visibly truncated leftover would just fail extraction forever.
-          if (stats.size >= modelConfig.size * 0.9) {
-            if (modelConfig.sha256) await verifyFileSha256(archivePath, modelConfig.sha256, signal);
-            archiveReady = true;
-            debugLogger.info("Reusing existing archive from previous attempt", {
-              archivePath,
-              size: stats.size,
-            });
-          } else if (stats.size > 0) {
-            await fsPromises.unlink(archivePath).catch(() => {});
-          }
-        } catch {
-          await fsPromises.unlink(archivePath).catch(() => {});
-        }
-
-        if (!archiveReady) {
-          await downloadFile(modelConfig.url, archivePath, {
-            expectedSha256: modelConfig.sha256,
-            timeout: 600000,
-            signal,
-            onProgress,
-          });
-        }
-
-        // Checking a large archive takes minutes; show its progress, still cancellable.
-        const archiveBytes = (await fsPromises.stat(archivePath)).size;
-        const verifying = (bytesRead) =>
-          progressCallback?.({
-            type: "verifying",
-            model: modelName,
-            percentage: Math.min(100, Math.round((bytesRead / archiveBytes) * 100)),
-          });
-        verifying(0);
-        try {
-          await validateModelArchive(
-            archivePath,
-            modelConfig.extractDir,
-            signal,
-            modelConfig.size,
-            verifying
-          );
-        } catch (validationError) {
-          if (!validationError.isAbort && !signal.aborted) archiveRejected = true;
-          throw validationError;
-        }
-        if (signal.aborted) throw Object.assign(new Error("Download cancelled"), { isAbort: true });
-        downloadProcess.phase = "installing";
-        downloadProcess.percentage = 100;
-        if (progressCallback) {
-          progressCallback({ type: "installing", model: modelName, percentage: 100 });
-        }
-
-        const MAX_EXTRACT_RETRIES = 2;
-        for (let attempt = 1; attempt <= MAX_EXTRACT_RETRIES; attempt++) {
-          try {
-            await this._extractModel(archivePath, modelName, modelConfig);
-            break;
-          } catch (extractError) {
-            // A revocation isn't a bad archive: no retry, and the finished file stays.
-            if (isLocalModelPolicyRefusal(extractError)) throw extractError;
-            debugLogger.warn("Model extraction failed", {
-              attempt,
-              maxAttempts: MAX_EXTRACT_RETRIES,
-              error: extractError.message,
-            });
-            if (attempt >= MAX_EXTRACT_RETRIES) {
-              // The archive is the prime suspect; drop it so the next attempt re-downloads.
-              await fsPromises.unlink(archivePath).catch(() => {});
-              const err = new Error(`Model installation failed: ${extractError.message}`);
-              err.code = "EXTRACTION_FAILED";
-              throw err;
-            }
-          }
-        }
-        await fsPromises.unlink(archivePath).catch(() => {});
+        fresh = await this._installModelArchive(archivePath, modelConfig, download);
       }
-      if (progressCallback) {
-        assertLocalModelOperation(this);
-        progressCallback({ type: "complete", model: modelName, percentage: 100 });
-      }
-
-      // Pre-warm the downloaded model, but never hijack a server that is already
-      // serving (or starting) another model — e.g. mid-dictation.
-      const serverStatus = this.serverManager.getServerStatus();
-      if (
-        this.serverManager.isAvailable(getModelRuntime(modelName)) &&
-        !serverStatus.running &&
-        !serverStatus.starting
-      ) {
-        this.serverManager.startServer(modelName).catch((err) => {
-          debugLogger.warn("Post-download server pre-warm failed (non-fatal)", {
-            error: err.message,
-            model: modelName,
-          });
-        });
-      }
-
-      // Optional provenance: one request after a fresh install, never on model load.
-      // Hugging Face counts this JSON request for NeMo repositories.
-      if (!archiveReady && !signal.aborted && modelConfig.manifestUrl) {
-        this._saveModelManifest(modelConfig, modelPath).catch((error) => {
-          debugLogger.debug("Optional model manifest unavailable", {
-            modelName,
-            error: error.message,
-          });
-        });
-      }
-
-      rememberInstalledModel("parakeetModels", "", modelName);
-      return { model: modelName, downloaded: true, path: modelPath, success: true };
-    } catch (caught) {
-      let error = caught;
-      // A revocation reaches the transfer and the archive check as an abort.
-      if (error.isAbort || signal.aborted) {
-        try {
-          assertLocalModelOperation(this);
-        } catch (policyRefusal) {
-          if (isLocalModelPolicyRefusal(policyRefusal)) error = policyRefusal;
-        }
-      }
-      // A policy revocation says nothing about the archive, and it may be allowed again.
-      if (isLocalModelPolicyRefusal(error)) throw error;
-      if (error.isAbort || signal.aborted) {
-        await fsPromises.unlink(archivePath).catch(() => {});
-        if (modelType === "qwen3-asr") {
-          await discardStaging(modelPath).catch(() => {});
-        }
-        throw Object.assign(new Error("Download interrupted by user"), {
-          code: "DOWNLOAD_CANCELLED",
-        });
-      }
-      // A bad archive is never reused (extraction drops its own); one that never got that far,
-      // such as after a disk-space refusal, is kept for the next attempt.
-      if (archiveRejected) await fsPromises.unlink(archivePath).catch(() => {});
-      throw error;
+      const manifestConfig = fresh && !download.signal.aborted ? modelConfig : null;
+      return this._finishModelInstall(modelName, modelPath, progressCallback, manifestConfig);
+    } catch (error) {
+      const discard =
+        modelType === "qwen3-asr"
+          ? () => discardStaging(modelPath)
+          : () => fsPromises.unlink(archivePath);
+      await this._handleDownloadFailure(error, download.signal, discard);
     } finally {
       unbindPolicy();
-      if (this.currentDownloadProcess === downloadProcess) {
-        this.currentDownloadProcess = null;
+      if (this.currentDownloadProcess === download) this.currentDownloadProcess = null;
+    }
+  }
+
+  async _handleDownloadFailure(error, signal, discard = null) {
+    // A revocation reaches the transfer and the archive check as an abort.
+    if (error.isAbort || signal.aborted) {
+      try {
+        assertLocalModelOperation(this);
+      } catch (policyRefusal) {
+        if (isLocalModelPolicyRefusal(policyRefusal)) error = policyRefusal;
       }
     }
+    // A policy revocation says nothing about the archive, and it may be allowed again.
+    if (isLocalModelPolicyRefusal(error)) throw error;
+    if (error.isAbort || signal.aborted) {
+      await discard?.().catch(() => {});
+      throw Object.assign(new Error("Download interrupted by user"), {
+        code: "DOWNLOAD_CANCELLED",
+      });
+    }
+    throw error;
+  }
+
+  async _installModelArchive(archivePath, modelConfig, download) {
+    const cached = await canReuseArchive(archivePath, modelConfig, download.signal);
+    if (!cached) {
+      await downloadFile(modelConfig.url, archivePath, {
+        expectedSha256: modelConfig.sha256,
+        timeout: 600000,
+        signal: download.signal,
+        onProgress: download.onProgress,
+      });
+    }
+    await verifyDownloadedArchive(archivePath, modelConfig, download);
+    download.startInstalling();
+    const MAX_EXTRACT_RETRIES = 2;
+    for (let attempt = 1; attempt <= MAX_EXTRACT_RETRIES; attempt++) {
+      try {
+        await this._extractModel(archivePath, download.model, modelConfig);
+        break;
+      } catch (extractError) {
+        // A revocation isn't a bad archive: no retry, and the finished file stays.
+        if (isLocalModelPolicyRefusal(extractError)) throw extractError;
+        debugLogger.warn("Model extraction failed", {
+          attempt,
+          maxAttempts: MAX_EXTRACT_RETRIES,
+          error: extractError.message,
+        });
+        if (attempt >= MAX_EXTRACT_RETRIES) {
+          // The archive is the prime suspect; drop it so the next attempt re-downloads.
+          await fsPromises.unlink(archivePath).catch(() => {});
+          const err = new Error(`Model installation failed: ${extractError.message}`);
+          err.code = "EXTRACTION_FAILED";
+          throw err;
+        }
+      }
+    }
+    await fsPromises.unlink(archivePath).catch(() => {});
+    return !cached;
+  }
+
+  async _downloadCtcFiles(target, config, download) {
+    const { signal, onProgress } = download;
+    const staging = await fsPromises.mkdtemp(
+      path.join(this.getModelsDir(), `temp-extract-${download.model}-`)
+    );
+    try {
+      await downloadFile(new URL("tokens.txt", config.url).href, path.join(staging, "tokens.txt"), {
+        expectedSha256: config.tokensSha256,
+        signal,
+      });
+      await downloadFile(config.url, path.join(staging, "model.int8.onnx"), {
+        expectedSha256: config.sha256,
+        expectedSize: config.size,
+        signal,
+        onProgress,
+      });
+      assertLocalModelOperation(this);
+      download.startInstalling();
+      // A previous incomplete installation may occupy the destination.
+      await fsPromises.rm(target, { recursive: true, force: true });
+      assertLocalModelOperation(this);
+      await fsPromises.rename(staging, target);
+    } finally {
+      await fsPromises.rm(staging, { recursive: true, force: true });
+    }
+  }
+
+  _finishModelInstall(modelName, modelPath, progressCallback, manifestConfig) {
+    if (progressCallback) {
+      assertLocalModelOperation(this);
+      progressCallback({ type: "complete", model: modelName, percentage: 100 });
+    }
+
+    // Pre-warm the downloaded model, but never hijack a server that is already
+    // serving (or starting) another model — e.g. mid-dictation.
+    const serverStatus = this.serverManager.getServerStatus();
+    if (
+      this.serverManager.isAvailable(getModelRuntime(modelName), modelName) &&
+      !serverStatus.running &&
+      !serverStatus.starting
+    ) {
+      this.serverManager.startServer(modelName).catch((err) => {
+        debugLogger.warn("Post-download server pre-warm failed (non-fatal)", {
+          error: err.message,
+          model: modelName,
+        });
+      });
+    }
+
+    // Optional provenance: one request after a fresh install, never on model load.
+    // Hugging Face counts this JSON request for NeMo repositories.
+    if (manifestConfig?.manifestUrl) {
+      this._saveModelManifest(manifestConfig, modelPath).catch((error) => {
+        debugLogger.debug("Optional model manifest unavailable", {
+          modelName,
+          error: error.message,
+        });
+      });
+    }
+
+    rememberInstalledModel("parakeetModels", "", modelName);
+    return { model: modelName, downloaded: true, path: modelPath, success: true };
   }
 
   async _downloadCoreMlParakeetModel(modelName, modelPath, spec, progressCallback = null) {
@@ -761,49 +820,10 @@ class ParakeetManager {
         },
       });
 
-      if (progressCallback) {
-        assertLocalModelOperation(this);
-        progressCallback({ type: "complete", model: modelName, percentage: 100 });
-      }
-
-      const serverStatus = this.serverManager.getServerStatus();
-      if (
-        this.serverManager.isAvailable(getModelRuntime(modelName)) &&
-        !serverStatus.running &&
-        !serverStatus.starting
-      ) {
-        this.serverManager.startServer(modelName).catch((err) => {
-          debugLogger.warn("Post-download CoreML server pre-warm failed (non-fatal)", {
-            error: err.message,
-            model: modelName,
-          });
-        });
-      }
-
-      rememberInstalledModel("parakeetModels", "", modelName);
-      return {
-        model: modelName,
-        downloaded: true,
-        path: modelPath,
-        success: true,
-        backend: "coreml-ane",
-      };
-    } catch (caught) {
-      let error = caught;
-      if (error.isAbort || signal.aborted) {
-        try {
-          assertLocalModelOperation(this);
-        } catch (policyRefusal) {
-          if (isLocalModelPolicyRefusal(policyRefusal)) error = policyRefusal;
-        }
-      }
-      if (isLocalModelPolicyRefusal(error)) throw error;
-      if (error.isAbort || signal.aborted) {
-        throw Object.assign(new Error("Download interrupted by user"), {
-          code: "DOWNLOAD_CANCELLED",
-        });
-      }
-      throw error;
+      const installed = this._finishModelInstall(modelName, modelPath, progressCallback);
+      return { ...installed, backend: "coreml-ane" };
+    } catch (error) {
+      await this._handleDownloadFailure(error, signal);
     } finally {
       unbindPolicy();
       if (this.currentDownloadProcess === downloadProcess) {

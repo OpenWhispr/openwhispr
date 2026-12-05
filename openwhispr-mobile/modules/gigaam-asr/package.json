@@ -1,0 +1,7 @@
+{
+  "name": "gigaam-asr",
+  "version": "1.0.0",
+  "description": "On-device GigaAM v4 CTC transcription for OpenWhispr",
+  "main": "src/index.ts",
+  "license": "MIT"
+}
