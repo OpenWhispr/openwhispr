@@ -320,10 +320,87 @@ test("prewarmPrompt populates KV prefix once, re-warms after prompt change, and 
     const pending = manager.prewarmPrompt("Cleanup prompt B", ac.signal);
     setTimeout(() => ac.abort(), 20);
     assert.equal(await pending, false);
+
+    // Foreground inference immediately preempts an in-flight pre-warm
+    let prewarmSawSocketClose = false;
+    holdNext = true;
+    const heldPrewarm = manager.prewarmPrompt("Cleanup prompt C");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    manager.prewarmRequest?.on("close", () => {
+      prewarmSawSocketClose = true;
+    });
+    holdNext = false;
+    const reply = await manager.inference([
+      { role: "system", content: "Cleanup prompt C" },
+      { role: "user", content: "<transcript>\nhello\n</transcript>" },
+    ]);
+    assert.equal(reply, "ok");
+    assert.equal(await heldPrewarm, false);
+    assert.equal(prewarmSawSocketClose, true);
   } finally {
     manager._resetHttpState();
     manager.clearIdleTimer();
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test("Windows/Linux GPU fallback resets --n-gpu-layers-draft on CPU and keeps ngram-cache on reduced Vulkan context", async () => {
+  const LlamaServerManager = loadLlamaServer();
+
+  // 1. CPU fallback sets --n-gpu-layers-draft 0
+  const cpuMgr = new LlamaServerManager();
+  cpuMgr.draftModelPath = "/models/dflash.gguf";
+  cpuMgr.draftSpecType = "draft-dflash";
+  cpuMgr.speculativePromptLookup = true;
+  cpuMgr.findAvailablePort = async () => 8222;
+  cpuMgr._buildEnv = () => ({});
+  cpuMgr._killCurrentProcess = async () => {};
+  const cpuAttempts = [];
+  cpuMgr._startWithBinary = async (bin, args) => {
+    cpuAttempts.push({ bin, args });
+    if (bin === "/bin/vulkan") throw new Error("vulkan oom");
+  };
+  await cpuMgr._startWithGpuFallback(
+    { vulkan: "/bin/vulkan", cpu: "/bin/cpu" },
+    ["--model", "/models/qwen.gguf", "--port", "8221", "--ctx-size", "4096"],
+    { contextSize: 4096 },
+    [
+      "--model-draft",
+      "/models/dflash.gguf",
+      "--n-gpu-layers-draft",
+      "99",
+      "--spec-type",
+      "draft-dflash,ngram-cache",
+      "--spec-draft-n-max",
+      "16",
+    ]
+  );
+  const cpuDraftRun = cpuAttempts.find((a) => a.bin === "/bin/cpu");
+  assert.ok(cpuDraftRun);
+  const draftGpuIdx = cpuDraftRun.args.indexOf("--n-gpu-layers-draft");
+  assert.notEqual(draftGpuIdx, -1);
+  assert.equal(cpuDraftRun.args[draftGpuIdx + 1], "0");
+
+  // 2. Reduced-context Vulkan rung preserves zero-VRAM ngram-cache when no draft model is used
+  const vkMgr = new LlamaServerManager();
+  vkMgr.speculativePromptLookup = true;
+  vkMgr.findAvailablePort = async () => 8223;
+  vkMgr._buildEnv = () => ({});
+  vkMgr._killCurrentProcess = async () => {};
+  const vkAttempts = [];
+  vkMgr._startWithBinary = async (_bin, args) => {
+    vkAttempts.push(args);
+    const ctxIdx = args.indexOf("--ctx-size");
+    if (args[ctxIdx + 1] === "32768") throw new Error("vram tight at 32k");
+  };
+  await vkMgr._startWithGpuFallback(
+    { vulkan: "/bin/vulkan", cpu: "/bin/cpu" },
+    ["--model", "/models/qwen.gguf", "--port", "8221", "--ctx-size", "32768"],
+    { contextSize: 32768 },
+    ["--spec-type", "ngram-cache", "--spec-draft-n-max", "32"]
+  );
+  assert.equal(vkMgr.activeBackend, "vulkan");
+  assert.equal(vkMgr.activeSpeculativePromptLookup, true);
+  assert.ok(vkAttempts.at(-1).includes("ngram-cache"));
 });

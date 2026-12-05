@@ -296,6 +296,7 @@ class LlamaServerManager {
   }
 
   _handOff() {
+    this.cancelPrewarmPrompt();
     this.handoffUntil = Date.now() + HANDOFF_GRACE_MS;
     this.handoffs += 1;
   }
@@ -306,6 +307,7 @@ class LlamaServerManager {
       signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
       acquire: (modelPath) => {
         if (!this.ready || this.modelPath !== modelPath) throw cancelledError();
+        this.cancelPrewarmPrompt();
         this.inferenceReservations.add(controller);
       },
       release: () => this.inferenceReservations.delete(controller),
@@ -387,6 +389,8 @@ class LlamaServerManager {
 
       // A server that failed its health check has no answer left to protect.
       if (!this.process || !this.ready) break;
+
+      if (!options.prewarm) this.cancelPrewarmPrompt();
 
       // Restarting kills whatever the server is generating. The wait stays out
       // of startupPromise so the running model keeps serving meanwhile.
@@ -647,8 +651,12 @@ class LlamaServerManager {
               backend: "vulkan",
               name: "Vulkan (reduced context)",
               binary: binaryPaths.vulkan,
-              args: withOption(gpuArgs, "--ctx-size", BASELINE_CONTEXT_SIZE),
+              args: [
+                ...withOption(gpuArgs, "--ctx-size", BASELINE_CONTEXT_SIZE),
+                ...(!this.draftModelPath && this.speculativePromptLookup ? PROMPT_LOOKUP_ARGS : []),
+              ],
               mtp: false,
+              promptLookupOnly: !this.draftModelPath && this.speculativePromptLookup,
               contextSize: BASELINE_CONTEXT_SIZE,
               timeout: VULKAN_STARTUP_TIMEOUT_MS,
               attemptMsg: "Attempting Vulkan backend startup with a reduced context",
@@ -659,7 +667,7 @@ class LlamaServerManager {
         backend: "cpu",
         name: "CPU",
         binary: binaryPaths.cpu,
-        args: [...cpuArgs, ...draftArgs],
+        args: [...cpuArgs, ...withOption(draftArgs, "--n-gpu-layers-draft", 0)],
         mtp: hasDraft,
         timeout: STARTUP_TIMEOUT_MS,
         attemptMsg: "Starting with CPU backend",
@@ -694,7 +702,9 @@ class LlamaServerManager {
         );
         this.activeBackend = rung.backend;
         this.activeDraftModelPath = rung.mtp ? this.draftModelPath : null;
-        this.activeSpeculativePromptLookup = Boolean(rung.mtp && this.speculativePromptLookup);
+        this.activeSpeculativePromptLookup = Boolean(
+          (rung.mtp || rung.promptLookupOnly) && this.speculativePromptLookup
+        );
         // Without this the preflight would believe the full context is
         // available and send a prompt the server cannot take.
         this.activeContextSize = rung.contextSize ?? requestedContext;
@@ -1118,8 +1128,17 @@ class LlamaServerManager {
    * make a decision more precise, so a broken one must degrade to the estimate
    * and never fail the user's request.
    */
-  _requestJson(path, body = null, timeoutMs = PREFLIGHT_TIMEOUT_MS, onTimeout = null) {
+  _requestJson(
+    path,
+    body = null,
+    timeoutMs = PREFLIGHT_TIMEOUT_MS,
+    onTimeout = null,
+    { signal, onRequest } = {}
+  ) {
+    if (signal?.aborted) return Promise.resolve(null);
     return new Promise((resolve) => {
+      let settled = false;
+      let onAbort;
       const payload = body === null ? null : JSON.stringify(body);
       const req = http.request(
         {
@@ -1142,21 +1161,36 @@ class LlamaServerManager {
             data += chunk;
           });
           res.on("end", () => {
-            if (res.statusCode !== 200) return resolve(null);
+            if (res.statusCode !== 200) return finish(null);
             try {
-              resolve(JSON.parse(data));
+              finish(JSON.parse(data));
             } catch {
-              resolve(null);
+              finish(null);
             }
           });
         }
       );
 
-      req.on("error", () => resolve(null));
-      req.on("timeout", () => {
-        resolve(onTimeout);
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        onRequest?.(null, req);
+        resolve(value);
+      };
+
+      onAbort = () => {
         req.destroy();
+        finish(null);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+
+      req.on("error", () => finish(null));
+      req.on("timeout", () => {
+        req.destroy();
+        finish(onTimeout);
       });
+      onRequest?.(req, req);
       if (payload) req.write(payload);
       req.end();
     });
@@ -1189,12 +1223,24 @@ class LlamaServerManager {
     }
 
     assertLocalModelOperation(this);
-    const templated = await this._requestJson("/apply-template", payload);
+    const templated = await this._requestJson(
+      "/apply-template",
+      payload,
+      PREFLIGHT_TIMEOUT_MS,
+      null,
+      { signal: options.signal }
+    );
     if (typeof templated?.prompt !== "string") return null;
 
     assertLocalModelOperation(this);
     options.signal?.throwIfAborted();
-    const tokenized = await this._requestJson("/tokenize", { content: templated.prompt });
+    const tokenized = await this._requestJson(
+      "/tokenize",
+      { content: templated.prompt },
+      PREFLIGHT_TIMEOUT_MS,
+      null,
+      { signal: options.signal }
+    );
     return Array.isArray(tokenized?.tokens) ? tokenized.tokens.length : null;
   }
 
@@ -1219,6 +1265,7 @@ class LlamaServerManager {
     // the way here is never sent.
     if (options.signal?.aborted) throw cancelledError();
 
+    this.cancelPrewarmPrompt();
     this.clearIdleTimer();
 
     const requestBody = {
@@ -1365,7 +1412,7 @@ class LlamaServerManager {
     );
   }
 
-  _policyAllowedPrewarmPrompt(systemPrompt, signal) {
+  async _policyAllowedPrewarmPrompt(systemPrompt, signal) {
     if (
       !systemPrompt ||
       !this.ready ||
@@ -1373,83 +1420,46 @@ class LlamaServerManager {
       !this.modelPath ||
       signal?.aborted ||
       this.activeRequest ||
-      this.inferenceReservations.size > 0
+      this.inferenceReservations.size > 0 ||
+      (this.contextSize && systemPrompt.length > this.contextSize * 3)
     ) {
-      return Promise.resolve(false);
-    }
-    if (this.contextSize && systemPrompt.length > this.contextSize * 3) {
-      return Promise.resolve(false);
+      return false;
     }
 
     const promptKey = `${this.modelPath}\0${systemPrompt}`;
-    if (this.warmedPromptKey === promptKey) return Promise.resolve(true);
+    if (this.warmedPromptKey === promptKey) return true;
 
     this.cancelPrewarmPrompt();
 
-    const body = JSON.stringify({
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: "<transcript>\n" },
-      ],
-      temperature: 0,
-      max_tokens: 1,
-      stream: false,
-      cache_prompt: true,
-      chat_template_kwargs: { enable_thinking: false },
-    });
-
-    return new Promise((resolve) => {
-      let settled = false;
-      let onAbort;
-      const req = http.request(
-        {
-          hostname: "127.0.0.1",
-          port: this.port,
-          path: "/v1/chat/completions",
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Content-Length": Buffer.byteLength(body),
-          },
-          agent: this.httpAgent || undefined,
-          timeout: PREFLIGHT_TIMEOUT_MS,
+    const response = await this._requestJson(
+      "/v1/chat/completions",
+      {
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: "<transcript>\n" },
+        ],
+        temperature: 0,
+        max_tokens: 1,
+        stream: false,
+        cache_prompt: true,
+        chat_template_kwargs: { enable_thinking: false },
+      },
+      PREFLIGHT_TIMEOUT_MS,
+      null,
+      {
+        signal,
+        onRequest: (next, current) => {
+          if (next) this.prewarmRequest = next;
+          else if (this.prewarmRequest === current) this.prewarmRequest = null;
         },
-        (res) => {
-          res.resume();
-          res.on("end", () => {
-            const ok = res.statusCode === 200;
-            if (ok && this.ready && `${this.modelPath}\0${systemPrompt}` === promptKey) {
-              this.warmedPromptKey = promptKey;
-            }
-            finish(ok);
-          });
-        }
-      );
+      }
+    );
 
-      const finish = (ok) => {
-        if (settled) return;
-        settled = true;
-        signal?.removeEventListener("abort", onAbort);
-        if (this.prewarmRequest === req) this.prewarmRequest = null;
-        resolve(ok);
-      };
-
-      onAbort = () => {
-        req.destroy();
-        finish(false);
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-
-      req.on("error", () => finish(false));
-      req.on("timeout", () => {
-        req.destroy();
-        finish(false);
-      });
-
-      this.prewarmRequest = req;
-      req.write(body);
-      req.end();
-    });
+    const ok = Boolean(response);
+    if (ok && this.ready && `${this.modelPath}\0${systemPrompt}` === promptKey) {
+      this.warmedPromptKey = promptKey;
+    }
+    return ok;
   }
 
   async stop() {
