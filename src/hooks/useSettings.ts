@@ -7,6 +7,9 @@ import {
 } from "../stores/settingsStore";
 import logger from "../utils/logger";
 import { subscribeAgentNameChanges } from "../utils/agentName";
+import { getCleanupSystemPrompt } from "../config/prompts";
+import { getCleanupLanguageContext } from "../utils/chineseScript";
+import { getLlmDictionaryWords, type Snippet } from "../utils/snippets";
 import { useLocalStorage } from "./useLocalStorage";
 import type {
   ChineseScriptPreference,
@@ -14,7 +17,6 @@ import type {
   InferenceMode,
   SelfHostedType,
 } from "../types/electron";
-import type { Snippet } from "../utils/snippets";
 import type { SharedHintWords } from "../utils/sharedDictionaryHints";
 import {
   effectiveAudioRetentionDays,
@@ -245,6 +247,31 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   useEnterpriseIdentityStore(
     useShallow(() => selectLocalServerPrefs(useSettingsStore.getState(), policySnapshot))
   );
+  const localCleanupPrompt = useSettingsStore((state) => {
+    if (
+      !localServerPrefs.useCleanupModel ||
+      localServerPrefs.cleanupMode !== "local" ||
+      !localServerPrefs.cleanupModel
+    ) {
+      return undefined;
+    }
+    const sourceLanguage =
+      state.useDictationTranslation && state.translationTargetLanguage?.trim()
+        ? state.translationSourceLanguage
+        : state.preferredLanguage;
+    const { language, cleanupScript } = getCleanupLanguageContext(
+      sourceLanguage,
+      state.chineseScriptPreference
+    );
+    return getCleanupSystemPrompt(
+      state.agentName,
+      getLlmDictionaryWords(state, { includeTriggers: true }),
+      language,
+      state.uiLanguage || "en",
+      null,
+      cleanupScript
+    );
+  });
   const policySettled = isPolicySettled(policySnapshot);
   // A sign-out before the policy fetch starts leaves the policy idle, so only
   // the cleared account scope says this window's deferred sync can now apply.
@@ -273,6 +300,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
         model: model || undefined,
         language: preferredLanguage || undefined,
         ...localServerPrefs,
+        localCleanupPrompt,
         keepLocalModelLoaded,
         policySettled,
       })
@@ -291,6 +319,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
     cohereModel,
     preferredLanguage,
     localServerPrefs,
+    localCleanupPrompt,
     keepLocalModelLoaded,
     policySettled,
     signOuts,

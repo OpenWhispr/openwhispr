@@ -225,3 +225,105 @@ test("macOS Metal does not strip speculative flags on port conflict, cancellatio
     assert.equal(attempts, 1);
   }
 });
+
+test("draft-dflash pairs with ngram-cache when speculativePromptLookup is enabled", async () => {
+  const LlamaServerManager = loadLlamaServer();
+  const manager = new LlamaServerManager();
+  const tmpFile = path.join(os.tmpdir(), `ow-spec-dflash-${Date.now()}.gguf`);
+  fs.writeFileSync(tmpFile, "stub");
+
+  const spawnedArgs = [];
+  manager.getServerBinaryPaths = () => ({ default: "/bin/llama-server", cpu: "/bin/llama-server" });
+  manager.findAvailablePort = async () => 8221;
+  manager._buildEnv = () => ({});
+  manager._startWithBinary = async (_bin, args) => {
+    spawnedArgs.push(args);
+  };
+  manager.startHealthCheck = () => {};
+  manager.resetIdleTimer = () => {};
+
+  try {
+    await manager._doStart(tmpFile, {
+      draftModelPath: "/models/dflash.gguf",
+      draftSpecType: "draft-dflash",
+      speculativePromptLookup: true,
+    });
+    assert.equal(spawnedArgs.length, 1);
+    const specIdx = spawnedArgs[0].indexOf("--spec-type");
+    assert.notEqual(specIdx, -1);
+    assert.equal(spawnedArgs[0][specIdx + 1], "draft-dflash,ngram-cache");
+    assert.ok(spawnedArgs[0].includes("--n-gpu-layers-draft"));
+    assert.equal(manager.activeDraftModelPath, "/models/dflash.gguf");
+    assert.equal(manager.activeSpeculativePromptLookup, true);
+  } finally {
+    manager._resetHttpState();
+    fs.unlinkSync(tmpFile);
+  }
+});
+
+test("prewarmPrompt populates KV prefix once, re-warms after prompt change, and aborts cleanly", async () => {
+  const http = require("http");
+  const LlamaServerManager = loadLlamaServer();
+  const requests = [];
+  let holdNext = false;
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk;
+    });
+    req.on("end", () => {
+      requests.push(JSON.parse(body));
+      if (holdNext) return;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          choices: [{ finish_reason: "stop", message: { content: "ok" } }],
+        })
+      );
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+  const manager = new LlamaServerManager();
+  manager.ready = true;
+  manager.process = {};
+  manager.modelPath = "/models/qwen.gguf";
+  manager.port = server.address().port;
+  manager.httpAgent = new http.Agent({ keepAlive: true, maxSockets: 4 });
+
+  try {
+    assert.equal(await manager.prewarmPrompt("Cleanup prompt A"), true);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].cache_prompt, true);
+    assert.equal(requests[0].max_tokens, 1);
+    assert.equal(requests[0].messages[1].content, "<transcript>\n");
+
+    // Duplicate pre-warm for identical model + system prompt skips HTTP round-trip
+    assert.equal(await manager.prewarmPrompt("Cleanup prompt A"), true);
+    assert.equal(requests.length, 1);
+
+    // Foreground inference with a different system prompt updates warmedPromptKey
+    await manager.inference([
+      { role: "system", content: "Selection edit prompt" },
+      { role: "user", content: "Make this shorter" },
+    ]);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].cache_prompt, true);
+
+    // Next recording re-warms Cleanup prompt A since slot now holds Selection edit prompt
+    assert.equal(await manager.prewarmPrompt("Cleanup prompt A"), true);
+    assert.equal(requests.length, 3);
+
+    // Aborted signal cancels in-flight pre-warm cleanly
+    holdNext = true;
+    const ac = new AbortController();
+    const pending = manager.prewarmPrompt("Cleanup prompt B", ac.signal);
+    setTimeout(() => ac.abort(), 20);
+    assert.equal(await pending, false);
+  } finally {
+    manager._resetHttpState();
+    manager.clearIdleTimer();
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
