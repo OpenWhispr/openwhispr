@@ -1234,6 +1234,7 @@ export default function ControlPanel({
       <UpgradePrompt
         open={showUpgradePrompt}
         onOpenChange={setShowUpgradePrompt}
+        onViewPlans={() => openSettings("plansBilling")}
         wordsUsed={limitData?.wordsUsed}
         limit={limitData?.limit}
       />

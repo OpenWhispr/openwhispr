@@ -152,14 +152,25 @@
   },
   "upgradePrompt": {
     "paymentFailed": "我们无法处理你的付款",
-    "weeklyLimit": "你已达到本周的云端使用上限",
+    "weeklyLimit": "你已用完本周的免费字数",
     "pastDueDescription": "你目前使用的是免费版——别担心，每周仍有 {{limit}} 个词的额度。\n更新支付方式即可恢复无限制的 Pro 版。",
-    "limitDescription": "已使用 {{used}} / {{limit}} 个词。\n你的转录已保存并粘贴。",
+    "limitDescription": "你上一次的听写已保存并粘贴。升级即可继续使用云端听写。",
     "updatePayment": "更新支付方式",
-    "updatePaymentDescription": "恢复无限制的 Pro 版转录。",
     "upgradeToPro": "升级到 Pro",
-    "upgradeDescription": "无限转录，每月最低 $8 起。",
-    "rollingWeeklyLimit": "滚动周限额"
+    "rollingWeeklyLimit": "滚动周限额",
+    "notNow": "暂不",
+    "twoMonthsFree": "免费 2 个月",
+    "plans": {
+      "pro": "无限云端听写，每月 20 小时云端会议",
+      "business": "无限会议转录、工作区角色与优先支持"
+    },
+    "summary": {
+      "fullYear": "{{plan}}，12 个月 × {{price}}",
+      "dueToday": "今日应付"
+    },
+    "renewsYearly": "按年自动续订。可随时取消。付款将在浏览器中打开。",
+    "renewsMonthly": "按月自动续订。可随时取消。付款将在浏览器中打开。",
+    "businessNote": "Business 按工作区席位计费，你将在{{section}}中设置。"
   },
   "windowControls": {
     "minimize": "最小化",

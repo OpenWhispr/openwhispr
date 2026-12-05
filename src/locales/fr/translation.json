@@ -152,14 +152,25 @@
   },
   "upgradePrompt": {
     "paymentFailed": "Nous n'avons pas pu traiter votre paiement",
-    "weeklyLimit": "Vous avez atteint votre limite cloud hebdomadaire",
+    "weeklyLimit": "Vous avez utilisé les mots gratuits de cette semaine",
     "pastDueDescription": "Vous êtes temporairement sur le plan gratuit — pas de souci, vous avez encore {{limit}} mots par semaine.\nMettez à jour votre moyen de paiement pour revenir à Pro illimité.",
-    "limitDescription": "{{used}} de {{limit}} mots utilisés.\nVotre transcription a été sauvegardée et collée.",
+    "limitDescription": "Votre dernière dictée a été enregistrée et collée. Passez à un forfait payant pour continuer à dicter dans le cloud.",
     "updatePayment": "Mettre à jour le moyen de paiement",
-    "updatePaymentDescription": "Retrouvez les transcriptions Pro illimitées.",
     "upgradeToPro": "Passer à Pro",
-    "upgradeDescription": "Transcriptions illimitées à partir de $8/mois.",
-    "rollingWeeklyLimit": "Limite hebdomadaire glissante"
+    "rollingWeeklyLimit": "Limite hebdomadaire glissante",
+    "notNow": "Plus tard",
+    "twoMonthsFree": "2 mois offerts",
+    "plans": {
+      "pro": "Dictée cloud illimitée, 20 heures de réunions cloud par mois",
+      "business": "Transcription des réunions illimitée, rôles de l'espace de travail et support prioritaire"
+    },
+    "summary": {
+      "fullYear": "{{plan}}, 12 mois à {{price}}",
+      "dueToday": "À payer aujourd'hui"
+    },
+    "renewsYearly": "Renouvellement annuel. Résiliable à tout moment. Le paiement s'ouvre dans votre navigateur.",
+    "renewsMonthly": "Renouvellement mensuel. Résiliable à tout moment. Le paiement s'ouvre dans votre navigateur.",
+    "businessNote": "Business est facturé par utilisateur pour votre espace de travail. Vous le configurerez dans {{section}}."
   },
   "windowControls": {
     "minimize": "Réduire",

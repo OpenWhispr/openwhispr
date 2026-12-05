@@ -26,6 +26,7 @@ import type {
   WorkspacePlanAction,
 } from "../../../lib/workspaceBilling";
 import { PillButton, PlanName } from "./BillingUi";
+import { planPriceLine } from "./billingFormat";
 
 type IconComponent = ComponentType<{ className?: string }>;
 
@@ -186,12 +187,8 @@ export function PlansGrid({
   const shown = new Set<PlanCardId>(cards);
   const showsPro = shown.has("pro") && pro !== undefined;
 
-  const proPrice = yearly
-    ? t(`${PLANS}.pricePerMonthYearly`, { price: t(`${PRICING}.pro.annualEquivalent`) })
-    : t(`${PLANS}.pricePerMonth`, { price: t(`${PRICING}.pro.monthlyPrice`) });
-  const businessPrice = yearly
-    ? t(`${PLANS}.pricePerSeatYearly`, { price: t(`${PRICING}.business.annualEquivalent`) })
-    : t(`${PLANS}.pricePerSeat`, { price: t(`${PRICING}.business.monthlyPrice`) });
+  const proPrice = planPriceLine(t, "pro", yearly);
+  const businessPrice = planPriceLine(t, "business", yearly);
 
   const proActions = !pro ? null : pro.kind === "subscribe" ? (
     <PillButton variant="primary" busy={pro.busy} onClick={pro.onClick} className={CARD_BUTTON}>

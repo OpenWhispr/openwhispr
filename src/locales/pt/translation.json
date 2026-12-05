@@ -3694,14 +3694,25 @@
   },
   "upgradePrompt": {
     "paymentFailed": "Não foi possível processar seu pagamento",
-    "weeklyLimit": "Você atingiu seu limite semanal da nuvem",
+    "weeklyLimit": "Você usou as palavras gratuitas desta semana",
     "pastDueDescription": "Você está no plano gratuito por enquanto — sem problemas, você ainda tem {{limit}} palavras por semana.\nAtualize sua forma de pagamento para voltar ao Pro ilimitado.",
-    "limitDescription": "{{used}} de {{limit}} palavras usadas.\nSua transcrição foi salva e colada.",
+    "limitDescription": "Seu último ditado foi salvo e colado. Faça upgrade para continuar ditando na nuvem.",
     "updatePayment": "Atualizar forma de pagamento",
-    "updatePaymentDescription": "Volte às transcrições ilimitadas do Pro.",
     "upgradeToPro": "Fazer upgrade para Pro",
-    "upgradeDescription": "Transcrições ilimitadas a partir de apenas $8/mês.",
-    "rollingWeeklyLimit": "Limite semanal contínuo"
+    "rollingWeeklyLimit": "Limite semanal contínuo",
+    "notNow": "Agora não",
+    "twoMonthsFree": "2 meses grátis",
+    "plans": {
+      "pro": "Ditado na nuvem ilimitado, 20 horas de reuniões na nuvem por mês",
+      "business": "Transcrição de reuniões ilimitada, funções do espaço de trabalho e suporte prioritário"
+    },
+    "summary": {
+      "fullYear": "{{plan}}, 12 meses a {{price}}",
+      "dueToday": "Total hoje"
+    },
+    "renewsYearly": "Renova anualmente. Cancele quando quiser. O pagamento abre no seu navegador.",
+    "renewsMonthly": "Renova mensalmente. Cancele quando quiser. O pagamento abre no seu navegador.",
+    "businessNote": "O Business é cobrado por usuário no seu espaço de trabalho. Você vai configurá-lo em {{section}}."
   },
   "windowControls": {
     "minimize": "Minimizar",

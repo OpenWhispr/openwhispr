@@ -152,14 +152,25 @@
   },
   "upgradePrompt": {
     "paymentFailed": "Non siamo riusciti a elaborare il pagamento",
-    "weeklyLimit": "Hai raggiunto il limite cloud settimanale",
+    "weeklyLimit": "Hai usato le parole gratuite di questa settimana",
     "pastDueDescription": "Sei nel piano gratuito per ora — nessun problema, hai ancora {{limit}} parole a settimana.\nAggiorna il metodo di pagamento per tornare a Pro illimitato.",
-    "limitDescription": "{{used}} di {{limit}} parole utilizzate.\nLa trascrizione è stata salvata e incollata.",
+    "limitDescription": "La tua ultima dettatura è stata salvata e incollata. Passa a un piano a pagamento per continuare a dettare nel cloud.",
     "updatePayment": "Aggiorna metodo di pagamento",
-    "updatePaymentDescription": "Torna alle trascrizioni Pro illimitate.",
     "upgradeToPro": "Passa a Pro",
-    "upgradeDescription": "Trascrizioni illimitate a partire da soli $8/mese.",
-    "rollingWeeklyLimit": "Limite settimanale progressivo"
+    "rollingWeeklyLimit": "Limite settimanale progressivo",
+    "notNow": "Non ora",
+    "twoMonthsFree": "2 mesi gratis",
+    "plans": {
+      "pro": "Dettatura cloud illimitata, 20 ore di riunioni cloud al mese",
+      "business": "Trascrizione delle riunioni illimitata, ruoli dell'area di lavoro e supporto prioritario"
+    },
+    "summary": {
+      "fullYear": "{{plan}}, 12 mesi a {{price}}",
+      "dueToday": "Da pagare oggi"
+    },
+    "renewsYearly": "Si rinnova ogni anno. Puoi annullare in qualsiasi momento. Il pagamento si apre nel browser.",
+    "renewsMonthly": "Si rinnova ogni mese. Puoi annullare in qualsiasi momento. Il pagamento si apre nel browser.",
+    "businessNote": "Business si paga per utente nella tua area di lavoro. Lo configurerai in {{section}}."
   },
   "windowControls": {
     "minimize": "Riduci a icona",

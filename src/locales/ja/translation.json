@@ -152,14 +152,25 @@
   },
   "upgradePrompt": {
     "paymentFailed": "お支払いを処理できませんでした",
-    "weeklyLimit": "週間のクラウド上限に達しました",
+    "weeklyLimit": "今週の無料ワードを使い切りました",
     "pastDueDescription": "現在は無料プランをご利用中です。ご安心ください、週 {{limit}} ワードまで引き続きご利用いただけます。\nお支払い方法を更新して、無制限の Pro に戻しましょう。",
-    "limitDescription": "{{used}} / {{limit}} ワード使用済み。\n文字起こしは保存・貼り付けされました。",
+    "limitDescription": "直前のディクテーションは保存・貼り付けされました。クラウドでディクテーションを続けるにはアップグレードしてください。",
     "updatePayment": "お支払い方法を更新",
-    "updatePaymentDescription": "無制限の Pro 文字起こしに戻りましょう。",
     "upgradeToPro": "Pro にアップグレード",
-    "upgradeDescription": "月額 $8 から無制限の文字起こしを。",
-    "rollingWeeklyLimit": "週間利用上限（ローリング）"
+    "rollingWeeklyLimit": "週間利用上限（ローリング）",
+    "notNow": "あとで",
+    "twoMonthsFree": "2か月分無料",
+    "plans": {
+      "pro": "クラウドディクテーション無制限、クラウド会議 月20時間",
+      "business": "会議の文字起こし無制限、ワークスペースのロール、優先サポート"
+    },
+    "summary": {
+      "fullYear": "{{plan}}、{{price}} × 12か月",
+      "dueToday": "本日のお支払い"
+    },
+    "renewsYearly": "毎年自動更新されます。いつでも解約できます。お支払いはブラウザで開きます。",
+    "renewsMonthly": "毎月自動更新されます。いつでも解約できます。お支払いはブラウザで開きます。",
+    "businessNote": "Business はワークスペースのシート単位で課金されます。{{section}} で設定します。"
   },
   "windowControls": {
     "minimize": "最小化",
