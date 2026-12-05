@@ -65,6 +65,18 @@ function withOption(args, option, value) {
   return copy;
 }
 
+function resolveDraftSpecType(options) {
+  if (!options?.draftModelPath) return null;
+  return options.draftSpecType === "draft-dflash" ? "draft-dflash" : "draft-mtp";
+}
+
+function resolveSpeculativePromptLookup(options, draftSpecType) {
+  return Boolean(
+    options?.speculativePromptLookup &&
+    (!options?.draftModelPath || draftSpecType === "draft-dflash")
+  );
+}
+
 // Whether a server started with `server`'s settings can take `request` without
 // a restart: the same model and drafter, and a context at least as large. The context
 // only grows, so a short request never shrinks a window a long one opened.
@@ -72,6 +84,7 @@ function servesRequest(server, request) {
   return (
     server.modelPath === request.modelPath &&
     server.draftModelPath === request.draftModelPath &&
+    resolveDraftSpecType(server) === resolveDraftSpecType(request) &&
     Boolean(server.speculativePromptLookup) === Boolean(request.speculativePromptLookup) &&
     request.contextSize <= (server.contextSize || 0)
   );
@@ -134,12 +147,16 @@ class LlamaServerManager {
     this.port = null;
     this.ready = false;
     this.activeRequest = null;
+    this.prewarmRequest = null;
+    this.httpAgent = null;
+    this.warmedPromptKey = null;
     // Prompt measurement happens before the request is visible in /slots.
     this.inferenceReservations = new Set();
     this.modelPath = null;
     // draftModelPath is the REQUESTED drafter (stable across identical requests, drives
     // the start() restart check); activeDraftModelPath is the one that actually loaded.
     this.draftModelPath = null;
+    this.draftSpecType = null;
     this.activeDraftModelPath = null;
     this.speculativePromptLookup = false;
     this.activeSpeculativePromptLookup = false;
@@ -308,12 +325,14 @@ class LlamaServerManager {
   async _policyAllowedStart(modelPath, options = {}) {
     if (this.stopPromise) await this.stopPromise;
 
+    const draftSpecType = resolveDraftSpecType(options);
     const request = {
       modelPath,
       // A change in drafter or prompt-lookup mode for the same model must still
       // restart the server so the new speculative-decoding flags take effect.
       draftModelPath: options.draftModelPath || null,
-      speculativePromptLookup: Boolean(options.speculativePromptLookup && !options.draftModelPath),
+      draftSpecType,
+      speculativePromptLookup: resolveSpeculativePromptLookup(options, draftSpecType),
       contextSize: options.contextSize || DEFAULT_CONTEXT_SIZE,
     };
 
@@ -402,6 +421,7 @@ class LlamaServerManager {
         // start; record what loaded, not what was asked for.
         this.contextSize = this.activeContextSize ?? request.contextSize;
         this.draftModelPath = request.draftModelPath;
+        this.draftSpecType = request.draftSpecType;
         this.speculativePromptLookup = request.speculativePromptLookup;
         if (!request.preemption) this._handOff();
       } catch (error) {
@@ -487,6 +507,7 @@ class LlamaServerManager {
     if (Object.keys(binaryPaths).length === 0) throw new Error("llama-server binary not found");
     if (!fs.existsSync(modelPath)) throw new Error(`Model file not found: ${modelPath}`);
 
+    this._resetHttpState();
     const generation = this.stopGeneration;
     const port = await this.findAvailablePort();
     if (this.stopGeneration !== generation) throw cancelledError();
@@ -495,8 +516,9 @@ class LlamaServerManager {
     // Store the REQUESTED drafter so start() compares against a stable value across
     // identical requests; activeDraftModelPath tracks what actually loaded (see ctor).
     this.draftModelPath = options.draftModelPath || null;
+    this.draftSpecType = resolveDraftSpecType(options);
     this.activeDraftModelPath = null;
-    this.speculativePromptLookup = Boolean(options.speculativePromptLookup && !this.draftModelPath);
+    this.speculativePromptLookup = resolveSpeculativePromptLookup(options, this.draftSpecType);
     this.activeSpeculativePromptLookup = false;
 
     this.activeContextSize = options.contextSize || DEFAULT_CONTEXT_SIZE;
@@ -505,14 +527,25 @@ class LlamaServerManager {
     // Speculative flags stay separate from baseArgs so the fallback path can
     // retry without them when an older binary rejects --spec-type at parse time.
     const specArgs = options.draftModelPath
-      ? [
-          "--model-draft",
-          options.draftModelPath,
-          "--spec-type",
-          "draft-mtp",
-          "--spec-draft-n-max",
-          "3",
-        ]
+      ? this.draftSpecType === "draft-dflash"
+        ? [
+            "--model-draft",
+            options.draftModelPath,
+            "--n-gpu-layers-draft",
+            String(options.gpuLayers ?? 99),
+            "--spec-type",
+            this.speculativePromptLookup ? "draft-dflash,ngram-cache" : "draft-dflash",
+            "--spec-draft-n-max",
+            "16",
+          ]
+        : [
+            "--model-draft",
+            options.draftModelPath,
+            "--spec-type",
+            "draft-mtp",
+            "--spec-draft-n-max",
+            "3",
+          ]
       : this.speculativePromptLookup
         ? PROMPT_LOOKUP_ARGS
         : [];
@@ -560,6 +593,7 @@ class LlamaServerManager {
       await this._startWithGpuFallback(binaryPaths, baseArgs, options, specArgs);
     }
 
+    this.httpAgent = new http.Agent({ keepAlive: true, maxSockets: 8 });
     this.startHealthCheck();
     this.resetIdleTimer();
     debugLogger.info("llama-server started successfully", {
@@ -785,6 +819,7 @@ class LlamaServerManager {
         // spawned; losing that one's handle would orphan it.
         if (this.process && this.process !== child) return;
         this._cancelReservedInferences();
+        this._resetHttpState();
         this.ready = false;
         this.process = null;
         this.stopHealthCheck();
@@ -883,7 +918,15 @@ class LlamaServerManager {
     });
   }
 
+  _resetHttpState() {
+    this.cancelPrewarmPrompt();
+    this.httpAgent?.destroy();
+    this.httpAgent = null;
+    this.warmedPromptKey = null;
+  }
+
   async _killCurrentProcess() {
+    this._resetHttpState();
     if (!this.process) return;
 
     this.stopHealthCheck();
@@ -1090,6 +1133,7 @@ class LlamaServerManager {
                 "Content-Length": Buffer.byteLength(payload),
               }
             : {},
+          agent: this.httpAgent || undefined,
           timeout: timeoutMs,
         },
         (res) => {
@@ -1182,6 +1226,7 @@ class LlamaServerManager {
       temperature: options.temperature ?? 0.7,
       max_tokens: options.max_tokens ?? 512,
       stream: false,
+      cache_prompt: options.cachePrompt ?? true,
     };
     if (options.responseFormat) requestBody.response_format = options.responseFormat;
 
@@ -1193,6 +1238,8 @@ class LlamaServerManager {
     }
 
     const body = JSON.stringify(requestBody);
+    const systemContent = messages?.[0]?.role === "system" ? messages[0].content : "";
+    const modelPathAtSend = this.modelPath;
 
     let req;
     return new Promise((resolve, reject) => {
@@ -1208,6 +1255,7 @@ class LlamaServerManager {
             "Content-Type": "application/json",
             "Content-Length": Buffer.byteLength(body),
           },
+          agent: this.httpAgent || undefined,
           timeout: 300000,
         },
         (res) => {
@@ -1224,6 +1272,10 @@ class LlamaServerManager {
             if (res.statusCode !== 200) {
               reject(buildResponseError(res.statusCode, data));
               return;
+            }
+
+            if (modelPathAtSend && this.modelPath === modelPathAtSend) {
+              this.warmedPromptKey = systemContent ? `${modelPathAtSend}\0${systemContent}` : null;
             }
 
             try {
@@ -1293,6 +1345,113 @@ class LlamaServerManager {
     this.activeRequest?.destroy(new Error("cancelled"));
   }
 
+  cancelPrewarmPrompt() {
+    if (this.prewarmRequest) {
+      this.prewarmRequest.destroy();
+      this.prewarmRequest = null;
+    }
+  }
+
+  // Evaluate the cleanup system prompt + opening <transcript> tag into llama-server's
+  // KV cache while the user is still speaking, so post-STT cleanup skips prefix prefill.
+  async prewarmPrompt(systemPrompt, signal) {
+    if (!this.ready || !this.process || !systemPrompt || signal?.aborted) return false;
+    return runLocalModelOperation(
+      this,
+      "llm",
+      this.localModelIdForPath?.(this.modelPath),
+      () => this._policyAllowedPrewarmPrompt(systemPrompt, localModelOperationSignal(this, signal)),
+      { memoryOnly: true, onAbort: () => this.cancelPrewarmPrompt() }
+    );
+  }
+
+  _policyAllowedPrewarmPrompt(systemPrompt, signal) {
+    if (
+      !systemPrompt ||
+      !this.ready ||
+      !this.process ||
+      !this.modelPath ||
+      signal?.aborted ||
+      this.activeRequest ||
+      this.inferenceReservations.size > 0
+    ) {
+      return Promise.resolve(false);
+    }
+    if (this.contextSize && systemPrompt.length > this.contextSize * 3) {
+      return Promise.resolve(false);
+    }
+
+    const promptKey = `${this.modelPath}\0${systemPrompt}`;
+    if (this.warmedPromptKey === promptKey) return Promise.resolve(true);
+
+    this.cancelPrewarmPrompt();
+
+    const body = JSON.stringify({
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: "<transcript>\n" },
+      ],
+      temperature: 0,
+      max_tokens: 1,
+      stream: false,
+      cache_prompt: true,
+      chat_template_kwargs: { enable_thinking: false },
+    });
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let onAbort;
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port: this.port,
+          path: "/v1/chat/completions",
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": Buffer.byteLength(body),
+          },
+          agent: this.httpAgent || undefined,
+          timeout: PREFLIGHT_TIMEOUT_MS,
+        },
+        (res) => {
+          res.resume();
+          res.on("end", () => {
+            const ok = res.statusCode === 200;
+            if (ok && this.ready && `${this.modelPath}\0${systemPrompt}` === promptKey) {
+              this.warmedPromptKey = promptKey;
+            }
+            finish(ok);
+          });
+        }
+      );
+
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        if (this.prewarmRequest === req) this.prewarmRequest = null;
+        resolve(ok);
+      };
+
+      onAbort = () => {
+        req.destroy();
+        finish(false);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+
+      req.on("error", () => finish(false));
+      req.on("timeout", () => {
+        req.destroy();
+        finish(false);
+      });
+
+      this.prewarmRequest = req;
+      req.write(body);
+      req.end();
+    });
+  }
+
   async stop() {
     this.stopGeneration++;
     if (this.stopPromise) return this.stopPromise;
@@ -1307,6 +1466,7 @@ class LlamaServerManager {
   async _stop() {
     this.ready = false;
     this._cancelReservedInferences();
+    this._resetHttpState();
     this.cancelDeferredStop();
     this.clearIdleTimer();
     this.stopHealthCheck();
@@ -1344,11 +1504,13 @@ class LlamaServerManager {
       debugLogger.error("Error stopping llama-server", { error: error.message });
     }
 
+    this._resetHttpState();
     this.process = null;
     this.ready = false;
     this.port = null;
     this.modelPath = null;
     this.draftModelPath = null;
+    this.draftSpecType = null;
     this.activeDraftModelPath = null;
     this.speculativePromptLookup = false;
     this.activeSpeculativePromptLookup = false;
