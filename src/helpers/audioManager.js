@@ -369,6 +369,17 @@ function getEffectiveRetentionPreferences() {
   };
 }
 
+// A refusal at the weekly Cloud limit says whether History keeps its recording,
+// which a retry there can transcribe once the limit is lifted.
+function limitRefusalReport(report, keepsRecording) {
+  if (report?.code !== "LIMIT_REACHED") return report;
+  const { dataRetentionEnabled, audioRetentionDays } = getEffectiveRetentionPreferences();
+  return {
+    ...report,
+    recordingKept: keepsRecording && dataRetentionEnabled && audioRetentionDays > 0,
+  };
+}
+
 // Insights sync is opt-in, so nothing analytics-only may ride along on a cloud
 // request until the user has enabled it. History retention gates it too: the
 // local write below the same gate is skipped, and the cloud must not keep rows
@@ -2813,8 +2824,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
       const outcome = transcriptionFailureOutcome(error);
       noAudioDetected = outcome.noAudio;
-      if (outcome.report) this.onError?.(outcome.report);
-      if (outcome.keepAudio && this.lastAudioBlob) {
+      const keepsRecording = outcome.keepAudio && Boolean(this.lastAudioBlob);
+      if (outcome.report) this.onError?.(limitRefusalReport(outcome.report, keepsRecording));
+      if (keepsRecording) {
         pipeline.resultHandled = this.saveFailedTranscription(
           error.message,
           error.code || null,
@@ -6532,9 +6544,6 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       } else if (error.code === "NETWORK_ERROR") {
         errorTitle = "streaming.errors.cloudUnreachable.title";
         errorDescription = error.messageKey || "streaming.errors.cloudUnreachable.generic";
-      } else if (error.code === "LIMIT_REACHED") {
-        // Titled by getRecordingErrorTitle, like the batch upload's limit error.
-        errorDescription = error.message;
       }
 
       if (providerName === "sarvam" && isSarvamAccountFailure(error) && this.recordingStartTime) {
@@ -7199,7 +7208,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         );
         finalText = "";
         const outcome = transcriptionFailureOutcome(error);
-        failureReport = outcome.report;
+        failureReport = limitRefusalReport(
+          outcome.report,
+          outcome.keepAudio && Boolean(this.lastAudioBlob)
+        );
         if (outcome.keepAudio) {
           // error.transcript is Cloud's re-transcription, never Orukeet's text.
           delivery.resultHandled = this.saveFailedTranscription(
@@ -7464,7 +7476,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       // A transcript the fallback produced before a later step failed is
       // reported and kept like the batch pipeline's.
       if (!failoverReason && outcome.report && !error.transcript) return;
-      failureReport = outcome.report;
+      failureReport = limitRefusalReport(
+        outcome.report,
+        outcome.keepAudio && fallbackBlob?.size > 0
+      );
       if (error.code === "AUTH_CONTEXT_CHANGED") this.lastAudioBlob = null;
       else if (outcome.keepAudio && fallbackBlob?.size) {
         delivery.resultHandled = this.saveFailedTranscription(
