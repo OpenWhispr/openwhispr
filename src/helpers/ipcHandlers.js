@@ -13544,6 +13544,7 @@ class IPCHandlers {
       const canNotify = () =>
         !event.sender.isDestroyed?.() && (!ownsCallbacks || this._dictationStreaming === streaming);
       if (streaming instanceof OrukeetStreaming) {
+        streaming.onClose?.();
         const ownerGone = () => {
           streaming.disconnect().catch(() => {});
           if (this._dictationStreaming === streaming) this._dictationStreaming = null;
@@ -14860,6 +14861,8 @@ class IPCHandlers {
           this._dictationStreaming.connectionKey !== dictationConnectionKey(options)
         ) {
           await connectDictationStreaming(event, options, capture);
+        } else {
+          setupDictationCallbacks(this._dictationStreaming, event, capture);
         }
         if (capture) capture.controller.signal.throwIfAborted();
         ownProductStream(capture ? capture.streaming : this._dictationStreaming);
