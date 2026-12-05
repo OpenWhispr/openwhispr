@@ -865,3 +865,83 @@ test("regional gateway validates URL allowlist, sends auth subprotocol, and awai
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("gateway inline cleanup resolves turn wait immediately when >=3 noise frames reopened a settled turn", async () => {
+  const server = new WebSocketServer({
+    host: "127.0.0.1",
+    port: 0,
+    handleProtocols: (protocols) =>
+      protocols.has(GEMINI_GATEWAY_PROTOCOL) ? GEMINI_GATEWAY_PROTOCOL : false,
+  });
+  await new Promise((resolve) => server.once("listening", resolve));
+  server.on("connection", (socket) => {
+    let sentInitialTurn = false;
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (msg.realtimeInput?.audio && !sentInitialTurn) {
+        sentInitialTurn = true;
+        socket.send(
+          JSON.stringify({
+            serverContent: { inputTranscription: { text: "settled before noise" } },
+          })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+        return;
+      }
+      if (msg.realtimeInput?.audioStreamEnd) {
+        // Gateway TURN_SETTLE_TIMEOUT_MS dispatches cleanup directly without a second generationComplete.
+        setTimeout(() => {
+          socket.send(
+            JSON.stringify({
+              serverContent: {
+                cleanup: {
+                  status: "complete",
+                  text: "Settled before noise.",
+                  model: "gemma-4-31b",
+                  processingMs: 35,
+                },
+              },
+            })
+          );
+        }, 60);
+      }
+    });
+  });
+
+  const gatewayUrl = `ws://127.0.0.1:${server.address().port}/v1/gemini/live`;
+  const streaming = new GeminiLiveStreaming();
+  try {
+    await streaming.connect({
+      mode: "openwhispr",
+      token: "gw_signed_session_token_reopen",
+      websocketUrl: gatewayUrl,
+      expectCleanup: true,
+    });
+    streaming.sendAudio(Buffer.alloc(1600, 1));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(streaming._turnEnded, true);
+
+    // >=3 loud frames of trailing room noise clear _reopenedWithoutPartial without new speech.
+    streaming.sendAudio(LOUD_FRAME);
+    streaming.sendAudio(LOUD_FRAME);
+    streaming.sendAudio(LOUD_FRAME);
+    assert.equal(streaming._turnEnded, false);
+    assert.equal(streaming._reopenedWithoutPartial, false);
+
+    const start = Date.now();
+    const finalized = await streaming.finalizeAndWait();
+    const elapsed = Date.now() - start;
+
+    assert.ok(elapsed < 500, `expected cleanup to end turn wait (<500ms), got ${elapsed}ms`);
+    assert.equal(finalized.text, "settled before noise");
+    assert.equal(finalized.cleanup?.status, "complete");
+    assert.equal(finalized.cleanup?.text, "Settled before noise.");
+  } finally {
+    streaming.cleanup();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
