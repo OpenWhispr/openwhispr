@@ -401,9 +401,22 @@ class GeminiLiveStreaming {
         this.currentModel = serverContent.asrMetadata.model.trim();
       }
 
+      // Gateway inline cleanup only dispatches after audioStreamEnd + turn settlement;
+      // if >=3 frames of trailing room noise reopened _turnEnded without a second
+      // generationComplete, cleanup arrival proves the server has finished settling.
       if (serverContent.cleanup && typeof serverContent.cleanup === "object") {
+        if (this._audioStreamEndSentAt !== null && this._asrFinalMs === null) {
+          const cleanupMs = Number.isFinite(serverContent.cleanup.processingMs)
+            ? Math.max(0, serverContent.cleanup.processingMs)
+            : 0;
+          this._asrFinalMs = Math.max(0, this._now() - this._audioStreamEndSentAt - cleanupMs);
+        }
         this._gatewayCleanupResult = serverContent.cleanup;
+        this._hasCompletedTurn = true;
+        this._reopenedWithoutPartial = false;
+        this._reopenedLoudFrames = 0;
         this._resolveGatewayCleanup();
+        this._resolveTurnEnd();
       }
 
       // The server closes a turn on trailing silence, often before the hotkey is
