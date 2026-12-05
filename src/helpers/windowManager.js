@@ -1103,6 +1103,12 @@ class WindowManager {
   }
 
   sendToggleDictation() {
+    // The assistant owns the microphone while it records, and the dictation hotkey ends
+    // that take like the assistant hotkey does (3370), rather than being dropped.
+    if (this.agentWindow?.isRecording()) {
+      this.agentWindow.handleHotkey();
+      return;
+    }
     this._sendDictationToggle("toggle-dictation", "dictation");
   }
 
