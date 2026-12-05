@@ -8456,7 +8456,10 @@ class IPCHandlers {
       // llama-server; signed out, the policy never loads.
       if (prefs.policySettled || !this._hasActiveAccountScope()) {
         const localServer = resolveLocalServerNeeds(prefs);
-        this.dictationCleanupPrewarm.setModel(localServer.cleanup);
+        this.dictationCleanupPrewarm.setModel(
+          localServer.cleanup,
+          localServer.cleanup ? prefs.localCleanupPrompt : undefined
+        );
 
         if (localServer.cleanup) {
           setVars.CLEANUP_PROVIDER = "local";
