@@ -1010,7 +1010,8 @@
       "errorActions": {
         "viewTranscript": "Ver transcrição",
         "openSoundSettings": "Configurações de som",
-        "soundSettingsFailed": "Falha ao abrir"
+        "soundSettingsFailed": "Falha ao abrir",
+        "upgrade": "Fazer upgrade"
       },
       "noAudio": {
         "title": "Não conseguimos entender",

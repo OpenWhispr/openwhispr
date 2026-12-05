@@ -1038,7 +1038,8 @@
       "errorActions": {
         "viewTranscript": "查看轉錄",
         "openSoundSettings": "聲音設定",
-        "soundSettingsFailed": "無法開啟設定"
+        "soundSettingsFailed": "無法開啟設定",
+        "upgrade": "升級"
       },
       "noAudio": {
         "title": "我們沒聽清楚",

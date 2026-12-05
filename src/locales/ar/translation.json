@@ -23,7 +23,8 @@
       "errorActions": {
         "viewTranscript": "عرض النص المفرَّغ",
         "openSoundSettings": "إعدادات الصوت",
-        "soundSettingsFailed": "تعذّر فتح الإعدادات"
+        "soundSettingsFailed": "تعذّر فتح الإعدادات",
+        "upgrade": "ترقية"
       },
       "noAudio": {
         "title": "لم نتمكن من التقاط الصوت",

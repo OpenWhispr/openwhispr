@@ -1038,7 +1038,8 @@
       "errorActions": {
         "viewTranscript": "Voir la transcription",
         "openSoundSettings": "Paramètres de son",
-        "soundSettingsFailed": "Échec de l’ouverture"
+        "soundSettingsFailed": "Échec de l’ouverture",
+        "upgrade": "Passer au supérieur"
       },
       "noAudio": {
         "title": "Nous n’avons pas compris",

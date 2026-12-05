@@ -1038,7 +1038,8 @@
       "errorActions": {
         "viewTranscript": "View Transcript",
         "openSoundSettings": "Sound Settings",
-        "soundSettingsFailed": "Couldn’t open settings"
+        "soundSettingsFailed": "Couldn’t open settings",
+        "upgrade": "Upgrade"
       },
       "noAudio": {
         "title": "We didn’t catch that",

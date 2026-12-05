@@ -1038,7 +1038,8 @@
       "errorActions": {
         "viewTranscript": "Transkript anzeigen",
         "openSoundSettings": "Soundeinstellungen",
-        "soundSettingsFailed": "Öffnen fehlgeschlagen"
+        "soundSettingsFailed": "Öffnen fehlgeschlagen",
+        "upgrade": "Upgrade"
       },
       "noAudio": {
         "title": "Das haben wir nicht verstanden",
