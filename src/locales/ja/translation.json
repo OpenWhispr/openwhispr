@@ -1023,7 +1023,6 @@
         "offline": "オフラインです",
         "agentUnavailable": "アシスタントを利用できません",
         "screenContextSkipped": "画面コンテキストをスキップしました",
-        "cloudLimitReached": "週間のクラウド上限に達しました",
         "providerRateLimited": "プロバイダーのレート制限",
         "outOfCredits": "クレジット不足",
         "micPermissionDenied": "マイクへのアクセスが拒否されました",
@@ -1038,7 +1037,8 @@
       "errorActions": {
         "viewTranscript": "文字起こしを表示",
         "openSoundSettings": "サウンド設定",
-        "soundSettingsFailed": "設定を開けませんでした"
+        "soundSettingsFailed": "設定を開けませんでした",
+        "upgrade": "アップグレード"
       },
       "noAudio": {
         "title": "聞き取れませんでした",
@@ -1076,6 +1076,7 @@
         "sessionExpired": "OpenWhispr Cloud のセッションが利用できません。「設定」から再度サインインしてください。",
         "offline": "オフラインです。クラウド文字起こしにはインターネット接続が必要です。",
         "dailyLimitReached": "本日の文字起こし上限に達しました。明日もう一度お試しいただくか、プランをアップグレードしてください。",
+        "cloudLimitReachedSaved": "録音は履歴に保存されています。文字起こしするにはアップグレードしてください。",
         "providerRateLimited": "文字起こしプロバイダーがリクエストを制限しました。しばらく待ってからもう一度お試しください。",
         "openRouterOutOfCredits": "OpenRouter アカウントのクレジットがなくなりました。openrouter.ai でチャージしてから、もう一度お試しください。",
         "chunkLoss": "ネットワークの問題で録音の大部分が失われました。履歴から再文字起こししてください。",

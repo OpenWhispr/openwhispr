@@ -93,7 +93,11 @@ const {
   redactProviderBody,
 } = require("./providerHttpErrors");
 const { getLlmRequestTimeoutSeconds, llmRequestTimeoutError } = require("./llmRequestTimeout");
-const { isSettingsTarget, isPlansBillingTarget } = require("./settingsTargets");
+const {
+  isSettingsTarget,
+  isPlansBillingTarget,
+  UPGRADE_PROMPT_TARGET,
+} = require("./settingsTargets");
 const {
   registerConnectorIpc,
   createConnectorPolicyResolver,
@@ -3000,7 +3004,8 @@ class IPCHandlers {
       if (
         !isSettingsTarget(section) &&
         !isProviderSettingsTarget(section) &&
-        !isPlansBillingTarget(section)
+        !isPlansBillingTarget(section) &&
+        section !== UPGRADE_PROMPT_TARGET
       ) {
         return { success: false };
       }

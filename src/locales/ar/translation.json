@@ -8,7 +8,6 @@
         "offline": "أنت غير متصل بالإنترنت",
         "agentUnavailable": "المساعد غير متاح",
         "screenContextSkipped": "تم تخطي سياق الشاشة",
-        "cloudLimitReached": "تم بلوغ الحد السحابي الأسبوعي",
         "providerRateLimited": "تم تقييد المعدل من قبل المزود",
         "outOfCredits": "نفد الرصيد",
         "micPermissionDenied": "تم رفض الوصول إلى الميكروفون",
@@ -23,7 +22,8 @@
       "errorActions": {
         "viewTranscript": "عرض النص المفرَّغ",
         "openSoundSettings": "إعدادات الصوت",
-        "soundSettingsFailed": "تعذّر فتح الإعدادات"
+        "soundSettingsFailed": "تعذّر فتح الإعدادات",
+        "upgrade": "ترقية"
       },
       "noAudio": {
         "title": "لم نتمكن من التقاط الصوت",
@@ -61,6 +61,7 @@
         "sessionExpired": "جلسة OpenWhispr Cloud الخاصة بك غير متاحة. يرجى تسجيل الدخول مرة أخرى من الإعدادات.",
         "offline": "أنت غير متصل بالإنترنت. يتطلب التفريغ السحابي اتصالًا بالإنترنت.",
         "dailyLimitReached": "لقد وصلت إلى حد التفريغ اليومي. حاول مرة أخرى غدًا أو قم بترقية خطتك.",
+        "cloudLimitReachedSaved": "تم حفظ تسجيلك في السجل. قم بالترقية لتفريغه.",
         "providerRateLimited": "قام مزود التفريغ بتقييد معدل الطلب. انتظر لحظة وحاول مرة أخرى.",
         "openRouterOutOfCredits": "نفد رصيد حسابك على OpenRouter. اشحن رصيدك على openrouter.ai، ثم حاول مرة أخرى.",
         "chunkLoss": "أدت مشكلة في الشبكة إلى فقدان جزء كبير من التسجيل. أعد تفريغه من السجل.",
