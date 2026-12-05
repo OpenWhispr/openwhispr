@@ -3286,7 +3286,13 @@
           "wordsValue": "{{used}} / {{limit}} 個字詞",
           "wordsLeft": "過去 7 天還剩 {{remaining}} 個字詞",
           "rolling": "以過去 7 天計算。本機模型和您自己的 API 金鑰不受限制。",
-          "limitReached": "已達上限。本機模型和您自己的 API 金鑰仍可使用。"
+          "limitReached": "已達上限。本機模型和您自己的 API 金鑰仍可使用。",
+          "cloudDictation": "雲端聽寫",
+          "cloudMeetings": "雲端會議轉錄",
+          "meetingHoursValue": "{{used}} / {{limit}} 小時",
+          "meetingHoursMonthly": "將於 {{date}} 重設。本機模型和您自己的 API 金鑰不受限制。",
+          "meetingHoursAlmost": "即將達到本月上限。",
+          "meetingHoursReached": "已達上限，將於 {{date}} 重設。"
         },
         "stores": {
           "appStore": "App Store",
@@ -4303,6 +4309,11 @@
       "recordingSwitched": "已停止錄製「{{title}}」，以轉寫此會議。",
       "recordingSwitchedUntitled": "已停止先前的錄製，以轉寫此會議。",
       "noteUnavailable": "此筆記已無法使用，因此未開始錄製。",
+      "meetingLimitReached": "本月的雲端會議轉錄時數已用完。升級即可繼續在雲端轉錄會議。",
+      "meetingHoursUsedUp": {
+        "title": "本月的雲端會議時數已用完",
+        "description": "這場會議已完整轉錄。升級即可繼續在雲端轉錄會議。"
+      },
       "stoppedAccountChanged": "由於您已登出或切換了帳號，錄音已停止。",
       "stoppedPolicyUnresolved": "由於無法檢查您的組織設定，錄音已停止。",
       "stoppedWorkspaceChanged": "由於您切換了工作區，錄音已停止。",

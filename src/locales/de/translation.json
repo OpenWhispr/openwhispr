@@ -3380,7 +3380,13 @@
           "wordsValue": "{{used}} / {{limit}} Wörter",
           "wordsLeft": "Noch {{remaining}} Wörter in den letzten 7 Tagen",
           "rolling": "Zählt die letzten 7 Tage. Lokale Modelle und eigene API-Schlüssel sind unbegrenzt.",
-          "limitReached": "Limit erreicht. Lokale Modelle und eigene API-Schlüssel funktionieren weiterhin."
+          "limitReached": "Limit erreicht. Lokale Modelle und eigene API-Schlüssel funktionieren weiterhin.",
+          "cloudDictation": "Cloud-Diktat",
+          "cloudMeetings": "Cloud-Transkription von Besprechungen",
+          "meetingHoursValue": "{{used}} / {{limit}} Std.",
+          "meetingHoursMonthly": "Wird am {{date}} zurückgesetzt. Lokale Modelle und eigene API-Schlüssel sind unbegrenzt.",
+          "meetingHoursAlmost": "Fast am Limit für diesen Monat.",
+          "meetingHoursReached": "Limit bis {{date}} erreicht."
         },
         "stores": {
           "appStore": "App Store",
@@ -4879,6 +4885,11 @@
       "recordingSwitched": "Aufnahme von „{{title}}“ beendet, um dieses Meeting zu transkribieren.",
       "recordingSwitchedUntitled": "Vorherige Aufnahme beendet, um dieses Meeting zu transkribieren.",
       "noteUnavailable": "Diese Notiz ist nicht mehr verfügbar, daher wurde die Aufnahme nicht gestartet.",
+      "meetingLimitReached": "Ihre Stunden für die Cloud-Transkription von Besprechungen sind für diesen Monat aufgebraucht. Führen Sie ein Upgrade durch, um Besprechungen weiter in der Cloud zu transkribieren.",
+      "meetingHoursUsedUp": {
+        "title": "Ihre Cloud-Besprechungsstunden für diesen Monat sind aufgebraucht",
+        "description": "Diese Besprechung wurde vollständig transkribiert. Führen Sie ein Upgrade durch, um Besprechungen weiter in der Cloud zu transkribieren."
+      },
       "stoppedAccountChanged": "Die Aufnahme wurde beendet, weil Sie sich abgemeldet oder das Konto gewechselt haben.",
       "stoppedPolicyUnresolved": "Die Aufnahme wurde beendet, weil die Einstellungen Ihrer Organisation nicht geprüft werden konnten.",
       "stoppedWorkspaceChanged": "Die Aufnahme wurde beendet, weil Sie den Workspace gewechselt haben.",

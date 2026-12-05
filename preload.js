@@ -1066,6 +1066,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "meeting-recording-admission-revoked",
     (callback) => (_event, data) => callback(data)
   ),
+  onMeetingLimitReached: registerListener("meeting-limit-reached", (callback) => () => callback()),
   isMeetingRecordingDisabled: () => ipcRenderer.invoke("is-meeting-recording-disabled"),
   meetingRecordingRefused: (details) => ipcRenderer.invoke("meeting-recording-refused", details),
   meetingTranscriptionSend: (buffer, source, capturedAt) =>

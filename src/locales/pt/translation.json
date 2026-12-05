@@ -3272,7 +3272,13 @@
           "wordsValue": "{{used}} / {{limit}} palavras",
           "wordsLeft": "Restam {{remaining}} palavras nos últimos 7 dias",
           "rolling": "Conta os últimos 7 dias. Modelos locais e suas próprias chaves de API são ilimitados.",
-          "limitReached": "Limite atingido. Modelos locais e suas próprias chaves de API continuam funcionando."
+          "limitReached": "Limite atingido. Modelos locais e suas próprias chaves de API continuam funcionando.",
+          "cloudDictation": "Transcrição de ditado na nuvem",
+          "cloudMeetings": "Transcrição de reuniões na nuvem",
+          "meetingHoursValue": "{{used}} / {{limit}} h",
+          "meetingHoursMonthly": "Reinicia em {{date}}. Modelos locais e suas próprias chaves de API são ilimitados.",
+          "meetingHoursAlmost": "Quase no limite deste mês.",
+          "meetingHoursReached": "Limite atingido até {{date}}."
         },
         "stores": {
           "appStore": "App Store",
@@ -4310,6 +4316,11 @@
       "recordingSwitched": "A gravação de “{{title}}” foi parada para transcrever esta reunião.",
       "recordingSwitchedUntitled": "A gravação anterior foi parada para transcrever esta reunião.",
       "noteUnavailable": "Esta nota não está mais disponível, então a gravação não foi iniciada.",
+      "meetingLimitReached": "Você usou as horas de transcrição de reuniões na nuvem deste mês. Faça upgrade para continuar transcrevendo reuniões na nuvem.",
+      "meetingHoursUsedUp": {
+        "title": "Você usou as horas de reuniões na nuvem deste mês",
+        "description": "Esta reunião foi transcrita por completo. Faça upgrade para continuar transcrevendo reuniões na nuvem."
+      },
       "stoppedAccountChanged": "A gravação parou porque você saiu da conta ou trocou de conta.",
       "stoppedPolicyUnresolved": "A gravação parou porque não foi possível verificar as configurações da sua organização.",
       "stoppedWorkspaceChanged": "A gravação parou porque você trocou de espaço de trabalho.",
