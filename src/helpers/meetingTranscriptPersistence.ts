@@ -9,9 +9,11 @@ import type { TranscriptSegment } from "../stores/meetingRecordingStore";
 // The captured segments are final the moment the stop begins, and the note
 // editor swaps to the stored transcript as soon as isRecording flips — so they
 // are written before the main-side stop (which can take seconds) is awaited.
+// Lines main sends during that stop are written once it answers.
 // A recording with no new segments also saves main's final transcript.
 export async function persistFinalTranscriptAroundStop<T>({
   segments,
+  settledSegments,
   seedLength,
   serializeSegments,
   persist,
@@ -19,6 +21,8 @@ export async function persistFinalTranscriptAroundStop<T>({
   fallbackTranscript,
 }: {
   segments: TranscriptSegment[];
+  // The same array as `segments` when the stop changed nothing.
+  settledSegments: () => TranscriptSegment[];
   seedLength: number;
   serializeSegments: (segments: TranscriptSegment[]) => string;
   persist: (transcript: string) => Promise<void>;
@@ -32,7 +36,11 @@ export async function persistFinalTranscriptAroundStop<T>({
   if (segmentWrite) {
     await segmentWrite;
   }
-  if (segments.length === seedLength) {
+  const settled = settledSegments();
+  if (settled !== segments) {
+    await persist(serializeSegments(settled));
+  }
+  if (settled.length === seedLength) {
     const fallback = fallbackTranscript();
     if (fallback) await persist(fallback);
   }
