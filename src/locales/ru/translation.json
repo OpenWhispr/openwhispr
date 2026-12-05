@@ -2081,10 +2081,15 @@
         "title": "Микрофон"
       },
       "soundEffects": {
+        "delayUnitMs": "мс",
         "dictationSounds": "Звуки диктовки",
         "dictationSoundsDescription": "Воспроизводить звуковой сигнал при начале и окончании записи",
         "pauseMedia": "Пауза медиа",
         "pauseMediaDescription": "Автоматически приостанавливать музыку при начале диктовки",
+        "pauseMediaResumeDelay": "Задержка возобновления",
+        "pauseMediaResumeDelayDescription": "Подождать перед возобновлением воспроизведения после остановки диктовки",
+        "pauseMediaStartDelay": "Задержка запуска",
+        "pauseMediaStartDelayDescription": "Подождать после паузы медиа перед началом диктовки, чтобы избежать попадания остаточного звука",
         "title": "Звуковые эффекты"
       },
       "notifications": {

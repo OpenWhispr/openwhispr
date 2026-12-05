@@ -2842,10 +2842,15 @@
         "title": "Microphone"
       },
       "soundEffects": {
+        "delayUnitMs": "ms",
         "dictationSounds": "Sons de dictée",
         "dictationSoundsDescription": "Jouer un son au début et à la fin de l'enregistrement",
         "pauseMedia": "Mettre en pause le média",
         "pauseMediaDescription": "Mettre automatiquement la musique en pause au début de la dictée",
+        "pauseMediaResumeDelay": "Délai de reprise",
+        "pauseMediaResumeDelayDescription": "Attendre avant de reprendre la lecture après l’arrêt de la dictée",
+        "pauseMediaStartDelay": "Délai de démarrage",
+        "pauseMediaStartDelayDescription": "Attendre après la mise en pause du média avant de démarrer la dictée pour éviter le son résiduel",
         "title": "Effets sonores"
       },
       "notifications": {
