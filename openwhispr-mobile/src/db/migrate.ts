@@ -256,6 +256,8 @@ export function runMigrations(): void {
     CREATE TABLE IF NOT EXISTS google_calendar_accounts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       google_subject TEXT NOT NULL,
+      owner_user_id TEXT,
+      credential_ref TEXT,
       email TEXT,
       display_name TEXT,
       granted_scopes TEXT,
@@ -306,6 +308,8 @@ export function runMigrations(): void {
       attendees_json TEXT,
       updated TEXT,
       html_link TEXT,
+      event_type TEXT,
+      transparency TEXT,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     );
@@ -394,6 +398,13 @@ export function runMigrations(): void {
   addColumnIfMissing('notes', 'left_team', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing('dictionary_entries', 'shared_at', 'TEXT');
   addColumnIfMissing('dictionary_entries', 'shared_at_cleared', 'INTEGER NOT NULL DEFAULT 0');
+  // Coming up leaves out Focus time, Out of office and free blocks. Rows synced before these were
+  // kept stay NULL and count as meetings until the next event sync rewrites them.
+  // Legacy connections have no trustworthy owner. Only Google reauthorization claims them.
+  addColumnIfMissing('google_calendar_accounts', 'owner_user_id', 'TEXT');
+  addColumnIfMissing('google_calendar_accounts', 'credential_ref', 'TEXT');
+  addColumnIfMissing('google_calendar_events', 'event_type', 'TEXT');
+  addColumnIfMissing('google_calendar_events', 'transparency', 'TEXT');
 
   tryAlter(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_folders_client_id ON folders(client_folder_id) WHERE client_folder_id IS NOT NULL',
@@ -433,9 +444,11 @@ export function runMigrations(): void {
   tryAlter(
     'CREATE INDEX IF NOT EXISTS idx_speaker_profiles_email ON speaker_profiles(email) WHERE email IS NOT NULL',
   );
-  tryAlter(
-    'CREATE UNIQUE INDEX IF NOT EXISTS idx_google_calendar_accounts_subject ON google_calendar_accounts(google_subject)',
-  );
+  rawDb.execSync(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_google_calendar_accounts_owner_subject
+      ON google_calendar_accounts(owner_user_id, google_subject);
+    DROP INDEX IF EXISTS idx_google_calendar_accounts_subject;
+  `);
   tryAlter(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_google_calendars_account_calendar ON google_calendars(account_id, google_calendar_id)',
   );

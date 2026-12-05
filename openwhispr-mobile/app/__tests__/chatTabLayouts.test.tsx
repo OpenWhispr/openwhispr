@@ -1,6 +1,6 @@
 import React from 'react';
 import { render } from '@testing-library/react-native';
-import type { NativeStackNavigationOptions } from '@react-navigation/native-stack';
+import type { NativeStackNavigationOptions } from 'expo-router';
 
 type ScreenProps = { name: string; options?: NativeStackNavigationOptions };
 
@@ -27,6 +27,10 @@ jest.mock('expo-router', () => {
   };
   return { Stack, useSegments: () => mockSegments };
 });
+// The iPhone Duo's outer display: its status cluster and tab bar sit in a column on the right.
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 76, bottom: 0, left: 0 }),
+}));
 jest.mock('expo-router/unstable-native-tabs', () => {
   const NativeTabs = ({
     hidden,
@@ -54,8 +58,15 @@ jest.mock('expo-router/unstable-native-tabs', () => {
   return { NativeTabs };
 });
 
+jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
+jest.mock('@/lib/utils', () => ({ safeHaptics: jest.fn() }));
+
 import ChatLayout from '../(tabs)/(chat)/_layout';
+import DictionaryLayout from '../(tabs)/(dictionary)/_layout';
+import NotesLayout from '../(tabs)/(notes)/_layout';
+import RecordLayout from '../(tabs)/(record)/_layout';
 import TabsLayout from '../(tabs)/_layout';
+import AccountLayout from '../(account)/_layout';
 
 // What a screen ends up with: the stack's defaults under its own options.
 const resolvedOptions = (name: string): NativeStackNavigationOptions => {
@@ -79,6 +90,24 @@ describe('Chat stack', () => {
     }
     expect(resolvedOptions('note/actions').title).toBe('Actions');
     expect(resolvedOptions('note/voice-enrollment').title).toBe('Voice Sample');
+  });
+
+  it('keeps every screen content out of the side safe areas', () => {
+    render(<ChatLayout />);
+
+    for (const name of [
+      'index',
+      '[id]',
+      'history',
+      'note/[id]',
+      'note/actions',
+      'note/voice-enrollment',
+    ]) {
+      expect(resolvedOptions(name).contentStyle).toMatchObject({
+        paddingLeft: 0,
+        paddingRight: 76,
+      });
+    }
   });
 
   it('hides the native bar on the screens that draw their own header', () => {
@@ -111,5 +140,31 @@ describe('Tab bar on the Chat tab', () => {
     render(<TabsLayout />);
 
     expect(mockTabsHidden).toBe(hidden);
+  });
+});
+
+describe('Account and other tab stacks', () => {
+  it('pads AccountLayout screens on the inner stack so native headers keep their own layout', () => {
+    render(<AccountLayout />);
+
+    for (const name of ['index', 'profile', 'preferences', 'ai-models', 'licenses']) {
+      expect(resolvedOptions(name).contentStyle).toMatchObject({
+        paddingLeft: 0,
+        paddingRight: 76,
+      });
+    }
+  });
+
+  it.each([
+    ['NotesLayout', NotesLayout, 'index'],
+    ['RecordLayout', RecordLayout, 'index'],
+    ['DictionaryLayout', DictionaryLayout, 'index'],
+  ])('%s keeps screen content out of the side safe areas', (_label, Layout, screenName) => {
+    render(<Layout />);
+
+    expect(resolvedOptions(screenName).contentStyle).toMatchObject({
+      paddingLeft: 0,
+      paddingRight: 76,
+    });
   });
 });

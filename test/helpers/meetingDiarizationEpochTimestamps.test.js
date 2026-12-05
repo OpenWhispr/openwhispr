@@ -74,8 +74,11 @@ const runMainDiarization = (
   {
     retracted = [],
     outcome = "diarized",
+    rawPcmPath = "/nonexistent/meeting.pcm",
     diarizedSource = "system",
+    captureClock = null,
     diarizationSegments = [{ start: 0, end: 120, speaker: "speaker_00" }],
+    onMerge = null,
   } = {}
 ) =>
   new Promise((resolve) => {
@@ -89,11 +92,18 @@ const runMainDiarization = (
       return wavPath;
     };
     diarizationManager.diarize = async () => diarizationSegments;
+    if (onMerge) {
+      const merge = diarizationManager.mergeWithTranscript.bind(diarizationManager);
+      diarizationManager.mergeWithTranscript = (rows, ...rest) => {
+        onMerge(rows);
+        return merge(rows, ...rest);
+      };
+    }
 
     const handlers = Object.create(IPCHandlers.prototype);
     Object.assign(handlers, {
       diarizationManager,
-      speakerDiarizationEnabled: true,
+      speakerDiarizationEnabled: outcome !== "disabled",
       _diarizationSpeakerReservations: new Map(),
       // A count, as a note with attendees gives: these recordings have no
       // readable voices, and with no count that leaves one speaker.
@@ -107,7 +117,7 @@ const runMainDiarization = (
 
     handlers._startOrSkipDiarization(
       "diar-1",
-      "/nonexistent/meeting.pcm",
+      rawPcmPath,
       START_MS,
       mainSegments,
       win,
@@ -116,7 +126,8 @@ const runMainDiarization = (
       1,
       diarizedSource,
       0,
-      retracted
+      retracted,
+      captureClock
     );
   });
 
@@ -135,6 +146,67 @@ const runRendererCompletion = (live, payload, seed = []) => {
 
 const stripIds = (segments) => segments.map(({ id: _id, ...segment }) => segment);
 const rows = (segments) => segments.map((segment) => [segment.source, segment.text]);
+
+test("an interrupted PCM copy closes and removes the partial WAV", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-pcm-copy-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const raw = path.join(dir, "meeting.pcm");
+  fs.writeFileSync(raw, Buffer.alloc(48000));
+  const create = fs.createWriteStream;
+  let output;
+  t.mock.method(fs, "createWriteStream", (file, options) => {
+    output = create(file, options);
+    output.once("open", (fd) => {
+      fs.writeSync(fd, "RIFF");
+      output.destroy(Object.assign(new Error("Disk full"), { code: "ENOSPC" }));
+    });
+    return output;
+  });
+  await assert.rejects(new DiarizationManager().convertRawPcmToWav(raw, 24000), { code: "ENOSPC" });
+  assert.ok(output.closed);
+  assert.equal(fs.existsSync(output.path), false);
+  assert.equal(fs.statSync(raw).size, 48000);
+});
+
+test("disabled or unavailable diarization removes the recording and delivers the transcript", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-diarization-skip-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const rawPcmPath = path.join(dir, "meeting.pcm");
+  const segments = [{ source: "mic", text: "Good morning", timestamp: START_MS }];
+  for (const outcome of ["disabled", "skipped"]) {
+    fs.writeFileSync(rawPcmPath, "audio");
+    const result = await runMainDiarization(segments, { outcome, rawPcmPath });
+    assert.deepEqual(rows(result.segments), rows(segments));
+    assert.equal(fs.existsSync(rawPcmPath), false);
+  }
+});
+
+test("speaker matching uses wall time across gaps while stored audio stays compact", async () => {
+  const { createMeetingCaptureClock } = require("../../src/helpers/meetingCaptureClock");
+  const clock = createMeetingCaptureClock();
+  clock.append(Buffer.alloc(48000), START_MS);
+  clock.append(Buffer.alloc(48000 * 6), START_MS + 60000);
+  const payload = await runMainDiarization(
+    [
+      { text: "After the pause.", source: "system", timestamp: START_MS + 60000 },
+      { text: "Another voice.", source: "system", timestamp: START_MS + 64000 },
+    ],
+    {
+      captureClock: clock,
+      diarizationSegments: [
+        { start: 1, end: 4, speaker: "speaker_00" },
+        { start: 4, end: 7, speaker: "speaker_01" },
+      ],
+    }
+  );
+  assert.deepEqual(
+    payload.segments.map(({ timestamp, speaker }) => [timestamp, speaker]),
+    [
+      [60, "speaker_0"],
+      [64, "speaker_1"],
+    ]
+  );
+});
 
 const assertNoEpochTimestamps = (segments) => {
   for (const segment of segments) {
@@ -329,3 +401,39 @@ for (const outcome of ["diarized", "skipped", "failed"]) {
     );
   });
 }
+
+test("an epoch end time is normalized with its start, and never sent", async () => {
+  const payload = await runMainDiarization(
+    [
+      {
+        source: "system",
+        text: "a ranged row",
+        timestamp: START_MS + 200,
+        endTimestamp: START_MS + 4800,
+        speaker: "speaker_0",
+      },
+    ],
+    { outcome: "skipped" }
+  );
+
+  const [segment] = payload.segments;
+  assert.equal(segment.speaker, "speaker_0");
+  assert.equal("endTimestamp" in segment, false);
+});
+
+test("the merge receives a ranged row's end in seconds", async () => {
+  let mergedRows = null;
+  await runMainDiarization(
+    [
+      {
+        source: "system",
+        text: "a ranged row",
+        timestamp: START_MS + 200,
+        endTimestamp: START_MS + 4800,
+      },
+    ],
+    { onMerge: (rows) => (mergedRows = rows) }
+  );
+
+  assert.deepEqual([mergedRows[0].timestamp, mergedRows[0].endTimestamp], [0.2, 4.8]);
+});

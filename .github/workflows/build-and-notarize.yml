@@ -128,7 +128,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: resources/bin
-          key: linux-x64-bin-${{ hashFiles('scripts/download-*.js') }}
+          key: linux-x64-bin-${{ hashFiles('scripts/download-*.js', 'src/helpers/*CppRelease.js') }}
 
       - name: Download whisper.cpp binaries
         run: node scripts/download-whisper-cpp.js --current
@@ -244,6 +244,9 @@ jobs:
       - name: Check the bundled model catalog on a Windows checkout
         run: node scripts/sync-model-registry.mjs --check
 
+      - name: Verify Windows Authenticode checks
+        run: node --test test/scripts/afterSign.test.js
+
       - name: Verify Windows hotwords file ACLs
         # Match the powershell.exe subprocess so it inherits compatible module paths.
         shell: powershell
@@ -260,7 +263,7 @@ jobs:
           path: resources/bin
           # Native helper sources are in the key so source changes cannot
           # restore stale helper binaries from the cache.
-          key: windows-x64-bin-${{ hashFiles('scripts/download-*.js', 'resources/windows-system-audio-helper.c', 'resources/windows-mic-listener.c') }}
+          key: windows-x64-bin-${{ hashFiles('scripts/download-*.js', 'src/helpers/*CppRelease.js', 'resources/windows-system-audio-helper.c', 'resources/windows-mic-listener.c') }}
 
       - name: Download whisper.cpp binaries
         run: node scripts/download-whisper-cpp.js --current
@@ -287,11 +290,6 @@ jobs:
 
       - name: Download meeting AEC helper
         run: node scripts/download-meeting-aec-helper.js --current
-        env:
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
-
-      - name: Download nircmd.exe
-        run: node scripts/download-nircmd.js
         env:
           GITHUB_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
 
@@ -380,7 +378,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: resources/bin
-          key: macos-${{ matrix.arch }}-bin-${{ hashFiles('scripts/download-*.js', 'scripts/build-globe-listener.js', 'resources/macos-globe-listener.swift', 'scripts/build-macos-fast-paste.js', 'resources/macos-fast-paste.swift', 'scripts/build-media-remote.js', 'resources/macos-media-remote.swift', 'scripts/build-macos-audio-tap.js', 'resources/macos-audio-tap.swift') }}
+          key: macos-${{ matrix.arch }}-bin-${{ hashFiles('scripts/download-*.js', 'src/helpers/*CppRelease.js', 'scripts/build-globe-listener.js', 'resources/macos-globe-listener.swift', 'scripts/build-macos-fast-paste.js', 'resources/macos-fast-paste.swift', 'scripts/build-media-remote.js', 'resources/macos-media-remote.swift', 'scripts/build-macos-audio-tap.js', 'resources/macos-audio-tap.swift', 'scripts/build-macos-parakeet-coreml.js', 'resources/macos-parakeet-coreml/Package.swift', 'resources/macos-parakeet-coreml/Package.resolved', 'resources/macos-parakeet-coreml/Sources/ParakeetCoreMLServer/main.swift') }}
 
       - name: Compile macos-globe-listener binary
         run: npm run compile:globe -- --arch ${{ matrix.arch }}
@@ -396,6 +394,9 @@ jobs:
 
       - name: Compile macos-audio-tap binary
         run: npm run compile:audio-tap -- --arch ${{ matrix.arch }}
+
+      - name: Compile parakeet-coreml binary
+        run: npm run compile:parakeet-coreml -- --arch ${{ matrix.arch }}
 
       - name: Download whisper.cpp binaries
         run: node scripts/download-whisper-cpp.js --current --platform darwin --arch ${{ matrix.arch }}
@@ -490,6 +491,9 @@ jobs:
           for bin in macos-audio-tap macos-globe-listener macos-fast-paste macos-mic-listener macos-calendar-listener macos-text-monitor macos-window-bounds macos-media-remote macos-managed-policy; do
             test -x "$APP_PATH/Contents/Resources/bin/$bin" || { echo "Missing in bundle: $bin"; exit 1; }
           done
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            test -x "$APP_PATH/Contents/Resources/bin/parakeet-coreml-darwin-arm64" || { echo "Missing in bundle: parakeet-coreml-darwin-arm64"; exit 1; }
+          fi
           test -x "$APP_PATH/Contents/Resources/bin/MediaRemoteAdapter.framework/Versions/A/MediaRemoteAdapter" || { echo "Missing in bundle: MediaRemoteAdapter.framework"; exit 1; }
           test -f "$APP_PATH/Contents/Resources/bin/mediaremote-adapter.pl" || { echo "Missing in bundle: mediaremote-adapter.pl"; exit 1; }
           node scripts/verify-macos-parakeet.js "$APP_PATH"

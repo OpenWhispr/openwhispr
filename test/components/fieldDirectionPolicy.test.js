@@ -61,7 +61,7 @@ const EXPECTED_SHARED_FIELD_DIRECTIONS = {
   "src/components/CreateWorkspaceDialog.tsx": ["auto"],
   "src/components/CreatorLinkField.tsx": ["ltr"],
   "src/components/DictionaryView.tsx": ["auto"],
-  "src/components/EnterpriseProviderConfig.tsx": ["ltr", "ltr", "ltr", "ltr", "ltr", "ltr"],
+  "src/components/EnterpriseProviderConfig.tsx": ["ltr", "ltr", "ltr", "ltr", "ltr"],
   "src/components/ForgotPasswordView.tsx": ["ltr"],
   "src/components/LeaderboardSection.tsx": ["ltr"],
   "src/components/SettingsPage.tsx": ["ltr", "ltr", "ltr", "ltr", "ltr", "ltr"],
@@ -113,8 +113,9 @@ const EXPECTED_NATIVE_FIELD_DIRECTIONS = {
   // An answer card's title and message: prose in any script.
   "src/components/chat/ApprovalCard.tsx": ["auto", "auto"],
   "src/components/chat/ChatInput.tsx": ["auto"],
-  // To, Cc, Subject: people's names and prose in any script.
-  "src/components/chat/EmailApprovalFields.tsx": ["auto", "auto", "auto"],
+  // To and Cc share one LTR address editor. Lists containing RTL text
+  // put each recipient on its own line. The subject is prose in any script.
+  "src/components/chat/EmailApprovalFields.tsx": ["ltr", "auto"],
   // Title and description, or a comment: prose in any script.
   "src/components/chat/IssueApprovalFields.tsx": ["auto", "auto"],
   // An API key, always LTR; a typed answer in any script.
@@ -140,7 +141,10 @@ const EXPECTED_NATIVE_FIELD_DIRECTIONS = {
   "src/components/onboarding/DemoStep.tsx": ["auto"],
   "src/components/onboarding/LanguageSelectionStep.tsx": ["auto"],
   "src/components/onboarding/UseCaseStep.tsx": ["auto"],
+  "src/components/settings/billing/AddSeatsDialog.tsx": ["inherit"],
   "src/components/settings/ChatAgentSettings.tsx": ["auto"],
+  // Feedback is prose in any script; the screenshot file picker is hidden.
+  "src/components/settings/FeedbackForm.tsx": ["auto", "inherit"],
   "src/components/settings/ProfileSection.tsx": ["inherit"],
   "src/components/settings/TeamSettingsDialog.tsx": ["auto"],
   // The workspace icon file picker is hidden.

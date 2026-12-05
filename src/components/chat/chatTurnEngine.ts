@@ -1,4 +1,9 @@
-import { refreshEnterpriseIdentityForUse } from "../../stores/enterpriseIdentityStore";
+import {
+  captureInferenceOwner,
+  getManagedScopeResolution,
+  refreshEnterpriseIdentityForUse,
+  subscribeInferenceRouteChange,
+} from "../../stores/enterpriseIdentityStore";
 import type { NoteItem, NoteWriteGuard } from "../../types/electron";
 import i18n from "../../i18n";
 import ReasoningService, { type AgentStreamChunk } from "../../services/ReasoningService";
@@ -24,6 +29,7 @@ import {
   isAgentAllowed,
   isConnectorsAllowed,
   isConnectorsBlockedByOrg,
+  isHostedProcessingAllowed,
   isLlmSelectionAllowed,
   isScreenContextAllowed,
   isWebSearchAllowed,
@@ -32,6 +38,13 @@ import {
 } from "../../stores/policyRules";
 import { usePolicyStore } from "../../stores/policyStore";
 import { readSkillCardRecord, SKILL_CARD_TOOLS } from "./skillCardRecord";
+import {
+  createdNoteFolder,
+  isSavingNote,
+  noteCardRecordFrom,
+  wroteNoteOrFolder,
+} from "./noteCardRecord";
+import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
 import { getUsageState } from "../../lib/usageStore";
 import { readIsSubscribed } from "../../lib/subscriptionFlag";
 import { hasConnectorPlan } from "../../utils/connectorEligibility";
@@ -189,12 +202,13 @@ function completedActionKeys(messages: ReadonlyArray<Message>): string[] {
 // the user (their OpenWhispr address included) and rooms with find_contact's
 // rules; a failed lookup just leaves the block out.
 async function buildNoteAttendeesContext(
-  meeting: NoteAttendeesRequest | undefined
+  meeting: NoteAttendeesRequest | undefined,
+  gmailSend: boolean
 ): Promise<string> {
   if (!meeting || !window.electronAPI?.connectorNoteAttendees) return "";
   try {
     const result = await window.electronAPI.connectorNoteAttendees(meeting);
-    return noteAttendeesContext(result?.attendees ?? []);
+    return noteAttendeesContext(result?.attendees ?? [], { gmailSend });
   } catch {
     return "";
   }
@@ -292,6 +306,12 @@ export interface ChatTurnOptions {
    */
   allowConnectors?: boolean;
   /**
+   * The surface shows note cards: a note other people read (one created in a teamspace, an
+   * edit of a teamspace or shared note) is written once the user approves it there. Off, the
+   * note tools never write such a note.
+   */
+  allowNoteApprovals?: boolean;
+  /**
    * Name capabilities that exist but aren't usable here, and how to turn them
    * on. Off only where the request already says what to do without them (the
    * onboarding demo answers with suggested times instead).
@@ -313,6 +333,8 @@ export interface ChatTurnOptions {
    * with a claim this window didn't hold yet. False when another window has it.
    */
   claimConversation?: (id: number) => Promise<false | ConversationClaim>;
+  /** Main chat already holds its claim when the stream starts. */
+  holdForNoteReceipt?: ConversationClaim["holdForNoteReceipt"];
   /**
    * Saves a turn that is still running: before it streams, when it starts or
    * stops waiting on the user (a question survives the app closing, an
@@ -377,7 +399,7 @@ export interface SendToAIOptions {
   }) => void | Promise<void>;
   /**
    * Regenerates this reply in place (same message, same saved row) instead of
-   * adding one. The sends it made stay on it: the conversation never forgets them.
+   * adding one. Sends and completed note writes stay with the reply.
    */
   replaceMessage?: Message;
   /** A regenerate that failed before anything new: its old reply is back, and the caller can say so. */
@@ -430,8 +452,9 @@ export function createChatTurnEngine(
   const cancel = ({ explicit }: { explicit: boolean }): void => {
     stops += 1;
     if (!current) return;
-    // Leaving after Stop must not turn a discarded answer back into one worth saving.
-    current.explicit ||= explicit;
+    // The first stop decides whether this turn was explicitly discarded (Stop)
+    // or implicitly fenced/detached (route change, leaving a note, unmount).
+    if (!current.controller.signal.aborted) current.explicit = explicit;
     current.controller.abort();
     current.scope.abort();
     current.clearTimers();
@@ -446,10 +469,20 @@ export function createChatTurnEngine(
     allMessages: Message[],
     options?: SendToAIOptions
   ): Promise<void> => {
+    // Stop releases the stream immediately. A write already approved still owns its
+    // reply row until it reports, so a replacement must not start in that interval.
+    if (
+      options?.replaceMessage &&
+      isSavingNote(options.replaceMessage, useNoteApprovalStore.getState().entries)
+    ) {
+      return;
+    }
     cancel({ explicit: true });
+    const turnOptions = getOptions();
+    const routeScope = turnOptions.inferenceScope ?? "chatIntelligence";
+    const sameRoute = captureInferenceOwner(routeScope);
     const sendNumber = ++latestSend;
     const stopsAtStart = stops;
-    const turnOptions = getOptions();
     const pendingWriteGuard = window.electronAPI.getNoteWriteGuard?.().catch(() => null);
     const { claimConversation } = turnOptions;
     const claim =
@@ -457,10 +490,11 @@ export function createChatTurnEngine(
         ? await claimConversation(options.conversationId)
         : undefined;
     if (claim === false) {
-      options?.onReplaceFailed?.();
+      if (ownerCurrent()) options?.onReplaceFailed?.();
       return;
     }
-    if (sendNumber !== latestSend || stops !== stopsAtStart) {
+    const holdForNoteReceipt = claim?.holdForNoteReceipt ?? turnOptions.holdForNoteReceipt;
+    if (!sameRoute() || !ownerCurrent() || sendNumber !== latestSend || stops !== stopsAtStart) {
       // A newer send holds the same claim now, and gives it back when it ends.
       if (sendNumber === latestSend) await claim?.release();
       return;
@@ -516,6 +550,11 @@ export function createChatTurnEngine(
       clearTimers,
     };
     current = control;
+    // Leaving the managed route stops the turn like an unmount, so its partial
+    // reply is kept: the conversation belongs to the account, which is unchanged.
+    const offRouteChange = subscribeInferenceRouteChange(() => {
+      if (current === control && !sameRoute()) cancel({ explicit: false });
+    }, routeScope);
     const isCurrent = (): boolean => current === control && ownerCurrent();
     const cancelled = (): boolean => control.controller.signal.aborted || !ownerCurrent();
     const setMessages: ChatTurnSink["setMessages"] = (update) => {
@@ -553,6 +592,7 @@ export function createChatTurnEngine(
       inferenceScope = "chatIntelligence",
       allowInteractions = false,
       allowConnectors = false,
+      allowNoteApprovals = false,
       nameUnavailableCapabilities = true,
       productHelpEnabled = true,
       skillsEnabled = false,
@@ -596,6 +636,7 @@ export function createChatTurnEngine(
     try {
       if (!cancelled()) await runSend();
     } finally {
+      offRouteChange();
       toolScope.abort();
       flushPendingContent();
       setAgentState("idle");
@@ -618,7 +659,12 @@ export function createChatTurnEngine(
       };
       const refresh = refreshEnterpriseIdentityForUse();
       if (refresh) {
-        await refresh;
+        try {
+          await refresh;
+        } catch (err) {
+          if (err instanceof Error && err.name === "AbortError") return;
+          throw err;
+        }
         if (cancelled()) return;
       }
       const currentOpenNote = turnOptions.openNote;
@@ -634,6 +680,15 @@ export function createChatTurnEngine(
           : null;
       const llmMode = llmConfig.mode || "openwhispr";
       const policyState = usePolicyStore.getState();
+      if (!isAgentAllowed(policyState)) {
+        answerWithLine(t("common.policyAgentRestricted"));
+        return;
+      }
+      const managedScope = getManagedScopeResolution(inferenceScope, settings.enterpriseSetupMode);
+      if (managedScope.kind === "error") {
+        answerWithLine(managedScope.messageKey ? t(managedScope.messageKey) : managedScope.message);
+        return;
+      }
       const policyProvider =
         llmMode === "openwhispr"
           ? "openwhispr"
@@ -641,20 +696,15 @@ export function createChatTurnEngine(
             ? "local"
             : llmConfig.provider;
       if (
-        !isAgentAllowed(policyState) ||
         !isLlmSelectionAllowed(policyState, {
           mode: llmMode,
           provider: policyProvider,
           model: llmConfig.model,
         })
       ) {
-        const agentAllowed = isAgentAllowed(policyState);
-        const refusal =
-          agentAllowed && llmMode === "local" ? localChoiceRefusal(policyState, "llm") : null;
+        const refusal = llmMode === "local" ? localChoiceRefusal(policyState, "llm") : null;
         answerWithLine(
-          !agentAllowed
-            ? t("common.policyAgentRestricted")
-            : t(refusal?.messageKey ?? "common.policyAiProcessingRestricted"),
+          t(refusal?.messageKey ?? "common.policyAiProcessingRestricted"),
           refusal ? { settingsTarget: refusal.settingsTarget } : undefined
         );
         return;
@@ -735,12 +785,16 @@ export function createChatTurnEngine(
           : undefined;
       const policy = usePolicyStore.getState();
       const calendarConnected = selectCalendarConnected(settings);
+      const managedAnthropic = llmMode === "enterprise" && llmConfig.provider === "anthropic";
+      // Policy rules already gate hosted web search (including Anthropic-only
+      // workspaces via keepsTextOffHostedProcessing) and connectors.
       const webSearchEnabled = isWebSearchAllowed(policy);
       const connectorPlan = hasConnectorPlan(getUsageState(), readIsSubscribed());
       const connectorsAvailable =
         allowConnectors && settings.isSignedIn && connectorPlan && isConnectorsAllowed(policy);
       let registry: ToolRegistry | null = null;
       let connectorsOffered = false;
+      let draftsSendFromGmail = false;
       let interactions: InteractionToolOptions | undefined;
       if (supportsTools) {
         // The first send in a window must not miss a connector that is already connected.
@@ -756,10 +810,13 @@ export function createChatTurnEngine(
                 connectorsAvailable,
                 calendarConnected,
               }),
-              missingKeyProviders: API_KEY_PROVIDERS.filter(
-                (provider) =>
-                  !settings[`${provider}ApiKey`] && isApiKeySetupAllowed(provider, inferenceScope)
-              ),
+              missingKeyProviders: managedAnthropic
+                ? []
+                : API_KEY_PROVIDERS.filter(
+                    (provider) =>
+                      isApiKeySetupAllowed(provider, inferenceScope) &&
+                      !settings[`${provider}ApiKey`]
+                  ),
               // A screenshot reaches a BYOK model that can see; Cloud's chat
               // path doesn't route images yet.
               screenAccess:
@@ -786,11 +843,13 @@ export function createChatTurnEngine(
             }
           : undefined;
         connectorsOffered = connectors !== undefined;
+        draftsSendFromGmail = connectors?.emailDraftTarget === "gmailSend";
         const creatorAttached = Boolean(options?.attachedSkill?.builtin);
         const keepNotesUnchanged = !!options?.keepNotesUnchanged;
         registry = createToolRegistry({
           isSignedIn: settings.isSignedIn,
-          cloudBackupEnabled: settings.cloudBackupEnabled,
+          cloudBackupEnabled:
+            (!managedAnthropic || isHostedProcessingAllowed(policy)) && settings.cloudBackupEnabled,
           calendarConnected,
           searchScope: scope,
           scopeSpaceIds,
@@ -812,6 +871,7 @@ export function createChatTurnEngine(
           },
           connectors,
           keepNotesUnchanged,
+          noteApprovals: allowNoteApprovals,
           interactions,
           skills: skillsEnabled
             ? {
@@ -946,7 +1006,9 @@ export function createChatTurnEngine(
       // it, and search_notes still reaches them when it doesn't answer.
       const [ragContext, attendeesContext] = await Promise.all([
         groundingNote ? "" : buildRAGContext(userText, scopeSpaceIds, scope, protectNotes),
-        connectorsOffered ? buildNoteAttendeesContext(turnOptions.noteMeeting) : "",
+        connectorsOffered
+          ? buildNoteAttendeesContext(turnOptions.noteMeeting, draftsSendFromGmail)
+          : "",
       ]);
       if (cancelled()) return;
       // A transcript too long for the model is read through get_note, except
@@ -1088,11 +1150,24 @@ export function createChatTurnEngine(
       const replaced = options?.replaceMessage;
       const assistantId = replaced?.id ?? crypto.randomUUID();
       let turn: AssistantTurn = { startedAt: Date.now(), status: "running" };
-      let toolCalls: ToolCallInfo[] = replaced?.toolCalls?.filter((call) => call.actionKey) ?? [];
+      let toolCalls: ToolCallInfo[] =
+        replaced?.toolCalls?.filter((call) => call.actionKey || wroteNoteOrFolder(call)) ?? [];
       const carriedCallCount = toolCalls.length;
-      // Providers can reuse an earlier request's IDs; its receipts keep their own.
-      const carriedCallIds = new Map(toolCalls.map((call) => [call.id, crypto.randomUUID()]));
-      const currentToolCallId = (id: string): string => carriedCallIds.get(id) ?? id;
+      // A replacement keeps the message ID. Give its calls fresh keys so a provider
+      // reusing an ID can't overwrite a receipt or display an earlier declined card.
+      const replacementIds = new Map<string, string>();
+      const currentToolCallId = (id: string): string => {
+        if (!replaced) return id;
+        const key = replacementIds.get(id) ?? crypto.randomUUID();
+        replacementIds.set(id, key);
+        return key;
+      };
+      const toolContext = (id: string, signal?: AbortSignal) => {
+        const toolCallId = currentToolCallId(id);
+        const context = toolScope.createContext({ messageId: assistantId, toolCallId, signal });
+        context.holdForNoteReceipt = holdForNoteReceipt;
+        return context;
+      };
       let reasoning = "";
       let rawContent = "";
       let fullContent = "";
@@ -1227,12 +1302,14 @@ export function createChatTurnEngine(
           fullContent = responseContent();
           scheduleContentFlush();
         }
-        if (cancelled()) {
-          const call = toolCalls.find((call) => call.id === id);
-          if (call && !SKILL_CARD_TOOLS.has(call.name)) return;
-        }
+        // Stop withdraws a pending card, but a save in progress can still succeed or fail.
+        const current = toolCalls.find((call) => call.id === id);
+        const name = current?.name;
+        const noteCard = name && result.success ? noteCardRecordFrom(name, result.data) : null;
         const metadata =
-          result.success && result.data && typeof result.data === "object"
+          (result.success || (name && createdNoteFolder(name, result.data))) &&
+          result.data &&
+          typeof result.data === "object"
             ? (result.data as ToolCallInfo["metadata"])
             : undefined;
         const patch: Partial<ToolCallInfo> = {
@@ -1241,10 +1318,13 @@ export function createChatTurnEngine(
           ...(metadata && !isQueryResultData(metadata) ? { metadata } : {}),
           ...(result.success ? {} : { failed: true }),
         };
+        const noteReceipt = noteCard || (current && wroteNoteOrFolder({ ...current, ...patch }));
+        if (noteReceipt && !result.success) patch.status = "error";
+        if (cancelled() && name && !SKILL_CARD_TOOLS.has(name) && !noteReceipt) return;
         turnHooks.annotate?.(id, patch);
         const call = toolCalls.find((call) => call.id === id);
-        // Stop can discard a partial answer, but cannot undo a skill already saved.
-        if (call && readSkillCardRecord(call)?.status === "saved") {
+        // Keep the settled receipt even if Stop discards the partial answer or already saved it.
+        if (call && (noteReceipt || readSkillCardRecord(call)?.status === "saved")) {
           save(
             options?.persistAssistantMessage ?? onTurnCheckpoint ?? onStreamComplete,
             allowInteractions ||
@@ -1391,14 +1471,8 @@ export function createChatTurnEngine(
                     isError: true,
                   };
                 }
-                const result = await executeTool(
-                  tool,
-                  args,
-                  toolScope.createContext({
-                    messageId: assistantId,
-                    toolCallId: currentToolCallId(toolCallId),
-                  }),
-                  (result) => recordExecutedResult(currentToolCallId(toolCallId), result)
+                const result = await executeTool(tool, args, toolContext(toolCallId), (result) =>
+                  recordExecutedResult(currentToolCallId(toolCallId), result)
                 );
                 const data = result.success
                   ? typeof result.data === "string"
@@ -1436,18 +1510,10 @@ export function createChatTurnEngine(
             control.controller.signal
           );
         } else {
-          const aiTools = registry?.toAISDKFormat(
-            (toolCallId, abortSignal) =>
-              toolScope.createContext({
-                messageId: assistantId,
-                toolCallId: currentToolCallId(toolCallId),
-                signal: abortSignal,
-              }),
-            (id, text, result) => {
-              toolDisplayTexts.set(currentToolCallId(id), text);
-              recordExecutedResult(currentToolCallId(id), result);
-            }
-          );
+          const aiTools = registry?.toAISDKFormat(toolContext, (id, text, result) => {
+            toolDisplayTexts.set(currentToolCallId(id), text);
+            recordExecutedResult(currentToolCallId(id), result);
+          });
           stream = ReasoningService.processTextStreamingAI(
             llmMessages,
             llmConfig.model,

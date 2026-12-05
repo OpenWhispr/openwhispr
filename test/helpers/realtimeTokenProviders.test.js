@@ -236,6 +236,11 @@ test("wire bodies identify dictation and meetings explicitly, including single-s
     language: undefined,
     purpose: "dictation",
   });
+  await fetchRealtimeTokenForProvider("openai-realtime", cloudDeps, {
+    mode: "openwhispr",
+    language: "brx",
+    purpose: "dictation",
+  });
   // Meeting with system audio.
   await fetchRealtimeTokenForProvider(
     "openai-realtime",
@@ -251,7 +256,7 @@ test("wire bodies identify dictation and meetings explicitly, including single-s
     {
       mode: "openwhispr",
       model: "gpt-4o-mini-transcribe",
-      language: undefined,
+      language: "brx",
       purpose: "meeting",
     },
     { streams: 1 }
@@ -271,6 +276,7 @@ test("wire bodies identify dictation and meetings explicitly, including single-s
         body: { language: "de", streams: 1, purpose: "dictation" },
       },
       { path: "/api/openai-realtime-token", body: { streams: 1, purpose: "dictation" } },
+      { path: "/api/openai-realtime-token", body: { streams: 1, purpose: "dictation" } },
       {
         path: "/api/openai-realtime-token",
         body: { model: "gpt-4o-mini-transcribe", language: "en", streams: 2, purpose: "meeting" },
@@ -280,6 +286,38 @@ test("wire bodies identify dictation and meetings explicitly, including single-s
         body: { model: "gpt-4o-mini-transcribe", streams: 1, purpose: "meeting" },
       },
       { path: "/api/gemini-live-token", body: { purpose: "dictation" } },
+    ]
+  );
+});
+
+test("managed meeting mints name their recording so the API can meter it", async () => {
+  const { fetchRealtimeTokenForProvider } = await load();
+  const wire = [];
+  const cloudDeps = deps({
+    postServerToken: async (path, body = {}) => {
+      wire.push({ path, body });
+      return { clientSecret: "cs-single", clientSecrets: ["cs-a", "cs-b"], token: "token" };
+    },
+  });
+  const meeting = { mode: "openwhispr", purpose: "meeting", sessionId: "recording-1" };
+
+  await fetchRealtimeTokenForProvider("assemblyai-realtime", cloudDeps, meeting, { streams: 2 });
+  await fetchRealtimeTokenForProvider("deepgram-realtime", cloudDeps, meeting);
+  await fetchRealtimeTokenForProvider("openai-realtime", cloudDeps, meeting, { streams: 2 });
+  // A dictation mint never names one, even when its caller holds a session id.
+  await fetchRealtimeTokenForProvider("openai-realtime", cloudDeps, {
+    ...meeting,
+    purpose: "dictation",
+  });
+
+  assert.deepEqual(
+    wire.map(({ path, body }) => [path, body.meetingSessionId]),
+    [
+      ["/api/streaming-token", "recording-1"],
+      ["/api/streaming-token", "recording-1"],
+      ["/api/deepgram-streaming-token", "recording-1"],
+      ["/api/openai-realtime-token", "recording-1"],
+      ["/api/openai-realtime-token", undefined],
     ]
   );
 });

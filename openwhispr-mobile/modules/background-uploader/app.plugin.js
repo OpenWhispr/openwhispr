@@ -3,7 +3,8 @@ const fs = require('fs');
 const path = require('path');
 
 const RECOVERY_MARKER = '// MARK: - Background upload recovery';
-const APP_DELEGATE_CLASS = /^class AppDelegate: ExpoAppDelegate \{/m;
+// SDK 58's template also conforms to ExpoReactNativeFactoryProvider.
+const APP_DELEGATE_CLASS = /^class AppDelegate: ExpoAppDelegate(?:, [\w, ]+)? \{/m;
 const RECOVERY_CALLBACK = fs.readFileSync(
   path.join(__dirname, 'plugin', 'BackgroundUploadAppDelegate.swift'),
   'utf8',
@@ -14,7 +15,7 @@ function addBackgroundUploadRecovery(contents) {
   if (!APP_DELEGATE_CLASS.test(contents)) {
     throw new Error('[background-uploader] Could not find the Expo AppDelegate class.');
   }
-  return `import BackgroundUploader\n${contents.replace(
+  return `internal import BackgroundUploader\n${contents.replace(
     APP_DELEGATE_CLASS,
     (declaration) => `${declaration}\n${RECOVERY_CALLBACK}`,
   )}`;

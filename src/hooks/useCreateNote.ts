@@ -13,27 +13,20 @@ import {
   type StartRecordingResult,
 } from "../stores/meetingRecordingStore";
 import { useTranscriptionContextAllowed } from "./usePolicy";
-import { parseSeedSegments } from "../utils/parseTranscriptSegments";
-import { isExplicitSpeakerCount, resolveExpectedSpeakerCount } from "../utils/participants";
-import { isMeetingAutoEndEligible } from "../helpers/meetingRecordingSession";
+import { getMeetingNoteRecordingArgs } from "../helpers/meetingRecordingNote";
 
 /** Start a meeting recording seeded with the note's transcript and speaker setup. */
 export function startRecordingForNote(
   note: NoteItem | null,
   recorderName: string | undefined,
   startSource: MeetingStartSource,
-  canAutoStart?: () => boolean
+  canAutoStart?: () => boolean,
+  noteSessionId?: string
 ): Promise<StartRecordingResult> {
   return startRecording({
-    noteId: note?.id ?? null,
-    noteTitle: note?.title ?? null,
-    folderId: note?.folder_id ?? null,
-    seedSegments: parseSeedSegments(note?.transcript),
+    ...getMeetingNoteRecordingArgs(note),
     recorderName,
-    diarizationEnabled: note?.diarization_enabled == null ? null : note.diarization_enabled === 1,
-    expectedCount: resolveExpectedSpeakerCount(note),
-    expectedCountIsExplicit: isExplicitSpeakerCount(note?.expected_speaker_count),
-    autoEndEligible: isMeetingAutoEndEligible(note),
+    noteSessionId,
     startSource,
     canAutoStart,
   });

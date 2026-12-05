@@ -48,6 +48,21 @@ test("a sherpa default is read from PARAKEET_MODEL, and cloud mode yields no def
   );
 });
 
+test("a read failure stays on its CLI model while other installed models remain usable", () => {
+  const { whisperManager, parakeetManager } = managers(new Set(["base", "parakeet-tdt-110m-en"]));
+  const probe = whisperManager.isModelDownloaded;
+  whisperManager.isModelDownloaded = (model) => {
+    if (model === "small") throw Object.assign(new Error("Permission denied"), { code: "EACCES" });
+    return probe(model);
+  };
+  const models = listLocalTranscriptionModels({ whisperManager, parakeetManager, env: {} });
+  const small = models.find((row) => row.model === "small");
+  assert.equal(small.code, "EACCES");
+  assert.equal(small.downloaded, false);
+  assert.equal(models.find((row) => row.model === "base").downloaded, true);
+  assert.equal(models.find((row) => row.model === "parakeet-tdt-110m-en").downloaded, true);
+});
+
 test("a retired model is listed only while it is on disk", async () => {
   const store = await import("../../src/models/registryData.js");
   const data = structuredClone(registry);

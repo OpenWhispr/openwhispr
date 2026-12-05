@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "Identifica ed etichetta i partecipanti",
         "description": "Se disattivato, le trascrizioni mostrano \"Tu\" e \"Altri\""
+      },
+      "micChannel": {
+        "title": "Canale del microfono",
+        "description": "L’ingresso dell’interfaccia audio a cui è collegato il microfono. Scegli Ingresso 2 se Registrazione note non sente nulla da un microfono sul secondo ingresso.",
+        "input1": "Ingresso 1",
+        "input2": "Ingresso 2"
       }
     }
   },
@@ -74,6 +80,7 @@
     "settings": "Impostazioni...",
     "help": "Aiuto",
     "learnMore": "Scopri di più",
+    "sendFeedback": "Invia feedback...",
     "file": "File",
     "closeWindow": "Chiudi finestra"
   },
@@ -127,6 +134,7 @@
       "holdNeedsReleaseKey": "Tieni premuto per parlare richiede un tasto di cui macOS rilevi il rilascio: Globo, un tasto destro come Opzione destra o una scorciatoia con modificatore. Tocca funziona con qualsiasi tasto.",
       "holdNeedsRegularKey": "Per usare Tieni premuto, aggiungi un tasto normale alla scorciatoia, ad esempio Control+Alt+Space. Il desktop non può rilevare la pressione prolungata dei soli tasti modificatori.",
       "holdNeedsGnomePortal": "Per usare Tieni premuto, GNOME ha bisogno del portale delle scorciatoie globali, incluso da GNOME 48 in poi. Tocca funziona anche senza.",
+      "holdKeyNotRecognized": "Per usare Tieni premuto, scegli un'altra scorciatoia: il listener di tasti di OpenWhispr non riconosce un tasto di \"{{hotkey}}\". Tocca funziona con questa.",
       "registrationFailed": "Impossibile registrare \"{{hotkey}}\". Potrebbe essere in uso da un'altra applicazione.",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" richiede il listener di tasti di Windows, che manca in questa installazione. Scegli una scorciatoia con un tasto normale.",
       "updateFailedCheckFormat": "Impossibile aggiornare la scorciatoia a \"{{hotkey}}\". Verifica che il formato sia valido.",
@@ -164,7 +172,8 @@
     "close": "Chiudi"
   },
   "windows": {
-    "pttUnavailable": "Il listener di tasti di OpenWhispr non è disponibile."
+    "pttUnavailable": "Il listener di tasti di OpenWhispr non è disponibile.",
+    "listenerBlocked": "Windows ha bloccato il listener di tasti di OpenWhispr, cosa che può fare un antivirus. Finché non riavvii OpenWhispr, la dettatura usa \"{{hotkey}}\" in modalità Tocca, e Tieni premuto e le scorciatoie di soli tasti modificatori sono disattivati."
   },
   "common": {
     "continue": "Continua",
@@ -414,6 +423,8 @@
           "endpointNotFound": "L’endpoint non espone un elenco di modelli compatibile con OpenAI.",
           "transcriptionEndpointNotFound": "Questo indirizzo non accetta trascrizioni.",
           "modelNotFound": "Il modello selezionato non è disponibile presso questo provider.",
+          "sarvamSeatBudgetExhausted": "La tua licenza Sarvam AI ha raggiunto il limite di spesa. Aumenta il limite per continuare.",
+          "sarvamNoCredits": "Il tuo account Sarvam AI non ha più crediti. Aggiungi crediti per continuare.",
           "providerStatus": "Il provider ha restituito lo stato {{status}}.",
           "timeout": "Il test di connessione è scaduto.",
           "network": "Impossibile raggiungere il provider.",
@@ -464,6 +475,7 @@
         "line": {
           "requiredByOrganization": "Richiesto dalla tua organizzazione",
           "organizationModelsUnrunnable": "Nessuno dei modelli approvati dalla tua organizzazione funziona su questo computer",
+          "languageNotLocal": "Whisper non trascrive {{languages}}, quindi rileva la lingua da solo. I provider cloud come Sarvam AI supportano più lingue.",
           "offToFit": "Disattivato per rientrare nello spazio libero di questo computer",
           "failed": "Download non riuscito. Controlla la connessione e riprova"
         },
@@ -640,6 +652,7 @@
       "failed": "Impossibile verificare l’accesso.",
       "microphone": "Attiva OpenWhispr in Microfono.",
       "accessibility": "Trascina OpenWhispr in Accessibilità e attivalo.",
+      "selectApp": "In Privacy e sicurezza, apri System & App Protection Override e seleziona OpenWhispr.",
       "systemAudio": "Attiva OpenWhispr in Solo registrazione audio di sistema.",
       "screenContext": "Trascina OpenWhispr in Registrazione schermo e audio di sistema e attivalo.",
       "settings": "Impostazioni",
@@ -947,7 +960,9 @@
     "modelCard": "Scheda del modello",
     "deleteModel": {
       "title": "Elimina modello",
-      "description": "Vuoi davvero eliminare questo modello? Per usarlo di nuovo dovrai riscaricarlo."
+      "description": "Vuoi davvero eliminare questo modello? Per usarlo di nuovo dovrai riscaricarlo.",
+      "recordingInProgress": "Interrompi la registrazione prima di eliminare il modello in uso.",
+      "usedByNoteRecording": "La registrazione note usa {{model}}. Se lo elimini, dovrai scegliere un’altra opzione di trascrizione prima della prossima registrazione."
     },
     "parakeet": {
       "multilingual": "25 lingue",
@@ -980,6 +995,14 @@
       "transportNote": "Tinfoil trasmette con Voxtral Mini 4B ed elabora i batch con Voxtral Small 24B.",
       "docsLink": "Leggi la documentazione"
     },
+    "sarvam": {
+      "outputMode": "Modalità di trascrizione",
+      "codemix": "Lingue miste (mantieni le parole inglesi in caratteri latini)",
+      "transcribe": "Trascrivi nella lingua parlata",
+      "verbatim": "Trascrivi parola per parola",
+      "translate": "Traduci in inglese",
+      "translit": "Traslittera in caratteri latini"
+    },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr invia a ElevenLabs i termini compatibili del tuo dizionario. ElevenLabs applica un sovrapprezzo del 20% quando vengono inclusi."
     }
@@ -995,14 +1018,20 @@
         "screenContextSkipped": "Contesto dello schermo ignorato",
         "cloudLimitReached": "Limite cloud settimanale raggiunto",
         "providerRateLimited": "Limite di velocità del provider",
-        "outOfCredits": "Crediti esauriti"
+        "outOfCredits": "Crediti esauriti",
+        "micPermissionDenied": "Accesso al microfono negato",
+        "micNotFound": "Nessun microfono trovato",
+        "micInUse": "Microfono in uso",
+        "micMuted": "Microfono disattivato"
       },
       "fallback": {
         "title": "Modalità fallback",
         "description": "Whisper locale non riuscito. Utilizzata l'API OpenAI."
       },
       "errorActions": {
-        "viewTranscript": "Visualizza trascrizione"
+        "viewTranscript": "Visualizza trascrizione",
+        "openSoundSettings": "Impostazioni audio",
+        "soundSettingsFailed": "Apertura non riuscita"
       },
       "noAudio": {
         "title": "Non abbiamo capito",
@@ -1012,6 +1041,16 @@
         "title": "Comando senza risposta",
         "description": "L'account è cambiato prima che finisse. La trascrizione si trova nella cronologia dell'account con cui l'hai pronunciato.",
         "descriptionNotSaved": "L'account è cambiato prima che finisse. Ripetilo per chiedere ora."
+      },
+      "commandWorkspaceChanged": {
+        "title": "Comando senza risposta",
+        "description": "Il tuo account o workspace è cambiato prima che l'assistente potesse rispondere. Ripetilo per chiedere ora."
+      },
+      "workspaceChanged": {
+        "title": "Dettatura interrotta",
+        "description": "Il tuo account o workspace è cambiato mentre dettavi.",
+        "descriptionSaved": "Il tuo account o workspace è cambiato mentre dettavi. La trascrizione si trova nella tua cronologia.",
+        "descriptionAudioSaved": "Il tuo account o workspace è cambiato mentre dettavi. La tua registrazione è salvata nella cronologia per riprovare."
       },
       "micDisconnected": {
         "title": "Microfono disconnesso",
@@ -1046,7 +1085,12 @@
         "providerKeyMissing": "Nessuna chiave API impostata per il tuo provider di trascrizione. Aggiungila in Impostazioni → Riconoscimento vocale.",
         "cleanupTruncated": "Il modello IA ha esaurito lo spazio prima di finire la pulizia della dettatura.",
         "cleanupDuplicated": "La pulizia con IA ha ripetuto la trascrizione. Il testo originale è stato conservato.",
-        "cleanupEmptyReply": "Il modello IA ha restituito una risposta vuota invece della dettatura pulita."
+        "cleanupEmptyReply": "Il modello IA ha restituito una risposta vuota invece della dettatura pulita.",
+        "micPermissionDenied": "Concedi l'autorizzazione al microfono nelle impostazioni di sistema e riprova.",
+        "micNotFound": "Nessun microfono rilevato. Collega un microfono e riprova.",
+        "micInUse": "Il microfono è in uso da parte di un'altra applicazione. Chiudi le altre app e riprova.",
+        "micInUseWindows": "Chiudi l’app che usa il microfono e riprova. Per impedire il controllo esclusivo, apri Impostazioni → Sistema → Audio → Altre impostazioni audio (Pannello di controllo audio in Windows 10) → Registrazione. Nelle proprietà del microfono, apri Avanzate e deseleziona «Consenti alle applicazioni di assumere il controllo esclusivo del dispositivo». Applica la modifica, chiudi la finestra Audio e torna al campo di testo prima di riprovare.",
+        "micMuted": "I tuoi microfoni sono rimasti disattivati e non hanno registrato audio. Controlla le impostazioni di ingresso audio e riprova."
       },
       "translationFallback": {
         "unreachableTitle": "Traduzione non disponibile",
@@ -1621,7 +1665,7 @@
         "label": "Profilo"
       },
       "plansBilling": {
-        "description": "Piani, utilizzo e fatturazione",
+        "description": "Gestisci il piano, l’utilizzo e la fatturazione.",
         "label": "Piano e fatturazione"
       },
       "workspaceGeneral": {
@@ -1667,53 +1711,26 @@
       "system": {
         "description": "Aggiornamenti, archiviazione e strumenti di sviluppo",
         "label": "Sistema"
+      },
+      "help": {
+        "label": "Ottieni aiuto",
+        "description": "Segnala un problema, suggerisci un'idea o trova una risposta."
       }
     },
     "title": "Impostazioni"
   },
   "settingsPage": {
     "unifiedBilling": {
-      "workspaceTitle": "Fatturazione dell'area di lavoro",
-      "workspaceDescription": "Ogni area di lavoro ha il proprio piano, i propri posti e un responsabile della fatturazione.",
-      "billableSeat": "Il tuo posto è fatturabile",
-      "nonBillableSeat": "Accesso solo amministratore · nessun posto a pagamento",
-      "managedBy": "La fatturazione è gestita da {{owner}}.",
-      "addSeat": "Aggiungi posto",
-      "seatUpdated_one": "Capacità dell'area di lavoro aggiornata a {{count}} posto",
-      "seatUpdated_other": "Capacità dell'area di lavoro aggiornata a {{count}} posti",
-      "seatUpdateFailed": "Impossibile aggiornare i posti dell'area di lavoro",
-      "businessWorkspaceOnly": "Disponibile per le aree di lavoro",
-      "personalPlanTitle": "Piano personale",
-      "providedBy": "Piano personale: Free · Accesso a pagamento fornito da {{workspaces}}",
-      "confirmSeats": {
-        "title": "Aggiungere un posto all'area di lavoro?",
-        "description_one": "Amplia {{workspace}} a {{count}} posto. Stripe calcolerà la modifica in modo proporzionale.",
-        "description_other": "Amplia {{workspace}} a {{count}} posti. Stripe calcolerà la modifica in modo proporzionale.",
-        "newCapacity": "Nuova capacità",
-        "chargeToday": "Addebito di oggi",
-        "confirm": "Aggiungi posto"
-      }
+      "seatUpdateFailed": "Impossibile aggiornare i posti dell'area di lavoro"
     },
     "account": {
-      "badges": {
-        "free": "Gratuito",
-        "limitReached": "Limite cloud raggiunto",
-        "pastDue": "Scaduto",
-        "pro": "Pro",
-        "business": "Business",
-        "trial": "Prova"
-      },
       "billing": {
         "couldNotOpenDescription": "Si è verificato un problema nell'apertura della pagina di fatturazione. Riprova.",
         "couldNotOpenTitle": "Impossibile aprire la fatturazione",
-        "manageBilling": "Gestisci fatturazione",
-        "opening": "Apertura...",
-        "updatePaymentMethod": "Aggiorna metodo di pagamento",
         "contactOwnerTitle": "Contatta il proprietario dell'area di lavoro",
         "contactOwnerDescription": "Solo il proprietario dell'area di lavoro può aggiornarne la fatturazione.",
         "manageInAppStore": "Gestisci nell'App Store",
-        "manageInGooglePlay": "Gestisci su Google Play",
-        "managedInMobileStore": "Addebitato tramite lo store di app del tuo telefono. Gestiscilo dal telefono."
+        "manageInGooglePlay": "Gestisci su Google Play"
       },
       "checkout": {
         "couldNotOpenDescription": "Si è verificato un problema nell'apertura della pagina di pagamento. Riprova.",
@@ -1732,27 +1749,12 @@
         "title": "Dati dell'ultimo accesso",
         "description": "La sincronizzazione e le modifiche all'account sono in pausa finché OpenWhispr non potrà raggiungere i suoi server."
       },
-      "pastDue": {
-        "description": "Sei nel piano gratuito per ora. Aggiorna il metodo di pagamento per tornare a Pro.",
-        "title": "Non siamo riusciti a elaborare il pagamento"
-      },
-      "planDescriptions": {
-        "freeUsage": "{{used}} / {{limit}} parole di OpenWhispr Cloud questa settimana",
-        "byokUnlimited": "Le tue chiavi API e i modelli locali restano utilizzabili senza limiti.",
-        "nextBilling": "Prossima fatturazione: {{date}}",
-        "pastDue": "{{used}} / {{limit}} parole di OpenWhispr Cloud questa settimana — aggiorna il pagamento per ripristinare Pro",
-        "trial": "{{days}} giorni rimanenti — trascrizioni illimitate",
-        "unlimited": "Illimitato",
-        "accessUntil": "Accesso fino al {{date}}",
-        "storePaymentIssue": "Lo store di app non è riuscito a rinnovare questo abbonamento. Aggiorna lì il metodo di pagamento per mantenere il tuo piano."
-      },
       "planLabels": {
         "free": "Gratuito",
         "pro": "Pro",
         "business": "Business",
         "trial": "Prova"
       },
-      "rollingWeeklyLimit": "Limite settimanale progressivo",
       "signOut": {
         "endMeetingDescription": "Uscendo dall'account si interrompe la registrazione della riunione in corso. Quanto registrato finora resta nella sua nota.",
         "endMeetingTitle": "Interrompere la registrazione della riunione?",
@@ -1776,81 +1778,24 @@
       "pricing": {
         "title": "Piani",
         "billedYearly": "Fatturazione annuale",
-        "free": {
-          "name": "Free",
-          "price": "$0",
-          "period": "per sempre",
-          "features": [
-            "## OpenWhispr Cloud",
-            "2.000 parole/settimana di trascrizione",
-            "5 ore di registrazioni riunioni/mese",
-            "## Sempre gratuito",
-            "Modelli IA locali illimitati",
-            "Trascrizione cloud illimitata con le tue chiavi API",
-            "Oltre 100 lingue supportate",
-            "Dizionario personalizzato",
-            "Nessuna conservazione dei dati",
-            "Supporto della comunità"
-          ]
-        },
         "pro": {
           "name": "Pro",
           "monthlyPrice": "$8",
-          "monthlyPeriod": "/mese",
-          "annualPrice": "$80",
-          "annualPeriod": "/anno",
-          "annualEquivalent": "$6.67",
-          "includesPrefix": "Tutte le funzionalità Free +",
-          "features": [
-            "Trascrizione cloud illimitata",
-            "20 ore di registrazioni riunioni/mese",
-            "Sincronizzazione tra dispositivi",
-            "Condividi note con link pubblici",
-            "Accesso personale all'API",
-            "Integrazione MCP in tutte le tue app",
-            "App mobile con cloud illimitato",
-            "Supporto via e-mail"
-          ],
-          "cta": "Inizia",
-          "switchToAnnual": "Passa all'annuale"
+          "annualEquivalent": "$6.67"
         },
         "business": {
           "name": "Business",
           "monthlyPrice": "$16",
-          "monthlyPeriod": "/mese",
-          "annualPrice": "$160",
-          "annualPeriod": "/anno",
           "annualEquivalent": "$13.33",
-          "includesPrefix": "Tutte le funzionalità Pro +",
-          "badge": "Più popolare",
-          "features": [
-            "Registrazioni riunioni illimitate",
-            "Ruoli e gestione dei membri dell'area di lavoro",
-            "Modalità assistente",
-            "Chatta con i tuoi dati",
-            "Supporto prioritario"
-          ],
-          "cta": "Inizia",
-          "switchToAnnual": "Passa all'annuale"
+          "cta": "Inizia"
         },
         "enterprise": {
           "name": "Enterprise",
           "price": "Personalizzato",
-          "subtitle": "Per sicurezza avanzata e supporto dedicato",
-          "includesPrefix": "Tutte le funzionalità Business +",
-          "features": [
-            "Crediti API gestiti",
-            "Sincronizzazione cloud tra dispositivi",
-            "Funzionalità di team e amministrazione",
-            "SSO e conformità",
-            "Supporto dedicato"
-          ],
           "cta": "Contatta le vendite",
           "upgradeCta": "Passa a Enterprise",
           "askOwner": "Chiedi a {{name}} di eseguire l'upgrade del tuo spazio di lavoro."
         },
-        "currentPlan": "Piano attuale",
-        "yourPersonalPlan": "Il tuo piano personale",
         "yourWorkspacePlan": "Il piano del tuo workspace",
         "manage": "Gestisci",
         "coveredByWorkspace": "Incluso nel piano della tua area di lavoro",
@@ -1872,11 +1817,7 @@
           "confirm": "Conferma"
         }
       },
-      "signedOutPlans": {
-        "button": "Crea account gratuito"
-      },
       "user": "Utente",
-      "wordsRemaining": "{{remaining}} rimanenti",
       "deleteAccount": {
         "label": "Elimina account",
         "labelDescription": "Elimina permanentemente il tuo account e i dati cloud personali. Gli altri utenti locali e i contenuti degli spazi di lavoro vengono conservati.",
@@ -1927,10 +1868,6 @@
           "noPassword": "Nessuna password è impostata per questo account.",
           "generic": "Qualcosa è andato storto. Riprova."
         }
-      },
-      "planUnavailable": {
-        "title": "Piano non disponibile",
-        "description": "Non siamo riusciti a caricare il tuo piano. Il tuo accesso resta invariato."
       }
     },
     "agentConfig": {
@@ -2106,6 +2043,9 @@
       },
       "hotkey": {
         "activationMode": "Modalità di attivazione",
+        "gnomeHoldReleaseHint": "Se la registrazione non si ferma quando rilasci i tasti, rilascia prima {{key}}.",
+        "gnomeHoldSetupTitle": "La registrazione può fermarsi qualunque sia l'ordine dei tasti",
+        "gnomeHoldSetupDescription": "Con l'accesso ai dispositivi di input della tastiera, la registrazione si ferma qualunque tasto rilasci per primo.",
         "description": "La combinazione di tasti che avvia e ferma la dettatura vocale",
         "resetToDefault": "Ripristina a {{hotkey}}",
         "title": "Scorciatoia di dettatura",
@@ -2147,6 +2087,9 @@
         "disableAllDescription": "Silenzia tutto tranne i messaggi di errore",
         "meetingDetection": "Rilevamento riunioni",
         "meetingDetectionDescription": "Avvisa quando viene rilevata una riunione per avviare la registrazione",
+        "ignoredApps": "App ignorate",
+        "ignoredAppsDescription": "Il rilevamento delle riunioni non avvisa quando queste app usano il microfono",
+        "stopIgnoringApp": "Non ignorare più",
         "calendarReminders": "Promemoria calendario",
         "calendarRemindersDescription": "Avvisa quando una riunione programmata sta per iniziare"
       },
@@ -2461,6 +2404,7 @@
         "modelsReady": "Modelli pronti",
         "deleteModels": "Elimina modelli"
       },
+      "fourierEnglishPilot": "Trascrive al termine della registrazione se la lingua selezionata è l’inglese e il dizionario è vuoto.",
       "transcriptionPreview": "Anteprima dal vivo",
       "transcriptionPreviewDescription": "Mostra la trascrizione in una finestra flottante prima della correzione",
       "aec": {
@@ -3085,26 +3029,12 @@
         "resentNoEmail": "Invito aggiornato, ma non è stato possibile recapitare l'e-mail."
       },
       "billing": {
-        "plan": "Piano",
-        "seats": "Posti",
-        "ownerOnly": "Solo il proprietario dell'area di lavoro può gestire l'abbonamento.",
         "nextInvoice": "Prossima fattura",
-        "manageStripe": "Gestisci in Stripe",
-        "startSubscription": "Avvia abbonamento",
-        "provisionedPlan": "Configurato da OpenWhispr. Contatta le vendite per modificare il piano o i posti.",
         "planLabel": {
           "business": "Business",
           "pro": "Pro",
           "free": "Free",
           "enterprise": "Enterprise"
-        },
-        "status": {
-          "active": "Attivo",
-          "trialing": "In prova",
-          "past_due": "In ritardo",
-          "canceled": "Annullato",
-          "incomplete": "Incompleto",
-          "unpaid": "Non pagato"
         }
       },
       "developer": {
@@ -3242,6 +3172,333 @@
       "upgradeCta": "Esegui l'upgrade",
       "upgradedTitle": "Upgrade completato",
       "upgradedDescription": "{{workspace}} è ora su Enterprise."
+    },
+    "billing": {
+      "addSeats": {
+        "title": "Aggiungi posti",
+        "invoiceDate": "Prossima fattura · {{date}}",
+        "quantity": "Posti da aggiungere",
+        "decrease": "Riduci posti",
+        "increase": "Aumenta posti",
+        "now": "Ora",
+        "after": "Dopo",
+        "inUse": "In uso",
+        "pending": "Posti in sospeso",
+        "available": "Disponibili",
+        "total": "Posti totali",
+        "price": "Prezzo",
+        "perMonth": "{{price}} / posto / mese",
+        "proration": "Aggiunto alla prossima fattura",
+        "confirm_one": "Aggiungi {{count}} posto",
+        "confirm_other": "Aggiungi {{count}} posti",
+        "confirm_many": "Aggiungi {{count}} posti",
+        "adding": "Aggiunta in corso…",
+        "failure": "Impossibile confermare la modifica. Verifica del totale dei posti in corso.",
+        "success": "{{workspace}} ora ha {{count}} posti.",
+        "limitReached": "L’area di lavoro ha raggiunto il limite di posti.",
+        "occupancyMinimum": "Il totale deve essere di almeno {{minimum}} per coprire i posti occupati.",
+        "previewFailed": "Impossibile caricare i prezzi."
+      },
+      "free": {
+        "inviteTeammates": "Invita colleghi",
+        "upgradeToBusiness": "Passa a Business",
+        "proHint": "Solo tu? Pro costa {{price}} / mese.",
+        "viewPersonal": "Vedi piano personale",
+        "countFailed": "Impossibile verificare chi fa parte di quest'area di lavoro."
+      },
+      "errors": {
+        "noTeammates": "Invita un collega prima di attivare Business."
+      },
+      "picker": {
+        "label": "Piano mostrato",
+        "personal": "Personale",
+        "workspaces": "Aree di lavoro",
+        "loadFailed": "Impossibile caricare le aree di lavoro"
+      },
+      "workspaceUnavailable": {
+        "title": "Piano dell'area di lavoro non disponibile",
+        "description": "Il tuo accesso non è cambiato."
+      },
+      "tiles": {
+        "upgradeWorkspace": "Esegui l'upgrade di un'area di lavoro",
+        "createWorkspace": "Crea area di lavoro"
+      },
+      "plans": {
+        "pricePerMonth": "{{price}} / mese",
+        "pricePerMonthYearly": "{{price}} / mese, fatturazione annuale",
+        "pricePerSeat": "{{price}} / utente / mese",
+        "pricePerSeatYearly": "{{price}} / utente / mese, fatturazione annuale",
+        "yourPlan": "Il tuo piano",
+        "pro": {
+          "includes": "Tutto di Free, più",
+          "features": {
+            "unlimitedCloud": "Trascrizione cloud illimitata",
+            "syncDevices": "Sincronizzazione tra dispositivi",
+            "publicLinks": "Link pubblici per le note",
+            "apiMcp": "Accesso personale ad API e MCP",
+            "mobileApp": "App mobile"
+          }
+        },
+        "business": {
+          "includes": "Tutto di Pro, più",
+          "features": {
+            "workspaceRoles": "Ruoli e membri dell'area di lavoro",
+            "assistantMode": "Modalità assistente",
+            "chatOverData": "Chatta con i tuoi dati",
+            "prioritySupport": "Supporto prioritario"
+          }
+        },
+        "enterprise": {
+          "includes": "Tutto di Business, più",
+          "features": {
+            "managedCredits": "Crediti API gestiti",
+            "ssoCompliance": "SSO e conformità",
+            "adminControls": "Controlli e criteri di amministrazione",
+            "dedicatedSupport": "Supporto dedicato"
+          }
+        }
+      },
+      "personal": {
+        "blocks": {
+          "currentPlan": "Piano attuale",
+          "usage": "Utilizzo",
+          "billingDetails": "Dettagli di fatturazione"
+        },
+        "signedOut": {
+          "title": "Accesso non effettuato",
+          "body": "Accedi per vedere il tuo piano."
+        },
+        "failed": {
+          "title": "Piano non disponibile",
+          "body": "Il tuo accesso non cambia."
+        },
+        "actions": {
+          "cancelTrial": "Annulla la prova",
+          "cancelBusiness": "Disdici Business",
+          "keepPlan": "Mantieni {{plan}}",
+          "subscribePro": "Abbonati a Pro",
+          "manageBilling": "Gestisci fatturazione",
+          "updatePayment": "Aggiorna pagamento",
+          "cancelPro": "Annulla Pro"
+        },
+        "usage": {
+          "cloudTranscription": "Trascrizione cloud",
+          "unlimited": "Illimitata",
+          "wordsValue": "{{used}} / {{limit}} parole",
+          "wordsLeft": "Restano {{remaining}} parole negli ultimi 7 giorni",
+          "rolling": "Conta gli ultimi 7 giorni. I modelli locali e le tue chiavi API sono illimitati.",
+          "limitReached": "Limite raggiunto. I modelli locali e le tue chiavi API funzionano ancora.",
+          "cloudDictation": "Dettatura cloud",
+          "cloudMeetings": "Trascrizione cloud delle riunioni",
+          "meetingHoursValue": "{{used}} / {{limit}} ore",
+          "meetingHoursMonthly": "Si azzera il {{date}}. I modelli locali e le tue chiavi API sono illimitati.",
+          "meetingHoursAlmost": "Quasi al limite di questo mese.",
+          "meetingHoursReached": "Limite raggiunto fino al {{date}}."
+        },
+        "stores": {
+          "appStore": "App Store",
+          "playStore": "Google Play",
+          "unknown": "Lo store di app del tuo telefono"
+        },
+        "badges": {
+          "stripeTrial": "Periodo di prova",
+          "trial_one": "Prova · {{count}} giorno rimasto",
+          "trial_other": "Prova · {{count}} giorni rimasti",
+          "pastDue": "Pagamento scaduto",
+          "cancelled": "Annullato",
+          "yearly": "Annuale",
+          "monthly": "Mensile"
+        },
+        "price": {
+          "trialStarts": "La fatturazione inizia il {{date}}",
+          "trialYearlyStarts": "Fatturazione annuale dal {{date}}",
+          "free": "$0",
+          "billedYearly": "Fatturazione annuale"
+        },
+        "banners": {
+          "endingDated": {
+            "title": "{{plan}} termina il {{date}}",
+            "body": "Puoi mantenere il tuo piano nel portale di fatturazione."
+          },
+          "ending": {
+            "title": "La scadenza di {{plan}} è programmata",
+            "body": "Puoi mantenere il tuo piano nel portale di fatturazione."
+          },
+          "paymentFailedRetry": {
+            "title": "Pagamento non riuscito",
+            "body": "Si applicano i limiti del piano gratuito fino al pagamento. Prossimo tentativo il {{date}}."
+          },
+          "coveredPastDue": {
+            "title": "{{workspace}} ti copre già",
+            "body": "Verifica il pagamento non riuscito nel portale di fatturazione."
+          },
+          "coveredPastDueUnnamed": {
+            "title": "Un workspace ti copre già",
+            "body": "Verifica il pagamento non riuscito nel portale di fatturazione."
+          },
+          "coveredStripeTrial": {
+            "title": "{{workspace}} ti copre già",
+            "body": "Al termine della prova, Pro diventerà un abbonamento a pagamento."
+          },
+          "coveredStripeTrialUnnamed": {
+            "title": "Un workspace ti copre già",
+            "body": "Al termine della prova, Pro diventerà un abbonamento a pagamento."
+          },
+          "coveredPaying": {
+            "title": "{{workspace}} ti copre già",
+            "body": "Stai ancora pagando {{plan}}."
+          },
+          "coveredPayingUnnamed": {
+            "title": "Un workspace ti copre già",
+            "body": "Stai ancora pagando {{plan}}."
+          },
+          "coveredStore": {
+            "title": "{{workspace}} ti copre già",
+            "body": "Puoi consultare il tuo acquisto di {{plan}} nello store del telefono."
+          },
+          "coveredStoreUnnamed": {
+            "title": "Un workspace ti copre già",
+            "body": "Puoi consultare il tuo acquisto di {{plan}} nello store del telefono."
+          },
+          "covered": {
+            "title": "{{workspace}} ti copre",
+            "body": "Il tuo posto nel workspace ti dà un utilizzo illimitato anche qui."
+          },
+          "coveredUnnamed": {
+            "title": "Un workspace ti copre",
+            "body": "Il tuo posto nel workspace ti dà un utilizzo illimitato anche qui."
+          },
+          "paymentFailed": {
+            "title": "Pagamento non riuscito",
+            "body": "Si applicano i limiti Free finché il pagamento non va a buon fine."
+          },
+          "storeRenewalFailed": {
+            "title": "Rinnovo non riuscito",
+            "body": "Lo store di app del tuo telefono sta riprovando. Aggiorna lì il pagamento."
+          },
+          "weeklyLimit": {
+            "title": "Limite settimanale raggiunto",
+            "body": "La trascrizione cloud torna man mano che escono dal conteggio le parole di oltre 7 giorni fa. I modelli locali e le tue chiavi API funzionano ancora."
+          }
+        },
+        "details": {
+          "nextInvoice": "Prossima fattura",
+          "finalInvoice": "Fattura finale",
+          "firstInvoice": "Prima fattura",
+          "nextRetry": "Prossimo tentativo di addebito",
+          "amountDue": "Importo dovuto",
+          "ends": "Termina il",
+          "ended": "Terminato il",
+          "billingContact": "Contatto per la fatturazione",
+          "periodEnds": "Il periodo attuale termina",
+          "billedThrough": "Fatturato tramite",
+          "accessUntil": "Accesso fino al"
+        }
+      },
+      "workspace": {
+        "managedAccount": "Account gestito",
+        "billingDetails": "Dettagli di fatturazione",
+        "workspaceDetails": "Dettagli dell'area di lavoro",
+        "badges": {
+          "trial_one": "Prova · {{count}} giorno rimasto",
+          "trial_other": "Prova · {{count}} giorni rimasti",
+          "trialUndated": "Prova",
+          "pastDue": "Scaduto",
+          "unpaid": "Non pagato",
+          "incomplete": "Incompleto",
+          "cancelled": "Annullato",
+          "paused": "In pausa"
+        },
+        "interval": {
+          "monthly": "Mensile",
+          "annual": "Annuale"
+        },
+        "planLine": {
+          "seatPrice": "{{price}} per posto al mese",
+          "customPricing": "Prezzi personalizzati",
+          "free": "$0",
+          "invoicedByOpenWhispr": "Fatturato da OpenWhispr",
+          "paidBy": "Pagato da {{workspace}}",
+          "personalApplies": "Si applica il tuo piano personale"
+        },
+        "actions": {
+          "manageBilling": "Gestisci fatturazione",
+          "updatePayment": "Aggiorna pagamento",
+          "finishCheckout": "Completa il pagamento",
+          "keepPlan": "Mantieni {{plan}}",
+          "resubscribe": "Abbonati di nuovo",
+          "openConsole": "Apri console",
+          "upgradeEnterprise": "Passa a Enterprise",
+          "viewPersonal": "Vedi piano personale",
+          "copyEmail": "Copia email"
+        },
+        "banners": {
+          "ends": {
+            "title": "{{plan}} termina il {{date}}",
+            "body": "I tuoi membri mantengono {{plan}} fino ad allora."
+          },
+          "endsUndated": {
+            "title": "{{plan}} sta per terminare",
+            "body": "I tuoi membri mantengono {{plan}} fino alla fine del periodo attuale."
+          },
+          "paymentFailed": {
+            "title": "Pagamento non riuscito",
+            "body": "Aggiorna il metodo di pagamento per ripristinare {{plan}} per i tuoi membri."
+          },
+          "paused": {
+            "title": "{{plan}} è in pausa",
+            "body": "I tuoi membri usano i loro piani personali finché il pagamento non va a buon fine."
+          },
+          "checkoutIncomplete": {
+            "title": "Pagamento non completato",
+            "body": "Completa il pagamento per attivare {{plan}} per i tuoi membri."
+          },
+          "ended": {
+            "title": "{{plan}} è terminato il {{date}}",
+            "body": "I tuoi membri sono tornati ai loro piani personali."
+          },
+          "endedUndated": {
+            "title": "{{plan}} è terminato",
+            "body": "I tuoi membri sono tornati ai loro piani personali."
+          },
+          "memberPaymentProblem": {
+            "title": "{{workspace}} ha un problema di pagamento",
+            "body": "Si applica il tuo piano personale finché il pagamento dello spazio di lavoro non va a buon fine."
+          },
+          "memberPaused": {
+            "title": "Il piano di {{workspace}} è in pausa",
+            "body": "Si applica il tuo piano personale finché non torna attivo."
+          }
+        },
+        "usage": {
+          "seats": "Posti",
+          "members": "Membri",
+          "noSeatsLeft": "Nessun posto disponibile",
+          "noSeatsLeftWithInvites_one": "Nessun posto disponibile · {{count}} invito in sospeso",
+          "noSeatsLeftWithInvites_other": "Nessun posto disponibile · {{count}} inviti in sospeso",
+          "pendingInvites_one": "{{count}} invito in sospeso",
+          "pendingInvites_other": "{{count}} inviti in sospeso"
+        },
+        "details": {
+          "nextInvoice": "Prossima fattura",
+          "nextRetry": "Prossimo tentativo di pagamento",
+          "amountDue": "Importo dovuto",
+          "billingContact": "Contatto per la fatturazione",
+          "finalInvoice": "Fattura finale",
+          "firstInvoice": "Prima fattura",
+          "ends": "Termina",
+          "ended": "Terminato",
+          "billing": "Fatturazione",
+          "periodEnds": "Il periodo attuale termina",
+          "workspace": "Area di lavoro",
+          "yourRole": "Il tuo ruolo",
+          "yourSeat": "Il tuo posto",
+          "managedBy": "Gestito da",
+          "invoicedByOpenWhispr": "Fatturato da OpenWhispr",
+          "paidSeat": "Posto a pagamento",
+          "noPaidSeat": "Nessun posto a pagamento"
+        }
+      }
     }
   },
   "models": {
@@ -3278,11 +3535,15 @@
         "openai_whisper_1": "Modello Whisper originale",
         "groq_whisper_large_v3_turbo": "Velocità 216x in tempo reale",
         "groq_whisper_large_v3": "Modello Large v3, veloce e preciso",
+        "sarvam_v4": "22 lingue indiane, inglese internazionale e termini del dizionario",
+        "sarvam_v3": "22 lingue indiane e inglese indiano",
         "mistral_voxtral_mini_latest": "Trascrizione multilingue veloce",
         "gemini_3_5_transcribe": "Riconoscimento vocale Gemini di Google",
         "elevenlabs_scribe_v3": "La trascrizione multilingue più accurata",
         "elevenlabs_scribe_v2": "Trascrizione multilingue accurata",
         "elevenlabs_scribe_v3_live": "Trascrizione dal vivo per la registrazione di note",
+        "cohere_transcribe_2_0": "Trascrizione multilingue ad alta precisione (14 lingue, rilevamento automatico)",
+        "cohere_transcribe_2_0_nano": "Trascrizione multilingue veloce e leggera (14 lingue, rilevamento automatico)",
         "gemini_3_5_transcribe_live": "Riconoscimento vocale in streaming in tempo reale",
         "corti_transcribe": "Trascrizione medica di livello clinico",
         "xai_grok_stt": "Riconoscimento vocale ad alta precisione di xAI",
@@ -3354,6 +3615,7 @@
         "gemini_gemini_3_8_flash": "Il modello Flash più capace",
         "gemini_gemini_4_argon": "Il modello di ragionamento di frontiera di Google",
         "tinfoil_kimi_k3": "Modello di punta privato di Moonshot con ragionamento nativo e visione, contesto 256K",
+        "tinfoil_kimi_k3_1_pro": "Modello di punta privato di Moonshot per coding a lungo termine e lavoro agentico, contesto 256K",
         "tinfoil_deepseek_v4_1_flash": "Modello DeepSeek privato e veloce con ragionamento opzionale, contesto 1M"
       },
       "enterprise": {
@@ -3407,6 +3669,9 @@
         "liquidai_lfm2_2_6b_q4_k_m": "LFM2 bilanciato per una pulizia di qualità superiore",
         "liquidai_lfm2_5_350m_q8_0": "Modello ultraleggero per una pulizia rapida della dettatura",
         "liquidai_lfm2_5_230m_q8_0": "Modello minuscolo, pulizia istantanea su hardware modesto",
+        "liquidai_lfm3_1_7b_qad_q4_0": "Il più recente modello piccolo di Liquid AI",
+        "liquidai_lfm3_vl_2b_qad_q4_0": "Modello di visione LFM3 di Liquid AI, qui usato per il testo",
+        "liquidai_lfm3_omni_2b_q4_0": "Modello multimodale LFM3 di Liquid AI, qui usato per il testo",
         "qwen_qwen3_5_0_8b_q4_k_m": "Qwen3.5 minuscolo per la pulizia più rapida",
         "qwen_qwen3_8_27b_q4_k_m": "Il modello Qwen più capace per computer da 32 GB",
         "qwen_qwen3_6_35b_a3b_q4_k_m": "Modello mixture-of-experts veloce, 3B di parametri attivi",
@@ -3518,6 +3783,9 @@
     "mutationErrors": {
       "folderNameRequired": "Inserisci un nome per la cartella.",
       "folderAlreadyExists": "Esiste già una cartella con questo nome.",
+      "folderNameTakenIn": "“{{name}}” è già usato in “{{parent}}”. Il nome di una cartella può essere usato una sola volta in ogni spazio.",
+      "folderNameTakenTopLevel": "“{{name}}” è già usato al livello principale. Il nome di una cartella può essere usato una sola volta in ogni spazio.",
+      "reservedSubfolderName": "“{{name}}” è il nome di una cartella predefinita in Privato, quindi una sottocartella non può usarlo.",
       "folderNotFound": "Impossibile trovare questa cartella.",
       "defaultFolderImmutable": "Le cartelle predefinite non possono essere modificate.",
       "spaceNameRequired": "Inserisci un nome per lo spazio.",
@@ -3571,6 +3839,8 @@
       "confirmMoveInTitle": "Spostare in {{space}}?",
       "confirmMoveIn": "Tutti in {{space}} potranno vedere e modificare questa nota. Le note non potranno più essere spostate fuori da un teamspace.",
       "confirmMoveInFolder": "Tutti in {{space}} potranno vedere e modificare questa cartella e le sue note. Le cartelle e le note non potranno più essere spostate fuori da un teamspace.",
+      "confirmMoveInFolderSubfolders": "Tutti in {{space}} potranno vedere e modificare questa cartella, insieme a {{subfolders}} e {{notes}}. Le cartelle e le note non potranno più essere spostate fuori da un teamspace.",
+      "confirmMoveInSubfolder": "Tutti in {{space}} potranno vedere e modificare questa sottocartella e le sue note. Diventerà una cartella di livello principale in {{space}} e questo spostamento non può essere annullato.",
       "cantMoveOut": "Le note non possono essere spostate fuori da un teamspace.",
       "cantMoveTeammate": "Solo il proprietario della nota o un amministratore del workspace può spostarla in un altro spazio.",
       "moved": "“{{title}}” spostata in {{target}}",
@@ -3647,7 +3917,7 @@
         "title": "Teamspace",
         "description": "Un'area condivisa all'interno di un workspace. Aggiungi persone o team per dare loro accesso."
       },
-      "contents": "Ogni spazio può contenere cartelle e note.",
+      "contents": "Ogni spazio può contenere cartelle e note, e ogni cartella può avere sottocartelle.",
       "done": "Ho capito",
       "reopen": "Scopri come sono organizzati gli spazi"
     },
@@ -3660,13 +3930,18 @@
       "title": "Cartelle",
       "soon": "Presto",
       "folderName": "Nome cartella",
+      "topLevel": "Livello principale",
       "couldNotCreate": "Impossibile creare la cartella",
       "couldNotRename": "Impossibile rinominare la cartella",
       "couldNotDelete": "Impossibile eliminare la cartella",
       "deleteTitle": "Eliminare la cartella?",
       "deleteDescription": "Questa azione eliminerà definitivamente \"{{name}}\" e le sue {{count}} nota/e. Questa operazione non può essere annullata.",
       "deleteDescriptionEmpty": "Questa azione eliminerà definitivamente \"{{name}}\". Questa operazione non può essere annullata.",
-      "deleteConfirm": "Elimina cartella e note"
+      "deleteDescriptionSubfolders": "Questa azione eliminerà definitivamente \"{{name}}\" insieme a {{subfolders}} e {{notes}}. Questa operazione non può essere annullata.",
+      "subfolderCount_one": "{{count}} sottocartella",
+      "subfolderCount_other": "{{count}} sottocartelle",
+      "deleteConfirm": "Elimina cartella e note",
+      "recordingInFolder": "“{{title}}” in questa cartella è in registrazione. Interrompi la registrazione, poi elimina la cartella."
     },
     "list": {
       "title": "Note",
@@ -3703,9 +3978,13 @@
       "transcriptEmptyTitle": "Ancora nessuna trascrizione",
       "transcriptEmptyDescription": "Avvia una registrazione e tutto ciò che viene detto apparirà qui.",
       "startRecording": "Avvia registrazione",
+      "retryingConnection": "Riconnessione in corso per avviare la trascrizione…",
+      "connectionStartFailed": "La trascrizione non è partita. Controlla la connessione e riprova.",
+      "retryConnection": "Riprova la connessione",
       "generateSummary": "Genera riepilogo AI",
       "generateWithTemplate": "Genera con {{template}}",
       "startWriting": "Inizia a scrivere...",
+      "tabToLeave": "Premi Esc, poi Tab o Maiusc+Tab per uscire dall’editor.",
       "staleIndicator": "Il contenuto è cambiato dall'ultimo miglioramento",
       "live": "Dal vivo",
       "transcript": "Trascrizione",
@@ -3835,7 +4114,6 @@
           "matchCase": "Maiuscole/minuscole",
           "close": "Chiudi"
         },
-        "count": "Parole: {{words}} · Caratteri: {{chars}}",
         "link": {
           "header": "Collega nota",
           "empty": "Digita il titolo di una nota…",
@@ -3852,7 +4130,15 @@
           "title": "Indice",
           "empty": "Aggiungi titoli per creare l'indice."
         }
-      }
+      },
+      "lostNoteCopy": {
+        "title": "Le tue ultime modifiche sono in una nuova nota",
+        "description": "“{{title}}” è stata eliminata prima che venissero salvate, quindi sono state salvate in una nuova nota in Privato.",
+        "open": "Apri nota"
+      },
+      "muteMic": "Disattiva microfono",
+      "unmuteMic": "Riattiva microfono",
+      "micMuted": "Microfono disattivato"
     },
     "participants": {
       "attendee": "partecipante",
@@ -3967,6 +4253,21 @@
       "disabledByOrg": "Il caricamento di audio è disattivato dalla tua organizzazione."
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "Scegli come trascrivere questa nota",
+        "missing": "{{model}} non è più installato. La registrazione non è iniziata.",
+        "availableAgain": "{{model}} è di nuovo disponibile. La registrazione non è iniziata.",
+        "inventoryError": "Impossibile verificare i modelli installati. La registrazione non è iniziata.",
+        "installedModels": "Modelli installati",
+        "languages": "Lingue supportate: {{total}}",
+        "recordWith": "Registra con {{model}}",
+        "dictation": "Già installato e in uso per la dettatura. Sarà il modello per la registrazione delle note.",
+        "local": "Già installato. Sarà il modello per la registrazione delle note.",
+        "cloud": "Usa il cloud per questa registrazione",
+        "cloudDisclosure": "L’audio di questa registrazione verrà inviato a OpenWhispr per la trascrizione.",
+        "download": "Scarica un modello locale",
+        "choose": "Scegli la trascrizione"
+      },
       "title": "Note delle riunioni",
       "description": "Trascrizioni e riassunti strutturati",
       "back": "Indietro",
@@ -3980,6 +4281,12 @@
         "title": "Nessun audio della riunione rilevato finora",
         "description": "Finora solo il tuo microfono ha captato suoni. Sei in una videochiamata? Verifica che l'audio della riunione venga riprodotto su questo computer e non sia disattivato. Stai registrando di persona? Puoi ignorare questo avviso: il tuo microfono cattura la stanza."
       },
+      "micInput2": {
+        "title": "Il microfono potrebbe essere sull’ingresso 2",
+        "description": "L’ingresso 1 è silenzioso mentre l’ingresso 2 capta la voce. Usare l’ingresso 2 per Registrazione note?",
+        "switch": "Passa all’ingresso 2",
+        "keep": "Mantieni ingresso 1"
+      },
       "systemAudioInterrupted": {
         "title": "Audio della riunione interrotto",
         "description": "L'acquisizione dell'audio di sistema si è interrotta e sta ripartendo. Alcuni secondi della chiamata potrebbero mancare nella trascrizione."
@@ -3992,14 +4299,35 @@
         "title": "L'audio della riunione è diventato silenzioso",
         "description": "Non si sente nessuno da qualche minuto. Se la chiamata è ancora in corso, controlla il dispositivo di uscita audio."
       },
+      "externalAttendeesBlocked": "A questa riunione partecipano persone esterne alla tua organizzazione. La tua organizzazione non ne consente la trascrizione.",
+      "externalAttendeesUnverifiable": "OpenWhispr non ha potuto verificare tutte le persone invitate. La tua organizzazione consente la trascrizione solo delle riunioni interne.",
+      "externalAttendeesStopped": "La registrazione è stata interrotta perché tra gli invitati c’è una persona esterna alla tua organizzazione. Puoi continuare a prendere appunti.",
+      "internalAttendeesQuestion": "Tutte le persone presenti alla riunione fanno parte della tua organizzazione?",
+      "internalAttendeesConfirm": "Sì, avvia",
       "recordingDisabledByOrg": "La registrazione delle riunioni è disattivata dalla tua organizzazione.",
+      "stoppedSarvamKeyChanged": "La registrazione è stata interrotta perché la chiave API di Sarvam è cambiata.",
+      "recordingInAnotherNote": "È in corso una registrazione in un’altra nota. Interrompila prima di avviarne una qui.",
+      "recordingSwitched": "Registrazione di “{{title}}” interrotta per trascrivere questa riunione.",
+      "recordingSwitchedUntitled": "Registrazione precedente interrotta per trascrivere questa riunione.",
+      "noteUnavailable": "Questa nota non è più disponibile, quindi la registrazione non è stata avviata.",
+      "meetingLimitReached": "Hai usato le ore di trascrizione cloud delle riunioni di questo mese. Passa a un piano superiore per continuare a trascrivere le riunioni nel cloud.",
+      "meetingHoursUsedUp": {
+        "title": "Hai usato le ore di riunioni cloud di questo mese",
+        "description": "Questa riunione è stata trascritta per intero. Passa a un piano superiore per continuare a trascrivere le riunioni nel cloud."
+      },
       "stoppedAccountChanged": "La registrazione si è interrotta perché sei uscito dall'account o hai cambiato account.",
       "stoppedPolicyUnresolved": "La registrazione si è interrotta perché non è stato possibile verificare le impostazioni della tua organizzazione.",
-      "stoppedWorkspaceChanged": "La registrazione si è interrotta perché hai cambiato workspace."
+      "stoppedWorkspaceChanged": "La registrazione si è interrotta perché hai cambiato workspace.",
+      "recordingCopy": {
+        "title": "Registrazione spostata in una nuova nota",
+        "description": "“{{title}}” è stata eliminata durante la registrazione. La trascrizione viene salvata in una nuova nota in Privato.",
+        "open": "Apri nota"
+      }
     },
     "meetingPill": {
       "returnToNote": "Torna alla registrazione",
-      "waitingForMicrophone": "In attesa del microfono"
+      "waitingForMicrophone": "In attesa del microfono",
+      "micMuted": "Microfono disattivato"
     },
     "context": {
       "moveToFolder": "Sposta nella cartella",
@@ -4008,6 +4336,7 @@
       "searchFolders": "Cerca cartelle...",
       "noResults": "Nessuna cartella trovata",
       "newFolder": "Nuova cartella",
+      "newSubfolder": "Nuova sottocartella",
       "showInFileManager": "Mostra in {{manager}}"
     },
     "actions": {
@@ -4223,6 +4552,7 @@
         "finalizing": "Finalizzazione dei partecipanti…",
         "justYou": "Solo tu",
         "assumedHint": "si presumono 2 — modifica se sono di più",
+        "assumedHintAuto": "si presumono 2 — gli altri vengono rilevati automaticamente",
         "speakersLabel": "Partecipanti",
         "labelToggle": "Etichetta i partecipanti",
         "toggleAria": "Attiva/disattiva l'identificazione dei partecipanti per questa registrazione",
@@ -4242,6 +4572,7 @@
         "members_one": "{{count}} membro",
         "members_other": "{{count}} membri"
       },
+      "subfolders": "Sottocartelle",
       "banner": {
         "title": {
           "team": "Il tuo teamspace",
@@ -4314,6 +4645,7 @@
       "triggerPlaceholder": "es. mio calendario",
       "replacementLabel": "Sostituzione",
       "replacementPlaceholder": "Testo da inserire quando pronunci il trigger…",
+      "variablesLabel": "Inserisci",
       "create": "Crea snippet",
       "duplicate": "Esiste già uno snippet con questo trigger",
       "emptyTitle": "Quello che non dovresti dover dire",
@@ -4534,6 +4866,8 @@
     "currentStreak": "Serie attuale",
     "wordsPerMinute": "Parole al minuto",
     "dictations": "Dettature",
+    "timeSaved": "Tempo risparmiato",
+    "timeSavedDetail": "rispetto alla digitazione a {{wpm}} PPM",
     "allTime": "Da sempre",
     "days_one": "{{count}} giorno",
     "days_other": "{{count}} giorni",
@@ -4615,8 +4949,16 @@
       "disabled": "La classifica è disattivata",
       "leave": "Esci dalle classifiche",
       "leavePending": "Completeremo l'uscita dalle classifiche quando tornerai online.",
-      "allTime": "Da sempre",
-      "thisWeek": "Questa settimana",
+      "choosePeriod": "Scegli un periodo",
+      "ranges": {
+        "today": "Oggi",
+        "last_7_days": "Ultimi 7 giorni",
+        "last_4_weeks": "Ultime 4 settimane",
+        "last_6_months": "Ultimi 6 mesi",
+        "month_to_date": "Mese corrente",
+        "quarter_to_date": "Trimestre corrente",
+        "all": "Da sempre"
+      },
       "wpmValue": "{{count}} PPM",
       "dayValue_one": "{{count}} giorno",
       "dayValue_other": "{{count}} giorni",
@@ -4660,7 +5002,7 @@
     "dictionary": "Dizionario",
     "referral": "Ottieni un mese gratis",
     "settings": "Impostazioni",
-    "support": "Assistenza",
+    "getHelp": "Aiuto",
     "limitReached": "Limite cloud settimanale raggiunto",
     "limitReachedDescription": "Passa a Pro o usa la tua chiave API per un uso illimitato.",
     "viewPlans": "Vedi i piani",
@@ -4670,6 +5012,13 @@
     "upgradeZeroRetention": "Zero conservazione dei dati",
     "upgradeEnterpriseSecurity": "Sicurezza enterprise SOC 2 Type II, HIPAA, ISO27001",
     "learnMore": "Scopri di più",
+    "githubStar": {
+      "title": "OpenWhispr è open source",
+      "body": "Se ti fa risparmiare tempo, una stella su GitHub aiuta più persone a trovarlo.",
+      "localTitle": "La tua voce resta su questo dispositivo",
+      "localBody": "OpenWhispr è open source. Una stella su GitHub aiuta più persone a trovarlo.",
+      "action": "Metti una stella su GitHub"
+    },
     "integrations": "Integrazioni",
     "defaultUser": "Utente",
     "accountMenu": "Account: {{name}}",
@@ -4725,11 +5074,76 @@
     "localModelDownloading": "Il modello dell’assistente è ancora in download. La chat si attiverà quando sarà pronto.",
     "localModelMissing": "Scegli un modello per Chat nelle Impostazioni per chattare su questo dispositivo."
   },
-  "support": {
-    "documentation": "Documentazione",
-    "joinDiscord": "Unisciti a Discord",
-    "contactSupport": "Contatta il supporto",
-    "submitBug": "Segnala un bug"
+  "help": {
+    "open": "Apri",
+    "helpCenter": {
+      "title": "Centro assistenza",
+      "description": "Guide e risposte alle domande che ci fanno più spesso."
+    },
+    "feedback": {
+      "title": "Invia feedback",
+      "problem": {
+        "tab": "Problema",
+        "title": "Segnala un problema",
+        "description": "Raccontaci cosa è successo. Una persona legge ogni segnalazione e risponde via e-mail.",
+        "placeholder": "Cosa è successo, cosa ti aspettavi e cosa hai provato",
+        "send": "Invia segnalazione",
+        "sentTitle": "Grazie, la tua segnalazione è arrivata."
+      },
+      "idea": {
+        "tab": "Idea",
+        "title": "Suggerisci un'idea",
+        "description": "Cosa renderebbe OpenWhispr più utile? Raccontaci per cosa lo useresti.",
+        "placeholder": "Cosa vorresti che facesse OpenWhispr e in cosa ti aiuterebbe",
+        "send": "Invia idea",
+        "sentTitle": "Grazie, la tua idea è arrivata."
+      },
+      "addScreenshot": "Aggiungi screenshot",
+      "pasteHint": "oppure incollane uno nella casella di testo",
+      "removeScreenshot": "Rimuovi {{name}}",
+      "includeDiagnostics": "Includi versione dell'app, sistema operativo e riepilogo della configurazione",
+      "diagnosticsHint": "Ci aiuta a riprodurlo. Mai le tue note, trascrizioni, audio o chiavi API.",
+      "showDetails": "Mostra dettagli",
+      "hideDetails": "Nascondi dettagli",
+      "details": {
+        "appVersion": "Versione dell'app",
+        "os": "Sistema",
+        "locale": "Lingua",
+        "transcription": "Riconoscimento vocale",
+        "cleanup": "Pulizia con IA",
+        "plan": "Piano"
+      },
+      "replyTo": "Ti risponderemo a {{email}}",
+      "sentDescription": "Una persona risponderà a {{email}}, di solito entro un giorno lavorativo. Per aggiungere qualcosa, rispondi a quell'e-mail.",
+      "sendAnother": "Inviane un altro",
+      "errors": {
+        "failed": "Non siamo riusciti a inviarlo. Controlla la connessione e riprova.",
+        "rateLimited": "Oggi hai inviato molti feedback. Riprova più tardi oppure scrivi a support@openwhispr.com.",
+        "screenshotUnreadable": "Non è stato possibile leggere l'immagine. Prova con un PNG o JPEG.",
+        "screenshotTooLarge": "Questo screenshot è troppo grande per essere inviato. Provane uno più piccolo."
+      },
+      "email": {
+        "title": "Scrivici il tuo feedback via e-mail",
+        "description": "Accedi per inviarlo da qui, oppure scrivi a support@openwhispr.com. Versione dell'app e sistema operativo vengono inseriti nella bozza per te.",
+        "localOnlyDescription": "Scrivi a support@openwhispr.com. Versione dell'app e sistema operativo vengono inseriti nella bozza per te.",
+        "unverifiedDescription": "Verifica il tuo indirizzo email per inviarlo da qui, oppure scrivi a support@openwhispr.com. Versione dell'app e sistema operativo vengono inseriti nella bozza per te.",
+        "send": "Scrivi all'assistenza",
+        "signIn": "Accedi"
+      }
+    },
+    "community": {
+      "title": "Community",
+      "github": {
+        "title": "Apri una issue su GitHub",
+        "description": "Per bug tecnici con log o passaggi. Versione e sistema operativo sono già compilati.",
+        "action": "Nuova issue"
+      },
+      "discord": {
+        "title": "Community su Discord",
+        "description": "Fai domande e scopri come usano OpenWhispr le altre persone.",
+        "action": "Unisciti a Discord"
+      }
+    }
   },
   "postMigration": {
     "title": "Bentornato su OpenWhispr",
@@ -4768,6 +5182,8 @@
     "redownloadNeededDescription": "Questa versione di OpenWhispr non può usare il pacchetto GPU installato. Scaricalo di nuovo per riattivare l'accelerazione GPU.",
     "redownloadButton": "Scarica di nuovo il pacchetto GPU",
     "downloadFailed": "Impossibile scaricare il pacchetto GPU.",
+    "removeFailed": "Impossibile rimuovere tutti i file {{backend}}, quindi l'accelerazione {{backend}} è disattivata. Per liberare spazio, chiudi OpenWhispr ed elimina questa cartella:",
+    "blockedByWindows": "Windows ha bloccato questo file. Il Controllo intelligente delle app, un criterio di controllo delle applicazioni o un antivirus possono bloccare i pacchetti GPU scaricati.",
     "remove": "Rimuovi",
     "dismiss": "Non ora",
     "cancel": "Annulla"
@@ -4777,6 +5193,9 @@
       "hotkeyChanged": {
         "title": "Scorciatoia modificata",
         "description": "\"{{original}}\" non era disponibile. Verrà usato \"{{fallback}}\" al suo posto. Puoi modificarlo nelle Impostazioni."
+      },
+      "keyListenerBlocked": {
+        "title": "Listener di tasti bloccato"
       },
       "hotkeyUnavailable": {
         "title": "Scorciatoia non disponibile",
@@ -5020,6 +5439,40 @@
         "saved": "Ho salvato la mia chiave API di {{provider}}.",
         "done": "Ho finito nelle impostazioni."
       }
+    },
+    "noteApproval": {
+      "createHeader": "Creare “{{title}}” in {{space}}?",
+      "updateHeader": "Salvare le modifiche a “{{title}}”?",
+      "audienceTeam": "Tutti in {{space}} possono leggere questa nota.",
+      "audienceShared": "Questa nota è condivisa con altre persone.",
+      "audienceUnknown": "Altre persone potrebbero leggere questa nota.",
+      "folder": "Cartella: {{folder}}",
+      "newFolder": "Nuova cartella: {{folder}}",
+      "createsFolder": "Il salvataggio crea anche questa cartella.",
+      "fields": {
+        "title": "Titolo",
+        "content": "Note",
+        "summary": "Riepilogo IA",
+        "folder": "Cartella"
+      },
+      "empty": "(vuoto)",
+      "cleared": "Questo campo verrà svuotato.",
+      "noChanges": "Nessuna modifica visibile.",
+      "added": "Aggiunto:",
+      "removed": "Rimosso:",
+      "unchangedLines_one": "⋯ {{count}} riga invariata",
+      "unchangedLines_other": "⋯ {{count}} righe invariate",
+      "create": "Crea",
+      "save": "Salva",
+      "saving": "Salvataggio…",
+      "created": "Creata in {{space}}.",
+      "saved": "Salvato.",
+      "declinedCreate": "Annullato. La nota non è stata creata.",
+      "declinedUpdate": "Annullato. La nota non è stata modificata.",
+      "outdated": "Non salvato. La nota o la sua destinazione è cambiata.",
+      "folderCreated": "La cartella «{{folder}}» è stata creata.",
+      "failed": "Impossibile salvare la nota.",
+      "notSaved": "Non è stato salvato nulla."
     }
   },
   "agentWindow": {
@@ -5040,7 +5493,8 @@
       "transcriptionFailed": "Impossibile trascrivere",
       "micUnavailable": "Microfono non disponibile",
       "regenerateFailed": "Impossibile rigenerare la risposta",
-      "dictationActive": "La dettatura sta usando il microfono"
+      "dictationActive": "La dettatura sta usando il microfono",
+      "answerAgain": "Rispondi di nuovo a questa domanda"
     },
     "composer": {
       "placeholder": "Detta o scrivi la tua domanda…",
@@ -5115,6 +5569,7 @@
       "disconnectConfirm": "Disconnettere {{email}}?",
       "disconnectDescription": "Le note delle riunioni non saranno più registrate da questo calendario.",
       "connectFailed": "Connessione non riuscita",
+      "identityConflict": "Questo indirizzo è già collegato su questo dispositivo. Scegli l’account Microsoft originale o scollega prima il suo calendario in OpenWhispr.",
       "connectFailedDescription": "Si è verificato un errore durante la connessione a Microsoft Calendar. Riprova."
     },
     "appleCalendar": {
@@ -5334,6 +5789,8 @@
         "addressHint": "Separa gli indirizzi con una virgola.",
         "invalidAddress": "{{address}} non è un indirizzo email completo come nome@esempio.com.",
         "invalidAddressAnnouncement": "Uno degli indirizzi non è un indirizzo email completo.",
+        "mixedDirectionAddress": "Impossibile inviare a {{address}} da qui: mescola testo da destra a sinistra e da sinistra a destra, quindi potrebbe non apparire come è scritto. Usa un altro indirizzo.",
+        "mixedDirectionAddressAnnouncement": "Uno degli indirizzi mescola testo da destra a sinistra e da sinistra a destra. Usa un altro indirizzo.",
         "sendsTo": "Invio a {{addresses}}",
         "missingTo": "Aggiungi almeno un indirizzo in A.",
         "tooManyRecipients": "Un'email può andare al massimo a {{max}} indirizzi, tra A e Cc.",
@@ -6130,7 +6587,7 @@
     "openSettings": "Apri Impostazioni di Sistema",
     "connectCalendar": "Collega il tuo calendario",
     "connectCalendarDescription": "Vedi le tue riunioni e partecipa senza uscire da OpenWhispr.",
-    "connectCalendarButton": "Collega calendario"
+    "finishInBrowser": "Completa la connessione nel browser…"
   },
   "notesView": {
     "searchPlaceholder": "Cerca note…",
@@ -6623,6 +7080,7 @@
     "start": "Prendi appunti",
     "join": "Partecipa e trascrivi",
     "joinOnly": "Partecipa alla riunione",
+    "ignoreApp": "Non è una riunione? Non chiedere per {{app}}",
     "folders": {
       "choose": "Scegli cartella della riunione",
       "search": "Cerca cartelle",
@@ -6651,7 +7109,7 @@
         "FOLDER_UNAVAILABLE": "Questa destinazione non è disponibile. Scegli un’altra cartella.",
         "SPACE_UNAVAILABLE": "Questa destinazione non è disponibile. Scegli un’altra cartella.",
         "FOLDER_NAME_REQUIRED": "Inserisci un nome per la cartella.",
-        "FOLDER_NAME_TAKEN": "Esiste già una cartella con questo nome in questa posizione.",
+        "FOLDER_NAME_TAKEN": "Esiste già una cartella con questo nome in questo spazio.",
         "CREATE_FAILED": "Impossibile completare. Riprova.",
         "LINKED_NOTE_CHANGED": "Controlla la destinazione, poi partecipa di nuovo.",
         "NOTE_UNAVAILABLE": "Questa nota non è disponibile. Riprova senza crearne un’altra.",
@@ -6677,6 +7135,8 @@
     "noResponse": "Nessuna risposta da {{provider}}. Controlla la tua chiave API e la connessione.",
     "unknown": "{{provider}} ha restituito un errore imprevisto.",
     "keyMissing": "Nessuna chiave API impostata per {{provider}}. Aggiungila in Impostazioni → Modello linguistico.",
+    "credentialChanged": "La tua chiave API di {{provider}} è cambiata prima che la trascrizione finisse. Riprova per usare la nuova chiave.",
+    "settingsChanged": "Le impostazioni di trascrizione sono cambiate prima che la trascrizione finisse. Riprova.",
     "selfHosted": {
       "authFailed": "Il tuo server ha rifiutato la chiave API.",
       "accessDenied": "Il tuo server ha negato l’accesso. La chiave potrebbe non includere questo modello.",

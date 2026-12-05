@@ -7,6 +7,7 @@ import { Text } from '@/components/ui/Text';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
 import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { useReadableInset } from '@/components/ui/horizontalSafeArea';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { useSheetDragToDismiss } from '@/hooks/useSheetDragToDismiss';
 
@@ -58,6 +59,10 @@ export function FormSheet({
   children,
 }: FormSheetProps) {
   const insets = useSafeAreaInsets();
+  // A wide window (the iPhone Duo's inner display sideways, an iPad) gets a centred sheet rather
+  // than one stretched edge to edge, and the sheet stays out of the side safe areas (the Duo's
+  // outer display keeps its status cluster in a column down the right edge).
+  const columnInset = useReadableInset();
   const keyboardHeight = useKeyboardHeight(visible);
   const { dragGesture, sheetStyle } = useSheetDragToDismiss(visible, onClose);
 
@@ -83,8 +88,8 @@ export function FormSheet({
           style={[
             {
               position: 'absolute',
-              left: 0,
-              right: 0,
+              left: insets.left + columnInset,
+              right: insets.right + columnInset,
               bottom: 0,
               top: insets.top + SHEET_TOP_PEEK,
               borderTopLeftRadius: SHEET_RADIUS,
@@ -101,11 +106,13 @@ export function FormSheet({
                 <View className="mb-2 self-center h-1.5 w-9 rounded-full bg-quaternaryLabel" />
                 <View className="flex-row items-start justify-between">
                   <View className="flex-1 pr-3">
-                    <Text accessibilityRole="header" className="text-[19px] font-bold text-label">
+                    <Text accessibilityRole="header" className="text-[24px] font-bold text-label">
                       {title}
                     </Text>
                     {subtitle ? (
-                      <Text className="mt-1 text-[13px] text-secondaryLabel">{subtitle}</Text>
+                      <Text className="mt-1.5 text-[15px] leading-[21px] text-secondaryLabel">
+                        {subtitle}
+                      </Text>
                     ) : null}
                   </View>
                   <GlassIconButton onPress={onClose} accessibilityLabel="Close" size={30}>
@@ -116,7 +123,7 @@ export function FormSheet({
             </GestureDetector>
 
             <ScrollView
-              className="mt-4 flex-1"
+              className="mt-7 flex-1"
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
             >

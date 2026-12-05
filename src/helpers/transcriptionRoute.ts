@@ -9,6 +9,11 @@
 // resolves itself.
 import { API_ENDPOINTS, buildApiUrl, normalizeBaseUrl } from "../config/constants.ts";
 import {
+  getBaseLanguageCode,
+  getHostedTranscriptionLanguageHint,
+  getProviderLanguageHint,
+} from "../utils/languageSupport.ts";
+import {
   isSecureHttpEndpoint,
   isAzureOpenAIEndpoint,
   buildAzureTranscriptionUrl,
@@ -104,7 +109,7 @@ export function batchTranscriptionHttpError(
 // has to fail closed: the fall-through at the end of resolveTranscriptionRoute
 // would otherwise POST the user's audio to api.openai.com with their OpenAI key.
 // Hand-maintained rather than derived from the registry: Corti's only model is
-// realtime too, yet it batches through the proxy. The upload picker and selector
+// realtime too, yet it batches through the proxy. Audio Upload's list and selector
 // read this set; dictation and voice takes ask isStreamingOnlySelection, which
 // knows the one exception.
 export const STREAMING_ONLY_PROVIDERS = new Set(["deepgram", "assemblyai"]);
@@ -175,10 +180,19 @@ export type TranscriptionRoute =
   | { transport: "local" }
   | {
       transport: "proxied";
-      provider: "tinfoil" | "mistral" | "xai" | "corti" | "gemini" | "assemblyai" | "elevenlabs";
+      provider:
+        | "tinfoil"
+        | "mistral"
+        | "sarvam"
+        | "xai"
+        | "corti"
+        | "gemini"
+        | "assemblyai"
+        | "elevenlabs"
+        | "cohere";
       model: string | null;
       language?: string;
-      sizeCapBytes: number;
+      sizeCapBytes: number | null;
       cortiEnvironment?: string;
       cortiTenant?: string;
     }
@@ -201,6 +215,24 @@ export type TranscriptionRoute =
       sizeCapBytes: number;
       language?: string;
     };
+
+// Cohere Transcribe 2 supports 14 languages plus "auto" detection.
+export const COHERE_STT_LANGUAGES = new Set([
+  "ar",
+  "de",
+  "el",
+  "en",
+  "es",
+  "fr",
+  "it",
+  "ja",
+  "ko",
+  "nl",
+  "pl",
+  "pt",
+  "vi",
+  "zh",
+]);
 
 // xAI STT supports 25 languages; language must be in this set to enable ITN via format=true
 export const XAI_STT_LANGUAGES = new Set([
@@ -267,23 +299,30 @@ export const ASSEMBLYAI_DICTATION_LANGUAGES = new Set([
   "zu",
 ]);
 
-// The live catalog decides first: an offered model is sent as is, and a retired one
-// moves to its replacement. The prefix rules then keep a model the catalog does not know
-// yet (a remote addition before its catalog loads) instead of resetting it;
-// transcriptionRouteModelAgreement.test.js pins them to every shipping model.
+// The live catalog decides first: resolve retirements before deciding whether the selected
+// model needs the provider's batch fallback.
+// The prefix rules then keep a model the catalog does not know yet (a remote addition before
+// its catalog loads) instead of resetting it; transcriptionRouteModelAgreement.test.js pins
+// them to every shipping model.
 export function resolveByokModel(provider: string, configuredModel?: string): string {
   const trimmed = (configuredModel || "").trim();
   if (provider === "custom") return trimmed || "whisper-1";
-  if (trimmed) {
+  // A Note Recording-only model has no batch endpoint, so it takes the provider's default.
+  if (trimmed && !isNoteRecordingOnlyTranscriptionModel(provider, trimmed)) {
     const catalogProvider = getRegistryData().transcriptionProviders.find((p) => p.id === provider);
-    // A Note Recording-only model has no batch endpoint, so it falls to the rules below.
-    if (
-      !isNoteRecordingOnlyTranscriptionModel(provider, trimmed) &&
-      catalogProvider?.models.some((model) => model.id === trimmed)
-    )
-      return trimmed;
     const replacement = retiredReplacement("transcriptionProviders", provider, trimmed);
-    if (replacement) return replacement;
+    const selectedId = replacement ?? trimmed;
+    const listed = catalogProvider?.models.find((model) => model.id === selectedId);
+    if (listed?.streaming && catalogProvider?.batchModel) {
+      const { batchModel, models } = catalogProvider;
+      // A catalog update can retire the bundled batch ID while leaving the alias intact.
+      return (
+        retiredReplacement("transcriptionProviders", provider, batchModel, [
+          { ...catalogProvider, models: models.filter((model) => !model.streaming) },
+        ]) ?? batchModel
+      );
+    }
+    if (replacement || listed) return selectedId;
     const matchesProvider =
       (provider === "groq" && trimmed.startsWith("whisper-large-v3")) ||
       (provider === "openai" &&
@@ -297,11 +336,8 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
       (provider === "mistral" && trimmed.startsWith("voxtral-")) ||
       (provider === "corti" && trimmed.startsWith("corti-")) ||
       (provider === "gemini" && trimmed.startsWith("gemini-")) ||
-      // The realtime models have no batch endpoint; resolving one falls back to scribe_v3.
-      (provider === "elevenlabs" &&
-        trimmed.startsWith("scribe_") &&
-        !trimmed.endsWith("_realtime") &&
-        !trimmed.endsWith("_live")) ||
+      (provider === "elevenlabs" && trimmed.startsWith("scribe_")) ||
+      (provider === "cohere" && trimmed.startsWith("transcribe-")) ||
       (provider === "deepgram" && (trimmed.startsWith("nova-") || trimmed.startsWith("flux-"))) ||
       (provider === "assemblyai" &&
         (trimmed.startsWith("universal-") ||
@@ -311,10 +347,12 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
   }
   if (provider === "groq") return "whisper-large-v3-turbo";
   if (provider === "xai") return "grok-stt";
+  if (provider === "sarvam") return "saaras:v4";
   if (provider === "mistral") return "voxtral-mini-latest";
   if (provider === "corti") return "corti-transcribe";
   if (provider === "gemini") return "gemini-3.5-transcribe";
   if (provider === "elevenlabs") return "scribe_v3";
+  if (provider === "cohere") return "transcribe-2.0";
   if (provider === "deepgram") return "nova-3";
   if (provider === "assemblyai") return "universal-3-6-pro";
   if (provider === "openrouter") return "mistralai/voxtral-mini-transcribe-3-0";
@@ -361,11 +399,10 @@ export function resolveTranscriptionRoute({
 }: TranscriptionRouteInput): TranscriptionRoute {
   const s = settings || {};
   const managed = policy?.status === "managed";
-  const language =
-    request?.effectiveLanguage ??
-    (!s.preferredLanguage || s.preferredLanguage === "auto"
+  const requestedLanguage =
+    request?.effectiveLanguage === "auto"
       ? undefined
-      : s.preferredLanguage.split("-")[0]);
+      : (request?.effectiveLanguage ?? getBaseLanguageCode(s.preferredLanguage));
 
   // Managed enterprise STT outranks every personal setting; the resolution is
   // already policy-checked where it was computed (enterpriseIdentityStore /
@@ -380,7 +417,7 @@ export function resolveTranscriptionRoute({
       deployment: managedResolution.deployment,
       context: managedResolution.context,
       sizeCapBytes: BYOK_FILE_SIZE_LIMIT,
-      language,
+      language: getProviderLanguageHint(managedResolution.provider, requestedLanguage),
     };
   }
 
@@ -437,7 +474,7 @@ export function resolveTranscriptionRoute({
           ? { scheme: "bearer", keyRef: "custom" }
           : { scheme: "none", keyRef: null },
         sizeCapBytes: null,
-        language,
+        language: getProviderLanguageHint("self-hosted", requestedLanguage),
       };
     }
     if (s.cloudTranscriptionProvider !== "custom") {
@@ -452,6 +489,7 @@ export function resolveTranscriptionRoute({
 
   const provider = s.cloudTranscriptionProvider || "openai";
   const model = resolveByokModel(provider, request?.model ?? s.cloudTranscriptionModel);
+  const language = getProviderLanguageHint(provider, requestedLanguage);
 
   if (provider === "tinfoil" || provider === "mistral" || provider === "xai") {
     return {
@@ -464,22 +502,19 @@ export function resolveTranscriptionRoute({
       sizeCapBytes: BYOK_FILE_SIZE_LIMIT,
     };
   }
-  if (provider === "gemini") {
+  // Sarvam audio is converted locally and sent in 30-second pieces, so no file cap applies.
+  if (provider === "sarvam")
+    return { transport: "proxied", provider, model, language, sizeCapBytes: null };
+  if (provider === "gemini" || provider === "elevenlabs" || provider === "cohere") {
     return {
       transport: "proxied",
       provider,
       model,
-      language,
-      sizeCapBytes: GEMINI_FILE_SIZE_LIMIT,
-    };
-  }
-  if (provider === "elevenlabs") {
-    return {
-      transport: "proxied",
-      provider,
-      model,
-      language,
-      sizeCapBytes: BYOK_FILE_SIZE_LIMIT,
+      language:
+        provider === "cohere" && language && !COHERE_STT_LANGUAGES.has(language)
+          ? undefined
+          : language,
+      sizeCapBytes: byokFileSizeLimit(provider),
     };
   }
   if (provider === "corti") {
@@ -569,6 +604,6 @@ export function resolveTranscriptionRoute({
     model,
     auth: { scheme: "bearer", keyRef: resolvedProvider },
     sizeCapBytes: BYOK_FILE_SIZE_LIMIT,
-    language,
+    language: getHostedTranscriptionLanguageHint(model, language),
   };
 }

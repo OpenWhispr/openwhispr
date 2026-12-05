@@ -1,4 +1,6 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo } from "react";
+import { useStore } from "zustand";
+import type { SettingsNavigationStore } from "../stores/settingsNavigationStore";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { usePolicyStore } from "../stores/policyStore";
@@ -18,17 +20,18 @@ import {
   Settings,
   Key,
   Office,
+  HelpCircle,
 } from "./icons";
 import SidebarModal, { type SidebarItem } from "./ui/SidebarModal";
 import SettingsPage from "./SettingsPage";
 import WorkspaceSwitcher from "./WorkspaceSwitcher";
+import { usePlansBillingRequest } from "./settings/billing/usePlansBillingRequest";
 import { useAuth } from "../hooks/useAuth";
 import { workspaceCan } from "../lib/capabilities";
 import { settingsWorkspace } from "../lib/workspaceSwitcher";
 import {
   buildSettingsNav,
   resolveSettingsSection,
-  LEGACY_SUB_TAB,
   type SettingsSectionType,
 } from "../lib/settingsNav";
 
@@ -48,22 +51,27 @@ const SECTION_ICONS: Record<SettingsSectionType, React.ComponentType<{ className
   llms: Brain,
   privacyData: Shield,
   system: Wrench,
+  help: HelpCircle,
 };
 
 interface SettingsModalProps {
-  open: boolean;
+  navigation: SettingsNavigationStore;
   onOpenChange: (open: boolean) => void;
-  initialSection?: string;
-  /** Takes the user to a teamspace in Notes; the host closes Settings. */
-  onOpenTeamspace?: (localSpaceId: number) => void;
 }
 
 export default function SettingsModal({
-  open,
+  navigation,
   onOpenChange,
-  initialSection,
-  onOpenTeamspace,
-}: SettingsModalProps): React.ReactElement {
+}: SettingsModalProps): React.ReactElement | null {
+  const requestedSection = useStore(navigation, (state) => state.section);
+  const requestedSubTab = useStore(navigation, (state) => state.requestedSubTab);
+  const speechTab = useStore(navigation, (state) => state.speechTab);
+  const llmTab = useStore(navigation, (state) => state.llmTab);
+  const selectSpeechTab = useStore(navigation, (state) => state.selectSpeechTab);
+  const selectLlmTab = useStore(navigation, (state) => state.selectLlmTab);
+  const openSettings = useStore(navigation, (state) => state.openSettings);
+  // Takes the user to a teamspace in Notes; the control panel closes Settings.
+  const onOpenTeamspace = useStore(navigation, (state) => state.openTeamspace) ?? undefined;
   const { t } = useTranslation();
   const { isSignedIn } = useAuth();
   const policyManaged = usePolicyStore((s) => s.managed);
@@ -91,13 +99,6 @@ export default function SettingsModal({
   // Until the workspace list loads, which workspace pages exist is unknown; a deep link to one
   // waits for the list rather than falling back to General.
   const navKnown = !signedIn || workspacesLoaded;
-  const resolveSection = (section: string | undefined): SettingsSectionType =>
-    resolveSettingsSection(
-      section,
-      navKnown
-        ? nav
-        : buildSettingsNav({ isSignedIn: signedIn, hasWorkspace: true, canManageSettings: true })
-    );
 
   const sidebarItems: SidebarItem<SettingsSectionType>[] = useMemo(
     () =>
@@ -111,38 +112,28 @@ export default function SettingsModal({
     [nav, t]
   );
 
-  const [activeSection, setActiveSection] = React.useState<SettingsSectionType>(() =>
-    resolveSection(initialSection)
-  );
-  const [initialSubTab, setInitialSubTab] = useState<string | undefined>(() =>
-    initialSection ? LEGACY_SUB_TAB[initialSection] : undefined
-  );
-  const [prevOpen, setPrevOpen] = useState(open);
-
-  if (open && !prevOpen && initialSection) {
-    setPrevOpen(open);
-    setActiveSection(resolveSection(initialSection));
-    setInitialSubTab(LEGACY_SUB_TAB[initialSection]);
-  } else if (open !== prevOpen) {
-    setPrevOpen(open);
-    if (!open) setInitialSubTab(undefined);
-  }
+  const [billingRequest, setBillingRequest] = usePlansBillingRequest(navigation);
 
   // The open section can disappear (manage_settings revoked, the last workspace left or
   // deleted, signed out); land on the nearest page that still exists.
-  if (navKnown && !nav.some((entry) => entry.id === activeSection)) {
-    setActiveSection(resolveSettingsSection(activeSection, nav));
-    setInitialSubTab(undefined);
-  }
+  const activeSection =
+    requestedSection && navKnown && !nav.some((entry) => entry.id === requestedSection)
+      ? resolveSettingsSection(requestedSection, nav)
+      : requestedSection;
+  useEffect(() => {
+    if (!activeSection || activeSection === requestedSection) return;
+    openSettings(activeSection);
+  }, [activeSection, requestedSection, openSettings]);
 
   const handleSectionChange = (section: SettingsSectionType, subTab?: string): void => {
-    setActiveSection(section);
-    setInitialSubTab(subTab);
+    if (section !== requestedSection || subTab !== undefined) openSettings(section, subTab);
   };
+
+  if (!activeSection) return null;
 
   return (
     <SidebarModal<SettingsSectionType>
-      open={open}
+      open
       onOpenChange={onOpenChange}
       title={t("settingsModal.title")}
       sidebarItems={sidebarItems}
@@ -167,8 +158,14 @@ export default function SettingsModal({
       <SettingsPage
         activeSection={activeSection}
         onNavigateToSection={handleSectionChange}
-        initialSubTab={initialSubTab}
+        initialSubTab={requestedSubTab ?? undefined}
+        speechTab={speechTab ?? undefined}
+        onSpeechTabChange={selectSpeechTab}
+        llmTab={llmTab ?? undefined}
+        onLlmTabChange={selectLlmTab}
         onOpenTeamspace={onOpenTeamspace}
+        billingRequest={billingRequest}
+        onBillingRequestChange={setBillingRequest}
       />
     </SidebarModal>
   );

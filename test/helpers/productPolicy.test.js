@@ -196,3 +196,57 @@ test("a refusal's words follow the policy's state", () => {
   );
   assert.equal(policyRefusalKey(undefined), "common.policyUnresolved");
 });
+
+test("policy judges a saved-key provider as bring-your-own-key whatever mode the start names", () => {
+  const { SAVED_KEY_PROVIDERS, realtimeSelection } = require("../../src/helpers/productPolicy");
+
+  assert.ok(SAVED_KEY_PROVIDERS.has("elevenlabs-realtime"));
+  for (const provider of SAVED_KEY_PROVIDERS) {
+    assert.deepEqual(
+      realtimeSelection({ provider, mode: "openwhispr" }),
+      { mode: "providers", provider: provider.replace(/-realtime$/, "") },
+      provider
+    );
+  }
+});
+
+test("an Anthropic-only workspace blocks platform web search and gates screenshots on both text channels", () => {
+  const policy = defaultDevicePolicy();
+  policy.llm.allowedModes = ["enterprise"];
+  policy.llm.allowedEnterpriseProviders = ["anthropic"];
+  policy.features.screenContextEnabled = false;
+  const snapshot = { success: true, managed: true, policy };
+  const allowed = (channel, args = []) =>
+    productOperationAllowed(snapshot, "1.12.3", channel, args);
+  assert.equal(allowed("agent-web-search"), false);
+  assert.equal(
+    allowed("cloud-api-request", [{ path: "/api/agent/web-search", method: "POST" }]),
+    false
+  );
+  assert.equal(
+    allowed("cloud-api-request", [
+      { path: "/api/workspaces/test/enterprise-providers/anthropic/messages", method: "POST" },
+    ]),
+    false
+  );
+  const single = [
+    "synthetic",
+    "claude",
+    null,
+    { provider: "anthropic", screenContext: { mediaType: "image/png", data: "AAAA" } },
+  ];
+  const stream = [
+    {
+      provider: "anthropic",
+      options: { prompt: [{ role: "user", content: [{ type: "file", mediaType: "image/png" }] }] },
+    },
+  ];
+  assert.equal(allowed("process-enterprise-reasoning", single), false);
+  assert.equal(allowed("enterprise-stream-start", stream), false);
+  policy.features.screenContextEnabled = true;
+  assert.equal(allowed("process-enterprise-reasoning", single), true);
+  assert.equal(allowed("enterprise-stream-start", stream), true);
+  policy.features.agentEnabled = false;
+  single[3].managedContext = { inferenceScope: "dictationAgent" };
+  assert.equal(allowed("process-enterprise-reasoning", single), false);
+});

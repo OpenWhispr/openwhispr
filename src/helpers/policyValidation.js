@@ -17,9 +17,11 @@ const TRANSCRIPTION_MODES = new Set([
 const LLM_MODES = TRANSCRIPTION_MODES;
 // Enterprise clouds with a managed transcription implementation (Azure only for now).
 const TRANSCRIPTION_ENTERPRISE_PROVIDERS = new Set(["azure", "openai-compatible"]);
-const ENTERPRISE_PROVIDERS = new Set(
-  modelRegistryData.enterpriseProviders.map((provider) => provider.id)
-);
+// Managed Anthropic has no manual entry in the enterprise model catalog.
+const ENTERPRISE_PROVIDERS = new Set([
+  ...modelRegistryData.enterpriseProviders.map((provider) => provider.id),
+  "anthropic",
+]);
 const SHARING_MODES = ["allowed", "domain_only", "disabled"];
 const LOCAL_HISTORY_MODES = ["user_choice", "always_on", "always_off"];
 
@@ -75,7 +77,12 @@ function isValidPolicyShape(policy) {
         typeof policy.meetings === "object" &&
         !Array.isArray(policy.meetings) &&
         (policy.meetings.transcriptionStart === undefined ||
-          typeof policy.meetings.transcriptionStart === "string"))) &&
+          typeof policy.meetings.transcriptionStart === "string") &&
+        (policy.meetings.externalAttendees === undefined ||
+          typeof policy.meetings.externalAttendees === "string") &&
+        (policy.meetings.internalDomains === undefined ||
+          (Array.isArray(policy.meetings.internalDomains) &&
+            policy.meetings.internalDomains.every((domain) => typeof domain === "string"))))) &&
     SHARING_MODES.includes(policy.sharing?.externalLinkSharing) &&
     LOCAL_HISTORY_MODES.includes(policy.dataRetention?.localHistoryMode) &&
     typeof policy.dataRetention?.cloudBackupAllowed === "boolean" &&

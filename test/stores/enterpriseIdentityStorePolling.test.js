@@ -177,3 +177,59 @@ test("changing workspace while an active route checks its provider cancels that 
   reply.resolve(enterprise);
   await assert.rejects(routing, { name: "AbortError" });
 });
+
+test("an unseen workspace waits for its first provider envelope before choosing a text route", async (t) => {
+  const h = await boot(t);
+  const response = Promise.withResolvers();
+  h.answer = response.promise;
+  const refresh = h.store.getState().refresh("account-a", "workspace-b", 1);
+  const routing = h.beforeUse();
+  assert.ok(routing);
+  response.resolve({
+    ...enterprise,
+    workspaceId: "workspace-b",
+    config: {
+      ...enterprise.config,
+      workspaceId: "workspace-b",
+      providers: [
+        {
+          provider: "anthropic",
+          mode: "managed_required",
+          allowManualSetup: false,
+          version: 1,
+          config: { allowedModels: ["company"], scopeDefaults: { dictationCleanup: "company" } },
+        },
+      ],
+    },
+  });
+  await Promise.all([routing, refresh]);
+  assert.equal(h.resolve("dictationCleanup", "manual").provider, "anthropic");
+});
+
+test("a routine refresh of an answered workspace never holds a request back", async (t) => {
+  const h = await boot(t, enterprise);
+  const response = Promise.withResolvers();
+  h.answer = response.promise;
+  // A poll or focus refresh keeps the answer it already holds.
+  const polling = h.store.getState().refresh("account-a", "workspace-a", 1, true);
+  assert.equal(h.beforeUse(), undefined);
+  response.resolve(enterprise);
+  await polling;
+});
+
+test("a token rotation while a first answer loads does not cancel the request", async (t) => {
+  const h = await boot(t, enterprise);
+  const first = Promise.withResolvers();
+  h.answer = first.promise;
+  const refresh = h.store.getState().refresh("account-a", "workspace-b", 1);
+  const routing = h.beforeUse();
+  assert.ok(routing);
+  const rotated = h.store.getState().refresh("account-a", "workspace-b", 2);
+  first.resolve({
+    ...enterprise,
+    workspaceId: "workspace-b",
+    config: { ...enterprise.config, workspaceId: "workspace-b" },
+  });
+  await Promise.all([refresh, rotated]);
+  await routing;
+});

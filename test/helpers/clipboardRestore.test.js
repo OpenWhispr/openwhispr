@@ -82,6 +82,7 @@ function loadClipboardManager({
   spawnSync,
   cosmicAppId,
   accessibility = true,
+  postEventAccess,
   realModifierWait = false,
   realUinputAccess = false,
 } = {}) {
@@ -95,6 +96,9 @@ function loadClipboardManager({
           isTrustedAccessibilityClient: () => accessibility,
         },
       };
+    }
+    if (request === "./settingsWindowState" && postEventAccess) {
+      return { queryPostEventAccess: postEventAccess };
     }
     if (request === "./cosmicToplevel" && cosmicAppId !== undefined) {
       return { getCosmicActiveAppId: async () => cosmicAppId };
@@ -164,8 +168,8 @@ function createSpawn(calls, exitCodes, { stdout = [] } = {}) {
 }
 
 function createSpawnSync(calls) {
-  return function mockedSpawnSync(command, args = []) {
-    calls.push({ command, args });
+  return function mockedSpawnSync(command, args = [], options = {}) {
+    calls.push({ command, args, input: options.input });
     return { status: 0, stdout: Buffer.from("") };
   };
 }
@@ -222,7 +226,6 @@ for (const [label, platform, backend, expectedDispatches] of [
   ["macOS retry delay", "darwin", "retry", 1],
   ["Windows fast-paste delay", "win32", "fast", 0],
   ["Windows fallback delay", "win32", "fallback", 1],
-  ["Windows nircmd delay", "win32", "nircmd", 0],
   ["Windows PowerShell delay", "win32", "powershell", 0],
   ["Linux modifier wait", "linux", "modifiers", 0],
   ["Linux tool delay", "linux", "xdotool", 0],
@@ -249,7 +252,6 @@ for (const [label, platform, backend, expectedDispatches] of [
       backend === "retry" ? "/mock/mac-paste" : null;
     clipboardManager.resolveWindowsFastPasteBinary = () =>
       ["fast", "fallback"].includes(backend) ? "/mock/windows-paste" : null;
-    clipboardManager.getNircmdPath = () => (backend === "powershell" ? null : "/mock/nircmd");
     clipboardManager.resolveLinuxFastPasteBinary = () =>
       backend === "fallback" ? "/mock/linux-paste" : null;
     clipboardManager.commandExists = (command) => command === "xdotool";
@@ -760,8 +762,8 @@ for (const { original, x11, when, writeAppText } of [
     resetClipboard(x11);
     let waylandText = x11.text ?? null;
     const Manager = loadClipboardManager({
-      spawnSync: (command, args) => {
-        if (command === "wl-copy" && !args.includes("--primary")) waylandText = args.at(-1);
+      spawnSync: (command, args, options = {}) => {
+        if (command === "wl-copy" && !args.includes("--primary")) waylandText = options.input;
         return waylandText === null
           ? { status: 1, stdout: Buffer.from("") }
           : { status: 0, stdout: Buffer.from(waylandText) };
@@ -1660,6 +1662,56 @@ for (const usePortal of [true, false]) {
   });
 }
 
+test(
+  "KWin class detection recovers after temp cleanup or a failed script write",
+  {
+    skip: process.platform === "win32",
+  },
+  (t) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-kwin-"));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    fs.chmodSync(tmp, 0o755);
+    t.mock.method(os, "tmpdir", () => tmp);
+
+    let script;
+    const marker = `OW_CLASS_${process.pid}:`;
+    const Manager = loadClipboardManager({
+      spawnSync(command, args) {
+        if (args.includes("loadScript")) {
+          script = args.at(-1);
+          if (!fs.existsSync(script) || !fs.readFileSync(script, "utf8").includes(marker)) {
+            return { status: 1 };
+          }
+        }
+        return { status: 0, stdout: Buffer.from(command === "journalctl" ? marker + "kate" : "1") };
+      },
+    });
+    const manager = new Manager();
+    manager.commandExists = (command) => command === "qdbus6";
+    assert.equal(manager._detectKdeWindowClass(), "kate");
+    const dir = path.dirname(script);
+    assert.equal(path.dirname(dir), tmp);
+    assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(script).mode & 0o777, 0o600);
+
+    fs.unlinkSync(script);
+    assert.equal(manager._detectKdeWindowClass(), "kate");
+    fs.rmSync(dir, { recursive: true });
+    const write = fs.writeFileSync;
+    t.mock.method(
+      fs,
+      "writeFileSync",
+      (file, data, options) => {
+        write(file, "", options);
+        throw new Error("interrupted write");
+      },
+      { times: 1 }
+    );
+    assert.equal(manager._detectKdeWindowClass(), null);
+    assert.equal(manager._detectKdeWindowClass(), "kate");
+  }
+);
+
 // On a non-Latin layout KWin can't map XK_v, so the Ctrl+V (or Ctrl+Shift+V) a
 // detected window would get reaches it as Ctrl alone (#2055).
 for (const windowClass of ["chromium", "kitty"]) {
@@ -2065,12 +2117,15 @@ test("niri pastes once wl-copy wrote the Wayland clipboard", async (t) => {
   ]);
 });
 
-// Linux refuses an argument of 128 KiB or more, which would hold back every Retry too.
-test("wl-copy takes text too long for an argument on stdin", async (t) => {
+// Arguments are readable by every account in /proc/<pid>/cmdline, for as long as
+// wl-copy owns the selection. Linux also refuses one of 128 KiB or more.
+test("wl-copy takes the text on stdin, never as an argument", async (t) => {
   const wlCopyCalls = [];
   const spawnSync = linuxClipboardToolsSpawnSync(new Set(["wl-copy"]));
   const manager = loadLinuxPasteManager(t, [], (command, args = [], options = {}) => {
-    if (command === "wl-copy") wlCopyCalls.push({ args, input: options.input });
+    if (command === "wl-copy") {
+      wlCopyCalls.push({ args, input: options.input, stdio: options.stdio });
+    }
     return spawnSync(command, args);
   });
   const longText = "x".repeat(128 * 1024);
@@ -2078,14 +2133,66 @@ test("wl-copy takes text too long for an argument on stdin", async (t) => {
   await withWaylandEnvironment("niri", async () => {
     await manager._pasteText("short");
     await manager._pasteText(longText);
+    manager._writeClipboardTextAll("selection capture");
   });
 
+  const stdio = ["pipe", "ignore", "ignore"];
   assert.deepEqual(wlCopyCalls, [
-    { args: ["--", "short"], input: undefined },
-    { args: ["--primary", "--", "short"], input: undefined },
-    { args: ["--type", "text/plain"], input: longText },
-    { args: ["--primary", "--type", "text/plain"], input: longText },
+    { args: ["--type", "text/plain"], input: "short", stdio },
+    { args: ["--primary", "--type", "text/plain"], input: "short", stdio },
+    { args: ["--type", "text/plain"], input: longText, stdio },
+    { args: ["--primary", "--type", "text/plain"], input: longText, stdio },
+    { args: ["--type", "text/plain"], input: "selection capture", stdio },
   ]);
+});
+
+// The same goes for xdotool's arguments, which pasteWith also logs.
+test("the xdotool type fallback for a terminal takes the text on stdin", async (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux" });
+  const { XDG_SESSION_TYPE, WAYLAND_DISPLAY } = process.env;
+  process.env.XDG_SESSION_TYPE = "x11";
+  delete process.env.WAYLAND_DISPLAY;
+  t.after(() => {
+    Object.defineProperty(process, "platform", platform);
+    if (XDG_SESSION_TYPE === undefined) delete process.env.XDG_SESSION_TYPE;
+    else process.env.XDG_SESSION_TYPE = XDG_SESSION_TYPE;
+    if (WAYLAND_DISPLAY !== undefined) process.env.WAYLAND_DISPLAY = WAYLAND_DISPLAY;
+  });
+  const calls = [];
+  const TestClipboardManager = loadClipboardManager({
+    // The paste chord fails, so the fallback types the text.
+    spawn: (command, args = []) => {
+      const call = { command, args, input: undefined };
+      calls.push(call);
+      const pasteProcess = new EventEmitter();
+      pasteProcess.stderr = new EventEmitter();
+      pasteProcess.stdout = new EventEmitter();
+      pasteProcess.stdin = { on() {}, end: (input) => (call.input = input) };
+      process.nextTick(() => pasteProcess.emit("close", args.includes("type") ? 0 : 1));
+      return pasteProcess;
+    },
+    spawnSync: (command, args = []) => {
+      const values = { getactivewindow: "123", getwindowclassname: "kitty", getwindowpid: "" };
+      return { status: 0, stdout: Buffer.from(values[args[0]] ?? "") };
+    },
+  });
+  const manager = new TestClipboardManager();
+  manager.commandExists = (command) => command === "xdotool";
+  manager.resolveLinuxFastPasteBinary = () => null;
+  manager._restoreClipboardAfterDelay = async () => {};
+  resetClipboard({ text: "dictated into a terminal" });
+
+  const result = await manager.pasteLinux(null);
+
+  assert.equal(result.method, "xdotool-type");
+  const typed = calls.at(-1);
+  assert.equal(typed.command, "xdotool");
+  assert.deepEqual(typed.args.slice(-4), ["type", "--clearmodifiers", "--file", "-"]);
+  assert.equal(typed.input, "dictated into a terminal");
+  for (const call of calls) {
+    assert.ok(!call.args.includes("dictated into a terminal"), "the text is never an argument");
+  }
 });
 
 // A write killed early holds the paste back where wl-copy is required, and 50 ms is
@@ -2679,6 +2786,94 @@ for (const [label, codes, commands] of [
   });
 }
 
+function onMacOS(t, systemVersion) {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  const version = process.getSystemVersion;
+  Object.defineProperty(process, "platform", { value: "darwin" });
+  process.getSystemVersion = () => systemVersion;
+  t.after(() => {
+    Object.defineProperty(process, "platform", platform);
+    if (version) process.getSystemVersion = version;
+    else delete process.getSystemVersion;
+  });
+}
+
+test("macOS 27.3 accepts input-posting access for pasting and keeps the last verdict when the helper cannot answer", async (t) => {
+  onMacOS(t, "27.3");
+  const answers = [true, null, false];
+  const requests = [];
+  const TestClipboardManager = loadClipboardManager({
+    accessibility: false,
+    postEventAccess: async (request) => {
+      requests.push(request);
+      return answers.shift();
+    },
+  });
+  const manager = new TestClipboardManager();
+
+  assert.equal(await manager.checkAccessibilityPermissions(true), true);
+  assert.equal(await manager.checkAccessibilityPermissions(true), true);
+  assert.equal(await manager.checkAccessibilityPermissions(true), false);
+  assert.deepEqual(requests, [false, false, false]);
+});
+
+test("the first input-posting check after launch is retried once when the helper cannot answer", async (t) => {
+  onMacOS(t, "27.3");
+  const answers = [null, true, null, null];
+  let requests = 0;
+  const TestClipboardManager = loadClipboardManager({
+    accessibility: false,
+    postEventAccess: async () => {
+      requests += 1;
+      return answers.shift();
+    },
+  });
+  const manager = new TestClipboardManager();
+
+  assert.equal(await manager.checkAccessibilityPermissions(true), true);
+  assert.equal(requests, 2);
+  // With a verdict on record a silent helper costs one spawn, not two.
+  assert.equal(await manager.checkAccessibilityPermissions(true), true);
+  assert.equal(requests, 3);
+
+  const unanswered = new TestClipboardManager();
+  assert.equal(await unanswered.checkAccessibilityPermissions(true), false);
+});
+
+test("before macOS 27.3 the paste permission is assistive access alone, with no helper spawned", async (t) => {
+  onMacOS(t, "27.2");
+  let queried = false;
+  const TestClipboardManager = loadClipboardManager({
+    accessibility: false,
+    postEventAccess: async () => (queried = true),
+  });
+
+  assert.equal(await new TestClipboardManager().checkAccessibilityPermissions(true), false);
+  assert.equal(queried, false);
+});
+
+test("a failed paste under a macOS 27.3 picker grant is not handed to osascript, which that grant does not cover", async (t) => {
+  onMacOS(t, "27.3");
+  resetClipboard({ text: "previous clipboard" });
+  const calls = [];
+  const TestClipboardManager = loadClipboardManager({
+    accessibility: false,
+    spawn: createReadReportingSpawn(calls, { codes: [1] }),
+  });
+  const manager = new TestClipboardManager();
+  manager.resolveFastPasteBinary = () => FAST_PASTE;
+  manager.fastPastePath = FAST_PASTE;
+
+  await assert.rejects(manager.pasteMacOS(ORIGINAL, { expectedClipboardText: "dictated text" }));
+
+  assert.deepEqual(
+    calls.map((call) => call.command),
+    [FAST_PASTE]
+  );
+  assert.equal(manager.fastPastePath, FAST_PASTE);
+  assert.equal(fakeClipboard.text, "dictated text");
+});
+
 test("a binary that never reports ⌘V is not retried, since its report may be unread", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   resetClipboard({ text: "previous clipboard" });
@@ -2927,8 +3122,8 @@ test("_writeClipboardWayland on KDE writes wl-copy (Wayland) and Electron's X11 
   });
 
   assert.deepEqual(
-    spawnSyncCalls.map((call) => [call.command, call.args]),
-    [["wl-copy", ["--", "dictated KDE text"]]]
+    spawnSyncCalls.map((call) => [call.command, call.args, call.input]),
+    [["wl-copy", ["--type", "text/plain"], "dictated KDE text"]]
   );
   assert.equal(fakeClipboard.text, "dictated KDE text");
 });
@@ -2972,8 +3167,8 @@ test("_writePrimarySelection on KDE mirrors wl-copy to Electron's X11 selection"
   });
 
   assert.deepEqual(
-    spawnSyncCalls.map((call) => [call.command, call.args]),
-    [["wl-copy", ["--primary", "--", "selection text"]]]
+    spawnSyncCalls.map((call) => [call.command, call.args, call.input]),
+    [["wl-copy", ["--primary", "--type", "text/plain"], "selection text"]]
   );
   assert.deepEqual(fakeClipboard.writes, [["writeText", "selection text", "selection"]]);
 });
@@ -3092,7 +3287,6 @@ for (const [label, platform, backend] of [
   ["macOS retry", "darwin", "retry"],
   ["Windows fast-paste delay", "win32", "fast"],
   ["Windows fallback", "win32", "fallback"],
-  ["Windows nircmd delay", "win32", "nircmd"],
   ["Windows PowerShell delay", "win32", "powershell"],
   ["Linux tool delay", "linux", "xdotool"],
   ["Linux fallback", "linux", "fallback"],
@@ -3118,7 +3312,6 @@ for (const [label, platform, backend] of [
       backend === "retry" ? "/mock/mac-paste" : null;
     clipboardManager.resolveWindowsFastPasteBinary = () =>
       ["fast", "fallback"].includes(backend) ? "/mock/windows-paste" : null;
-    clipboardManager.getNircmdPath = () => (backend === "powershell" ? null : "/mock/nircmd");
     clipboardManager.resolveLinuxFastPasteBinary = () =>
       backend === "fallback" ? "/mock/linux-paste" : null;
     clipboardManager.commandExists = (command) => command === "xdotool";

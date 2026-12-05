@@ -22,10 +22,42 @@ const normalizeText = (value: string | null | undefined): string | null => {
   return trimmed ? trimmed : null;
 };
 
-const normalizeEmail = (value: string | null | undefined): string | null => {
+export const normalizeEmail = (value: string | null | undefined): string | null => {
   const trimmed = value?.trim().toLowerCase();
   return trimmed ? trimmed : null;
 };
+
+export type MeetingCalendarContext = {
+  onPrimaryCalendar: boolean;
+  userEmail: string | null;
+};
+
+export function meetingCalendarContext(
+  calendarId: string,
+  isPrimary: boolean,
+  accountEmail: string | null,
+): MeetingCalendarContext {
+  const userEmail = normalizeEmail(accountEmail);
+  return {
+    onPrimaryCalendar:
+      isPrimary ||
+      calendarId === 'primary' ||
+      (!!userEmail && normalizeEmail(calendarId) === userEmail),
+    userEmail,
+  };
+}
+
+// Google's self flag identifies the calendar's owner, who can be a colleague.
+export function isCalendarUser(
+  participant: CalendarParticipant,
+  calendar: MeetingCalendarContext,
+): boolean {
+  const userEmail = normalizeEmail(calendar.userEmail);
+  return (
+    (calendar.onPrimaryCalendar && participant.self) ||
+    (!!userEmail && normalizeEmail(participant.email) === userEmail)
+  );
+}
 
 const coerceParticipant = (value: unknown): CalendarParticipant | null => {
   if (!value || typeof value !== 'object') return null;
@@ -78,6 +110,7 @@ const dedupeParticipants = (participants: CalendarParticipant[]): CalendarPartic
 const withOrganizer = (
   event: GoogleCalendarEvent,
   participants: CalendarParticipant[],
+  userEmail: string | null = null,
 ): CalendarParticipant[] => {
   const organizerEmail = normalizeEmail(event.organizerEmail);
   if (!organizerEmail) return dedupeParticipants(participants);
@@ -92,7 +125,7 @@ const withOrganizer = (
       optional: false,
       organizer: true,
       resource: false,
-      self: false,
+      self: !!userEmail && organizerEmail === userEmail,
     },
   ]);
 };
@@ -144,8 +177,27 @@ export function getSpeakerCountSuggestion(participants: CalendarParticipant[]): 
 export function buildCalendarMeetingContext(
   event: GoogleCalendarEvent,
   account: GoogleCalendarAccount | null | undefined,
+  calendar?: MeetingCalendarContext | null,
 ): CalendarMeetingContext {
-  const participants = withOrganizer(event, parseCalendarParticipants(event.attendeesJson) ?? []);
+  const parsed = parseCalendarParticipants(event.attendeesJson) ?? [];
+  const userEmail = normalizeEmail(calendar?.userEmail ?? account?.email);
+  const resolvedCalendar =
+    calendar ??
+    (userEmail &&
+    event.googleCalendarId !== 'primary' &&
+    normalizeEmail(event.googleCalendarId) !== userEmail &&
+    parsed.some((participant) => participant.email === userEmail)
+      ? meetingCalendarContext(event.googleCalendarId, false, userEmail)
+      : null);
+  // Recompute self against the connected account for shared calendars so pre-upgrade cached rows
+  // don't tag a colleague as "You", while preserving aliases on primary calendars.
+  const scoped = resolvedCalendar
+    ? parsed.map((participant) => ({
+        ...participant,
+        self: isCalendarUser(participant, resolvedCalendar),
+      }))
+    : parsed;
+  const participants = withOrganizer(event, scoped, userEmail);
   const eventTitle = normalizeText(event.summary) ?? DEFAULT_MEETING_TITLE;
   return {
     calendarEventId: JSON.stringify({

@@ -5,6 +5,7 @@ const { WebSocketServer } = require("ws");
 const AssemblyAiStreaming = require("../../src/helpers/assemblyAiStreaming");
 const CortiStreaming = require("../../src/helpers/cortiStreaming");
 const DeepgramStreaming = require("../../src/helpers/deepgramStreaming");
+const ElevenLabsStreaming = require("../../src/helpers/elevenLabsStreaming");
 const OpenAIRealtimeStreaming = require("../../src/helpers/openaiRealtimeStreaming");
 
 const clients = [
@@ -12,6 +13,7 @@ const clients = [
   ["AssemblyAI", AssemblyAiStreaming, "notifyConnectionLost"],
   ["Deepgram", DeepgramStreaming, "notifyConnectionLost"],
   ["Corti", CortiStreaming, "notifyConnectionLost"],
+  ["ElevenLabs", ElevenLabsStreaming, "notifyConnectionLost"],
 ];
 
 for (const [name, StreamingClient, notifyMethod] of clients) {
@@ -134,6 +136,73 @@ for (const [label, requested, connections] of [
         await streaming.connect({ ...warm, ...requested });
         assert.equal(opened, connections);
       } finally {
+        streaming.cleanupWarmConnection();
+        streaming.cleanup();
+      }
+    });
+  });
+}
+
+for (const [name, StreamingClient] of [
+  ["AssemblyAI", AssemblyAiStreaming],
+  ["Deepgram", DeepgramStreaming],
+  ["Corti", CortiStreaming],
+]) {
+  test(`${name} closes an idle warm socket and stops its timers without re-warming`, async () => {
+    await withWarmServer(async (url, server) => {
+      let opened = 0;
+      server.on("connection", () => (opened += 1));
+      const streaming = new StreamingClient();
+      streaming.buildWebSocketUrl = () => url;
+      const options = {
+        token: "t",
+        mode: "byok",
+        environment: "us",
+        tenant: "base",
+        idleTimeoutMs: 40,
+      };
+      try {
+        await streaming.warmup(options);
+        assert.equal(streaming.hasWarmConnection(), true);
+        assert.notEqual(streaming.warmIdleTimer, null);
+
+        await new Promise((resolve) => setTimeout(resolve, 90));
+
+        assert.equal(streaming.hasWarmConnection(), false);
+        assert.equal(streaming.warmConnection, null);
+        assert.equal(streaming.warmIdleTimer, null);
+        assert.equal(streaming.keepAliveInterval, null);
+        assert.equal(streaming.rewarmTimer ?? null, null);
+        assert.equal(streaming.proactiveRefreshTimer ?? null, null);
+        assert.equal(opened, 1);
+      } finally {
+        streaming.cleanupAll?.();
+        streaming.cleanupWarmConnection();
+      }
+    });
+  });
+
+  test(`${name} cancels its warm idle timer when promoted to an active session`, async () => {
+    await withWarmServer(async (url) => {
+      const streaming = new StreamingClient();
+      streaming.buildWebSocketUrl = () => url;
+      const options = {
+        token: "t",
+        mode: "byok",
+        environment: "us",
+        tenant: "base",
+        idleTimeoutMs: 40,
+      };
+      try {
+        await streaming.warmup(options);
+        await streaming.connect(options);
+        assert.equal(streaming.isConnected, true);
+        assert.equal(streaming.warmIdleTimer, null);
+
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        assert.equal(streaming.isConnected, true);
+      } finally {
+        streaming.cleanupAll?.();
         streaming.cleanupWarmConnection();
         streaming.cleanup();
       }

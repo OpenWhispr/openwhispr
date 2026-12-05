@@ -5,6 +5,7 @@ import MeetingNotificationOverlay from "./components/MeetingNotificationOverlay.
 import { PermissionGuideOverlay } from "./components/onboarding/PermissionGuideOverlay";
 import ReauthenticationScreen from "./components/ReauthenticationScreen.tsx";
 import BackgroundModelDownloadTray from "./components/onboarding/BackgroundModelDownloadTray.tsx";
+import { SettingsHost } from "./components/SettingsHost.tsx";
 import {
   createOnboardingSession,
   keepsOnboardingStepThroughPolicyRefetch,
@@ -17,6 +18,7 @@ import { useControlPanelWindowDrag } from "./hooks/useControlPanelWindowDrag";
 import { useTheme } from "./hooks/useTheme";
 import { mirrorActiveAccountScope } from "./lib/accountScopeMirror";
 import { usePolicyStore } from "./stores/policyStore";
+import { useSettingsStore } from "./stores/settingsStore";
 import { signOut } from "./lib/auth";
 import { Button } from "./components/ui/button";
 import { resolveSettledControlPanelWindowMode } from "./utils/controlPanelWindowMode.ts";
@@ -127,6 +129,15 @@ function MainApp() {
   const isDictationPanel = !isControlPanel;
   // Covers every surface this window hosts: onboarding, reauth, the panel.
   useControlPanelWindowDrag(isControlPanel);
+
+  useEffect(() => {
+    // Dictation supplies startup preferences, including on a hidden launch.
+    // Opening the control panel can retry a destination that was unavailable.
+    const { noteFilesEnabled, noteFilesPath } = useSettingsStore.getState();
+    void window.electronAPI?.noteFilesSetEnabled?.(noteFilesEnabled, noteFilesPath || undefined, {
+      startup: true,
+    });
+  }, []);
 
   useEffect(() => {
     if (isControlPanel) {
@@ -315,7 +326,9 @@ function MainApp() {
 
   return isControlPanel ? (
     <Suspense fallback={<LoadingFallback />}>
-      <ControlPanel initialSettingsSection={postOnboardingSettingsSection} />
+      <SettingsHost initialSection={postOnboardingSettingsSection}>
+        {(settingsNavigation) => <ControlPanel settingsNavigation={settingsNavigation} />}
+      </SettingsHost>
       <BackgroundModelDownloadTray />
     </Suspense>
   ) : (

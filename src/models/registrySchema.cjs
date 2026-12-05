@@ -1,6 +1,6 @@
 const { z } = require("zod");
 const { createHash } = require("node:crypto");
-const { selectCatalogForVersion, isRegistryVersion } = require("./registrySelection.js");
+const { selectCatalogForVersion, isRegistryVersion, isModelSupported } = require("./registrySelection.js");
 
 const SCHEMA_VERSION = 2;
 const text = z.string().min(1).max(4096);
@@ -69,7 +69,12 @@ function isModelUrl(value) {
 const isPinnedUrl = (value) =>
   /^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[a-f0-9]{40}\//.test(value);
 const modelUrl = z.string().max(2048).refine(isModelUrl, "Unsupported model download URL");
-const archiveUrl = modelUrl.refine((value) => value.endsWith(".tar.bz2"), "Archives end in .tar.bz2");
+function matchesNativeArtifact(model) {
+  if (model.modelType === "qwen3-asr")
+    return model.runtime === "offline" && !!model.sha256 && !!model.expectedSizeBytes &&
+      !model.sherpaModelType && isPinnedUrl(model.downloadUrl) && model.downloadUrl.endsWith("/SHA256SUMS");
+  return model.downloadUrl.endsWith(".tar.bz2");
+}
 
 // Lifecycle (both flags optional): legacy still works but is hidden unless selected or
 // downloaded; retired no longer works and moves selections to its replacement.
@@ -91,6 +96,8 @@ const reasoningEffortShape = {
 };
 const thinkingLevelShape = { level: z.enum(["minimal", "low"]) };
 const thinkingBudgetShape = { budget: z.number().int().min(0).max(1000000) };
+// Anthropic's `thinking` value that turns thinking off, for a model that thinks unasked.
+const thinkingOffShape = { type: z.enum(["disabled", "between_tools"]) };
 const organizationShape = { id: z.enum(["oruk", "nvidia", "cohere"]), name: text };
 const cloudModel = {
   ...lifecycle,
@@ -145,11 +152,11 @@ const parakeetModel = {
   expectedSizeBytes: positive.optional(),
   language: text,
   supportedLanguages: z.array(z.string().min(1).max(20)).max(1000),
-  downloadUrl: archiveUrl,
+  downloadUrl: modelUrl,
   extractDir: safeName,
   manifestUrl: modelUrl.optional(),
   runtime: z.enum(["offline", "online"]).optional(),
-  modelType: z.enum(["transducer", "cohere-transcribe"]).optional(),
+  modelType: z.enum(["transducer", "cohere-transcribe", "qwen3-asr"]).optional(),
   sherpaModelType: z.literal("nemo_transducer").optional(),
   recommended: z.boolean().optional(),
   sha256: sha256.optional(),
@@ -178,11 +185,12 @@ function buildSchemas(strict) {
       ...cloudModel,
       reasoningEffort: object(reasoningEffortShape).optional(),
       thinkingFloor: z.union([object(thinkingLevelShape), object(thinkingBudgetShape)]).optional(),
+      thinkingOff: object(thinkingOffShape).optional(),
     }),
     transcription: object(transcriptionModel),
     local: object(localModel).refine(completeDraft, "Incomplete draft artifact"),
     whisper: object(whisperModel),
-    parakeet: object({ ...parakeetModel, organization: object(organizationShape).optional() }),
+    parakeet: object({ ...parakeetModel, organization: object(organizationShape).optional() }).refine(matchesNativeArtifact, "Expected a .tar.bz2 archive or a pinned Qwen3 ASR SHA256SUMS manifest with hash and bundle size"),
   };
   const providers = {
     cloudProviders: object(providerShape({}, models.cloud)),
@@ -231,6 +239,7 @@ const CAPABILITY_FIELDS = [
   "supportsTools",
   "reasoningEffort",
   "thinkingFloor",
+  "thinkingOff",
 ];
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const isActive = (model) => !model.retired && !model.legacy;
@@ -435,6 +444,9 @@ function assertModelTransition(next, previous, section, label) {
   if (ARTIFACTS[section]) assertArtifactTransition(next, previous, section, label);
 }
 
+// Realtime-only providers whose app also has a batch adapter, and the first app with it.
+const BATCH_ADAPTER_SINCE = { assemblyai: "1.12.1" };
+
 const engine = (model) => [
   model.runtime || "offline",
   model.modelType || "transducer",
@@ -448,13 +460,19 @@ function assertCompatibleCatalog(input, previousInput, { floor } = {}) {
   const previous = readPrevious(previousInput);
   const bundled = floor ? readPrevious(floor) : previous;
   for (const section of PROVIDER_SECTIONS) {
+    // A provider can be added at the end, never removed or moved. Apps keep only the
+    // providers they bundle, so one an app lacks is skipped there. An added provider is
+    // in the floor too, so its downloads are checked whatever the floor holds.
     requireCondition(
       same(
-        next[section].map((p) => p.id),
+        next[section].slice(0, previous[section].length).map((p) => p.id),
         previous[section].map((p) => p.id)
       ),
       `Changed providers in ${section}`
     );
+    if (section === "localProviders")
+      for (const provider of next[section].slice(previous[section].length))
+        for (const model of provider.models) assertNewDownload(model);
     for (const oldProvider of previous[section]) {
       const provider = next[section].find((item) => item.id === oldProvider.id);
       for (const field of ["baseUrl", "allowCustomModelId", "batchModel"])
@@ -481,8 +499,15 @@ function assertCompatibleCatalog(input, previousInput, { floor } = {}) {
             !model.streaming || oldProvider.models.some((m) => m.streaming),
             `Unsupported streaming provider ${provider.id}`
           );
+          // A batch model on a realtime-only provider needs the app's batch adapter for
+          // it, so it names at least the first app that has one; older readers never list it.
+          const batchSince = BATCH_ADAPTER_SINCE[provider.id];
           requireCondition(
-            model.streaming || oldProvider.models.some((m) => !m.streaming),
+            model.streaming ||
+              oldProvider.models.some((m) => !m.streaming) ||
+              (!!batchSince &&
+                !!model.minAppVersion &&
+                isModelSupported({ minAppVersion: batchSince }, model.minAppVersion)),
             `Unsupported batch provider ${provider.id}`
           );
         }
@@ -502,7 +527,8 @@ function assertCompatibleCatalog(input, previousInput, { floor } = {}) {
       if (Object.hasOwn(previous[section], modelId)) continue;
       if (section === "parakeetModels")
         requireCondition(
-          Object.values(previous.parakeetModels).some((old) => same(engine(old), engine(model))),
+          Object.values(previous.parakeetModels).some((old) => same(engine(old), engine(model))) ||
+            same(engine(model), ["offline", "qwen3-asr", "auto"]),
           "Unsupported native engine combination"
         );
       if (!Object.hasOwn(bundled[section], modelId)) assertNewDownload(model);

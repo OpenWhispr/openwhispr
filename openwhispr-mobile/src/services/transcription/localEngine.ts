@@ -85,7 +85,10 @@ export function preferredEngineForLanguages(
   return { engine: 'whisper' };
 }
 
-/** Whether a model can transcribe every selected language. Auto-detect needs Whisper. */
+/**
+ * Whether a model can transcribe every selected language. Automatic leaves auto-detect to
+ * Whisper, which attempts ~99 languages; see localModelTakesPick for a model the user picked.
+ */
 export function localModelCoversLanguages(
   model: LocalModelKey,
   languages: readonly string[],
@@ -95,6 +98,17 @@ export function localModelCoversLanguages(
   if (normalized.length === 0) return false;
   if (model === 'parakeet-v2') return normalized.every((code) => code === 'en');
   return normalized.every((code) => PARAKEET_V3_LANGUAGES.has(code));
+}
+
+/**
+ * Whether a model the user picked runs for their languages. As localModelCoversLanguages, except
+ * that Parakeet v3 also takes auto-detect: it identifies the language itself across its 25. A
+ * pick must win there even with Whisper base downloaded, or the keyboard, which runs Parakeet
+ * only, hands every take to the app. v2 is English-only, so it never takes auto-detect.
+ */
+export function localModelTakesPick(model: LocalModelKey, languages: readonly string[]): boolean {
+  if (localModelCoversLanguages(model, languages)) return true;
+  return model === 'parakeet-v3' && normalizeLanguages(languages).length === 0;
 }
 
 function isInstalled(model: LocalModelKey, availability: LocalEngineAvailability): boolean {
@@ -120,7 +134,8 @@ function choiceFor(model: LocalModelKey): Exclude<LocalEngineChoice, { engine: '
 }
 
 /**
- * Resolve the engine against what's actually installed: the picked model, else the first entry
+ * Resolve the engine against what's actually installed: the picked model (when it takes the
+ * languages, see localModelTakesPick), else the first entry
  * of AUTOMATIC_ORDER that is downloaded and covers the languages, else any downloaded model.
  * 'none' (caller surfaces a download prompt) only when nothing is downloaded.
  */
@@ -135,7 +150,9 @@ export function selectLocalEngine(
   const usable = (model: LocalModelKey): boolean =>
     installed(model) && localModelCoversLanguages(model, languages);
 
-  if (picked && usable(picked)) return choiceFor(picked);
+  if (picked && installed(picked) && localModelTakesPick(picked, languages)) {
+    return choiceFor(picked);
+  }
   const model = AUTOMATIC_ORDER.find(usable) ?? UNCOVERED_FALLBACK_ORDER.find(installed);
   if (model) return choiceFor(model);
 
