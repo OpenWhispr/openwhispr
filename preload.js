@@ -1015,7 +1015,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   geminiStreamingWarmup: (options) => ipcRenderer.invoke("gemini-streaming-warmup", options),
   geminiStreamingStart: (options) => ipcRenderer.invoke("gemini-streaming-start", options),
   geminiStreamingSend: (audioBuffer) => ipcRenderer.send("gemini-streaming-send", audioBuffer),
-  geminiStreamingFinalize: () => ipcRenderer.send("gemini-streaming-finalize"),
+  geminiStreamingFinalize: () => ipcRenderer.invoke("gemini-streaming-finalize"),
   geminiStreamingStop: () => ipcRenderer.invoke("gemini-streaming-stop"),
   geminiStreamingStatus: () => ipcRenderer.invoke("gemini-streaming-status"),
   onGeminiPartialTranscript: registerListener(

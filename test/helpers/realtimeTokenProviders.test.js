@@ -175,6 +175,44 @@ test("gemini byok duplicates the raw key; cloud mints one token per stream", asy
     }),
     /No Gemini token received/
   );
+
+  // Regional gateway v1 mint forwards language + cleanupOptions and returns routed model info.
+  const gwBodies = [];
+  const gwDeps = deps({
+    postServerToken: async (_path, body) => {
+      gwBodies.push(body);
+      return {
+        token: "gw-jwt",
+        model: "gpt-transcribe",
+        routedBackend: "openai-gpt-transcribe",
+        websocketUrl: "wss://openwhispr-gemini-stt-eu-123.europe-west1.run.app/v1/gemini/live",
+        cleanup: true,
+        cleanupModel: "gemma-4-31b",
+      };
+    },
+  });
+  const gwSession = await fetchRealtimeTokenForProvider("gemini-realtime", gwDeps, {
+    mode: "openwhispr",
+    purpose: "dictation",
+    gatewayVersion: 1,
+    language: "nl",
+    cleanupOptions: { language: "nl", customDictionary: ["OpenWhispr"] },
+  });
+  assert.deepEqual(gwSession, {
+    token: "gw-jwt",
+    model: "gpt-transcribe",
+    routedBackend: "openai-gpt-transcribe",
+    websocketUrl: "wss://openwhispr-gemini-stt-eu-123.europe-west1.run.app/v1/gemini/live",
+    cleanup: true,
+    cleanupModel: "gemma-4-31b",
+  });
+  assert.deepEqual(gwBodies[0], {
+    purpose: "dictation",
+    gatewayVersion: 1,
+    language: "nl",
+    cleanup: true,
+    cleanupOptions: { language: "nl", customDictionary: ["OpenWhispr"] },
+  });
 });
 
 test("corti mints one token and shares it across both streams", async () => {

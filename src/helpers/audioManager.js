@@ -230,6 +230,7 @@ import {
   defaultStreamingProviderName,
   orukeetDetectedLanguageFields,
   resolveManagedOrukeetRoute,
+  resolveManagedGeminiRoute,
   resolveStreamingProviderName,
   buildStreamingSessionOptions,
   isCloudMeteredStream,
@@ -632,12 +633,7 @@ const STREAMING_PROVIDERS = {
     finalize: () => window.electronAPI.dictationRealtimeFinalize(),
   },
   gemini: {
-    // The final transcript lands ~500ms after audioStreamEnd (which finalize
-    // sends), ~2s at the p95 tail, so the stop sequence waits for it under a
-    // wider ceiling. geminiLiveStreaming.js measures the same 3s budget from
-    // audioStreamEnd before its own disconnect gives up.
-    awaitsFinalTranscript: true,
-    finalCeilingMs: 3000,
+    finalizeAcknowledged: true,
     // Its stop result supersedes the streamed finals: it also carries a last
     // turn the server never finalized.
     preferStopTranscript: true,
@@ -5693,6 +5689,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       return route === "orukeet" && Boolean(isSignedInOverride ?? s.isSignedIn);
     }
 
+    if (resolveManagedGeminiRoute({ settings: s, sttConfig: this.sttConfig }) === "gemini") {
+      return Boolean(isSignedInOverride ?? s.isSignedIn);
+    }
+
     if (s.cloudTranscriptionMode === "byok" && s.cloudTranscriptionProvider === "sarvam") {
       return Boolean(s.sarvamApiKey);
     }
@@ -5757,8 +5757,12 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       appCategory = null,
     } = {}
   ) {
+    const hasPipeline =
+      this.sttConfig?.orukeetPipeline === "gemma12" ||
+      this.sttConfig?.geminiPipeline === "gemma12" ||
+      this.sttConfig?.geminiPipeline === "gemma31";
     if (
-      this.sttConfig?.orukeetPipeline !== "gemma12" ||
+      !hasPipeline ||
       settings.useLocalWhisper ||
       settings.cloudTranscriptionMode !== "openwhispr" ||
       !settings.useCleanupModel ||
@@ -6946,7 +6950,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     // Sarvam's session.end can take up to 15 seconds. Closing its socket settles
     // the pending final immediately, including when the user cancels processing.
     const finalizeAcknowledgedStream = async () => {
-      if (providerName === "sarvam")
+      if (providerName === "sarvam" || providerName === "gemini")
         this._cancelPendingStreamingFinal = () => {
           this._cancelPendingStreamingFinal = null;
           cancelledSocketStop = provider.stop().catch(() => {});
@@ -6962,6 +6966,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     let acknowledgedFinal = null;
     let finalAcknowledged = false;
     let orukeetFinal = null;
+    let pipelineFinal = null;
     // The worklet emits PCM followed by "flushed" on the same message port.
     // IPC sends and the finalize invoke preserve that order in the main process.
     if (
@@ -7043,6 +7048,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     if (provider.finalizeAcknowledged) {
       const result = await (acknowledgedFinal || finalizeAcknowledgedStream());
       finalAcknowledged = result?.success === true;
+      if (finalAcknowledged && (providerName === "orukeet" || providerName === "gemini")) {
+        pipelineFinal = result;
+      }
       if (finalAcknowledged && providerName === "orukeet") orukeetFinal = result;
       if (finalAcknowledged && typeof result.text === "string") {
         this.streamingFinalText = result.text;
@@ -7109,11 +7117,15 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
     const stSettings = getSettings();
     const meteredByCloud = this._streamingMeteredByCloud;
-    const streamingSttModel = stopResult?.model || "nova-3";
-    const streamingSttProcessingMs = Number.isFinite(orukeetFinal?.asrFinalMs)
-      ? Math.round(orukeetFinal.asrFinalMs)
+    const streamingSttModel =
+      stopResult?.model ||
+      pipelineFinal?.model ||
+      (providerName === "gemini" ? "gemini-3.5-transcribe-live" : "nova-3");
+    const streamingSttProcessingMs = Number.isFinite(pipelineFinal?.asrFinalMs)
+      ? Math.round(pipelineFinal.asrFinalMs)
       : Math.round(tTerminate - t0);
-    const streamingAudioBytesSent = stopResult?.audioBytesSent || 0;
+    const streamingAudioBytesSent =
+      stopResult?.audioBytesSent || pipelineFinal?.audioBytesSent || 0;
     const requestedLanguage =
       this._activeStreamingConfig?.sarvamInputLanguage ?? this.getEffectiveSttLanguage(stSettings);
     const streamingInputLanguage =
@@ -7153,7 +7165,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
             fallbackBlob?.size > 0 && resolveStreamingFallbackTarget(stSettings) === "cloud",
         }
       : undefined;
-    const orukeetCleanup = orukeetFinal?.cleanup;
+    const orukeetCleanup = pipelineFinal?.cleanup;
     const orukeetTelemetry = { orukeetLanguageRouting, orukeetCleanup };
     // A request whose text isn't the combined cleanup (a language fallback, a
     // cleanup redone through /api/reason, an agent command) must not report a
@@ -7296,21 +7308,21 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           const context = this.getEffectiveCleanupLanguageContext(stSettings, transcriptLanguage);
           // ASR finished but the combined cleanup didn't: paste the raw text, as
           // any other failed cleanup does.
-          if (orukeetFinal?.cleanupError) {
+          if (pipelineFinal?.cleanupError) {
             throw Object.assign(
-              new Error(`Combined cleanup did not finish: ${orukeetFinal.cleanupError}`),
+              new Error(`Combined cleanup did not finish: ${pipelineFinal.cleanupError}`),
               { messageKey: "app.toasts.cleanupFailed.title" }
             );
           }
           combinedCleanup =
-            orukeetFinal?.cleanupStatus === "complete" &&
-            orukeetFinal.cleanupOptions?.cleanupScript === context.cleanupScript &&
-            JSON.stringify(orukeetFinal.cleanupOptions) ===
+            pipelineFinal?.cleanupStatus === "complete" &&
+            pipelineFinal.cleanupOptions?.cleanupScript === context.cleanupScript &&
+            JSON.stringify(pipelineFinal.cleanupOptions) ===
               JSON.stringify(this._activePipelineOptions) &&
-            typeof orukeetFinal.cleanupText === "string" &&
-            hasTextContent(orukeetFinal.cleanupText);
+            typeof pipelineFinal.cleanupText === "string" &&
+            hasTextContent(pipelineFinal.cleanupText);
           const reasonResult = combinedCleanup
-            ? { success: true, text: orukeetFinal.cleanupText, model: orukeetCleanup?.model }
+            ? { success: true, text: pipelineFinal.cleanupText, model: orukeetCleanup?.model }
             : await withSessionRefresh(async () => {
                 throwIfRecordingCancelled(wasCancelled);
                 const res = await window.electronAPI.cloudReason(finalText, {
