@@ -800,19 +800,16 @@ class ClipboardManager {
         String(MODIFIER_RELEASE_WAIT_MS),
       ]);
       let stdout = "";
-      let timedOut = false;
+      let settled = false;
       const timeoutId = setTimeout(() => {
-        timedOut = true;
+        settled = true;
         killProcess(proc, "SIGKILL");
         resolve(unknown);
       }, MODIFIER_RELEASE_WAIT_MS + 1000);
 
-      proc.stdout?.on("data", (data) => {
-        stdout += data.toString();
-      });
-
-      proc.on("close", () => {
-        if (timedOut) return;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timeoutId);
         const [, state = "unknown", waitedMs = "0"] =
           stdout.match(/^MODIFIERS (released|held|unknown) (\d+)$/m) || [];
@@ -831,9 +828,20 @@ class ClipboardManager {
           );
         }
         resolve({ state, waitedMs: Number(waitedMs) });
+      };
+
+      // The helper closes every input device it opened before exiting, and each close
+      // waits out a kernel RCU grace period, so resolve on the line, not on exit.
+      proc.stdout?.on("data", (data) => {
+        stdout += data.toString();
+        if (/^MODIFIERS \w+ \d+\n/m.test(stdout)) finish();
       });
 
+      proc.on("close", finish);
+
       proc.on("error", () => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timeoutId);
         resolve(unknown);
       });
