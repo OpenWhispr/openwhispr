@@ -26,6 +26,7 @@ const crypto = require("crypto");
 const { getSafeTempDir, getUserTempDir } = require("./safeTempDir");
 const { AsyncLocalStorage } = require("node:async_hooks");
 const debugLogger = require("./debugLogger");
+const { getRecordingWakeLock } = require("./recordingWakeLock");
 const { ANALYTICS_HISTORY_BACKFILL_VERSION } = require("./analytics");
 const { PARAKEET_UNSUPPORTED_OS_CODE } = require("./parakeetCapability");
 const { getModelType, isSherpaLocalProvider } = require("./parakeetModelInfo");
@@ -973,6 +974,7 @@ class IPCHandlers {
     this.microsoftCalendarManager = managers.microsoftCalendarManager;
     this.appleCalendarManager = managers.appleCalendarManager;
     this.meetingDetectionEngine = managers.meetingDetectionEngine;
+    this.recordingWakeLock = managers.recordingWakeLock ?? getRecordingWakeLock();
     this.managedMeetingPolicy = managers.managedMeetingPolicy;
     this.managedDevicePolicy = managers.managedDevicePolicy;
     this.meetingAuditLog = managers.meetingAuditLog;
@@ -13937,6 +13939,7 @@ class IPCHandlers {
       meetingFatalErrorSent = false;
       this.meetingDetectionEngine?.endRecordingSession();
       this.meetingDetectionEngine?.setUserRecording(true);
+      this.recordingWakeLock?.setActive("meeting", true);
 
       const completeStart = async (result) => {
         checkStartSignal();
@@ -14116,6 +14119,7 @@ class IPCHandlers {
         await rollbackMeetingTranscriptionStart();
         this.meetingDetectionEngine?.endRecordingSession(recordingSessionId);
         this.meetingDetectionEngine?.setUserRecording(false);
+        this.recordingWakeLock?.setActive("meeting", false);
         debugLogger.error("Meeting transcription start error", { error: error.message });
         return toPolicyFailure(error);
       } finally {
@@ -14504,6 +14508,7 @@ class IPCHandlers {
         return { success: false, reason: "stale-session" };
       }
       this.meetingDetectionEngine?.setUserRecording(false);
+      this.recordingWakeLock?.setActive("meeting", false);
       const replayQueued = reason == null || reason === "user" || reason === "auto-end";
       if (!replayQueued) stopMeetingReconnect();
       clearMeetingSystemAudioSilenceTimer();
