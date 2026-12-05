@@ -649,10 +649,20 @@ export default function ControlPanel({
     setIntegrationsSection(section as IntegrationsSection);
     setActiveView("integrations");
   }, []);
+  // The dictation panel's Upgrade: the limit dialog, whether or not it showed this session.
+  const openUpgradePrompt = useCallback(() => {
+    hasShownUpgradePrompt.current = true;
+    setShowUpgradePrompt(true);
+  }, []);
   useEffect(() => {
-    settingsNavigation.setState({ openTeamspace, openIntegrations });
-    return () => settingsNavigation.setState({ openTeamspace: null, openIntegrations: null });
-  }, [settingsNavigation, openTeamspace, openIntegrations]);
+    settingsNavigation.setState({ openTeamspace, openIntegrations, openUpgradePrompt });
+    return () =>
+      settingsNavigation.setState({
+        openTeamspace: null,
+        openIntegrations: null,
+        openUpgradePrompt: null,
+      });
+  }, [settingsNavigation, openTeamspace, openIntegrations, openUpgradePrompt]);
   const openNoteInNotes = useCallback(
     (noteId: number, folderId: number | null, spaceId?: number | null) => {
       if (folderId != null) setActiveFolderId(folderId);

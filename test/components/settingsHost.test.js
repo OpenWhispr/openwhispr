@@ -187,6 +187,17 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   assert.deepEqual(openedIntegrations, ["calendars"]);
   assert.equal(modal.navigation.getState().section, null, "integrations route closes Settings");
 
+  // upgradePrompt opens the control panel's limit dialog, with Settings closed over it.
+  let upgradePrompts = 0;
+  modal.navigation.setState({ openUpgradePrompt: () => (upgradePrompts += 1) });
+  await React.act(async () => openSettings("llms"));
+  await React.act(async () => {
+    showSettingsFromMain({ hostId: readyHost, requestId: 7, section: "upgradePrompt" });
+    await flush();
+  });
+  assert.equal(upgradePrompts, 1);
+  assert.equal(modal.navigation.getState().section, null, "the limit dialog closes Settings");
+
   await React.act(async () => openSettings("help"));
   assert.equal(modal.navigation.getState().section, "help");
   await React.act(async () => openSettings("toneStyle"));
@@ -247,7 +258,7 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   assert.equal(stores.at(-1).getState().section, "account");
   assert.deepEqual(
     acknowledgements.map((item) => item.requestId),
-    [2, 3, 4, 5, 6, 10]
+    [2, 3, 4, 5, 6, 7, 10]
   );
   const queuedHostId = readyLog.find((entry) => entry.value).id;
   await React.act(async () => root.render(null));
@@ -260,7 +271,7 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   root = null;
   assert.deepEqual(
     acknowledgements.map((item) => item.requestId),
-    [2, 3, 4, 5, 6, 10]
+    [2, 3, 4, 5, 6, 7, 10]
   );
 });
 

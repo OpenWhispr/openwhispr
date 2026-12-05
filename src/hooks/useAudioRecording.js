@@ -22,6 +22,7 @@ import {
   dismissPastePermissionNotice,
 } from "../utils/permissions";
 import { getCachedPlatform } from "../utils/platform";
+import { UPGRADE_PROMPT_TARGET } from "../helpers/settingsTargets.js";
 import { needsSttConfigBeforeStart } from "../helpers/sttConfigPolicy";
 import { FOURIER_PREFERENCE_PREFIX } from "../helpers/fourierPilotSelection";
 import { holdsAudioUntilConnected, isByokAssemblyAiStream } from "../helpers/transcriptionFallback";
@@ -519,6 +520,13 @@ export const useAudioRecording = (toast, options = {}) => {
         audioManagerRef.current?.streamingPartialText
       ).trim() || fallback.trim();
 
+    // At the weekly Cloud limit the pill offers the limit dialog where the user
+    // is, in place of a Retry that would only be refused again.
+    const upgradeAction = {
+      label: t("hooks.audioRecording.errorActions.upgrade"),
+      onClick: () => void window.electronAPI?.openSettingsSection?.(UPGRADE_PROMPT_TARGET),
+    };
+
     // `onRetry` replaces the default Retry (a new recording) for a pill whose
     // transcript is already kept and only needs delivering again.
     const showDictationError = ({
@@ -637,14 +645,17 @@ export const useAudioRecording = (toast, options = {}) => {
           retrying = false;
         }
       };
-      const actions = [
-        {
-          label: t("common.retry"),
-          icon: "retry",
-          dismissOnClick: false,
-          onClick: onRetry ? retry : () => performStartRecording(lastStartOptionsRef.current),
-        },
-      ];
+      const actions =
+        code === "LIMIT_REACHED"
+          ? [upgradeAction]
+          : [
+              {
+                label: t("common.retry"),
+                icon: "retry",
+                dismissOnClick: false,
+                onClick: onRetry ? retry : () => performStartRecording(lastStartOptionsRef.current),
+              },
+            ];
 
       actions.push(...providerErrorActions({ settingsTarget, technicalDetails }, t, isCurrent));
 
@@ -1302,6 +1313,14 @@ export const useAudioRecording = (toast, options = {}) => {
                 result.wordsRemaining !== undefined
                   ? result.wordsUsed + result.wordsRemaining
                   : 2000,
+            });
+            // The control panel may be hidden or not yet open, so the pill says it here.
+            toast({
+              title: t("upgradePrompt.weeklyLimit"),
+              description: t("upgradePrompt.limitDescription"),
+              variant: "default",
+              presentation: "dictation-error",
+              actions: [upgradeAction],
             });
           }
 

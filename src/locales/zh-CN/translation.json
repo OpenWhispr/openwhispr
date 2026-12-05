@@ -1038,7 +1038,8 @@
       "errorActions": {
         "viewTranscript": "查看转录",
         "openSoundSettings": "声音设置",
-        "soundSettingsFailed": "无法打开设置"
+        "soundSettingsFailed": "无法打开设置",
+        "upgrade": "升级"
       },
       "noAudio": {
         "title": "我们没听清",

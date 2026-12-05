@@ -1038,7 +1038,8 @@
       "errorActions": {
         "viewTranscript": "Показать расшифровку",
         "openSoundSettings": "Параметры звука",
-        "soundSettingsFailed": "Не удалось открыть"
+        "soundSettingsFailed": "Не удалось открыть",
+        "upgrade": "Улучшить план"
       },
       "noAudio": {
         "title": "Мы не расслышали",
