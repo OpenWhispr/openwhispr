@@ -112,10 +112,26 @@ const REALTIME_TOKEN_PROVIDERS = {
     }
     // Managed tokens are minted with uses:1, so N sockets need N mints.
     return dual(streams, async () => {
-      const data = await postServerToken("/api/gemini-live-token", managedMintBody(options), {
-        signal,
-      });
+      const fields = {
+        ...(options.gatewayVersion === 1 ? { gatewayVersion: 1 } : {}),
+        ...(options.gatewayVersion === 1 && options.cleanupOptions
+          ? { cleanup: true, cleanupOptions: options.cleanupOptions }
+          : {}),
+      };
+      const data = await postServerToken(
+        "/api/gemini-live-token",
+        managedMintBody(options, fields),
+        { signal }
+      );
       if (!data.token) throw new Error("No Gemini token received");
+      if (options.gatewayVersion === 1 && data.websocketUrl) {
+        return {
+          token: data.token,
+          websocketUrl: data.websocketUrl,
+          cleanup: data.cleanup === true,
+          cleanupModel: data.cleanupModel,
+        };
+      }
       return data.token;
     });
   },

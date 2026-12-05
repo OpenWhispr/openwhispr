@@ -6,7 +6,7 @@ const {
 } = require("../models/registryData.js");
 const { isLocalModelPolicyRefusal } = require("./localModelPolicyGate");
 const { OrukeetStreaming, MANAGED_STREAM_OPTIONS } = require("./orukeetStreaming");
-const { connectManagedOrukeet } = require("./orukeetCloudSession");
+const { connectManagedOrukeet, relayCleanupUsage } = require("./orukeetCloudSession");
 const { WARM_IDLE_TIMEOUT_MS } = require("./warmConnectionIdleTimer");
 const {
   ipcMain,
@@ -17315,34 +17315,72 @@ class IPCHandlers {
     // Managed tokens are constrained to the server's existing model. BYOK can
     // select newly published compatible models, each requiring its own socket.
     const geminiConnectionModel = resolveGeminiLiveModel;
-    // A warm socket cannot cross credentials, modes, or selected models.
+    // A warm socket cannot cross credentials, modes, models, languages, dictionaries,
+    // or combined cleanup options.
     const geminiConnectionKey = (options) =>
       JSON.stringify([
         options.mode === "byok" ? `byok:${credentialGeneration}` : "managed",
         geminiConnectionModel(options),
+        options.language || "",
+        (options.keyterms || [])
+          .map((term) => String(term).trim())
+          .filter(Boolean)
+          .slice(-100),
+        options.mode === "byok" ? null : options.pipelineOptions || null,
       ]);
+
+    const isGeminiSocketWarm = (streaming) =>
+      Boolean(
+        streaming &&
+        (typeof streaming.isWarmReusable === "function"
+          ? streaming.isWarmReusable()
+          : streaming.isConnected)
+      );
 
     const connectGeminiStreaming = (event, options) => {
       if (geminiConnectInFlight) return geminiConnectInFlight;
       geminiConnectInFlight = (async () => {
         const streaming = ensureGeminiStreaming(event);
-        // byok resolves to the raw API key, managed to a single-use ephemeral
-        // token; the client picks its Live method from `mode` accordingly.
+        const isManaged = options.mode !== "byok";
+        const fence = isManaged
+          ? captureAuthFence(tokenStore, tokenStore.getState().generation)
+          : null;
+        // byok resolves to the raw API key, managed to either a regional gateway
+        // session or a single-use ephemeral token.
         const tokenOptions = {
           mode: options.mode,
           provider: "gemini-realtime",
           purpose: "dictation",
+          ...(isManaged
+            ? {
+                gatewayVersion: 1,
+                ...(options.pipelineOptions ? { cleanupOptions: options.pipelineOptions } : {}),
+              }
+            : {}),
         };
         // Buffer before the token fetch (a real network round trip) so
         // gemini-streaming-send has somewhere to put the first frames.
         streaming.beginConnecting();
         streaming.connectionKey = geminiConnectionKey(options);
-        const token = await fetchRealtimeToken(event, tokenOptions);
+        streaming.cleanupOptions = isManaged ? options.pipelineOptions : undefined;
+        streaming.authFence = fence;
+        const acquired = await fetchRealtimeToken(event, tokenOptions);
         ownProductStream(streaming);
+        const connectCreds =
+          acquired && typeof acquired === "object"
+            ? {
+                token: acquired.token,
+                websocketUrl: acquired.websocketUrl,
+                expectCleanup: Boolean(acquired.cleanup && options.pipelineOptions),
+              }
+            : { token: acquired };
+        if (isManaged && options.pipelineOptions && !connectCreds.expectCleanup) {
+          streaming.cleanupOptions = undefined;
+        }
         await streaming.connect({
           ...options,
+          ...connectCreds,
           model: geminiConnectionModel(options),
-          token,
           refreshToken: () => fetchRealtimeToken(event, tokenOptions),
         });
       })().finally(() => {
@@ -17376,11 +17414,15 @@ class IPCHandlers {
 
     handleRemoteProduct("gemini-streaming-warmup", async (event, options = {}) => {
       try {
-        if (ownProductStream(this.geminiStreaming)?.isConnected) {
+        const current = ownProductStream(this.geminiStreaming);
+        if (isGeminiSocketWarm(current)) {
           ensureGeminiStreaming(event);
           startGeminiIdleTimer(options.idleTimeoutMs);
           debugLogger.debug("Gemini Live connection already warm", {}, "streaming");
           return { success: true, alreadyWarm: true };
+        }
+        if (!geminiRecordingActive && current?.isConnected) {
+          await current.disconnect({ commit: false }).catch(() => {});
         }
         await connectGeminiStreaming(event, options);
         startGeminiIdleTimer(options.idleTimeoutMs);
@@ -17407,7 +17449,7 @@ class IPCHandlers {
         if (geminiConnectInFlight) await geminiConnectInFlight;
         ownProductStream(streaming);
         const usedWarmConnection =
-          streaming.isConnected &&
+          isGeminiSocketWarm(streaming) &&
           !options.forceNew &&
           streaming.connectionKey === geminiConnectionKey(options);
         if (!usedWarmConnection) {
@@ -17479,22 +17521,94 @@ class IPCHandlers {
       }
     });
 
+    const formatGeminiFinalizePayload = (streaming, result) => {
+      const model = streaming?.currentModel || GEMINI_LIVE_MODEL;
+      const audioBytesSent = streaming?.audioBytesSent || 0;
+      const gwCleanup = result?.cleanup;
+      const cleanupOptions = streaming?.cleanupOptions;
+      if (gwCleanup?.receipt && streaming?.authFence) {
+        const apiUrl = getApiUrl();
+        if (apiUrl) {
+          relayCleanupUsage({
+            receipt: gwCleanup.receipt,
+            fence: streaming.authFence,
+            apiUrl,
+            proxyFetch,
+            withPolicyHeaders,
+          }).catch((err) => {
+            debugLogger.warn("Gemini gateway cleanup usage relay failed", { error: err.message });
+          });
+        }
+      }
+      const cleanupMeta =
+        gwCleanup && typeof gwCleanup === "object"
+          ? {
+              status: gwCleanup.status,
+              ...(gwCleanup.model ? { model: gwCleanup.model } : {}),
+              ...(Number.isFinite(gwCleanup.processingMs)
+                ? { processingMs: gwCleanup.processingMs }
+                : {}),
+              ...(Number.isFinite(gwCleanup.inputTokens)
+                ? { inputTokens: gwCleanup.inputTokens }
+                : {}),
+              ...(Number.isFinite(gwCleanup.outputTokens)
+                ? { outputTokens: gwCleanup.outputTokens }
+                : {}),
+            }
+          : undefined;
+      return {
+        success: true,
+        text: result?.text || "",
+        model,
+        audioBytesSent,
+        ...(Number.isFinite(result?.asrFinalMs) ? { asrFinalMs: result.asrFinalMs } : {}),
+        ...(cleanupMeta ? { cleanup: cleanupMeta } : {}),
+        ...(gwCleanup?.status ? { cleanupStatus: gwCleanup.status } : {}),
+        ...(typeof gwCleanup?.text === "string" ? { cleanupText: gwCleanup.text } : {}),
+        ...(typeof gwCleanup?.error === "string" ? { cleanupError: gwCleanup.error } : {}),
+        ...(cleanupOptions ? { cleanupOptions } : {}),
+      };
+    };
+
     ipcMain.on("gemini-streaming-finalize", () => {
       this.geminiStreaming?.finalize();
+    });
+
+    ipcMain.handle("gemini-streaming-finalize", async () => {
+      try {
+        const streaming = this.geminiStreaming;
+        if (!streaming)
+          return { success: true, text: "", model: GEMINI_LIVE_MODEL, audioBytesSent: 0 };
+        const result =
+          typeof streaming.finalizeAndWait === "function"
+            ? await streaming.finalizeAndWait()
+            : { text: streaming.getFullTranscript?.() || "" };
+        return formatGeminiFinalizePayload(streaming, result);
+      } catch (error) {
+        debugLogger.error("Gemini streaming finalize error", { error: error.message });
+        return { success: false, error: error.message };
+      }
     });
 
     ipcMain.handle("gemini-streaming-stop", async () => {
       geminiRecordingActive = false;
       clearGeminiIdleTimer();
       try {
-        const model = this.geminiStreaming?.currentModel || GEMINI_LIVE_MODEL;
-        const audioBytesSent = this.geminiStreaming?.audioBytesSent || 0;
+        const streaming = this.geminiStreaming;
+        const model = streaming?.currentModel || GEMINI_LIVE_MODEL;
+        const audioBytesSent = streaming?.audioBytesSent || 0;
         let result = { text: "" };
-        if (this.geminiStreaming) {
-          result = await this.geminiStreaming.disconnect();
+        if (streaming) {
+          result = await streaming.disconnect();
         }
 
-        return { success: true, text: result?.text || "", model, audioBytesSent };
+        return {
+          success: true,
+          text: result?.text || "",
+          model,
+          audioBytesSent,
+          ...(Number.isFinite(result?.asrFinalMs) ? { asrFinalMs: result.asrFinalMs } : {}),
+        };
       } catch (error) {
         debugLogger.error("Gemini streaming stop error", { error: error.message });
         return { success: false, error: error.message };

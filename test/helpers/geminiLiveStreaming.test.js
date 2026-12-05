@@ -5,6 +5,10 @@ const { WebSocketServer } = require("ws");
 const {
   GeminiLiveStreaming,
   buildGeminiLiveUrl,
+  isAllowedGeminiGatewayUrl,
+  GEMINI_GATEWAY_PROTOCOL,
+  MAX_WARM_SOCKET_AGE_MS,
+  SESSION_ROTATE_AGE_MS,
 } = require("../../src/helpers/geminiLiveStreaming");
 
 const FRAME = Buffer.alloc(1600); // one 50ms worklet frame at 16kHz s16le (silence)
@@ -88,7 +92,7 @@ test("setup: the custom dictionary always ships; a language only when chosen", (
     setup: {
       model: "models/gemini-3.5-transcribe-live",
       generationConfig: { responseModalities: ["TEXT"] },
-      inputAudioTranscription: { customVocabulary: ["OpenWhispr"] },
+      inputAudioTranscription: { mode: "VERBATIM", customVocabulary: ["OpenWhispr"] },
     },
   });
 
@@ -103,7 +107,7 @@ test("setup: the custom dictionary always ships; a language only when chosen", (
       setup: {
         model: "models/gemini-next",
         generationConfig: { responseModalities: ["TEXT"] },
-        inputAudioTranscription: { languageCodes: ["en"] },
+        inputAudioTranscription: { mode: "VERBATIM", languageCodes: ["en"] },
       },
     }
   );
@@ -112,6 +116,8 @@ test("setup: the custom dictionary always ships; a language only when chosen", (
     keyterms: Array.from({ length: 150 }, (_, i) => `term-${i}`),
   });
   assert.equal(many.setup.inputAudioTranscription.customVocabulary.length, 100);
+  assert.equal(many.setup.inputAudioTranscription.customVocabulary[0], "term-50");
+  assert.equal(many.setup.inputAudioTranscription.customVocabulary[99], "term-149");
 });
 
 test("connect resolves on setupComplete, not on socket open", async () => {
@@ -129,6 +135,7 @@ test("connect resolves on setupComplete, not on socket open", async () => {
       await connected;
       assert.equal(streaming.isConnected, true);
       assert.deepEqual(received[0].setup.inputAudioTranscription, {
+        mode: "VERBATIM",
         customVocabulary: ["OpenWhispr"],
       });
     },
@@ -624,4 +631,229 @@ test("an unexpected close hands the transcript over and reports the loss once", 
       setTimeout(() => socket.close(1011, "Token has expired"), 10);
     }
   );
+});
+
+test("a transient hotkey click after a completed turn settles in ~450ms instead of stalling 3s", async () => {
+  await withServer(
+    async ({ streaming }) => {
+      await streaming.connect({ token: "t", mode: "byok" });
+      streaming.sendAudio(Buffer.alloc(1600, 1));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.equal(streaming._turnEnded, true);
+
+      // Single 50ms mechanical key-up click reopens _turnEnded with no speech behind it.
+      streaming.sendAudio(LOUD_FRAME);
+      assert.equal(streaming._turnEnded, false);
+
+      const start = Date.now();
+      const result = await streaming.disconnect();
+      const elapsed = Date.now() - start;
+      assert.deepEqual(result, { text: "completed before click" });
+      assert.ok(elapsed < 900, `expected early settle (<900ms), got ${elapsed}ms`);
+    },
+    (socket, message) => {
+      if (message.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      const audio = message.realtimeInput?.audio;
+      if (audio && Buffer.from(audio.data, "base64")[0] === 1) {
+        socket.send(
+          JSON.stringify({
+            serverContent: { inputTranscription: { text: "completed before click" } },
+          })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+      // Server emits nothing after the transient click + audioStreamEnd.
+    }
+  );
+});
+
+test("sustained post-pause speech (>=3 loud frames) keeps the full turn budget beyond 450ms", async () => {
+  await withServer(
+    async ({ streaming }) => {
+      await streaming.connect({ token: "t", mode: "byok" });
+      streaming.sendAudio(Buffer.alloc(1600, 1));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.equal(streaming._turnEnded, true);
+
+      // Three 50ms speech frames (>=150ms) represent real speech, not a key click.
+      streaming.sendAudio(LOUD_FRAME);
+      streaming.sendAudio(LOUD_FRAME);
+      streaming.sendAudio(LOUD_FRAME);
+
+      assert.deepEqual(await streaming.disconnect(), { text: "first part delayed tail" });
+    },
+    (socket, message) => {
+      if (message.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      const audio = message.realtimeInput?.audio;
+      if (audio && Buffer.from(audio.data, "base64")[0] === 1) {
+        socket.send(
+          JSON.stringify({ serverContent: { inputTranscription: { text: "first part" } } })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+      if (message.realtimeInput?.audioStreamEnd) {
+        setTimeout(() => {
+          socket.send(
+            JSON.stringify({ serverContent: { inputTranscription: { text: "delayed tail" } } })
+          );
+          socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+        }, 560);
+      }
+    }
+  );
+});
+
+test("warm socket age guard expires at MAX_WARM_SOCKET_AGE_MS and rotates cleanly on pause", async () => {
+  let clock = 1_000_000;
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise((resolve) => server.once("listening", resolve));
+  let connections = 0;
+  server.on("connection", (socket) => {
+    const conn = ++connections;
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      const isLoud =
+        msg.realtimeInput?.audio &&
+        Buffer.from(msg.realtimeInput.audio.data, "base64")[0] === LOUD_FRAME[0];
+      if (isLoud && conn === 1) {
+        socket.send(
+          JSON.stringify({ serverContent: { inputTranscription: { text: "Segment one." } } })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+      if (isLoud && conn === 2) {
+        socket.send(
+          JSON.stringify({ serverContent: { inputTranscription: { text: "Segment two." } } })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+    });
+  });
+
+  const streaming = new GeminiLiveStreaming({ now: () => clock });
+  streaming.buildWebSocketUrl = ({ token }) =>
+    `ws://127.0.0.1:${server.address().port}/?t=${token}`;
+
+  try {
+    await streaming.connect({
+      token: "tok-1",
+      mode: "openwhispr",
+      refreshToken: async () => "tok-2",
+    });
+    assert.equal(streaming.isWarmReusable(), true);
+    clock += MAX_WARM_SOCKET_AGE_MS;
+    assert.equal(streaming.isWarmReusable(), false);
+
+    // Send first utterance, let turn complete, then cross SESSION_ROTATE_AGE_MS on silence.
+    streaming.sendAudio(LOUD_FRAME);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(streaming._turnEnded, true);
+
+    clock = 1_000_000 + SESSION_ROTATE_AGE_MS + 1000;
+    assert.equal(streaming.sendAudio(FRAME), false, "triggers rotation on quiet pause");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(connections, 2);
+    assert.equal(streaming.isConnected, true);
+
+    streaming.sendAudio(LOUD_FRAME);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepEqual(await streaming.disconnect(), { text: "Segment one. Segment two." });
+  } finally {
+    streaming.cleanup();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("regional gateway validates URL allowlist, sends auth subprotocol, and awaits inline cleanup", async () => {
+  assert.equal(
+    isAllowedGeminiGatewayUrl(
+      "wss://openwhispr-gemini-stt-us-1038843736224.us-east4.run.app/v1/gemini/live"
+    ),
+    true
+  );
+  assert.equal(isAllowedGeminiGatewayUrl("wss://orukeet.gizmovoice.ai/v1/gemini/live"), true);
+  assert.equal(isAllowedGeminiGatewayUrl("http://evil.example.com/ws"), false);
+  assert.equal(isAllowedGeminiGatewayUrl("wss://evil.example.com/ws"), false);
+  assert.equal(
+    isAllowedGeminiGatewayUrl(
+      "wss://openwhispr-gemini-stt-us-123.run.app/v1/gemini/live?leak=secret"
+    ),
+    false
+  );
+
+  const server = new WebSocketServer({
+    host: "127.0.0.1",
+    port: 0,
+    handleProtocols: (protocols) =>
+      protocols.has(GEMINI_GATEWAY_PROTOCOL) ? GEMINI_GATEWAY_PROTOCOL : false,
+  });
+  await new Promise((resolve) => server.once("listening", resolve));
+  let seenProtocols = "";
+  server.on("connection", (socket, req) => {
+    seenProtocols = req.headers["sec-websocket-protocol"] || "";
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (msg.realtimeInput?.audioStreamEnd) {
+        socket.send(
+          JSON.stringify({ serverContent: { inputTranscription: { text: "um hello world" } } })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+        setTimeout(() => {
+          socket.send(
+            JSON.stringify({
+              serverContent: {
+                cleanup: {
+                  status: "complete",
+                  text: "Hello, world.",
+                  model: "gemma-4-31b",
+                  processingMs: 185,
+                  inputTokens: 42,
+                  outputTokens: 4,
+                  receipt: "eyJ2IjoxfQ.sig",
+                },
+              },
+            })
+          );
+        }, 40);
+      }
+    });
+  });
+
+  const gatewayUrl = `ws://127.0.0.1:${server.address().port}/v1/gemini/live`;
+  const streaming = new GeminiLiveStreaming();
+  try {
+    await streaming.connect({
+      mode: "openwhispr",
+      token: "gw_signed_session_token_123456",
+      websocketUrl: gatewayUrl,
+      expectCleanup: true,
+    });
+    assert.match(seenProtocols, /openwhispr\.gemini\.v1/);
+    assert.match(seenProtocols, /auth\.gw_signed_session_token_123456/);
+    streaming.sendAudio(LOUD_FRAME);
+    const finalized = await streaming.finalizeAndWait();
+    assert.equal(finalized.text, "um hello world");
+    assert.equal(typeof finalized.asrFinalMs, "number");
+    assert.equal(finalized.cleanup?.status, "complete");
+    assert.equal(finalized.cleanup?.text, "Hello, world.");
+    assert.equal(finalized.cleanup?.model, "gemma-4-31b");
+    assert.deepEqual(await streaming.disconnect(), { text: "um hello world" });
+  } finally {
+    streaming.cleanup();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

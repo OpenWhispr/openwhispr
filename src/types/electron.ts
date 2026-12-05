@@ -2012,6 +2012,7 @@ declare global {
             notes?: { mode: string };
             streamingProvider?: string;
             orukeetPipeline?: "gemma12";
+            geminiPipeline?: "gemma12" | "gemma31";
             orukeetLanguageRouting?: "off" | "shadow" | "supported-0.30" | "supported-0.10";
           } & PolicyFailureMetadata)
         | null
@@ -3934,7 +3935,19 @@ declare global {
         { success: boolean; usedWarmConnection?: boolean; error?: string } & PolicyFailureMetadata
       >;
       geminiStreamingSend?: (audioBuffer: ArrayBuffer) => void;
-      geminiStreamingFinalize?: () => void;
+      geminiStreamingFinalize?: () => Promise<{
+        success: boolean;
+        text?: string;
+        model?: string;
+        audioBytesSent?: number;
+        asrFinalMs?: number;
+        cleanupStatus?: "complete" | "fallback" | "skipped";
+        cleanupText?: string;
+        cleanupError?: string;
+        cleanup?: Record<string, unknown>;
+        cleanupOptions?: Record<string, unknown>;
+        error?: string;
+      }>;
       geminiStreamingStop?: () => Promise<{
         success: boolean;
         text?: string;

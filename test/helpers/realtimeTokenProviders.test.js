@@ -175,6 +175,38 @@ test("gemini byok duplicates the raw key; cloud mints one token per stream", asy
     }),
     /No Gemini token received/
   );
+
+  // Regional gateway v1 mint forwards cleanupOptions and returns structured session info.
+  const gwBodies = [];
+  const gwDeps = deps({
+    postServerToken: async (_path, body) => {
+      gwBodies.push(body);
+      return {
+        token: "gw-jwt",
+        websocketUrl: "wss://openwhispr-gemini-stt-us-123.us-east4.run.app/v1/gemini/live",
+        cleanup: true,
+        cleanupModel: "gemma-4-31b",
+      };
+    },
+  });
+  const gwSession = await fetchRealtimeTokenForProvider("gemini-realtime", gwDeps, {
+    mode: "openwhispr",
+    purpose: "dictation",
+    gatewayVersion: 1,
+    cleanupOptions: { language: "en", customDictionary: ["OpenWhispr"] },
+  });
+  assert.deepEqual(gwSession, {
+    token: "gw-jwt",
+    websocketUrl: "wss://openwhispr-gemini-stt-us-123.us-east4.run.app/v1/gemini/live",
+    cleanup: true,
+    cleanupModel: "gemma-4-31b",
+  });
+  assert.deepEqual(gwBodies[0], {
+    purpose: "dictation",
+    gatewayVersion: 1,
+    cleanup: true,
+    cleanupOptions: { language: "en", customDictionary: ["OpenWhispr"] },
+  });
 });
 
 test("corti mints one token and shares it across both streams", async () => {

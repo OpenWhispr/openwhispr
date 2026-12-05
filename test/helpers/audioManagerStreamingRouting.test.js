@@ -78,10 +78,7 @@ test("Gemini's live model routes onto the gemini-streaming-* channels", async (t
 
   assert.equal(manager.getStreamingProviderName(), "gemini");
   const provider = manager.getStreamingProvider("gemini");
-  assert.equal(provider.awaitsFinalTranscript, true);
-  // Pinned to geminiLiveStreaming.js's DISCONNECT_TIMEOUT_MS: both sides
-  // measure the same 3s from audioStreamEnd.
-  assert.equal(provider.finalCeilingMs, 3000);
+  assert.equal(provider.finalizeAcknowledged, true);
   assert.equal(provider.preferStopTranscript, true);
 
   const options = { provider: "gemini", model: "gemini-3.5-transcribe-live", mode: "byok" };
@@ -700,6 +697,35 @@ test("combined-pipeline config expires after 30 seconds even when language routi
   const at = manager.sttConfigFetchedAt;
   assert.equal(manager.isSttConfigStale(at + 30000), false);
   assert.equal(manager.isSttConfigStale(at + 30001), true);
+
+  manager.setSttConfig({ geminiPipeline: "gemma31" });
+  const geminiAt = manager.sttConfigFetchedAt;
+  assert.equal(manager.isSttConfigStale(geminiAt + 30000), false);
+  assert.equal(manager.isSttConfigStale(geminiAt + 30001), true);
+});
+
+test("managed Gemini rollout overrides stale personal provider and model without a key", async (t) => {
+  const manager = await loadManager(t);
+  manager.sttConfig = { dictation: { mode: "streaming" }, streamingProvider: "gemini" };
+  setSettings({
+    cloudTranscriptionMode: "openwhispr",
+    cloudTranscriptionProvider: "openai",
+    cloudTranscriptionModel: "gpt-4o-mini-transcribe",
+    openaiApiKey: "",
+    geminiApiKey: "",
+  });
+  assert.equal(manager.shouldUseStreaming(), true);
+  assert.equal(manager.getStreamingProviderName(), "gemini");
+  const calls = [];
+  globalThis.window.electronAPI.geminiStreamingWarmup = async (options) => {
+    calls.push(options);
+    return { success: true };
+  };
+  await manager.warmupStreamingConnection();
+  assert.equal(calls[0].mode, "openwhispr");
+  assert.equal(calls[0].provider, "gemini");
+  setSettings({ cloudTranscriptionMode: "openwhispr", isSignedIn: false });
+  assert.equal(manager.shouldUseStreaming(), false);
 });
 
 test("an enrolled English dictation leaves the managed stream and requests Fourier on the normal cloud upload", async (t) => {
