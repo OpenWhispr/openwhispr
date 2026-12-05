@@ -934,3 +934,101 @@ test("two late completions keep distinct, stable row IDs in the next live record
   assert.equal(new Set(rows().map((row) => row.id)).size, 4);
   await store.stopRecording();
 });
+
+// Main decodes the audio still buffered at stop and sends those lines before its
+// stop reply. They belong in the note at once, not only once diarization is done.
+function sendDuringStop(api, state, events) {
+  const stop = api.meetingTranscriptionStop;
+  api.meetingTranscriptionStop = async () => {
+    for (const event of events) state.segmentCallback?.(event);
+    return stop();
+  };
+}
+
+const finalSegment = (text, timestamp) => ({ type: "final", source: "system", text, timestamp });
+const savedTexts = (notes) => JSON.parse(notes.get(NOTE_ID).transcript).map((row) => row.text);
+
+test("lines main sends while the recording stops are saved by the stop itself", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  state.stopTranscript = "first line last line";
+  sendDuringStop(api, state, [finalSegment("last line", 1760000009000)]);
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  state.segmentCallback(finalSegment("first line", 1760000001000));
+  await store.stopRecording();
+
+  assert.deepEqual(savedTexts(notes), ["first line", "last line"]);
+  assert.equal(state.segmentCallback, null, "the listener must not outlive the stop");
+});
+
+test("a recording whose only line arrives while it stops saves it once", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  state.stopTranscript = "only line";
+  sendDuringStop(api, state, [finalSegment("only line", 1760000001000)]);
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  await store.stopRecording();
+
+  assert.deepEqual(savedTexts(notes), ["only line"]);
+});
+
+test("a mic line main retracts while the recording stops is not saved", async (t) => {
+  const { api, state, notes } = createElectronAPI();
+  const store = await loadStore(t, api);
+  const echo = { source: "mic", text: "echoed line", timestamp: 1760000002000 };
+  sendDuringStop(api, state, [{ ...echo, type: "retract" }]);
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  state.segmentCallback(finalSegment("first line", 1760000001000));
+  state.segmentCallback({ ...echo, type: "final" });
+  await store.stopRecording();
+
+  assert.deepEqual(savedTexts(notes), ["first line"]);
+});
+
+// The capture worklet hands over its last, partly filled buffer when told to stop.
+test("the audio still in the capture worklet at stop reaches main", async (t) => {
+  const { api } = createElectronAPI();
+  const sent = [];
+  api.meetingTranscriptionSend = (chunk, source) => sent.push([source, chunk.byteLength]);
+  const store = await loadStore(t, api);
+  globalThis.AudioWorkletNode = class {
+    constructor() {
+      const port = {
+        onmessage: null,
+        postMessage: (message) => {
+          if (message === "stop") port.onmessage?.({ data: new ArrayBuffer(320) });
+        },
+      };
+      this.port = port;
+    }
+    connect() {}
+    disconnect() {}
+  };
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  await store.stopRecording();
+
+  assert.deepEqual(sent, [["mic", 320]]);
+});
+
+test("diarization after the stop labels the lines the stop saved, without repeating them", async (t) => {
+  const { api, state, notes } = createElectronAPI({ stopDiarizationSessionId: "diar-tail" });
+  const store = await loadStore(t, api);
+  state.stopTranscript = "first line last line";
+  sendDuringStop(api, state, [finalSegment("last line", 1760000009000)]);
+
+  assert.equal(await store.startRecording(START_ARGS), true);
+  state.segmentCallback(finalSegment("first line", 1760000001000));
+  await store.stopRecording();
+  state.diarizationCallback({
+    noteId: NOTE_ID,
+    sessionId: "diar-tail",
+    segments: [diarized("first line", 1.0, "Ada"), diarized("last line", 9.0, "Bob")],
+  });
+  await settle();
+
+  assert.deepEqual(savedTexts(notes), ["first line", "last line"]);
+});
