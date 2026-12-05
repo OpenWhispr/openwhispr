@@ -114,6 +114,9 @@ const REALTIME_TOKEN_PROVIDERS = {
     return dual(streams, async () => {
       const fields = {
         ...(options.gatewayVersion === 1 ? { gatewayVersion: 1 } : {}),
+        ...(options.gatewayVersion === 1 && options.language && options.language !== "auto"
+          ? { language: options.language }
+          : {}),
         ...(options.gatewayVersion === 1 && options.cleanupOptions
           ? { cleanup: true, cleanupOptions: options.cleanupOptions }
           : {}),
@@ -128,6 +131,8 @@ const REALTIME_TOKEN_PROVIDERS = {
         return {
           token: data.token,
           websocketUrl: data.websocketUrl,
+          ...(typeof data.model === "string" ? { model: data.model } : {}),
+          ...(typeof data.routedBackend === "string" ? { routedBackend: data.routedBackend } : {}),
           cleanup: data.cleanup === true,
           cleanupModel: data.cleanupModel,
         };

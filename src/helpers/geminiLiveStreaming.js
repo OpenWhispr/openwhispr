@@ -7,6 +7,9 @@ const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 15000;
 // Budget for an in-flight turn finalization after audioStreamEnd.
 const DISCONNECT_TIMEOUT_MS = 3000;
+// Regional gateway sessions may route a language to pre-streamed gpt-transcribe
+// or MAI-Transcribe-2-Streaming, so allow a wider finalization ceiling there.
+const GATEWAY_DISCONNECT_TIMEOUT_MS = 7500;
 // When a turn already completed on trailing silence and a transient click/breath
 // reopens _turnEnded without producing any speech partial, stop waiting early
 // instead of stalling for the full 3s ceiling.
@@ -233,7 +236,11 @@ class GeminiLiveStreaming {
       this.openTurnPartial = "";
       this.audioBytesSent = 0;
     }
-    this.currentModel = resolveGeminiLiveModel(options);
+    this.currentModel =
+      mode !== "byok" && typeof options.resolvedModel === "string" && options.resolvedModel.trim()
+        ? options.resolvedModel.trim()
+        : resolveGeminiLiveModel(options);
+    this._isGatewaySession = Boolean(mode !== "byok" && options.websocketUrl);
     this._connectionLossNotified = false;
     this._audioStreamEndSentAt = null;
     this._asrFinalMs = null;
@@ -260,6 +267,7 @@ class GeminiLiveStreaming {
           ? {
               token: refreshed.token,
               websocketUrl: refreshed.websocketUrl,
+              resolvedModel: refreshed.model,
               expectCleanup: Boolean(refreshed.cleanup),
             }
           : { token: refreshed };
@@ -383,6 +391,14 @@ class GeminiLiveStreaming {
           totalLength: fullText.length,
           segments: this.completedSegments.length,
         });
+      }
+
+      if (
+        serverContent.asrMetadata &&
+        typeof serverContent.asrMetadata.model === "string" &&
+        serverContent.asrMetadata.model.trim()
+      ) {
+        this.currentModel = serverContent.asrMetadata.model.trim();
       }
 
       if (serverContent.cleanup && typeof serverContent.cleanup === "object") {
@@ -689,7 +705,8 @@ class GeminiLiveStreaming {
   }
 
   async _awaitTurnEnd() {
-    const remaining = DISCONNECT_TIMEOUT_MS - (this._now() - this._audioStreamEndSentAt);
+    const budgetMs = this._isGatewaySession ? GATEWAY_DISCONNECT_TIMEOUT_MS : DISCONNECT_TIMEOUT_MS;
+    const remaining = budgetMs - (this._now() - this._audioStreamEndSentAt);
     if (remaining <= 0) return;
 
     // When a turn already finalized on trailing silence and a brief click/breath
@@ -713,7 +730,7 @@ class GeminiLiveStreaming {
       }
     }
 
-    const leftAfterProbe = DISCONNECT_TIMEOUT_MS - (this._now() - this._audioStreamEndSentAt);
+    const leftAfterProbe = budgetMs - (this._now() - this._audioStreamEndSentAt);
     if (leftAfterProbe <= 0 || this._turnEnded) return;
 
     let timeoutId;

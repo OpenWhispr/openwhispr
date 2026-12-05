@@ -17354,6 +17354,9 @@ class IPCHandlers {
           ...(isManaged
             ? {
                 gatewayVersion: 1,
+                ...(options.language && options.language !== "auto"
+                  ? { language: options.language }
+                  : {}),
                 ...(options.pipelineOptions ? { cleanupOptions: options.pipelineOptions } : {}),
               }
             : {}),
@@ -17371,6 +17374,7 @@ class IPCHandlers {
             ? {
                 token: acquired.token,
                 websocketUrl: acquired.websocketUrl,
+                resolvedModel: acquired.model,
                 expectCleanup: Boolean(acquired.cleanup && options.pipelineOptions),
               }
             : { token: acquired };

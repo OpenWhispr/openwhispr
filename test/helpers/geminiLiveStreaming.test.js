@@ -811,7 +811,14 @@ test("regional gateway validates URL allowlist, sends auth subprotocol, and awai
         socket.send(
           JSON.stringify({ serverContent: { inputTranscription: { text: "um hello world" } } })
         );
-        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              generationComplete: true,
+              asrMetadata: { backend: "azure-mai-streaming", model: "MAI-Transcribe-2-Streaming" },
+            },
+          })
+        );
         setTimeout(() => {
           socket.send(
             JSON.stringify({
@@ -851,6 +858,7 @@ test("regional gateway validates URL allowlist, sends auth subprotocol, and awai
     assert.equal(finalized.cleanup?.status, "complete");
     assert.equal(finalized.cleanup?.text, "Hello, world.");
     assert.equal(finalized.cleanup?.model, "gemma-4-31b");
+    assert.equal(streaming.currentModel, "MAI-Transcribe-2-Streaming");
     assert.deepEqual(await streaming.disconnect(), { text: "um hello world" });
   } finally {
     streaming.cleanup();
