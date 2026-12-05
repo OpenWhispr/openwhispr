@@ -6290,7 +6290,8 @@
         "pro": {
           "includes": "كل ما في Free، بالإضافة إلى",
           "features": {
-            "unlimitedCloud": "تفريغ سحابي غير محدود",
+            "unlimitedCloud": "إملاء سحابي غير محدود",
+            "meetingHours": "20 ساعة من الاجتماعات السحابية شهريًا",
             "syncDevices": "مزامنة عبر الأجهزة",
             "publicLinks": "روابط عامة للملاحظات",
             "apiMcp": "وصول شخصي إلى API وMCP",
@@ -6300,6 +6301,7 @@
         "business": {
           "includes": "كل ما في Pro، بالإضافة إلى",
           "features": {
+            "unlimitedMeetings": "تفريغ سحابي غير محدود للاجتماعات",
             "workspaceRoles": "أدوار مساحة العمل وأعضاؤها",
             "assistantMode": "وضع المساعد",
             "chatOverData": "الدردشة حول بياناتك",

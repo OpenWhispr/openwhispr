@@ -3339,7 +3339,8 @@
         "pro": {
           "includes": "Tout ce que propose Free, plus",
           "features": {
-            "unlimitedCloud": "Transcription cloud illimitée",
+            "unlimitedCloud": "Dictée cloud illimitée",
+            "meetingHours": "20 heures de réunions cloud par mois",
             "syncDevices": "Synchronisation entre appareils",
             "publicLinks": "Liens publics pour les notes",
             "apiMcp": "Accès personnel à l'API et au MCP",
@@ -3349,6 +3350,7 @@
         "business": {
           "includes": "Tout ce que propose Pro, plus",
           "features": {
+            "unlimitedMeetings": "Transcription cloud des réunions illimitée",
             "workspaceRoles": "Rôles et membres de l'espace de travail",
             "assistantMode": "Mode assistant",
             "chatOverData": "Discutez avec vos données",

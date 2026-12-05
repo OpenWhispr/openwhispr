@@ -3238,7 +3238,8 @@
         "pro": {
           "includes": "包含 Free 全部功能，另加",
           "features": {
-            "unlimitedCloud": "無限雲端轉錄",
+            "unlimitedCloud": "無限雲端聽寫",
+            "meetingHours": "每月 20 小時雲端會議",
             "syncDevices": "跨裝置同步",
             "publicLinks": "筆記公開連結",
             "apiMcp": "個人 API 與 MCP 存取",
@@ -3248,6 +3249,7 @@
         "business": {
           "includes": "包含 Pro 全部功能，另加",
           "features": {
+            "unlimitedMeetings": "無限雲端會議轉錄",
             "workspaceRoles": "工作區角色與成員",
             "assistantMode": "助理模式",
             "chatOverData": "與您的資料對話",

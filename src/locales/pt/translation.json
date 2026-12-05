@@ -3217,7 +3217,8 @@
         "pro": {
           "includes": "Tudo do Free, mais",
           "features": {
-            "unlimitedCloud": "Transcrição na nuvem ilimitada",
+            "unlimitedCloud": "Ditado na nuvem ilimitado",
+            "meetingHours": "20 horas de reuniões na nuvem por mês",
             "syncDevices": "Sincronização entre dispositivos",
             "publicLinks": "Links públicos para notas",
             "apiMcp": "Acesso pessoal à API e ao MCP",
@@ -3227,6 +3228,7 @@
         "business": {
           "includes": "Tudo do Pro, mais",
           "features": {
+            "unlimitedMeetings": "Transcrição de reuniões na nuvem ilimitada",
             "workspaceRoles": "Funções e membros do espaço de trabalho",
             "assistantMode": "Modo assistente",
             "chatOverData": "Converse com seus dados",

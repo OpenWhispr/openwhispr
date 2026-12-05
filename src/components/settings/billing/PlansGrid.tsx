@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Sliders,
   Users,
+  Video,
   Zap,
 } from "../../icons";
 import { Toggle } from "../../ui/toggle";
@@ -86,9 +87,10 @@ interface Feature {
 const PLANS = "settingsPage.billing.plans";
 const PRICING = "settingsPage.account.pricing";
 
-// Only limits the product enforces: no meeting-hour figures, since nothing meters them.
+// Only limits the product enforces: cloud dictation, and the meeting hours the API meters per UTC month.
 const PRO_FEATURES: Feature[] = [
   { icon: AudioLines, key: `${PLANS}.pro.features.unlimitedCloud` },
+  { icon: Video, key: `${PLANS}.pro.features.meetingHours` },
   { icon: MonitorSmartphone, key: `${PLANS}.pro.features.syncDevices` },
   { icon: Link2, key: `${PLANS}.pro.features.publicLinks` },
   { icon: Code2, key: `${PLANS}.pro.features.apiMcp` },
@@ -96,6 +98,7 @@ const PRO_FEATURES: Feature[] = [
 ];
 
 const BUSINESS_FEATURES: Feature[] = [
+  { icon: Video, key: `${PLANS}.business.features.unlimitedMeetings` },
   { icon: Users, key: `${PLANS}.business.features.workspaceRoles` },
   { icon: Brain, key: `${PLANS}.business.features.assistantMode` },
   { icon: MessageSquare, key: `${PLANS}.business.features.chatOverData` },
