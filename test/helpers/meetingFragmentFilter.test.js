@@ -306,6 +306,7 @@ function localHarness({ language, text }) {
     self: {
       _audioFeaturePolicy: { activeFailure: () => null },
       _resolveWhisperVadOptions: () => ({}),
+      _getDictionarySafe: () => [],
       whisperManager: { transcribeLocalWhisper: async () => ({ success: true, text }) },
     },
     meetingConnectionOptions: { language },
@@ -320,6 +321,9 @@ function localHarness({ language, text }) {
     shouldSuppressMicTranscriptSegment: () => ({ suppress: false }),
     shouldSkipDuplicateMicSegment: () => false,
     hasRiskyMicDuplicateProfile: () => false,
+    ...require("../../src/helpers/meetingLocalChunking"),
+    meetingLocalPromptContext: { get: () => "", remember() {} },
+    transcribeMeetingChunkWithPrompt: (manager, wav) => manager.transcribeLocalWhisper(wav),
     meetingLocalProvider: "whisper",
     meetingLocalModel: "base",
     meetingLocalLanguage: language,
@@ -342,7 +346,7 @@ function localHarness({ language, text }) {
     }).call(self);`,
     context
   );
-  return { finals, transcribe: (source) => context.self.transcribe(source) };
+  return { finals, transcribe: (source) => context.self.transcribe(source, { final: true }) };
 }
 
 test("a locally transcribed wrong-script fragment never reaches the transcript", async () => {
