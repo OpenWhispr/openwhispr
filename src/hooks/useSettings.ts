@@ -236,6 +236,9 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   const cohereModel = useSettingsStore((settings) => settings.cohereModel);
   const preferredLanguage = useSettingsStore((settings) => settings.preferredLanguage);
   const keepLocalModelLoaded = useSettingsStore((settings) => settings.keepLocalModelLoaded);
+  const freeGpuMemoryUnderPressure = useSettingsStore(
+    (settings) => settings.freeGpuMemoryUnderPressure
+  );
   const policySnapshot = usePolicySnapshot();
   const localServerPrefs = useSettingsStore(
     useShallow((state) => selectLocalServerPrefs(state, policySnapshot))
@@ -274,6 +277,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
         language: preferredLanguage || undefined,
         ...localServerPrefs,
         keepLocalModelLoaded,
+        freeGpuMemoryUnderPressure,
         policySettled,
       })
       .catch((err) =>
@@ -292,6 +296,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
     preferredLanguage,
     localServerPrefs,
     keepLocalModelLoaded,
+    freeGpuMemoryUnderPressure,
     policySettled,
     signOuts,
   ]);

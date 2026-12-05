@@ -5192,7 +5192,11 @@
     "blockedByWindows": "O Windows bloqueou este arquivo. O Controle Inteligente de Aplicativos, uma política de controle de aplicativos ou um antivírus podem bloquear pacotes GPU baixados.",
     "remove": "Remover",
     "dismiss": "Agora não",
-    "cancel": "Cancelar"
+    "cancel": "Cancelar",
+    "freeUnderPressure": {
+      "label": "Liberar memória da GPU para outros apps",
+      "help": "Descarrega o modelo quando a memória da GPU fica baixa, por exemplo durante um jogo, e o carrega de novo quando houver espaço ou quando você começar a ditar. Somente GPUs NVIDIA."
+    }
   },
   "app": {
     "toasts": {

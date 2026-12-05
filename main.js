@@ -788,6 +788,8 @@ function initializeCoreManagers() {
 }
 
 function registerSidecars() {
+  if (ipcHandlers)
+    sidecarRegistry.register("whisper-vram", () => ipcHandlers.whisperVramGuard.stop());
   if (whisperManager) sidecarRegistry.register("whisper", () => whisperManager.stopServer());
   if (parakeetManager) sidecarRegistry.register("parakeet", () => parakeetManager.stopServer());
   if (diarizationManager) {
@@ -1619,6 +1621,7 @@ async function startApp() {
 
   windowManager.onDictationStateChanged = (state, voiceAgentRequested) => {
     ipcHandlers.dictationCleanupPrewarm.setLifecycleState(state, voiceAgentRequested);
+    ipcHandlers.whisperVramGuard.setDictationState(state);
     trayManager?.updateTrayMenu();
   };
 

@@ -142,6 +142,8 @@ class WhisperManager extends EventEmitter {
     this.cachedVadModelPath = undefined;
     // A count, not a flag: dictations, uploads and retries can overlap
     this._activeTranscriptions = 0;
+    // When the last server transcription ended (Date.now()), read by the VRAM guard.
+    this.lastTranscriptionEndedAt = 0;
     this._rewarmInFlight = false;
     this._wakeGpuRetryTimer = null;
     this._cudaBinaryManager = null;
@@ -707,6 +709,7 @@ class WhisperManager extends EventEmitter {
       return await this._runServerTranscription(audioBlob, model, language, initialPrompt, options);
     } finally {
       this._activeTranscriptions -= 1;
+      this.lastTranscriptionEndedAt = Date.now();
     }
   }
 

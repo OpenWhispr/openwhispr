@@ -5164,7 +5164,11 @@
     "blockedByWindows": "Windows 已封鎖此檔案。智慧型應用程式控制、應用程式控制原則或防毒軟體可能會封鎖下載的 GPU 加速包。",
     "remove": "移除",
     "dismiss": "暫時不要",
-    "cancel": "取消"
+    "cancel": "取消",
+    "freeUnderPressure": {
+      "label": "為其他應用程式釋放 GPU 記憶體",
+      "help": "當 GPU 記憶體不足時（例如執行遊戲時）卸載模型，並在記憶體充足或開始聽寫時重新載入。僅支援 NVIDIA GPU。"
+    }
   },
   "app": {
     "toasts": {
