@@ -185,6 +185,7 @@ import {
   stripTrailingDictionaryEcho,
 } from "../utils/dictionaryEchoFilter.js";
 import {
+  dictionaryPromptLength,
   dictionaryPromptLimit,
   dictionaryReachesTranscriptionModel,
   formatDictionaryPrompt,
@@ -4822,11 +4823,10 @@ class AudioManager {
       // read the whole thing. The script bias shares the budget, so the
       // dictionary gets what it leaves, cut between whole terms.
       const MAX_PROMPT_CHARS = dictionaryPromptLimit({ provider, endpoint, model });
+      const measure = dictionaryPromptLength({ provider, endpoint });
       const scriptBias = this.getWhisperPrompt(apiSettings, null);
-      const dictionaryBudget = Math.max(
-        0,
-        MAX_PROMPT_CHARS - (scriptBias ? scriptBias.length + 1 : 0)
-      );
+      const scriptBiasOverhead = scriptBias ? measure(scriptBias) + 1 : 0;
+      const dictionaryBudget = Math.max(0, MAX_PROMPT_CHARS - scriptBiasOverhead);
       const uncutDictionary = usesKeywords
         ? dictionaryKeywordOverflow(keywordDictionary)
         : this.getCustomDictionaryPrompt(Infinity);
@@ -4835,10 +4835,9 @@ class AudioManager {
       const promptDictionaryTiers = usesKeywords
         ? null
         : this.getCustomDictionaryPromptTiers(dictionaryBudget, {
-            sharedChars:
-              sharedDictionaryPromptChars(MAX_PROMPT_CHARS) -
-              (scriptBias ? scriptBias.length + 1 : 0),
+            sharedChars: sharedDictionaryPromptChars(MAX_PROMPT_CHARS) - scriptBiasOverhead,
             sharedWords: MAX_SHARED_KEYTERMS,
+            measure,
           });
       const promptDictionary = usesKeywords
         ? formatDictionaryPrompt([uncutDictionary?.split(", ") ?? []], dictionaryBudget) || null

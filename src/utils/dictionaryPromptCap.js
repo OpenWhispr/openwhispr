@@ -5,9 +5,31 @@ import { usesTranscriptionKeywords } from "./dictionaryKeywords.js";
 // path, plus the decoder window the dictionary UI warns against. One place, so
 // the request bound and the warning cannot drift apart.
 
-// Groq rejects prompts > 896 chars (incl. when reached via a custom endpoint);
-// 890 leaves margin for UTF-16 vs codepoint counting drift.
+// Groq rejects prompts > 896 UTF-8 bytes (incl. when reached via a custom
+// endpoint); 890 leaves a small safety margin.
 export const GROQ_PROMPT_CHARS = 890;
+
+const utf8Encoder = new TextEncoder();
+const charLength = (str) => str.length;
+const utf8ByteLength = (str) => utf8Encoder.encode(str).length;
+
+export function dictionaryPromptLength({ provider = "", endpoint = "" } = {}) {
+  return provider === "groq" || endpoint.includes("api.groq.com") ? utf8ByteLength : charLength;
+}
+
+function sliceToLength(str, maxLength, measure) {
+  if (maxLength <= 0) return "";
+  if (measure === charLength) return str.slice(0, maxLength);
+  let used = 0;
+  let end = 0;
+  for (const ch of str) {
+    const size = measure(ch);
+    if (used + size > maxLength) break;
+    used += size;
+    end += ch.length;
+  }
+  return str.slice(0, end);
+}
 
 // Whisper-family decoders (whisper-1, Groq's whisper-large-v3, whisper.cpp) read
 // at most 223 prompt tokens and keep the TAIL of anything longer, silently. 900
@@ -84,7 +106,12 @@ const termCount = (word) => word.split(/[,\r\n]+/).filter((term) => term.trim())
 export function selectDictionaryPromptTiers(
   tiers,
   maxChars,
-  { sharedChars = Infinity, sharedWords = Infinity, totalTerms = Infinity } = {}
+  {
+    sharedChars = Infinity,
+    sharedWords = Infinity,
+    totalTerms = Infinity,
+    measure = charLength,
+  } = {}
 ) {
   const kept = tiers.map(() => []);
   let length = 0;
@@ -93,7 +120,7 @@ export function selectDictionaryPromptTiers(
   let shared = 0;
   outer: for (let tier = 0; tier < tiers.length; tier++) {
     for (const word of tiers[tier]) {
-      const next = length + word.length + (count > 0 ? 2 : 0);
+      const next = length + measure(word) + (count > 0 ? 2 : 0);
       const nextTerms = terms + termCount(word);
       // Strict priority: the first word that doesn't fit ends the fill.
       if (next > maxChars) break outer;
@@ -111,8 +138,8 @@ export function selectDictionaryPromptTiers(
   // no dictionary at all, so it is sent cut down instead, as trimDictionaryPrompt
   // did: to the budget, then back to its last comma when it holds one.
   const first = tiers[0]?.[0];
-  if (count === 0 && first && first.length > maxChars) {
-    const head = first.slice(0, Math.max(0, maxChars));
+  if (count === 0 && first && measure(first) > maxChars) {
+    const head = sliceToLength(first, maxChars, measure);
     const lastComma = head.lastIndexOf(",");
     const cut = lastComma > 0 ? head.slice(0, lastComma) : head;
     if (cut) kept[0].push(cut);
