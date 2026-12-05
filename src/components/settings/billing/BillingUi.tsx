@@ -47,6 +47,29 @@ export function BillingRow({ children }: { children: ReactNode }): ReactElement 
   );
 }
 
+export function BillingBadge({
+  label,
+  tone,
+  className,
+}: {
+  label: string;
+  tone: BillingTone;
+  className?: string;
+}): ReactElement {
+  return (
+    <span
+      dir="auto"
+      className={cn(
+        "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium",
+        badgeToneClass(tone),
+        className
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
 export function PlanName({
   icon: Icon,
   name,
@@ -62,17 +85,7 @@ export function PlanName({
       <span dir="auto" className="truncate text-base font-medium text-foreground">
         {name}
       </span>
-      {badge && (
-        <span
-          dir="auto"
-          className={cn(
-            "ms-1.5 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium",
-            badgeToneClass(badge.tone)
-          )}
-        >
-          {badge.label}
-        </span>
-      )}
+      {badge && <BillingBadge label={badge.label} tone={badge.tone} className="ms-1.5" />}
     </div>
   );
 }

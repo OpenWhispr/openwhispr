@@ -152,18 +152,25 @@
   },
   "upgradePrompt": {
     "paymentFailed": "No pudimos procesar tu pago",
-    "weeklyLimit": "Has alcanzado tu límite semanal de la nube",
+    "weeklyLimit": "Has usado las palabras gratuitas de esta semana",
     "pastDueDescription": "Estás en el plan gratuito por ahora, pero no te preocupes: aún tienes {{limit}} palabras por semana.\nActualiza tu método de pago para volver a Pro ilimitado.",
-    "limitDescription": "{{used}} de {{limit}} palabras usadas.\nTu transcripción fue guardada y pegada.",
+    "limitDescription": "Tu último dictado se guardó y se pegó. Mejora tu plan para seguir dictando en la nube.",
     "updatePayment": "Actualizar método de pago",
-    "updatePaymentDescription": "Vuelve a las transcripciones Pro ilimitadas.",
     "upgradeToPro": "Mejorar a Pro",
-    "upgradeDescription": "Transcripciones ilimitadas desde solo $8/mes.",
-    "useApiKey": "Usa tu propia clave API",
-    "useApiKeyDescription": "Trae tu propia clave para uso ilimitado.",
-    "switchToLocal": "Cambiar a local",
-    "switchToLocalDescription": "Transcripción sin conexión. Sin límites.",
-    "rollingWeeklyLimit": "Límite semanal móvil"
+    "rollingWeeklyLimit": "Límite semanal móvil",
+    "notNow": "Ahora no",
+    "twoMonthsFree": "2 meses gratis",
+    "plans": {
+      "pro": "Dictado en la nube ilimitado, 20 horas de reuniones en la nube al mes",
+      "business": "Transcripción de reuniones ilimitada, roles del espacio de trabajo y soporte prioritario"
+    },
+    "summary": {
+      "fullYear": "{{plan}}, 12 meses a {{price}}",
+      "dueToday": "A pagar hoy"
+    },
+    "renewsYearly": "Se renueva cada año. Cancela cuando quieras. El pago se abre en tu navegador.",
+    "renewsMonthly": "Se renueva cada mes. Cancela cuando quieras. El pago se abre en tu navegador.",
+    "businessNote": "Business se factura por usuario para tu espacio de trabajo. Lo configurarás en {{section}}."
   },
   "windowControls": {
     "minimize": "Minimizar",
@@ -695,7 +702,7 @@
     },
     "limit": {
       "weeklyTitle": "Límite semanal de la nube alcanzado",
-      "weeklyDescription": "Tu límite se restablece de forma continua. Mejora a Pro o usa tu propia clave API para uso ilimitado."
+      "weeklyDescription": "Tu límite se restablece de forma continua. Mejora a Pro para uso ilimitado."
     },
     "accessibilityMissing": {
       "title": "Se necesitan permisos de accesibilidad",
@@ -3339,7 +3346,7 @@
           "wordsValue": "{{used}} / {{limit}} palabras",
           "wordsLeft": "Quedan {{remaining}} palabras en los últimos 7 días",
           "rolling": "Cuenta los últimos 7 días. Los modelos locales y tus propias claves de API son ilimitados.",
-          "limitReached": "Límite alcanzado. Los modelos locales y tus propias claves de API siguen funcionando.",
+          "limitReached": "Límite alcanzado.",
           "cloudDictation": "Transcripción de dictado en la nube",
           "cloudMeetings": "Transcripción de reuniones en la nube",
           "meetingHoursValue": "{{used}} / {{limit}} h",
@@ -3430,7 +3437,7 @@
           },
           "weeklyLimit": {
             "title": "Límite semanal alcanzado",
-            "body": "La transcripción en la nube vuelve a medida que salen las palabras de hace más de 7 días. Los modelos locales y tus propias claves de API siguen funcionando."
+            "body": "La transcripción en la nube vuelve a medida que salen las palabras de hace más de 7 días."
           }
         },
         "details": {
@@ -5056,7 +5063,7 @@
     "settings": "Configuración",
     "getHelp": "Ayuda",
     "limitReached": "Límite semanal de la nube alcanzado",
-    "limitReachedDescription": "Mejora a Pro o usa tu propia clave API para uso ilimitado.",
+    "limitReachedDescription": "Mejora a Pro para uso ilimitado.",
     "viewPlans": "Ver planes",
     "upgradeTitle": "Mejorar a Pro",
     "upgradeDescription": "Transcripción ilimitada, más precisa y más rápida.",

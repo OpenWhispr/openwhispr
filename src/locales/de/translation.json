@@ -152,18 +152,25 @@
   },
   "upgradePrompt": {
     "paymentFailed": "Ihre Zahlung konnte nicht verarbeitet werden",
-    "weeklyLimit": "Sie haben Ihr wöchentliches Cloud-Limit erreicht",
+    "weeklyLimit": "Sie haben die kostenlosen Wörter dieser Woche aufgebraucht",
     "pastDueDescription": "Sie sind vorerst im kostenlosen Tarif – keine Sorge, Sie haben weiterhin {{limit}} Wörter pro Woche.\nAktualisieren Sie Ihre Zahlungsmethode, um wieder unbegrenztes Pro zu erhalten.",
-    "limitDescription": "{{used}} von {{limit}} Wörtern verwendet.\nIhre Transkription wurde gespeichert und eingefügt.",
+    "limitDescription": "Ihr letztes Diktat wurde gespeichert und eingefügt. Upgraden Sie, um weiter in der Cloud zu diktieren.",
     "updatePayment": "Zahlungsmethode aktualisieren",
-    "updatePaymentDescription": "Zurück zu unbegrenzten Pro-Transkriptionen.",
     "upgradeToPro": "Auf Pro upgraden",
-    "upgradeDescription": "Unbegrenzte Transkriptionen ab $8/Monat.",
-    "useApiKey": "Eigenen API-Schlüssel verwenden",
-    "useApiKeyDescription": "Verwenden Sie Ihren eigenen Schlüssel für unbegrenzte Nutzung.",
-    "switchToLocal": "Zu lokal wechseln",
-    "switchToLocalDescription": "Offline-Transkription. Keine Limits.",
-    "rollingWeeklyLimit": "Rollierendes Wochenlimit"
+    "rollingWeeklyLimit": "Rollierendes Wochenlimit",
+    "notNow": "Nicht jetzt",
+    "twoMonthsFree": "2 Monate gratis",
+    "plans": {
+      "pro": "Unbegrenztes Cloud-Diktat, 20 Stunden Cloud-Besprechungen pro Monat",
+      "business": "Unbegrenzte Besprechungstranskription, Workspace-Rollen und Prioritäts-Support"
+    },
+    "summary": {
+      "fullYear": "{{plan}}, 12 Monate zu je {{price}}",
+      "dueToday": "Heute fällig"
+    },
+    "renewsYearly": "Verlängert sich jährlich. Jederzeit kündbar. Die Zahlung öffnet sich in Ihrem Browser.",
+    "renewsMonthly": "Verlängert sich monatlich. Jederzeit kündbar. Die Zahlung öffnet sich in Ihrem Browser.",
+    "businessNote": "Business wird pro Platz für Ihren Workspace abgerechnet. Sie richten es unter {{section}} ein."
   },
   "windowControls": {
     "minimize": "Minimieren",
@@ -695,7 +702,7 @@
     },
     "limit": {
       "weeklyTitle": "Wöchentliches Cloud-Limit erreicht",
-      "weeklyDescription": "Ihr Limit setzt sich rollierend zurück. Upgraden Sie auf Pro oder nutzen Sie Ihren eigenen API-Schlüssel für unbegrenzte Nutzung."
+      "weeklyDescription": "Ihr Limit setzt sich rollierend zurück. Upgraden Sie auf Pro für unbegrenzte Nutzung."
     },
     "accessibilityMissing": {
       "title": "Bedienungshilfen-Berechtigungen benötigt",
@@ -3380,7 +3387,7 @@
           "wordsValue": "{{used}} / {{limit}} Wörter",
           "wordsLeft": "Noch {{remaining}} Wörter in den letzten 7 Tagen",
           "rolling": "Zählt die letzten 7 Tage. Lokale Modelle und eigene API-Schlüssel sind unbegrenzt.",
-          "limitReached": "Limit erreicht. Lokale Modelle und eigene API-Schlüssel funktionieren weiterhin.",
+          "limitReached": "Limit erreicht.",
           "cloudDictation": "Cloud-Diktat",
           "cloudMeetings": "Cloud-Transkription von Besprechungen",
           "meetingHoursValue": "{{used}} / {{limit}} Std.",
@@ -3471,7 +3478,7 @@
           },
           "weeklyLimit": {
             "title": "Wochenlimit erreicht",
-            "body": "Cloud-Transkription ist wieder verfügbar, sobald Wörter älter als 7 Tage herausfallen. Lokale Modelle und eigene API-Schlüssel funktionieren weiterhin."
+            "body": "Cloud-Transkription ist wieder verfügbar, sobald Wörter älter als 7 Tage herausfallen."
           }
         },
         "details": {
@@ -3946,7 +3953,7 @@
     "settings": "Einstellungen",
     "getHelp": "Hilfe",
     "limitReached": "Wöchentliches Cloud-Limit erreicht",
-    "limitReachedDescription": "Upgraden Sie auf Pro oder nutzen Sie Ihren eigenen API-Schlüssel für unbegrenzte Nutzung.",
+    "limitReachedDescription": "Upgraden Sie auf Pro für unbegrenzte Nutzung.",
     "viewPlans": "Tarife ansehen",
     "upgradeTitle": "Auf Pro upgraden",
     "upgradeDescription": "Unbegrenzte, genauere und schnellere Transkription.",

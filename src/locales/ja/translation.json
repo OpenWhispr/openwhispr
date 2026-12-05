@@ -152,18 +152,25 @@
   },
   "upgradePrompt": {
     "paymentFailed": "お支払いを処理できませんでした",
-    "weeklyLimit": "週間のクラウド上限に達しました",
+    "weeklyLimit": "今週の無料ワードを使い切りました",
     "pastDueDescription": "現在は無料プランをご利用中です。ご安心ください、週 {{limit}} ワードまで引き続きご利用いただけます。\nお支払い方法を更新して、無制限の Pro に戻しましょう。",
-    "limitDescription": "{{used}} / {{limit}} ワード使用済み。\n文字起こしは保存・貼り付けされました。",
+    "limitDescription": "直前のディクテーションは保存・貼り付けされました。クラウドでディクテーションを続けるにはアップグレードしてください。",
     "updatePayment": "お支払い方法を更新",
-    "updatePaymentDescription": "無制限の Pro 文字起こしに戻りましょう。",
     "upgradeToPro": "Pro にアップグレード",
-    "upgradeDescription": "月額 $8 から無制限の文字起こしを。",
-    "useApiKey": "自分の API キーを使用",
-    "useApiKeyDescription": "自分のキーで無制限に利用できます。",
-    "switchToLocal": "ローカルに切り替え",
-    "switchToLocalDescription": "オフライン文字起こし。制限なし。",
-    "rollingWeeklyLimit": "週間利用上限（ローリング）"
+    "rollingWeeklyLimit": "週間利用上限（ローリング）",
+    "notNow": "あとで",
+    "twoMonthsFree": "2か月分無料",
+    "plans": {
+      "pro": "クラウドディクテーション無制限、クラウド会議 月20時間",
+      "business": "会議の文字起こし無制限、ワークスペースのロール、優先サポート"
+    },
+    "summary": {
+      "fullYear": "{{plan}}、{{price}} × 12か月",
+      "dueToday": "本日のお支払い"
+    },
+    "renewsYearly": "毎年自動更新されます。いつでも解約できます。お支払いはブラウザで開きます。",
+    "renewsMonthly": "毎月自動更新されます。いつでも解約できます。お支払いはブラウザで開きます。",
+    "businessNote": "Business はワークスペースのシート単位で課金されます。{{section}} で設定します。"
   },
   "windowControls": {
     "minimize": "最小化",
@@ -695,7 +702,7 @@
     },
     "limit": {
       "weeklyTitle": "週間のクラウド上限に達しました",
-      "weeklyDescription": "利用上限はローリング方式でリセットされます。Pro にアップグレードするか、自分の API キーを使用して無制限にご利用ください。"
+      "weeklyDescription": "利用上限はローリング方式でリセットされます。Pro にアップグレードして無制限にご利用ください。"
     },
     "accessibilityMissing": {
       "title": "アクセシビリティの許可が必要です",
@@ -3286,7 +3293,7 @@
           "wordsValue": "{{used}} / {{limit}} 語",
           "wordsLeft": "過去 7 日間の残り {{remaining}} 語",
           "rolling": "過去 7 日間で集計します。ローカルモデルとご自身の API キーは無制限です。",
-          "limitReached": "上限に達しました。ローカルモデルとご自身の API キーは引き続き使えます。",
+          "limitReached": "上限に達しました。",
           "cloudDictation": "クラウドディクテーション",
           "cloudMeetings": "クラウド会議文字起こし",
           "meetingHoursValue": "{{used}} / {{limit}} 時間",
@@ -3377,7 +3384,7 @@
           },
           "weeklyLimit": {
             "title": "週間上限に達しました",
-            "body": "7 日より前の語が集計から外れるにつれて、クラウド文字起こしが再び使えるようになります。ローカルモデルとご自身の API キーは引き続き使えます。"
+            "body": "7 日より前の語が集計から外れるにつれて、クラウド文字起こしが再び使えるようになります。"
           }
         },
         "details": {
@@ -4982,7 +4989,7 @@
     "settings": "設定",
     "getHelp": "ヘルプ",
     "limitReached": "週間のクラウド上限に達しました",
-    "limitReachedDescription": "Pro にアップグレードするか、自分の API キーを使用して無制限にご利用ください。",
+    "limitReachedDescription": "Pro にアップグレードして無制限にご利用ください。",
     "viewPlans": "プランを見る",
     "upgradeTitle": "Pro にアップグレード",
     "upgradeDescription": "無制限・高精度・高速の文字起こし。",

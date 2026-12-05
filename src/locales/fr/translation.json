@@ -152,18 +152,25 @@
   },
   "upgradePrompt": {
     "paymentFailed": "Nous n'avons pas pu traiter votre paiement",
-    "weeklyLimit": "Vous avez atteint votre limite cloud hebdomadaire",
+    "weeklyLimit": "Vous avez utilisé les mots gratuits de cette semaine",
     "pastDueDescription": "Vous êtes temporairement sur le plan gratuit — pas de souci, vous avez encore {{limit}} mots par semaine.\nMettez à jour votre moyen de paiement pour revenir à Pro illimité.",
-    "limitDescription": "{{used}} de {{limit}} mots utilisés.\nVotre transcription a été sauvegardée et collée.",
+    "limitDescription": "Votre dernière dictée a été enregistrée et collée. Passez à un forfait payant pour continuer à dicter dans le cloud.",
     "updatePayment": "Mettre à jour le moyen de paiement",
-    "updatePaymentDescription": "Retrouvez les transcriptions Pro illimitées.",
     "upgradeToPro": "Passer à Pro",
-    "upgradeDescription": "Transcriptions illimitées à partir de $8/mois.",
-    "useApiKey": "Utiliser votre propre clé API",
-    "useApiKeyDescription": "Apportez votre propre clé pour un usage illimité.",
-    "switchToLocal": "Passer en local",
-    "switchToLocalDescription": "Transcription hors ligne. Sans limites.",
-    "rollingWeeklyLimit": "Limite hebdomadaire glissante"
+    "rollingWeeklyLimit": "Limite hebdomadaire glissante",
+    "notNow": "Plus tard",
+    "twoMonthsFree": "2 mois offerts",
+    "plans": {
+      "pro": "Dictée cloud illimitée, 20 heures de réunions cloud par mois",
+      "business": "Transcription des réunions illimitée, rôles de l'espace de travail et support prioritaire"
+    },
+    "summary": {
+      "fullYear": "{{plan}}, 12 mois à {{price}}",
+      "dueToday": "À payer aujourd'hui"
+    },
+    "renewsYearly": "Renouvellement annuel. Résiliable à tout moment. Le paiement s'ouvre dans votre navigateur.",
+    "renewsMonthly": "Renouvellement mensuel. Résiliable à tout moment. Le paiement s'ouvre dans votre navigateur.",
+    "businessNote": "Business est facturé par utilisateur pour votre espace de travail. Vous le configurerez dans {{section}}."
   },
   "windowControls": {
     "minimize": "Réduire",
@@ -695,7 +702,7 @@
     },
     "limit": {
       "weeklyTitle": "Limite cloud hebdomadaire atteinte",
-      "weeklyDescription": "Votre limite se renouvelle de manière glissante. Passez à Pro ou utilisez votre propre clé API pour un usage illimité."
+      "weeklyDescription": "Votre limite se renouvelle de manière glissante. Passez à Pro pour un usage illimité."
     },
     "accessibilityMissing": {
       "title": "Autorisations d'accessibilité nécessaires",
@@ -3387,7 +3394,7 @@
           "wordsValue": "{{used}} / {{limit}} mots",
           "wordsLeft": "Il reste {{remaining}} mots sur les 7 derniers jours",
           "rolling": "Compte les 7 derniers jours. Les modèles locaux et vos propres clés API sont illimités.",
-          "limitReached": "Limite atteinte. Les modèles locaux et vos propres clés API fonctionnent toujours.",
+          "limitReached": "Limite atteinte.",
           "cloudDictation": "Dictée cloud",
           "cloudMeetings": "Transcription cloud des réunions",
           "meetingHoursValue": "{{used}} / {{limit}} h",
@@ -3478,7 +3485,7 @@
           },
           "weeklyLimit": {
             "title": "Limite hebdomadaire atteinte",
-            "body": "La transcription cloud revient à mesure que les mots de plus de 7 jours sortent du décompte. Les modèles locaux et vos propres clés API fonctionnent toujours."
+            "body": "La transcription cloud revient à mesure que les mots de plus de 7 jours sortent du décompte."
           }
         },
         "details": {
@@ -3953,7 +3960,7 @@
     "settings": "Paramètres",
     "getHelp": "Aide",
     "limitReached": "Limite cloud hebdomadaire atteinte",
-    "limitReachedDescription": "Passez à Pro ou utilisez votre propre clé API pour un usage illimité.",
+    "limitReachedDescription": "Passez à Pro pour un usage illimité.",
     "viewPlans": "Voir les forfaits",
     "upgradeTitle": "Passer à Pro",
     "upgradeDescription": "Transcription illimitée, plus précise et plus rapide.",

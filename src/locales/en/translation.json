@@ -152,18 +152,25 @@
   },
   "upgradePrompt": {
     "paymentFailed": "We couldn't process your payment",
-    "weeklyLimit": "You've reached your weekly Cloud limit",
+    "weeklyLimit": "You've used this week's free words",
     "pastDueDescription": "You're on the free plan for now — don't worry, you still get {{limit}} words per week.\nUpdate your payment method to get back to unlimited Pro.",
-    "limitDescription": "{{used}} of {{limit}} words used.\nYour transcription was saved and pasted.",
+    "limitDescription": "Your last dictation was saved and pasted. Upgrade to keep dictating in the cloud.",
     "updatePayment": "Update payment method",
-    "updatePaymentDescription": "Get back to unlimited Pro transcriptions.",
     "upgradeToPro": "Upgrade to Pro",
-    "upgradeDescription": "Get unlimited transcriptions from as little as $8/month.",
-    "useApiKey": "Use your own API key",
-    "useApiKeyDescription": "Bring your own key for unlimited use.",
-    "switchToLocal": "Switch to local",
-    "switchToLocalDescription": "Offline transcription. No limits.",
-    "rollingWeeklyLimit": "Rolling weekly limit"
+    "rollingWeeklyLimit": "Rolling weekly limit",
+    "notNow": "Not now",
+    "twoMonthsFree": "2 months free",
+    "plans": {
+      "pro": "Unlimited cloud dictation, 20 cloud meeting hours a month",
+      "business": "Unlimited meeting transcription, workspace roles and priority support"
+    },
+    "summary": {
+      "fullYear": "{{plan}}, 12 months at {{price}}",
+      "dueToday": "Due today"
+    },
+    "renewsYearly": "Renews yearly. Cancel any time. Payment opens in your browser.",
+    "renewsMonthly": "Renews monthly. Cancel any time. Payment opens in your browser.",
+    "businessNote": "Business is billed per seat for your workspace. You'll set it up in {{section}}."
   },
   "windowControls": {
     "minimize": "Minimize",
@@ -695,7 +702,7 @@
     },
     "limit": {
       "weeklyTitle": "Weekly Cloud limit reached",
-      "weeklyDescription": "Your limit resets on a rolling basis. Upgrade to Pro or use your own API key for unlimited use."
+      "weeklyDescription": "Your limit resets on a rolling basis. Upgrade to Pro for unlimited use."
     },
     "accessibilityMissing": {
       "title": "Accessibility permissions needed",
@@ -3380,7 +3387,7 @@
           "wordsValue": "{{used}} / {{limit}} words",
           "wordsLeft": "{{remaining}} words left in the last 7 days",
           "rolling": "Counts the last 7 days. Local models and your own API keys are unlimited.",
-          "limitReached": "Limit reached. Local models and your own API keys still work.",
+          "limitReached": "Limit reached.",
           "cloudDictation": "Cloud dictation",
           "cloudMeetings": "Cloud meeting transcription",
           "meetingHoursValue": "{{used}} / {{limit}} hours",
@@ -3471,7 +3478,7 @@
           },
           "weeklyLimit": {
             "title": "Weekly limit reached",
-            "body": "Cloud transcription comes back as words from more than 7 days ago drop off. Local models and your own API keys still work."
+            "body": "Cloud transcription comes back as words from more than 7 days ago drop off."
           }
         },
         "details": {
@@ -3810,7 +3817,7 @@
     "settings": "Settings",
     "getHelp": "Get help",
     "limitReached": "Weekly Cloud limit reached",
-    "limitReachedDescription": "Upgrade to Pro or use your own API key for unlimited use.",
+    "limitReachedDescription": "Upgrade to Pro for unlimited use.",
     "viewPlans": "View Plans",
     "upgradeTitle": "Upgrade to Pro",
     "upgradeDescription": "Unlimited, more accurate, faster transcription.",
