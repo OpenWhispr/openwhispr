@@ -3332,7 +3332,8 @@
         "pro": {
           "includes": "Everything in Free, plus",
           "features": {
-            "unlimitedCloud": "Unlimited cloud transcription",
+            "unlimitedCloud": "Unlimited cloud dictation",
+            "meetingHours": "20 cloud meeting hours a month",
             "syncDevices": "Sync across devices",
             "publicLinks": "Public links for notes",
             "apiMcp": "Personal API and MCP access",
@@ -3342,6 +3343,7 @@
         "business": {
           "includes": "Everything in Pro, plus",
           "features": {
+            "unlimitedMeetings": "Unlimited cloud meeting transcription",
             "workspaceRoles": "Workspace roles and members",
             "assistantMode": "Assistant mode",
             "chatOverData": "Chat over your data",

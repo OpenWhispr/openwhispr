@@ -3238,7 +3238,8 @@
         "pro": {
           "includes": "Free の全機能に加えて",
           "features": {
-            "unlimitedCloud": "無制限のクラウド文字起こし",
+            "unlimitedCloud": "クラウドディクテーション無制限",
+            "meetingHours": "クラウド会議 月20時間",
             "syncDevices": "デバイス間の同期",
             "publicLinks": "ノートの公開リンク",
             "apiMcp": "個人 API と MCP アクセス",
@@ -3248,6 +3249,7 @@
         "business": {
           "includes": "Pro の全機能に加えて",
           "features": {
+            "unlimitedMeetings": "クラウド会議文字起こし無制限",
             "workspaceRoles": "ワークスペースのロールとメンバー",
             "assistantMode": "アシスタントモード",
             "chatOverData": "データと対話",
