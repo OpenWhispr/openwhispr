@@ -25,6 +25,14 @@ export interface StoreBilling {
   status: string;
 }
 
+/** OpenWhispr Cloud meeting transcription this UTC month. */
+export interface MeetingUsage {
+  usedSeconds: number;
+  /** -1 when the plan has no meeting limit. */
+  limitSeconds: number;
+  resetAt: string;
+}
+
 export interface UsageData {
   wordsUsed: number;
   wordsRemaining: number;
@@ -43,6 +51,8 @@ export interface UsageData {
     providerStore: ProviderStore | null;
     workspaceIds: string[];
   };
+  /** `null` when the API predates meeting metering. */
+  meeting: MeetingUsage | null;
 }
 
 /** Raw `/api/usage` payload. Every field is optional: older API builds omit some. */
@@ -64,6 +74,7 @@ export interface UsageResponse {
     providerStore?: string | null;
     workspaceIds: string[];
   };
+  meeting?: MeetingUsage;
 }
 
 /** Resolves with the payload or throws; `error.code` carries the API refusal code. */
@@ -149,6 +160,7 @@ export function normalizeUsage(response: UsageResponse): UsageData {
           providerStore: null,
           workspaceIds: [],
         },
+    meeting: response.meeting ?? null,
   };
 }
 

@@ -48,6 +48,8 @@ private extension KeyboardViewController {
         let wantsUpper = character.isUppercase
         if wantsUpper != isShiftEnabled, !isCapsLocked { handleShiftTapped() }
         handleCharacterKeyTapped(key)
+      } else if character == KeyRows.apostrophe, let key = uiTestKey(KeyRows.apostrophe) {
+        handleCharacterKeyTapped(key)
       } else {
         typeText(String(character))
         refreshAfterEdit()
@@ -83,6 +85,7 @@ private extension KeyboardViewController {
   var uiTestLabelsFaded: Bool { characterButtons.first?.labelsFaded ?? false }
   var uiTestContentHeight: CGFloat { contentHeight }
   var uiTestGeometry: KeyGeometry? { laidOutKeyGeometry() }
+  var uiTestTypingGeometry: KeyGeometry? { typingEngine?.corrector.geometry }
   func uiTestPick(_ index: Int) { handleSuggestionPicked(suggestionBar.suggestions[index]) }
   func uiTestTapEmojiKey() { handleEmojiKeyTapped() }
   var uiTestSpaceKey: UIButton? { spaceButton }
@@ -90,6 +93,14 @@ private extension KeyboardViewController {
   func uiTestSwipe(_ path: [CGPoint]) { commitSwipe(path: path) }
   func uiTestPickLanguage(_ language: TypingLanguage) { pickTypingLanguage(language) }
   func uiTestPickSwissFrench() { pickSwissFrench() }
+  func uiTestSymbolAlternates(for output: String) -> [String] { symbolAlternates(for: output) }
+  func uiTestSwitchToNumbers() {
+    layoutMode = .numbers
+    typedOnSymbolPage = false
+    refreshVisibleKeyboardMode()
+  }
+  func uiTestTypeAccent(_ text: String) { typeAccent(text) }
+  var uiTestIsLettersMode: Bool { layoutMode == .letters }
 
   func uiTestLongPressOptions(for letter: Character) -> [String] {
     guard let key = uiTestKey(letter),
@@ -112,8 +123,6 @@ private extension KeyboardViewController {
   func uiTestSyncGeometry() {
     view.layoutIfNeeded()
     _ = loadedTypingEngine()
-    geometryWidth = 0
-    refreshLaidOutGeometry()
   }
   func uiTestTrackpad(_ step: (inout TrackpadGesture) -> TrackpadOutput) {
     applyTrackpad(step(&trackpadGesture))
@@ -135,7 +144,7 @@ private extension KeyboardViewController {
 @MainActor
 private func makeTypingKeyboard(
   language: TypingLanguage = .english, layout: KeyLayoutKind? = nil, barStyle: SuggestionBarStyle = .strip,
-  haptics: Bool = true, width: CGFloat = 402, swissFrench: Bool = false,
+  haptics: Bool = true, suggestions: Bool = true, width: CGFloat = 402, swissFrench: Bool = false,
   configure: (TestTextProxy) -> Void = { _ in }
 ) -> (KeyboardViewController, TestTextProxy, CountingKeyFeedback) {
   let defaults = KeyboardTypingTestDefaults()
@@ -147,6 +156,7 @@ private func makeTypingKeyboard(
   if let layout { TypingSettings.store(layout: layout, in: defaults) }
   defaults.set(barStyle.rawValue, forKey: TypingSettings.barStyleKey)
   defaults.set(haptics ? "1" : "0", forKey: TypingSettings.hapticsKey)
+  defaults.set(suggestions ? "1" : "0", forKey: TypingSettings.suggestionsKey)
   KeyboardViewController.typingResourcesOverride = typingResources
   let proxy = TestTextProxy()
   proxy.tracksText = true
@@ -189,6 +199,32 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     checks.check("and nothing is typed or suggested by loading it", proxy.inserted.isEmpty)
   }
 
+  // A host can resize the keyboard after the typing engine has cached the key centres.
+  do {
+    let (keyboard, _, _) = makeTypingKeyboard()
+    keyboard.view.frame.size.height = 259
+    keyboard.view.layoutIfNeeded()
+    let homeKey = keyboard.uiTestKey("a")!
+    let topKey = keyboard.uiTestKey("q")!
+    let homeY = homeKey.convert(homeKey.bounds, to: keyboard.touchTestRows).midY
+    let topY = topKey.convert(topKey.bounds, to: keyboard.touchTestRows).midY
+    let face = homeKey.convert(homeKey.bounds, to: keyboard.view)
+    let hit = keyboard.view.hitTest(CGPoint(x: face.midX, y: face.midY), with: nil)
+    let geometry = keyboard.uiTestTypingGeometry
+    let engineY = geometry?.centres["a"]?.y ?? -1
+    let rowPitch = geometry?.rowPitch ?? 0
+    checks.check(
+      "typing engine follows the compressed rows (centre \(engineY) vs \(homeY), pitch \(rowPitch) vs \(homeY - topY))",
+      hit === homeKey && abs(engineY - homeY) < 0.01 && abs(rowPitch - (homeY - topY)) <= 1
+    )
+    keyboard.view.frame.size.height = keyboard.uiTestContentHeight
+    keyboard.view.layoutIfNeeded()
+    keyboard.touchTestTapLetter(0)
+    let restoredY = homeKey.convert(homeKey.bounds, to: keyboard.touchTestRows).midY
+    checks.check("typing after the host restores the height uses the restored key centres",
+                 keyboard.uiTestTypingGeometry?.centres["a"]?.y == restoredY)
+  }
+
   // Autocorrect at a word boundary, and backspace taking it back.
   do {
     let (keyboard, proxy, _) = makeTypingKeyboard()
@@ -229,22 +265,42 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     TypingSettings.storeOtherLanguage(in: defaults)
     checks.check("other language: stored value turns typing help off", !TypingSettings(defaults: defaults).typingHelpEnabled)
     checks.check(
-      "unset on a device with neither English nor German: no typing help",
-      !TypingSettings(defaults: nil, preferredLanguages: ["fr-FR"]).typingHelpEnabled
-        && !TypingSettings(defaults: nil, preferredLanguages: ["fr-CH", "it-CH"]).typingHelpEnabled
+      "unset on a device with no language the keyboard has a word list for: no typing help",
+      !TypingSettings(defaults: nil, preferredLanguages: ["it-IT"]).typingHelpEnabled
+        && !TypingSettings(defaults: nil, preferredLanguages: ["it-CH", "pt-PT"]).typingHelpEnabled
+    )
+    let frenchDevice = TypingSettings(defaults: nil, preferredLanguages: ["fr-FR", "en-US"])
+    checks.check(
+      "unset on a French device: French with typing help, on AZERTY",
+      frenchDevice.typingHelpEnabled && frenchDevice.language == .french && frenchDevice.layout == .azerty
     )
     checks.check(
-      "unset on a device that lists English or German anywhere: typing help",
+      "French is typed on QWERTY in Canada and QWERTZ in Switzerland",
+      TypingSettings(defaults: nil, preferredLanguages: ["fr-CA"]).layout == .qwerty
+        && TypingSettings(defaults: nil, preferredLanguages: ["fr-CH", "it-CH"]).layout == .qwertz
+    )
+    let spanishDevice = TypingSettings(defaults: nil, preferredLanguages: ["es-MX", "en-US"])
+    checks.check(
+      "unset on a Spanish device: Spanish with typing help, on QWERTY",
+      spanishDevice.typingHelpEnabled && spanishDevice.language == .spanish && spanishDevice.layout == .qwerty
+    )
+    checks.check(
+      "unset on a device that lists a language with a word list anywhere: typing help",
       TypingSettings(defaults: nil, preferredLanguages: ["en-ZA", "af-ZA"]).typingHelpEnabled
         && TypingSettings(defaults: nil, preferredLanguages: ["af-ZA", "en-ZA"]).typingHelpEnabled
-        && TypingSettings(defaults: nil, preferredLanguages: ["fr-FR", "de-DE"]).typingHelpEnabled
+        && TypingSettings(defaults: nil, preferredLanguages: ["it-IT", "de-DE"]).typingHelpEnabled
+        && TypingSettings(defaults: nil, preferredLanguages: ["it-IT", "es-ES"]).typingHelpEnabled
+        && TypingSettings(defaults: nil, preferredLanguages: ["it-IT", "fr-FR"]).typingHelpEnabled
     )
     let emptyDefaults = UserDefaults(suiteName: "keyboard-other-language-test-empty")!
     defer { emptyDefaults.removePersistentDomain(forName: "keyboard-other-language-test-empty") }
     TypingSettings.store(language: .english, in: emptyDefaults)
+    let chosenOverUnsupported = TypingSettings(defaults: emptyDefaults, preferredLanguages: ["it-IT"])
+    let chosenOverFrench = TypingSettings(defaults: emptyDefaults, preferredLanguages: ["fr-FR"])
     checks.check(
-      "a chosen language wins over a French-first device",
-      TypingSettings(defaults: emptyDefaults, preferredLanguages: ["fr-FR"]).typingHelpEnabled
+      "a chosen language wins over an unsupported or French-first device",
+      chosenOverUnsupported.typingHelpEnabled && chosenOverUnsupported.language == .english
+        && chosenOverFrench.typingHelpEnabled && chosenOverFrench.language == .english
     )
     TypingSettings.store(language: .german, in: defaults)
     let german = TypingSettings(defaults: defaults)
@@ -357,11 +413,60 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     let (strip, _, _) = makeTypingKeyboard()
     let (row, _, _) = makeTypingKeyboard(barStyle: .row)
     checks.check("row style is one row taller", abs(row.uiTestContentHeight - strip.uiTestContentHeight - 36) < 0.5)
+    let rowTop = row.uiTestBarFrame.minY
+    checks.check("suggestion row keeps the same top padding as the dictation pill",
+                 rowTop > 0 && abs(rowTop - strip.uiTestPillFrame.minY) < 0.5)
     let restPill = row.uiTestPillFrame
     row.uiTestType("Hel")
     row.view.layoutIfNeeded()
     checks.check("row style keeps the full pill while typing", abs(row.uiTestPillFrame.width - restPill.width) < 0.5)
     checks.check("row style shows suggestions", !row.uiTestSuggestions.isEmpty)
+  }
+
+  // Word suggestions off: no strip, the pill keeps its place, autocorrect still works.
+  do {
+    checks.check("a missing suggestions key keeps suggestions on", TypingSettings(defaults: KeyboardTypingTestDefaults()).suggestionsEnabled)
+    let (keyboard, _, _) = makeTypingKeyboard(suggestions: false)
+    let restPill = keyboard.uiTestPillFrame
+    keyboard.uiTestType("Hel")
+    keyboard.view.layoutIfNeeded()
+    checks.check(
+      "suggestions off: pill stays full while typing",
+      !keyboard.uiTestStripShowsSuggestions && abs(keyboard.uiTestPillFrame.width - restPill.width) < 0.5
+        && abs(keyboard.uiTestPillFrame.midX - restPill.midX) < 0.5
+    )
+    let (correcting, correctingProxy, _) = makeTypingKeyboard(suggestions: false)
+    correcting.uiTestType("Teh ")
+    checks.check(
+      "suggestions off: autocorrect still applies (got \(correctingProxy.documentContextBeforeInput ?? "nil"))",
+      correctingProxy.documentContextBeforeInput == "The "
+    )
+    correcting.touchTestTapDelete()
+    checks.check(
+      "suggestions off: backspace undoes the correction (got \(correctingProxy.documentContextBeforeInput ?? "nil"))",
+      correctingProxy.documentContextBeforeInput == "Teh "
+    )
+    let (strip, _, _) = makeTypingKeyboard()
+    let (row, _, _) = makeTypingKeyboard(barStyle: .row, suggestions: false)
+    checks.check(
+      "row style with suggestions off adds no row",
+      abs(row.uiTestContentHeight - strip.uiTestContentHeight) < 0.5
+        && abs(row.uiTestPillFrame.minY - strip.uiTestPillFrame.minY) < 0.5
+    )
+
+    let (live, _, _) = makeTypingKeyboard()
+    let livePill = live.uiTestPillFrame
+    live.uiTestType("Hel")
+    live.view.layoutIfNeeded()
+    let shownBefore = live.uiTestStripShowsSuggestions
+    live.typingPreferencesOverride?.defaults.set("0", forKey: TypingSettings.suggestionsKey)
+    live.viewWillAppear(false)
+    live.view.layoutIfNeeded()
+    checks.check(
+      "turning suggestions off mid-word hides the strip and restores the pill",
+      shownBefore && !live.uiTestStripShowsSuggestions && abs(live.uiTestPillFrame.width - livePill.width) < 0.5
+        && abs(live.uiTestPillFrame.midX - livePill.midX) < 0.5
+    )
   }
 
   // Fields that ask for no help get none.
@@ -415,12 +520,71 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     switching.uiTestPickLanguage(.german)
     switching.view.layoutIfNeeded()
     checks.check("language switch: German keys, QWERTZ by default", String(switching.uiTestLetterRows[0]) == "qwertzuiopü")
+    switching.uiTestPickLanguage(.french)
+    switching.view.layoutIfNeeded()
+    checks.check(
+      "language switch: French keys, AZERTY with its apostrophe key by default",
+      String(switching.uiTestLetterRows[0]) == "azertyuiop" && String(switching.uiTestLetterRows[1]) == "qsdfghjklm"
+        && String(switching.uiTestLetterRows[2]) == "wxcvbn'" && switching.uiTestKey("'") != nil
+    )
+    switching.uiTestPickLanguage(.spanish)
+    switching.view.layoutIfNeeded()
+    checks.check(
+      "language switch: Spanish keys, QWERTY with ñ after l",
+      String(switching.uiTestLetterRows[0]) == "qwertyuiop" && String(switching.uiTestLetterRows[1]) == "asdfghjklñ"
+        && switching.uiTestKey("ñ") != nil
+    )
+    let (spanish, spanishProxy, _) = makeTypingKeyboard(language: .spanish)
+    spanish.uiTestType("Tambien ")
+    checks.check("es: the accent is put in at the space", spanishProxy.documentContextBeforeInput == "También ")
+    checks.check(
+      "es: symbol alternates offer ¿, ¡ and « »",
+      spanish.uiTestSymbolAlternates(for: "?") == ["\u{00BF}"]
+        && spanish.uiTestSymbolAlternates(for: "!") == ["\u{00A1}"]
+        && spanish.uiTestSymbolAlternates(for: "\"") == ["\u{00AB}", "\u{00BB}"]
+    )
+    let (french, frenchProxy, _) = makeTypingKeyboard(language: .french, layout: .azerty)
+    french.uiTestType("Cest l'ete aujourd'hui ")
+    checks.check(
+      "fr: AZERTY apostrophe key inserts smart quote, keeps aujourd’hui, and restores accents (got \(frenchProxy.documentContextBeforeInput ?? "nil"))",
+      frenchProxy.documentContextBeforeInput == "C'est l\u{2019}été aujourd\u{2019}hui "
+    )
+    checks.check(
+      "fr: holding AZERTY apostrophe offers curly quotes and backtick",
+      Set(french.uiTestLongPressOptions(for: "'")) == Set(["'", "\u{2019}", "\u{2018}", "`"])
+    )
+    checks.check(
+      "fr: symbol alternates offer « » behind \"",
+      french.uiTestSymbolAlternates(for: "\"") == ["\u{00AB}", "\u{00BB}"]
+    )
+    french.uiTestSwitchToNumbers()
+    french.uiTestTypeAccent("\u{00AB}")
+    french.uiTestType(" ")
+    checks.check("fr: Space after typing « from 123 returns to letters", french.uiTestIsLettersMode)
+
+    // Non-French AZERTY has 6 keys on row 3; their width must match rows 1–2.
+    let (englishAzerty, _, _) = makeTypingKeyboard(language: .english, layout: .azerty)
+    let azertyWidths = englishAzerty.touchTestLetters.map(\.bounds.width)
+    checks.check(
+      "en/azerty: all 26 letter keys share one width",
+      azertyWidths.count == 26 && azertyWidths.allSatisfy { abs($0 - azertyWidths[0]) < 0.5 }
+    )
+
+    // Switching language while the emoji panel is open updates its language immediately.
+    french.uiTestTapEmojiKey()
+    checks.check("emoji panel opens in French", french.uiTestEmojiPanel?.language == .french)
+    french.uiTestPickLanguage(.spanish)
+    checks.check("switching language updates open emoji panel to Spanish", french.uiTestEmojiPanel?.language == .spanish)
 
     // Swiss French: è, é and à where German has its umlauts, typed and capitalised like any
-    // letter, with no typing help (there is no French word list).
+    // letter, with no typing help (Swiss French keys stay unassisted).
     let (swiss, swissProxy, _) = makeTypingKeyboard()
     swiss.uiTestPickSwissFrench()
     swiss.view.layoutIfNeeded()
+    checks.check(
+      "fr_CH: symbol alternates still offer « » behind \"",
+      swiss.uiTestSymbolAlternates(for: "\"") == ["\u{00AB}", "\u{00BB}"]
+    )
     let swissRows = swiss.uiTestLetterRows
     checks.check(
       "fr_CH rows are QWERTZ with è, é and à",
@@ -466,8 +630,8 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     TypingSettings.storeSwissFrench(in: swissDefaults)
     let stored = TypingSettings(defaults: swissDefaults, preferredLanguages: ["en-US"])
     checks.check(
-      "stored fr_CH: Swiss keys, QWERTZ, no typing help",
-      stored.swissFrenchKeys && stored.layout == .qwertz && !stored.typingHelpEnabled
+      "stored fr_CH: Swiss keys, French emoji/punctuation, QWERTZ, no typing help",
+      stored.swissFrenchKeys && stored.language == .french && stored.layout == .qwertz && !stored.typingHelpEnabled
     )
     TypingSettings.store(layout: .qwerty, in: swissDefaults)
     checks.check("a chosen layout wins for fr_CH", TypingSettings(defaults: swissDefaults).layout == .qwerty)
@@ -495,7 +659,10 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
 
   // Every letter key's centre and inner 60% type that key on every layout and width, with a
   // word under way (dynamic hit targets in play).
-  for (language, layout) in [(TypingLanguage.english, KeyLayoutKind.qwerty), (.german, .qwertz), (.english, .qwertz)] {
+  for (language, layout) in [
+    (TypingLanguage.english, KeyLayoutKind.qwerty), (.german, .qwertz), (.english, .qwertz),
+    (.spanish, .qwerty), (.french, .azerty), (.english, .azerty),
+  ] {
     for width: CGFloat in [375, 440] {
       let (keyboard, _, _) = makeTypingKeyboard(language: language, layout: layout, width: width)
       keyboard.uiTestType("th")
@@ -642,7 +809,13 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
   // On the Mac runner, like the QWERTY sweeps: a view with no screen has whole-point pixels,
   // which the sweep's edge sampling assumes.
   #if !targetEnvironment(simulator)
-  for (name, language, layout) in [("German QWERTZ", TypingLanguage.german, KeyLayoutKind.qwertz), ("English QWERTZ", .english, .qwertz)] {
+  for (name, language, layout) in [
+    ("German QWERTZ", TypingLanguage.german, KeyLayoutKind.qwertz),
+    ("English QWERTZ", .english, .qwertz),
+    ("Spanish QWERTY", .spanish, .qwerty),
+    ("French AZERTY", .french, .azerty),
+    ("English AZERTY", .english, .azerty),
+  ] {
     let defaults = KeyboardTypingTestDefaults()
     TypingSettings.store(language: language, in: defaults)
     TypingSettings.store(layout: layout, in: defaults)

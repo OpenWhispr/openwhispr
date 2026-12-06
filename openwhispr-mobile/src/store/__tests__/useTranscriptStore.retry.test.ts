@@ -5,12 +5,27 @@ jest.mock('@/lib/keyboardInferenceRoute', () => ({
   clearKeyboardProviderRecovery: mockClearKeyboardProviderRecovery,
 }));
 const mockAppGroupGetItem = jest.fn((_key: string): string | null => null);
+const mockAppGroupRemoveItem = jest.fn();
 const mockTranslationSnapshot = jest.fn((_jobId: string): string | null => null);
+const mockClearKeyboardDirectOutbox = jest.fn(async () => undefined);
 jest.mock('@/lib/keyboardTranslationSync', () => ({
   readKeyboardTranslationSnapshot: (jobId: string) => mockTranslationSnapshot(jobId),
 }));
+jest.mock('@/lib/keyboardDirectOutbox', () => ({
+  clearKeyboardDirectOutbox: () => mockClearKeyboardDirectOutbox(),
+}));
 jest.mock('../../../modules/app-group-storage/src', () => ({
-  AppGroupStorage: { getItem: mockAppGroupGetItem },
+  AppGroupStorage: {
+    getItem: mockAppGroupGetItem,
+    removeItem: mockAppGroupRemoveItem,
+  },
+  APP_GROUP_KEYS: {
+    KEYBOARD_RECORDING_JOB_ID: 'keyboard_recording_job_id',
+    KEYBOARD_RECORDING_ACTIVE: 'keyboard_recording_active',
+    KEYBOARD_ORPHANED_RAW_TRANSCRIPT: 'keyboard_orphaned_raw_transcript',
+    KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID: 'keyboard_orphaned_raw_transcript_job_id',
+    KEYBOARD_ORPHANED_TRANSCRIPT_CLEANED_JOB_ID: 'keyboard_orphaned_transcript_cleaned_job_id',
+  },
 }));
 const mockSaveTranscripts = jest.fn();
 const mockGetTranscripts = jest.fn();
@@ -84,6 +99,7 @@ jest.mock('../../../modules/audio-tools/src', () => ({
 
 import type { Transcript } from '@/types';
 import { withActiveProviderJob } from '@/lib/providerJobActivity';
+import { useHandoffStore } from '@/store/useHandoffStore';
 
 const { useTranscriptStore } =
   require('../useTranscriptStore') as typeof import('../useTranscriptStore');
@@ -1214,5 +1230,180 @@ describe('retry destination in Bring Your Own Key mode', () => {
     expect(mockTranscribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'cloud', inferenceRoute: undefined }),
     );
+  });
+});
+
+describe('clearing history', () => {
+  beforeEach(() => {
+    useHandoffStore.setState({ isActive: false, isTranscribing: false });
+    mockClearKeyboardDirectOutbox.mockResolvedValue(undefined);
+  });
+
+  const load = async (rows: Transcript[]) => {
+    mockGetTranscripts.mockResolvedValue(rows);
+    useTranscriptStore.setState({
+      transcripts: [],
+      currentTranscript: rows[0] ?? null,
+      isLoaded: false,
+      error: null,
+    });
+    await useTranscriptStore.getState().loadTranscripts();
+    jest.clearAllMocks();
+    mockDeleteManagedTranscriptAudio.mockResolvedValue(undefined);
+    mockClearKeyboardDirectOutbox.mockResolvedValue(undefined);
+  };
+
+  it('removes every row, resets currentTranscript, clears audio, direct outbox, and orphan slot', async () => {
+    await load([
+      failedTranscript({ updatedAt: Date.now() }),
+      failedTranscript({ id: 't2', status: 'completed', text: 'done', audioUrl: undefined }),
+    ]);
+
+    await useTranscriptStore.getState().clearTranscripts();
+
+    expect(mockClearTranscripts).toHaveBeenCalledTimes(1);
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(useTranscriptStore.getState().currentTranscript).toBeNull();
+    expect(useTranscriptStore.getState().isLoading).toBe(false);
+    expect(useTranscriptStore.getState().error).toBeNull();
+    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
+      'file://docs/transcript-audio/t1.m4a',
+    );
+    expect(mockClearKeyboardDirectOutbox).toHaveBeenCalledTimes(1);
+    expect(mockAppGroupRemoveItem).toHaveBeenCalledWith('keyboard_orphaned_raw_transcript');
+    expect(mockAppGroupRemoveItem).toHaveBeenCalledWith('keyboard_orphaned_raw_transcript_job_id');
+    expect(mockAppGroupRemoveItem).toHaveBeenCalledWith(
+      'keyboard_orphaned_transcript_cleaned_job_id',
+    );
+  });
+
+  it('drops idle recovery entries including stale keyboard_recording_job_id, while keeping active handoff and provider jobs', async () => {
+    await load([failedTranscript({ updatedAt: Date.now() })]);
+    useHandoffStore.setState({ isActive: true });
+    mockAppGroupGetItem.mockImplementation((key) => {
+      if (key === 'keyboard_recording_job_id') return 'job-handoff';
+      if (key === 'keyboard_orphaned_raw_transcript_job_id') return 'job-handoff';
+      return null;
+    });
+    mockListPendingProviderRecoveryJobs.mockReturnValue([
+      { jobId: 'job-idle', audioUri: 'file://docs/transcript-audio/idle.m4a' },
+      { jobId: 'job-handoff', audioUri: 'file://docs/transcript-audio/handoff.m4a' },
+      { jobId: 'job-provider-live', audioUri: 'file://docs/transcript-audio/provider.m4a' },
+    ]);
+
+    await withActiveProviderJob('job-provider-live', () =>
+      useTranscriptStore.getState().clearTranscripts(),
+    );
+
+    expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledTimes(1);
+    expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledWith('job-idle');
+    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
+      'file://docs/transcript-audio/idle.m4a',
+    );
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalledWith(
+      'file://docs/transcript-audio/handoff.m4a',
+    );
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalledWith(
+      'file://docs/transcript-audio/provider.m4a',
+    );
+    // Orphan slot belonging to the live handoff is spared.
+    expect(mockAppGroupRemoveItem).not.toHaveBeenCalledWith('keyboard_orphaned_raw_transcript');
+  });
+
+  it('drops recovery entry for a stale keyboard_recording_job_id when no handoff is active', async () => {
+    await load([failedTranscript({ updatedAt: Date.now() })]);
+    mockAppGroupGetItem.mockImplementation((key) =>
+      key === 'keyboard_recording_job_id' ? 'job-stale' : null,
+    );
+    mockListPendingProviderRecoveryJobs.mockReturnValue([
+      { jobId: 'job-stale', audioUri: 'file://docs/transcript-audio/stale.m4a' },
+    ]);
+
+    await useTranscriptStore.getState().clearTranscripts();
+
+    expect(mockClearKeyboardProviderRecovery).toHaveBeenCalledWith('job-stale');
+    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
+      'file://docs/transcript-audio/stale.m4a',
+    );
+  });
+
+  it('resolves and finishes remaining cleanup when post-commit recovery, outbox, or audio cleanup fails', async () => {
+    await load([failedTranscript({ updatedAt: Date.now() })]);
+    mockListPendingProviderRecoveryJobs.mockImplementationOnce(() => {
+      throw new Error('app group unavailable');
+    });
+    mockClearKeyboardDirectOutbox.mockRejectedValueOnce(new Error('outbox io'));
+    mockDeleteManagedTranscriptAudio.mockRejectedValueOnce(new Error('fs busy'));
+
+    await expect(useTranscriptStore.getState().clearTranscripts()).resolves.toBeUndefined();
+
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(useTranscriptStore.getState().currentTranscript).toBeNull();
+    expect(useTranscriptStore.getState().isLoading).toBe(false);
+    expect(useTranscriptStore.getState().error).toBeNull();
+    // Managed audio deletion and orphan cleanup still ran despite provider recovery throwing.
+    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
+      'file://docs/transcript-audio/t1.m4a',
+    );
+    expect(mockAppGroupRemoveItem).toHaveBeenCalledWith('keyboard_orphaned_raw_transcript');
+  });
+
+  it('clears storage even when history was not loaded or stored JSON is corrupt', async () => {
+    mockGetTranscripts.mockRejectedValueOnce(new Error('corrupt json'));
+    useTranscriptStore.setState({ transcripts: [], isLoaded: false, error: 'corrupt json' });
+
+    await expect(useTranscriptStore.getState().clearTranscripts()).resolves.toBeUndefined();
+
+    expect(mockClearTranscripts).toHaveBeenCalledTimes(1);
+    expect(useTranscriptStore.getState().isLoaded).toBe(true);
+    expect(useTranscriptStore.getState().error).toBeNull();
+  });
+
+  it('spares audio used by an in-flight retry and lets the retry clean it up without resurrecting the row', async () => {
+    await load([failedTranscript({ updatedAt: Date.now() })]);
+    let failRetry!: (error: Error) => void;
+    mockTranscribeAndCleanup.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          failRetry = reject;
+        }),
+    );
+
+    const retryPromise = useTranscriptStore.getState().retryTranscript('t1');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    await useTranscriptStore.getState().clearTranscripts();
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalledWith(
+      'file://docs/transcript-audio/t1.m4a',
+    );
+
+    failRetry(new Error('network down'));
+    await expect(retryPromise).rejects.toThrow('network down');
+
+    expect(useTranscriptStore.getState().transcripts).toEqual([]);
+    expect(mockDeleteManagedTranscriptAudio).toHaveBeenCalledWith(
+      'file://docs/transcript-audio/t1.m4a',
+    );
+  });
+
+  it('keeps history and reports the failure when storage refuses', async () => {
+    const row = failedTranscript({ updatedAt: Date.now() });
+    await load([row]);
+    mockListPendingProviderRecoveryJobs.mockReturnValue([
+      { jobId: 'job-idle', audioUri: 'file://docs/transcript-audio/idle.m4a' },
+    ]);
+    mockClearTranscripts.mockRejectedValueOnce(new Error('disk'));
+
+    await expect(useTranscriptStore.getState().clearTranscripts()).rejects.toThrow('disk');
+
+    expect(useTranscriptStore.getState().transcripts).toHaveLength(1);
+    expect(useTranscriptStore.getState().currentTranscript).toEqual(row);
+    expect(useTranscriptStore.getState().isLoading).toBe(false);
+    expect(useTranscriptStore.getState().error).toBe('disk');
+    expect(mockDeleteManagedTranscriptAudio).not.toHaveBeenCalled();
+    expect(mockClearKeyboardProviderRecovery).not.toHaveBeenCalled();
+    expect(mockClearKeyboardDirectOutbox).not.toHaveBeenCalled();
   });
 });

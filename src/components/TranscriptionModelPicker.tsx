@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from "react";
+import { useState, useEffect, useId, useCallback, useMemo, useRef, type ReactNode } from "react";
+import { SARVAM_MODES } from "../utils/sarvam.js";
 import { useRegistryVersion } from "../hooks/useRegistryVersion";
 import { isAwaitingCatalog } from "../models/modelLifecycle.js";
 import { getRegistryData } from "../models/registryData.js";
@@ -15,7 +16,12 @@ import ModelCardList from "./ui/ModelCardList";
 import { DownloadProgressBar } from "./ui/DownloadProgressBar";
 import { ConfirmDialog } from "./ui/dialog";
 import { useDialogs } from "../hooks/useDialogs";
-import { useModelDownload, type DownloadProgress } from "../hooks/useModelDownload";
+import {
+  LOCAL_MODELS_CHANGED_EVENT,
+  useModelDownload,
+  type DownloadProgress,
+  type LocalModelsChange,
+} from "../hooks/useModelDownload";
 import {
   getDictationTranscriptionProviders,
   getTranscriptionProviders,
@@ -32,6 +38,7 @@ import {
   type ModelPickerStyles,
 } from "../utils/modelPickerStyles";
 import {
+  SARVAM_MODE_KEYS,
   selectPolicyEffectiveSettings,
   selectResolvedMeetingTranscription,
   selectResolvedUploadTranscription,
@@ -75,14 +82,21 @@ import {
   type ProviderConnectionConfig,
 } from "../hooks/useConnectionAutoCheck";
 import { getCachedPlatform } from "../utils/platform";
+import { isGpuLaunchBlockedByWindows } from "../utils/whisperGpuFailureHint";
 import { pickWhisperGpuBackend } from "../utils/whisperGpuPack";
 import logger from "../utils/logger";
-import type { ParakeetCheckResult } from "../types/electron";
+import type { LocalTranscriptionProvider, ParakeetCheckResult } from "../types/electron";
 
 interface LocalModel {
   model: string;
+  success?: boolean;
   size_mb?: number;
   downloaded?: boolean;
+  filesPresent?: boolean;
+}
+
+function hasModelFiles(model: LocalModel): boolean {
+  return Boolean(model.downloaded || model.filesPresent);
 }
 
 interface LocalModelCardProps {
@@ -93,6 +107,7 @@ interface LocalModelCardProps {
   actualSizeMb?: number;
   isSelected: boolean;
   isDownloaded: boolean;
+  filesPresent: boolean;
   isDownloading: boolean;
   isCancelling: boolean;
   isInstalling: boolean;
@@ -118,6 +133,7 @@ function LocalModelCard({
   actualSizeMb,
   isSelected,
   isDownloaded,
+  filesPresent,
   isDownloading,
   isCancelling,
   isInstalling,
@@ -144,7 +160,7 @@ function LocalModelCard({
   return (
     <div
       onClick={handleClick}
-      aria-disabled={policyBlocked || unavailable || undefined}
+      aria-disabled={(!filesPresent && (policyBlocked || unavailable)) || undefined}
       title={
         policyBlocked
           ? t(policyRefusal?.hintKey ?? "models.policy.modelBlocked")
@@ -199,7 +215,7 @@ function LocalModelCard({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {isDownloaded ? (
+          {filesPresent && !isDownloading ? (
             <>
               {isSelected && !policyBlocked && !unavailable && (
                 <span className="text-xs font-medium text-primary px-2 py-0.5 bg-primary/10 rounded-sm">
@@ -214,7 +230,7 @@ function LocalModelCard({
                 aria-label={t("common.delete")}
                 size="icon"
                 variant="ghost"
-                className={`size-6 text-muted-foreground/70 hover:text-destructive ${policyBlocked ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-[color,opacity,transform] active:scale-95`}
+                className={`size-6 text-muted-foreground/70 hover:text-destructive ${policyBlocked || unavailable ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-[color,opacity,transform] active:scale-95`}
               >
                 <Trash2 size={12} />
               </Button>
@@ -279,7 +295,7 @@ interface TranscriptionModelPickerProps {
   selectedCloudModel: string;
   onCloudModelSelect: (modelId: string) => void;
   selectedLocalModel: string;
-  onLocalModelSelect: (modelId: string, providerId?: string) => void;
+  onLocalModelSelect: (modelId: string, providerId: LocalTranscriptionProvider) => void;
   selectedLocalProvider?: string;
   onLocalProviderSelect?: (providerId: string) => void;
   useLocalWhisper: boolean;
@@ -297,12 +313,14 @@ const CLOUD_PROVIDER_TABS = [
   { id: "groq", name: "Groq" },
   { id: "xai", name: "xAI" },
   { id: "mistral", name: "Mistral" },
+  { id: "sarvam", name: "Sarvam AI" },
   { id: "gemini", name: "Gemini" },
   { id: "corti", name: "Corti" },
   { id: "tinfoil", name: "Tinfoil" },
   { id: "deepgram", name: "Deepgram" },
   { id: "assemblyai", name: "AssemblyAI" },
   { id: "elevenlabs", name: "ElevenLabs" },
+  { id: "cohere", name: "Cohere" },
   { id: "openrouter", name: "OpenRouter" },
   { id: "custom", name: "Custom" },
 ];
@@ -330,6 +348,7 @@ interface ProviderCredentialField {
     | "groqApiKey"
     | "xaiApiKey"
     | "mistralApiKey"
+    | "sarvamApiKey"
     | "geminiApiKey"
     | "cortiClientId"
     | "cortiClientSecret"
@@ -339,6 +358,7 @@ interface ProviderCredentialField {
     | "deepgramApiKey"
     | "assemblyaiApiKey"
     | "elevenlabsApiKey"
+    | "cohereApiKey"
     | "openrouterApiKey";
   input: "secret" | "text" | "select";
   labelKey?: string;
@@ -361,6 +381,10 @@ const PROVIDER_CREDENTIALS: Record<
   xai: {
     consoleUrl: "https://console.x.ai",
     fields: [{ key: "xaiApiKey", input: "secret" }],
+  },
+  sarvam: {
+    consoleUrl: "https://indus.sarvam.ai/key-management",
+    fields: [{ key: "sarvamApiKey", input: "secret" }],
   },
   mistral: {
     consoleUrl: "https://console.mistral.ai/api-keys",
@@ -407,6 +431,10 @@ const PROVIDER_CREDENTIALS: Record<
   elevenlabs: {
     consoleUrl: "https://elevenlabs.io/app/settings/api-keys",
     fields: [{ key: "elevenlabsApiKey", input: "secret" }],
+  },
+  cohere: {
+    consoleUrl: "https://dashboard.cohere.com/api-keys",
+    fields: [{ key: "cohereApiKey", input: "secret" }],
   },
   openrouter: {
     consoleUrl: "https://openrouter.ai/keys",
@@ -463,6 +491,7 @@ interface GpuWarningRowProps {
   actionLabel: string;
   onAction: () => void;
   onRemove: () => void;
+  disabled?: boolean;
   children?: ReactNode;
 }
 
@@ -472,6 +501,7 @@ function GpuWarningRow({
   actionLabel,
   onAction,
   onRemove,
+  disabled = false,
   children,
 }: GpuWarningRowProps) {
   const { t } = useTranslation();
@@ -483,13 +513,19 @@ function GpuWarningRow({
           <p className="text-xs font-medium text-foreground">{title}</p>
           <p className="mt-0.5 text-xs leading-snug text-muted-foreground">{description}</p>
           {children}
-          <Button onClick={onAction} size="sm" className="mt-2 h-7 px-3 text-xs">
+          <Button
+            onClick={onAction}
+            disabled={disabled}
+            size="sm"
+            className="mt-2 h-7 px-3 text-xs"
+          >
             {actionLabel}
           </Button>
         </div>
       </div>
       <Button
         onClick={onRemove}
+        disabled={disabled}
         size="sm"
         variant="ghost"
         className="h-6 shrink-0 px-2 text-xs text-muted-foreground hover:text-destructive"
@@ -531,7 +567,12 @@ export default function TranscriptionModelPicker({
   const xaiApiKey = useSettingsStore((s) => s.xaiApiKey);
   const setXaiApiKey = useSettingsStore((s) => s.setXaiApiKey);
   const mistralApiKey = useSettingsStore((s) => s.mistralApiKey);
+  const sarvamApiKey = useSettingsStore((s) => s.sarvamApiKey);
   const setMistralApiKey = useSettingsStore((s) => s.setMistralApiKey);
+  const sarvamModeId = useId();
+  const sarvamMode = useSettingsStore((s) => s[SARVAM_MODE_KEYS[transcriptionContext]]);
+  const setSarvamMode = useSettingsStore((s) => s.setSarvamMode);
+  const setSarvamApiKey = useSettingsStore((s) => s.setSarvamApiKey);
   const geminiApiKey = useSettingsStore((s) => s.geminiApiKey);
   const setGeminiApiKey = useSettingsStore((s) => s.setGeminiApiKey);
   const cortiClientId = useSettingsStore((s) => s.cortiClientId);
@@ -550,6 +591,8 @@ export default function TranscriptionModelPicker({
   const setAssemblyaiApiKey = useSettingsStore((s) => s.setAssemblyaiApiKey);
   const elevenlabsApiKey = useSettingsStore((s) => s.elevenlabsApiKey);
   const setElevenlabsApiKey = useSettingsStore((s) => s.setElevenlabsApiKey);
+  const cohereApiKey = useSettingsStore((s) => s.cohereApiKey);
+  const setCohereApiKey = useSettingsStore((s) => s.setCohereApiKey);
   const openrouterApiKey = useSettingsStore((s) => s.openrouterApiKey);
   const setOpenrouterApiKey = useSettingsStore((s) => s.setOpenrouterApiKey);
   const customTranscriptionApiKey = useSettingsStore((s) => s.customTranscriptionApiKey);
@@ -582,15 +625,36 @@ export default function TranscriptionModelPicker({
   const [gpuNeedsUpdate, setGpuNeedsUpdate] = useState(false);
   // Why the last pack download failed (cleared by the next attempt)
   const [gpuDownloadError, setGpuDownloadError] = useState<string | null>(null);
+  // A Remove that left the pack's files on disk: main switched the pack off,
+  // and the user can delete the folder by hand (#3511). Kept across re-reads
+  // until the next pack action or the same backend is re-enabled elsewhere.
+  const [gpuRemoveFailure, setGpuRemoveFailure] = useState<{
+    backend: string;
+    path: string;
+  } | null>(null);
   // The running download was started before Settings was last opened, so no
   // pending call here will report its end: its status is polled instead
   const [gpuResumedDownload, setGpuResumedDownload] = useState(false);
   const gpuDownloadCancelledRef = useRef(false);
+  // Remove awaits server stop and ~1.5 s of delete retries on locked Windows files
+  const [gpuDeleting, setGpuDeleting] = useState(false);
+  const gpuDeletingRef = useRef(false);
   // A server reload with the new backend is in flight (Vulkan cold starts are slow)
   const [gpuActivating, setGpuActivating] = useState(false);
   // Live truth from the running server; "active" is never inferred from a download
   const [gpuActive, setGpuActive] = useState(false);
   const gpuBackendName = gpuBackend === "cuda" ? "CUDA" : "Vulkan";
+  const gpuRemoveFailureBody = gpuRemoveFailure && (
+    <>
+      <p>{t("gpu.removeFailed", { backend: gpuRemoveFailure.backend })}</p>
+      <p
+        dir="ltr"
+        className="mt-1 break-all font-mono text-[11px] text-muted-foreground select-text"
+      >
+        {gpuRemoveFailure.path}
+      </p>
+    </>
+  );
 
   useEffect(() => {
     const organization = getSelectedASROrganization(selectedLocalProvider, selectedLocalModel);
@@ -628,7 +692,7 @@ export default function TranscriptionModelPicker({
       usesParakeetManager(internalLocalProvider) &&
       !parakeetModels.some(
         (model) =>
-          model.downloaded && getASRModelOrganization(model.model) === internalLocalProvider
+          hasModelFiles(model) && getASRModelOrganization(model.model) === internalLocalProvider
       )
     )
       setInternalLocalProvider("whisper");
@@ -696,9 +760,9 @@ export default function TranscriptionModelPicker({
     const installedInFamily = (providerId: string): boolean =>
       usesParakeetManager(providerId)
         ? parakeetModels.some(
-            (model) => model.downloaded && getASRModelOrganization(model.model) === providerId
+            (model) => hasModelFiles(model) && getASRModelOrganization(model.model) === providerId
           )
-        : localModels.some((model) => model.downloaded);
+        : localModels.some(hasModelFiles);
     const approvedInFamily = (providerId: string): boolean =>
       (usesParakeetManager(providerId)
         ? Object.keys(PARAKEET_MODEL_INFO).filter(
@@ -745,7 +809,7 @@ export default function TranscriptionModelPicker({
     // committed selection can be a foreign id (a Parakeet model while nvidia
     // is committed) — only replace ids this list owns.
     const currentEntry = loadedModels.find((m) => m.model === current);
-    if (!currentEntry || currentEntry.downloaded) return;
+    if (!currentEntry || currentEntry.success === false || currentEntry.downloaded) return;
 
     const downloaded = loadedModels.filter(
       (m) =>
@@ -761,8 +825,8 @@ export default function TranscriptionModelPicker({
         const result = await window.electronAPI?.listWhisperModels();
         if (result?.success) {
           setLocalModels(result.models);
-          validateAndSelectModel(result.models);
-        }
+          if (transcriptionContext !== "meeting") validateAndSelectModel(result.models);
+        } else setLocalModels([]);
       } catch (error) {
         logger.error("Failed to load models", { error }, "models");
         setLocalModels([]);
@@ -772,15 +836,13 @@ export default function TranscriptionModelPicker({
     const queuedLoad = localModelsLoadQueueRef.current.then(load);
     localModelsLoadQueueRef.current = queuedLoad;
     return queuedLoad;
-  }, [validateAndSelectModel]);
+  }, [transcriptionContext, validateAndSelectModel]);
 
   const loadParakeetModels = useCallback(() => {
     const load = async () => {
       try {
         const result = await window.electronAPI?.listParakeetModels();
-        if (result?.success) {
-          setParakeetModels(result.models);
-        }
+        setParakeetModels(result?.success ? result.models : []);
       } catch (error) {
         logger.error("Failed to load Parakeet models", { error }, "models");
         setParakeetModels([]);
@@ -976,12 +1038,19 @@ export default function TranscriptionModelPicker({
   }, [effectiveLocal]);
 
   useEffect(() => {
-    const handleModelsCleared = () => {
-      loadLocalModels();
-      loadParakeetModels();
+    const refresh = (event: Event) => {
+      const change = (event as CustomEvent<LocalModelsChange>).detail;
+      // Each download hook already refreshes its family when the transfer settles.
+      if (change?.action === "download") return;
+      if (!change || change.modelType === "whisper") void loadLocalModels();
+      if (!change || change.modelType === "parakeet") void loadParakeetModels();
     };
-    window.addEventListener("openwhispr-models-cleared", handleModelsCleared);
-    return () => window.removeEventListener("openwhispr-models-cleared", handleModelsCleared);
+    window.addEventListener("openwhispr-models-cleared", refresh);
+    window.addEventListener(LOCAL_MODELS_CHANGED_EVENT, refresh);
+    return () => {
+      window.removeEventListener("openwhispr-models-cleared", refresh);
+      window.removeEventListener(LOCAL_MODELS_CHANGED_EVENT, refresh);
+    };
   }, [loadLocalModels, loadParakeetModels]);
 
   const readGpuStatus = useCallback(async () => {
@@ -1001,6 +1070,15 @@ export default function TranscriptionModelPicker({
       setGpuNeedsUpdate(!!status?.needsUpdate);
       // A failed attempt's error must not outlive the state it was about
       setGpuDownloadError(null);
+      // Clear a stale remove-failure notice if another tab re-enabled this pack
+      setGpuRemoveFailure((prev) =>
+        prev &&
+        backend &&
+        (backend === "cuda" ? "CUDA" : "Vulkan") === prev.backend &&
+        (status?.downloaded || status?.downloading)
+          ? null
+          : prev
+      );
       // A download is still running that no pending call here may report the
       // end of: one started before Settings was opened, or on another card
       if (status?.downloading) {
@@ -1042,6 +1120,11 @@ export default function TranscriptionModelPicker({
         setGpuDownloaded(status.downloaded);
         setGpuFailed(!!status.gpuFailed);
         setGpuNeedsUpdate(!!status.needsUpdate);
+        if (status.downloaded) {
+          setGpuRemoveFailure((prev) =>
+            prev && prev.backend === (gpuBackend === "cuda" ? "CUDA" : "Vulkan") ? null : prev
+          );
+        }
       } catch {}
     }, 1000);
     return () => clearInterval(id);
@@ -1096,8 +1179,10 @@ export default function TranscriptionModelPicker({
   }, [readGpuStatus]);
 
   const handleGpuDownload = async () => {
+    if (gpuDeletingRef.current) return;
     setGpuDownloading(true);
     setGpuDownloadError(null);
+    setGpuRemoveFailure(null);
     gpuDownloadCancelledRef.current = false;
     try {
       const result =
@@ -1120,23 +1205,42 @@ export default function TranscriptionModelPicker({
   };
 
   const handleGpuRetry = async () => {
+    if (gpuDeletingRef.current) return;
     setGpuFailed(false);
+    setGpuRemoveFailure(null);
     const result = await window.electronAPI?.whisperGpuRetry?.();
     setGpuActivating(!!result?.willRestart);
   };
 
   const handleGpuDelete = async () => {
-    const result =
-      gpuBackend === "cuda"
-        ? await window.electronAPI?.deleteCudaWhisperBinary?.()
-        : await window.electronAPI?.deleteVulkanWhisperBinary?.();
-    if (result?.success) {
-      setGpuDownloaded(false);
-      setGpuFailed(false);
-      setGpuNeedsUpdate(false);
-      setGpuDownloadError(null);
-      setGpuActivating(false);
-      setGpuActive(false);
+    if (gpuDeletingRef.current) return;
+    gpuDeletingRef.current = true;
+    setGpuDeleting(true);
+    setGpuRemoveFailure(null);
+    const removedBackendName = gpuBackendName;
+    try {
+      const result =
+        gpuBackend === "cuda"
+          ? await window.electronAPI?.deleteCudaWhisperBinary?.()
+          : await window.electronAPI?.deleteVulkanWhisperBinary?.();
+      const lockedPath = result?.error && result?.path ? result.path : null;
+      if (lockedPath) {
+        setGpuRemoveFailure({ backend: removedBackendName, path: lockedPath });
+      }
+      if (result?.success || lockedPath) {
+        setGpuDownloaded(false);
+        setGpuFailed(false);
+        setGpuFailReason(null);
+        setGpuNeedsUpdate(false);
+        setGpuDownloadError(null);
+        setGpuActivating(false);
+        setGpuActive(false);
+      }
+    } catch (error) {
+      logger.error("Failed to remove GPU pack", error);
+    } finally {
+      gpuDeletingRef.current = false;
+      setGpuDeleting(false);
     }
   };
 
@@ -1150,7 +1254,7 @@ export default function TranscriptionModelPicker({
   const {
     downloads: whisperDownloads,
     downloadModel,
-    deleteModel,
+    confirmDeleteModel,
     isDownloadingModel,
     cancelDownload,
     isCancellingModel,
@@ -1162,7 +1266,7 @@ export default function TranscriptionModelPicker({
   const {
     downloads: parakeetDownloads,
     downloadModel: downloadParakeetModel,
-    deleteModel: deleteParakeetModel,
+    confirmDeleteModel: confirmDeleteParakeetModel,
     isDownloadingModel: isDownloadingParakeetModel,
     cancelDownload: cancelParakeetDownload,
     isCancellingModel: isCancellingParakeetModel,
@@ -1281,23 +1385,11 @@ export default function TranscriptionModelPicker({
   ]);
 
   const handleDelete = useCallback(
-    (modelId: string) => {
-      showConfirmDialog({
-        title: t("transcription.deleteModel.title"),
-        description: t("transcription.deleteModel.description"),
-        onConfirm: async () => {
-          await deleteModel(modelId, async () => {
-            const result = await window.electronAPI?.listWhisperModels();
-            if (result?.success) {
-              setLocalModels(result.models);
-              validateAndSelectModel(result.models);
-            }
-          });
-        },
-        variant: "destructive",
-      });
-    },
-    [showConfirmDialog, deleteModel, validateAndSelectModel, t]
+    (modelType: "whisper" | "parakeet", modelId: string) =>
+      modelType === "whisper"
+        ? confirmDeleteModel(modelId, showConfirmDialog)
+        : confirmDeleteParakeetModel(modelId, showConfirmDialog),
+    [showConfirmDialog, confirmDeleteModel, confirmDeleteParakeetModel]
   );
 
   const currentCloudProvider = useMemo<TranscriptionProviderData | undefined>(
@@ -1313,6 +1405,7 @@ export default function TranscriptionModelPicker({
     groqApiKey: keyDraft.value("groqApiKey", groqApiKey),
     xaiApiKey: keyDraft.value("xaiApiKey", xaiApiKey),
     mistralApiKey: keyDraft.value("mistralApiKey", mistralApiKey),
+    sarvamApiKey: keyDraft.value("sarvamApiKey", sarvamApiKey),
     geminiApiKey: keyDraft.value("geminiApiKey", geminiApiKey),
     cortiClientId: keyDraft.value("cortiClientId", cortiClientId),
     cortiClientSecret: keyDraft.value("cortiClientSecret", cortiClientSecret),
@@ -1322,6 +1415,7 @@ export default function TranscriptionModelPicker({
     deepgramApiKey: keyDraft.value("deepgramApiKey", deepgramApiKey),
     assemblyaiApiKey: keyDraft.value("assemblyaiApiKey", assemblyaiApiKey),
     elevenlabsApiKey: keyDraft.value("elevenlabsApiKey", elevenlabsApiKey),
+    cohereApiKey: keyDraft.value("cohereApiKey", cohereApiKey),
     openrouterApiKey: keyDraft.value("openrouterApiKey", openrouterApiKey),
   };
   const customKey = keyDraft.value("customTranscriptionApiKey", customTranscriptionApiKey);
@@ -1330,6 +1424,7 @@ export default function TranscriptionModelPicker({
     groqApiKey: setGroqApiKey,
     xaiApiKey: setXaiApiKey,
     mistralApiKey: setMistralApiKey,
+    sarvamApiKey: setSarvamApiKey,
     geminiApiKey: setGeminiApiKey,
     cortiClientId: setCortiClientId,
     cortiClientSecret: setCortiClientSecret,
@@ -1339,6 +1434,7 @@ export default function TranscriptionModelPicker({
     deepgramApiKey: setDeepgramApiKey,
     assemblyaiApiKey: setAssemblyaiApiKey,
     elevenlabsApiKey: setElevenlabsApiKey,
+    cohereApiKey: setCohereApiKey,
     openrouterApiKey: setOpenrouterApiKey,
   };
 
@@ -1505,11 +1601,12 @@ export default function TranscriptionModelPicker({
   }, [effectiveLocal, whisperDownloads, parakeetDownloads]);
 
   const renderLocalModels = () => {
-    const modelsToRender =
+    const modelsToRender: LocalModel[] =
       localModels.length === 0
         ? Object.entries(WHISPER_MODEL_INFO).map(([modelId, info]) => ({
             model: modelId,
             downloaded: false,
+            success: false,
             size_mb: info.sizeMb,
           }))
         : localModels;
@@ -1519,7 +1616,7 @@ export default function TranscriptionModelPicker({
         {modelsToRender
           .filter(
             (model) =>
-              model.downloaded ||
+              hasModelFiles(model) ||
               isLocalModelAllowedByPolicy(policyState, "transcription", model.model)
           )
           .map((model) => {
@@ -1546,13 +1643,15 @@ export default function TranscriptionModelPicker({
                 policyBlocked={!isLocalModelAllowedByPolicy(policyState, "transcription", modelId)}
                 policyRefusal={localModelRowRefusal(policyState, "transcription")}
                 isDownloaded={model.downloaded ?? false}
+                filesPresent={hasModelFiles(model)}
+                unavailable={model.success === false}
                 isDownloading={isDownloadingModel(modelId)}
                 isCancelling={isCancellingModel(modelId)}
                 isInstalling={whisperDownloads[modelId]?.phase === "installing"}
                 recommended={info.recommended}
                 provider="whisper"
                 onSelect={() => handleWhisperModelSelect(modelId)}
-                onDelete={() => handleDelete(modelId)}
+                onDelete={() => handleDelete("whisper", modelId)}
                 onDownload={() =>
                   downloadModel(modelId, (downloadedId) => {
                     setLocalModels((prev) =>
@@ -1570,32 +1669,14 @@ export default function TranscriptionModelPicker({
     );
   };
 
-  const handleParakeetDelete = useCallback(
-    (modelId: string) => {
-      showConfirmDialog({
-        title: t("transcription.deleteModel.title"),
-        description: t("transcription.deleteModel.description"),
-        onConfirm: async () => {
-          await deleteParakeetModel(modelId, async () => {
-            const result = await window.electronAPI?.listParakeetModels();
-            if (result?.success) {
-              setParakeetModels(result.models);
-            }
-          });
-        },
-        variant: "destructive",
-      });
-    },
-    [showConfirmDialog, deleteParakeetModel, t]
-  );
-
   // Organization tabs share the sherpa-onnx inventory and installation backend.
   const renderParakeetModels = () => {
-    const modelsToRender = (
+    const modelsToRender: LocalModel[] = (
       parakeetModels.length === 0
         ? Object.entries(PARAKEET_MODEL_INFO).map(([modelId, info]) => ({
             model: modelId,
             downloaded: false,
+            success: false,
             size_mb: info.sizeMb,
           }))
         : parakeetModels
@@ -1606,7 +1687,7 @@ export default function TranscriptionModelPicker({
         {modelsToRender
           .filter(
             (model) =>
-              model.downloaded ||
+              hasModelFiles(model) ||
               isLocalModelAllowedByPolicy(policyState, "transcription", model.model)
           )
           .map((model) => {
@@ -1634,8 +1715,9 @@ export default function TranscriptionModelPicker({
                 }
                 policyBlocked={!isLocalModelAllowedByPolicy(policyState, "transcription", modelId)}
                 policyRefusal={localModelRowRefusal(policyState, "transcription")}
-                unavailable={parakeetCapability?.supported === false}
+                unavailable={model.success === false || parakeetCapability?.supported === false}
                 isDownloaded={model.downloaded ?? false}
+                filesPresent={hasModelFiles(model)}
                 isDownloading={isDownloadingParakeetModel(modelId)}
                 isCancelling={isCancellingParakeetModel(modelId)}
                 isInstalling={parakeetDownloads[modelId]?.phase === "installing"}
@@ -1643,7 +1725,7 @@ export default function TranscriptionModelPicker({
                 provider={getASRModelOrganization(modelId)}
                 modelCardUrl={info.modelCardUrl}
                 onSelect={() => handleParakeetModelSelect(modelId)}
-                onDelete={() => handleParakeetDelete(modelId)}
+                onDelete={() => handleDelete("parakeet", modelId)}
                 onDownload={() =>
                   downloadParakeetModel(modelId, (downloadedId) => {
                     setParakeetModels((prev) =>
@@ -1812,6 +1894,29 @@ export default function TranscriptionModelPicker({
                     );
                   })}
 
+                  {displayedCloudProvider === "sarvam" && (
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-foreground" htmlFor={sarvamModeId}>
+                        {t("transcription.sarvam.outputMode")}
+                      </label>
+                      <Select
+                        value={sarvamMode}
+                        onValueChange={(mode) => setSarvamMode(mode, transcriptionContext)}
+                      >
+                        <SelectTrigger className="h-8 text-sm" id={sarvamModeId}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {SARVAM_MODES.map((mode) => (
+                            <SelectItem key={mode} value={mode}>
+                              {t(`transcription.sarvam.${mode}`)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-foreground">
                       {t("common.model")}
@@ -1909,6 +2014,7 @@ export default function TranscriptionModelPicker({
                       actionLabel={t("gpu.retryActivation")}
                       onAction={handleGpuRetry}
                       onRemove={handleGpuDelete}
+                      disabled={gpuDeleting}
                     >
                       {gpuFailReason && (
                         <p
@@ -1916,6 +2022,11 @@ export default function TranscriptionModelPicker({
                           className="mt-1 wrap-break-word font-mono text-[11px] leading-snug text-muted-foreground"
                         >
                           {gpuFailReason}
+                        </p>
+                      )}
+                      {isGpuLaunchBlockedByWindows(gpuFailReason, getCachedPlatform()) && (
+                        <p className="mt-1 text-xs leading-snug text-muted-foreground">
+                          {t("gpu.blockedByWindows")}
                         </p>
                       )}
                     </GpuWarningRow>
@@ -1947,6 +2058,7 @@ export default function TranscriptionModelPicker({
                       </div>
                       <Button
                         onClick={handleGpuDelete}
+                        disabled={gpuDeleting}
                         size="sm"
                         variant="ghost"
                         className="h-6 px-2 text-xs text-muted-foreground hover:text-destructive"
@@ -1962,6 +2074,7 @@ export default function TranscriptionModelPicker({
                     actionLabel={t("gpu.redownloadButton")}
                     onAction={handleGpuDownload}
                     onRemove={handleGpuDelete}
+                    disabled={gpuDeleting}
                   />
                 ) : (
                   <div className="flex items-start gap-2.5">
@@ -1976,6 +2089,7 @@ export default function TranscriptionModelPicker({
                       <div className="flex items-center gap-2 mt-1.5">
                         <Button
                           onClick={handleGpuDownload}
+                          disabled={gpuDeleting}
                           size="sm"
                           variant="default"
                           className="h-6 px-2.5 text-xs"
@@ -1998,6 +2112,20 @@ export default function TranscriptionModelPicker({
                     {gpuDownloadError && ` ${gpuDownloadError}`}
                   </p>
                 )}
+                {gpuRemoveFailureBody && (
+                  <div className="mt-2 text-xs leading-snug text-destructive">
+                    {gpuRemoveFailureBody}
+                  </div>
+                )}
+              </div>
+            )}
+
+          {internalLocalProvider === "whisper" &&
+            !gpuDownloading &&
+            (gpuDismissed || !gpuBackend) &&
+            gpuRemoveFailureBody && (
+              <div className="rounded-md border border-border bg-surface-1 p-2.5 text-xs leading-snug text-destructive">
+                {gpuRemoveFailureBody}
               </div>
             )}
 

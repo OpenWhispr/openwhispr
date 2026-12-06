@@ -1,4 +1,8 @@
-import { isTermLikeSharedWord, selectSharedHintWords } from '../sharedDictionaryHints';
+import {
+  isMovedToSharedList,
+  isTermLikeSharedWord,
+  selectSharedHintWords,
+} from '../sharedDictionaryHints';
 import type { SharedDictionaryState } from '@/sync/sharedDictionaryState';
 
 const scope = (spaceId: string | null): SharedDictionaryState['scopes'][number] => ({
@@ -232,5 +236,18 @@ describe('selectSharedHintWords', () => {
         }),
       ),
     ).toEqual({ space: [], workspace: ['St. Louis'] });
+  });
+});
+
+describe('isMovedToSharedList', () => {
+  const applying = new Set(['openwhispr']);
+
+  it('is true for a shared personal word whose shared copy applies, in any spelling', () => {
+    expect(isMovedToSharedList({ word: ' OpenWhispr ', sharedAt: 1 }, applying)).toBe(true);
+  });
+
+  it('is false for a word never shared, or one whose shared copy no longer applies', () => {
+    expect(isMovedToSharedList({ word: 'OpenWhispr', sharedAt: null }, applying)).toBe(false);
+    expect(isMovedToSharedList({ word: 'Figma', sharedAt: 1 }, applying)).toBe(false);
   });
 });

@@ -47,6 +47,29 @@ export function BillingRow({ children }: { children: ReactNode }): ReactElement 
   );
 }
 
+export function BillingBadge({
+  label,
+  tone,
+  className,
+}: {
+  label: string;
+  tone: BillingTone;
+  className?: string;
+}): ReactElement {
+  return (
+    <span
+      dir="auto"
+      className={cn(
+        "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium",
+        badgeToneClass(tone),
+        className
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
 export function PlanName({
   icon: Icon,
   name,
@@ -62,17 +85,7 @@ export function PlanName({
       <span dir="auto" className="truncate text-base font-medium text-foreground">
         {name}
       </span>
-      {badge && (
-        <span
-          dir="auto"
-          className={cn(
-            "ms-1.5 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium",
-            badgeToneClass(badge.tone)
-          )}
-        >
-          {badge.label}
-        </span>
-      )}
+      {badge && <BillingBadge label={badge.label} tone={badge.tone} className="ms-1.5" />}
     </div>
   );
 }
@@ -236,10 +249,10 @@ export function PillButton({
       disabled={disabled || busy}
       aria-busy={busy || undefined}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-60",
+        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-medium outline-none transition-[opacity,background-color,color] focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-60",
         variant === "primary"
-          ? "bg-primary px-3.5 py-2 text-primary-foreground"
-          : "bg-surface-3 px-4 py-2 text-muted-foreground",
+          ? "bg-primary px-3.5 py-2 text-primary-foreground enabled:hover:bg-primary/90"
+          : "bg-surface-3 px-4 py-2 text-muted-foreground enabled:hover:text-foreground",
         className
       )}
     >

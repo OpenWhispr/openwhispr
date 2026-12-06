@@ -54,6 +54,12 @@
       "speakerDetection": {
         "title": "Sprecher erkennen und beschriften",
         "description": "Wenn deaktiviert, zeigen Transkripte „Du“ und „Andere“"
+      },
+      "micChannel": {
+        "title": "Mikrofonkanal",
+        "description": "Der Eingang des Audio-Interfaces, an dem Ihr Mikrofon angeschlossen ist. Wählen Sie Eingang 2, wenn die Notizaufnahme von einem Mikrofon am zweiten Eingang nichts hört.",
+        "input1": "Eingang 1",
+        "input2": "Eingang 2"
       }
     }
   },
@@ -74,6 +80,7 @@
     "settings": "Einstellungen …",
     "help": "Hilfe",
     "learnMore": "Mehr erfahren",
+    "sendFeedback": "Feedback senden …",
     "file": "Datei",
     "closeWindow": "Fenster schließen"
   },
@@ -127,6 +134,7 @@
       "holdNeedsReleaseKey": "Halten zum Sprechen braucht eine Taste, deren Loslassen macOS erkennt: Globe, eine rechte Taste wie Rechte Option oder ein Kürzel mit Modifikator. Tippen funktioniert mit jeder Taste.",
       "holdNeedsRegularKey": "Um Halten zu nutzen, fügen Sie dem Kürzel eine normale Taste hinzu, z. B. Control+Alt+Space. Ihr Desktop kann das Halten reiner Modifikatortasten nicht melden.",
       "holdNeedsGnomePortal": "Um Halten zu nutzen, braucht GNOME das Portal für globale Tastenkürzel, das ab GNOME 48 enthalten ist. Tippen funktioniert auch ohne.",
+      "holdKeyNotRecognized": "Um Halten zu nutzen, wählen Sie ein anderes Tastenkürzel: Der Tasten-Listener von OpenWhispr erkennt eine Taste in \"{{hotkey}}\" nicht. Tippen funktioniert damit.",
       "registrationFailed": "\"{{hotkey}}\" konnte nicht registriert werden. Möglicherweise wird es von einer anderen Anwendung verwendet.",
       "windowsKeyListenerMissing": "\"{{hotkey}}\" benötigt den Windows-Tasten-Listener, der in dieser Installation fehlt. Wählen Sie ein Tastenkürzel mit einer normalen Taste.",
       "updateFailedCheckFormat": "Hotkey konnte nicht auf \"{{hotkey}}\" aktualisiert werden. Prüfen Sie, ob das Format gültig ist.",
@@ -144,18 +152,25 @@
   },
   "upgradePrompt": {
     "paymentFailed": "Ihre Zahlung konnte nicht verarbeitet werden",
-    "weeklyLimit": "Sie haben Ihr wöchentliches Cloud-Limit erreicht",
+    "weeklyLimit": "Sie haben die kostenlosen Wörter dieser Woche aufgebraucht",
     "pastDueDescription": "Sie sind vorerst im kostenlosen Tarif – keine Sorge, Sie haben weiterhin {{limit}} Wörter pro Woche.\nAktualisieren Sie Ihre Zahlungsmethode, um wieder unbegrenztes Pro zu erhalten.",
-    "limitDescription": "{{used}} von {{limit}} Wörtern verwendet.\nIhre Transkription wurde gespeichert und eingefügt.",
+    "limitDescription": "Ihr letztes Diktat wurde gespeichert und eingefügt. Upgraden Sie, um weiter in der Cloud zu diktieren.",
     "updatePayment": "Zahlungsmethode aktualisieren",
-    "updatePaymentDescription": "Zurück zu unbegrenzten Pro-Transkriptionen.",
     "upgradeToPro": "Auf Pro upgraden",
-    "upgradeDescription": "Unbegrenzte Transkriptionen ab $8/Monat.",
-    "useApiKey": "Eigenen API-Schlüssel verwenden",
-    "useApiKeyDescription": "Verwenden Sie Ihren eigenen Schlüssel für unbegrenzte Nutzung.",
-    "switchToLocal": "Zu lokal wechseln",
-    "switchToLocalDescription": "Offline-Transkription. Keine Limits.",
-    "rollingWeeklyLimit": "Rollierendes Wochenlimit"
+    "rollingWeeklyLimit": "Rollierendes Wochenlimit",
+    "notNow": "Nicht jetzt",
+    "twoMonthsFree": "2 Monate gratis",
+    "plans": {
+      "pro": "Unbegrenztes Cloud-Diktat, 20 Stunden Cloud-Besprechungen pro Monat",
+      "business": "Unbegrenzte Besprechungstranskription, Workspace-Rollen und Prioritäts-Support"
+    },
+    "summary": {
+      "fullYear": "{{plan}}, 12 Monate zu je {{price}}",
+      "dueToday": "Heute fällig"
+    },
+    "renewsYearly": "Verlängert sich jährlich. Jederzeit kündbar. Die Zahlung öffnet sich in Ihrem Browser.",
+    "renewsMonthly": "Verlängert sich monatlich. Jederzeit kündbar. Die Zahlung öffnet sich in Ihrem Browser.",
+    "businessNote": "Business wird pro Platz für Ihren Workspace abgerechnet. Sie richten es unter {{section}} ein."
   },
   "windowControls": {
     "minimize": "Minimieren",
@@ -164,7 +179,8 @@
     "close": "Schließen"
   },
   "windows": {
-    "pttUnavailable": "Der OpenWhispr-Tasten-Listener ist nicht verfügbar."
+    "pttUnavailable": "Der OpenWhispr-Tasten-Listener ist nicht verfügbar.",
+    "listenerBlocked": "Windows hat den OpenWhispr-Tasten-Listener blockiert, was Antivirensoftware tun kann. Bis du OpenWhispr neu startest, nutzt das Diktieren \"{{hotkey}}\" im Modus Tippen; Halten und Tastenkombinationen nur aus Modifikatortasten sind deaktiviert."
   },
   "common": {
     "continue": "Weiter",
@@ -414,6 +430,8 @@
           "endpointNotFound": "Der Endpoint stellt keine OpenAI-kompatible Modellliste bereit.",
           "transcriptionEndpointNotFound": "Unter dieser Adresse werden keine Transkriptionen angenommen.",
           "modelNotFound": "Das ausgewählte Modell ist bei diesem Anbieter nicht verfügbar.",
+          "sarvamSeatBudgetExhausted": "Das Ausgabenlimit für deinen Sarvam-AI-Zugang ist erreicht. Erhöhe das Limit, um fortzufahren.",
+          "sarvamNoCredits": "Dein Sarvam-AI-Konto hat kein Guthaben mehr. Lade Guthaben auf, um fortzufahren.",
           "providerStatus": "Der Anbieter hat den Status {{status}} zurückgegeben.",
           "timeout": "Der Verbindungstest hat das Zeitlimit überschritten.",
           "network": "Der Anbieter ist nicht erreichbar.",
@@ -464,6 +482,7 @@
         "line": {
           "requiredByOrganization": "Von Ihrer Organisation vorgeschrieben",
           "organizationModelsUnrunnable": "Keines der von Ihrer Organisation freigegebenen Modelle läuft auf diesem Computer",
+          "languageNotLocal": "Whisper transkribiert {{languages}} nicht und erkennt die Sprache daher selbst. Cloud-Anbieter wie Sarvam AI decken mehr Sprachen ab.",
           "offToFit": "Aus, damit es in den freien Speicherplatz dieses Computers passt",
           "failed": "Download fehlgeschlagen. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut"
         },
@@ -687,7 +706,7 @@
     },
     "limit": {
       "weeklyTitle": "Wöchentliches Cloud-Limit erreicht",
-      "weeklyDescription": "Ihr Limit setzt sich rollierend zurück. Upgraden Sie auf Pro oder nutzen Sie Ihren eigenen API-Schlüssel für unbegrenzte Nutzung."
+      "weeklyDescription": "Ihr Limit setzt sich rollierend zurück. Upgraden Sie auf Pro für unbegrenzte Nutzung."
     },
     "accessibilityMissing": {
       "title": "Bedienungshilfen-Berechtigungen benötigt",
@@ -952,7 +971,9 @@
     "modelCard": "Modellkarte",
     "deleteModel": {
       "title": "Modell löschen",
-      "description": "Möchten Sie dieses Modell wirklich löschen? Sie müssen es erneut herunterladen, wenn Sie es wieder verwenden möchten."
+      "description": "Möchten Sie dieses Modell wirklich löschen? Sie müssen es erneut herunterladen, wenn Sie es wieder verwenden möchten.",
+      "recordingInProgress": "Beende die Aufnahme, bevor du das verwendete Modell löschst.",
+      "usedByNoteRecording": "Die Notizaufnahme verwendet {{model}}. Wenn Sie das Modell löschen, wählen Sie vor Ihrer nächsten Aufnahme eine andere Transkriptionsoption."
     },
     "parakeet": {
       "multilingual": "25 Sprachen",
@@ -985,6 +1006,14 @@
       "transportNote": "Tinfoil streamt mit Voxtral Mini 4B und verarbeitet Batches mit Voxtral Small 24B.",
       "docsLink": "Zur Dokumentation"
     },
+    "sarvam": {
+      "outputMode": "Ausgabemodus",
+      "codemix": "Gemischte Sprachen (englische Wörter in lateinischer Schrift)",
+      "transcribe": "In der gesprochenen Sprache transkribieren",
+      "verbatim": "Wortgetreu transkribieren",
+      "translate": "Ins Englische übersetzen",
+      "translit": "In lateinische Schrift übertragen"
+    },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr sendet geeignete Wörter aus deinem Wörterbuch an ElevenLabs. Wenn solche Wörter mitgesendet werden, berechnet ElevenLabs 20 % mehr."
     }
@@ -998,16 +1027,22 @@
         "offline": "Sie sind offline",
         "agentUnavailable": "Assistent nicht verfügbar",
         "screenContextSkipped": "Bildschirmkontext übersprungen",
-        "cloudLimitReached": "Wöchentliches Cloud-Limit erreicht",
         "providerRateLimited": "Anbieter-Ratenlimit erreicht",
-        "outOfCredits": "Guthaben aufgebraucht"
+        "outOfCredits": "Guthaben aufgebraucht",
+        "micPermissionDenied": "Mikrofonzugriff verweigert",
+        "micNotFound": "Kein Mikrofon gefunden",
+        "micInUse": "Mikrofon wird verwendet",
+        "micMuted": "Mikrofon stummgeschaltet"
       },
       "fallback": {
         "title": "Fallback-Modus",
         "description": "Lokales Whisper ist fehlgeschlagen. Stattdessen wurde die OpenAI API verwendet."
       },
       "errorActions": {
-        "viewTranscript": "Transkript anzeigen"
+        "viewTranscript": "Transkript anzeigen",
+        "openSoundSettings": "Soundeinstellungen",
+        "soundSettingsFailed": "Öffnen fehlgeschlagen",
+        "upgrade": "Upgrade"
       },
       "noAudio": {
         "title": "Das haben wir nicht verstanden",
@@ -1017,6 +1052,16 @@
         "title": "Befehl nicht beantwortet",
         "description": "Das Konto hat gewechselt, bevor er fertig war. Seine Transkription steht im Verlauf des Kontos, unter dem du ihn gesprochen hast.",
         "descriptionNotSaved": "Das Konto hat gewechselt, bevor er fertig war. Sprich ihn erneut, um jetzt zu fragen."
+      },
+      "commandWorkspaceChanged": {
+        "title": "Befehl nicht beantwortet",
+        "description": "Dein Konto oder Workspace hat gewechselt, bevor der Assistent antworten konnte. Sprich ihn erneut, um jetzt zu fragen."
+      },
+      "workspaceChanged": {
+        "title": "Diktat beendet",
+        "description": "Dein Konto oder Workspace hat gewechselt, während du diktiert hast.",
+        "descriptionSaved": "Dein Konto oder Workspace hat gewechselt, während du diktiert hast. Die Transkription steht in deinem Verlauf.",
+        "descriptionAudioSaved": "Dein Konto oder Workspace hat gewechselt, während du diktiert hast. Deine Aufnahme wurde im Verlauf gespeichert, damit du es erneut versuchen kannst."
       },
       "micDisconnected": {
         "title": "Mikrofon getrennt",
@@ -1035,6 +1080,7 @@
         "sessionExpired": "Deine OpenWhispr-Cloud-Sitzung ist nicht verfügbar. Bitte melde dich erneut über die Einstellungen an.",
         "offline": "Du bist offline. Die Cloud-Transkription benötigt eine Internetverbindung.",
         "dailyLimitReached": "Du hast dein heutiges Transkriptionslimit erreicht. Versuch es morgen erneut oder upgrade deinen Plan.",
+        "cloudLimitReachedSaved": "Ihre Aufnahme ist im Verlauf gespeichert. Upgraden Sie, um sie zu transkribieren.",
         "providerRateLimited": "Dein Transkriptionsanbieter hat die Anfrage begrenzt. Warte kurz und versuch es erneut.",
         "openRouterOutOfCredits": "Dein OpenRouter-Konto hat kein Guthaben mehr. Lade es auf openrouter.ai auf und versuch es dann erneut.",
         "chunkLoss": "Ein Netzwerkproblem hat zu viel von der Aufnahme verloren. Transkribieren Sie sie über den Verlauf erneut.",
@@ -1051,7 +1097,12 @@
         "providerKeyMissing": "Für Ihren Transkriptionsanbieter ist kein API-Schlüssel hinterlegt. Fügen Sie ihn unter Einstellungen → Spracherkennung hinzu.",
         "cleanupTruncated": "Dem KI-Modell ging der Platz aus, bevor es dein Diktat fertig bereinigt hatte.",
         "cleanupDuplicated": "Die KI-Bereinigung hat das Transkript wiederholt. Der Originaltext wurde beibehalten.",
-        "cleanupEmptyReply": "Das KI-Modell lieferte eine leere Antwort statt des bereinigten Diktats."
+        "cleanupEmptyReply": "Das KI-Modell lieferte eine leere Antwort statt des bereinigten Diktats.",
+        "micPermissionDenied": "Bitte erlauben Sie den Mikrofonzugriff in Ihren Systemeinstellungen und versuchen Sie es erneut.",
+        "micNotFound": "Es wurde kein Mikrofon erkannt. Bitte schließen Sie ein Mikrofon an und versuchen Sie es erneut.",
+        "micInUse": "Das Mikrofon wird von einer anderen Anwendung verwendet. Bitte schließen Sie andere Apps und versuchen Sie es erneut.",
+        "micInUseWindows": "Schließen Sie die App, die das Mikrofon verwendet, und versuchen Sie es erneut. Um exklusiven Zugriff zu verhindern, öffnen Sie Einstellungen → System → Sound → Weitere Soundeinstellungen (unter Windows 10 Sound-Systemsteuerung) → Aufnahme. Deaktivieren Sie unter Eigenschaften Ihres Mikrofons → Erweitert die Option „Anwendungen haben alleinige Kontrolle über das Gerät“. Übernehmen Sie die Änderung, schließen Sie das Soundfenster und wechseln Sie vor dem erneuten Versuch zurück ins Textfeld.",
+        "micMuted": "Ihre Mikrofone blieben stummgeschaltet und haben keinen Ton geliefert. Bitte überprüfen Sie Ihre Soundeingabe-Einstellungen und versuchen Sie es erneut."
       },
       "translationFallback": {
         "unreachableTitle": "Übersetzung nicht verfügbar",
@@ -1355,7 +1406,7 @@
     "openSettings": "Systemeinstellungen öffnen",
     "connectCalendar": "Kalender verbinden",
     "connectCalendarDescription": "Sieh deine Meetings und tritt ihnen bei, ohne OpenWhispr zu verlassen.",
-    "connectCalendarButton": "Kalender verbinden"
+    "finishInBrowser": "Schließe die Verbindung im Browser ab…"
   },
   "cleanupPrompt": "Textbereinigung",
   "developerSection": {
@@ -1647,7 +1698,7 @@
       "reset": "Zurücksetzen",
       "save": "Speichern"
     },
-    "defaultTestInput": "Hey Whispr, wie ist das Wetter heute?",
+    "defaultTestInput": "ähm lass uns morgen um halb vier treffen um das Budget zu besprechen",
     "dialogs": {
       "reset": {
         "description": "Der Prompt wurde auf den Standardwert zurückgesetzt.",
@@ -1659,10 +1710,8 @@
       }
     },
     "edit": {
-      "agentNameLabel": "Assistent-Name:",
       "cautionLabel": "Vorsicht",
       "cautionTextPrefix": "Änderungen an diesem Prompt können die Transkriptionsqualität beeinträchtigen.",
-      "cautionTextSuffix": "Behalten Sie den Platzhalter {{agentName}} bei, um die Assistent-Erkennung zu gewährleisten.",
       "placeholder": "Geben Sie Ihren benutzerdefinierten System-Prompt ein..."
     },
     "tabs": {
@@ -1671,7 +1720,6 @@
       "view": "Ansicht"
     },
     "test": {
-      "addressHint": "Versuchen Sie, '{{agentName}}' anzusprechen, um den Anweisungsmodus zu testen",
       "aiModels": "KI-Modelle",
       "baseUrlMissing": "{{provider}} Basis-URL fehlt. Fügen Sie sie in den KI-Modelle-Einstellungen hinzu.",
       "cleanup": "Textbereinigung",
@@ -1766,6 +1814,10 @@
       "system": {
         "description": "Updates, Speicher & Entwicklertools",
         "label": "System"
+      },
+      "help": {
+        "label": "Hilfe holen",
+        "description": "Ein Problem melden, eine Idee vorschlagen oder eine Antwort finden."
       }
     },
     "title": "Einstellungen"
@@ -2582,27 +2634,6 @@
         }
       }
     },
-    "agentConfig": {
-      "agentName": "Assistent-Name",
-      "description": "Benennen Sie Ihren KI-Assistenten, damit Sie ihn beim Diktieren direkt ansprechen können",
-      "dialogs": {
-        "updatedDescription": "Ihr Assistent heißt jetzt '{{name}}'. Sprechen Sie ihn an, indem Sie 'Hey {{name}}' gefolgt von Ihren Anweisungen sagen.",
-        "updatedTitle": "Assistent-Name aktualisiert"
-      },
-      "examplesTitle": "Beispiele",
-      "helper": "Wählen Sie etwas Kurzes und Natürliches zum Aussprechen",
-      "howItWorksDescription": "Wenn Sie 'Hey {{agentName}}' gefolgt von einer Anweisung sagen, wird markierter Text sicher durch das Ergebnis ersetzt. Andere Anfragen öffnen sich im Assistentenfenster.",
-      "howItWorksTitle": "So funktioniert es",
-      "instructionMode": "Anweisung",
-      "placeholder": "z. B. Jarvis, Nova, Atlas...",
-      "save": "Speichern",
-      "title": "Sprachassistent",
-      "examples": {
-        "formalEmail": "Hey {{agentName}}, schreibe eine formelle E-Mail zum Thema Budget",
-        "professional": "Text markieren, dann sagen: Hey {{agentName}}, mach das professioneller",
-        "bulletPoints": "Hey {{agentName}}, wandle das in Stichpunkte um"
-      }
-    },
     "aiModels": {
       "customSetup": "Benutzerdefinierte Einrichtung",
       "customSetupDescription": "Verwenden Sie Ihren eigenen Anbieter und API-Schlüssel.",
@@ -2723,7 +2754,6 @@
       "clearDictionaryTitle": "Wörterbuch löschen?",
       "clearDictionaryDescription": "Dadurch werden alle Wörter aus Ihrem benutzerdefinierten Wörterbuch entfernt. Diese Aktion kann nicht rückgängig gemacht werden.",
       "clearAll": "Alles löschen",
-      "agentNameAutoManaged": "Automatisch verwaltet — synchronisiert mit dem Assistentennamen",
       "removeWord": "Wort entfernen",
       "noWords": "Noch keine Wörter",
       "wordsAppearHere": "Hinzugefügte Wörter erscheinen hier",
@@ -2755,6 +2785,9 @@
       },
       "hotkey": {
         "activationMode": "Aktivierungsmodus",
+        "gnomeHoldReleaseHint": "Wenn die Aufnahme beim Loslassen nicht stoppt, lassen Sie {{key}} vor den anderen Tasten los.",
+        "gnomeHoldSetupTitle": "Die Aufnahme kann in jeder Tastenreihenfolge enden",
+        "gnomeHoldSetupDescription": "Mit Zugriff auf die Tastatureingabegeräte stoppt die Aufnahme, egal welche Taste Sie zuerst loslassen.",
         "description": "Die Tastenkombination, die das Sprachdiktat startet und stoppt",
         "resetToDefault": "Auf {{hotkey}} zurücksetzen",
         "title": "Diktat-Hotkey",
@@ -3113,6 +3146,7 @@
         "modelsReady": "Modelle bereit",
         "deleteModels": "Modelle löschen"
       },
+      "fourierEnglishPilot": "Transkribiert nach dem Ende der Aufnahme, wenn Englisch ausgewählt und das Wörterbuch leer ist.",
       "transcriptionPreview": "Live-Transkriptionsvorschau",
       "transcriptionPreviewDescription": "Transkription vor der Bereinigung in einem Fenster anzeigen",
       "aec": {
@@ -3278,7 +3312,8 @@
         "pro": {
           "includes": "Alles aus Free, plus",
           "features": {
-            "unlimitedCloud": "Unbegrenzte Cloud-Transkription",
+            "unlimitedCloud": "Unbegrenztes Cloud-Diktat",
+            "meetingHours": "20 Stunden Cloud-Besprechungen pro Monat",
             "syncDevices": "Geräteübergreifende Synchronisierung",
             "publicLinks": "Öffentliche Links für Notizen",
             "apiMcp": "Persönlicher API- und MCP-Zugang",
@@ -3288,6 +3323,7 @@
         "business": {
           "includes": "Alles aus Pro, plus",
           "features": {
+            "unlimitedMeetings": "Unbegrenzte Cloud-Transkription von Besprechungen",
             "workspaceRoles": "Workspace-Rollen und Mitglieder",
             "assistantMode": "Assistentenmodus",
             "chatOverData": "Chat über Ihre Daten",
@@ -3333,7 +3369,13 @@
           "wordsValue": "{{used}} / {{limit}} Wörter",
           "wordsLeft": "Noch {{remaining}} Wörter in den letzten 7 Tagen",
           "rolling": "Zählt die letzten 7 Tage. Lokale Modelle und eigene API-Schlüssel sind unbegrenzt.",
-          "limitReached": "Limit erreicht. Lokale Modelle und eigene API-Schlüssel funktionieren weiterhin."
+          "limitReached": "Limit erreicht.",
+          "cloudDictation": "Cloud-Diktat",
+          "cloudMeetings": "Cloud-Transkription von Besprechungen",
+          "meetingHoursValue": "{{used}} / {{limit}} Std.",
+          "meetingHoursMonthly": "Wird am {{date}} zurückgesetzt. Lokale Modelle und eigene API-Schlüssel sind unbegrenzt.",
+          "meetingHoursAlmost": "Fast am Limit für diesen Monat.",
+          "meetingHoursReached": "Limit bis {{date}} erreicht."
         },
         "stores": {
           "appStore": "App Store",
@@ -3418,7 +3460,7 @@
           },
           "weeklyLimit": {
             "title": "Wochenlimit erreicht",
-            "body": "Cloud-Transkription ist wieder verfügbar, sobald Wörter älter als 7 Tage herausfallen. Lokale Modelle und eigene API-Schlüssel funktionieren weiterhin."
+            "body": "Cloud-Transkription ist wieder verfügbar, sobald Wörter älter als 7 Tage herausfallen."
           }
         },
         "details": {
@@ -3579,11 +3621,15 @@
         "openai_whisper_1": "Originales Whisper-Modell",
         "groq_whisper_large_v3": "Hochpräzise Spracherkennung",
         "groq_whisper_large_v3_turbo": "216x Echtzeitgeschwindigkeit",
+        "sarvam_v4": "22 indische Sprachen, weltweites Englisch und Wörterbuchhinweise",
+        "sarvam_v3": "22 indische Sprachen und indisches Englisch",
         "mistral_voxtral_mini_latest": "Schnelle mehrsprachige Transkription",
         "gemini_3_5_transcribe": "Googles Gemini-Spracherkennung",
         "elevenlabs_scribe_v3": "Präziseste mehrsprachige Transkription",
         "elevenlabs_scribe_v2": "Präzise mehrsprachige Transkription",
         "elevenlabs_scribe_v3_live": "Live-Transkription für Notizaufnahmen",
+        "cohere_transcribe_2_0": "Hochpräzise mehrsprachige Transkription (14 Sprachen, automatische Erkennung)",
+        "cohere_transcribe_2_0_nano": "Schnelle, schlanke mehrsprachige Transkription (14 Sprachen, automatische Erkennung)",
         "gemini_3_5_transcribe_live": "Spracherkennung per Echtzeit-Streaming",
         "corti_transcribe": "Medizinische Transkription in klinischer Qualität",
         "xai_grok_stt": "Hochpräzise Spracherkennung von xAI",
@@ -3751,6 +3797,8 @@
     "currentStreak": "Aktuelle Serie",
     "wordsPerMinute": "Wörter pro Minute",
     "dictations": "Diktate",
+    "timeSaved": "Gesparte Zeit",
+    "timeSavedDetail": "ggü. Tippen mit {{wpm}} WPM",
     "allTime": "Gesamt",
     "days_one": "{{count}} Tag",
     "days_other": "{{count}} Tage",
@@ -3832,8 +3880,16 @@
       "disabled": "Bestenliste ist deaktiviert",
       "leave": "Bestenlisten verlassen",
       "leavePending": "Sobald Sie wieder online sind, schließen wir den Austritt aus den Bestenlisten ab.",
-      "allTime": "Gesamt",
-      "thisWeek": "Diese Woche",
+      "choosePeriod": "Zeitraum wählen",
+      "ranges": {
+        "today": "Heute",
+        "last_7_days": "Letzte 7 Tage",
+        "last_4_weeks": "Letzte 4 Wochen",
+        "last_6_months": "Letzte 6 Monate",
+        "month_to_date": "Monat bis heute",
+        "quarter_to_date": "Quartal bis heute",
+        "all": "Gesamt"
+      },
       "wpmValue": "{{count}} WPM",
       "dayValue_one": "{{count}} Tag",
       "dayValue_other": "{{count}} Tage",
@@ -3877,9 +3933,9 @@
     "dictionary": "Wörterbuch",
     "referral": "Gratis-Monat erhalten",
     "settings": "Einstellungen",
-    "support": "Support",
+    "getHelp": "Hilfe",
     "limitReached": "Wöchentliches Cloud-Limit erreicht",
-    "limitReachedDescription": "Upgraden Sie auf Pro oder nutzen Sie Ihren eigenen API-Schlüssel für unbegrenzte Nutzung.",
+    "limitReachedDescription": "Upgraden Sie auf Pro für unbegrenzte Nutzung.",
     "viewPlans": "Tarife ansehen",
     "upgradeTitle": "Auf Pro upgraden",
     "upgradeDescription": "Unbegrenzte, genauere und schnellere Transkription.",
@@ -3887,6 +3943,13 @@
     "upgradeZeroRetention": "Keine Datenaufbewahrung",
     "upgradeEnterpriseSecurity": "Enterprise-Sicherheit SOC 2 Type II, HIPAA, ISO27001",
     "learnMore": "Mehr erfahren",
+    "githubStar": {
+      "title": "OpenWhispr ist Open Source",
+      "body": "Wenn es Ihnen Zeit spart, hilft ein Stern auf GitHub, dass mehr Menschen es finden.",
+      "localTitle": "Ihre Stimme bleibt auf diesem Gerät",
+      "localBody": "OpenWhispr ist Open Source. Ein Stern auf GitHub hilft, dass mehr Menschen es finden.",
+      "action": "Auf GitHub markieren"
+    },
     "integrations": "Integrationen",
     "defaultUser": "Benutzer",
     "accountMenu": "Konto: {{name}}",
@@ -4479,6 +4542,9 @@
       "transcriptEmptyTitle": "Noch kein Transkript",
       "transcriptEmptyDescription": "Starte eine Aufnahme, und alles Gesagte erscheint hier.",
       "startRecording": "Aufnahme starten",
+      "retryingConnection": "Verbindung wird erneut aufgebaut, um die Transkription zu starten…",
+      "connectionStartFailed": "Die Transkription konnte nicht starten. Prüfe deine Verbindung und versuche es erneut.",
+      "retryConnection": "Erneut verbinden",
       "generateSummary": "KI-Zusammenfassung erstellen",
       "generateWithTemplate": "Mit {{template}} erstellen",
       "startWriting": "Schreibe los...",
@@ -4751,6 +4817,21 @@
       "disabledByOrg": "Das Hochladen von Audiodateien wurde von Ihrer Organisation deaktiviert."
     },
     "meeting": {
+      "modelRecovery": {
+        "title": "Transkription für diese Notiz auswählen",
+        "missing": "{{model}} ist nicht mehr installiert. Die Aufnahme wurde noch nicht gestartet.",
+        "availableAgain": "{{model}} ist wieder verfügbar. Die Aufnahme wurde noch nicht gestartet.",
+        "inventoryError": "Die installierten Modelle konnten nicht überprüft werden. Die Aufnahme wurde noch nicht gestartet.",
+        "installedModels": "Installierte Modelle",
+        "languages": "Unterstützte Sprachen: {{total}}",
+        "recordWith": "Mit {{model}} aufnehmen",
+        "dictation": "Bereits installiert und für das Diktat im Einsatz. Dieses Modell wird für Ihre Notizaufnahmen verwendet.",
+        "local": "Bereits installiert. Dieses Modell wird für Ihre Notizaufnahmen verwendet.",
+        "cloud": "Cloud für diese Aufnahme verwenden",
+        "cloudDisclosure": "Das Audio dieser Aufnahme wird zur Transkription an OpenWhispr gesendet.",
+        "download": "Lokales Modell herunterladen",
+        "choose": "Transkription auswählen"
+      },
       "title": "Besprechungsnotizen",
       "description": "Transkriptionen und strukturierte Zusammenfassungen",
       "back": "Zurück",
@@ -4763,6 +4844,12 @@
       "systemAudioSilent": {
         "title": "Noch kein Meeting-Ton erkannt",
         "description": "Bisher hat nur Ihr Mikrofon Ton aufgenommen. Sie sind in einem Videoanruf? Prüfen Sie, ob der Meeting-Ton auf diesem Computer wiedergegeben wird und nicht stummgeschaltet ist. Sie nehmen vor Ort auf? Dann können Sie diesen Hinweis ignorieren – Ihr Mikrofon nimmt den Raum auf."
+      },
+      "micInput2": {
+        "title": "Ihr Mikrofon ist möglicherweise an Eingang 2",
+        "description": "Eingang 1 ist stumm, während Eingang 2 Sprache aufnimmt. Notizaufnahme auf Eingang 2 umstellen?",
+        "switch": "Eingang 2 nutzen",
+        "keep": "Eingang 1 behalten"
       },
       "systemAudioInterrupted": {
         "title": "Meeting-Ton unterbrochen",
@@ -4782,6 +4869,16 @@
       "internalAttendeesQuestion": "Gehören alle Personen in diesem Meeting zu Ihrer Organisation?",
       "internalAttendeesConfirm": "Ja, starten",
       "recordingDisabledByOrg": "Die Aufzeichnung von Besprechungen wurde von Ihrer Organisation deaktiviert.",
+      "stoppedSarvamKeyChanged": "Die Aufnahme wurde beendet, weil sich der Sarvam-API-Schlüssel geändert hat.",
+      "recordingInAnotherNote": "In einer anderen Notiz läuft eine Aufnahme. Beenden Sie sie, bevor Sie hier eine Aufnahme starten.",
+      "recordingSwitched": "Aufnahme von „{{title}}“ beendet, um dieses Meeting zu transkribieren.",
+      "recordingSwitchedUntitled": "Vorherige Aufnahme beendet, um dieses Meeting zu transkribieren.",
+      "noteUnavailable": "Diese Notiz ist nicht mehr verfügbar, daher wurde die Aufnahme nicht gestartet.",
+      "meetingLimitReached": "Ihre Stunden für die Cloud-Transkription von Besprechungen sind für diesen Monat aufgebraucht. Führen Sie ein Upgrade durch, um Besprechungen weiter in der Cloud zu transkribieren.",
+      "meetingHoursUsedUp": {
+        "title": "Ihre Cloud-Besprechungsstunden für diesen Monat sind aufgebraucht",
+        "description": "Diese Besprechung wurde vollständig transkribiert. Führen Sie ein Upgrade durch, um Besprechungen weiter in der Cloud zu transkribieren."
+      },
       "stoppedAccountChanged": "Die Aufnahme wurde beendet, weil Sie sich abgemeldet oder das Konto gewechselt haben.",
       "stoppedPolicyUnresolved": "Die Aufnahme wurde beendet, weil die Einstellungen Ihrer Organisation nicht geprüft werden konnten.",
       "stoppedWorkspaceChanged": "Die Aufnahme wurde beendet, weil Sie den Workspace gewechselt haben.",
@@ -5019,6 +5116,7 @@
         "finalizing": "Sprecher werden finalisiert…",
         "justYou": "Nur du",
         "assumedHint": "Standard: 2 — bei Bedarf anpassen",
+        "assumedHintAuto": "Standard: 2 — weitere werden automatisch erkannt",
         "speakersLabel": "Sprecher",
         "labelToggle": "Sprecher beschriften",
         "toggleAria": "Sprechererkennung für diese Aufnahme umschalten",
@@ -5303,11 +5401,76 @@
       "stillIn": "„{{word}}“ ist noch in {{list}}"
     }
   },
-  "support": {
-    "documentation": "Dokumentation",
-    "joinDiscord": "Discord beitreten",
-    "contactSupport": "Support kontaktieren",
-    "submitBug": "Fehler melden"
+  "help": {
+    "open": "Öffnen",
+    "helpCenter": {
+      "title": "Hilfe-Center",
+      "description": "Anleitungen und Antworten auf die Fragen, die wir am häufigsten hören."
+    },
+    "feedback": {
+      "title": "Feedback senden",
+      "problem": {
+        "tab": "Problem",
+        "title": "Problem melden",
+        "description": "Erzählen Sie uns, was passiert ist. Jede Meldung wird von einem Menschen gelesen und per E-Mail beantwortet.",
+        "placeholder": "Was passiert ist, was Sie erwartet haben und was Sie versucht haben",
+        "send": "Meldung senden",
+        "sentTitle": "Danke, Ihre Meldung ist bei uns angekommen."
+      },
+      "idea": {
+        "tab": "Idee",
+        "title": "Idee vorschlagen",
+        "description": "Was würde OpenWhispr nützlicher machen? Erzählen Sie uns, wofür Sie es einsetzen würden.",
+        "placeholder": "Was OpenWhispr können soll und wobei es Ihnen helfen würde",
+        "send": "Idee senden",
+        "sentTitle": "Danke, Ihre Idee ist bei uns angekommen."
+      },
+      "addScreenshot": "Screenshot hinzufügen",
+      "pasteHint": "oder fügen Sie einen ins Textfeld ein",
+      "removeScreenshot": "{{name}} entfernen",
+      "includeDiagnostics": "App-Version, Betriebssystem und Einrichtungsübersicht mitsenden",
+      "diagnosticsHint": "Hilft uns, das Problem nachzustellen. Nie Ihre Notizen, Transkripte, Audioaufnahmen oder API-Schlüssel.",
+      "showDetails": "Details anzeigen",
+      "hideDetails": "Details ausblenden",
+      "details": {
+        "appVersion": "App-Version",
+        "os": "System",
+        "locale": "Sprache",
+        "transcription": "Spracherkennung",
+        "cleanup": "KI-Bereinigung",
+        "plan": "Tarif"
+      },
+      "replyTo": "Wir antworten an {{email}}",
+      "sentDescription": "Ein Mensch antwortet an {{email}}, in der Regel innerhalb eines Werktags. Wenn Sie etwas ergänzen möchten, antworten Sie einfach auf diese E-Mail.",
+      "sendAnother": "Weitere senden",
+      "errors": {
+        "failed": "Das konnten wir nicht senden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+        "rateLimited": "Sie haben heute viel Feedback gesendet. Versuchen Sie es später erneut oder schreiben Sie an support@openwhispr.com.",
+        "screenshotUnreadable": "Dieses Bild konnte nicht gelesen werden. Versuchen Sie es mit PNG oder JPEG.",
+        "screenshotTooLarge": "Dieser Screenshot ist zu groß zum Senden. Versuchen Sie es mit einem kleineren."
+      },
+      "email": {
+        "title": "Feedback per E-Mail senden",
+        "description": "Melden Sie sich an, um es von hier aus zu senden, oder schreiben Sie an support@openwhispr.com. App-Version und Betriebssystem tragen wir für Sie in den Entwurf ein.",
+        "localOnlyDescription": "Schreiben Sie an support@openwhispr.com. App-Version und Betriebssystem tragen wir für Sie in den Entwurf ein.",
+        "unverifiedDescription": "Bestätigen Sie Ihre E-Mail-Adresse, um es von hier aus zu senden, oder schreiben Sie an support@openwhispr.com. App-Version und Betriebssystem tragen wir für Sie in den Entwurf ein.",
+        "send": "E-Mail an den Support",
+        "signIn": "Anmelden"
+      }
+    },
+    "community": {
+      "title": "Community",
+      "github": {
+        "title": "Issue auf GitHub eröffnen",
+        "description": "Für technische Fehler mit Logs oder Schritten. Ihre Version und Ihr Betriebssystem sind bereits eingetragen.",
+        "action": "Neues Issue"
+      },
+      "discord": {
+        "title": "Discord-Community",
+        "description": "Stellen Sie Fragen und sehen Sie, wie andere OpenWhispr nutzen.",
+        "action": "Discord beitreten"
+      }
+    }
   },
   "postMigration": {
     "title": "Willkommen zurück bei OpenWhispr",
@@ -5346,6 +5509,8 @@
     "redownloadNeededDescription": "Diese Version von OpenWhispr kann dein installiertes GPU-Paket nicht verwenden. Lade es erneut herunter, um die GPU-Beschleunigung wieder einzuschalten.",
     "redownloadButton": "GPU-Paket erneut herunterladen",
     "downloadFailed": "Das GPU-Paket konnte nicht heruntergeladen werden.",
+    "removeFailed": "Nicht alle {{backend}}-Dateien konnten entfernt werden, daher ist die {{backend}}-Beschleunigung jetzt aus. Um den Speicherplatz freizugeben, beende OpenWhispr und lösche diesen Ordner:",
+    "blockedByWindows": "Windows hat diese Datei blockiert. Die intelligente App-Steuerung, eine Richtlinie zur Anwendungssteuerung oder Antivirensoftware kann heruntergeladene GPU-Pakete blockieren.",
     "remove": "Entfernen",
     "dismiss": "Nicht jetzt",
     "cancel": "Abbrechen"
@@ -5355,6 +5520,9 @@
       "hotkeyChanged": {
         "title": "Tastenkombination geändert",
         "description": "\"{{original}}\" war nicht verfügbar. Stattdessen wird \"{{fallback}}\" verwendet. Du kannst dies in den Einstellungen ändern."
+      },
+      "keyListenerBlocked": {
+        "title": "Tasten-Listener blockiert"
       },
       "hotkeyUnavailable": {
         "title": "Tastenkombination nicht verfügbar",
@@ -5400,7 +5568,7 @@
   },
   "dictationAgent": {
     "enabled": "Sprachassistenten aktivieren",
-    "enabledDescription": "Diktieren Sie Anweisungen an Ihren Assistenten. Markierter Text wird an das konfigurierte Modell gesendet und direkt bearbeitet. Aktivieren Sie ihn, indem Sie \"{{agentName}}\" sagen.",
+    "enabledDescription": "Nutzen Sie das Sprachassistenten-Tastenkürzel, um Befehle auszuführen, Fragen zu stellen oder markierten Text direkt zu bearbeiten.",
     "screenContext": {
       "title": "Bildschirmkontext",
       "description": "Hängt einen Screenshot Ihres aktiven Bildschirms an Sprachassistent-Befehle an.",
@@ -5415,7 +5583,7 @@
     },
     "prompt": {
       "title": "Assistent-Prompt",
-      "description": "Der System-Prompt, der bei Erkennung des Aktivierungsworts verwendet wird. Fällt auf die integrierte Standardvorgabe zurück."
+      "description": "Der System-Prompt für direkte Bearbeitungen des Sprachassistenten. Fällt auf den integrierten Standard zurück."
     }
   },
   "agentMode": {
@@ -5598,6 +5766,40 @@
         "saved": "Ich habe meinen {{provider}}-API-Schlüssel gespeichert.",
         "done": "Ich bin in den Einstellungen fertig."
       }
+    },
+    "noteApproval": {
+      "createHeader": "„{{title}}“ in {{space}} erstellen?",
+      "updateHeader": "Änderungen an „{{title}}“ speichern?",
+      "audienceTeam": "Alle in {{space}} können diese Notiz lesen.",
+      "audienceShared": "Diese Notiz ist mit anderen Personen geteilt.",
+      "audienceUnknown": "Möglicherweise können andere Personen diese Notiz lesen.",
+      "folder": "Ordner: {{folder}}",
+      "newFolder": "Neuer Ordner: {{folder}}",
+      "createsFolder": "Beim Speichern wird auch dieser Ordner erstellt.",
+      "fields": {
+        "title": "Titel",
+        "content": "Notizen",
+        "summary": "KI-Zusammenfassung",
+        "folder": "Ordner"
+      },
+      "empty": "(leer)",
+      "cleared": "Dieses Feld wird geleert.",
+      "noChanges": "Keine sichtbaren Änderungen.",
+      "added": "Hinzugefügt:",
+      "removed": "Entfernt:",
+      "unchangedLines_one": "⋯ {{count}} unveränderte Zeile",
+      "unchangedLines_other": "⋯ {{count}} unveränderte Zeilen",
+      "create": "Erstellen",
+      "save": "Speichern",
+      "saving": "Wird gespeichert…",
+      "created": "In {{space}} erstellt.",
+      "saved": "Gespeichert.",
+      "declinedCreate": "Abgebrochen. Die Notiz wurde nicht erstellt.",
+      "declinedUpdate": "Abgebrochen. Die Notiz wurde nicht geändert.",
+      "outdated": "Nicht gespeichert. Die Notiz oder ihr Ziel hat sich geändert.",
+      "folderCreated": "Der Ordner „{{folder}}“ wurde erstellt.",
+      "failed": "Die Notiz konnte nicht gespeichert werden.",
+      "notSaved": "Es wurde nichts gespeichert."
     }
   },
   "agentWindow": {
@@ -5618,7 +5820,8 @@
       "transcriptionFailed": "Transkription fehlgeschlagen",
       "micUnavailable": "Mikrofon nicht verfügbar",
       "regenerateFailed": "Antwort konnte nicht neu generiert werden",
-      "dictationActive": "Das Diktat nutzt das Mikrofon"
+      "dictationActive": "Das Diktat nutzt das Mikrofon",
+      "answerAgain": "Diese Frage erneut beantworten"
     },
     "composer": {
       "placeholder": "Frage diktieren oder eintippen…",
@@ -5693,6 +5896,7 @@
       "disconnectConfirm": "{{email}} trennen?",
       "disconnectDescription": "Besprechungsnotizen werden von diesem Kalender nicht mehr aufgezeichnet.",
       "connectFailed": "Verbindung fehlgeschlagen",
+      "identityConflict": "Diese Adresse ist auf diesem Gerät bereits verbunden. Wähle das ursprüngliche Microsoft-Konto oder trenne zuerst dessen Kalender in OpenWhispr.",
       "connectFailedDescription": "Beim Verbinden mit Microsoft Calendar ist ein Fehler aufgetreten. Bitte versuche es erneut."
     },
     "appleCalendar": {
@@ -5912,6 +6116,8 @@
         "addressHint": "Adressen mit Kommas trennen.",
         "invalidAddress": "{{address}} ist keine vollständige E-Mail-Adresse wie name@example.com.",
         "invalidAddressAnnouncement": "Eine der Adressen ist keine vollständige E-Mail-Adresse.",
+        "mixedDirectionAddress": "Senden an {{address}} ist hier nicht möglich: Die Adresse mischt Text von rechts nach links und von links nach rechts und wird daher eventuell nicht so angezeigt, wie sie geschrieben ist. Verwende eine andere Adresse.",
+        "mixedDirectionAddressAnnouncement": "Eine der Adressen mischt Text von rechts nach links und von links nach rechts. Verwende eine andere Adresse.",
         "sendsTo": "Geht an {{addresses}}",
         "missingTo": "Füge unter „An“ mindestens eine Adresse hinzu.",
         "tooManyRecipients": "Eine E-Mail kann an höchstens {{max}} Adressen gehen, An und Cc zusammen.",
@@ -6896,6 +7102,8 @@
     "noResponse": "Keine Antwort von {{provider}} erhalten. Überprüfen Sie Ihren API-Schlüssel und Ihre Verbindung.",
     "unknown": "{{provider}} hat einen unerwarteten Fehler zurückgegeben.",
     "keyMissing": "Für {{provider}} ist kein API-Schlüssel hinterlegt. Fügen Sie ihn unter Einstellungen → Sprachmodell hinzu.",
+    "credentialChanged": "Dein {{provider}}-API-Schlüssel hat sich geändert, bevor die Transkription abgeschlossen war. Versuche es erneut, um den neuen Schlüssel zu verwenden.",
+    "settingsChanged": "Deine Transkriptionseinstellungen haben sich geändert, bevor die Transkription abgeschlossen war. Versuche es erneut.",
     "selfHosted": {
       "authFailed": "Ihr Server hat den API-Schlüssel abgelehnt.",
       "accessDenied": "Ihr Server hat den Zugriff verweigert. Der Schlüssel deckt dieses Modell möglicherweise nicht ab.",

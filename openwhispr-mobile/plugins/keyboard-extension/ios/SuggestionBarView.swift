@@ -18,7 +18,7 @@ final class SuggestionBarView: UIView {
 
   var onPick: ((Suggestion) -> Void)?
   private(set) var suggestions: [Suggestion] = []
-  /// „…“ in German, “…” in English, around the word as typed.
+  /// „…“ in German, «…» in Spanish and French, “…” in English, around the word as typed.
   var quotes: (open: String, close: String) = ("\u{201C}", "\u{201D}")
 
   private let slots: [UIButton] = (0..<SuggestionBarView.slotCount).map { _ in UIButton(type: .custom) }

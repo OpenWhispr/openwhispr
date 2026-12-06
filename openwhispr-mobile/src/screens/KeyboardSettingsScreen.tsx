@@ -25,9 +25,12 @@ import {
   KEYBOARD_TYPING_LAYOUTS,
   clearKeyboardLearnedWords,
   keyboardHapticsEnabled,
+  keyboardSuggestionsEnabled,
   keyboardTypingLanguage,
   keyboardTypingLayout,
+  reconcileKeyboardTypingFromAppGroup,
   setKeyboardHapticsEnabled,
+  setKeyboardSuggestionsEnabled,
   setKeyboardTypingLanguage,
   setKeyboardTypingLayout,
 } from '@/lib/keyboardTypingSync';
@@ -107,7 +110,7 @@ const DIRECT_DICTATION_HELP_TITLE = 'When OpenWhispr still opens';
 function explainDirectDictation(): void {
   Alert.alert(
     DIRECT_DICTATION_HELP_TITLE,
-    'Works with OpenWhispr Cloud, and with Parakeet in Local Mode, which types your words without cleanup.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt and the voice assistant, and when you dictate while music plays.',
+    'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, Parakeet types your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt or when other audio is playing. You can’t record from the keyboard while OpenWhispr records a meeting.',
   );
 }
 
@@ -120,6 +123,7 @@ export default function KeyboardSettingsScreen() {
   useFocusEffect(
     useCallback(() => {
       reconcileKeyboardTranslationFromAppGroup().catch(() => {});
+      reconcileKeyboardTypingFromAppGroup().catch(() => {});
     }, []),
   );
   const agentName = config ? getDictationAgentName(config) : 'OpenWhispr';
@@ -241,7 +245,7 @@ export default function KeyboardSettingsScreen() {
             icon="character.bubble"
             mdIcon="Languages"
             title="Typing language"
-            subtitle="Suggestions and autocorrect work in English and German"
+            subtitle="Suggestions and autocorrect work in English, German, Spanish and French"
             rightElement={
               <TypingPicker
                 label="Typing language"
@@ -278,6 +282,21 @@ export default function KeyboardSettingsScreen() {
                 accessibilityLabel="Haptic feedback"
                 value={keyboardHapticsEnabled(config)}
                 onValueChange={setKeyboardHapticsEnabled}
+              />
+            }
+            showChevron={false}
+          />
+          <SettingsRow
+            iconStyle="line"
+            icon="text.cursor"
+            mdIcon="TextCursorInput"
+            title="Word suggestions"
+            description="Show suggestions while you type; when off, the dictation button stays in place"
+            rightElement={
+              <SettingsSwitch
+                accessibilityLabel="Word suggestions"
+                value={keyboardSuggestionsEnabled(config)}
+                onValueChange={setKeyboardSuggestionsEnabled}
               />
             }
             showChevron={false}

@@ -69,6 +69,12 @@ test("a missing limit is unknown, not the free-tier allowance", () => {
   assert.equal(normalizeUsage({ plan: "business", limit: -1 }).limit, -1);
 });
 
+test("meeting usage passes through, and an API without it reads as null", () => {
+  const meeting = { usedSeconds: 600, limitSeconds: 18_000, resetAt: "2026-12-01T00:00:00.000Z" };
+  assert.deepEqual(normalizeUsage({ plan: "free", meeting }).meeting, meeting);
+  assert.equal(normalizeUsage({ plan: "free" }).meeting, null);
+});
+
 test("an explicit entitlementSources block wins over the inferred one", () => {
   const migrated = normalizeUsage({
     plan: "free",

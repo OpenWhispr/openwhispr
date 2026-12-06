@@ -28,7 +28,8 @@ test("leaderboard Retry reloads online and confirms offline sessions with or wit
           refetch: async () => { globalThis.__leaderboardRetry.calls.auth += 1; },
         });
       `,
-      "/hooks/useSettings": "export const useSettings = () => ({ dataRetentionEnabled: true });",
+      "/stores/settingsStore":
+        "export const useSettingsStore = (selector) => selector({ dataRetentionEnabled: true });",
       "/lib/auth": "export const signInWithSSO = async () => ({});",
       "/lib/authRequestContext": `
         export const getValidatedAuthGeneration = () => globalThis.__leaderboardRetry.offline ? null : 1;

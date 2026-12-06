@@ -86,8 +86,6 @@ async function mountVoiceDraft(
     cachePrefix: "openwhispr-voice-draft-test-",
     mockModules: {
       ...SIGNED_OUT_AUTH_MOCK,
-      "/hooks/useSettings": `import { useSettingsStore } from "/stores/settingsStore.ts";
-        export const useSettings = () => useSettingsStore();`,
       "/services/fileTranscription": `
         export const transcribeFile = async (_path, config, _diarize, options) => {
           globalThis.__voiceDraftTranscribed.push({ ...config, requestId: options.requestId });
@@ -520,3 +518,140 @@ for (const admission of [
     assert.equal(h.opened.length, 0);
   });
 }
+
+test("the Agent streams 16 kHz PCM without inline cleanup, skips temp disk upload, and reports Cloud streaming usage", async (t) => {
+  const h = await mountVoiceDraft(t, {
+    settings: { ...SIGNED_IN_CLOUD, snippets: [] },
+    agent: true,
+    getUserMedia: (_constraints, stream) => stream,
+  });
+
+  const sentFrames = [];
+  const startedOpts = [];
+  const usageCalls = [];
+  let stopCalls = 0;
+
+  globalThis.AudioWorkletNode = class StreamingWorkletNode {
+    constructor() {
+      this.port = {
+        onmessage: null,
+        postMessage: (msg) => {
+          if (msg === "stop") {
+            const pcm = new Int16Array([4000, -4000, 5000, -5000]);
+            this.port.onmessage?.({ data: pcm.buffer });
+            this.port.onmessage?.({ data: "flushed" });
+          }
+        },
+      };
+    }
+    connect() {}
+    disconnect() {}
+  };
+
+  Object.assign(globalThis.window.electronAPI, {
+    getSttConfig: async () => ({
+      success: true,
+      dictation: { mode: "streaming" },
+      streamingProvider: "gemini",
+      geminiPipeline: "gemma31",
+    }),
+    geminiStreamingStart: async (opts) => {
+      startedOpts.push(opts);
+      return { success: true, usedWarmConnection: true };
+    },
+    geminiStreamingSend: (buf) => sentFrames.push(buf.byteLength),
+    geminiStreamingFinalize: async () => ({
+      success: true,
+      text: "summarize this screen",
+      model: "gemini-3.5-transcribe-live",
+      asrFinalMs: 185,
+      audioBytesSent: 8,
+    }),
+    geminiStreamingStop: async () => {
+      stopCalls += 1;
+      return {
+        success: true,
+        text: "summarize this screen",
+        model: "gemini-3.5-transcribe-live",
+        audioBytesSent: 8,
+      };
+    },
+    onGeminiPartialTranscript: () => () => {},
+    onGeminiFinalTranscript: () => () => {},
+    onGeminiError: () => () => {},
+    onGeminiSessionEnd: () => () => {},
+    cloudStreamingUsage: async (text, durationSeconds, opts) => {
+      usageCalls.push({ text, durationSeconds, opts });
+      return { success: true };
+    },
+  });
+
+  await React.act(async () => {
+    assert.equal(await h.voice().start(), "started");
+    await settle();
+  });
+  await React.act(async () => {
+    h.voice().stop("submit");
+    await settle();
+  });
+
+  assert.equal(startedOpts.length, 1);
+  assert.equal(startedOpts[0].provider, "gemini");
+  assert.equal(startedOpts[0].pipelineOptions, undefined, "agent voice skips inline Gemma cleanup");
+  assert.deepEqual(sentFrames, [8]);
+  assert.equal(stopCalls, 1);
+  assert.deepEqual(h.transcribed, [], "streaming take skips batch file upload");
+  assert.deepEqual(h.deleted, [], "streaming take writes no temp disk file");
+  assert.deepEqual(h.transcripts, ["submit:summarize this screen"]);
+  assert.equal(usageCalls.length, 1);
+  assert.equal(usageCalls[0].text, "summarize this screen");
+  assert.equal(usageCalls[0].opts.sttProvider, "gemini");
+});
+
+test("the Agent falls back to the parallel MediaRecorder take when streaming start or socket fails", async (t) => {
+  const h = await mountVoiceDraft(t, {
+    settings: SIGNED_IN_CLOUD,
+    agent: true,
+    getUserMedia: (_constraints, stream) => stream,
+  });
+
+  globalThis.AudioWorkletNode = class StreamingWorkletNode {
+    constructor() {
+      this.port = {
+        onmessage: null,
+        postMessage: (msg) => {
+          if (msg === "stop") this.port.onmessage?.({ data: "flushed" });
+        },
+      };
+    }
+    connect() {}
+    disconnect() {}
+  };
+
+  Object.assign(globalThis.window.electronAPI, {
+    getSttConfig: async () => ({
+      success: true,
+      dictation: { mode: "streaming" },
+      streamingProvider: "gemini",
+    }),
+    geminiStreamingStart: async () => ({
+      success: false,
+      error: "Gateway unreachable",
+    }),
+    geminiStreamingSend: () => {},
+    geminiStreamingFinalize: async () => ({ success: false }),
+    geminiStreamingStop: async () => ({ success: true, text: "" }),
+  });
+
+  await React.act(async () => {
+    assert.equal(await h.voice().start(), "started");
+    await settle();
+  });
+  await React.act(async () => {
+    h.voice().stop("submit");
+    await settle();
+  });
+
+  assert.equal(h.transcribed.length, 1, "batch MediaRecorder fallback ran seamlessly");
+  assert.deepEqual(h.transcripts, ["submit:hello there"]);
+});

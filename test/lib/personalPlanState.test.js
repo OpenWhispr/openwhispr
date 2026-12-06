@@ -152,6 +152,49 @@ test("free over the limit gets a destructive words row and the weekly limit bann
   assert.equal(weekly.action, undefined);
 });
 
+const MEETING_RESET = "2026-12-01T00:00:00.000Z";
+const meetingUsage = (usedSeconds, limitSeconds) => ({
+  usedSeconds,
+  limitSeconds,
+  resetAt: MEETING_RESET,
+});
+
+test("free with metered meetings: the dictation words row, then a meeting-hours meter", () => {
+  assert.deepEqual(ready({ meeting: meetingUsage(1800, 18_000) }).usage, [
+    { kind: "words", used: 100, limit: 2000, remaining: 1900, tone: "normal" },
+    {
+      kind: "meetingHours",
+      usedSeconds: 1800,
+      limitSeconds: 18_000,
+      resetAt: MEETING_RESET,
+      tone: "normal",
+    },
+  ]);
+});
+
+test("the meeting meter warns from 80% and turns destructive at the limit", () => {
+  assert.equal(ready({ meeting: meetingUsage(14_400, 18_000) }).usage[1].tone, "warning");
+  assert.equal(ready({ meeting: meetingUsage(18_000, 18_000) }).usage[1].tone, "destructive");
+});
+
+test("Pro meters meetings beside unlimited dictation; unlimited plans show both unlimited", () => {
+  assert.deepEqual(
+    ready({ ...STRIPE_PRO, meeting: meetingUsage(3600, 72_000) }).usage.map((row) => row.kind),
+    ["unlimited", "meetingHours"]
+  );
+  assert.deepEqual(ready({ ...COVERED, meeting: meetingUsage(0, -1) }).usage, [
+    { kind: "unlimited" },
+    { kind: "meetingUnlimited" },
+  ]);
+});
+
+test("an API without meeting metering shows no meeting row", () => {
+  assert.deepEqual(
+    ready({ meeting: null }).usage.map((row) => row.kind),
+    ["words"]
+  );
+});
+
 test("free covered by a workspace: no actions, the covered banner, unlimited usage", () => {
   const result = ready(COVERED, { coveringWorkspaceNames: ["Acme", "Other"] });
   assert.deepEqual(result.actions, []);

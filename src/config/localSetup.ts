@@ -19,6 +19,7 @@ import { getASRModelOrganization } from "../helpers/localASROrganization";
 import { formatBytes, spaceSizeUnit } from "../utils/formatBytes";
 import modelRegistryData from "../models/modelRegistryData.json" with { type: "json" };
 import { registryData } from "../models/registryData.js";
+import { parakeetDownloadSpace } from "../models/parakeetDownload";
 import languageRegistry from "./languageRegistry.json" with { type: "json" };
 import localSetupTableData from "../models/localSetupTable.json" with { type: "json" };
 
@@ -42,7 +43,8 @@ export type LocalSetupLine =
   | { key: "requiredByOrganization" }
   | { key: "organizationModelsUnrunnable" }
   | { key: "notEnoughMemory"; model: string; neededGb: number; haveGb: number }
-  | { key: "memoryUnread"; model: string; neededGb: number };
+  | { key: "memoryUnread"; model: string; neededGb: number }
+  | { key: "languageNotLocal"; languages: string[] };
 export interface LocalSetupRow {
   id: LocalSetupRowId;
   modelId: string;
@@ -214,13 +216,14 @@ const europeanLanguages = new Set(
   parakeetModels[table.models.dictation.european]?.supportedLanguages ?? []
 );
 
+const transcribedLocally = (code: string): boolean =>
+  europeanLanguages.has(code) || code === "hi" || whisperLanguages.has(code);
+
 function languageGroup(languages: string[]): LanguageGroup {
-  const known = (code: string): boolean =>
-    europeanLanguages.has(code) || code === "hi" || whisperLanguages.has(code);
   // No language at all reads as English. One no local model knows goes to Whisper,
   // which detects the language rather than forcing another model's onto it, even
   // beside languages a narrower model covers (a guest on en-IN and bn-IN).
-  if (!languages.every(known)) return "other";
+  if (!languages.every(transcribedLocally)) return "other";
   if (languages.every((code) => code === "en")) return "english";
   if (languages.includes("hi") && languages.every((code) => code === "hi" || code === "en")) {
     return "hindi";
@@ -285,7 +288,13 @@ function dictationRow(
   }
   const { modelId, group } = pickDictationModel(languages, profile);
   const entry = group === "olderMac" ? table.olderMacDictation : machine.dictation[group];
-  return { ...speechRowBase(modelId), label: entry.label, line: null };
+  // Only cloud providers such as Sarvam transcribe these, so the row says so.
+  const notLocal = normalizeLanguages(languages).filter((code) => !transcribedLocally(code));
+  return {
+    ...speechRowBase(modelId),
+    label: entry.label,
+    line: notLocal.length > 0 ? { key: "languageNotLocal", languages: notLocal } : null,
+  };
 }
 
 /** The first model an allow-list approves that this computer can run, for these languages if one fits. */
@@ -458,7 +467,14 @@ export function localSetupRequiredBytes(
   items: LocalSetupDownload[],
   factors: LocalSetupFactors
 ): number {
-  return items.reduce((sum, item) => sum + item.bytes * (factors[item.kind] ?? 1), 0);
+  return items.reduce((sum, item) => {
+    const factor = factors[item.kind] ?? 1;
+    const bytes =
+      item.kind === "parakeet"
+        ? parakeetDownloadSpace(item.bytes, registryData.parakeetModels[item.id]?.modelType, factor)
+        : item.bytes * factor;
+    return sum + bytes;
+  }, 0);
 }
 
 // Turned off in this order until the downloads fit (design §4.5).

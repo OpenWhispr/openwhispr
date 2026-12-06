@@ -38,7 +38,7 @@ function defaultDevicePolicy() {
         "openrouter",
         "custom",
       ],
-      allowedEnterpriseProviders: ["bedrock", "azure", "vertex"],
+      allowedEnterpriseProviders: ["bedrock", "azure", "vertex", "anthropic"],
     },
     features: {
       agentEnabled: true,

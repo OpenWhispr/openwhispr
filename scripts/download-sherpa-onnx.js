@@ -218,10 +218,8 @@ async function extractTarBz2(archivePath, destDir, { platform = process.platform
   if (platform === "win32") {
     // Windows bsdtar may spawn an external bzip2 and never finish. Use the
     // same bundled decompressor as model installation, with no PATH tools.
-    const { pipeline } = require("stream/promises");
-    const unbzip2 = require("unbzip2-stream");
-    const tar = require("tar");
-    await pipeline(fs.createReadStream(archivePath), unbzip2(), tar.x({ cwd: destDir }));
+    const { extractBzip2Tar } = require("../src/helpers/bzip2Tar");
+    await extractBzip2Tar(archivePath, destDir);
     return;
   }
   // Use relative paths from archive dir as cwd, so neither -f nor -C args

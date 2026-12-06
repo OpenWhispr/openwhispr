@@ -72,6 +72,15 @@ function describeExitCode(exitCode) {
   return `exit code ${exitCode}`;
 }
 
+// Node throws from spawn(), instead of closing the process with a negative exit
+// code, for every launch error but EACCES, EAGAIN, EMFILE, ENFILE and ENOENT.
+// On Windows a binary that Smart App Control or an App Control policy blocks
+// fails that way: CreateProcess returns a code libuv has no name for, so the
+// error is "spawn UNKNOWN" (#3511).
+function describeLaunchError(error) {
+  return `could not launch (${error?.code || "unknown error"})`;
+}
+
 // One line that is safe to show and to save. EnvironmentManager writes .env
 // values raw (KEY=value), and dotenv reads "#" as a comment and a leading
 // quote as the start of a quoted value that can run over later keys. A trailing
@@ -125,5 +134,6 @@ function extractWhisperGpuFailureReason({
 
 module.exports = {
   WHISPER_GPU_FAILURE_REASON_KEYS,
+  describeLaunchError,
   extractWhisperGpuFailureReason,
 };

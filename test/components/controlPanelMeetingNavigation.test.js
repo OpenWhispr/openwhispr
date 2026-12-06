@@ -47,19 +47,16 @@ const MOCKS = {
       download() {},
       install() {},
     });`,
-  "/hooks/useSettings": `
-    export const useSettings = () => new Proxy({}, { get: () => undefined });
-  `,
   "/hooks/useUsage": "export const useUsage = () => null;",
   "/hooks/useJoinableWorkspaces":
     "export const useJoinableWorkspaces = () => ({ workspaces: [] });",
-  "/hooks/useGpuBannerAvailability": "export const useGpuBannerAvailability = () => false;",
   "/hooks/useSignInCloudNudge": "export const useSignInCloudNudge = () => {};",
   "/services/SyncService.js":
     "export const syncService = { setNoteOpen() {}, start() {}, stop() {} };",
   "./UpgradePrompt": NULL_COMPONENT,
   "./PostMigrationOnboarding": NULL_COMPONENT,
   "./RequiredModelsBanner": "export const RequiredModelsBanner = () => null;",
+  "./GpuAccelerationBanner": "export const GpuAccelerationBanner = () => null;",
   "./ControlPanelSidebar": NULL_COMPONENT,
   "./ControlPanelTopBar": "export default (props) => props.actions ?? null;",
   "./HistoryView": NULL_COMPONENT,
@@ -104,7 +101,14 @@ function electronApi(navigation, calls) {
   });
 }
 
-async function mount(t, navigation, transcriptionStart, features = {}, apiOverrides = {}) {
+async function mount(
+  t,
+  navigation,
+  transcriptionStart,
+  features = {},
+  apiOverrides = {},
+  mockModules = {}
+) {
   let root;
   const unmount = async () => {
     const mounted = root;
@@ -130,7 +134,7 @@ async function mount(t, navigation, transcriptionStart, features = {}, apiOverri
   const container = installHostDom(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "control-panel-meeting-navigation-",
-    mockModules: MOCKS,
+    mockModules: { ...MOCKS, ...mockModules },
   });
   calls.vite = vite;
   const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
@@ -152,9 +156,19 @@ async function mount(t, navigation, transcriptionStart, features = {}, apiOverri
       minAppVersion: null,
     },
   });
+  const { SettingsHost } = await vite.ssrLoadModule("/components/SettingsHost.tsx");
   const { default: ControlPanel } = await vite.ssrLoadModule("/components/ControlPanel.tsx");
+  let settingsNavigation = null;
   root = createRoot(container);
-  await React.act(async () => root.render(React.createElement(ControlPanel)));
+  await React.act(async () =>
+    root.render(
+      React.createElement(SettingsHost, null, (navigation) => {
+        settingsNavigation = navigation;
+        return React.createElement(ControlPanel, { settingsNavigation: navigation });
+      })
+    )
+  );
+  calls.settingsNavigation = settingsNavigation;
   return calls;
 }
 
@@ -310,10 +324,250 @@ for (const unavailable of [null, { ...NOTE, deleted_at: "2026-11-17T10:00:00Z" }
   });
 }
 
+// Main names the recording's original note (8); the live recording moved to a
+// recovery copy (9). Only a navigation for that recording follows it. The folder
+// the recording started in (5) may be stale, since moving the note doesn't
+// update it, so no navigation switches folders.
+for (const recordingSessionId of ["live", "ended", undefined]) {
+  const follows = recordingSessionId === "live";
+  test(`a note navigation ${follows ? "follows the live recording to its recovery copy" : `for ${recordingSessionId ?? "no"} recording opens the note main named`}`, async (t) => {
+    const folderLoads = [];
+    const { vite } = await mount(
+      t,
+      null,
+      "automatic",
+      {},
+      {
+        getPendingNoteNavigation: async () => ({ noteId: 8, recordingSessionId }),
+        getNotes: async (_type, _limit, folderId) => {
+          if (folderId != null) folderLoads.push(folderId);
+          return [];
+        },
+      },
+      {
+        "/stores/meetingRecordingStore": `
+        const state = { isRecording: true, recordingNoteId: 9, recordingFolderId: 5 };
+        export const getActiveRecordingSessionId = () => "live";
+        export const useMeetingRecordingStore = Object.assign((select) => select(state), {
+          getState: () => state,
+        });
+        export const useIsMeetingMode = () => false;
+        export const useIsNarrowWindow = () => false;
+      `,
+      }
+    );
+    const store = await vite.ssrLoadModule("/stores/noteStore.ts");
+    await until(() => store.getActiveNoteIdValue() === (follows ? 9 : 8));
+    assert.deepEqual(folderLoads, []);
+  });
+}
+
+test("hotkey navigation does not snap to side-panel while another note owns a recording", async (t) => {
+  let snaps = 0;
+  await mount(
+    t,
+    {
+      noteId: 9,
+      spaceId: 1,
+      folderId: null,
+      trigger: "hotkey",
+      startSource: "hotkey",
+      noteSessionId: "s-hotkey",
+    },
+    "automatic",
+    { meetingHotkeyLayoutMode: "side-panel" },
+    {
+      snapToMeetingMode: async () => {
+        snaps += 1;
+      },
+    },
+    {
+      "/stores/meetingRecordingStore": `
+        const state = { isRecording: true, recordingNoteId: 8, recordingFolderId: null };
+        export const getActiveRecordingSessionId = () => "live";
+        export const useMeetingRecordingStore = Object.assign((select) => select(state), {
+          getState: () => state,
+        });
+        export const useIsMeetingMode = () => false;
+        export const useIsNarrowWindow = () => false;
+      `,
+    }
+  );
+  await until(() => globalThis.__notesProps?.meetingRecordingRequest?.noteSessionId === "s-hotkey");
+  assert.equal(snaps, 0);
+});
+
+test("note navigation closes an open Settings modal before showing the recording note", async (t) => {
+  let onNotePending;
+  globalThis.__settingsMounted = false;
+  t.after(() => delete globalThis.__settingsMounted);
+  const { vite, settingsNavigation } = await mount(
+    t,
+    null,
+    "automatic",
+    {},
+    {
+      getPendingNoteNavigation: async () => null,
+      onNoteNavigationPending: (cb) => {
+        onNotePending = cb;
+        return () => {};
+      },
+    },
+    {
+      "./SettingsModal": `
+        import { useEffect } from "react";
+        export default function SettingsModal() {
+          useEffect(() => {
+            globalThis.__settingsMounted = true;
+            return () => {
+              globalThis.__settingsMounted = false;
+            };
+          }, []);
+          return null;
+        }`,
+      "/stores/meetingRecordingStore": `
+        const state = { isRecording: true, recordingNoteId: 9, recordingFolderId: null };
+        export const getActiveRecordingSessionId = () => "live";
+        export const useMeetingRecordingStore = Object.assign((select) => select(state), {
+          getState: () => state,
+        });
+        export const useIsMeetingMode = () => false;
+        export const useIsNarrowWindow = () => false;
+      `,
+    }
+  );
+  await React.act(async () => settingsNavigation.getState().openSettings("general"));
+  await until(() => typeof onNotePending === "function" && globalThis.__settingsMounted === true);
+  globalThis.window.electronAPI.getPendingNoteNavigation = async () => ({
+    noteId: 8,
+    recordingSessionId: "live",
+  });
+  await React.act(async () => onNotePending());
+  const store = await vite.ssrLoadModule("/stores/noteStore.ts");
+  await until(() => store.getActiveNoteIdValue() === 9 && globalThis.__settingsMounted === false);
+  assert.equal(globalThis.__settingsMounted, false);
+});
+
 test("New chat from the menu opens a new chat, not the conversation Chat had open", async (t) => {
   const { vite } = await mount(t, null, "automatic", { agentEnabled: true });
   const { useChatTurnStore, selectChat } = await vite.ssrLoadModule("/stores/chatTurnStore.ts");
   selectChat({ kind: "conversation", conversationId: 7 });
   await React.act(async () => globalThis.__newNoteMenu.onNewChat());
   assert.deepEqual(useChatTurnStore.getState().selection, { kind: "new-chat" });
+});
+
+test("History retry cleans Sarvam's English output and translates it back to a Hindi target", async (t) => {
+  let provider = "sarvam";
+  let routeKind = null;
+  let duringRetry = () => {};
+  const calls = [];
+  const updates = [];
+  let rawText = "Good morning.";
+  globalThis.__retryReason = async (text, model, _agent, config) => {
+    calls.push([model, config.language]);
+    if (model !== "translation-model") return text;
+    return config.language === "ja" ? "会議の資料です。" : "सुप्रभात।";
+  };
+  t.after(() => {
+    delete globalThis.__historyRetry;
+    delete globalThis.__retryReason;
+  });
+  const { vite } = await mount(
+    t,
+    null,
+    "automatic",
+    {},
+    {
+      getDatabaseAccountScope: async () => ({ visibleAccountId: null }),
+      retryTranscription: async (_id, settings) => {
+        duringRetry(settings);
+        return {
+          success: true,
+          transcription: { id: 1, text: rawText, provider, route_kind: routeKind },
+        };
+      },
+      updateTranscriptionText: async (id, text) => {
+        updates.push(text);
+        return { success: true, transcription: { id, text, provider, route_kind: routeKind } };
+      },
+    },
+    {
+      "./HistoryView":
+        "export default (props) => { globalThis.__historyRetry = props.onRetryTranscription; return null; };",
+      "/services/ReasoningService":
+        "export default { processText: (...args) => globalThis.__retryReason(...args) };",
+    }
+  );
+  globalThis.window.location = { search: "" };
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  await React.act(async () => {
+    usePolicyStore.setState({ status: "unmanaged", policy: null });
+    useSettingsStore.setState({
+      transcriptionMode: "providers",
+      cloudTranscriptionMode: "byok",
+      useLocalWhisper: false,
+      cloudTranscriptionProvider: "sarvam",
+      sarvamMode: "translate",
+      preferredLanguage: "ja",
+      useCleanupModel: true,
+      cleanupMode: "providers",
+      cleanupProvider: "openai",
+      cleanupModel: "cleanup-model",
+      useDictationTranslation: true,
+      translationMode: "providers",
+      translationProvider: "openai",
+      translationModel: "translation-model",
+      translationTargetLanguage: "hi",
+      translationSourceLanguage: "hi",
+    });
+  });
+  await React.act(async () => globalThis.__historyRetry(1));
+  assert.deepEqual(calls.splice(0), [["cleanup-model", "en"]]);
+  routeKind = "translation";
+  await React.act(async () => globalThis.__historyRetry(1));
+  assert.deepEqual(calls.splice(0), [
+    ["cleanup-model", "en"],
+    ["translation-model", "hi"],
+  ]);
+  provider = "local";
+  await React.act(async () => globalThis.__historyRetry(1));
+  assert.deepEqual(calls.splice(0), [["cleanup-model", "hi"]]);
+  await React.act(async () => {
+    useSettingsStore.setState({
+      useDictationTranslation: false,
+      translationSourceLanguage: "auto",
+    });
+  });
+  await React.act(async () => globalThis.__historyRetry(1));
+  assert.deepEqual(calls.splice(0), [["cleanup-model", "auto"]]);
+  routeKind = null;
+  duringRetry = (settings) => {
+    assert.equal(settings.preferredLanguage, "ja");
+    useSettingsStore.setState({ preferredLanguage: "fr" });
+  };
+  await React.act(async () => globalThis.__historyRetry(1));
+  assert.deepEqual(calls.splice(0), [["cleanup-model", "ja"]]);
+  duringRetry = () => {};
+  provider = "sarvam";
+  rawText = "मेरा नाम राज है।";
+  routeKind = "translation";
+  await React.act(async () => {
+    useSettingsStore.setState({
+      sarvamMode: "transcribe",
+      useDictationTranslation: true,
+      translationSourceLanguage: "ja",
+      translationTargetLanguage: "ja",
+    });
+  });
+  await React.act(async () => globalThis.__historyRetry(1));
+  assert.deepEqual(calls.splice(0), [
+    ["cleanup-model", "auto"],
+    ["translation-model", "ja"],
+  ]);
+  await React.act(async () => useSettingsStore.setState({ translationTargetLanguage: "zh-CN" }));
+  duringRetry = () => useSettingsStore.setState({ translationTargetLanguage: "ja" });
+  updates.length = 0;
+  await React.act(async () => globalThis.__historyRetry(1));
+  assert.deepEqual(updates, ["会議の資料です。"]);
 });

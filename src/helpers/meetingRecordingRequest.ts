@@ -34,5 +34,7 @@ export async function handleMeetingRecordingRequest({
     accepted = await startRecording(check ? { ...args, canAutoStart: check } : args);
     if (accepted === false && !suppressed) await restoreFromMeetingMode();
   }
-  if (accepted === "cancelled" || (!accepted && suppressed)) return onSuppressed?.();
+  // "busy": another note owns a starting or live recording, whose layout stays.
+  if (accepted === "cancelled" || accepted === "busy" || (!accepted && suppressed))
+    return onSuppressed?.();
 }
