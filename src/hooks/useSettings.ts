@@ -111,6 +111,7 @@ export interface ApiKeySettings {
   assemblyaiApiKey: string;
   elevenlabsApiKey: string;
   cohereApiKey: string;
+  sonioxApiKey: string;
   customTranscriptionApiKey: string;
   cleanupCustomApiKey: string;
 }

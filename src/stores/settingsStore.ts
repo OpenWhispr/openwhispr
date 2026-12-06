@@ -1497,6 +1497,7 @@ export interface SettingsState
   setAssemblyaiApiKey: (key: string) => void;
   setElevenlabsApiKey: (key: string) => void;
   setCohereApiKey: (key: string) => void;
+  setSonioxApiKey: (key: string) => void;
   setCustomTranscriptionApiKey: (key: string) => void;
   setCleanupCustomApiKey: (key: string) => void;
 
@@ -1510,6 +1511,12 @@ export interface SettingsState
   cortiTenant: string;
   setCortiEnvironment: (value: string) => void;
   setCortiTenant: (value: string) => void;
+
+  // Soniox (BYOK): comma-separated language codes, and seconds a warm socket stays open
+  sonioxLanguageHints: string;
+  sonioxKeepAliveSeconds: string;
+  setSonioxLanguageHints: (value: string) => void;
+  setSonioxKeepAliveSeconds: (value: string) => void;
 
   // Enterprise providers
   enterpriseSetupMode: EnterpriseSetupMode;
@@ -1640,6 +1647,29 @@ function preserveInheritedMeetingSelection(previous: SettingsState): void {
     current.setMeetingCloudTranscriptionModel(previous.cloudTranscriptionModel);
 }
 
+// A blank Audio Upload field inherits dictation, except streaming-only dictation
+// providers have no batch upload route. Preserve the previous batch choice first.
+function preserveInheritedUploadSelection(previous: SettingsState): void {
+  if (STREAMING_ONLY_PROVIDERS.has(previous.cloudTranscriptionProvider)) return;
+  const current = useSettingsStore.getState();
+  if (!current.uploadCloudTranscriptionProvider && previous.cloudTranscriptionProvider)
+    current.setUploadCloudTranscriptionProvider(previous.cloudTranscriptionProvider);
+  if (!current.uploadCloudTranscriptionModel && previous.cloudTranscriptionModel)
+    current.setUploadCloudTranscriptionModel(previous.cloudTranscriptionModel);
+}
+
+const SONIOX_KEEP_ALIVE_VALUES = new Set(["0", "30", "60", "120", "300"]);
+const SONIOX_CONTROL_CHARS_RE = /[\r\n\u2028\u2029\0]+/g;
+
+function normalizeSonioxLanguageHints(value: string): string {
+  return String(value ?? "").replace(SONIOX_CONTROL_CHARS_RE, " ");
+}
+
+function normalizeSonioxKeepAlive(value: string): string {
+  const trimmed = String(value ?? "").trim();
+  return SONIOX_KEEP_ALIVE_VALUES.has(trimmed) ? trimmed : "0";
+}
+
 function persistTranscriptionModelMemory(memory: Record<string, string>) {
   if (isBrowser) localStorage.setItem("transcriptionModelByProvider", JSON.stringify(memory));
   useSettingsStore.setState({ transcriptionModelByProvider: memory });
@@ -1760,6 +1790,7 @@ const SECRET_IPC_SAVERS = {
   assemblyai: "saveAssemblyAIKey",
   elevenlabs: "saveElevenlabsKey",
   cohere: "saveCohereKey",
+  soniox: "saveSonioxKey",
   customTranscription: "saveCustomTranscriptionKey",
   selfHostedSttHeaders: "saveSelfHostedSttHeaders",
   cleanupCustom: "saveCleanupCustomKey",
@@ -1836,6 +1867,7 @@ const STALE_SECRET_LOCALSTORAGE_KEYS = [
   "assemblyaiApiKey",
   "elevenlabsApiKey",
   "cohereApiKey",
+  "sonioxApiKey",
   "customTranscriptionApiKey",
   "selfHostedSttHeaders",
   "customReasoningApiKey",
@@ -1938,6 +1970,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   uploadSarvamMode: resolveSarvamMode(readString("uploadSarvamMode", "")),
   cortiEnvironment: readString("cortiEnvironment", "us"),
   cortiTenant: readString("cortiTenant", "base"),
+  sonioxLanguageHints: normalizeSonioxLanguageHints(readString("sonioxLanguageHints", "")),
+  sonioxKeepAliveSeconds: normalizeSonioxKeepAlive(readString("sonioxKeepAliveSeconds", "0")),
   customDictionary: readStringArray("customDictionary", []),
   sharedDictionaryHints: readPersistedSharedHints(),
   snippets: (() => {
@@ -1973,6 +2007,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   assemblyaiApiKey: "",
   elevenlabsApiKey: "",
   cohereApiKey: "",
+  sonioxApiKey: "",
   customTranscriptionApiKey: "",
   cleanupCustomApiKey: "",
 
@@ -2440,6 +2475,13 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     ) {
       preserveInheritedMeetingSelection(s);
     }
+    if (
+      providerId !== s.cloudTranscriptionProvider &&
+      providerId !== "openwhispr" &&
+      STREAMING_ONLY_PROVIDERS.has(providerId)
+    ) {
+      preserveInheritedUploadSelection(s);
+    }
     setStringSetting("cloudTranscriptionProvider", providerId);
   },
   setCloudTranscriptionModel: createStringSetter("cloudTranscriptionModel"),
@@ -2682,11 +2724,16 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setCortiApiKey: createSecretSetter("cortiApiKey", "cortiApiKey"),
   setCortiEnvironment: createStringSetter("cortiEnvironment"),
   setCortiTenant: createStringSetter("cortiTenant"),
+  setSonioxLanguageHints: (value: string) =>
+    setStringSetting("sonioxLanguageHints", normalizeSonioxLanguageHints(value)),
+  setSonioxKeepAliveSeconds: (value: string) =>
+    setStringSetting("sonioxKeepAliveSeconds", normalizeSonioxKeepAlive(value)),
   setTinfoilApiKey: createSecretSetter("tinfoilApiKey", "tinfoil", "tinfoil"),
   setDeepgramApiKey: createSecretSetter("deepgramApiKey", "deepgram"),
   setAssemblyaiApiKey: createSecretSetter("assemblyaiApiKey", "assemblyai"),
   setElevenlabsApiKey: createSecretSetter("elevenlabsApiKey", "elevenlabs"),
   setCohereApiKey: createSecretSetter("cohereApiKey", "cohere"),
+  setSonioxApiKey: createSecretSetter("sonioxApiKey", "soniox"),
   setCustomTranscriptionApiKey: createSecretSetter(
     "customTranscriptionApiKey",
     "customTranscription"
@@ -3104,18 +3151,26 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       if (!s.meetingCloudTranscriptionMode)
         s.setMeetingCloudTranscriptionMode(s.cloudTranscriptionMode);
     }
-    s.setUploadTranscriptionMode(mode);
-    s.setUploadUseLocalWhisper(useLocalWhisper);
-    s.setUploadLocalTranscriptionProvider(localTranscriptionProvider);
-    s.setUploadCloudTranscriptionMode(cloudTranscriptionMode);
-    s.setUploadCloudTranscriptionProvider(cloudTranscriptionProvider);
-    s.setUploadCloudTranscriptionModel(cloudTranscriptionModel);
+    const applyToUpload =
+      mode !== "providers" || !STREAMING_ONLY_PROVIDERS.has(cloudTranscriptionProvider);
+    if (applyToUpload) {
+      s.setUploadTranscriptionMode(mode);
+      s.setUploadUseLocalWhisper(useLocalWhisper);
+      s.setUploadLocalTranscriptionProvider(localTranscriptionProvider);
+      s.setUploadCloudTranscriptionMode(cloudTranscriptionMode);
+      s.setUploadCloudTranscriptionProvider(cloudTranscriptionProvider);
+      s.setUploadCloudTranscriptionModel(cloudTranscriptionModel);
+    } else {
+      preserveInheritedUploadSelection(s);
+      if (!s.uploadCloudTranscriptionMode)
+        s.setUploadCloudTranscriptionMode(s.cloudTranscriptionMode);
+    }
     // Seed the per-provider model memory so a later provider switch-and-return
     // in any scope restores the model onboarding chose.
     if (cloudTranscriptionProvider && cloudTranscriptionModel) {
       const memory = { ...useSettingsStore.getState().transcriptionModelByProvider };
       for (const { context } of TRANSCRIPTION_CONTEXT_KEYS) {
-        if (context !== "meeting" || applyToMeeting) {
+        if ((context !== "meeting" || applyToMeeting) && (context !== "upload" || applyToUpload)) {
           memory[`${context}:${cloudTranscriptionProvider}`] = cloudTranscriptionModel;
         }
       }
@@ -3190,6 +3245,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (keys.assemblyaiApiKey !== undefined) s.setAssemblyaiApiKey(keys.assemblyaiApiKey);
     if (keys.elevenlabsApiKey !== undefined) s.setElevenlabsApiKey(keys.elevenlabsApiKey);
     if (keys.cohereApiKey !== undefined) s.setCohereApiKey(keys.cohereApiKey);
+    if (keys.sonioxApiKey !== undefined) s.setSonioxApiKey(keys.sonioxApiKey);
     if (keys.customTranscriptionApiKey !== undefined)
       s.setCustomTranscriptionApiKey(keys.customTranscriptionApiKey);
     if (keys.cleanupCustomApiKey !== undefined) s.setCleanupCustomApiKey(keys.cleanupCustomApiKey);
@@ -4450,6 +4506,7 @@ export async function initializeSettings(): Promise<void> {
         assemblyai,
         elevenlabs,
         cohere,
+        soniox,
       ] = await Promise.all([
         window.electronAPI.getOpenAIKey?.(),
         window.electronAPI.getAnthropicKey?.(),
@@ -4480,6 +4537,7 @@ export async function initializeSettings(): Promise<void> {
         window.electronAPI.getAssemblyAIKey?.(),
         window.electronAPI.getElevenlabsKey?.(),
         window.electronAPI.getCohereKey?.(),
+        window.electronAPI.getSonioxKey?.(),
       ]);
 
       const unmigratedKeys = new Set<string>();
@@ -4527,6 +4585,7 @@ export async function initializeSettings(): Promise<void> {
         assemblyaiApiKey: assemblyai || "",
         elevenlabsApiKey: elevenlabs || "",
         cohereApiKey: cohere || "",
+        sonioxApiKey: soniox || "",
       };
       const canApplyHydratedSecret = (key: string) => {
         if (ownsSecret(key)) return true;

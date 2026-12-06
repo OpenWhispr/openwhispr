@@ -1012,6 +1012,12 @@
     },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr 會將詞典中符合條件的詞條傳送給 ElevenLabs。包含這些詞條時，ElevenLabs 會加收 20% 的費用。"
+    },
+    "soniox": {
+      "languageHints": "語言提示",
+      "keepAlive": "聽寫後保持連線",
+      "keepAliveOff": "關閉",
+      "note": "語言提示是語言代碼,例如 vi, en。保持連線可讓下一次聽寫立即開始,但 Soniox 會依連線保持開啟的時間計費。"
     }
   },
   "hooks": {
@@ -3547,7 +3553,8 @@
         "openrouter_elevenlabs_scribe_v2": "ElevenLabs 的精準轉錄，支援 90 多種語言",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "Mistral 的大型多語言轉錄模型",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "NVIDIA 的低成本轉錄，支援歐洲語言",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA 成本最低的多語言轉錄"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA 成本最低的多語言轉錄",
+        "soniox_stt_rt_v6": "支援混合語言的即時串流轉寫"
       },
       "cloud": {
         "openai_gpt_5_2": "強大的推理模型",
