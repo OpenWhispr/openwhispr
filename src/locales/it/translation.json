@@ -5171,7 +5171,11 @@
     "blockedByWindows": "Windows ha bloccato questo file. Il Controllo intelligente delle app, un criterio di controllo delle applicazioni o un antivirus possono bloccare i pacchetti GPU scaricati.",
     "remove": "Rimuovi",
     "dismiss": "Non ora",
-    "cancel": "Annulla"
+    "cancel": "Annulla",
+    "freeUnderPressure": {
+      "label": "Libera memoria GPU per altre app",
+      "help": "Scarica il modello quando la memoria della GPU si esaurisce, ad esempio mentre è in esecuzione un gioco, e lo ricarica appena c'è spazio o inizi a dettare. Solo GPU NVIDIA."
+    }
   },
   "app": {
     "toasts": {

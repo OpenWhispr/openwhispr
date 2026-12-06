@@ -7,6 +7,8 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { Button } from "./ui/button";
+import { Toggle } from "./ui/toggle";
+import { Tooltip } from "./ui/tooltip";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Download, Trash2, Cloud, Lock, X, Zap, Check, CircleAlert } from "./icons";
 import { ProviderIcon } from "./ui/ProviderIcon";
@@ -609,6 +611,8 @@ export default function TranscriptionModelPicker({
   const hasLoadedRef = useRef(false);
   const hasLoadedParakeetRef = useRef(false);
   const [gpuBackend, setGpuBackend] = useState<"cuda" | "vulkan" | null>(null);
+  const freeGpuMemoryUnderPressure = useSettingsStore((s) => s.freeGpuMemoryUnderPressure);
+  const setFreeGpuMemoryUnderPressure = useSettingsStore((s) => s.setFreeGpuMemoryUnderPressure);
   const [gpuDownloaded, setGpuDownloaded] = useState(false);
   const [gpuDownloading, setGpuDownloading] = useState(false);
   const [gpuProgress, setGpuProgress] = useState<DownloadProgress>({
@@ -2031,41 +2035,55 @@ export default function TranscriptionModelPicker({
                       )}
                     </GpuWarningRow>
                   ) : (
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        {gpuActivating ? (
-                          <>
-                            <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0 bg-primary animate-pulse" />
-                            <span className="text-xs font-medium text-foreground">
-                              {t("gpu.activatingBackend", { backend: gpuBackendName })}
-                            </span>
-                          </>
-                        ) : gpuActive ? (
-                          <>
-                            <Check size={13} className="text-success" />
-                            <span className="text-xs font-medium text-foreground">
-                              {t("gpu.activeBackend", { backend: gpuBackendName })}
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0 bg-primary" />
-                            <span className="text-xs font-medium text-foreground">
-                              {t("gpu.readyBackend", { backend: gpuBackendName })}
-                            </span>
-                          </>
-                        )}
+                    <>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5">
+                          {gpuActivating ? (
+                            <>
+                              <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0 bg-primary animate-pulse" />
+                              <span className="text-xs font-medium text-foreground">
+                                {t("gpu.activatingBackend", { backend: gpuBackendName })}
+                              </span>
+                            </>
+                          ) : gpuActive ? (
+                            <>
+                              <Check size={13} className="text-success" />
+                              <span className="text-xs font-medium text-foreground">
+                                {t("gpu.activeBackend", { backend: gpuBackendName })}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0 bg-primary" />
+                              <span className="text-xs font-medium text-foreground">
+                                {t("gpu.readyBackend", { backend: gpuBackendName })}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <Button
+                          onClick={handleGpuDelete}
+                          disabled={gpuDeleting}
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 px-2 text-xs text-muted-foreground hover:text-destructive"
+                        >
+                          {t("gpu.remove")}
+                        </Button>
                       </div>
-                      <Button
-                        onClick={handleGpuDelete}
-                        disabled={gpuDeleting}
-                        size="sm"
-                        variant="ghost"
-                        className="h-6 px-2 text-xs text-muted-foreground hover:text-destructive"
-                      >
-                        {t("gpu.remove")}
-                      </Button>
-                    </div>
+                      <div className="mt-2 flex items-center justify-between gap-3 border-t border-border pt-2">
+                        <Tooltip content={t("gpu.freeUnderPressure.help")}>
+                          <span className="cursor-help text-xs font-medium text-foreground underline decoration-dotted decoration-muted-foreground underline-offset-2">
+                            {t("gpu.freeUnderPressure.label")}
+                          </span>
+                        </Tooltip>
+                        <Toggle
+                          checked={freeGpuMemoryUnderPressure}
+                          onChange={setFreeGpuMemoryUnderPressure}
+                          ariaLabel={t("gpu.freeUnderPressure.label")}
+                        />
+                      </div>
+                    </>
                   )
                 ) : gpuNeedsUpdate ? (
                   <GpuWarningRow
