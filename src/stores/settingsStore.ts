@@ -846,6 +846,30 @@ function migrateUploadSelfHosted() {
 
 migrateUploadSelfHosted();
 
+// One-time seed of the Note Recording self-hosted server. Profiles already on
+// `meetingTranscriptionMode = "self-hosted"` (e.g. from the follow-flag copy,
+// before `meetingRemoteTranscriptionModel` existed) may lack their own URL or
+// model key; copy dictation's values once so the Note Recording tab shows and
+// uses the same server without a runtime fallback. Fresh installs have nothing
+// to copy, and an explicit meeting key is kept.
+const MEETING_SELF_HOSTED_PAIRS: ReadonlyArray<[string, string]> = [
+  ["remoteTranscriptionUrl", "meetingRemoteTranscriptionUrl"],
+  ["remoteTranscriptionModel", "meetingRemoteTranscriptionModel"],
+];
+
+function migrateMeetingSelfHosted() {
+  if (!isBrowser) return;
+  if (localStorage.getItem("meetingSelfHostedMigrated") === "true") return;
+  for (const [src, dst] of MEETING_SELF_HOSTED_PAIRS) {
+    if (localStorage.getItem(dst) !== null) continue;
+    const v = localStorage.getItem(src);
+    if (v !== null) localStorage.setItem(dst, v);
+  }
+  localStorage.setItem("meetingSelfHostedMigrated", "true");
+}
+
+migrateMeetingSelfHosted();
+
 // Dictation and upload render `*TranscriptionMode` in their picker but route on
 // `*UseLocalWhisper` (audioManager, fileTranscription) and `*CloudTranscriptionMode`
 // (the `isOpenWhisprCloud` test), so routing can disagree with what the user sees
@@ -1198,8 +1222,8 @@ function migrateRetiredCloudModels() {
 migrateRetiredCloudModels();
 
 export type SelfHostedSttHeader = { name: string; value: string };
-// Dictation and uploads post to different self-hosted servers (#2049).
-export type SelfHostedSttSurface = "dictation" | "upload";
+// Dictation, uploads, and meetings can each point to a self-hosted server (#2049).
+export type SelfHostedSttSurface = "dictation" | "upload" | "meeting";
 
 export interface SettingsState
   extends
@@ -1276,6 +1300,7 @@ export interface SettingsState
   meetingCloudTranscriptionMode: string;
   meetingRemoteTranscriptionType: SelfHostedType;
   meetingRemoteTranscriptionUrl: string;
+  meetingRemoteTranscriptionModel: string;
 
   uploadTranscriptionMode: InferenceMode;
   uploadUseLocalWhisper: boolean;
@@ -1397,6 +1422,7 @@ export interface SettingsState
   setMeetingCloudTranscriptionMode: (value: string) => void;
   setMeetingRemoteTranscriptionType: (type: SelfHostedType) => void;
   setMeetingRemoteTranscriptionUrl: (url: string) => void;
+  setMeetingRemoteTranscriptionModel: (model: string) => void;
 
   setUploadTranscriptionMode: (mode: InferenceMode) => void;
   setUploadUseLocalWhisper: (value: boolean) => void;
@@ -2112,7 +2138,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   })(),
   remoteTranscriptionUrl: readString("remoteTranscriptionUrl", ""),
   remoteTranscriptionModel: readString("remoteTranscriptionModel", ""),
-  selfHostedSttHeaders: { dictation: [], upload: [] },
+  selfHostedSttHeaders: { dictation: [], upload: [], meeting: [] },
   cleanupMode: (() => {
     const v = readString("cleanupMode", "openwhispr");
     if (
@@ -2148,6 +2174,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     return v === "openai-compatible" ? "openai-compatible" : ("lan" as SelfHostedType);
   })(),
   meetingRemoteTranscriptionUrl: readString("meetingRemoteTranscriptionUrl", ""),
+  meetingRemoteTranscriptionModel: readString("meetingRemoteTranscriptionModel", ""),
 
   uploadTranscriptionMode: (() => {
     const v = readString("uploadTranscriptionMode", "openwhispr");
@@ -2254,6 +2281,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     type: SelfHostedType
   ) => void,
   setMeetingRemoteTranscriptionUrl: createStringSetter("meetingRemoteTranscriptionUrl"),
+  setMeetingRemoteTranscriptionModel: createStringSetter("meetingRemoteTranscriptionModel"),
 
   setUploadTranscriptionMode: createStringSetter("uploadTranscriptionMode") as (
     mode: InferenceMode
@@ -3285,6 +3313,7 @@ export interface ResolvedMeetingTranscription {
   transcriptionMode: InferenceMode;
   remoteTranscriptionType: SelfHostedType;
   remoteTranscriptionUrl: string;
+  remoteTranscriptionModel: string;
 }
 
 export const selectResolvedMeetingTranscription = (
@@ -3309,7 +3338,8 @@ export const selectResolvedMeetingTranscription = (
   cloudTranscriptionMode: state.meetingCloudTranscriptionMode || state.cloudTranscriptionMode,
   transcriptionMode: state.meetingTranscriptionMode,
   remoteTranscriptionType: state.meetingRemoteTranscriptionType,
-  remoteTranscriptionUrl: state.meetingRemoteTranscriptionUrl || state.remoteTranscriptionUrl,
+  remoteTranscriptionUrl: state.meetingRemoteTranscriptionUrl,
+  remoteTranscriptionModel: state.meetingRemoteTranscriptionModel,
 });
 
 export interface ResolvedUploadTranscription {

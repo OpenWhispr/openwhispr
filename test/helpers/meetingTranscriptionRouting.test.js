@@ -6,13 +6,13 @@ const path = require("node:path");
 const load = () => import("../../src/helpers/meetingTranscriptionRouting.js");
 const modelRegistryData = require("../../src/models/modelRegistryData.json");
 
-// Sentinels this module throws, paired with the MEETING_ERROR_KEYS entry that
-// MeetingRecordingMount looks up. A healed legacy profile can reach any of them,
-// so an untranslated one would show a bare sentinel in the failure toast.
+// Sentinels this module throws, paired with the MEETING_ERROR_KEYS translation
+// key that MeetingRecordingMount looks up. A healed legacy profile can reach
+// any of them, so an untranslated one would show a bare sentinel in the toast.
 const SENTINEL_KEYS = {
-  unsupportedSelfHosted: "unsupportedSelfHosted",
-  unsupportedProvider: "unsupportedProvider",
-  noProviderSelected: "noProviderSelected",
+  missingSelfHostedUrl: "notes.actions.errors.noEndpoint",
+  unsupportedProvider: "notes.meeting.unsupportedProvider",
+  noProviderSelected: "notes.meeting.noProviderSelected",
 };
 
 const byokProviders = [
@@ -93,16 +93,56 @@ test("BYOK OpenAI never downgrades to managed cloud when its key is unavailable"
   );
 });
 
-test("self-hosted mode never follows a stale Tinfoil provider", async () => {
+test("self-hosted mode routes to configured self-hosted server and ignores stale BYOK provider", async () => {
   const { resolveMeetingTranscriptionOptions } = await load();
 
+  assert.deepEqual(
+    resolveMeetingTranscriptionOptions({
+      ...baseOptions,
+      transcriptionMode: "self-hosted",
+      remoteTranscriptionUrl: "http://192.168.1.50:4000/v1",
+      remoteTranscriptionModel: "self-hosted-asr",
+    }),
+    {
+      provider: "self-hosted",
+      mode: "self-hosted",
+      baseUrl: "http://192.168.1.50:4000/v1",
+      model: "self-hosted-asr",
+      language: "en",
+    }
+  );
+
+  // An empty model stays empty and never borrows a stale BYOK or custom provider model.
+  assert.deepEqual(
+    resolveMeetingTranscriptionOptions({
+      ...baseOptions,
+      transcriptionMode: "self-hosted",
+      selectedProvider: "custom",
+      selectedModel: "whisper-1",
+      remoteTranscriptionUrl: "https://stt.example.com/v1",
+      remoteTranscriptionModel: "",
+      language: "en",
+    }),
+    {
+      provider: "self-hosted",
+      mode: "self-hosted",
+      baseUrl: "https://stt.example.com/v1",
+      model: "",
+      language: "en",
+    }
+  );
+
+  // Never falls back to cloudTranscriptionBaseUrl (which defaults to OpenAI) when
+  // remoteTranscriptionUrl is empty.
   assert.throws(
     () =>
       resolveMeetingTranscriptionOptions({
         ...baseOptions,
         transcriptionMode: "self-hosted",
+        remoteTranscriptionUrl: "",
+        cloudTranscriptionBaseUrl: "https://api.openai.com/v1",
       }),
-    { message: "unsupportedSelfHosted" }
+    { message: "missingSelfHostedUrl" }
   );
 });
 
@@ -213,16 +253,15 @@ test("every thrown sentinel is translated and rendered by the mount", () => {
     "utf8"
   );
 
+  const readKey = (obj, dotted) => dotted.split(".").reduce((cur, part) => cur?.[part], obj);
+
   for (const [sentinel, key] of Object.entries(SENTINEL_KEYS)) {
     assert.equal(
-      typeof translation.notes.meeting[key],
+      typeof readKey(translation, key),
       "string",
-      `notes.meeting.${key} missing from en/translation.json`
+      `${key} missing from en/translation.json`
     );
-    assert.ok(
-      mount.includes(`${sentinel}: "notes.meeting.${key}"`),
-      `MEETING_ERROR_KEYS is missing ${sentinel}`
-    );
+    assert.ok(mount.includes(`${sentinel}: "${key}"`), `MEETING_ERROR_KEYS is missing ${sentinel}`);
   }
 
   // The provider sentinel carries its argument after a colon, so its copy has to

@@ -18,6 +18,7 @@ import type { InferenceModeOption } from "../ui/SettingsSection";
 import { Toggle } from "../ui/toggle";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import TranscriptionModelPicker from "../TranscriptionModelPicker";
+import SelfHostedPanel from "../SelfHostedPanel";
 import type { InferenceMode } from "../../types/electron";
 import {
   getMeetingStreamingTranscriptionProviders,
@@ -110,6 +111,12 @@ export function MeetingTranscriptionPanel() {
     meetingCloudTranscriptionBaseUrl,
     setMeetingCloudTranscriptionBaseUrl,
     setMeetingCloudTranscriptionMode,
+    meetingRemoteTranscriptionUrl,
+    setMeetingRemoteTranscriptionUrl,
+    meetingRemoteTranscriptionModel,
+    setMeetingRemoteTranscriptionModel,
+    selfHostedSttHeaders,
+    setSelfHostedSttHeaders,
     enterpriseTranscriptionSetupMode,
   } = settings;
   const managed = useManagedScopeResolution(
@@ -161,8 +168,6 @@ export function MeetingTranscriptionPanel() {
         label: t("settingsPage.transcription.modes.selfHosted"),
         description: t("settingsPage.transcription.modes.selfHostedDesc"),
         icon: <Network className="w-4 h-4" />,
-        disabled: true,
-        badge: t("common.comingSoon"),
       },
     ],
     "transcription",
@@ -174,7 +179,6 @@ export function MeetingTranscriptionPanel() {
   );
   const handleTranscriptionModeSelect = (mode: InferenceMode) => {
     if (!isModeAllowed(mode)) return;
-    if (mode === "self-hosted") return;
     if (mode === "openwhispr" && !isSignedIn) {
       requestSignIn();
       return;
@@ -281,6 +285,17 @@ export function MeetingTranscriptionPanel() {
       {managed.kind === "manual" &&
         effectiveTranscriptionMode === "local" &&
         renderTranscriptionPicker("local")}
+      {managed.kind === "manual" && effectiveTranscriptionMode === "self-hosted" && (
+        <SelfHostedPanel
+          service="transcription"
+          url={meetingRemoteTranscriptionUrl}
+          onUrlChange={setMeetingRemoteTranscriptionUrl}
+          model={meetingRemoteTranscriptionModel}
+          onModelChange={setMeetingRemoteTranscriptionModel}
+          headers={selfHostedSttHeaders.meeting}
+          onHeadersChange={(rows) => setSelfHostedSttHeaders("meeting", rows)}
+        />
+      )}
       <MeetingSpeakerDetectionRow />
       <MeetingMicChannelRow />
       <MeetingEchoCancellationRow />

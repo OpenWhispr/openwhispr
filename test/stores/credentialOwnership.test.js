@@ -270,14 +270,22 @@ test("header publications preserve local empty rows and apply peer edits per spe
   const upload = [{ name: "X-Upload", value: "new" }];
   store.getState().setSelfHostedSttHeaders("dictation", [header, blank]);
   await refresh(1);
-  assert.deepEqual(JSON.parse(published), { dictation: [header], upload: [] });
+  assert.deepEqual(JSON.parse(published), { dictation: [header], upload: [], meeting: [] });
   assert.deepEqual(store.getState().selfHostedSttHeaders.dictation, [header, blank]);
   published = JSON.stringify({ dictation: [header], upload });
   await refresh(2);
-  assert.deepEqual(store.getState().selfHostedSttHeaders, { dictation: [header, blank], upload });
+  assert.deepEqual(store.getState().selfHostedSttHeaders, {
+    dictation: [header, blank],
+    upload,
+    meeting: [],
+  });
   published = "";
   await refresh(3);
-  assert.deepEqual(store.getState().selfHostedSttHeaders, { dictation: [], upload: [] });
+  assert.deepEqual(store.getState().selfHostedSttHeaders, {
+    dictation: [],
+    upload: [],
+    meeting: [],
+  });
 });
 
 test("metadata refresh accepts only current field/version/read ownership and never persists secrets in localStorage", async (t) => {

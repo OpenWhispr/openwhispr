@@ -287,6 +287,8 @@ const getMeetingTranscriptionOptions = (cloudForThisRecording = false) => {
       cohereModel: resolved.cohereModel,
       selectedProvider: resolved.cloudTranscriptionProvider,
       selectedModel: resolved.cloudTranscriptionModel,
+      remoteTranscriptionUrl: resolved.remoteTranscriptionUrl,
+      remoteTranscriptionModel: resolved.remoteTranscriptionModel,
       byokProviders: getMeetingStreamingTranscriptionProviders(),
       managedProviders: useStreamingProvidersStore.getState().providers,
       sarvamMode: state.meetingSarvamMode,

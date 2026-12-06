@@ -20,7 +20,11 @@ const STREAMING_CLIENT_BY_PROVIDER = {
 
 // Derived from the registry so an allowed provider can never lack a client
 // class and silently fall through to the OpenAI default.
-const ALLOWED_MEETING_PROVIDERS = new Set(["local", ...Object.keys(STREAMING_CLIENT_BY_PROVIDER)]);
+const ALLOWED_MEETING_PROVIDERS = new Set([
+  "local",
+  "self-hosted",
+  ...Object.keys(STREAMING_CLIENT_BY_PROVIDER),
+]);
 
 const getMeetingStreamingClient = (provider) => {
   const StreamingClient = STREAMING_CLIENT_BY_PROVIDER[provider];
@@ -34,6 +38,7 @@ const getMeetingConnectionKey = (options = {}, credentialGeneration = null) =>
   JSON.stringify({
     provider: options.provider,
     model: options.model,
+    baseUrl: options.baseUrl,
     language: options.language,
     mode: options.mode,
     sarvamMode: options.sarvamMode,

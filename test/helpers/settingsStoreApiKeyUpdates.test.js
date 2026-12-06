@@ -246,10 +246,11 @@ test("self-hosted headers hydrate, save per server and refresh across windows wi
   assert.deepEqual(state().selfHostedSttHeaders, {
     dictation: [{ name: "X-API-Key", value: "local-test-key" }],
     upload: [],
+    meeting: [],
   });
   t.mock.timers.enable({ apis: ["setTimeout"] });
 
-  // Saving the Upload tab's headers leaves dictation's as they were.
+  // Saving the Upload tab's headers leaves dictation's and meeting's as they were.
   state().setSelfHostedSttHeaders("upload", [
     { name: "X-Upload-Key", value: "upload" },
     { name: "", value: "" },
@@ -259,6 +260,7 @@ test("self-hosted headers hydrate, save per server and refresh across windows wi
   assert.deepEqual(JSON.parse(saved.at(-1)), {
     dictation: [{ name: "X-API-Key", value: "local-test-key" }],
     upload: [{ name: "X-Upload-Key", value: "upload" }],
+    meeting: [],
   });
   assert.equal(context.storage.getItem("selfHostedSttHeaders"), null);
 
@@ -274,5 +276,6 @@ test("self-hosted headers hydrate, save per server and refresh across windows wi
   assert.deepEqual(state().selfHostedSttHeaders, {
     dictation: [],
     upload: [{ name: "X-Other", value: "from-another-window" }],
+    meeting: [],
   });
 });
