@@ -12558,7 +12558,7 @@ class IPCHandlers {
     // speaker latency.
     const MEETING_MIC_REFERENCE_ALIGNMENT_MS = {
       native: 320,
-      "wasapi-loopback": 100,
+      "wasapi-loopback": 160,
       "pipewire-loopback": 100,
     };
     // Only a reference chunk received this recently holds the mic, so a capture

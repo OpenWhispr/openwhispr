@@ -71,7 +71,7 @@ function harness() {
 test("each capture holds the mic only as long as its reference lags", () => {
   for (const [strategy, holdMs] of [
     ["native", 320],
-    ["wasapi-loopback", 100],
+    ["wasapi-loopback", 160],
     ["pipewire-loopback", 100],
     ["loopback", 0],
     ["unsupported", 0],

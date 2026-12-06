@@ -144,6 +144,21 @@ test("an activation timeout is retried after the transient TTL", async (t) => {
   assert.equal(manager.probeCalls(), 2);
 });
 
+test("plugging in an output device recovers after the transient TTL", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  setPlatform("win32");
+  const manager = createManager({
+    probe: async (call) =>
+      call === 1 ? { ok: false, error: "no_loopback_endpoint (hr=0x80070490)" } : NATIVE_OK,
+  });
+
+  assert.equal((await manager.getCapability()).available, false);
+  assert.equal((await manager.getCapability()).available, false);
+  t.mock.timers.tick(30_001);
+  assert.equal((await manager.getCapability()).available, true);
+  assert.equal(manager.probeCalls(), 2);
+});
+
 test("a probe spawn failure is logged and retried after the transient TTL", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
   setPlatform("win32");
@@ -197,7 +212,7 @@ test("non-Windows platforms never probe", async () => {
   assert.equal(manager.probeCalls(), 0);
 });
 
-test("live helper probe succeeds on this machine when the binary is present", async (t) => {
+test("live helper reports capture support or a missing output device", async (t) => {
   if (process.platform !== "win32") {
     t.skip("Windows-only probe");
     return;
@@ -233,6 +248,11 @@ test("live helper probe succeeds on this machine when the binary is present", as
   });
 
   const parsed = JSON.parse(output);
+  if (parsed.error === "no_loopback_endpoint (hr=0x80070490)") {
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.supportsNativeCapture, false);
+    return;
+  }
   assert.equal(parsed.ok, true);
   assert.equal(parsed.supportsNativeCapture, true);
 });
