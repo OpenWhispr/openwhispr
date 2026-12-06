@@ -98,10 +98,13 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
         (path === "/api/leaderboard/domain" ||
           /^\/api\/workspaces\/[^/]+\/leaderboard$/.test(path)));
     if (backupOnly && !rules.isCloudBackupAllowed(state)) return false;
+    if (path === "/api/agent/screen-context" && !rules.isScreenContextAllowed(state)) return false;
     const operation =
       path === "/api/reason"
         ? "cloud-reason"
-        : path === "/api/agent/stream" || /^\/api\/shared\/notes\/[^/]+\/chat$/.test(path)
+        : path === "/api/agent/stream" ||
+            path === "/api/agent/screen-context" ||
+            /^\/api\/shared\/notes\/[^/]+\/chat$/.test(path)
           ? "cloud-agent-stream-start"
           : path === "/api/agent/web-search"
             ? "agent-web-search"

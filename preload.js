@@ -899,7 +899,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   openLoginItemsSettings: () => ipcRenderer.invoke("open-login-items-settings"),
   checkScreenRecordingAccess: () => ipcRenderer.invoke("check-screen-recording-access"),
   requestScreenRecordingAccess: () => ipcRenderer.invoke("request-screen-recording-access"),
-  captureScreenContext: () => ipcRenderer.invoke("capture-screen-context"),
+  captureScreenContext: (options) =>
+    options === undefined
+      ? ipcRenderer.invoke("capture-screen-context")
+      : ipcRenderer.invoke("capture-screen-context", options),
   setScreenContextEnabled: (enabled) => ipcRenderer.invoke("screen-context-set-enabled", enabled),
   toggleMediaPlayback: () => ipcRenderer.invoke("toggle-media-playback"),
   pauseMediaPlayback: () => ipcRenderer.invoke("pause-media-playback"),

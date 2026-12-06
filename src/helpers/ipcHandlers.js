@@ -8956,7 +8956,33 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("capture-screen-context", async (event) => {
+    const ACTIVE_WINDOW_HOST_PATTERN =
+      /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+    const cleanWindowField = (value, maxLength) => {
+      if (typeof value !== "string") return undefined;
+      const cleaned = value
+        .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, maxLength);
+      return cleaned || undefined;
+    };
+    const sanitizeMainActiveWindow = (raw) => {
+      if (!raw || typeof raw !== "object") return null;
+      const appName = cleanWindowField(raw.appName, 120);
+      const windowTitle = cleanWindowField(raw.windowTitle, 240);
+      const rawHost = cleanWindowField(raw.urlHost, 253)?.toLowerCase();
+      const urlHost = rawHost && ACTIVE_WINDOW_HOST_PATTERN.test(rawHost) ? rawHost : undefined;
+      if (!appName && !windowTitle && !urlHost) return null;
+      return {
+        ...(appName ? { appName } : {}),
+        ...(windowTitle ? { windowTitle } : {}),
+        ...(urlHost ? { urlHost } : {}),
+      };
+    };
+    let beginScreenContextPreupload = null;
+
+    ipcMain.handle("capture-screen-context", async (event, options) => {
       // A verdict still on its way is waited for below.
       const held = this.effectivePolicyManager.getCurrent();
       if (held.status === "error" || isScreenContextBlocked(held)) return null;
@@ -8974,15 +9000,11 @@ class IPCHandlers {
       }
       try {
         if (hidePanel) await new Promise((resolve) => setTimeout(resolve, 80));
-        // Outside the Control Panel, capture immediately at the invocation moment;
-        // the policy verdict resolves concurrently and decides whether to
-        // return it. null matches capture's contract — a screenshot must never
-        // break the dictation it accompanies.
-        // The target's window rect picks the display it is on rather than the one
-        // under the cursor, and the panel reposition has normally cached it already.
-        // A failed rect read falls back to the cursor rather than rejecting: the
-        // policy branch below can abandon this promise, and capture's contract is
-        // to yield null, never to throw.
+        // Wait for any in-flight frontmost-PID capture triggered by the hotkey
+        // press so lastTargetPid is populated rather than transiently null.
+        while (this.textEditMonitor?._captureTargetPromise) {
+          await this.textEditMonitor._captureTargetPromise.catch(() => {});
+        }
         const targetPid = this.textEditMonitor?.lastTargetPid;
         const capturePromise = Promise.resolve(
           panelBounds ??
@@ -8990,9 +9012,17 @@ class IPCHandlers {
         )
           .catch(() => null)
           .then((targetBounds) => screenContextCapture.captureActiveDisplay(targetBounds));
+        const appContextPromise = panelBounds
+          ? Promise.resolve(null)
+          : Promise.resolve(
+              targetPid
+                ? this.textEditMonitor?.getAppContext?.(targetPid)
+                : this.selectionManager?.getTargetAppContext?.()
+            ).catch(() => null);
+        let snapshot;
         let timer;
         try {
-          const snapshot = await Promise.race([
+          snapshot = await Promise.race([
             this.refreshEffectivePolicy(event),
             new Promise((resolve) => {
               timer = setTimeout(
@@ -9005,7 +9035,13 @@ class IPCHandlers {
         } finally {
           clearTimeout(timer);
         }
-        return await capturePromise;
+        const [captured, rawAppContext] = await Promise.all([capturePromise, appContextPromise]);
+        if (!captured) return null;
+        if (options?.preuploadCloud === true) {
+          beginScreenContextPreupload?.(event, captured, snapshot);
+        }
+        const activeWindow = sanitizeMainActiveWindow(rawAppContext);
+        return activeWindow ? { ...captured, activeWindow } : captured;
       } finally {
         if (hidePanel) panel.removeListener("close", closed);
         if (
@@ -9405,6 +9441,113 @@ class IPCHandlers {
       return response;
     };
     const withPolicyHeaders = (headers) => withPolicyRequestHeaders(headers, app.getVersion());
+
+    const preuploadedScreenContexts = new Map();
+    const MAX_PREUPLOADED_SCREEN_CONTEXTS = 4;
+    const PREUPLOAD_TTL_MS = 150_000;
+    const PREUPLOAD_AWAIT_BUDGET_MS = 80;
+    const screenContextDigestKey = (accountId, screenContext) => {
+      if (!accountId || !screenContext?.data || !screenContext?.mediaType) return null;
+      const hash = crypto.createHash("sha256").update(screenContext.data).digest("hex");
+      return `${accountId}:${screenContext.mediaType}:${hash}`;
+    };
+    beginScreenContextPreupload = (event, screenContext, snapshot) => {
+      const accountId = snapshot?.accountId;
+      if (!accountId || snapshot?.localOnly || isScreenContextBlocked(snapshot)) return;
+      const key = screenContextDigestKey(accountId, screenContext);
+      if (!key) return;
+      const existing = preuploadedScreenContexts.get(key);
+      if (existing && existing.expiresAtMs > Date.now()) return;
+
+      const controller = new AbortController();
+      const operation = {
+        channel: "cloud-agent-stream-start",
+        args: [],
+        remote: true,
+        accountId,
+        signal: controller.signal,
+      };
+      if (!mayStart(operation)) return;
+      this._productRequests.set(controller, operation);
+
+      const pending = this._productRequestContext
+        .run(operation, async () => {
+          const apiUrl = getApiUrl();
+          if (!apiUrl) return null;
+          const authHeader = await getAuthHeader(event);
+          if (!Object.keys(authHeader).length) return null;
+          const response = await proxyFetch(`${apiUrl}/api/agent/screen-context`, {
+            method: "POST",
+            headers: withPolicyHeaders({
+              "Content-Type": "application/json",
+              ...authHeader,
+            }),
+            body: JSON.stringify({
+              screenContext: {
+                mediaType: screenContext.mediaType,
+                data: screenContext.data,
+              },
+            }),
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]),
+          });
+          if (!response.ok) return null;
+          const payload = await response.json().catch(() => null);
+          return typeof payload?.screenContextId === "string" ? payload.screenContextId : null;
+        })
+        .catch(() => null)
+        .finally(() => {
+          this._productRequests.delete(controller);
+        });
+
+      const entry = {
+        screenContextId: null,
+        expiresAtMs: Date.now() + PREUPLOAD_TTL_MS,
+        pending,
+      };
+      if (
+        preuploadedScreenContexts.size >= MAX_PREUPLOADED_SCREEN_CONTEXTS &&
+        !preuploadedScreenContexts.has(key)
+      ) {
+        const oldest = preuploadedScreenContexts.keys().next().value;
+        if (oldest !== undefined) preuploadedScreenContexts.delete(oldest);
+      }
+      preuploadedScreenContexts.set(key, entry);
+      void pending.then((id) => {
+        if (!id) {
+          if (preuploadedScreenContexts.get(key) === entry) preuploadedScreenContexts.delete(key);
+          return;
+        }
+        entry.screenContextId = id;
+        entry.expiresAtMs = Date.now() + PREUPLOAD_TTL_MS;
+      });
+    };
+    const resolvePreuploadedScreenContextId = async (accountId, screenContext) => {
+      if (isScreenContextBlocked(this.effectivePolicyManager.getCurrent())) return null;
+      const key = screenContextDigestKey(accountId, screenContext);
+      if (!key) return null;
+      const entry = preuploadedScreenContexts.get(key);
+      if (!entry) return null;
+      if (entry.expiresAtMs <= Date.now()) {
+        preuploadedScreenContexts.delete(key);
+        return null;
+      }
+      if (entry.screenContextId) return entry.screenContextId;
+      let timer;
+      try {
+        return await Promise.race([
+          entry.pending,
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve(null), PREUPLOAD_AWAIT_BUDGET_MS);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const evictPreuploadedScreenContext = (accountId, screenContext) => {
+      const key = screenContextDigestKey(accountId, screenContext);
+      if (key) preuploadedScreenContexts.delete(key);
+    };
     const handleCloudApiRequest = createCloudApiRequestHandler({
       getApiUrl,
       getAppVersion: () => app.getVersion(),
@@ -15240,53 +15383,67 @@ class IPCHandlers {
           "cloud-api"
         );
 
-        const response = await proxyFetch(`${apiUrl}/api/reason`, {
-          method: "POST",
-          signal: controller.signal,
-          headers: withPolicyHeaders({
-            "Content-Type": "application/json",
-            ...authHeader,
-          }),
-          body: JSON.stringify({
-            text,
-            model: opts.model,
-            agentName: opts.agentName,
-            customDictionary: opts.customDictionary,
-            // Teammates' words, which the API quotes as data; absent when none.
-            sharedDictionary: opts.sharedDictionary,
-            customPrompt: opts.customPrompt,
-            systemPrompt: opts.systemPrompt,
-            requestPurpose: opts.requestPurpose,
-            promptMode: opts.promptMode,
-            purpose: opts.purpose,
-            cleanupScript: opts.cleanupScript,
-            screenContext: opts.screenContext,
-            tone: opts.tone,
-            appCategory: opts.appCategory,
-            language: opts.language,
-            locale: opts.locale,
-            sessionId: this.sessionId,
-            clientType: "desktop",
-            appVersion: app.getVersion(),
-            clientVersion: app.getVersion(),
-            streamingFallbackReason: opts.streamingFallbackReason,
-            sttProvider: opts.sttProvider,
-            sttModel: opts.sttModel,
-            sttProcessingMs: opts.sttProcessingMs,
-            sttWordCount: opts.sttWordCount,
-            sttLanguage: opts.sttLanguage,
-            sttDetectedLanguage: opts.sttDetectedLanguage,
-            sttDetectedLanguageConfidence: opts.sttDetectedLanguageConfidence,
-            sttDetectedLanguageAudioSeconds: opts.sttDetectedLanguageAudioSeconds,
-            sttDetectedLanguageStatus: opts.sttDetectedLanguageStatus,
-            orukeetLanguageRouting: opts.orukeetLanguageRouting,
-            orukeetCleanup: opts.orukeetCleanup,
-            audioDurationMs: opts.audioDurationMs,
-            audioSizeBytes: opts.audioSizeBytes,
-            audioFormat: opts.audioFormat,
-            clientTotalMs: opts.clientTotalMs,
-          }),
-        });
+        const accountId = this.effectivePolicyManager.getCurrent().accountId;
+        let cachedScreenContextId = opts.screenContext
+          ? await resolvePreuploadedScreenContextId(accountId, opts.screenContext)
+          : null;
+        const sendReasonFetch = (usePreuploadedId) =>
+          proxyFetch(`${apiUrl}/api/reason`, {
+            method: "POST",
+            signal: controller.signal,
+            headers: withPolicyHeaders({
+              "Content-Type": "application/json",
+              ...authHeader,
+            }),
+            body: JSON.stringify({
+              text,
+              model: opts.model,
+              agentName: opts.agentName,
+              customDictionary: opts.customDictionary,
+              // Teammates' words, which the API quotes as data; absent when none.
+              sharedDictionary: opts.sharedDictionary,
+              customPrompt: opts.customPrompt,
+              systemPrompt: opts.systemPrompt,
+              requestPurpose: opts.requestPurpose,
+              promptMode: opts.promptMode,
+              purpose: opts.purpose,
+              cleanupScript: opts.cleanupScript,
+              ...(usePreuploadedId
+                ? { screenContextId: usePreuploadedId }
+                : { screenContext: opts.screenContext }),
+              tone: opts.tone,
+              appCategory: opts.appCategory,
+              language: opts.language,
+              locale: opts.locale,
+              sessionId: this.sessionId,
+              clientType: "desktop",
+              appVersion: app.getVersion(),
+              clientVersion: app.getVersion(),
+              streamingFallbackReason: opts.streamingFallbackReason,
+              sttProvider: opts.sttProvider,
+              sttModel: opts.sttModel,
+              sttProcessingMs: opts.sttProcessingMs,
+              sttWordCount: opts.sttWordCount,
+              sttLanguage: opts.sttLanguage,
+              sttDetectedLanguage: opts.sttDetectedLanguage,
+              sttDetectedLanguageConfidence: opts.sttDetectedLanguageConfidence,
+              sttDetectedLanguageAudioSeconds: opts.sttDetectedLanguageAudioSeconds,
+              sttDetectedLanguageStatus: opts.sttDetectedLanguageStatus,
+              orukeetLanguageRouting: opts.orukeetLanguageRouting,
+              orukeetCleanup: opts.orukeetCleanup,
+              audioDurationMs: opts.audioDurationMs,
+              audioSizeBytes: opts.audioSizeBytes,
+              audioFormat: opts.audioFormat,
+              clientTotalMs: opts.clientTotalMs,
+            }),
+          });
+
+        let response = await sendReasonFetch(cachedScreenContextId);
+        if (cachedScreenContextId && response.status === 409) {
+          evictPreuploadedScreenContext(accountId, opts.screenContext);
+          cachedScreenContextId = null;
+          response = await sendReasonFetch(null);
+        }
 
         if (!response.ok) {
           if (response.status === 401) {
@@ -15386,23 +15543,38 @@ class IPCHandlers {
         if (!Object.keys(authHeader).length) throw new Error("Not authenticated");
 
         assertAllowed();
-        const response = await proxyFetch(`${apiUrl}/api/agent/stream`, {
-          method: "POST",
-          headers: withPolicyHeaders({
-            "Content-Type": "application/json",
-            ...authHeader,
-          }),
-          body: JSON.stringify({
-            messages,
-            systemPrompt: opts.systemPrompt,
-            tools: opts.tools,
-            ...(opts.screenContext ? { screenContext: opts.screenContext } : {}),
-            sessionId: this.sessionId,
-            clientType: "desktop",
-            appVersion: app.getVersion(),
-          }),
-          signal: controller.signal,
-        });
+        let cachedScreenContextId = opts.screenContext
+          ? await resolvePreuploadedScreenContextId(operation.accountId, opts.screenContext)
+          : null;
+        const sendStreamFetch = (usePreuploadedId) =>
+          proxyFetch(`${apiUrl}/api/agent/stream`, {
+            method: "POST",
+            headers: withPolicyHeaders({
+              "Content-Type": "application/json",
+              ...authHeader,
+            }),
+            body: JSON.stringify({
+              messages,
+              systemPrompt: opts.systemPrompt,
+              tools: opts.tools,
+              ...(usePreuploadedId
+                ? { screenContextId: usePreuploadedId }
+                : opts.screenContext
+                  ? { screenContext: opts.screenContext }
+                  : {}),
+              sessionId: this.sessionId,
+              clientType: "desktop",
+              appVersion: app.getVersion(),
+            }),
+            signal: controller.signal,
+          });
+        let response = await sendStreamFetch(cachedScreenContextId);
+        if (cachedScreenContextId && response.status === 409) {
+          evictPreuploadedScreenContext(operation.accountId, opts.screenContext);
+          cachedScreenContextId = null;
+          assertAllowed();
+          response = await sendStreamFetch(null);
+        }
 
         if (!response.ok) {
           const error = await readPolicyResponseError(response, `API error: ${response.status}`);

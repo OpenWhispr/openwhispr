@@ -1424,10 +1424,17 @@ export interface SttDetectedLanguageFields {
   sttDetectedLanguageStatus?: "detected" | "unknown";
 }
 
+export interface ScreenContextActiveWindow {
+  appName?: string;
+  windowTitle?: string;
+  urlHost?: string;
+}
+
 export interface ScreenContextImage {
   mediaType: string;
   /** Base64 image bytes, no data-URL prefix. */
   data: string;
+  activeWindow?: ScreenContextActiveWindow;
 }
 
 export interface UpdateCheckResult {
@@ -3398,7 +3405,9 @@ declare global {
       openLoginItemsSettings?: () => Promise<{ success: boolean; error?: string }>;
       checkScreenRecordingAccess?: () => Promise<ScreenRecordingAccessResult>;
       requestScreenRecordingAccess?: () => Promise<ScreenRecordingAccessResult>;
-      captureScreenContext?: () => Promise<ScreenContextImage | null>;
+      captureScreenContext?: (options?: {
+        preuploadCloud?: boolean;
+      }) => Promise<ScreenContextImage | null>;
       setScreenContextEnabled?: (enabled: boolean) => Promise<{ success: boolean }>;
       toggleMediaPlayback?: () => Promise<boolean>;
       pauseMediaPlayback?: () => Promise<boolean>;

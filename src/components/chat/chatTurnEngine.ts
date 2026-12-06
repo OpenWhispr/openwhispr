@@ -61,6 +61,7 @@ import {
   buildMessageContext,
   getAgentSystemPrompt,
 } from "../../config/prompts";
+import { formatActiveWindowSuffix } from "../../utils/activeWindowContext";
 import {
   CONNECTOR_NAMES,
   calendarProviders,
@@ -756,18 +757,18 @@ export function createChatTurnEngine(
             (ref) => ref.builtin || !removedSkills.has(ref.name)
           )
         : [];
+      const scope = turnOptions.searchScope;
+      // Refresh active skills and resolve note scope in parallel to save an IPC hop.
+      const [, noteScope] = await Promise.all([
+        skillsEnabled ? refreshSkills() : Promise.resolve(),
+        resolveAssistantNoteScope(),
+      ]);
       if (skillsEnabled) {
-        // Read fresh: a skill switched off or edited since the last send is never offered.
-        await refreshSkills();
         usableSkills = useSkillsStore
           .getState()
           .skills.filter((skill) => skill.enabled && skill.valid);
         offeredSkills = usableSkills.filter((skill) => !removedSkills.has(skill.name));
       }
-
-      const scope = turnOptions.searchScope;
-      // The spaces this turn may read, for its tools and its library context alike.
-      const noteScope = await resolveAssistantNoteScope();
       const scopeSpaceIds = noteScope.spaceIds;
       if (cancelled()) return;
       const { openNoteSpaceId, sourceNoteId } = turnOptions;
@@ -1002,10 +1003,16 @@ export function createChatTurnEngine(
       if (turnOptions.noteContext) await protectNotes([], true);
       if (cancelled()) return;
 
-      // A note's chat is about its note: other notes up front would compete with
-      // it, and search_notes still reaches them when it doesn't answer.
+      // A note's chat is about its note, and a screenshot-grounded voice-assistant
+      // command already has search_notes callable on demand without blocking on
+      // local embedding + Qdrant before the stream starts.
+      const skipAutomaticRag =
+        Boolean(groundingNote) ||
+        (inferenceScope === "dictationAgent" &&
+          Boolean(requestedAttachment) &&
+          Boolean(registry?.get("search_notes")));
       const [ragContext, attendeesContext] = await Promise.all([
-        groundingNote ? "" : buildRAGContext(userText, scopeSpaceIds, scope, protectNotes),
+        skipAutomaticRag ? "" : buildRAGContext(userText, scopeSpaceIds, scope, protectNotes),
         connectorsOffered
           ? buildNoteAttendeesContext(turnOptions.noteMeeting, draftsSendFromGmail)
           : "",
@@ -1126,7 +1133,9 @@ export function createChatTurnEngine(
       if (requestedAttachment) {
         // Either way it needs its grounding instruction, as the dictation path
         // pairs the suffix with an attached image.
-        systemPrompt = appendScreenContextSuffix(systemPrompt, settings.uiLanguage);
+        systemPrompt =
+          appendScreenContextSuffix(systemPrompt, settings.uiLanguage) +
+          formatActiveWindowSuffix(requestedAttachment.activeWindow);
       }
       if (options?.plainTextResponse) {
         systemPrompt = appendPlainTextResponseSuffix(systemPrompt, requireCaretDisposition);
