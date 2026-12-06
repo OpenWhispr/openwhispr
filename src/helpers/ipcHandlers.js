@@ -2992,8 +2992,8 @@ class IPCHandlers {
       this.meetingDetectionEngine?.setMeetingModeActive(false);
     });
 
-    ipcMain.handle("hide-window", () => {
-      this.windowManager.hideDictationPanel();
+    ipcMain.handle("hide-window", (_event, options) => {
+      this.windowManager.hideDictationPanel({ onlyIfIdle: options?.onlyIfIdle === true });
     });
 
     ipcMain.handle("show-dictation-panel", () => {

@@ -1979,7 +1979,7 @@ declare global {
         sessionId: string,
         text: string
       ) => Promise<{ success: boolean; code?: string }>;
-      hideWindow: () => Promise<void>;
+      hideWindow: (options?: { onlyIfIdle?: boolean }) => Promise<void>;
       showDictationPanel: () => Promise<void>;
       openSettingsSection?: (
         section:
