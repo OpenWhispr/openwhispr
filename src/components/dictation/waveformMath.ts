@@ -1,7 +1,7 @@
 // Direction A ("Silky ChatGPT Tape"): 19 visible 2px bars separated by 2px gaps
-// inside a 74px lane, gliding continuously left at 30px/s (~133ms per pitch).
-// One offscreen buffer bar sits at the right edge so bars lock their height
-// before entering the visible lane and glide without mid-flight height jitter.
+// (exact 4px integer pitch so flexbox never subpixel-snaps across shift frames)
+// inside a 74px lane, gliding continuously left at 30px/s. One offscreen entry
+// bar sits at the right edge so every bar locks its height before entering view.
 export const WAVEFORM_BAR_COUNT = 19;
 export const WAVEFORM_TRACK_BAR_COUNT = WAVEFORM_BAR_COUNT + 1;
 export const WAVEFORM_BAR_WIDTH_PX = 2;
@@ -11,8 +11,12 @@ export const WAVEFORM_LANE_WIDTH_PX =
   WAVEFORM_BAR_COUNT * WAVEFORM_BAR_WIDTH_PX + (WAVEFORM_BAR_COUNT - 1) * WAVEFORM_BAR_GAP_PX;
 export const WAVEFORM_BAR_MIN_PX = 2;
 export const WAVEFORM_BAR_MAX_PX = 22;
-export const WAVEFORM_QUIET_OPACITY = 0.3;
-export const WAVEFORM_ACTIVE_OPACITY = 0.94;
+// Dim pre-record dots fill the initial lane on start; once live samples enter
+// from the right, recorded silence dots step up to QUIET_OPACITY so the
+// advancing tape confirms capture even before the first spoken word.
+export const WAVEFORM_PLACEHOLDER_OPACITY = 0.24;
+export const WAVEFORM_QUIET_OPACITY = 0.42;
+export const WAVEFORM_ACTIVE_OPACITY = 0.9;
 export const WAVEFORM_SCROLL_SPEED_PX_PER_SEC = 30;
 export const WAVEFORM_EDGE_FADE_LEFT_PX = 8;
 export const WAVEFORM_EDGE_FADE_RIGHT_PX = 6;
@@ -24,20 +28,20 @@ export const RESTING_WAVE_SILHOUETTE = [
   2, 4, 8, 13, 6, 3, 9, 16, 11, 5, 19, 22, 14, 7, 16, 12, 6, 4, 2,
 ];
 
-// Quiet Bluetooth HFP / AirPods speech often sits around 0.006-0.025 RMS
+// Quiet Bluetooth HFP / AirPods speech often sits around 0.005-0.022 RMS
 // because transcription capture disables browser AGC, while built-in mics sit
 // around 0.03-0.16. Tracking a decaying speech peak above a gentle ambient
 // noise floor lets quiet headsets span the full vertical lane without letting
 // hot mics clip into a flat wall or room hiss puff up into bars.
-const NOISE_FLOOR_MIN = 0.0025;
-const NOISE_FLOOR_MAX = 0.008;
-const PEAK_FLOOR = 0.016;
-const DEFAULT_REFERENCE_PEAK = 0.06;
+const NOISE_FLOOR_MIN = 0.0018;
+const NOISE_FLOOR_MAX = 0.007;
+const PEAK_FLOOR = 0.012;
+const DEFAULT_REFERENCE_PEAK = 0.055;
 const DEFAULT_SAMPLE_DT_SEC = WAVEFORM_BAR_PITCH_PX / WAVEFORM_SCROLL_SPEED_PX_PER_SEC;
 const PEAK_DECAY_TAU_SEC = 3.2;
 const FLOOR_DROP_TAU_SEC = 0.18;
 const FLOOR_RISE_TAU_SEC = 2.2;
-const LEVEL_EXPONENT = 0.72;
+const LEVEL_EXPONENT = 0.68;
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
@@ -65,7 +69,7 @@ export const resolveWaveformBarOpacity = (normalizedLevel: number): number => {
   if (normalizedLevel <= 0.01) return WAVEFORM_QUIET_OPACITY;
   return (
     WAVEFORM_QUIET_OPACITY +
-    clamp01(normalizedLevel * 1.4) * (WAVEFORM_ACTIVE_OPACITY - WAVEFORM_QUIET_OPACITY)
+    clamp01(normalizedLevel * 1.5) * (WAVEFORM_ACTIVE_OPACITY - WAVEFORM_QUIET_OPACITY)
   );
 };
 

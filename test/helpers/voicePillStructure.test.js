@@ -227,15 +227,15 @@ test("the waveform uses foreground contrast, thin hairline caps, and adaptive dy
   assert.equal(resolveWaveformBarHeight(1), WAVEFORM_BAR_MAX_PX);
   assert.ok(resolveWaveformBarHeight(0.15) > 20);
 
-  // Quiet Bluetooth headsets (e.g. AirPods HFP at 0.008-0.025 RMS) should reach
+  // Quiet Bluetooth headsets (e.g. AirPods HFP at 0.006-0.022 RMS) should reach
   // full dynamic height while silence/hiss stays at the muted dotted baseline.
   const headsetTracker = createWaveformLevelTracker();
-  const quiet = headsetTracker.next(0.0015);
+  const quiet = headsetTracker.next(0.0012);
   assert.equal(quiet.heightPx, WAVEFORM_BAR_MIN_PX);
   assert.equal(quiet.opacity, WAVEFORM_QUIET_OPACITY);
-  const airpodsPeak = headsetTracker.next(0.022);
+  const airpodsPeak = headsetTracker.next(0.018);
   assert.ok(airpodsPeak.heightPx > 18, `expected AirPods peak > 18px, got ${airpodsPeak.heightPx}`);
-  assert.ok(airpodsPeak.opacity > 0.9);
+  assert.ok(airpodsPeak.opacity >= 0.85);
 
   // Hot built-in/USB mics adapt their ceiling upward so moderate syllables stay
   // visually distinct from loud peaks instead of clipping into a flat wall.

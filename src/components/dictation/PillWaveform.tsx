@@ -5,10 +5,10 @@ import {
   WAVEFORM_BAR_GAP_PX,
   WAVEFORM_BAR_MIN_PX,
   WAVEFORM_BAR_PITCH_PX,
-  WAVEFORM_BAR_WIDTH_PX,
   WAVEFORM_EDGE_FADE_LEFT_PX,
   WAVEFORM_EDGE_FADE_RIGHT_PX,
   WAVEFORM_LANE_WIDTH_PX,
+  WAVEFORM_PLACEHOLDER_OPACITY,
   WAVEFORM_QUIET_OPACITY,
   WAVEFORM_SCROLL_SPEED_PX_PER_SEC,
   WAVEFORM_TRACK_BAR_COUNT,
@@ -23,7 +23,13 @@ interface PillWaveformProps {
   className?: string;
 }
 
-const RESTING_SAMPLE: WaveformBarSample = {
+const PLACEHOLDER_SAMPLE: WaveformBarSample = {
+  normalized: 0,
+  heightPx: WAVEFORM_BAR_MIN_PX,
+  opacity: WAVEFORM_PLACEHOLDER_OPACITY,
+};
+
+const RECORDED_SILENCE_SAMPLE: WaveformBarSample = {
   normalized: 0,
   heightPx: WAVEFORM_BAR_MIN_PX,
   opacity: WAVEFORM_QUIET_OPACITY,
@@ -32,11 +38,12 @@ const RESTING_SAMPLE: WaveformBarSample = {
 const EDGE_FADE_MASK = `linear-gradient(to right, transparent 0px, black ${WAVEFORM_EDGE_FADE_LEFT_PX}px, black calc(100% - ${WAVEFORM_EDGE_FADE_RIGHT_PX}px), transparent 100%)`;
 
 /**
- * Continuous tape-glide waveform ("Silky ChatGPT Tape"): 2px rounded bars
- * commit their peak height as they enter the right edge and glide smoothly left
- * at 30px/s on a GPU-composited conveyor track, resting as subtle 2px silence
- * dots during pauses and adapting dynamically to both quiet AirPods HFP input
- * and built-in desktop mics.
+ * Logo-matched continuous tape-glide waveform: 2px rounded bars (matching the
+ * pill logo's stroke weight) with 2.5px gaps commit their peak height as they
+ * enter the right edge and glide smoothly left at 22.5px/s (5 bars/sec, 200ms
+ * per bar) on a GPU-composited conveyor track. Unrecorded dots start dim and
+ * are pushed left by brighter recorded samples so live capture reads
+ * immediately even during silence.
  */
 export function PillWaveform({ getLevel, active, className }: PillWaveformProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -49,6 +56,9 @@ export function PillWaveform({ getLevel, active, className }: PillWaveformProps)
     const tracker = createWaveformLevelTracker();
     const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
     const pitchDurationSec = WAVEFORM_BAR_PITCH_PX / WAVEFORM_SCROLL_SPEED_PX_PER_SEC;
+    // The offscreen buffer bar starts WAVEFORM_BAR_GAP_PX past the lane's right
+    // edge, so it enters the visible lane once subpx reaches WAVEFORM_BAR_GAP_PX.
+    const entryThresholdPx = WAVEFORM_BAR_GAP_PX;
 
     const writeAllBars = () => {
       const samples = samplesRef.current;
@@ -69,9 +79,9 @@ export function PillWaveform({ getLevel, active, className }: PillWaveformProps)
       bar.style.opacity = String(sample.opacity);
     };
 
-    // Start each recording from calm silence dots — never replay the previous
-    // session's frozen wave.
-    samplesRef.current = new Array(WAVEFORM_TRACK_BAR_COUNT).fill(RESTING_SAMPLE);
+    // Start each recording with subtle pre-record placeholder dots — never
+    // replay the previous session's frozen wave.
+    samplesRef.current = new Array(WAVEFORM_TRACK_BAR_COUNT).fill(PLACEHOLDER_SAMPLE);
     writeAllBars();
     if (trackRef.current) {
       trackRef.current.style.transform = "translate3d(0px, 0, 0)";
@@ -81,7 +91,7 @@ export function PillWaveform({ getLevel, active, className }: PillWaveformProps)
     let lastNow = 0;
     // Start just before the right-edge entry threshold so the very first spoken
     // syllable enters the lane immediately without waiting half a pitch.
-    let subpx = reducedMotion ? 0 : WAVEFORM_BAR_WIDTH_PX - 0.1;
+    let subpx = reducedMotion ? 0 : entryThresholdPx - 0.1;
     let rightBarLocked = false;
     let pendingPeak: number | null = null;
     let reducedAccumSec = 0;
@@ -110,7 +120,7 @@ export function PillWaveform({ getLevel, active, className }: PillWaveformProps)
 
         // Lock the entering offscreen right bar as it reaches the lane's right
         // edge so every visible bar keeps a fixed height while gliding left.
-        if (!rightBarLocked && subpx >= WAVEFORM_BAR_WIDTH_PX) {
+        if (!rightBarLocked && subpx >= entryThresholdPx) {
           const nextSample = tracker.next(pendingPeak, pitchDurationSec);
           pendingPeak = null;
           writeRightBar(nextSample);
@@ -126,11 +136,11 @@ export function PillWaveform({ getLevel, active, className }: PillWaveformProps)
             samplesRef.current[WAVEFORM_TRACK_BAR_COUNT - 1] = nextSample;
           }
           samplesRef.current.shift();
-          samplesRef.current.push(RESTING_SAMPLE);
+          samplesRef.current.push(RECORDED_SILENCE_SAMPLE);
           rightBarLocked = false;
           shifted = true;
 
-          if (subpx >= WAVEFORM_BAR_WIDTH_PX) {
+          if (subpx >= entryThresholdPx) {
             const nextSample = tracker.next(pendingPeak, pitchDurationSec);
             pendingPeak = null;
             samplesRef.current[WAVEFORM_TRACK_BAR_COUNT - 1] = nextSample;
@@ -179,7 +189,7 @@ export function PillWaveform({ getLevel, active, className }: PillWaveformProps)
             }}
             data-waveform-bar=""
             className="w-[2px] shrink-0 rounded-full bg-current"
-            style={{ height: WAVEFORM_BAR_MIN_PX, opacity: WAVEFORM_QUIET_OPACITY }}
+            style={{ height: WAVEFORM_BAR_MIN_PX, opacity: WAVEFORM_PLACEHOLDER_OPACITY }}
           />
         ))}
       </div>
