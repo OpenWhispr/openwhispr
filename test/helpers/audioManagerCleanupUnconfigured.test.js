@@ -199,23 +199,8 @@ async function loadManagedLlmManager(t, settings) {
   return { ...context, reasoningCalls };
 }
 
-for (const [label, settings] of [
-  ["with cleanup approved", {}],
-  ["with cleanup off", { useCleanupModel: false }],
-]) {
-  test(`a wake-word command to a blocked assistant goes to the panel, never into the text field, ${label}`, async (t) => {
-    const { manager, reasoningCalls } = await loadManagedLlmManager(t, settings);
-
-    manager.isProcessing = true;
-    await manager.processTranscription("Hey Sam, draft an email to Bob", "test");
-
-    assert.deepEqual(reasoningCalls, []);
-    assert.equal(manager.pendingAssistantConversation?.transcript, "draft an email to Bob");
-  });
-}
-
-test("with the wake word switched off, a blocked assistant changes nothing: it's dictation", async (t) => {
-  const { manager, reasoningCalls } = await loadManagedLlmManager(t, { useDictationAgent: false });
+test("dictation mentioning an assistant name is treated as ordinary dictation, never routed to the panel", async (t) => {
+  const { manager, reasoningCalls } = await loadManagedLlmManager(t, {});
 
   manager.isProcessing = true;
   const text = await manager.processTranscription("Hey Sam, draft an email to Bob", "test");

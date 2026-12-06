@@ -70,6 +70,7 @@ async function runAgentDictation(
   const audio = new Blob(["synthetic audio"], { type: "audio/webm" });
   const manager = createManager({
     isProcessing: true,
+    voiceAgentRequested: true,
     lastAudioBlob: audio,
     _processingCancellationGeneration: 0,
     _streamingCancellationGeneration: 0,
