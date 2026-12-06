@@ -28,6 +28,7 @@ import {
   getWhisperLanguageHint,
 } from "../utils/languageSupport";
 import { convertToWav, needsWavConversion } from "../utils/audioContainer";
+import { closeAudioContextQuietly, resumeAudioContextWithTimeout } from "../utils/audioContext";
 import { analyserRms } from "../utils/audioLevel";
 import {
   applyChineseScript,
@@ -5804,30 +5805,9 @@ class AudioManager {
   }
 
   _discardPersistentAudioContext() {
-    const ctx = this.persistentAudioContext;
-    if (ctx && ctx.state !== "closed") {
-      ctx.close?.().catch?.(() => {});
-    }
+    closeAudioContextQuietly(this.persistentAudioContext);
     this.persistentAudioContext = null;
     this.workletModuleLoaded = false;
-  }
-
-  async _resumeAudioContextWithTimeout(ctx, timeoutMs = 1000) {
-    if (!ctx || typeof ctx.resume !== "function") return false;
-    let timer = null;
-    try {
-      return await Promise.race([
-        Promise.resolve(ctx.resume()).then(
-          () => true,
-          () => false
-        ),
-        new Promise((resolve) => {
-          timer = setTimeout(() => resolve(false), timeoutMs);
-        }),
-      ]);
-    } finally {
-      if (timer !== null) clearTimeout(timer);
-    }
   }
 
   async getOrCreateAudioContext() {
@@ -5836,10 +5816,7 @@ class AudioManager {
       if (!existing.state || existing.state === "running") {
         return existing;
       }
-      // A context suspended or interrupted across an audio route switch (e.g.
-      // AirPods A2DP <-> HFP) can wedge resume() indefinitely. Bound the wait
-      // and recreate cleanly so recording startup never stalls.
-      const resumed = await this._resumeAudioContextWithTimeout(existing);
+      const resumed = await resumeAudioContextWithTimeout(existing);
       if (resumed && existing.state === "running") {
         return existing;
       }
@@ -5854,7 +5831,7 @@ class AudioManager {
     this.persistentAudioContext = created;
     this.workletModuleLoaded = false;
     if (created.state === "suspended" || created.state === "interrupted") {
-      await this._resumeAudioContextWithTimeout(created);
+      await resumeAudioContextWithTimeout(created);
     }
     return created;
   }

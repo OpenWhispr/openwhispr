@@ -38,12 +38,10 @@ const RECORDED_SILENCE_SAMPLE: WaveformBarSample = {
 const EDGE_FADE_MASK = `linear-gradient(to right, transparent 0px, black ${WAVEFORM_EDGE_FADE_LEFT_PX}px, black calc(100% - ${WAVEFORM_EDGE_FADE_RIGHT_PX}px), transparent 100%)`;
 
 /**
- * Logo-matched continuous tape-glide waveform: 2px rounded bars (matching the
- * pill logo's stroke weight) with 2.5px gaps commit their peak height as they
- * enter the right edge and glide smoothly left at 22.5px/s (5 bars/sec, 200ms
- * per bar) on a GPU-composited conveyor track. Unrecorded dots start dim and
- * are pushed left by brighter recorded samples so live capture reads
- * immediately even during silence.
+ * Continuous tape-glide waveform: 2px rounded bars with 2px gaps lock their
+ * peak height before entering the right edge and glide smoothly left on a
+ * GPU-composited conveyor track. Unrecorded placeholder dots sit dim and are
+ * pushed left by brighter recorded samples so live capture reads immediately.
  */
 export function PillWaveform({ getLevel, active, className }: PillWaveformProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -56,31 +54,23 @@ export function PillWaveform({ getLevel, active, className }: PillWaveformProps)
     const tracker = createWaveformLevelTracker();
     const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
     const pitchDurationSec = WAVEFORM_BAR_PITCH_PX / WAVEFORM_SCROLL_SPEED_PX_PER_SEC;
-    // The offscreen buffer bar starts WAVEFORM_BAR_GAP_PX past the lane's right
-    // edge, so it enters the visible lane once subpx reaches WAVEFORM_BAR_GAP_PX.
     const entryThresholdPx = WAVEFORM_BAR_GAP_PX;
+    const rightIndex = WAVEFORM_TRACK_BAR_COUNT - 1;
 
-    const writeAllBars = () => {
-      const samples = samplesRef.current;
-      for (let i = 0; i < samples.length; i += 1) {
-        const bar = barRefs.current[i];
-        if (!bar) continue;
-        bar.style.height = `${samples[i].heightPx}px`;
-        bar.style.opacity = String(samples[i].opacity);
-      }
-    };
-
-    const writeRightBar = (sample: WaveformBarSample) => {
-      const index = WAVEFORM_TRACK_BAR_COUNT - 1;
-      samplesRef.current[index] = sample;
+    const writeBar = (index: number, sample: WaveformBarSample) => {
       const bar = barRefs.current[index];
       if (!bar) return;
       bar.style.height = `${sample.heightPx}px`;
       bar.style.opacity = String(sample.opacity);
     };
 
-    // Start each recording with subtle pre-record placeholder dots — never
-    // replay the previous session's frozen wave.
+    const writeAllBars = () => {
+      const samples = samplesRef.current;
+      for (let i = 0; i < samples.length; i += 1) {
+        writeBar(i, samples[i]);
+      }
+    };
+
     samplesRef.current = new Array(WAVEFORM_TRACK_BAR_COUNT).fill(PLACEHOLDER_SAMPLE);
     writeAllBars();
     if (trackRef.current) {
@@ -89,12 +79,18 @@ export function PillWaveform({ getLevel, active, className }: PillWaveformProps)
 
     let frame = 0;
     let lastNow = 0;
-    // Start just before the right-edge entry threshold so the very first spoken
-    // syllable enters the lane immediately without waiting half a pitch.
+    // Start just before the entry threshold so the opening syllable appears
+    // immediately instead of waiting half a pitch.
     let subpx = reducedMotion ? 0 : entryThresholdPx - 0.1;
     let rightBarLocked = false;
     let pendingPeak: number | null = null;
     let reducedAccumSec = 0;
+
+    const commitSample = () => {
+      const sample = tracker.next(pendingPeak, pitchDurationSec);
+      pendingPeak = null;
+      return sample;
+    };
 
     const paint = (now: number) => {
       const dtSec = lastNow === 0 ? 1 / 60 : Math.min(0.25, Math.max(0, (now - lastNow) / 1000));
@@ -109,21 +105,17 @@ export function PillWaveform({ getLevel, active, className }: PillWaveformProps)
         reducedAccumSec += dtSec;
         if (reducedAccumSec >= pitchDurationSec) {
           reducedAccumSec %= pitchDurationSec;
-          const nextSample = tracker.next(pendingPeak, pitchDurationSec);
-          pendingPeak = null;
           samplesRef.current.shift();
-          samplesRef.current.push(nextSample);
+          samplesRef.current.push(commitSample());
           writeAllBars();
         }
       } else {
         subpx += WAVEFORM_SCROLL_SPEED_PX_PER_SEC * dtSec;
 
-        // Lock the entering offscreen right bar as it reaches the lane's right
-        // edge so every visible bar keeps a fixed height while gliding left.
         if (!rightBarLocked && subpx >= entryThresholdPx) {
-          const nextSample = tracker.next(pendingPeak, pitchDurationSec);
-          pendingPeak = null;
-          writeRightBar(nextSample);
+          const sample = commitSample();
+          samplesRef.current[rightIndex] = sample;
+          writeBar(rightIndex, sample);
           rightBarLocked = true;
         }
 
@@ -131,9 +123,7 @@ export function PillWaveform({ getLevel, active, className }: PillWaveformProps)
         while (subpx >= WAVEFORM_BAR_PITCH_PX) {
           subpx -= WAVEFORM_BAR_PITCH_PX;
           if (!rightBarLocked) {
-            const nextSample = tracker.next(pendingPeak, pitchDurationSec);
-            pendingPeak = null;
-            samplesRef.current[WAVEFORM_TRACK_BAR_COUNT - 1] = nextSample;
+            samplesRef.current[rightIndex] = commitSample();
           }
           samplesRef.current.shift();
           samplesRef.current.push(RECORDED_SILENCE_SAMPLE);
@@ -141,17 +131,12 @@ export function PillWaveform({ getLevel, active, className }: PillWaveformProps)
           shifted = true;
 
           if (subpx >= entryThresholdPx) {
-            const nextSample = tracker.next(pendingPeak, pitchDurationSec);
-            pendingPeak = null;
-            samplesRef.current[WAVEFORM_TRACK_BAR_COUNT - 1] = nextSample;
+            samplesRef.current[rightIndex] = commitSample();
             rightBarLocked = true;
           }
         }
 
-        if (shifted) {
-          writeAllBars();
-        }
-
+        if (shifted) writeAllBars();
         if (trackRef.current) {
           trackRef.current.style.transform = `translate3d(${(-subpx).toFixed(2)}px, 0, 0)`;
         }

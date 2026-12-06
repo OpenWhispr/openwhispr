@@ -36,8 +36,6 @@ test("getOrCreateAudioContext recycles a persistent context whose resume hangs",
   const manager = createManager({
     persistentAudioContext: wedged,
     workletModuleLoaded: true,
-    _resumeAudioContextWithTimeout: (ctx) =>
-      Object.getPrototypeOf(manager)._resumeAudioContextWithTimeout.call(manager, ctx, 20),
   });
 
   const ctx = await manager.getOrCreateAudioContext();
