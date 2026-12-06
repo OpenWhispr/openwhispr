@@ -3,7 +3,7 @@
 // gliding continuously left at 30px/s with one offscreen right-edge buffer bar.
 export const WAVEFORM_BAR_COUNT = 19;
 export const WAVEFORM_TRACK_BAR_COUNT = WAVEFORM_BAR_COUNT + 1;
-export const WAVEFORM_BAR_WIDTH_PX = 2;
+const WAVEFORM_BAR_WIDTH_PX = 2;
 export const WAVEFORM_BAR_GAP_PX = 2;
 export const WAVEFORM_BAR_PITCH_PX = WAVEFORM_BAR_WIDTH_PX + WAVEFORM_BAR_GAP_PX;
 export const WAVEFORM_LANE_WIDTH_PX =
@@ -12,7 +12,7 @@ export const WAVEFORM_BAR_MIN_PX = 2;
 export const WAVEFORM_BAR_MAX_PX = 22;
 export const WAVEFORM_PLACEHOLDER_OPACITY = 0.24;
 export const WAVEFORM_QUIET_OPACITY = 0.42;
-export const WAVEFORM_ACTIVE_OPACITY = 0.9;
+const WAVEFORM_ACTIVE_OPACITY = 0.9;
 export const WAVEFORM_SCROLL_SPEED_PX_PER_SEC = 30;
 export const WAVEFORM_EDGE_FADE_LEFT_PX = 8;
 export const WAVEFORM_EDGE_FADE_RIGHT_PX = 6;
@@ -37,7 +37,7 @@ const LEVEL_EXPONENT = 0.68;
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
-export const normalizeWaveformLevel = (
+const normalizeWaveformLevel = (
   rms: number,
   referencePeak = DEFAULT_REFERENCE_PEAK,
   noiseFloor = NOISE_FLOOR_MIN
@@ -56,7 +56,7 @@ export const resolveWaveformBarHeight = (
   WAVEFORM_BAR_MIN_PX +
   normalizeWaveformLevel(rms, referencePeak, noiseFloor) * (maxPx - WAVEFORM_BAR_MIN_PX);
 
-export const resolveWaveformBarOpacity = (normalizedLevel: number): number => {
+const resolveWaveformBarOpacity = (normalizedLevel: number): number => {
   if (normalizedLevel <= 0.01) return WAVEFORM_QUIET_OPACITY;
   return (
     WAVEFORM_QUIET_OPACITY +
