@@ -308,7 +308,6 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
     }
   };
 
-  const isAgentAddressed = testText.toLowerCase().includes(agentName.toLowerCase());
   const isCustomPrompt = customPrompt.length > 0;
   const currentPrompt = customPrompt || defaultPrompt;
 
@@ -406,11 +405,7 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
                 <span className="font-medium text-warning">
                   {t("promptStudio.edit.cautionLabel")}
                 </span>{" "}
-                {t("promptStudio.edit.cautionTextPrefix")}{" "}
-                <code dir="ltr" className="text-xs bg-muted/50 px-1 py-0.5 rounded font-mono">
-                  {"{{agentName}}"}
-                </code>{" "}
-                {t("promptStudio.edit.cautionTextSuffix")}
+                {t("promptStudio.edit.cautionTextPrefix")}
               </p>
             </div>
 
@@ -423,12 +418,6 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
                 className="font-mono text-xs leading-relaxed"
                 placeholder={t("promptStudio.edit.placeholder")}
               />
-              <p className="text-xs text-muted-foreground/70 mt-2">
-                {t("promptStudio.edit.agentNameLabel")}{" "}
-                <span dir="auto" className="font-medium text-foreground">
-                  {agentName}
-                </span>
-              </p>
             </div>
 
             <div className="px-5 py-4">
@@ -564,14 +553,14 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
                     {testText && (
                       <span
                         className={`text-xs font-medium uppercase tracking-wider px-1.5 py-px rounded ${
-                          isTranslate || isAgent || isAgentAddressed
+                          isTranslate || isAgent
                             ? "bg-primary/10 text-primary dark:bg-primary/15"
                             : "bg-muted text-muted-foreground"
                         }`}
                       >
                         {isTranslate
                           ? t("promptStudio.test.translation")
-                          : isAgent || isAgentAddressed
+                          : isAgent
                             ? t("promptStudio.test.instruction")
                             : t("promptStudio.test.cleanup")}
                       </span>
@@ -585,14 +574,11 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
                     className="text-xs"
                     placeholder={t("promptStudio.test.inputPlaceholder")}
                   />
-                  {/* The agent tab always runs the agent prompt, addressed or not. */}
-                  {!isAgent && (
+                  {isTranslate && (
                     <p className="text-xs text-muted-foreground/70 mt-1.5">
-                      {isTranslate
-                        ? t("promptStudio.test.translateHint", {
-                            language: getLanguageLabel(translationTargetLanguage),
-                          })
-                        : t("promptStudio.test.addressHint", { agentName })}
+                      {t("promptStudio.test.translateHint", {
+                        language: getLanguageLabel(translationTargetLanguage),
+                      })}
                     </p>
                   )}
                 </div>

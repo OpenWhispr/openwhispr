@@ -152,16 +152,10 @@ import {
   shouldRunTranslateStep,
 } from "./translationChain";
 import {
-  detectAgentName,
-  stripAgentAddress,
-  stripAgentAddressPreservingFormatting,
-} from "../config/agentDetection";
-import {
   cleanupUnconfiguredNotice,
   providerCleanupStandsIn,
   resolveDictationRouteKind,
   resolveAgentImageTarget,
-  resolveWakeWordLanguage,
 } from "./dictationRouting";
 import {
   resolveDictationAgentInference,
@@ -420,12 +414,6 @@ function translationChainReachable(settings) {
   }).reachable;
 }
 
-function isAgentScopeBlocked(settings) {
-  return (
-    !!settings.useDictationAgent && !!settings.policyBlockedLocalScopes?.includes("dictationAgent")
-  );
-}
-
 function resolveReasoningRoute(
   text,
   settings,
@@ -433,10 +421,9 @@ function resolveReasoningRoute(
   voiceAgentRequested,
   translationRequested,
   screenContext,
-  detectedLanguage,
+  _detectedLanguage,
   transcriptLanguage
 ) {
-  const wakeWordLanguage = resolveWakeWordLanguage(settings, detectedLanguage, text);
   const cleanup = selectResolvedLLMConfig(settings, "dictationCleanup");
   // Pin cleanup to 0 where supported; bridges otherwise default to 0.7 (local)
   // or 0.3 (Anthropic/enterprise). Zero does not guarantee determinism.
@@ -455,14 +442,6 @@ function resolveReasoningRoute(
 
   const kind = resolveDictationRouteKind({
     cleanupReachable,
-    // A blocked assistant still takes its own commands, and refuses them by name
-    // in the agent window: one never falls back to cleanup and gets pasted as text.
-    agentReachable: agent.reachable || isAgentScopeBlocked(settings),
-    // A translation recording ignores the wake word, so skip the scan.
-    agentInvoked:
-      !translationRequested &&
-      !!agentName &&
-      detectAgentName(text, agentName, wakeWordLanguage, settings.snippets),
     voiceAgentRequested,
     translationRequested,
     translationReachable: translation.reachable,
@@ -556,10 +535,6 @@ function resolveReasoningRoute(
         // reachable; standalone commands resolve the same scope again in the
         // agent window and report their own configuration problems there.
         selectionEditReachable: agent.reachable,
-        // Detection and stripping must read the transcript identically, so both
-        // inputs ride the route rather than being re-read after the await.
-        wakeWordLanguage,
-        snippets: settings.snippets,
         // The assistant re-decides attach/drop for its own request, so carry
         // the raw screenshot past this attach gate for that path.
         ...(screenContext ? { rawScreenContext: screenContext } : {}),
@@ -3472,21 +3447,12 @@ class AudioManager {
 
   // Assistant-first commands make no LLM call here — the agent window resolves
   // the Voice Assistant scope itself — so the org policy guard must run at bank time.
-  _bankPanelAgentCommand(text, agentName, config, { selectedText } = {}) {
+  _bankPanelAgentCommand(text, _agentName, config, { selectedText } = {}) {
     this.assertAgentAllowedByPolicy();
-    const settings = getSettings();
-    const command = this.voiceAgentRequested
-      ? text
-      : stripAgentAddress(
-          text,
-          agentName,
-          config?.wakeWordLanguage ?? resolveWakeWordLanguage(settings),
-          config?.snippets ?? settings.snippets
-        );
     // Text selected in another app goes with the command as its selected
     // context, the way the agent window carries one.
     this._bankAssistantDirective(
-      command,
+      text,
       config,
       selectedText === undefined
         ? undefined
@@ -3561,8 +3527,7 @@ class AudioManager {
 
     // These are routing directives for this method, not reasoning options —
     // strip them before the config reaches ReasoningService.
-    const { selectionEditReachable, rawScreenContext, wakeWordLanguage, ...reasoningOptions } =
-      config ?? {};
+    const { selectionEditReachable, rawScreenContext, ...reasoningOptions } = config ?? {};
     const selectionConfig = {
       ...reasoningOptions,
       maxTokens: Math.max(config?.maxTokens || 0, 8192),
@@ -3606,16 +3571,7 @@ class AudioManager {
           ),
         });
       }
-      const instruction =
-        !isLocalSelection || this.voiceAgentRequested
-          ? text
-          : stripAgentAddressPreservingFormatting(
-              text,
-              agentName,
-              wakeWordLanguage ?? resolveWakeWordLanguage(settings),
-              config?.snippets ?? settings.snippets
-            );
-      userPrompt = buildLocalSelectionEditUserPrompt(instruction, capture.text);
+      userPrompt = buildLocalSelectionEditUserPrompt(text, capture.text);
     } else {
       completionMarker = createSelectionCompletionMarker();
       selectionConfig.systemPrompt = buildSelectionEditSystemPrompt(
@@ -3954,30 +3910,17 @@ class AudioManager {
     const settings = getSettings();
     const cleanupProvider = settings.cleanupProvider || "auto";
     const cleanupReachable = !!settings.useCleanupModel && (!!cleanupModel || isCloud);
-    const agentReachable = dictationAgentReachable(settings);
     const agentName =
       typeof window !== "undefined" && window.localStorage ? getAgentName() : "OpenWhispr";
-    const addressesAgent =
-      !!agentName &&
-      detectAgentName(
-        normalizedText,
-        agentName,
-        resolveWakeWordLanguage(settings, undefined, normalizedText),
-        settings.snippets
-      );
-    const blockedAgentCommand =
-      isAgentScopeBlocked(settings) && !this.translationRequested && addressesAgent;
 
     // A provider that cleaned the transcript itself (AssemblyAI Dictation) can
-    // stand in for the cleanup step. Assistant commands and translation still take
-    // the verbatim transcript below, since cleanup can reword a wake phrase; a name
-    // spoken with no assistant to hear it is ordinary dictation.
+    // stand in for the cleanup step. Voice-assistant commands and translation
+    // still take the verbatim transcript below.
     const providerCleanedText = typeof cleanedText === "string" ? cleanedText.trim() : "";
     if (
       providerCleanedText &&
       !this.voiceAgentRequested &&
       !this.translationRequested &&
-      !(addressesAgent && (agentReachable || isAgentScopeBlocked(settings))) &&
       providerCleanupStandsIn(settings, {
         cleanupReachable,
         providerLlmAllowed: canUseAssemblyAiRewrite(),
@@ -3997,8 +3940,6 @@ class AudioManager {
     }
     if (
       !cleanupReachable &&
-      !agentReachable &&
-      !blockedAgentCommand &&
       !(this.translationRequested && translationChainReachable(settings)) &&
       // A voice-assistant command always routes: standalone commands go to the
       // assistant, which reports a missing model in-conversation.
@@ -4011,8 +3952,7 @@ class AudioManager {
       return normalizedText;
     }
 
-    const useReasoning =
-      this.voiceAgentRequested || blockedAgentCommand || (await this.isReasoningAvailable());
+    const useReasoning = this.voiceAgentRequested || (await this.isReasoningAvailable());
     if (wasCancelled()) return normalizedText;
 
     logger.logReasoning("REASONING_CHECK", {
