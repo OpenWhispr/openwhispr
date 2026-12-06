@@ -20,6 +20,7 @@
     "preload.js",
     "package.json",
     "model-registry/lib/qwen3AsrManifest.cjs",
+    "model-registry/registry/trusted-publishers.json",
     "node_modules/**/*",
     "src/dist/**/*",
     "src/helpers/**/*",

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import * as FileSystem from 'expo-file-system/legacy';
 import { LocalWhisperService } from '../services/transcription/LocalWhisperService';
+import { LocalGigaamService } from '../services/transcription/LocalGigaamService';
 import { LocalParakeetService } from '../services/transcription/LocalParakeetService';
 import { LOCAL_MODEL_SIZE_BYTES, type LocalModelKey } from '../lib/localModelCatalog';
 import { useConfigStore } from './useConfigStore';
@@ -36,6 +37,7 @@ const idleDownloads = (): Record<LocalModelKey, ModelDownloadEntry> => ({
   'whisper-base': idleEntry(),
   'parakeet-v2': idleEntry(),
   'parakeet-v3': idleEntry(),
+  'gigaam-v4-ctc': idleEntry(),
 });
 
 // Downloads leave ~20% of the model size as headroom so finishing one doesn't wedge the device
@@ -47,6 +49,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
     'whisper-base': 0,
     'parakeet-v2': 0,
     'parakeet-v3': 0,
+    'gigaam-v4-ctc': 0,
   };
 
   const beginRequest = (key: LocalModelKey): number => {
@@ -77,7 +80,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
         [key]: { status: 'completed', progress: 1, error: undefined },
       },
     }));
-    if (key !== 'whisper-base') {
+    if (key === 'parakeet-v2' || key === 'parakeet-v3') {
       // A completed Parakeet download permanently satisfies the "faster model available"
       // nudge — even if the model is later deleted to free space.
       useConfigStore
@@ -111,6 +114,44 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
     }
   };
 
+  const hasDiskSpace = async (
+    key: LocalModelKey,
+    stagedBytes: number,
+    requestId: number,
+  ): Promise<boolean> => {
+    const nominalBytes = LOCAL_MODEL_SIZE_BYTES[key];
+    const requiredBytes =
+      Math.max(nominalBytes - stagedBytes, 0) + nominalBytes * FREE_SPACE_HEADROOM;
+    const freeBytes = await FileSystem.getFreeDiskStorageAsync().catch(() => null);
+    // Don't start a transfer when cancellation landed during the disk checks.
+    if (!isCurrentRequest(key, requestId)) return false;
+    if (freeBytes === null || freeBytes >= requiredBytes) return true;
+    const requiredMb = Math.round(requiredBytes / (1024 * 1024));
+    patchEntry(
+      key,
+      {
+        status: 'error',
+        error: `Not enough free space — this model needs about ${requiredMb} MB. Free up storage and try again.`,
+      },
+      requestId,
+    );
+    return false;
+  };
+
+  const downloadGigaam = async (key: LocalModelKey, requestId: number): Promise<void> => {
+    patchEntry(key, { status: 'downloading', progress: 0, error: undefined }, requestId);
+    try {
+      const stagedBytes = await LocalGigaamService.stagedDownloadBytes().catch(() => 0);
+      if (!(await hasDiskSpace(key, stagedBytes, requestId))) return;
+      await LocalGigaamService.downloadModel((progress) =>
+        patchEntry(key, { progress }, requestId),
+      );
+      markCompleted(key, requestId);
+    } catch (error) {
+      patchEntry(key, { status: 'error', error: (error as Error).message }, requestId);
+    }
+  };
+
   const downloadParakeet = async (
     key: LocalModelKey,
     version: 'v2' | 'v3',
@@ -129,33 +170,14 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
     }
     patchEntry(key, { status: 'downloading', progress: 0, error: undefined }, requestId);
     try {
-      const nominalBytes = LOCAL_MODEL_SIZE_BYTES[key];
-      // Files a previous attempt already staged are reused, so only the rest still needs room.
-      // Demanding the full model size again after one interrupted attempt (up to ~445 MB staged)
-      // would lock a phone with, say, 600 MB free out of ever finishing.
+      // A resumed download only needs disk space for the files that weren't staged yet.
       const stagedBytes = await LocalParakeetService.stagedDownloadBytes(version).catch(() => 0);
-      const requiredBytes =
-        Math.max(nominalBytes - stagedBytes, 0) + nominalBytes * FREE_SPACE_HEADROOM;
-      const freeBytes = await FileSystem.getFreeDiskStorageAsync().catch(() => null);
-      // A cancel that landed during those reads must not be followed by a 445 MB transfer plus
-      // prepare() running behind an idle row.
-      if (!isCurrentRequest(key, requestId)) return;
-      if (freeBytes !== null && freeBytes < requiredBytes) {
-        const requiredMb = Math.round(requiredBytes / (1024 * 1024));
-        patchEntry(
-          key,
-          {
-            status: 'error',
-            error: `Not enough free space — this model needs about ${requiredMb} MB. Free up storage and try again.`,
-          },
-          requestId,
-        );
-        return;
-      }
+      if (!(await hasDiskSpace(key, stagedBytes, requestId))) return;
 
       await LocalParakeetService.downloadModel(version, (progress) =>
         patchEntry(key, { progress }, requestId),
       );
+      if (!isCurrentRequest(key, requestId)) return;
       patchEntry(key, { status: 'preparing', progress: 1 }, requestId);
       await LocalParakeetService.prepare(version);
       markCompleted(key, requestId);
@@ -175,6 +197,8 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
       const requestId = beginRequest(key);
       if (key === 'whisper-base') {
         await downloadWhisper(key, requestId);
+      } else if (key === 'gigaam-v4-ctc') {
+        await downloadGigaam(key, requestId);
       } else {
         await downloadParakeet(key, key === 'parakeet-v2' ? 'v2' : 'v3', requestId);
       }
@@ -183,10 +207,12 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
     cancelDownload: async (key) => {
       const status = get().downloads[key].status;
       // Invalidate first so progress/completion/error callbacks racing cancellation are ignored.
-      beginRequest(key);
+      const requestId = beginRequest(key);
       try {
         if (key === 'whisper-base') {
           await LocalWhisperService.cancelModelDownload('base');
+        } else if (key === 'gigaam-v4-ctc') {
+          await LocalGigaamService.cancelModelDownload();
         } else {
           await LocalParakeetService.cancelModelDownload(key === 'parakeet-v2' ? 'v2' : 'v3');
           // If the transfer already completed and CoreML preparation started, remove the newly
@@ -200,7 +226,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
         // must still proceed, and the invalidated request id prevents stale callbacks from
         // restoring a completed/error state in the UI.
       } finally {
-        patchEntry(key, idleEntry());
+        patchEntry(key, idleEntry(), requestId);
       }
     },
 

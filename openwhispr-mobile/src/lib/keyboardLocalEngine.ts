@@ -1,3 +1,4 @@
+import type { LocalModelKey } from '@/lib/localModelCatalog';
 import { getPickedLocalModel } from '@/lib/inferenceRouting';
 import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
 import { LocalTranscriptionService } from '@/services/transcription/LocalTranscriptionService';
@@ -9,26 +10,37 @@ import { selectLocalEngine, type LocalEngineChoice } from '@/services/transcript
  * synchronously, so the last resolved choice is held here and refreshed when it may change.
  */
 
-let current: LocalEngineChoice | null = null;
+let current: {
+  choice: LocalEngineChoice;
+  model: LocalModelKey | undefined;
+  languages: string;
+} | null = null;
 let latestRefresh = 0;
 const listeners = new Set<() => void>();
 
 /** The last resolved choice; null before the first refresh or when availability can't be read. */
 export function readKeyboardLocalEngine(): LocalEngineChoice | null {
-  return current;
+  if (
+    current?.model !== getPickedLocalModel('dictation') ||
+    current?.languages !== getPreferredTranscriptionLanguages().join(',')
+  )
+    return null;
+  return current?.choice ?? null;
 }
 
 /** Resolves the engine the way LocalTranscriptionService.transcribe does, stores it, notifies. */
 export async function refreshKeyboardLocalEngine(): Promise<void> {
   const refresh = ++latestRefresh;
-  let next: LocalEngineChoice | null;
+  const model = getPickedLocalModel('dictation');
+  const languages = getPreferredTranscriptionLanguages();
+  let next: typeof current;
   try {
     const availability = await LocalTranscriptionService.getAvailability();
-    next = selectLocalEngine(
-      getPreferredTranscriptionLanguages(),
-      availability,
-      getPickedLocalModel('dictation'),
-    );
+    next = {
+      choice: selectLocalEngine(languages, availability, model),
+      model,
+      languages: languages.join(','),
+    };
   } catch {
     next = null;
   }

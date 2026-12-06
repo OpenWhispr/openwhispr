@@ -2,6 +2,7 @@ import type { ParakeetVersion } from '../../../modules/parakeet-asr/src';
 import type { TranscriptionResponse } from '../../types';
 import type { LocalModelKey } from '../../lib/localModelCatalog';
 import { getPreferredTranscriptionLanguages } from '../../lib/transcriptionLanguage';
+import { LocalGigaamService } from './LocalGigaamService';
 import { LocalParakeetService } from './LocalParakeetService';
 import { LocalWhisperService } from './LocalWhisperService';
 import {
@@ -17,7 +18,10 @@ export interface LocalEngineDescriptor {
   label: string;
 }
 
+type TranscriptionPurpose = 'dictation' | 'upload' | 'meeting';
+
 export interface LocalTranscribeOptions {
+  purpose?: TranscriptionPurpose;
   /** Single-language hint for the Whisper branch (today's behavior, passed through verbatim). */
   language?: string;
   wordTimestamps?: boolean;
@@ -58,11 +62,30 @@ function missingModelError(choice: Extract<LocalEngineChoice, { engine: 'none' }
  * pick an engine themselves. Routing policy lives in localEngine.ts.
  */
 export class LocalTranscriptionService {
-  static isAvailable(): boolean {
-    return LocalWhisperService.isAvailable() || LocalParakeetService.isAvailable();
+  private static inference = Promise.resolve();
+
+  // An in-flight CPU decode must finish and release its model before another engine loads.
+  private static runExclusive<T>(action: () => Promise<T>): Promise<T> {
+    if (!LocalGigaamService.isAvailable()) return action();
+    const next = this.inference.then(action);
+    this.inference = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
-  static async getAvailability(): Promise<LocalEngineAvailability> {
+  static isAvailable(): boolean {
+    return (
+      LocalWhisperService.isAvailable() ||
+      LocalParakeetService.isAvailable() ||
+      LocalGigaamService.isAvailable()
+    );
+  }
+
+  static async getAvailability(
+    purpose: TranscriptionPurpose = 'dictation',
+  ): Promise<LocalEngineAvailability> {
     const parakeetSupported = LocalParakeetService.isAvailable();
     const [parakeetV2Downloaded, parakeetV3Downloaded] = parakeetSupported
       ? await Promise.all([
@@ -75,7 +98,14 @@ export class LocalTranscriptionService {
       ? await LocalWhisperService.getAvailableModels()
       : [];
 
+    const gigaamSupported = purpose === 'dictation' && LocalGigaamService.isAvailable();
+
     return {
+      ...(gigaamSupported
+        ? {
+            gigaam: { downloaded: await LocalGigaamService.isModelDownloaded().catch(() => false) },
+          }
+        : {}),
       parakeetSupported,
       parakeetV2Downloaded,
       parakeetV3Downloaded,
@@ -85,20 +115,35 @@ export class LocalTranscriptionService {
     };
   }
 
-  private static async resolveEngine(model?: LocalModelKey): Promise<{
+  private static async resolveEngine(
+    model?: LocalModelKey,
+    purpose?: TranscriptionPurpose,
+  ): Promise<{
     languages: string[];
     choice: LocalEngineChoice;
   }> {
     const languages = getPreferredTranscriptionLanguages();
-    const availability = await this.getAvailability();
+    const availability = await this.getAvailability(purpose);
     return { languages, choice: selectLocalEngine(languages, availability, model) };
   }
 
-  static async transcribe(
+  static transcribe(
     audioUri: string,
     options: LocalTranscribeOptions = {},
   ): Promise<TranscriptionResponse> {
-    const { languages, choice } = await this.resolveEngine(options.model);
+    return this.runExclusive(() => this.transcribeSelected(audioUri, options));
+  }
+
+  private static async transcribeSelected(
+    audioUri: string,
+    options: LocalTranscribeOptions,
+  ): Promise<TranscriptionResponse> {
+    const { languages, choice } = await this.resolveEngine(options.model, options.purpose);
+
+    if (choice.engine === 'gigaam') {
+      await Promise.all([LocalWhisperService.cleanup(), LocalParakeetService.cleanup()]);
+      return LocalGigaamService.transcribe(audioUri);
+    }
 
     if (choice.engine === 'parakeet') {
       // Don't keep both runtimes' weights resident (~600 MB + ~500 MB) — release the idle one.
@@ -131,20 +176,23 @@ export class LocalTranscriptionService {
    * Warm the engine the current language selection routes to (keyboard/Home pre-warm path).
    * Never downloads; a Parakeet choice that isn't installed resolves to Whisper or a no-op.
    */
-  static async prepareForLanguage(language?: string, model?: LocalModelKey): Promise<void> {
-    const { choice } = await this.resolveEngine(model);
-    if (choice.engine === 'parakeet') {
-      await LocalParakeetService.prepare(choice.version);
-      return;
-    }
-    if (choice.engine === 'whisper') {
-      await LocalWhisperService.prepareForLanguage(language);
-    }
+  static prepareForLanguage(language?: string, model?: LocalModelKey): Promise<void> {
+    return this.runExclusive(async () => {
+      const { choice } = await this.resolveEngine(model);
+      if (choice.engine === 'gigaam') {
+        // GigaAM loads per take. Drop any warm model from the previous engine.
+        await Promise.all([LocalWhisperService.cleanup(), LocalParakeetService.cleanup()]);
+      } else if (choice.engine === 'parakeet') {
+        await LocalParakeetService.prepare(choice.version);
+      } else if (choice.engine === 'whisper') {
+        await LocalWhisperService.prepareForLanguage(language);
+      }
+    });
   }
 
   /** True when the engine the current selection routes to has its model installed. */
-  static async isReadyForLanguage(): Promise<boolean> {
-    const { choice } = await this.resolveEngine();
+  static async isReadyForLanguage(purpose?: TranscriptionPurpose): Promise<boolean> {
+    const { choice } = await this.resolveEngine(undefined, purpose);
     return choice.engine !== 'none';
   }
 

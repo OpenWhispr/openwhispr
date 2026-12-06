@@ -474,7 +474,7 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
       const finishWhenReady = async (): Promise<void> => {
         let ready: boolean;
         if (speechScope) {
-          ready = (await getPrivateModeReadiness()).status === 'ready';
+          ready = (await getPrivateModeReadiness(undefined, speechScope)).status === 'ready';
         } else {
           const readiness = await getLocalReasoningReadiness({ refresh: true });
           if (!cancelled) setAppleIntelligence(readiness);

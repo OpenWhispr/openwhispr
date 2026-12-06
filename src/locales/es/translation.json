@@ -3552,6 +3552,7 @@
         "parakeet_unified_en_0_6b": "ASR solo en inglés con precisión de vanguardia (5,91% WER promedio)",
         "nemotron_speech_streaming_en_0_6b": "ASR en inglés por streaming de NVIDIA Nemotron",
         "nemotron_3_5_asr_streaming_0_6b": "ASR multilingüe por streaming de NVIDIA Nemotron con detección automática de idioma (15 idiomas)",
+        "gigaam_v4_ctc": "Reconocimiento de voz en inglés y ruso con puntuación",
         "orukeet": "Parakeet ajustado para reconocimiento de voz multilingüe",
         "parakeet_tdt_110m_en": "ASR ligero en inglés con puntuación para equipos modestos"
       },
