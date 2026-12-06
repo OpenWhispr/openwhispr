@@ -5,7 +5,7 @@
 
 /* Shared pill-to-panel surface. Each mode chooses the pill corner it grows from. */
 .expanding-panel-surface {
-  clip-path: inset(calc(100% - 52px) 0 0 calc(100% - 114px) round 24px);
+  clip-path: inset(calc(100% - 52px) 0 0 calc(100% - 130px) round 24px);
   opacity: 0;
   pointer-events: none;
   /* Exit transition (the -open state carries the entrance's). A fade much
@@ -25,7 +25,7 @@
 }
 
 .expanding-panel-anchor-bottom-left {
-  clip-path: inset(calc(100% - 52px) calc(100% - 114px) 0 0 round 24px);
+  clip-path: inset(calc(100% - 52px) calc(100% - 130px) 0 0 round 24px);
   transform: translate(-4px, 4px);
   transform-origin: bottom left;
 }
@@ -46,7 +46,7 @@
 /* Live Transcript stages its empty surface before buffered text becomes visible. */
 .expanding-panel-surface[data-panel-mode="live-transcript"] {
   --live-transcript-footer-height: 4rem;
-  --live-transcript-speaking-pill-width: 6.125rem;
+  --live-transcript-speaking-pill-width: 7.125rem;
   --live-transcript-speaking-pill-height: 2.25rem;
   --live-transcript-footer-inline-padding: 1rem;
   --live-transcript-encapsulated-width: calc(

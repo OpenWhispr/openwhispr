@@ -28,6 +28,7 @@ import {
   getWhisperLanguageHint,
 } from "../utils/languageSupport";
 import { convertToWav, needsWavConversion } from "../utils/audioContainer";
+import { analyserRms } from "../utils/audioLevel";
 import {
   applyChineseScript,
   applyChineseScriptAfterCleanup,
@@ -917,13 +918,22 @@ class AudioManager {
       this.cachedMicDeviceId = null;
       this._micWarmedAt = 0;
       this.rejectedMicDeviceId = null;
-      this.cancelPreparedMicCapture();
+      // Opening Bluetooth mics (e.g. AirPods A2DP -> HFP) fires devicechange
+      // mid-acquire; cancelling an in-flight prepare kills the new stream and
+      // forces a second profile switch. Only discard an idle cached capture.
+      if (!this._startInProgress && !this.preparedMicCapture.pending) {
+        this.cancelPreparedMicCapture();
+      }
       this.micStreamHold.drop();
+      if (!this.isStreaming && !this.streamingStartInProgress) {
+        this._discardPersistentAudioContext();
+      }
       // The main process keeps the OS default mic until told it changed, so
       // re-resolve now, or the next hotkey press would pin the old default.
       window.electronAPI?.getSystemDefaultMicrophone?.({ refresh: true })?.catch(() => {});
     };
     navigator.mediaDevices?.addEventListener?.("devicechange", this._onDeviceChange);
+    this._levelBuf = { current: null };
     this.recordingStartTime = null;
     this.reasoningAvailabilityCache = { value: false, expiresAt: 0 };
     this.cachedReasoningPreference = null;
@@ -2313,7 +2323,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     this._silenceCtx = null;
     this._silenceAnalyser = null;
     this._silenceSource = null;
-    this._levelData = null;
+    if (this._levelBuf) this._levelBuf.current = null;
   }
 
   // Live input level (RMS 0..~1) for the waveform, read from whichever
@@ -2326,24 +2336,15 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         ? { ctx: this.streamingAudioContext, analyser: this.streamingAnalyser }
         : null;
     if (!pair?.ctx) return null;
-    if (pair.ctx.state === "suspended") {
-      // A suspended context reads flat silence — nudge it awake (not awaited;
-      // resume() can hang when the output device is wedged).
-      pair.ctx.resume().catch(() => {});
+    if (pair.ctx.state === "suspended" || pair.ctx.state === "interrupted") {
+      // A suspended/interrupted context reads flat silence — nudge it awake
+      // (not awaited; resume() can hang when the output device is wedged).
+      pair.ctx.resume?.().catch?.(() => {});
       return null;
     }
     if (pair.ctx.state !== "running") return null;
-    const analyser = pair.analyser;
-    if (!this._levelData || this._levelData.length !== analyser.fftSize) {
-      this._levelData = new Uint8Array(analyser.fftSize);
-    }
-    analyser.getByteTimeDomainData(this._levelData);
-    let sum = 0;
-    for (let i = 0; i < this._levelData.length; i++) {
-      const v = (this._levelData[i] - 128) / 128;
-      sum += v * v;
-    }
-    return Math.sqrt(sum / this._levelData.length);
+    this._levelBuf ??= { current: null };
+    return analyserRms(pair.analyser, this._levelBuf, { sampleRate: pair.ctx.sampleRate });
   }
 
   cancelRecording() {
@@ -5838,16 +5839,60 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     );
   }
 
-  async getOrCreateAudioContext() {
-    if (this.persistentAudioContext && this.persistentAudioContext.state !== "closed") {
-      if (this.persistentAudioContext.state === "suspended") {
-        await this.persistentAudioContext.resume();
-      }
-      return this.persistentAudioContext;
+  _discardPersistentAudioContext() {
+    const ctx = this.persistentAudioContext;
+    if (ctx && ctx.state !== "closed") {
+      ctx.close?.().catch?.(() => {});
     }
-    this.persistentAudioContext = new AudioContext({ sampleRate: STREAMING_PCM_SAMPLE_RATE });
+    this.persistentAudioContext = null;
     this.workletModuleLoaded = false;
-    return this.persistentAudioContext;
+  }
+
+  async _resumeAudioContextWithTimeout(ctx, timeoutMs = 1000) {
+    if (!ctx || typeof ctx.resume !== "function") return false;
+    let timer = null;
+    try {
+      return await Promise.race([
+        Promise.resolve(ctx.resume()).then(
+          () => true,
+          () => false
+        ),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(false), timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
+
+  async getOrCreateAudioContext() {
+    const existing = this.persistentAudioContext;
+    if (existing && existing.state !== "closed") {
+      if (!existing.state || existing.state === "running") {
+        return existing;
+      }
+      // A context suspended or interrupted across an audio route switch (e.g.
+      // AirPods A2DP <-> HFP) can wedge resume() indefinitely. Bound the wait
+      // and recreate cleanly so recording startup never stalls.
+      const resumed = await this._resumeAudioContextWithTimeout(existing);
+      if (resumed && existing.state === "running") {
+        return existing;
+      }
+      logger.warn(
+        "Recycling unresponsive persistent AudioContext",
+        { state: existing.state, resumed },
+        "audio"
+      );
+      this._discardPersistentAudioContext();
+    }
+    const created = new AudioContext({ sampleRate: STREAMING_PCM_SAMPLE_RATE });
+    this.persistentAudioContext = created;
+    this.workletModuleLoaded = false;
+    if (created.state === "suspended" || created.state === "interrupted") {
+      await this._resumeAudioContextWithTimeout(created);
+    }
+    return created;
   }
 
   startStreamingFallbackRecorder(stream) {
@@ -7804,11 +7849,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     }
     // onstop may run after the owner unmounts and releases its reservation.
     recorder?.stream?.getTracks().forEach((track) => track.stop());
-    if (this.persistentAudioContext && this.persistentAudioContext.state !== "closed") {
-      this.persistentAudioContext.close().catch(() => {});
-      this.persistentAudioContext = null;
-      this.workletModuleLoaded = false;
-    }
+    this._discardPersistentAudioContext();
     if (this.workletBlobUrl) {
       URL.revokeObjectURL(this.workletBlobUrl);
       this.workletBlobUrl = null;

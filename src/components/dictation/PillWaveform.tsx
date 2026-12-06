@@ -1,77 +1,188 @@
 import React, { useEffect, useRef } from "react";
 import { cn } from "../lib/utils";
-import { resolveWaveformBarHeight, WAVEFORM_BAR_COUNT, WAVEFORM_BAR_MIN_PX } from "./waveformMath";
+import {
+  createWaveformLevelTracker,
+  WAVEFORM_BAR_GAP_PX,
+  WAVEFORM_BAR_MIN_PX,
+  WAVEFORM_BAR_PITCH_PX,
+  WAVEFORM_BAR_WIDTH_PX,
+  WAVEFORM_EDGE_FADE_LEFT_PX,
+  WAVEFORM_EDGE_FADE_RIGHT_PX,
+  WAVEFORM_LANE_WIDTH_PX,
+  WAVEFORM_QUIET_OPACITY,
+  WAVEFORM_SCROLL_SPEED_PX_PER_SEC,
+  WAVEFORM_TRACK_BAR_COUNT,
+  type WaveformBarSample,
+} from "./waveformMath";
 
 interface PillWaveformProps {
   /** Returns the current input level (0..~1) or null when no signal source exists. */
   getLevel: () => number | null;
-  /** While true the bars scroll with live levels; false freezes the captured wave. */
+  /** While true the tape glides smoothly left with live levels; false freezes the wave. */
   active: boolean;
   className?: string;
 }
 
-// Syllables run ~140-250ms; sampling much faster than that lands neighboring
-// bars inside the same syllable, which reads as a fluid ridge. 80ms spacing
-// lets adjacent bars straddle syllable onsets and gaps, so the real signal
-// itself supplies the bar-to-bar variance.
-const SAMPLE_INTERVAL_MS = 80;
+const RESTING_SAMPLE: WaveformBarSample = {
+  normalized: 0,
+  heightPx: WAVEFORM_BAR_MIN_PX,
+  opacity: WAVEFORM_QUIET_OPACITY,
+};
+
+const EDGE_FADE_MASK = `linear-gradient(to right, transparent 0px, black ${WAVEFORM_EDGE_FADE_LEFT_PX}px, black calc(100% - ${WAVEFORM_EDGE_FADE_RIGHT_PX}px), transparent 100%)`;
 
 /**
- * Level-driven waveform: bars scroll right-to-left with the live input signal.
- * Heights are written directly to the DOM from a rAF loop so recording never
- * pays React re-render cost. With no signal (getLevel → null) the bars rest at
- * minimum height; when `active` goes false the last captured wave stays frozen.
+ * Continuous tape-glide waveform ("Silky ChatGPT Tape"): 2px rounded bars
+ * commit their peak height as they enter the right edge and glide smoothly left
+ * at 30px/s on a GPU-composited conveyor track, resting as subtle 2px silence
+ * dots during pauses and adapting dynamically to both quiet AirPods HFP input
+ * and built-in desktop mics.
  */
 export function PillWaveform({ getLevel, active, className }: PillWaveformProps) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
   const barRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const levelsRef = useRef<number[]>([]);
+  const samplesRef = useRef<WaveformBarSample[]>([]);
 
   useEffect(() => {
     if (!active) return;
 
-    // A new recording starts from silence — never replay the previous
+    const tracker = createWaveformLevelTracker();
+    const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    const pitchDurationSec = WAVEFORM_BAR_PITCH_PX / WAVEFORM_SCROLL_SPEED_PX_PER_SEC;
+
+    const writeAllBars = () => {
+      const samples = samplesRef.current;
+      for (let i = 0; i < samples.length; i += 1) {
+        const bar = barRefs.current[i];
+        if (!bar) continue;
+        bar.style.height = `${samples[i].heightPx}px`;
+        bar.style.opacity = String(samples[i].opacity);
+      }
+    };
+
+    const writeRightBar = (sample: WaveformBarSample) => {
+      const index = WAVEFORM_TRACK_BAR_COUNT - 1;
+      samplesRef.current[index] = sample;
+      const bar = barRefs.current[index];
+      if (!bar) return;
+      bar.style.height = `${sample.heightPx}px`;
+      bar.style.opacity = String(sample.opacity);
+    };
+
+    // Start each recording from calm silence dots — never replay the previous
     // session's frozen wave.
-    levelsRef.current = new Array(WAVEFORM_BAR_COUNT).fill(0);
-    for (let index = 0; index < WAVEFORM_BAR_COUNT; index += 1) {
-      const height = `${WAVEFORM_BAR_MIN_PX}px`;
-      if (barRefs.current[index]) barRefs.current[index].style.height = height;
+    samplesRef.current = new Array(WAVEFORM_TRACK_BAR_COUNT).fill(RESTING_SAMPLE);
+    writeAllBars();
+    if (trackRef.current) {
+      trackRef.current.style.transform = "translate3d(0px, 0, 0)";
     }
 
     let frame = 0;
-    let lastSample = 0;
+    let lastNow = 0;
+    // Start just before the right-edge entry threshold so the very first spoken
+    // syllable enters the lane immediately without waiting half a pitch.
+    let subpx = reducedMotion ? 0 : WAVEFORM_BAR_WIDTH_PX - 0.1;
+    let rightBarLocked = false;
+    let pendingPeak: number | null = null;
+    let reducedAccumSec = 0;
+
     const paint = (now: number) => {
-      if (now - lastSample >= SAMPLE_INTERVAL_MS) {
-        lastSample = now;
-        const level = getLevel();
-        const levels = levelsRef.current;
-        levels.shift();
-        levels.push(level === null ? 0 : level);
-        for (let i = 0; i < levels.length; i++) {
-          const bar = barRefs.current[i];
-          if (bar) bar.style.height = `${resolveWaveformBarHeight(levels[i])}px`;
+      const dtSec = lastNow === 0 ? 1 / 60 : Math.min(0.25, Math.max(0, (now - lastNow) / 1000));
+      lastNow = now;
+
+      const current = getLevel();
+      if (current !== null) {
+        pendingPeak = pendingPeak === null ? current : Math.max(pendingPeak, current);
+      }
+
+      if (reducedMotion) {
+        reducedAccumSec += dtSec;
+        if (reducedAccumSec >= pitchDurationSec) {
+          reducedAccumSec %= pitchDurationSec;
+          const nextSample = tracker.next(pendingPeak, pitchDurationSec);
+          pendingPeak = null;
+          samplesRef.current.shift();
+          samplesRef.current.push(nextSample);
+          writeAllBars();
+        }
+      } else {
+        subpx += WAVEFORM_SCROLL_SPEED_PX_PER_SEC * dtSec;
+
+        // Lock the entering offscreen right bar as it reaches the lane's right
+        // edge so every visible bar keeps a fixed height while gliding left.
+        if (!rightBarLocked && subpx >= WAVEFORM_BAR_WIDTH_PX) {
+          const nextSample = tracker.next(pendingPeak, pitchDurationSec);
+          pendingPeak = null;
+          writeRightBar(nextSample);
+          rightBarLocked = true;
+        }
+
+        let shifted = false;
+        while (subpx >= WAVEFORM_BAR_PITCH_PX) {
+          subpx -= WAVEFORM_BAR_PITCH_PX;
+          if (!rightBarLocked) {
+            const nextSample = tracker.next(pendingPeak, pitchDurationSec);
+            pendingPeak = null;
+            samplesRef.current[WAVEFORM_TRACK_BAR_COUNT - 1] = nextSample;
+          }
+          samplesRef.current.shift();
+          samplesRef.current.push(RESTING_SAMPLE);
+          rightBarLocked = false;
+          shifted = true;
+
+          if (subpx >= WAVEFORM_BAR_WIDTH_PX) {
+            const nextSample = tracker.next(pendingPeak, pitchDurationSec);
+            pendingPeak = null;
+            samplesRef.current[WAVEFORM_TRACK_BAR_COUNT - 1] = nextSample;
+            rightBarLocked = true;
+          }
+        }
+
+        if (shifted) {
+          writeAllBars();
+        }
+
+        if (trackRef.current) {
+          trackRef.current.style.transform = `translate3d(${(-subpx).toFixed(2)}px, 0, 0)`;
         }
       }
+
       frame = requestAnimationFrame(paint);
     };
+
     frame = requestAnimationFrame(paint);
     return () => cancelAnimationFrame(frame);
   }, [active, getLevel]);
 
   return (
     <div
-      className={cn("flex h-full items-center justify-center gap-0.75", className)}
+      className={cn("relative h-full overflow-hidden", className)}
+      style={{
+        width: WAVEFORM_LANE_WIDTH_PX,
+        contain: "layout style",
+        maskImage: EDGE_FADE_MASK,
+        WebkitMaskImage: EDGE_FADE_MASK,
+      }}
       aria-hidden="true"
     >
-      {Array.from({ length: WAVEFORM_BAR_COUNT }, (_, i) => (
-        <div
-          key={i}
-          ref={(el) => {
-            barRefs.current[i] = el;
-          }}
-          className="w-0.5 rounded-full bg-current transition-[height] duration-75 ease-out motion-reduce:transition-none"
-          style={{ height: WAVEFORM_BAR_MIN_PX }}
-        />
-      ))}
+      <div
+        ref={trackRef}
+        data-waveform-track=""
+        className="flex h-full items-center will-change-transform"
+        style={{ gap: WAVEFORM_BAR_GAP_PX }}
+      >
+        {Array.from({ length: WAVEFORM_TRACK_BAR_COUNT }, (_, i) => (
+          <div
+            key={i}
+            ref={(el) => {
+              barRefs.current[i] = el;
+            }}
+            data-waveform-bar=""
+            className="w-[2px] shrink-0 rounded-full bg-current"
+            style={{ height: WAVEFORM_BAR_MIN_PX, opacity: WAVEFORM_QUIET_OPACITY }}
+          />
+        ))}
+      </div>
     </div>
   );
 }

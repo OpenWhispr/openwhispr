@@ -133,7 +133,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("replace-selected-text", sessionId, text, options),
   pasteAtCapturedTarget: (sessionId, text) =>
     ipcRenderer.invoke("paste-at-captured-target", sessionId, text),
-  hideWindow: () => ipcRenderer.invoke("hide-window"),
+  hideWindow: (options) => ipcRenderer.invoke("hide-window", options),
   showDictationPanel: () => ipcRenderer.invoke("show-dictation-panel"),
   openSettingsSection: (section) => ipcRenderer.invoke("open-settings-section", section),
   captureDictationTarget: () => ipcRenderer.invoke("capture-dictation-target"),

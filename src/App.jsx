@@ -334,9 +334,11 @@ export default function App() {
       !dictationErrorPillHandoffActive &&
       !liveTranscript.mounted
     ) {
-      // Delay briefly so processing can start after recording stops without a flash
+      // Delay briefly so processing can start after recording stops without a flash.
+      // onlyIfIdle prevents a stale timer firing across IPC from hiding a newly
+      // started dictation.
       hideTimeout = setTimeout(() => {
-        window.electronAPI?.hideWindow?.();
+        window.electronAPI?.hideWindow?.({ onlyIfIdle: true });
       }, 500);
     } else if (!floatingIconAutoHide && prevAutoHideRef.current) {
       window.electronAPI?.showDictationPanel?.();
