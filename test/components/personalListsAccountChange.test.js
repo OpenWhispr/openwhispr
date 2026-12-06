@@ -15,14 +15,6 @@ const MOCKS = {
     export const useTranslation = () => ({ t, i18n: { language: "en", dir: () => "ltr" } });
     export const initReactI18next = { type: "3rdParty", init() {} };
   `,
-  "/hooks/useSettings": `
-    import { useSettingsStore } from "/stores/settingsStore.ts";
-    export function useSettings() {
-      const snippets = useSettingsStore((state) => state.snippets);
-      const setSnippets = useSettingsStore((state) => state.setSnippets);
-      return { snippets, setSnippets };
-    }
-  `,
   "/ui/dialog": `
     import { createElement } from "react";
     const Pass = ({ children }) => createElement("div", null, children);

@@ -1,6 +1,7 @@
 import { Buffer } from 'buffer';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
+  discardEmptyRecording,
   EmptyWavRangeError,
   extractWavRange,
   splitWindows,
@@ -176,5 +177,52 @@ describe('extractWavRange', (): void => {
     await expect(extractWavRange('file:///source.wav', 1000, 3000)).rejects.not.toBeInstanceOf(
       EmptyWavRangeError,
     );
+  });
+});
+
+describe('discardEmptyRecording', (): void => {
+  beforeEach((): void => {
+    jest.clearAllMocks();
+    jest.mocked(FileSystem.deleteAsync).mockResolvedValue(undefined);
+  });
+
+  it('returns true without deleting when the file is missing', async (): Promise<void> => {
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({
+      exists: false,
+      isDirectory: false,
+      uri: 'file:///missing.wav',
+    });
+    await expect(discardEmptyRecording('file:///missing.wav')).resolves.toBe(true);
+    expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
+  });
+
+  it('deletes and returns true for header-only WAV files (<= 44 bytes)', async (): Promise<void> => {
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({
+      exists: true,
+      isDirectory: false,
+      uri: 'file:///empty.wav',
+      size: WAV_HEADER_BYTES,
+      modificationTime: 0,
+    });
+    await expect(discardEmptyRecording('file:///empty.wav')).resolves.toBe(true);
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith('file:///empty.wav', { idempotent: true });
+  });
+
+  it('keeps files with audio data (> 44 bytes) and returns false', async (): Promise<void> => {
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({
+      exists: true,
+      isDirectory: false,
+      uri: 'file:///audio.wav',
+      size: WAV_HEADER_BYTES + 2,
+      modificationTime: 0,
+    });
+    await expect(discardEmptyRecording('file:///audio.wav')).resolves.toBe(false);
+    expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
+  });
+
+  it('propagates read errors without deleting the file', async (): Promise<void> => {
+    jest.mocked(FileSystem.getInfoAsync).mockRejectedValue(new Error('io error'));
+    await expect(discardEmptyRecording('file:///audio.wav')).rejects.toThrow('io error');
+    expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
   });
 });

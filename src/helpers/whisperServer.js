@@ -12,11 +12,18 @@ const { app } = require("electron");
 const debugLogger = require("./debugLogger");
 const { killProcess } = require("../utils/process");
 const {
-  isPortAvailable,
+  findAvailablePort,
   getAvailableParallelism,
   isExecutableFile,
   resolveBinaryPath,
 } = require("../utils/serverUtils");
+const {
+  MAX_UNKNOWN_OWNER_CHECKS,
+  getPortListenerOwnership,
+  isLiveChild,
+  waitForChildClose,
+  warnPortOwnerUnchecked,
+} = require("../utils/portListenerOwner");
 const { getSafeTempDir } = require("./safeTempDir");
 const { convertToWav, isPcm16Mono16kWav } = require("./ffmpegUtils");
 const { createAbortError } = require("./abortError");
@@ -42,6 +49,8 @@ const HEALTH_CHECK_INTERVAL_MS = 5000;
 const HEALTH_CHECK_TIMEOUT_MS = 2000;
 const PROCESS_EXIT_WAIT_MS = 2000;
 const PROCESS_EXIT_POLL_INTERVAL_MS = 50;
+// How long a startup failure waits for an exited child's stdio to drain
+const CHILD_CLOSE_WAIT_MS = 1000;
 const DEFAULT_WHISPER_THREADS = 4;
 const MAX_AUTO_WHISPER_THREADS = 12;
 const MAX_MANUAL_WHISPER_THREADS = 64;
@@ -347,12 +356,19 @@ function shouldRetryAfterServerReplaced({
   return !!isConnectionError && !isRemote && !stopRequested && !!ready && !!sameModel;
 }
 
+function startupStoppedError() {
+  return Object.assign(new Error("whisper-server startup interrupted by stop"), {
+    isStopped: true,
+  });
+}
+
 class WhisperServerManager extends EventEmitter {
   constructor() {
     super();
     this.process = null;
     this.hostname = "127.0.0.1";
     this.port = null;
+    this.takenPort = null;
     this.ready = false;
     this.isRemote = false;
     this.modelPath = null;
@@ -553,10 +569,7 @@ class WhisperServerManager extends EventEmitter {
   }
 
   async findAvailablePort() {
-    for (let port = PORT_RANGE_START; port <= PORT_RANGE_END; port++) {
-      if (await isPortAvailable(port)) return port;
-    }
-    throw new Error(`No available ports in range ${PORT_RANGE_START}-${PORT_RANGE_END}`);
+    return findAvailablePort(PORT_RANGE_START, PORT_RANGE_END, { startAfter: this.takenPort });
   }
 
   async start(modelPath, options = {}) {
@@ -627,7 +640,9 @@ class WhisperServerManager extends EventEmitter {
     if (!serverBinary) throw new Error("whisper-server binary not found");
     if (!fs.existsSync(modelPath)) throw new Error(`Model file not found: ${modelPath}`);
 
-    this.port = await this.findAvailablePort();
+    const port = await this.findAvailablePort();
+    if (this._stopRequested) throw startupStoppedError();
+    this.port = port;
     this.modelPath = modelPath;
     this.useCuda = usingCuda;
     this.useVulkan = usingVulkan;
@@ -714,7 +729,13 @@ class WhisperServerManager extends EventEmitter {
     let stderrBuffer = "";
     let exitCode = null;
     let exitSignal = null;
-    const getProcessInfo = () => ({ stderr: stderrBuffer, exitCode, signal: exitSignal });
+    // The child reports its exit status at "exit", before "close" fills these in.
+    const spawned = this.process;
+    const getProcessInfo = () => ({
+      stderr: stderrBuffer,
+      exitCode: exitCode ?? spawned?.exitCode ?? null,
+      signal: exitSignal ?? spawned?.signalCode ?? null,
+    });
     this._lastProcessInfo = getProcessInfo;
 
     if (this.process) {
@@ -770,6 +791,11 @@ class WhisperServerManager extends EventEmitter {
     } catch (err) {
       // An intentional stop() during startup is not a GPU/thread failure
       if (err.isStopped) throw err;
+      // Changing backends or thread counts cannot resolve a port failure.
+      if (err.portConflict) {
+        await this.stop();
+        throw err;
+      }
       if (usingCuda || usingVulkan) {
         // A GPU server can exit early, die during model load, hang, or come up
         // without its GPU. stop() reaps it before trying the next available
@@ -795,7 +821,7 @@ class WhisperServerManager extends EventEmitter {
           fallbackToVulkan
             ? "CUDA whisper-server failed, trying Vulkan"
             : `${backend} whisper-server failed, falling back to CPU`,
-          { error: err.message, exitCode, reason }
+          { error: err.message, exitCode: getProcessInfo().exitCode, reason }
         );
         const proven = this.startedGpuKeys.has(gpuProofKey) || options.cascadeProven === true;
         if (fallbackToVulkan) {
@@ -823,7 +849,9 @@ class WhisperServerManager extends EventEmitter {
       }
       // A binary that can't be launched (sync spawn throw or negative libuv
       // errno) fails the same way at any thread count
-      const isLaunchFailure = err === launchError || (typeof exitCode === "number" && exitCode < 0);
+      const launchExitCode = getProcessInfo().exitCode;
+      const isLaunchFailure =
+        err === launchError || (typeof launchExitCode === "number" && launchExitCode < 0);
       if (!isLaunchFailure && shouldFallbackToDefaultThreads(threadResolution)) {
         const defaultThreadResolution = createThreadResolution(
           null,
@@ -842,6 +870,8 @@ class WhisperServerManager extends EventEmitter {
           threadResolution: defaultThreadResolution,
         });
       }
+      // A final CPU startup timeout can leave a live child with no health monitor.
+      if (isLiveChild(this.process)) await this.stop();
       throw err;
     }
 
@@ -901,36 +931,92 @@ class WhisperServerManager extends EventEmitter {
     // Poll every 100ms during startup (faster than ongoing health checks at 5000ms)
     // This saves 0-400ms average vs 500ms polling
     const STARTUP_POLL_INTERVAL_MS = 100;
+    let lastOwner = null;
+    let consecutiveUnknowns = 0;
+    const child = this.process;
+    const port = this.port;
 
-    while (Date.now() - startTime < timeoutMs) {
-      if (this._stopRequested) {
-        throw Object.assign(new Error("whisper-server startup interrupted by stop"), {
-          isStopped: true,
-        });
-      }
-      if (!this.process || this.process.killed) {
+    const stoppedOrReplaced = () =>
+      this._stopRequested || this.port !== port || (this.process && this.process !== child);
+    const assertStarting = async () => {
+      if (stoppedOrReplaced()) throw startupStoppedError();
+      if (!isLiveChild(this.process)) {
+        // Node marks the child exited at "exit"; its last stderr and the exit
+        // status the caller records arrive only at "close", once stdio drains.
+        if (child && this.process === child) await waitForChildClose(child, CHILD_CLOSE_WAIT_MS);
+        // A stop during that wait (its kill is often what brings "close") is a
+        // stop, not a crash to fall back from.
+        if (stoppedOrReplaced()) throw startupStoppedError();
         const info = getProcessInfo ? getProcessInfo() : {};
-        const stderr = info.stderr ? info.stderr.trim().slice(0, 200) : "";
-        const details = stderr || (info.exitCode !== null ? `exit code: ${info.exitCode}` : "");
-        throw new Error(
+        // The bind error can follow a long (successful) GPU initialization log.
+        const bindError = info.stderr?.match(/couldn't bind to server socket[^\r\n]*/i)?.[0];
+        const exitCode = info.exitCode ?? child?.exitCode;
+        const details =
+          bindError ||
+          info.stderr?.trim().slice(0, 200) ||
+          (exitCode != null ? `exit code: ${exitCode}` : "");
+        const error = new Error(
           `whisper-server process died during startup${details ? `: ${details}` : ""}`
         );
+        if (bindError) {
+          this.takenPort = port;
+          error.portConflict = true;
+        }
+        throw error;
       }
+    };
+    const markReady = () => {
+      this.ready = true;
+      debugLogger.debug("whisper-server ready", {
+        startupTimeMs: Date.now() - startTime,
+        pollCount,
+      });
+    };
 
+    while (Date.now() - startTime < timeoutMs) {
+      await assertStarting();
       pollCount++;
-      if (await this.checkHealth()) {
-        this.ready = true;
-        debugLogger.debug("whisper-server ready", {
-          startupTimeMs: Date.now() - startTime,
-          pollCount,
-        });
-        return;
+      const portAnswered = await this.checkHealth();
+      await assertStarting();
+      lastOwner = null;
+      if (portAnswered) {
+        // The port was only probed free, and the model loads before the server
+        // binds it: until then any process can listen there and answer. The
+        // answer is the server's only once its listener is our child.
+        lastOwner = await this.checkPortOwner();
+        await assertStarting();
+        if (lastOwner === "other") {
+          this.takenPort = port;
+          throw Object.assign(
+            new Error(`another process is listening on whisper-server's port ${port}`),
+            { portConflict: true }
+          );
+        }
+        consecutiveUnknowns = lastOwner === "unknown" ? consecutiveUnknowns + 1 : 0;
+        const unchecked =
+          lastOwner === "unavailable" || consecutiveUnknowns >= MAX_UNKNOWN_OWNER_CHECKS;
+        if (unchecked) warnPortOwnerUnchecked(debugLogger, "whisper-server", port, lastOwner);
+        if (lastOwner === "child" || unchecked) return markReady();
+      } else {
+        consecutiveUnknowns = 0;
       }
 
       await new Promise((resolve) => setTimeout(resolve, STARTUP_POLL_INTERVAL_MS));
     }
 
+    await assertStarting();
+    if (lastOwner === "unknown") {
+      warnPortOwnerUnchecked(debugLogger, "whisper-server", port, lastOwner);
+      return markReady();
+    }
     throw new Error(`whisper-server failed to start within ${timeoutMs}ms`);
+  }
+
+  // Who listens on the local server's port (see getPortListenerOwnership)
+  checkPortOwner() {
+    const child = this.process;
+    if (!child) return Promise.resolve("none");
+    return getPortListenerOwnership(this.port, child.pid);
   }
 
   checkHealth() {
@@ -942,6 +1028,9 @@ class WhisperServerManager extends EventEmitter {
           path: "/",
           method: "GET",
           timeout: HEALTH_CHECK_TIMEOUT_MS,
+          // Never pooled: a kept-alive connection to whoever answered before the
+          // server bound its port could otherwise carry a later request
+          agent: false,
         },
         (res) => {
           resolve(true);
@@ -1315,7 +1404,7 @@ class WhisperServerManager extends EventEmitter {
     const tempWavPath = path.join(tempDir, `whisper-output-${timestamp}.wav`);
 
     try {
-      fs.writeFileSync(tempInputPath, audioBuffer);
+      fs.writeFileSync(tempInputPath, audioBuffer, { mode: 0o600 });
       await convertToWav(tempInputPath, tempWavPath, { sampleRate: 16000, channels: 1 });
       return fs.readFileSync(tempWavPath);
     } finally {

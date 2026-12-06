@@ -238,6 +238,7 @@ const describeMeetingSetupError = (err: unknown): string => {
     messageParams?: Record<string, string | number>;
   };
   if (code === "AUTH_EXPIRED" || code === "AUTH_REQUIRED") return "signInRequired";
+  if (code === "MEETING_LIMIT_REACHED") return "meetingLimitReached";
   if (code && MEETING_POLICY_REFUSALS.has(code)) return code;
   if (code === "MEETING_CONNECTION_RETRIES_EXHAUSTED" && !messageKey)
     return "connectionStartFailed";
@@ -1286,14 +1287,26 @@ export interface StartRecordingArgs {
   canAutoStart?: () => boolean;
 }
 
-export type StartRecordingResult = boolean | "cancelled";
+export type StartRecordingResult = boolean | "cancelled" | "busy";
 
-// Resolves false only when workspace policy refuses the recording or an automatic
-// start loses its consent. An automatic start cancelled before main setup, or an
-// explicit one cancelled before meeting admission while main's admission check is
-// available, reports "cancelled" so its note session can be released without
-// restoring the layout. Setup failures remain accepted and are reported through
-// the store.
+function acceptExistingRecording(noteId: number | null): true | "busy" {
+  if (noteId != null && useMeetingRecordingStore.getState().recordingNoteId === noteId) {
+    return true;
+  }
+  reportMeetingError("recordingInAnotherNote");
+  return "busy";
+}
+
+// Resolves false only when workspace policy refuses the recording, the note to
+// resume is gone, or an automatic start loses its consent. Once a start has
+// passed meeting admission, and while its recording is live, a request from its
+// own note resolves true and one from any other note resolves "busy": nothing
+// starts, and the layout stays as that recording left it. (A start still awaiting
+// admission is replaced by another note's request.) An automatic start cancelled
+// before main setup, or an explicit one cancelled before meeting admission while
+// main's admission check is available, reports "cancelled" so its note session
+// can be released without restoring the layout. Setup failures remain accepted
+// and are reported through the store.
 export function startRecording(args: StartRecordingArgs): Promise<StartRecordingResult> {
   return startRecordingAttempt(args);
 }
@@ -1302,10 +1315,20 @@ async function startRecordingAttempt(
   args: StartRecordingArgs,
   previousIssue?: MeetingModelIssue
 ): Promise<StartRecordingResult> {
-  if (isRecordingFlag && !isStartingFlag) return true;
-  // An automatic request must observe a pending start's outcome before its own
-  // note session can be released. Live recordings and explicit starts stay accepted.
-  if (isStartingFlag && !args.canAutoStart) return true;
+  // A live recording, or a start past admission, answers for itself: true to its
+  // own note and "busy" to any other. (An automatic request waits for that start
+  // to settle instead.) An automatic start queued behind it for this same note is
+  // dropped, since this request answers for that note and a second "busy" would repeat.
+  if ((isRecordingFlag && !isStartingFlag) || (isStartingFlag && !args.canAutoStart)) {
+    if (
+      isStartingFlag &&
+      awaitingMeetingAdmission &&
+      awaitingMeetingAdmission.pending.args.noteId === args.noteId
+    ) {
+      void meetingRecordingStartCoordinator.cancelActiveStart(awaitingMeetingAdmission.sessionId);
+    }
+    return acceptExistingRecording(args.noteId);
+  }
   if (args.canAutoStart && !args.canAutoStart()) return false;
   const background = args.startSource === "prompt" || args.startSource === "calendar-join";
   if (awaitingMeetingAdmission) {
@@ -1347,15 +1370,23 @@ async function startRecordingAttempt(
   let failedLocalStart: MeetingModelIssue | undefined;
   let releaseNoteAfterStart = false;
   const setup = meetingRecordingStartCoordinator.runStart(sessionId, async (startOperation) => {
-    if (isRecordingFlag || isStartingFlag) return;
+    const cancelReportsCancelled = (): boolean =>
+      Boolean(pending.args.canAutoStart || window.electronAPI?.checkMeetingRecordingStart);
+    if (!startOperation.isCurrent()) {
+      automaticStartCancelled = cancelReportsCancelled();
+      return;
+    }
+    if (pending.args.canAutoStart?.() === false) {
+      automaticStartSuppressed = true;
+      return;
+    }
+    if (isRecordingFlag || isStartingFlag) return acceptExistingRecording(pending.args.noteId);
     dismissConnectionStartFailure();
     const refresh = refreshEnterpriseIdentityForUse();
     if (refresh) {
       await refresh;
       if (!startOperation.isCurrent()) {
-        automaticStartCancelled = Boolean(
-          pending.args.canAutoStart || window.electronAPI?.checkMeetingRecordingStart
-        );
+        automaticStartCancelled = cancelReportsCancelled();
         return;
       }
     }
@@ -1392,7 +1423,12 @@ async function startRecordingAttempt(
     }
 
     // Asked inside the start, so a stop during the lookup still cancels it.
-    if (await window.electronAPI?.isMeetingRecordingDisabled?.()) {
+    const disabledByAdmin = await window.electronAPI?.isMeetingRecordingDisabled?.();
+    if (!startOperation.isCurrent()) {
+      automaticStartCancelled = cancelReportsCancelled();
+      return;
+    }
+    if (disabledByAdmin) {
       logger.warn("Meeting recording disabled by administrator", {}, "meeting");
       reportMeetingError("policyRestricted");
       void window.electronAPI?.meetingRecordingRefused?.({
@@ -1406,16 +1442,14 @@ async function startRecordingAttempt(
 
     await meetingRecordingStopBarrier.waitForPendingStop();
     if (!startOperation.isCurrent()) {
-      automaticStartCancelled = Boolean(
-        pending.args.canAutoStart || window.electronAPI?.checkMeetingRecordingStart
-      );
+      automaticStartCancelled = cancelReportsCancelled();
       return;
     }
-    if (isRecordingFlag || isStartingFlag) return;
     if (pending.args.canAutoStart?.() === false) {
       automaticStartSuppressed = true;
       return;
     }
+    if (isRecordingFlag || isStartingFlag) return acceptExistingRecording(pending.args.noteId);
     const api = window.electronAPI;
     const releaseAdmission = (): void => api?.releaseMeetingRecordingStart?.(sessionId);
     startOperation.onCancel(releaseAdmission);
@@ -2575,14 +2609,14 @@ async function startRecordingAttempt(
           );
       }
     })
-    .then((): StartRecordingResult | Promise<StartRecordingResult> => {
+    .then((existingRecordingResult): StartRecordingResult | Promise<StartRecordingResult> => {
       if (failedLocalStart) {
         // A new start can queue for another note while the failed capture releases its devices.
         if (awaitingMeetingAdmission || isStartingFlag || isRecordingFlag) return "cancelled";
         return startRecordingAttempt(args, failedLocalStart);
       }
       if (automaticStartCancelled) return "cancelled";
-      return !recordingDisabled && !automaticStartSuppressed;
+      return existingRecordingResult ?? (!recordingDisabled && !automaticStartSuppressed);
     })
     .finally(() => {
       if (awaitingMeetingAdmission?.sessionId === sessionId) awaitingMeetingAdmission = null;
@@ -2860,6 +2894,9 @@ export async function stopRecording(
 ): Promise<StopRecordingResult> {
   const canceledStart = meetingRecordingStartCoordinator.cancelActiveStart(expectedSessionId);
   if (canceledStart) {
+    if (expectedSessionId == null || awaitingMeetingAdmission?.sessionId === expectedSessionId) {
+      awaitingMeetingAdmission = null;
+    }
     startCancelReason ??= reason;
     isRecordingFlag = false;
     isStartingFlag = false;
@@ -2869,7 +2906,7 @@ export async function stopRecording(
       connectionStartStatus: null,
     });
     await canceledStart;
-    useMeetingRecordingStore.setState({
+    useMeetingRecordingStore.setState((state) => ({
       micPartial: "",
       systemPartial: "",
       systemPartialSpeakerId: null,
@@ -2880,7 +2917,8 @@ export async function stopRecording(
       micMuted: false,
       micInput2Suggested: false,
       recordingStartedAt: null,
-    });
+      ...(state.error === "recordingInAnotherNote" ? { error: null } : {}),
+    }));
     return { diarizationSessionId: null, stopped: false, cancelledStart: true };
   }
 
@@ -3026,7 +3064,7 @@ export async function stopRecording(
       if (stopWriteFailed) seed.savedRowCount = null;
     }
 
-    useMeetingRecordingStore.setState({
+    useMeetingRecordingStore.setState((state) => ({
       micPartial: "",
       systemPartial: "",
       systemPartialSpeakerId: null,
@@ -3037,7 +3075,8 @@ export async function stopRecording(
       micMuted: false,
       micInput2Suggested: false,
       recordingStartedAt: null,
-    });
+      ...(state.error === "recordingInAnotherNote" ? { error: null } : {}),
+    }));
 
     logger.info("Meeting transcription stopped", {}, "meeting");
     // Reaching here means this call ended a live recording and its transcript

@@ -163,6 +163,7 @@ async function setup(t) {
         export const ShieldCheck = icon;
         export const Sliders = icon;
         export const Users = icon;
+        export const Video = icon;
         export const Building2 = icon;
         export const Copy = icon;
         export const CreditCard = icon;

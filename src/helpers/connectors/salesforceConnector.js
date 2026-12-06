@@ -492,7 +492,7 @@ function createSalesforceConnector({
     if (
       typeof title !== "string" ||
       !title.trim() ||
-      /[\r\n]/.test(title) ||
+      /[\r\n\u{2028}\u{2029}]/u.test(title) ||
       typeof body !== "string" ||
       !body.trim()
     )

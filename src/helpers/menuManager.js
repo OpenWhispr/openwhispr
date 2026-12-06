@@ -103,6 +103,10 @@ class MenuManager {
           label: i18nMain.t("menu.help"),
           submenu: [
             {
+              label: i18nMain.t("menu.sendFeedback"),
+              click: () => onOpenSettings?.("help"),
+            },
+            {
               label: i18nMain.t("menu.learnMore"),
               click: async () => {
                 const { openExternalUrl } = require("./externalUrlOpener");

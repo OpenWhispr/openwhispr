@@ -18,7 +18,6 @@ const MOCKS = {
     export const useAuth = () => ({ isLoaded: true, isSignedIn: false, user: null });
   `,
   "/hooks/useUsage": `export const useUsage = () => null;`,
-  "/hooks/useSettings": `export const useSettings = () => ({});`,
   "/stores/settingsStore": `
     import { create } from "zustand";
     const state = {

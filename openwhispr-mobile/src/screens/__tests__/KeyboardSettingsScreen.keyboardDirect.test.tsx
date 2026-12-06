@@ -80,6 +80,9 @@ describe('KeyboardSettingsScreen — dictate without opening the app', () => {
       'When OpenWhispr still opens',
       expect.stringContaining('Bring Your Own Key, Whisper, a custom cleanup prompt'),
     );
+    expect(alert.mock.calls[0][1]).toContain(
+      'dictation and the voice assistant both use OpenWhispr Cloud',
+    );
   });
 
   it('keeps the switch hidden after an OTA update to an older native build on iOS 26', () => {

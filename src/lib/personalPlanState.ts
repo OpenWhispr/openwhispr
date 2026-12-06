@@ -2,7 +2,7 @@ import type { BillingInvoiceValue } from "../components/settings/billing/billing
 import type { BillingTone } from "../components/settings/billing/billingTones";
 import type { UseUsageResult } from "../hooks/useUsage";
 import type { BillingSummary } from "../services/BillingSummaryService";
-import type { ProviderStore } from "./usageStore";
+import type { MeetingUsage, ProviderStore } from "./usageStore";
 import type { BusinessTileAction } from "./workspaceBilling";
 
 const DAY_MS = 86_400_000;
@@ -48,6 +48,7 @@ export type PersonalUsage = Pick<
   | "isOverLimit"
   | "isApproachingLimit"
   | "entitledWorkspaceIds"
+  | "meeting"
 >;
 
 export interface PersonalPlanInput {
@@ -69,15 +70,25 @@ const PERSONAL_PLAN_NAMES = {
   business: "Business",
 } as const;
 
+type UsageTone = "normal" | "warning" | "destructive";
+
 export type PersonalUsageRow =
   | {
       kind: "words";
       used: number;
       limit: number;
       remaining: number;
-      tone: "normal" | "warning" | "destructive";
+      tone: UsageTone;
     }
-  | { kind: "unlimited" };
+  | { kind: "unlimited" }
+  | {
+      kind: "meetingHours";
+      usedSeconds: number;
+      limitSeconds: number;
+      resetAt: string;
+      tone: UsageTone;
+    }
+  | { kind: "meetingUnlimited" };
 
 export interface PersonalDetail {
   labelKey: string;
@@ -306,18 +317,31 @@ function resolveBanners(facts: Facts, coveringWorkspaceNames: string[]): Persona
   return banners;
 }
 
+function meetingRow({ usedSeconds, limitSeconds, resetAt }: MeetingUsage): PersonalUsageRow {
+  if (limitSeconds < 0) return { kind: "meetingUnlimited" };
+  const tone =
+    usedSeconds >= limitSeconds
+      ? "destructive"
+      : usedSeconds >= limitSeconds * 0.8
+        ? "warning"
+        : "normal";
+  return { kind: "meetingHours", usedSeconds, limitSeconds, resetAt, tone };
+}
+
 function resolveUsage({ usage, covered }: Facts): PersonalUsageRow[] {
-  if (covered || (usage.isSubscribed && !usage.isPastDue)) return [{ kind: "unlimited" }];
   const tone = usage.isOverLimit ? "destructive" : usage.isApproachingLimit ? "warning" : "normal";
-  return [
-    {
-      kind: "words",
-      used: usage.wordsUsed,
-      limit: usage.limit,
-      remaining: usage.wordsRemaining,
-      tone,
-    },
-  ];
+  const dictation: PersonalUsageRow =
+    covered || (usage.isSubscribed && !usage.isPastDue)
+      ? { kind: "unlimited" }
+      : {
+          kind: "words",
+          used: usage.wordsUsed,
+          limit: usage.limit,
+          remaining: usage.wordsRemaining,
+          tone,
+        };
+  // The API resolves the meeting limit from every seat, so it holds for covered members too.
+  return usage.meeting ? [dictation, meetingRow(usage.meeting)] : [dictation];
 }
 
 function dateDetail(labelKey: string, iso: string | null): PersonalDetail[] {

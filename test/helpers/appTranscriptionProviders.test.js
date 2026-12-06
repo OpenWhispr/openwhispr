@@ -10,6 +10,7 @@ const vendored = require("../../src/models/modelRegistryData.json");
 
 const openRouter = (catalog) => catalog.transcriptionProviders.find((p) => p.id === "openrouter");
 const elevenLabs = (catalog) => catalog.transcriptionProviders.find((p) => p.id === "elevenlabs");
+const cohere = (catalog) => catalog.transcriptionProviders.find((p) => p.id === "cohere");
 
 // main.js hands the loader this bundle, and the loader keeps only providers the bundle has.
 // Publications made before model-registry/ listed OpenRouter don't have it.
@@ -85,4 +86,18 @@ test("the Note Recording-only rule holds when a publication lists the model", ()
   assert.equal(isNoteRecordingOnlyTranscriptionModel("elevenlabs", "scribe_v4_live"), true);
   assert.equal(isNoteRecordingOnlyTranscriptionModel("elevenlabs", "scribe_v3"), false);
   assert.equal(isNoteRecordingOnlyTranscriptionModel("gemini", "scribe_v3_live"), false);
+});
+
+test("Cohere survives a live catalog that does not list it and stays batch-only", () => {
+  assert.equal(cohere(vendored), undefined, "sync the catalog, then drop the app's entry");
+  const applied = acceptCatalog(vendored, bundled, "1.12.3");
+
+  assert.deepEqual(
+    cohere(applied).models.map((model) => model.id),
+    ["transcribe-2.0", "transcribe-2.0-nano"]
+  );
+  assert.equal(cohere(applied).defaultModel, "transcribe-2.0");
+  for (const model of cohere(applied).models) {
+    assert.equal(model.streaming, undefined, `${model.id} must stay batch-only`);
+  }
 });

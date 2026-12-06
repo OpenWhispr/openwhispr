@@ -7,6 +7,7 @@ import { Badge } from "../ui/badge";
 import { SettingsPanel, SettingsPanelRow, SettingsRow } from "../ui/SettingsSection";
 import { Toggle } from "../ui/toggle";
 import { AlertDialog, ConfirmDialog } from "../ui/dialog";
+import { useShallow } from "zustand/react/shallow";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useSystemAudioPermission } from "../../hooks/useSystemAudioPermission";
 import { canManageSystemAudioInApp } from "../../utils/systemAudioAccess";
@@ -110,7 +111,11 @@ function CalendarAccountRows({
           label={t(`${i18nKey}.primaryOnly`)}
           description={t(`${i18nKey}.primaryOnlyDescription`)}
         >
-          <Toggle checked={primaryOnly} onChange={onPrimaryOnlyChange} />
+          <Toggle
+            ariaLabel={t(`${i18nKey}.primaryOnly`)}
+            checked={primaryOnly}
+            onChange={onPrimaryOnlyChange}
+          />
         </SettingsRow>
       </SettingsPanelRow>
 
@@ -149,7 +154,20 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
     setMcalPrimaryOnly,
     appleCalendarConnected,
     setAppleCalendarConnected,
-  } = useSettingsStore();
+  } = useSettingsStore(
+    useShallow((settings) => ({
+      gcalAccounts: settings.gcalAccounts,
+      setGcalAccounts: settings.setGcalAccounts,
+      gcalPrimaryOnly: settings.gcalPrimaryOnly,
+      setGcalPrimaryOnly: settings.setGcalPrimaryOnly,
+      mcalAccounts: settings.mcalAccounts,
+      setMcalAccounts: settings.setMcalAccounts,
+      mcalPrimaryOnly: settings.mcalPrimaryOnly,
+      setMcalPrimaryOnly: settings.setMcalPrimaryOnly,
+      appleCalendarConnected: settings.appleCalendarConnected,
+      setAppleCalendarConnected: settings.setAppleCalendarConnected,
+    }))
+  );
   const [isConnecting, setIsConnecting] = useState(false);
   const [disconnectingEmail, setDisconnectingEmail] = useState<string | null>(null);
   const [confirmDisconnectEmail, setConfirmDisconnectEmail] = useState<string | null>(null);
@@ -161,8 +179,10 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
   const [appleSourceNames, setAppleSourceNames] = useState<string[]>([]);
   const [confirmAppleDisconnect, setConfirmAppleDisconnect] = useState(false);
   const [appleConnectError, setAppleConnectError] = useState<"denied" | "failed" | null>(null);
-  // i18n prefix of the provider whose OAuth flow failed, e.g. "integrations.googleCalendar"
-  const [oauthErrorKey, setOauthErrorKey] = useState<string | null>(null);
+  const [oauthError, setOauthError] = useState<{
+    provider: "google" | "microsoft";
+    identityConflict?: boolean;
+  } | null>(null);
   const systemAudio = useSystemAudioPermission();
   const { request: requestSystemAudioAccess } = systemAudio;
   const needsSystemAudioGrant = !systemAudio.granted && canManageSystemAudioInApp(systemAudio);
@@ -172,7 +192,7 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
     setIsConnecting(true);
     try {
       if ((await connectCalendar("google")) === "failed") {
-        setOauthErrorKey("integrations.googleCalendar");
+        setOauthError({ provider: "google" });
       }
     } finally {
       setIsConnecting(false);
@@ -182,8 +202,12 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
   const startMicrosoftOAuth = useCallback(async () => {
     setIsMsConnecting(true);
     try {
-      if ((await connectCalendar("microsoft")) === "failed") {
-        setOauthErrorKey("integrations.microsoftCalendar");
+      const result = await connectCalendar("microsoft");
+      if (result === "failed" || result === "microsoft_identity_conflict") {
+        setOauthError({
+          provider: "microsoft",
+          identityConflict: result === "microsoft_identity_conflict",
+        });
       }
     } finally {
       setIsMsConnecting(false);
@@ -460,10 +484,16 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
       />
 
       <AlertDialog
-        open={!!oauthErrorKey}
-        onOpenChange={(open) => !open && setOauthErrorKey(null)}
-        title={oauthErrorKey ? t(`${oauthErrorKey}.connectFailed`) : ""}
-        description={oauthErrorKey ? t(`${oauthErrorKey}.connectFailedDescription`) : ""}
+        open={!!oauthError}
+        onOpenChange={(open) => !open && setOauthError(null)}
+        title={oauthError ? t(`integrations.${oauthError.provider}Calendar.connectFailed`) : ""}
+        description={
+          oauthError?.identityConflict
+            ? t("integrations.microsoftCalendar.identityConflict")
+            : oauthError
+              ? t(`integrations.${oauthError.provider}Calendar.connectFailedDescription`)
+              : ""
+        }
         onOk={() => {}}
       />
     </IntegrationsPane>

@@ -80,6 +80,7 @@
     "settings": "Réglages…",
     "help": "Aide",
     "learnMore": "En savoir plus",
+    "sendFeedback": "Envoyer un commentaire…",
     "file": "Fichier",
     "closeWindow": "Fermer la fenêtre"
   },
@@ -151,18 +152,25 @@
   },
   "upgradePrompt": {
     "paymentFailed": "Nous n'avons pas pu traiter votre paiement",
-    "weeklyLimit": "Vous avez atteint votre limite cloud hebdomadaire",
+    "weeklyLimit": "Vous avez utilisé les mots gratuits de cette semaine",
     "pastDueDescription": "Vous êtes temporairement sur le plan gratuit — pas de souci, vous avez encore {{limit}} mots par semaine.\nMettez à jour votre moyen de paiement pour revenir à Pro illimité.",
-    "limitDescription": "{{used}} de {{limit}} mots utilisés.\nVotre transcription a été sauvegardée et collée.",
+    "limitDescription": "Votre dernière dictée a été enregistrée et collée. Passez à un forfait payant pour continuer à dicter dans le cloud.",
     "updatePayment": "Mettre à jour le moyen de paiement",
-    "updatePaymentDescription": "Retrouvez les transcriptions Pro illimitées.",
     "upgradeToPro": "Passer à Pro",
-    "upgradeDescription": "Transcriptions illimitées à partir de $8/mois.",
-    "useApiKey": "Utiliser votre propre clé API",
-    "useApiKeyDescription": "Apportez votre propre clé pour un usage illimité.",
-    "switchToLocal": "Passer en local",
-    "switchToLocalDescription": "Transcription hors ligne. Sans limites.",
-    "rollingWeeklyLimit": "Limite hebdomadaire glissante"
+    "rollingWeeklyLimit": "Limite hebdomadaire glissante",
+    "notNow": "Plus tard",
+    "twoMonthsFree": "2 mois offerts",
+    "plans": {
+      "pro": "Dictée cloud illimitée, 20 heures de réunions cloud par mois",
+      "business": "Transcription des réunions illimitée, rôles de l'espace de travail et support prioritaire"
+    },
+    "summary": {
+      "fullYear": "{{plan}}, 12 mois à {{price}}",
+      "dueToday": "À payer aujourd'hui"
+    },
+    "renewsYearly": "Renouvellement annuel. Résiliable à tout moment. Le paiement s'ouvre dans votre navigateur.",
+    "renewsMonthly": "Renouvellement mensuel. Résiliable à tout moment. Le paiement s'ouvre dans votre navigateur.",
+    "businessNote": "Business est facturé par utilisateur pour votre espace de travail. Vous le configurerez dans {{section}}."
   },
   "windowControls": {
     "minimize": "Réduire",
@@ -694,7 +702,7 @@
     },
     "limit": {
       "weeklyTitle": "Limite cloud hebdomadaire atteinte",
-      "weeklyDescription": "Votre limite se renouvelle de manière glissante. Passez à Pro ou utilisez votre propre clé API pour un usage illimité."
+      "weeklyDescription": "Votre limite se renouvelle de manière glissante. Passez à Pro pour un usage illimité."
     },
     "accessibilityMissing": {
       "title": "Autorisations d'accessibilité nécessaires",
@@ -1015,7 +1023,6 @@
         "offline": "Vous êtes hors ligne",
         "agentUnavailable": "Assistant indisponible",
         "screenContextSkipped": "Contexte d'écran ignoré",
-        "cloudLimitReached": "Limite cloud hebdomadaire atteinte",
         "providerRateLimited": "Limite de débit du fournisseur",
         "outOfCredits": "Crédits épuisés",
         "micPermissionDenied": "Accès au microphone refusé",
@@ -1030,7 +1037,8 @@
       "errorActions": {
         "viewTranscript": "Voir la transcription",
         "openSoundSettings": "Paramètres de son",
-        "soundSettingsFailed": "Échec de l’ouverture"
+        "soundSettingsFailed": "Échec de l’ouverture",
+        "upgrade": "Passer au supérieur"
       },
       "noAudio": {
         "title": "Nous n’avons pas compris",
@@ -1068,6 +1076,7 @@
         "sessionExpired": "Votre session OpenWhispr Cloud est indisponible. Reconnectez-vous depuis Paramètres.",
         "offline": "Vous êtes hors ligne. La transcription cloud nécessite une connexion Internet.",
         "dailyLimitReached": "Vous avez atteint votre limite de transcription du jour. Réessayez demain ou améliorez votre forfait.",
+        "cloudLimitReachedSaved": "Votre enregistrement est conservé dans l'historique. Passez à un forfait payant pour le transcrire.",
         "providerRateLimited": "Votre fournisseur de transcription a limité la requête. Patientez un instant et réessayez.",
         "openRouterOutOfCredits": "Votre compte OpenRouter n'a plus de crédits. Rechargez-le sur openrouter.ai, puis réessayez.",
         "chunkLoss": "Un problème réseau a fait perdre une trop grande partie de l'enregistrement. Retranscrivez-le depuis l'historique.",
@@ -1804,6 +1813,10 @@
       "system": {
         "description": "Mises à jour, stockage & outils de développement",
         "label": "Système"
+      },
+      "help": {
+        "label": "Obtenir de l'aide",
+        "description": "Signaler un problème, proposer une idée ou trouver une réponse."
       }
     },
     "title": "Paramètres"
@@ -3327,7 +3340,8 @@
         "pro": {
           "includes": "Tout ce que propose Free, plus",
           "features": {
-            "unlimitedCloud": "Transcription cloud illimitée",
+            "unlimitedCloud": "Dictée cloud illimitée",
+            "meetingHours": "20 heures de réunions cloud par mois",
             "syncDevices": "Synchronisation entre appareils",
             "publicLinks": "Liens publics pour les notes",
             "apiMcp": "Accès personnel à l'API et au MCP",
@@ -3337,6 +3351,7 @@
         "business": {
           "includes": "Tout ce que propose Pro, plus",
           "features": {
+            "unlimitedMeetings": "Transcription cloud des réunions illimitée",
             "workspaceRoles": "Rôles et membres de l'espace de travail",
             "assistantMode": "Mode assistant",
             "chatOverData": "Discutez avec vos données",
@@ -3382,7 +3397,13 @@
           "wordsValue": "{{used}} / {{limit}} mots",
           "wordsLeft": "Il reste {{remaining}} mots sur les 7 derniers jours",
           "rolling": "Compte les 7 derniers jours. Les modèles locaux et vos propres clés API sont illimités.",
-          "limitReached": "Limite atteinte. Les modèles locaux et vos propres clés API fonctionnent toujours."
+          "limitReached": "Limite atteinte.",
+          "cloudDictation": "Dictée cloud",
+          "cloudMeetings": "Transcription cloud des réunions",
+          "meetingHoursValue": "{{used}} / {{limit}} h",
+          "meetingHoursMonthly": "Réinitialisation le {{date}}. Les modèles locaux et vos propres clés API sont illimités.",
+          "meetingHoursAlmost": "Presque à la limite de ce mois-ci.",
+          "meetingHoursReached": "Limite atteinte jusqu’au {{date}}."
         },
         "stores": {
           "appStore": "App Store",
@@ -3467,7 +3488,7 @@
           },
           "weeklyLimit": {
             "title": "Limite hebdomadaire atteinte",
-            "body": "La transcription cloud revient à mesure que les mots de plus de 7 jours sortent du décompte. Les modèles locaux et vos propres clés API fonctionnent toujours."
+            "body": "La transcription cloud revient à mesure que les mots de plus de 7 jours sortent du décompte."
           }
         },
         "details": {
@@ -3635,6 +3656,8 @@
         "elevenlabs_scribe_v3": "La transcription multilingue la plus précise",
         "elevenlabs_scribe_v2": "Transcription multilingue précise",
         "elevenlabs_scribe_v3_live": "Transcription en direct pour l'enregistrement de notes",
+        "cohere_transcribe_2_0": "Transcription multilingue haute précision (14 langues, détection automatique)",
+        "cohere_transcribe_2_0_nano": "Transcription multilingue rapide et légère (14 langues, détection automatique)",
         "gemini_3_5_transcribe_live": "Reconnaissance vocale en streaming temps réel",
         "corti_transcribe": "Transcription médicale de qualité clinique",
         "xai_grok_stt": "Reconnaissance vocale haute précision par xAI",
@@ -3938,9 +3961,9 @@
     "dictionary": "Dictionnaire",
     "referral": "Obtenir un mois gratuit",
     "settings": "Paramètres",
-    "support": "Assistance",
+    "getHelp": "Aide",
     "limitReached": "Limite cloud hebdomadaire atteinte",
-    "limitReachedDescription": "Passez à Pro ou utilisez votre propre clé API pour un usage illimité.",
+    "limitReachedDescription": "Passez à Pro pour un usage illimité.",
     "viewPlans": "Voir les forfaits",
     "upgradeTitle": "Passer à Pro",
     "upgradeDescription": "Transcription illimitée, plus précise et plus rapide.",
@@ -3948,6 +3971,13 @@
     "upgradeZeroRetention": "Zéro conservation des données",
     "upgradeEnterpriseSecurity": "Sécurité entreprise SOC 2 Type II, HIPAA, ISO27001",
     "learnMore": "En savoir plus",
+    "githubStar": {
+      "title": "OpenWhispr est open source",
+      "body": "Si l'app vous fait gagner du temps, une étoile sur GitHub aide plus de monde à la trouver.",
+      "localTitle": "Votre voix reste sur cet appareil",
+      "localBody": "OpenWhispr est open source. Une étoile sur GitHub aide plus de monde à le trouver.",
+      "action": "Mettre une étoile sur GitHub"
+    },
     "integrations": "Intégrations",
     "defaultUser": "Utilisateur",
     "accountMenu": "Compte : {{name}}",
@@ -4868,7 +4898,15 @@
       "internalAttendeesConfirm": "Oui, commencer",
       "recordingDisabledByOrg": "L’enregistrement des réunions est désactivé par votre organisation.",
       "stoppedSarvamKeyChanged": "L’enregistrement s’est arrêté car la clé API Sarvam a changé.",
+      "recordingInAnotherNote": "Un enregistrement est en cours dans une autre note. Arrêtez-le avant d’en démarrer un ici.",
+      "recordingSwitched": "Enregistrement de « {{title}} » arrêté pour transcrire cette réunion.",
+      "recordingSwitchedUntitled": "Enregistrement précédent arrêté pour transcrire cette réunion.",
       "noteUnavailable": "Cette note n’est plus disponible, l’enregistrement n’a donc pas démarré.",
+      "meetingLimitReached": "Vous avez utilisé vos heures de transcription cloud des réunions de ce mois-ci. Passez à un forfait supérieur pour continuer à transcrire vos réunions dans le cloud.",
+      "meetingHoursUsedUp": {
+        "title": "Vous avez utilisé vos heures de réunion cloud de ce mois-ci",
+        "description": "Cette réunion a été transcrite en entier. Passez à un forfait supérieur pour continuer à transcrire vos réunions dans le cloud."
+      },
       "stoppedAccountChanged": "L’enregistrement s’est arrêté, car vous vous êtes déconnecté ou avez changé de compte.",
       "stoppedPolicyUnresolved": "L’enregistrement s’est arrêté, car les paramètres de votre organisation n’ont pas pu être vérifiés.",
       "stoppedWorkspaceChanged": "L’enregistrement s’est arrêté, car vous avez changé d’espace de travail.",
@@ -5412,11 +5450,76 @@
       "stillIn": "« {{word}} » est toujours dans {{list}}"
     }
   },
-  "support": {
-    "documentation": "Documentation",
-    "joinDiscord": "Rejoindre Discord",
-    "contactSupport": "Contacter le support",
-    "submitBug": "Signaler un bug"
+  "help": {
+    "open": "Ouvrir",
+    "helpCenter": {
+      "title": "Centre d'aide",
+      "description": "Guides et réponses aux questions que l'on nous pose le plus souvent."
+    },
+    "feedback": {
+      "title": "Envoyer un commentaire",
+      "problem": {
+        "tab": "Problème",
+        "title": "Signaler un problème",
+        "description": "Dites-nous ce qui s'est passé. Une personne lit chaque signalement et répond par e-mail.",
+        "placeholder": "Ce qui s'est passé, ce que vous attendiez et ce que vous avez essayé",
+        "send": "Envoyer le signalement",
+        "sentTitle": "Merci, votre signalement nous est bien parvenu."
+      },
+      "idea": {
+        "tab": "Idée",
+        "title": "Proposer une idée",
+        "description": "Qu'est-ce qui rendrait OpenWhispr plus utile ? Dites-nous à quoi vous l'utiliseriez.",
+        "placeholder": "Ce que vous aimeriez qu'OpenWhispr fasse et en quoi cela vous aiderait",
+        "send": "Envoyer l'idée",
+        "sentTitle": "Merci, votre idée nous est bien parvenue."
+      },
+      "addScreenshot": "Ajouter une capture d'écran",
+      "pasteHint": "ou collez-en une dans la zone de texte",
+      "removeScreenshot": "Retirer {{name}}",
+      "includeDiagnostics": "Inclure la version de l'app, le système et un résumé de la configuration",
+      "diagnosticsHint": "Cela nous aide à reproduire le problème. Jamais vos notes, transcriptions, audio ni clés d'API.",
+      "showDetails": "Afficher les détails",
+      "hideDetails": "Masquer les détails",
+      "details": {
+        "appVersion": "Version de l'app",
+        "os": "Système",
+        "locale": "Langue",
+        "transcription": "Reconnaissance vocale",
+        "cleanup": "Nettoyage par IA",
+        "plan": "Offre"
+      },
+      "replyTo": "Nous répondrons à {{email}}",
+      "sentDescription": "Une personne répondra à {{email}}, en général sous un jour ouvré. Pour ajouter quelque chose, répondez simplement à cet e-mail.",
+      "sendAnother": "En envoyer un autre",
+      "errors": {
+        "failed": "Nous n'avons pas pu l'envoyer. Vérifiez votre connexion et réessayez.",
+        "rateLimited": "Vous avez envoyé beaucoup de commentaires aujourd'hui. Réessayez plus tard ou écrivez à support@openwhispr.com.",
+        "screenshotUnreadable": "Cette image n'a pas pu être lue. Essayez un PNG ou un JPEG.",
+        "screenshotTooLarge": "Cette capture d'écran est trop volumineuse pour être envoyée. Essayez-en une plus petite."
+      },
+      "email": {
+        "title": "Envoyez-nous vos commentaires par e-mail",
+        "description": "Connectez-vous pour l'envoyer d'ici, ou écrivez à support@openwhispr.com. La version de l'app et votre système sont ajoutés au brouillon pour vous.",
+        "localOnlyDescription": "Écrivez à support@openwhispr.com. La version de l'app et votre système sont ajoutés au brouillon pour vous.",
+        "unverifiedDescription": "Validez votre adresse e-mail pour l'envoyer d'ici, ou écrivez à support@openwhispr.com. La version de l'app et votre système sont ajoutés au brouillon pour vous.",
+        "send": "Écrire à l'assistance",
+        "signIn": "Se connecter"
+      }
+    },
+    "community": {
+      "title": "Communauté",
+      "github": {
+        "title": "Ouvrir un ticket sur GitHub",
+        "description": "Pour les bugs techniques, avec journaux ou étapes. Votre version et votre système sont déjà renseignés.",
+        "action": "Nouveau ticket"
+      },
+      "discord": {
+        "title": "Communauté Discord",
+        "description": "Posez vos questions et voyez comment les autres utilisent OpenWhispr.",
+        "action": "Rejoindre Discord"
+      }
+    }
   },
   "postMigration": {
     "title": "Bon retour sur OpenWhispr",
@@ -5712,6 +5815,40 @@
         "saved": "J'ai enregistré ma clé API {{provider}}.",
         "done": "J'ai terminé dans les réglages."
       }
+    },
+    "noteApproval": {
+      "createHeader": "Créer « {{title}} » dans {{space}} ?",
+      "updateHeader": "Enregistrer les modifications de « {{title}} » ?",
+      "audienceTeam": "Tous les membres de {{space}} peuvent lire cette note.",
+      "audienceShared": "Cette note est partagée avec d'autres personnes.",
+      "audienceUnknown": "D'autres personnes pourraient lire cette note.",
+      "folder": "Dossier : {{folder}}",
+      "newFolder": "Nouveau dossier : {{folder}}",
+      "createsFolder": "L'enregistrement crée aussi ce dossier.",
+      "fields": {
+        "title": "Titre",
+        "content": "Notes",
+        "summary": "Résumé IA",
+        "folder": "Dossier"
+      },
+      "empty": "(vide)",
+      "cleared": "Ce champ sera vidé.",
+      "noChanges": "Aucun changement visible.",
+      "added": "Ajouté :",
+      "removed": "Supprimé :",
+      "unchangedLines_one": "⋯ {{count}} ligne inchangée",
+      "unchangedLines_other": "⋯ {{count}} lignes inchangées",
+      "create": "Créer",
+      "save": "Enregistrer",
+      "saving": "Enregistrement…",
+      "created": "Créée dans {{space}}.",
+      "saved": "Enregistré.",
+      "declinedCreate": "Annulé. La note n'a pas été créée.",
+      "declinedUpdate": "Annulé. La note n'a pas été modifiée.",
+      "outdated": "Non enregistré. La note ou sa destination a changé.",
+      "folderCreated": "Le dossier « {{folder}} » a été créé.",
+      "failed": "Impossible d'enregistrer la note.",
+      "notSaved": "Rien n'a été enregistré."
     }
   },
   "agentWindow": {
@@ -5808,6 +5945,7 @@
       "disconnectConfirm": "Déconnecter {{email}} ?",
       "disconnectDescription": "Les notes de réunion ne seront plus enregistrées depuis ce calendrier.",
       "connectFailed": "Échec de la connexion",
+      "identityConflict": "Cette adresse est déjà associée à un compte sur cet appareil. Choisissez le compte Microsoft d’origine ou déconnectez d’abord son calendrier dans OpenWhispr.",
       "connectFailedDescription": "Une erreur s'est produite lors de la connexion à Microsoft Calendar. Veuillez réessayer."
     },
     "appleCalendar": {
@@ -6027,6 +6165,8 @@
         "addressHint": "Séparez les adresses par des virgules.",
         "invalidAddress": "{{address}} n'est pas une adresse e-mail complète comme nom@exemple.com.",
         "invalidAddressAnnouncement": "L'une des adresses n'est pas une adresse e-mail complète.",
+        "mixedDirectionAddress": "Impossible d'envoyer à {{address}} depuis ici : elle mélange du texte de droite à gauche et de gauche à droite, et risque de ne pas s'afficher telle qu'elle est écrite. Utilisez une autre adresse.",
+        "mixedDirectionAddressAnnouncement": "L'une des adresses mélange du texte de droite à gauche et de gauche à droite. Utilisez une autre adresse.",
         "sendsTo": "Envoi à {{addresses}}",
         "missingTo": "Ajoutez au moins une adresse dans À.",
         "tooManyRecipients": "Un e-mail peut être envoyé à {{max}} adresses au maximum, À et Cc compris.",

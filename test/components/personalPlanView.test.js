@@ -91,6 +91,30 @@ test("free solo: Subscribe to Pro is the only primary button, words meter shown,
   assert.ok(container.querySelector('[data-testid="grid"]'));
 });
 
+test("meeting hours render as a meter with the reset date, and as Unlimited on unlimited plans", async (t) => {
+  const { container, render } = await setup(t);
+  const resetAt = "2026-12-01T00:00:00.000Z";
+  await render(
+    ready({
+      usage: [
+        { kind: "unlimited" },
+        { kind: "meetingHours", usedSeconds: 5400, limitSeconds: 72_000, resetAt, tone: "normal" },
+      ],
+    })
+  );
+  assert.match(container.textContent, new RegExp(`${P}.usage.cloudDictation`));
+  assert.match(container.textContent, new RegExp(`${P}.usage.cloudMeetings`));
+  assert.ok(
+    container.textContent.includes(`${P}.usage.meetingHoursValue{"used":"1.5","limit":"20"}`)
+  );
+  assert.ok(
+    container.textContent.includes(`${P}.usage.meetingHoursMonthly{"date":"D(2026-12-01)"}`)
+  );
+
+  await render(ready({ usage: [{ kind: "unlimited" }, { kind: "meetingUnlimited" }] }));
+  assert.match(container.textContent, new RegExp(`${P}.usage.cloudMeetings${P}.usage.unlimited`));
+});
+
 test("a covered member can use an enabled creator link without seeing the plans grid", async (t) => {
   const { container, render, vite } = await setup(t);
   const { default: CreatorLinkField } = await vite.ssrLoadModule(

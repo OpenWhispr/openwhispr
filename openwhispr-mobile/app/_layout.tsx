@@ -14,6 +14,7 @@ import {
   SpaceGrotesk_700Bold,
 } from '@expo-google-fonts/space-grotesk';
 import { useAuthStore } from '@/store/useAuthStore';
+import { startCalendarAccountObserver } from '@/store/useGoogleCalendarStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { startRetiredPromptSweep } from '@/store/useCustomPromptsStore';
 import { useOnboardingStore } from '@/store/useOnboardingStore';
@@ -103,6 +104,8 @@ function RootLayout() {
     inTabs: segments[0] === '(tabs)',
     onHome: segments[0] === '(tabs)' && segments[1] === '(record)',
   };
+
+  useEffect(() => startCalendarAccountObserver(), []);
 
   useEffect(() => {
     let mounted = true;

@@ -97,15 +97,42 @@ final class TypingSession {
     character.isLetter || character == "'" || character == "\u{2019}"
   }
 
-  /// The word being typed: the run of letters and apostrophes before the cursor.
+  private static func isApostrophe(_ character: Character) -> Bool { character == "'" || character == "\u{2019}" }
+
+  /// The word being typed: the run of letters and apostrophes before the cursor, from after
+  /// the last French elision in it ("l'ami" → "ami"), which is a word of its own.
   var composing: Substring {
-    var start = tail.endIndex
+    let run = wordRun(endingAt: tail.endIndex)
+    return run[lastWordStart(in: run)...]
+  }
+
+  private func wordRun(endingAt end: String.Index) -> Substring {
+    var start = end
     while start > tail.startIndex {
       let previous = tail.index(before: start)
       guard TypingSession.isWordCharacter(tail[previous]) else { break }
       start = previous
     }
-    return tail[start...]
+    return tail[start..<end]
+  }
+
+  /// Where the last word of a run of letters and apostrophes starts: after its elisions.
+  private func lastWordStart(in run: Substring) -> String.Index {
+    let elisions = corrector.language.elisions
+    var start = run.startIndex
+    guard !elisions.isEmpty else { return start }
+    while let apostrophe = run[start...].firstIndex(where: TypingSession.isApostrophe),
+      elisions.contains(run[start..<apostrophe].lowercased())
+    {
+      start = run.index(after: apostrophe)
+    }
+    return start
+  }
+
+  /// The cursor is right after an elision's apostrophe: the next word follows with no space.
+  private var isAfterElision: Bool {
+    guard let last = tail.last, TypingSession.isApostrophe(last) else { return false }
+    return composing.isEmpty
   }
 
   private struct Context {
@@ -119,6 +146,20 @@ final class TypingSession {
     let head = tail[..<wordStart]
     guard let last = head.last else { return Context(previous: nil, sentenceStart: true, glued: false) }
     if !last.isWhitespace {
+      // "l'ami": the word before is the elision, as the word list writes it.
+      if TypingSession.isApostrophe(last) {
+        let run = wordRun(endingAt: head.endIndex)
+        if lastWordStart(in: run) == run.endIndex {
+          let letters = run.dropLast()
+          let start = letters.lastIndex(where: TypingSession.isApostrophe).map { letters.index(after: $0) } ?? letters.startIndex
+          return Context(previous: letters[start...].lowercased() + "'", sentenceStart: false, glued: false)
+        }
+      }
+      // Spanish opens a question or an exclamation with a mark of its own, which changes
+      // nothing about what the word follows.
+      if last == "\u{00BF}" || last == "\u{00A1}" {
+        return context(before: head.index(before: head.endIndex))
+      }
       let opening: Set<Character> = ["(", "[", "{", "\"", "\u{201C}", "\u{201E}", "\u{2018}", "\u{00AB}"]
       if opening.contains(last) {
         return Context(previous: nil, sentenceStart: head.dropLast().allSatisfy(\.isWhitespace), glued: false)
@@ -128,7 +169,7 @@ final class TypingSession {
     let trimmed = head.reversed().drop(while: { $0 == " " })
     guard let before = trimmed.first else { return Context(previous: nil, sentenceStart: true, glued: false) }
     if before.isNewline { return Context(previous: nil, sentenceStart: true, glued: false) }
-    let closers: Set<Character> = ["\"", "\u{201D}", "\u{2019}", ")", "]"]
+    let closers: Set<Character> = ["\"", "\u{201D}", "\u{2019}", ")", "]", "\u{00BB}"]
     let significant = trimmed.drop(while: { closers.contains($0) }).first ?? before
     if significant == "." || significant == "!" || significant == "?" {
       return Context(previous: nil, sentenceStart: true, glued: false)
@@ -140,7 +181,9 @@ final class TypingSession {
     if word.isEmpty || skipped.contains(where: \.isNumber) {
       return Context(previous: nil, sentenceStart: false, glued: false)
     }
-    return Context(previous: String(word.reversed()), sentenceStart: false, glued: false)
+    let previous = String(word.reversed())
+    let afterElision = previous[lastWordStart(in: previous[...])...]
+    return Context(previous: afterElision.isEmpty ? nil : String(afterElision), sentenceStart: false, glued: false)
   }
 
   // MARK: Keys
@@ -216,7 +259,7 @@ final class TypingSession {
     // Corrected a moment ago, deleted, and typed again the same way: the user means it. It
     // stays, from now on.
     if let insisted = retypedAfterCorrection, insisted == typed.lowercased(),
-      TypingLexicon.key(of: typed) != TypingLexicon.key(of: replacement)
+      corrector.lexicon.key(of: typed) != corrector.lexicon.key(of: replacement)
     {
       retypedAfterCorrection = nil
       corrector.keepAsTyped(typed)
@@ -271,9 +314,9 @@ final class TypingSession {
       if tail.hasSuffix(current) {
         let edit = TextEdit(deleteCount: current.count, insert: correction.original + correction.delimiter)
         // Undoing a different word means "I meant what I typed": it is kept from now on.
-        // Undoing a capital or an apostrophe ("I", "don't") is a one-off; the keyboard goes
-        // on making that correction.
-        let sameWord = TypingLexicon.key(of: correction.original) == TypingLexicon.key(of: correction.replacement)
+        // Undoing a capital, an apostrophe or an accent ("I", "don't", "más") is a one-off;
+        // the keyboard goes on making that correction.
+        let sameWord = corrector.lexicon.key(of: correction.original) == corrector.lexicon.key(of: correction.replacement)
         if !sameWord {
           corrector.keepAsTyped(correction.original)
           if policy.learns, let learnedWords, correction.original.allSatisfy(\.isLetter), correction.original.count >= 2 {
@@ -314,18 +357,26 @@ final class TypingSession {
   }
 
   /// A swiped word: a space goes before it when the text needs one and after it, so the
-  /// next word can follow at once.
+  /// next word can follow at once. An elision ("l'") takes no space after it, and the word
+  /// after one none before.
   func insertSwiped(_ word: String, alternatives: [String]) -> TextEdit {
     lastCorrection = nil
-    var text = word + " "
-    if let last = tail.last, !last.isWhitespace, !["(", "[", "{", "\"", "\u{201C}", "\u{201E}", "/", "-"].contains(last) {
+    var text = TypingSession.withFollowingSpace(word)
+    if let last = tail.last, !last.isWhitespace, !isAfterElision,
+      !["(", "[", "{", "\"", "\u{201C}", "\u{201E}", "\u{00AB}", "\u{00BF}", "\u{00A1}", "/", "-"].contains(last)
+    {
       text = " " + text
     }
     let edit = TextEdit(deleteCount: 0, insert: text)
     apply(edit)
     lastSwipe = (text, alternatives)
-    endsWithAutoSpace = true
+    endsWithAutoSpace = text.hasSuffix(" ")
     return edit
+  }
+
+  /// A word and the space that lets the next one follow; none after an elision.
+  private static func withFollowingSpace(_ word: String) -> String {
+    word.last.map(isApostrophe) == true ? word : word + " "
   }
 
   /// Whether a swiped word would start a sentence, for its capital.
@@ -409,7 +460,9 @@ final class TypingSession {
     for alternative in result.alternatives where slots.count < 3 {
       slots.append(Suggestion(text: alternative, kind: .word))
     }
-    if let emoji = emojiForWord?(typed.lowercased()) {
+    let emoji = emojiForWord?(typed.lowercased())
+      ?? (pending ?? result.replacement).flatMap { emojiForWord?($0.lowercased()) }
+    if let emoji {
       slots = Array(slots.prefix(2)) + [Suggestion(text: emoji, kind: .emoji)]
     }
     return slots
@@ -422,10 +475,10 @@ final class TypingSession {
     if let swipe = lastSwipe {
       // Another reading of the swipe replaces the word it put in.
       let leadingSpace = swipe.inserted.hasPrefix(" ") ? " " : ""
-      edit = TextEdit(deleteCount: tail.hasSuffix(swipe.inserted) ? swipe.inserted.count : 0, insert: leadingSpace + suggestion.text + " ")
+      edit = TextEdit(deleteCount: tail.hasSuffix(swipe.inserted) ? swipe.inserted.count : 0, insert: leadingSpace + TypingSession.withFollowingSpace(suggestion.text))
       lastSwipe = nil
       apply(edit)
-      endsWithAutoSpace = true
+      endsWithAutoSpace = edit.insert.hasSuffix(" ")
       return edit
     }
     let typed = String(composing)
@@ -440,7 +493,7 @@ final class TypingSession {
     case .emoji:
       edit = TextEdit(deleteCount: typed.count, insert: suggestion.text)
     case .correction, .word, .replacement:
-      edit = TextEdit(deleteCount: typed.count, insert: suggestion.text + " ")
+      edit = TextEdit(deleteCount: typed.count, insert: TypingSession.withFollowingSpace(suggestion.text))
     }
     apply(edit)
     endsWithAutoSpace = edit.insert.hasSuffix(" ")

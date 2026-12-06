@@ -69,7 +69,10 @@ export function ConnectRow({
   );
   // A connector's own copy for why it didn't connect (signed out, turned off
   // by the organization, access declined), as its Settings row words it.
-  const connectorError = `connectors.${target}.errors.${error}`;
+  const connectorError =
+    error === "microsoft_identity_conflict"
+      ? "integrations.microsoftCalendar.identityConflict"
+      : `connectors.${target}.errors.${error}`;
   const errorText = !error
     ? null
     : error === "permission_denied"

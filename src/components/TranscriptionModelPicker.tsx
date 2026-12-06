@@ -320,6 +320,7 @@ const CLOUD_PROVIDER_TABS = [
   { id: "deepgram", name: "Deepgram" },
   { id: "assemblyai", name: "AssemblyAI" },
   { id: "elevenlabs", name: "ElevenLabs" },
+  { id: "cohere", name: "Cohere" },
   { id: "openrouter", name: "OpenRouter" },
   { id: "custom", name: "Custom" },
 ];
@@ -357,6 +358,7 @@ interface ProviderCredentialField {
     | "deepgramApiKey"
     | "assemblyaiApiKey"
     | "elevenlabsApiKey"
+    | "cohereApiKey"
     | "openrouterApiKey";
   input: "secret" | "text" | "select";
   labelKey?: string;
@@ -429,6 +431,10 @@ const PROVIDER_CREDENTIALS: Record<
   elevenlabs: {
     consoleUrl: "https://elevenlabs.io/app/settings/api-keys",
     fields: [{ key: "elevenlabsApiKey", input: "secret" }],
+  },
+  cohere: {
+    consoleUrl: "https://dashboard.cohere.com/api-keys",
+    fields: [{ key: "cohereApiKey", input: "secret" }],
   },
   openrouter: {
     consoleUrl: "https://openrouter.ai/keys",
@@ -585,6 +591,8 @@ export default function TranscriptionModelPicker({
   const setAssemblyaiApiKey = useSettingsStore((s) => s.setAssemblyaiApiKey);
   const elevenlabsApiKey = useSettingsStore((s) => s.elevenlabsApiKey);
   const setElevenlabsApiKey = useSettingsStore((s) => s.setElevenlabsApiKey);
+  const cohereApiKey = useSettingsStore((s) => s.cohereApiKey);
+  const setCohereApiKey = useSettingsStore((s) => s.setCohereApiKey);
   const openrouterApiKey = useSettingsStore((s) => s.openrouterApiKey);
   const setOpenrouterApiKey = useSettingsStore((s) => s.setOpenrouterApiKey);
   const customTranscriptionApiKey = useSettingsStore((s) => s.customTranscriptionApiKey);
@@ -1407,6 +1415,7 @@ export default function TranscriptionModelPicker({
     deepgramApiKey: keyDraft.value("deepgramApiKey", deepgramApiKey),
     assemblyaiApiKey: keyDraft.value("assemblyaiApiKey", assemblyaiApiKey),
     elevenlabsApiKey: keyDraft.value("elevenlabsApiKey", elevenlabsApiKey),
+    cohereApiKey: keyDraft.value("cohereApiKey", cohereApiKey),
     openrouterApiKey: keyDraft.value("openrouterApiKey", openrouterApiKey),
   };
   const customKey = keyDraft.value("customTranscriptionApiKey", customTranscriptionApiKey);
@@ -1425,6 +1434,7 @@ export default function TranscriptionModelPicker({
     deepgramApiKey: setDeepgramApiKey,
     assemblyaiApiKey: setAssemblyaiApiKey,
     elevenlabsApiKey: setElevenlabsApiKey,
+    cohereApiKey: setCohereApiKey,
     openrouterApiKey: setOpenrouterApiKey,
   };
 

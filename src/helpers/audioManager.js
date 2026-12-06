@@ -52,6 +52,10 @@ import {
 } from "./preparedMicCapture";
 import { MicStreamHold } from "./micStreamHold";
 import { PcmTap } from "./pcmTap";
+import {
+  STREAMING_PCM_FRAME_SAMPLES,
+  getPcmStreamingWorkletUrl,
+} from "../utils/pcmStreamingWorklet";
 import { ActiveMicRecoveryController } from "./activeMicRecovery";
 import { followsSystemDefaultMic } from "./micSelectionRecovery";
 import {
@@ -68,6 +72,7 @@ import {
   localDateKey,
   resolveAnalyticsMode,
 } from "./analytics";
+import * as settingsStoreModule from "../stores/settingsStore";
 import {
   getSettings,
   useSettingsStore,
@@ -230,6 +235,7 @@ import {
   defaultStreamingProviderName,
   orukeetDetectedLanguageFields,
   resolveManagedOrukeetRoute,
+  resolveManagedGeminiRoute,
   resolveStreamingProviderName,
   buildStreamingSessionOptions,
   isCloudMeteredStream,
@@ -247,7 +253,6 @@ const RECORDING_TIMESLICE_MS = 250; // flush chunks periodically so short record
 // Failure detector only: fires when the worklet or audio graph is dead and never flushes.
 const PREVIEW_FLUSH_WATCHDOG_MS = 1000;
 const STREAMING_PCM_SAMPLE_RATE = 16000;
-const STREAMING_PCM_FRAME_SAMPLES = 800;
 const STREAMING_PCM_FRAME_BYTES = STREAMING_PCM_FRAME_SAMPLES * Int16Array.BYTES_PER_ELEMENT;
 const neverCancelled = () => false;
 const MIN_SPARSE_RECORDING_DURATION_SECONDS = 3;
@@ -366,6 +371,17 @@ function getEffectiveRetentionPreferences() {
   return {
     dataRetentionEnabled: effectiveLocalHistoryEnabled(policyState, settings.dataRetentionEnabled),
     audioRetentionDays: effectiveAudioRetentionDays(policyState, settings.audioRetentionDays),
+  };
+}
+
+// A refusal at the weekly Cloud limit says whether History keeps its recording,
+// which a retry there can transcribe once the limit is lifted.
+function limitRefusalReport(report, keepsRecording) {
+  if (report?.code !== "LIMIT_REACHED") return report;
+  const { dataRetentionEnabled, audioRetentionDays } = getEffectiveRetentionPreferences();
+  return {
+    ...report,
+    recordingKept: keepsRecording && dataRetentionEnabled && audioRetentionDays > 0,
   };
 }
 
@@ -632,12 +648,7 @@ const STREAMING_PROVIDERS = {
     finalize: () => window.electronAPI.dictationRealtimeFinalize(),
   },
   gemini: {
-    // The final transcript lands ~500ms after audioStreamEnd (which finalize
-    // sends), ~2s at the p95 tail, so the stop sequence waits for it under a
-    // wider ceiling. geminiLiveStreaming.js measures the same 3s budget from
-    // audioStreamEnd before its own disconnect gives up.
-    awaitsFinalTranscript: true,
-    finalCeilingMs: 3000,
+    finalizeAcknowledged: true,
     // Its stop result supersedes the streamed finals: it also carries a last
     // turn the server never finalized.
     preferStopTranscript: true,
@@ -793,6 +804,15 @@ const PROXY_TRANSCRIPTION_PROVIDERS = {
     // Scribe can retry without refused hints. Only its final request could leave an echo.
     rejectOrStripEcho: ({ text, acceptedKeyterms = [] }, _payload, settings) =>
       rejectOrStripKeytermEcho(text, acceptedKeyterms, settings, sanitizeElevenLabsKeyterms),
+  },
+  cohere: {
+    displayName: "Cohere",
+    ipc: () => window.electronAPI?.proxyCohereTranscription,
+    buildPayload: ({ audioBuffer, model, language }) => ({
+      audioBuffer,
+      model,
+      language,
+    }),
   },
   xai: {
     displayName: "xAI",
@@ -1051,47 +1071,7 @@ class AudioManager {
   }
 
   getWorkletBlobUrl() {
-    if (this.workletBlobUrl) return this.workletBlobUrl;
-    const code = `
-const BUFFER_SIZE = ${STREAMING_PCM_FRAME_SAMPLES};
-class PCMStreamingProcessor extends AudioWorkletProcessor {
-  constructor() {
-    super();
-    this._buffer = new Int16Array(BUFFER_SIZE);
-    this._offset = 0;
-    this._stopped = false;
-    this.port.onmessage = (event) => {
-      if (event.data === "stop") {
-        if (this._offset > 0) {
-          const partial = this._buffer.slice(0, this._offset);
-          this.port.postMessage(partial.buffer, [partial.buffer]);
-          this._buffer = new Int16Array(BUFFER_SIZE);
-          this._offset = 0;
-        }
-        this.port.postMessage("flushed");
-        this._stopped = true;
-      }
-    };
-  }
-  process(inputs) {
-    if (this._stopped) return false;
-    const input = inputs[0]?.[0];
-    if (!input) return true;
-    for (let i = 0; i < input.length; i++) {
-      const s = Math.max(-1, Math.min(1, input[i]));
-      this._buffer[this._offset++] = s < 0 ? s * 0x8000 : s * 0x7fff;
-      if (this._offset >= BUFFER_SIZE) {
-        this.port.postMessage(this._buffer.buffer, [this._buffer.buffer]);
-        this._buffer = new Int16Array(BUFFER_SIZE);
-        this._offset = 0;
-      }
-    }
-    return true;
-  }
-}
-registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
-`;
-    this.workletBlobUrl = URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
+    this.workletBlobUrl ||= getPcmStreamingWorkletUrl();
     return this.workletBlobUrl;
   }
 
@@ -2804,8 +2784,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
       const outcome = transcriptionFailureOutcome(error);
       noAudioDetected = outcome.noAudio;
-      if (outcome.report) this.onError?.(outcome.report);
-      if (outcome.keepAudio && this.lastAudioBlob) {
+      const keepsRecording = outcome.keepAudio && Boolean(this.lastAudioBlob);
+      if (outcome.report) this.onError?.(limitRefusalReport(outcome.report, keepsRecording));
+      if (keepsRecording) {
         pipeline.resultHandled = this.saveFailedTranscription(
           error.message,
           error.code || null,
@@ -3169,6 +3150,27 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     }
 
     const provider = s.cloudTranscriptionProvider || "openai";
+    const providerSecretKeys = {
+      custom: ["customTranscriptionApiKey"],
+      mistral: ["mistralApiKey"],
+      corti: ["cortiClientId", "cortiClientSecret"],
+      tinfoil: ["tinfoilApiKey"],
+      gemini: ["geminiApiKey"],
+      elevenlabs: ["elevenlabsApiKey"],
+      cohere: ["cohereApiKey"],
+      groq: ["groqApiKey"],
+      xai: ["xaiApiKey"],
+      assemblyai: ["assemblyaiApiKey"],
+      openrouter: ["openrouterApiKey"],
+      deepgram: ["deepgramApiKey"],
+      sarvam: ["sarvamApiKey"],
+      openai: ["openaiApiKey"],
+    }[provider] || ["openaiApiKey"];
+    if (typeof settingsStoreModule.waitForSecretPublication === "function") {
+      await Promise.all(
+        providerSecretKeys.map((key) => settingsStoreModule.waitForSecretPublication(key))
+      );
+    }
 
     // Check cache (invalidate if provider changed)
     if (this.cachedApiKey !== null && this.cachedApiKeyProvider === provider) {
@@ -3271,6 +3273,17 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       if (!apiKey?.trim()) {
         throw providerError(PROVIDER_ERROR_CODES.KEY_MISSING, {
           provider: "ElevenLabs",
+          surface: "transcription",
+        });
+      }
+    } else if (provider === "cohere") {
+      apiKey = s.cohereApiKey;
+      if (!apiKey?.trim()) {
+        apiKey = await window.electronAPI.getCohereKey?.();
+      }
+      if (!apiKey?.trim()) {
+        throw providerError(PROVIDER_ERROR_CODES.KEY_MISSING, {
+          provider: "Cohere",
           surface: "transcription",
         });
       }
@@ -4615,6 +4628,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       });
       unsubscribePolicy = usePolicyStore.subscribe(stopIfDisallowed);
       stopIfDisallowed();
+      if (!managedResolution && route.provider === "sarvam") {
+        await settingsStoreModule.waitForSecretPublication?.("sarvamApiKey");
+      }
       const apiKey =
         managedResolution || route.provider === "sarvam" ? null : await this.getAPIKey();
       throwIfRecordingCancelled(wasCancelled);
@@ -5649,6 +5665,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       return route === "orukeet" && Boolean(isSignedInOverride ?? s.isSignedIn);
     }
 
+    if (resolveManagedGeminiRoute({ settings: s, sttConfig: this.sttConfig }) === "gemini") {
+      return Boolean(isSignedInOverride ?? s.isSignedIn);
+    }
+
     if (s.cloudTranscriptionMode === "byok" && s.cloudTranscriptionProvider === "sarvam") {
       return Boolean(s.sarvamApiKey);
     }
@@ -5713,8 +5733,12 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       appCategory = null,
     } = {}
   ) {
+    const hasPipeline =
+      this.sttConfig?.orukeetPipeline === "gemma12" ||
+      this.sttConfig?.geminiPipeline === "gemma12" ||
+      this.sttConfig?.geminiPipeline === "gemma31";
     if (
-      this.sttConfig?.orukeetPipeline !== "gemma12" ||
+      !hasPipeline ||
       settings.useLocalWhisper ||
       settings.cloudTranscriptionMode !== "openwhispr" ||
       !settings.useCleanupModel ||
@@ -6532,9 +6556,6 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       } else if (error.code === "NETWORK_ERROR") {
         errorTitle = "streaming.errors.cloudUnreachable.title";
         errorDescription = error.messageKey || "streaming.errors.cloudUnreachable.generic";
-      } else if (error.code === "LIMIT_REACHED") {
-        // Titled by getRecordingErrorTitle, like the batch upload's limit error.
-        errorDescription = error.message;
       }
 
       if (providerName === "sarvam" && isSarvamAccountFailure(error) && this.recordingStartTime) {
@@ -6946,7 +6967,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     // Sarvam's session.end can take up to 15 seconds. Closing its socket settles
     // the pending final immediately, including when the user cancels processing.
     const finalizeAcknowledgedStream = async () => {
-      if (providerName === "sarvam")
+      if (providerName === "sarvam" || providerName === "gemini")
         this._cancelPendingStreamingFinal = () => {
           this._cancelPendingStreamingFinal = null;
           cancelledSocketStop = provider.stop().catch(() => {});
@@ -6962,6 +6983,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     let acknowledgedFinal = null;
     let finalAcknowledged = false;
     let orukeetFinal = null;
+    let pipelineFinal = null;
     // The worklet emits PCM followed by "flushed" on the same message port.
     // IPC sends and the finalize invoke preserve that order in the main process.
     if (
@@ -7043,6 +7065,9 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
     if (provider.finalizeAcknowledged) {
       const result = await (acknowledgedFinal || finalizeAcknowledgedStream());
       finalAcknowledged = result?.success === true;
+      if (finalAcknowledged && (providerName === "orukeet" || providerName === "gemini")) {
+        pipelineFinal = result;
+      }
       if (finalAcknowledged && providerName === "orukeet") orukeetFinal = result;
       if (finalAcknowledged && typeof result.text === "string") {
         this.streamingFinalText = result.text;
@@ -7109,11 +7134,15 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
 
     const stSettings = getSettings();
     const meteredByCloud = this._streamingMeteredByCloud;
-    const streamingSttModel = stopResult?.model || "nova-3";
-    const streamingSttProcessingMs = Number.isFinite(orukeetFinal?.asrFinalMs)
-      ? Math.round(orukeetFinal.asrFinalMs)
+    const streamingSttModel =
+      stopResult?.model ||
+      pipelineFinal?.model ||
+      (providerName === "gemini" ? "gemini-3.5-transcribe-live" : "nova-3");
+    const streamingSttProcessingMs = Number.isFinite(pipelineFinal?.asrFinalMs)
+      ? Math.round(pipelineFinal.asrFinalMs)
       : Math.round(tTerminate - t0);
-    const streamingAudioBytesSent = stopResult?.audioBytesSent || 0;
+    const streamingAudioBytesSent =
+      stopResult?.audioBytesSent || pipelineFinal?.audioBytesSent || 0;
     const requestedLanguage =
       this._activeStreamingConfig?.sarvamInputLanguage ?? this.getEffectiveSttLanguage(stSettings);
     const streamingInputLanguage =
@@ -7153,7 +7182,7 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
             fallbackBlob?.size > 0 && resolveStreamingFallbackTarget(stSettings) === "cloud",
         }
       : undefined;
-    const orukeetCleanup = orukeetFinal?.cleanup;
+    const orukeetCleanup = pipelineFinal?.cleanup;
     const orukeetTelemetry = { orukeetLanguageRouting, orukeetCleanup };
     // A request whose text isn't the combined cleanup (a language fallback, a
     // cleanup redone through /api/reason, an agent command) must not report a
@@ -7199,7 +7228,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
         );
         finalText = "";
         const outcome = transcriptionFailureOutcome(error);
-        failureReport = outcome.report;
+        failureReport = limitRefusalReport(
+          outcome.report,
+          outcome.keepAudio && Boolean(this.lastAudioBlob)
+        );
         if (outcome.keepAudio) {
           // error.transcript is Cloud's re-transcription, never Orukeet's text.
           delivery.resultHandled = this.saveFailedTranscription(
@@ -7296,21 +7328,21 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
           const context = this.getEffectiveCleanupLanguageContext(stSettings, transcriptLanguage);
           // ASR finished but the combined cleanup didn't: paste the raw text, as
           // any other failed cleanup does.
-          if (orukeetFinal?.cleanupError) {
+          if (pipelineFinal?.cleanupError) {
             throw Object.assign(
-              new Error(`Combined cleanup did not finish: ${orukeetFinal.cleanupError}`),
+              new Error(`Combined cleanup did not finish: ${pipelineFinal.cleanupError}`),
               { messageKey: "app.toasts.cleanupFailed.title" }
             );
           }
           combinedCleanup =
-            orukeetFinal?.cleanupStatus === "complete" &&
-            orukeetFinal.cleanupOptions?.cleanupScript === context.cleanupScript &&
-            JSON.stringify(orukeetFinal.cleanupOptions) ===
+            pipelineFinal?.cleanupStatus === "complete" &&
+            pipelineFinal.cleanupOptions?.cleanupScript === context.cleanupScript &&
+            JSON.stringify(pipelineFinal.cleanupOptions) ===
               JSON.stringify(this._activePipelineOptions) &&
-            typeof orukeetFinal.cleanupText === "string" &&
-            hasTextContent(orukeetFinal.cleanupText);
+            typeof pipelineFinal.cleanupText === "string" &&
+            hasTextContent(pipelineFinal.cleanupText);
           const reasonResult = combinedCleanup
-            ? { success: true, text: orukeetFinal.cleanupText, model: orukeetCleanup?.model }
+            ? { success: true, text: pipelineFinal.cleanupText, model: orukeetCleanup?.model }
             : await withSessionRefresh(async () => {
                 throwIfRecordingCancelled(wasCancelled);
                 const res = await window.electronAPI.cloudReason(finalText, {
@@ -7464,7 +7496,10 @@ registerProcessor("pcm-streaming-processor", PCMStreamingProcessor);
       // A transcript the fallback produced before a later step failed is
       // reported and kept like the batch pipeline's.
       if (!failoverReason && outcome.report && !error.transcript) return;
-      failureReport = outcome.report;
+      failureReport = limitRefusalReport(
+        outcome.report,
+        outcome.keepAudio && fallbackBlob?.size > 0
+      );
       if (error.code === "AUTH_CONTEXT_CHANGED") this.lastAudioBlob = null;
       else if (outcome.keepAudio && fallbackBlob?.size) {
         delivery.resultHandled = this.saveFailedTranscription(

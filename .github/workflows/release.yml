@@ -340,7 +340,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: resources/bin
-          key: macos-${{ matrix.arch }}-bin-${{ hashFiles('scripts/download-*.js', 'src/helpers/*CppRelease.js', 'scripts/build-globe-listener.js', 'resources/macos-globe-listener.swift', 'scripts/build-macos-fast-paste.js', 'resources/macos-fast-paste.swift', 'scripts/build-media-remote.js', 'resources/macos-media-remote.swift', 'scripts/build-macos-audio-tap.js', 'resources/macos-audio-tap.swift') }}
+          key: macos-${{ matrix.arch }}-bin-${{ hashFiles('scripts/download-*.js', 'src/helpers/*CppRelease.js', 'scripts/build-globe-listener.js', 'resources/macos-globe-listener.swift', 'scripts/build-macos-fast-paste.js', 'resources/macos-fast-paste.swift', 'scripts/build-media-remote.js', 'resources/macos-media-remote.swift', 'scripts/build-macos-audio-tap.js', 'resources/macos-audio-tap.swift', 'scripts/build-macos-parakeet-coreml.js', 'resources/macos-parakeet-coreml/Package.swift', 'resources/macos-parakeet-coreml/Package.resolved', 'resources/macos-parakeet-coreml/Sources/ParakeetCoreMLServer/main.swift') }}
 
       - name: Compile macos-globe-listener binary
         run: npm run compile:globe -- --arch ${{ matrix.arch }}
@@ -353,6 +353,9 @@ jobs:
 
       - name: Compile macos-audio-tap binary
         run: npm run compile:audio-tap -- --arch ${{ matrix.arch }}
+
+      - name: Compile parakeet-coreml binary
+        run: npm run compile:parakeet-coreml -- --arch ${{ matrix.arch }}
 
       - name: Download whisper.cpp binaries
         run: node scripts/download-whisper-cpp.js --current --platform darwin --arch ${{ matrix.arch }}
@@ -447,6 +450,9 @@ jobs:
           for bin in macos-audio-tap macos-globe-listener macos-fast-paste macos-mic-listener macos-calendar-listener macos-text-monitor macos-window-bounds macos-media-remote macos-managed-policy; do
             test -x "$APP_PATH/Contents/Resources/bin/$bin" || { echo "Missing in bundle: $bin"; exit 1; }
           done
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            test -x "$APP_PATH/Contents/Resources/bin/parakeet-coreml-darwin-arm64" || { echo "Missing in bundle: parakeet-coreml-darwin-arm64"; exit 1; }
+          fi
           node scripts/verify-macos-parakeet.js "$APP_PATH"
 
       - name: Upload arch-specific update metadata

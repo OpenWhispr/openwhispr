@@ -111,6 +111,12 @@ function isLocalTake(record: DirectDictationRecord): boolean {
   return record.engine != null && record.engine !== 'cloud';
 }
 
+// The spoken instruction of a voice assistant request the keyboard ran itself
+// (DirectDictationRecord.assistantEngine). It is never a dictation: no History row, no retry.
+function isAssistantTake(record: DirectDictationRecord): boolean {
+  return record.engine === 'assistant';
+}
+
 function durationSeconds(record: DirectDictationRecord): number | undefined {
   return record.durationMs ? record.durationMs / 1000 : undefined;
 }
@@ -146,6 +152,13 @@ export async function drainKeyboardDirectOutbox(
     }
     // The keyboard may still send it when it next appears.
     if (record.status === 'pending' && deps.now() - record.startedAtMs < RESUME_WINDOW_MS) continue;
+
+    // The keyboard removes these itself; one it was killed over is only leftover audio.
+    if (isAssistantTake(record)) {
+      await removeJob(record.jobId);
+      result.dropped += 1;
+      continue;
+    }
 
     const imported = await deps.hasTranscript(record.jobId);
     if (!mayWrite()) break;

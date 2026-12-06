@@ -6,6 +6,7 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const debugLogger = require("./debugLogger");
+const { getUserTempDir } = require("./safeTempDir");
 const { getLinuxSessionInfo } = require("./linuxSession");
 const { getCosmicActiveAppId } = require("./cosmicToplevel");
 const { PRIVACY_SETTINGS_URL, usesAppControlPicker } = require("./macAppControl");
@@ -133,17 +134,16 @@ function writeClipboardInRenderer(webContents, text) {
 // write killed early holds the paste back, so it gets the other clipboard tools' 200 ms.
 const WL_COPY_TIMEOUT_MS = 200;
 
-// Linux refuses a single argument of 128 KiB or more (MAX_ARG_STRLEN). Reading stdin
-// costs wl-copy a temp file and a `cat`, so only text that long goes that way, typed so
-// wl-copy doesn't run xdg-mime to sniff it.
-const MAX_ARG_BYTES = 128 * 1024;
-
+// The text goes on stdin, never in the arguments: every account on the machine can
+// read /proc/<pid>/cmdline, and wl-copy's forked child keeps its arguments for as long
+// as it owns the selection (Linux also refuses one of 128 KiB or more). Typed, so
+// wl-copy doesn't run xdg-mime to sniff it. stdout and stderr are ignored: the forked
+// child keeps them open while it owns the selection, and spawnSync would wait on a
+// pipe until the timeout killed it.
 function spawnWlCopy(flags, text) {
-  if (Buffer.byteLength(text) < MAX_ARG_BYTES) {
-    return spawnSync("wl-copy", [...flags, "--", text], { timeout: WL_COPY_TIMEOUT_MS });
-  }
   return spawnSync("wl-copy", [...flags, "--type", "text/plain"], {
     input: text,
+    stdio: ["pipe", "ignore", "ignore"],
     timeout: WL_COPY_TIMEOUT_MS,
   });
 }
@@ -331,7 +331,7 @@ class ClipboardManager {
   _writeClipboardTextAll(text) {
     if (this._isWayland() && this.commandExists("wl-copy")) {
       try {
-        spawnSync("wl-copy", ["--", text], { timeout: 200 });
+        spawnWlCopy([], text);
       } catch {}
     }
     if (process.platform === "linux" && this.commandExists("xclip")) {
@@ -689,16 +689,21 @@ class ClipboardManager {
     if (qdbus) {
       const journalMarker = `OW_CLASS_${process.pid}`;
       try {
-        if (!this._kwinScriptPath) {
-          this._kwinScriptPath = path.join(os.tmpdir(), `kwin-active-class-${process.pid}.js`);
+        // Revalidate the private directory even when reusing a script. A temp
+        // cleaner may have removed either one since the last paste.
+        const scriptPath = path.join(getUserTempDir(), `kwin-active-class-${process.pid}.js`);
+        if (this._kwinScriptPath !== scriptPath || !fs.existsSync(scriptPath)) {
+          this._kwinScriptPath = null;
           fs.writeFileSync(
-            this._kwinScriptPath,
-            `print("${journalMarker}:" + (workspace.activeWindow ? workspace.activeWindow.resourceClass : ""))`
+            scriptPath,
+            `print("${journalMarker}:" + (workspace.activeWindow ? workspace.activeWindow.resourceClass : ""))`,
+            { mode: 0o600 }
           );
+          this._kwinScriptPath = scriptPath;
         }
         const loadResult = spawnSync(
           qdbus,
-          ["org.kde.KWin", "/Scripting", "loadScript", this._kwinScriptPath],
+          ["org.kde.KWin", "/Scripting", "loadScript", scriptPath],
           { timeout: 1000, stdio: "pipe" }
         );
         if (loadResult.status === 0) {
@@ -2307,6 +2312,11 @@ class ClipboardManager {
           let stderr = "";
           let stdout = "";
 
+          if (tool.input !== undefined) {
+            proc.stdin?.on("error", () => {});
+            proc.stdin?.end(tool.input);
+          }
+
           proc.stderr?.on("data", (data) => {
             stderr += data.toString();
           });
@@ -2408,13 +2418,14 @@ class ClipboardManager {
         "clipboard"
       );
       this.safeLog("🔄 Trying xdotool type fallback for terminal...");
+      // On stdin, not in the arguments, which every account can read in /proc/<pid>/cmdline.
       const textToType = clipboard.readText();
       const typeArgs = targetWindowId
-        ? ["windowactivate", "--sync", targetWindowId, "type", "--clearmodifiers", "--", textToType]
-        : ["type", "--clearmodifiers", "--", textToType];
+        ? ["windowactivate", "--sync", targetWindowId, "type", "--clearmodifiers", "--file", "-"]
+        : ["type", "--clearmodifiers", "--file", "-"];
 
       try {
-        const pasteResult = await pasteWith({ cmd: "xdotool", args: typeArgs });
+        const pasteResult = await pasteWith({ cmd: "xdotool", args: typeArgs, input: textToType });
         this.safeLog("✅ Paste successful using xdotool type fallback");
         debugLogger.info("Terminal paste successful via xdotool type", {}, "clipboard");
         return { method: "xdotool-type", ...pasteResult };
@@ -2765,7 +2776,7 @@ Would you like to open System Settings now?`;
       }
     }
 
-    let method = null;
+    let method;
     if (!isWayland) {
       method = nativeBinaryUsable ? "xtest" : tools[0] || null;
     } else if (hasWtype && isWlroots) {

@@ -30,6 +30,10 @@ struct DirectDictationRecord: Codable, Equatable {
   var translationFailed: Bool?
 
   static let cloudEngine = "cloud"
+  /// The spoken instruction of a voice assistant request. Never resumed as a dictation and never
+  /// a History row: the keyboard removes it when the request ends, and the app's outbox drops
+  /// one a killed keyboard left behind.
+  static let assistantEngine = "assistant"
 
   var isCloud: Bool { engine == nil || engine == Self.cloudEngine }
 }

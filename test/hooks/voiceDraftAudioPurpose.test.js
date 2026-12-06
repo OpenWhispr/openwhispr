@@ -63,8 +63,6 @@ test("chat mic takes carry dictation purpose through local, cloud and BYOK file 
     cachePrefix: "openwhispr-voice-draft-purpose-",
     mockModules: {
       "/hooks/useAuth": "export const useAuth = () => ({ isSignedIn: true });",
-      "/hooks/useSettings":
-        "export const useSettings = () => globalThis.__voiceDraftPurposeSettings;",
       "/stores/settingsStore":
         "export const getSettings = () => globalThis.__voiceDraftPurposeSettings; export const useSettingsStore = (selector) => selector(getSettings());",
       "./managedTranscription":

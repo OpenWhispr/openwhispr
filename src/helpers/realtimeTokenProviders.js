@@ -25,6 +25,17 @@ function requirePurpose({ purpose }) {
   });
 }
 
+// The API meters OpenWhispr Cloud meeting time per recording, so a managed
+// meeting mint names its recording; renewals and reconnects send the same id.
+function managedMintBody(options, fields = {}) {
+  const purpose = requirePurpose(options);
+  return {
+    ...fields,
+    purpose,
+    ...(purpose === "meeting" && options.sessionId ? { meetingSessionId: options.sessionId } : {}),
+  };
+}
+
 const REALTIME_TOKEN_PROVIDERS = {
   "assemblyai-realtime": async (
     { environmentManager, proxyFetch, postServerToken },
@@ -55,11 +66,9 @@ const REALTIME_TOKEN_PROVIDERS = {
       });
     }
     return dual(streams, async () => {
-      const data = await postServerToken(
-        "/api/streaming-token",
-        { purpose: requirePurpose(options) },
-        { signal }
-      );
+      const data = await postServerToken("/api/streaming-token", managedMintBody(options), {
+        signal,
+      });
       if (!data.token) throw new Error("No AssemblyAI token received");
       return data.token;
     });
@@ -81,8 +90,10 @@ const REALTIME_TOKEN_PROVIDERS = {
     return dual(streams, async () => {
       const data = await postServerToken(
         "/api/deepgram-streaming-token",
-        { purpose: requirePurpose(options) },
-        { signal }
+        managedMintBody(options),
+        {
+          signal,
+        }
       );
       if (!data.token) throw new Error("No Deepgram token received");
       return data.token;
@@ -101,12 +112,31 @@ const REALTIME_TOKEN_PROVIDERS = {
     }
     // Managed tokens are minted with uses:1, so N sockets need N mints.
     return dual(streams, async () => {
+      const fields = {
+        ...(options.gatewayVersion === 1 ? { gatewayVersion: 1 } : {}),
+        ...(options.gatewayVersion === 1 && options.language && options.language !== "auto"
+          ? { language: options.language }
+          : {}),
+        ...(options.gatewayVersion === 1 && options.cleanupOptions
+          ? { cleanup: true, cleanupOptions: options.cleanupOptions }
+          : {}),
+      };
       const data = await postServerToken(
         "/api/gemini-live-token",
-        { purpose: requirePurpose(options) },
+        managedMintBody(options, fields),
         { signal }
       );
       if (!data.token) throw new Error("No Gemini token received");
+      if (options.gatewayVersion === 1 && data.websocketUrl) {
+        return {
+          token: data.token,
+          websocketUrl: data.websocketUrl,
+          ...(typeof data.model === "string" ? { model: data.model } : {}),
+          ...(typeof data.routedBackend === "string" ? { routedBackend: data.routedBackend } : {}),
+          cleanup: data.cleanup === true,
+          cleanupModel: data.cleanupModel,
+        };
+      }
       return data.token;
     });
   },
@@ -161,15 +191,14 @@ const REALTIME_TOKEN_PROVIDERS = {
     }
     const data = await postServerToken(
       "/api/openai-realtime-token",
-      {
-        purpose: requirePurpose(options),
+      managedMintBody(options, {
         model: options.model,
         language: getHostedTranscriptionLanguageHint(
           options.model || DEFAULT_OPENAI_REALTIME_MODEL,
           options.language
         ),
         streams: streams || 1,
-      },
+      }),
       { signal }
     );
     if (streams === 2) {

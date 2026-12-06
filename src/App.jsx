@@ -322,6 +322,22 @@ export default function App() {
     [refuse]
   );
 
+  // A meeting start that stopped another note's recording names that note here,
+  // over the call the user just joined.
+  useEffect(
+    () =>
+      window.electronAPI?.onMeetingRecordingSwitched?.((stoppedTitle) => {
+        void window.electronAPI?.showDictationPanel?.();
+        toast({
+          title: stoppedTitle
+            ? t("notes.meeting.recordingSwitched", { title: stoppedTitle })
+            : t("notes.meeting.recordingSwitchedUntitled"),
+          variant: "default",
+        });
+      }),
+    [toast, t]
+  );
+
   // Auto-hide the floating icon when idle (setting enabled or dictation cycle completed)
   useEffect(() => {
     let hideTimeout;
