@@ -651,3 +651,53 @@ for (const source of ["rag", "open-note", "container"]) {
     });
   }
 }
+
+test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is callable and include active_window context", async (t) => {
+  let ragCalls = 0;
+  const fixture = await setup(t, {
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      semanticSearchNotes: async () => {
+        ragCalls += 1;
+        return [{ id: 7, space_id: 1, title: "Slow RAG", content: "SLOW_RAG" }];
+      },
+    },
+    options: { inferenceScope: "dictationAgent" },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+    useScreenContext: true,
+  });
+
+  const capturedCloudCalls = [];
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, opts) {
+    capturedCloudCalls.push(opts);
+    yield { type: "content", text: "Looking at your PR." };
+  });
+
+  await fixture.engine.send(
+    "Summarize this PR",
+    [{ id: "u1", role: "user", content: "Summarize this PR" }],
+    {
+      attachment: {
+        mediaType: "image/jpeg",
+        image: "/9j/4AAQSkZJRgABAQAAAQABAAD/2w==",
+        activeWindow: {
+          appName: "Google Chrome",
+          windowTitle: "PR #433 — OpenWhispr",
+          urlHost: "github.com",
+        },
+      },
+    }
+  );
+
+  assert.equal(ragCalls, 0);
+  assert.equal(capturedCloudCalls.length, 1);
+  assert.match(capturedCloudCalls[0].systemPrompt, /<active_window app="Google Chrome"/);
+  assert.match(capturedCloudCalls[0].systemPrompt, /host="github\.com"/);
+  assert.doesNotMatch(capturedCloudCalls[0].textOnlySystemPrompt, /<active_window/);
+});

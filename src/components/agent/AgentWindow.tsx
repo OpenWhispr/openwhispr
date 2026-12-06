@@ -176,11 +176,20 @@ async function captureRequestScreen(): Promise<ChatImageAttachment | null> {
   if (!getSettings().voiceAgentScreenContext || !isScreenContextAllowed(usePolicyStore.getState()))
     return null;
   try {
+    const preuploadCloud = isCloudDictationAgentMode();
     const image = await Promise.race([
-      window.electronAPI?.captureScreenContext?.(),
+      preuploadCloud
+        ? window.electronAPI?.captureScreenContext?.({ preuploadCloud: true })
+        : window.electronAPI?.captureScreenContext?.(),
       delay(PRESS_CAPTURE_WAIT_MS).then(() => null),
     ]);
-    return image ? { image: image.data, mediaType: image.mediaType } : null;
+    return image
+      ? {
+          image: image.data,
+          mediaType: image.mediaType,
+          ...(image.activeWindow ? { activeWindow: image.activeWindow } : {}),
+        }
+      : null;
   } catch {
     return null;
   }
