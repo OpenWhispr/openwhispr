@@ -3449,10 +3449,14 @@ export const selectResolvedLLMConfig = (
   const parent = def.fallbackScope
     ? selectResolvedLLMConfig(state, def.fallbackScope as InferenceScope)
     : undefined;
-  // A local scope runs only local models. A parent moved to another mode can still
-  // hold one (a mode switch keeps the model), and a scope inheriting it keeps working.
+  // A local scope runs only local models, and a non-cleanup scope never borrows a
+  // transcript-only cleanup fine-tune. A parent moved to another mode can still hold a
+  // general local model (a mode switch keeps the model), so an inheriting scope keeps working.
   const fallback =
-    mode === "local" && parent?.mode !== "local" && !localLlmModelIds.has(parent?.model ?? "")
+    (mode === "local" && parent?.mode !== "local" && !localLlmModelIds.has(parent?.model ?? "")) ||
+    (scope !== "dictationCleanup" &&
+      ((parent?.model ?? "").startsWith("openwhispr-text-edit-") ||
+        (parent?.model ?? "").startsWith("openwhispr-cleanup-")))
       ? undefined
       : parent;
 

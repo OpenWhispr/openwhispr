@@ -45,9 +45,11 @@ const NO_AGENT_POLICY = {
   },
 };
 
-const CLEANUP_SCOPES = ["dictationCleanup", "noteFormatting", "dictationTranslation"];
+const DICTATION_CLEANUP_SCOPES = ["dictationCleanup"];
+const GENERAL_CLEANUP_SCOPES = ["noteFormatting", "dictationTranslation"];
 const ASSISTANT_SCOPES = ["dictationAgent", "chatIntelligence"];
-const SCOPES = [...CLEANUP_SCOPES, ...ASSISTANT_SCOPES];
+const ASSISTANT_OWNED_SCOPES = [...ASSISTANT_SCOPES, ...GENERAL_CLEANUP_SCOPES];
+const SCOPES = [...DICTATION_CLEANUP_SCOPES, ...ASSISTANT_OWNED_SCOPES];
 const CLOUD_SELECTORS = [
   "selectIsCloudCleanupMode",
   "selectIsCloudChatAgentMode",
@@ -101,12 +103,12 @@ function assertNoCloud(store, label) {
   }
 }
 
-function assertRow(store, scopes, on, modelId, label) {
+function assertRow(store, scopes, on, modelId, label, providerId = "qwen") {
   const state = store.useSettingsStore.getState();
   for (const scope of scopes) {
     const cfg = store.selectResolvedLLMConfig(state, scope);
     assert.equal(cfg.model, on ? modelId : "", `${label}: ${scope} model`);
-    assert.equal(cfg.provider, on ? "qwen" : "", `${label}: ${scope} provider`);
+    assert.equal(cfg.provider, on ? providerId : "", `${label}: ${scope} provider`);
   }
 }
 
@@ -129,8 +131,15 @@ for (const switches of [
     assert.equal(state.useCleanupModel, switches.cleanup);
     assert.equal(state.useDictationAgent, switches.assistant);
     assert.equal(state.useDictationTranslation, false);
-    assertRow(store, CLEANUP_SCOPES, switches.cleanup, table.models.cleanup, label);
-    assertRow(store, ASSISTANT_SCOPES, switches.assistant, table.models.assistant, label);
+    assertRow(
+      store,
+      DICTATION_CLEANUP_SCOPES,
+      switches.cleanup,
+      table.models.cleanup,
+      label,
+      "openwhispr-local"
+    );
+    assertRow(store, ASSISTANT_OWNED_SCOPES, switches.assistant, table.models.assistant, label);
   });
 }
 
@@ -170,8 +179,8 @@ test("an unavailable assistant is written off, even if its switch was on", async
   const state = store.useSettingsStore.getState();
   assert.equal(state.useCleanupModel, false);
   assert.equal(state.useDictationAgent, false);
-  assertRow(store, CLEANUP_SCOPES, false, "", "mac-under-16");
-  assertRow(store, ASSISTANT_SCOPES, false, "", "mac-under-16");
+  assertRow(store, DICTATION_CLEANUP_SCOPES, false, "", "mac-under-16");
+  assertRow(store, ASSISTANT_OWNED_SCOPES, false, "", "mac-under-16");
 });
 
 test("a policy-hidden row is written off", async (t) => {
@@ -188,8 +197,15 @@ test("a policy-hidden row is written off", async (t) => {
   const state = store.useSettingsStore.getState();
   assert.equal(state.useCleanupModel, true);
   assert.equal(state.useDictationAgent, false);
-  assertRow(store, CLEANUP_SCOPES, true, table.models.cleanup, "no-agent policy");
-  assertRow(store, ASSISTANT_SCOPES, false, "", "no-agent policy");
+  assertRow(
+    store,
+    DICTATION_CLEANUP_SCOPES,
+    true,
+    table.models.cleanup,
+    "no-agent policy",
+    "openwhispr-local"
+  );
+  assertRow(store, ASSISTANT_OWNED_SCOPES, false, "", "no-agent policy");
 });
 
 test("restart keeps every switched-off scope local", async (t) => {
@@ -210,8 +226,8 @@ test("restart keeps every switched-off scope local", async (t) => {
   const state = restarted.useSettingsStore.getState();
   assert.equal(state.useCleanupModel, false);
   assert.equal(state.useDictationAgent, false);
-  assertRow(restarted, CLEANUP_SCOPES, false, "", "after restart");
-  assertRow(restarted, ASSISTANT_SCOPES, false, "", "after restart");
+  assertRow(restarted, DICTATION_CLEANUP_SCOPES, false, "", "after restart");
+  assertRow(restarted, ASSISTANT_OWNED_SCOPES, false, "", "after restart");
   assert.equal(storage.getItem("dictationAgentMode"), "local");
   assert.equal(storage.getItem("chatAgentMode"), "local");
 });
@@ -275,7 +291,7 @@ test("a row still downloading at Proceed is off until its model lands, then on",
   rememberPendingLocalSetupRows(p, ["assistant"]);
 
   assertNoCloud(store, "pending assistant");
-  assertRow(store, ASSISTANT_SCOPES, false, "", "pending assistant");
+  assertRow(store, ASSISTANT_OWNED_SCOPES, false, "", "pending assistant");
   assert.equal(store.useSettingsStore.getState().useDictationAgent, false);
   assert.equal(storage.getItem("localSetupPending"), "true", "the tray may apply it");
 
@@ -285,8 +301,15 @@ test("a row still downloading at Proceed is off until its model lands, then on",
 
   activatePendingLocalSetupModel(table.models.assistant);
   assertNoCloud(store, "assistant landed");
-  assertRow(store, ASSISTANT_SCOPES, true, table.models.assistant, "assistant landed");
-  assertRow(store, CLEANUP_SCOPES, true, table.models.cleanup, "cleanup unchanged");
+  assertRow(store, ASSISTANT_OWNED_SCOPES, true, table.models.assistant, "assistant landed");
+  assertRow(
+    store,
+    DICTATION_CLEANUP_SCOPES,
+    true,
+    table.models.cleanup,
+    "cleanup unchanged",
+    "openwhispr-local"
+  );
   assert.equal(store.useSettingsStore.getState().useDictationAgent, true);
   assert.equal(storage.getItem("pendingLocalModelSelectionsV1"), null, "consumed");
 });
@@ -365,11 +388,19 @@ test("note formatting left off never borrows a cleanup model from another mode",
   assert.equal(noteFormatting().model, "");
   assert.equal(store.selectIsCloudNoteFormattingMode(store.useSettingsStore.getState()), false);
 
-  // A local cleanup model is one note formatting can run, so it still inherits it.
+  // A general local cleanup model is one note formatting can run, so it still inherits it.
   store.setResolvedLLMConfig("dictationCleanup", {
     mode: "local",
     provider: "qwen",
+    model: "qwen3.5-2b-q4_k_m",
+  });
+  assert.equal(noteFormatting().model, "qwen3.5-2b-q4_k_m");
+
+  // A tuned dictation-cleanup-only model never leaks into note formatting.
+  store.setResolvedLLMConfig("dictationCleanup", {
+    mode: "local",
+    provider: "openwhispr-local",
     model: table.models.cleanup,
   });
-  assert.equal(noteFormatting().model, table.models.cleanup);
+  assert.equal(noteFormatting().model, "");
 });

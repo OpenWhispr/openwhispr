@@ -173,6 +173,7 @@ export default function InferenceConfigEditor({
       setReasoningMode={setMode}
       mode={mode}
       modelNeeds={definition.modelNeeds}
+      scope={scope}
     />
   );
 

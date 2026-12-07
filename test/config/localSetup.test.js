@@ -207,7 +207,7 @@ test("rows follow memory needs on top of the table, per platform", async () => {
   assert.equal(row(mac8, "assistant").reason, "memory");
   assert.deepEqual(row(mac8, "cleanup").line, {
     key: "notEnoughMemory",
-    model: "Qwen3.5 2B",
+    model: "OpenWhispr Text Edit 2B",
     neededGb: 16,
     haveGb: 8,
   });
@@ -311,11 +311,11 @@ test("rows carry the registry name, icon and download", async () => {
   assert.equal(whisper.download.kind, "whisper");
   assert.equal(whisper.download.bytes, registry.whisperModels.small.expectedSizeBytes);
   const cleanup = row(p, "cleanup");
-  assert.equal(cleanup.providerIcon, "qwen");
+  assert.equal(cleanup.providerIcon, "openwhispr-local");
   assert.deepEqual(cleanup.download, {
     kind: "llm",
-    id: "qwen3.5-2b-q4_k_m",
-    bytes: 1329766560,
+    id: "openwhispr-text-edit-2b-v1-q4_k_m",
+    bytes: 1274396960,
   });
   assert.deepEqual(
     p.rows.map((r) => r.id),
@@ -539,7 +539,7 @@ test("sizes match what Settings shows", async () => {
   const p = await plan(pc({ nvidia: rtx }));
   assert.equal(rowSizeLabel(row(p, "cleanup"), null), "1.3 GB");
   assert.equal(rowSizeLabel(row(p, "assistant"), null), "2.7 GB");
-  assert.equal(rowSizeLabel(row(p, "cleanup"), p.graphicsPack), "1.3 GB");
+  assert.equal(rowSizeLabel(row(p, "cleanup"), p.graphicsPack), "1.2 GB");
   // The real pack hides in the rounding; a larger one shows it is folded in.
   const bigPack = { ...p.graphicsPack, bytes: 0.5 * 2 ** 30 };
   assert.equal(rowSizeLabel(row(p, "cleanup"), bigPack), "1.7 GB");
@@ -563,7 +563,7 @@ test("enabledDownloads folds the graphics pack into the first switched-on text r
   const parakeet = ["dictation", ["parakeet-unified-en-0.6b"]];
   assert.deepEqual(ids(enabledDownloads(p, { cleanup: true, assistant: true })), [
     parakeet,
-    ["cleanup", ["qwen3.5-2b-q4_k_m", "llama-vulkan"]],
+    ["cleanup", ["openwhispr-text-edit-2b-v1-q4_k_m", "llama-vulkan"]],
     ["assistant", ["qwen3.5-4b-q4_k_m"]],
   ]);
   assert.deepEqual(ids(enabledDownloads(p, { cleanup: false, assistant: true })), [
@@ -576,7 +576,7 @@ test("enabledDownloads folds the graphics pack into the first switched-on text r
   const slow = await plan(pc({}));
   assert.deepEqual(ids(enabledDownloads(slow, { cleanup: true, assistant: true })), [
     parakeet,
-    ["cleanup", ["qwen3.5-2b-q4_k_m"]],
+    ["cleanup", ["openwhispr-text-edit-2b-v1-q4_k_m"]],
   ]);
 });
 
@@ -664,7 +664,7 @@ const llmBytes = (id) =>
   registry.localProviders.flatMap((p) => p.models).find((m) => m.id === id).sizeBytes;
 // mac-m5-pro English: Parakeet EN 631 MB ×2.5, Qwen 2B ×1.2, Qwen 4B ×1.2 ≈ 6.62 GB in all.
 const DICTATION_NEED = 631e6 * 2.5;
-const CLEANUP_NEED = llmBytes("qwen3.5-2b-q4_k_m") * 1.2;
+const CLEANUP_NEED = llmBytes("openwhispr-text-edit-2b-v1-q4_k_m") * 1.2;
 const ASSISTANT_NEED = llmBytes("qwen3.5-4b-q4_k_m") * 1.2;
 
 test("managed Fourier setup can install the bundle with three GB free", async () => {
@@ -685,7 +685,7 @@ test("required bytes apply each download's reserve factor", async () => {
   const items = enabledDownloads(p, { cleanup: true, assistant: true }).flatMap((r) => r.items);
   const total = DICTATION_NEED + CLEANUP_NEED + ASSISTANT_NEED;
   assert.ok(Math.abs(localSetupRequiredBytes(items, factors) - total) < 1);
-  assert.ok(Math.abs(total / GB - 6.62) < 0.01);
+  assert.ok(Math.abs(total / GB - 6.55) < 0.01);
 
   const nv = await plan(pc({ nvidia: rtx }));
   const nvItems = enabledDownloads(nv, { cleanup: true, assistant: false }).flatMap((r) => r.items);
