@@ -75,9 +75,15 @@ test.before(async (t) => {
         useWorkspaceStore.getState = state;
       `,
       "/services/WorkspacesService": `
+        import { CloudApiError } from "/services/cloudApi";
         export const WorkspacesService = {
           billingCheckout: async (...args) => {
             globalThis.__workspaceCheckouts.push(args);
+            if (globalThis.__checkoutRefusal) {
+              throw Object.assign(new CloudApiError("Conflict"), {
+                code: globalThis.__checkoutRefusal,
+              });
+            }
             return "https://checkout.stripe.test/workspace";
           },
         };
@@ -343,4 +349,20 @@ test("a paid workspace on seats, or an API without billing_model, keeps today's 
     assert.deepEqual(checkouts, [{ plan: "annual", tier: "pro" }]);
     assert.deepEqual(workspaceCheckouts, []);
   }
+});
+
+test("a workspace that already has a plan says so, and the dialog stays", async (t) => {
+  globalThis.__checkoutRefusal = "workspace_subscription_active";
+  t.after(() => delete globalThis.__checkoutRefusal);
+  const { events, opened } = await open(t, { workspaces: [ACME] });
+
+  await click(button("Upgrade to Pro"));
+  assert.ok(dialog());
+  assert.deepEqual(opened, []);
+  assert.equal(events.length, 1);
+  assert.equal(
+    events[0].description,
+    "This workspace already has a plan. Change it in Plan & Billing."
+  );
+  assert.equal(events[0].variant, "destructive");
 });
