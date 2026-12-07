@@ -349,7 +349,103 @@ Exactly 5 files across two slices:
         3 paths / 167 lines, risk **medium**, `review_due: false` / `under_budget`; no
         verifier (no high-risk item). Reviewed boundary stays `87e2103e`.
 
-- [ ] **T2 — Slice B: Windows paste telemetry** (TM-1..TM-6)
+- [x] **T2 — Slice B: Windows paste telemetry** (TM-1..TM-6)
+  - **Delivered 2026-12-07** (delegated writer; two work-unit commits: pure builders, then
+    wiring). TDD: module RED = both test files failing to load (`MODULE_NOT_FOUND`); wiring
+    RED 113 / 106 / 7 ((9a)-(9g)); GREEN 113/113 (verifier 47, manager 46, telemetry 20).
+    `node --test` 241 / 239 / 2 (the `extractArchive` pair); typecheck and i18n:check
+    clean; both pure modules 0 `require(`. Parent read-back: every warn payload is built
+    from allow-listed record fields; no stderr, error message or transcript reaches
+    `debugLogger` (only `textLength`); tests spawn a fake stderr containing
+    `C:\Users\someone\…` and assert nothing leaks. Writer decisions accepted: one
+    "non-zero exit" warn per paste (last non-zero attempt), so an exit-code fallback logs
+    two warns; `restoreSkipReason` domain `foreign` / `no_original`; `pasteId` must match
+    `[A-Za-z0-9-]{1,64}`, `windowClass` capped at 256 chars, durations rounded, an
+    unexpected keystroke token parses as `unknown`; telemetry calls are wrapped in
+    try/catch so logging can never replace a paste's result or break a restore;
+    `restoreState: "superseded"` when an unarmed reservation was taken over. Size ~970
+    authored lines against ~360-400 estimated, mostly tests (~590) and per-field
+    validation — hence the two-commit split.
+  - **Reconciled spec (2026-12-07, normative; supersedes the October bullets below where
+    they differ).** Requirements quoted verbatim from spec #938:
+    - TM-1: "Windows paste path MUST emit TWO correlated structured records per paste via
+      `debugLogger` (scope `"clipboard"`, debug level), sharing a common `pasteId`: (a) a
+      MAIN record emitted at promise-resolve time with fields `pasteId, method,
+      fallbackFrom, fallbackReason, textLength, writeVerified, writeAttempts,
+      writeMismatchKind, spawnMs, exitCode, stdoutToken, windowClass, keystroke,
+      restoreDelayMs, totalMs`; and (b) a RESTORE FOLLOW-UP record emitted when the restore
+      decision is made […] with fields `pasteId, restoreSkipped, restoreSkipReason,
+      restoreType`." `writeMismatchKind` domain: `none`/`eol_only`/`empty`/`content`/
+      `io_error`. TM-4 applies to both records.
+    - TM-2: "Anomalies (unverified write, restore skipped, fallback taken, non-zero exit)
+      MUST additionally emit `debugLogger.warn`."
+    - TM-3: "`parseFastPasteStdout` MUST NEVER throw." `""`/whitespace → `token: "empty"`;
+      non-string/garbage → `token: "unknown"`; `PASTE_OK <class> <keystroke>` →
+      `{ token: "PASTE_OK", windowClass, keystroke }`; `token` populates record key
+      `stdoutToken`.
+    - TM-4: "`buildPasteRecord` MUST enforce a fixed key allow-list; any
+      `text`/transcript-like input field MUST be dropped, never emitted; only integer
+      `textLength` is allowed."
+    - TM-5: "Telemetry MUST log `windowClass` only; it MUST NOT capture or log the
+      foreground exe name."
+    - TM-6: "This change MUST NOT alter `debugLogger`'s existing file-creation gate (default
+      log level stays silent; telemetry is reachable only when the user enables debug
+      logging)."
+  - **Adjustments against today's code** (T1c-T1f changed `clipboard.js`):
+    - TM-1(a) is emitted from the win32 `finally` of `_pasteTextNow`, not only at resolve
+      time, so a fully failed paste still logs (finding 4). It replaces the T1d inline
+      `"Windows paste"` record (keep the message `"Windows paste"`).
+    - `method` is the method whose keystroke ran last (`sendinput` / `nircmd` /
+      `powershell`), or `"skipped"` for the T1d path; `fallbackFrom` is the first method
+      attempted when a fallback happened, else `null`; `fallbackReason` is an enum
+      (`exit_nonzero` / `spawn_error` / `timeout`) of why it was left; `exitCode` and
+      `spawnMs` belong to the method that ran last. Each helper records its own attempt on
+      `ctx` instead of last-writer-wins `ctx.exitCode` (finding 3).
+    - Additive keys on the MAIN record (allow-listed like the rest): `outcome`
+      (`pasted` / `skipped` / `failed`), `writeElapsedMs`, `snapshotPlan` (`fresh` /
+      `carry_forward` / `foreign`), `restoreState` (`armed` / `superseded` / `released` /
+      `rearmed_carried` / `none`) for T1c-C, and `queueWaitMs` (time waited in the win32
+      queue; `totalMs` keeps excluding it). Unknown enum input normalizes to `null`.
+    - TM-1(b) is emitted by the `_armWindowsRestore` timer callback from the
+      `{ restored, reason }` that `_restoreClipboard` returns: `restoreSkipped =
+      !restored`, `restoreSkipReason = restored ? null : reason`, `restoreType =
+      original.type`. `_restoreClipboard` itself stays unlogged (shared with macOS/Linux,
+      NR-1). No follow-up record when no timer fires (superseded/released are in the MAIN
+      record's `restoreState`).
+    - TM-2 warns: `"Windows paste: write unverified"` (also covers the skipped keystroke),
+      `"Windows paste: fallback taken"`, `"Windows paste: non-zero exit"`, `"Windows paste:
+      restore skipped"`; each carries only `pasteId` plus the relevant allow-listed enums.
+      The existing queue-cap warn gains `pasteId`.
+    - `pasteId` is generated in `pasteText` (win32) with `crypto.randomUUID()` in
+      `clipboard.js` and passed to `_pasteTextNow` with `queueWaitMs` as an internal third
+      argument `meta`; the telemetry module stays require-free (NR-4).
+    - Error messages and stderr never enter a record or warn (they can carry user paths);
+      only the enums above.
+    - The free-form Windows-path `safeLog` lines stay as they are (dev-only console, never
+      on disk). Decision 2026-12-07: converting them would add volume and privacy surface
+      (PowerShell stderr) without a requirement asking for it; the structured records and
+      warns are the packaged-build telemetry.
+  - Files: `src/helpers/windowsPasteTelemetry.js` (new; `parseFastPasteStdout`,
+    `buildPasteRecord`, `buildRestoreRecord`, frozen `PASTE_RECORD_KEYS`,
+    `RESTORE_RECORD_KEYS`), `test/helpers/windowsPasteTelemetry.test.js` (new),
+    `src/helpers/clipboard.js`, and wiring tests in
+    `test/helpers/clipboardManagerRestore.test.js` (scope extension, same as T1c).
+  - Tests: parser cases (complete, empty, whitespace, non-string, garbage, class with
+    spaces → documented token choice); `buildPasteRecord` emits exactly
+    `PASTE_RECORD_KEYS` with or without input, drops `text` and any unknown key (scenario
+    13: `{text:"<transcript>", textLength:12}` → `textLength:12`, no `text`, no transcript
+    substring), normalizes unknown enums; `buildRestoreRecord` exact keys. Wiring (spy
+    `debugLogger.debug` / `.warn`): a successful fast-paste emits a MAIN record and,
+    ~500 ms later, a correlated RESTORE record with the same `pasteId` (scenario 9); a
+    fallback sendinput→nircmd yields `method: "nircmd"`, `fallbackFrom: "sendinput"`, its
+    exit code, and a fallback warn; every path failing still emits a MAIN record with
+    `outcome: "failed"`; an unverified write emits `outcome: "skipped"` plus the
+    unverified warn (scenario 10); a foreign clipboard at restore time emits
+    `restoreSkipped: true, restoreSkipReason: "foreign"` and a warn; no record or warn ever
+    contains the transcript string; darwin/linux emit none of these records.
+  - Estimate ~360-400 authored lines (module ~100, its tests ~150, `clipboard.js`
+    ~+80/-30, wiring tests ~+60).
+  - Original October bullets (superseded where they differ):
   - Route: delegated direct (3 files).
   - TDD: RED first in `test/helpers/windowsPasteTelemetry.test.js`.
   - Deliver `parseFastPasteStdout`, `buildPasteRecord`, `PASTE_RECORD_KEYS`; add `pasteId`,

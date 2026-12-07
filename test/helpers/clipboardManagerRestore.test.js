@@ -110,7 +110,7 @@ function makeClipboard(initialText) {
  * Fake spawn: each process closes with the next scripted code (default 0) — on
  * the next tick, or after `closeDelayMs` of mocked time when one is given.
  */
-function makeSpawn(codes = [], closeDelayMs = 0) {
+function makeSpawn(codes = [], closeDelayMs = 0, stdout = "") {
   const queue = [...codes];
   const calls = [];
   let closed = 0;
@@ -125,6 +125,8 @@ function makeSpawn(codes = [], closeDelayMs = 0) {
     const code = queue.length > 0 ? queue.shift() : 0;
     const close = () => {
       closed += 1;
+      if (stdout && code === 0) proc.stdout.emit("data", Buffer.from(stdout));
+      proc.stderr.emit("data", Buffer.from(`ERROR: C:\\Users\\someone\\${code}`));
       proc.exitCode = code;
       proc.emit("close", code);
     };
@@ -148,6 +150,7 @@ function setup(
     codes = [],
     closeDelayMs = 0,
     mockDate = false,
+    stdout = "",
   } = {}
 ) {
   Object.defineProperty(process, "platform", { ...platformDescriptor, value: platform });
@@ -156,7 +159,7 @@ function setup(
 
   const cb = makeClipboard(initialText);
   currentClipboard = cb;
-  currentSpawn = makeSpawn(codes, closeDelayMs);
+  currentSpawn = makeSpawn(codes, closeDelayMs, stdout);
 
   const mgr = new ClipboardManager();
   mgr.resolveWindowsFastPasteBinary = () => "C:\\fake\\windows-fast-paste.exe";
@@ -903,3 +906,282 @@ test("(6c) the guarded restore skips over a foreign image", (t) => {
   assert.deepEqual(result, { restored: false, reason: "foreign" });
   assert.equal(writesOf(cb, ORIGINAL), 0);
 });
+
+// --- (9) T2: Windows paste telemetry wiring -------------------------------------
+
+const { PASTE_RECORD_KEYS, RESTORE_RECORD_KEYS } = require("../../src/helpers/windowsPasteTelemetry");
+
+const PASTE_OK_STDOUT = "PASTE_OK Chrome_WidgetWin_1 ctrl+v\r\n";
+
+function spyTelemetry(t) {
+  const debug = t.mock.method(debugLogger, "debug", () => {});
+  const warn = t.mock.method(debugLogger, "warn", () => {});
+  const byMessage = (spy, message) =>
+    spy.mock.calls.filter((call) => call.arguments[0] === message).map((call) => call.arguments);
+  return {
+    debug,
+    warn,
+    main: () => byMessage(debug, "Windows paste"),
+    restore: () => byMessage(debug, "Windows paste restore"),
+    warns: (message) => byMessage(warn, message),
+    allWindowsCalls: () =>
+      [...debug.mock.calls, ...warn.mock.calls].filter((call) =>
+        String(call.arguments[0]).startsWith("Windows paste")
+      ),
+  };
+}
+
+/** No spied debug/warn call may carry any of these strings in any argument. */
+function assertNothingLeaks(spies, ...forbidden) {
+  const json = JSON.stringify(
+    [...spies.debug.mock.calls, ...spies.warn.mock.calls].map((call) => call.arguments)
+  );
+  for (const value of forbidden) {
+    assert.ok(!json.includes(value), `telemetry leaked ${JSON.stringify(value)}`);
+  }
+  assert.ok(!json.includes("someone"), "telemetry leaked stderr");
+}
+
+test("(9a) scenario 9: a successful fast-paste emits a MAIN record and a correlated RESTORE record", async (t) => {
+  const { mgr } = setup(t, { stdout: PASTE_OK_STDOUT });
+  const spies = spyTelemetry(t);
+
+  const outcome = settle(mgr.pasteText(T1));
+  await runFor(t, 100);
+  assert.equal((await outcome).ok, true);
+
+  const main = spies.main();
+  assert.equal(main.length, 1);
+  const [, record, scope] = main[0];
+  assert.equal(scope, "clipboard");
+  assert.deepEqual(Object.keys(record), [...PASTE_RECORD_KEYS]);
+  assert.match(record.pasteId, /^[0-9a-f-]{36}$/);
+  assert.equal(record.method, "sendinput");
+  assert.equal(record.outcome, "pasted");
+  assert.equal(record.fallbackFrom, null);
+  assert.equal(record.fallbackReason, null);
+  assert.equal(record.exitCode, 0);
+  assert.equal(typeof record.spawnMs, "number");
+  assert.equal(record.stdoutToken, "PASTE_OK");
+  assert.equal(record.windowClass, "Chrome_WidgetWin_1");
+  assert.equal(record.keystroke, "ctrl+v");
+  assert.equal(record.textLength, T1.length);
+  assert.equal(record.writeVerified, true);
+  assert.equal(record.writeAttempts, 1);
+  assert.equal(record.writeMismatchKind, "none");
+  assert.equal(record.restoreDelayMs, 500);
+  assert.equal(record.snapshotPlan, "fresh");
+  assert.equal(record.restoreState, "armed");
+  assert.equal(typeof record.queueWaitMs, "number");
+  assert.equal(spies.restore().length, 0, "no follow-up before the restore fires");
+
+  await runFor(t, 600);
+  const restore = spies.restore();
+  assert.equal(restore.length, 1);
+  assert.deepEqual(Object.keys(restore[0][1]), [...RESTORE_RECORD_KEYS]);
+  assert.deepEqual(restore[0][1], {
+    pasteId: record.pasteId,
+    restoreSkipped: false,
+    restoreSkipReason: null,
+    restoreType: "text",
+  });
+  assert.equal(restore[0][2], "clipboard");
+  assert.equal(spies.warn.mock.calls.length, 0);
+  assertNothingLeaks(spies, T1, ORIGINAL);
+});
+
+test("(9b) a sendinput -> nircmd fallback is attributed to nircmd and warned", async (t) => {
+  const { mgr } = setup(t, { codes: [1, 0] });
+  mgr.getNircmdPath = () => "C:\\fake\\nircmd.exe";
+  const spies = spyTelemetry(t);
+
+  const outcome = settle(mgr.pasteText(T1));
+  await runFor(t, 200);
+  assert.equal((await outcome).ok, true);
+
+  const [[, record]] = spies.main();
+  assert.equal(record.method, "nircmd");
+  assert.equal(record.fallbackFrom, "sendinput");
+  assert.equal(record.fallbackReason, "exit_nonzero");
+  assert.equal(record.exitCode, 0, "the exit code of the method that ran last");
+  assert.equal(record.outcome, "pasted");
+  assert.equal(record.stdoutToken, "empty", "the failed fast-paste printed nothing");
+
+  const fallback = spies.warns("Windows paste: fallback taken");
+  assert.equal(fallback.length, 1);
+  assert.deepEqual(fallback[0][1], {
+    pasteId: record.pasteId,
+    method: "nircmd",
+    fallbackFrom: "sendinput",
+    fallbackReason: "exit_nonzero",
+  });
+  assert.equal(fallback[0][2], "clipboard");
+  const nonZero = spies.warns("Windows paste: non-zero exit");
+  assert.equal(nonZero.length, 1);
+  assert.deepEqual(nonZero[0][1], { pasteId: record.pasteId, method: "sendinput", exitCode: 1 });
+  assertNothingLeaks(spies, T1, ORIGINAL);
+});
+
+test("(9c) every keystroke path failing still emits a MAIN record with outcome failed", async (t) => {
+  const { mgr } = setup(t, { codes: [1, 1] });
+  const spies = spyTelemetry(t);
+
+  const outcome = settle(mgr.pasteText(T1));
+  await runFor(t, 200);
+  const result = await outcome;
+  assert.equal(result.ok, false);
+  assert.equal(result.error.message, FAILED_MESSAGE);
+
+  const main = spies.main();
+  assert.equal(main.length, 1);
+  const record = main[0][1];
+  assert.equal(record.outcome, "failed");
+  assert.equal(record.method, "powershell");
+  assert.equal(record.fallbackFrom, "sendinput");
+  assert.equal(record.fallbackReason, "exit_nonzero");
+  assert.equal(record.exitCode, 1);
+  assert.equal(record.restoreState, "released");
+  assert.equal(record.restoreDelayMs, null);
+  const nonZero = spies.warns("Windows paste: non-zero exit");
+  assert.equal(nonZero.length, 1);
+  assert.deepEqual(nonZero[0][1], { pasteId: record.pasteId, method: "powershell", exitCode: 1 });
+  assertNothingLeaks(spies, T1, ORIGINAL, FAILED_MESSAGE);
+});
+
+test("(9d) scenario 10: an unverified write emits outcome skipped and the unverified warn", async (t) => {
+  const { mgr, cb, spawn } = setup(t);
+  cb.state.dropWrite = (text) => text === T1;
+  const spies = spyTelemetry(t);
+
+  const outcome = settle(mgr.pasteText(T1));
+  await runFor(t, 300);
+  assert.deepEqual((await outcome).value, { pasted: false, reason: "clipboard_unverified" });
+  assert.equal(spawn.calls.length, 0);
+
+  const [[, record]] = spies.main();
+  assert.equal(record.outcome, "skipped");
+  assert.equal(record.method, "skipped");
+  assert.equal(record.writeVerified, false);
+  assert.equal(record.writeAttempts, 3);
+  assert.equal(record.writeMismatchKind, "content");
+  assert.equal(record.exitCode, null);
+  assert.equal(record.spawnMs, null);
+  assert.equal(record.restoreState, "released");
+
+  const unverified = spies.warns("Windows paste: write unverified");
+  assert.equal(unverified.length, 1);
+  assert.deepEqual(unverified[0][1], {
+    pasteId: record.pasteId,
+    writeMismatchKind: "content",
+    writeAttempts: 3,
+  });
+  assertNothingLeaks(spies, T1, ORIGINAL);
+});
+
+test("(9e) a foreign clipboard at restore time emits a skipped RESTORE record and a warn", async (t) => {
+  const { mgr, cb } = setup(t);
+  const spies = spyTelemetry(t);
+
+  const outcome = settle(mgr.pasteText(T1));
+  await runFor(t, 100);
+  assert.equal((await outcome).ok, true);
+  cb.state.text = X; // a third party takes the clipboard inside the restore window
+
+  await runFor(t, 600);
+  const [[, record]] = spies.main();
+  const restore = spies.restore();
+  assert.equal(restore.length, 1);
+  assert.deepEqual(restore[0][1], {
+    pasteId: record.pasteId,
+    restoreSkipped: true,
+    restoreSkipReason: "foreign",
+    restoreType: "text",
+  });
+  const skipped = spies.warns("Windows paste: restore skipped");
+  assert.equal(skipped.length, 1);
+  assert.deepEqual(skipped[0][1], {
+    pasteId: record.pasteId,
+    restoreSkipReason: "foreign",
+    restoreType: "text",
+  });
+  assert.equal(cb.state.text, X);
+  assertNothingLeaks(spies, T1, ORIGINAL, X);
+});
+
+test("(9f) chained pastes report snapshotPlan and restoreState; no transcript in any call", async (t) => {
+  const { mgr, cb } = setup(t, { stdout: PASTE_OK_STDOUT });
+  const spies = spyTelemetry(t);
+
+  const first = settle(mgr.pasteText(T1));
+  await runFor(t, 100);
+  assert.equal((await first).ok, true);
+  const second = settle(mgr.pasteText(T2)); // carries O forward
+  await runFor(t, 100);
+  assert.equal((await second).ok, true);
+  cb.state.dropWrite = (text) => text === T1; // the third write does not land
+  const third = settle(mgr.pasteText(T1)); // carries O, unverified -> re-armed
+  await runFor(t, 1500);
+  assert.equal((await third).ok, true);
+
+  const records = spies.main().map(([, record]) => record);
+  assert.deepEqual(
+    records.map((record) => [record.snapshotPlan, record.restoreState, record.outcome]),
+    [
+      ["fresh", "armed", "pasted"],
+      ["carry_forward", "armed", "pasted"],
+      ["carry_forward", "rearmed_carried", "skipped"],
+    ]
+  );
+  assert.equal(new Set(records.map((record) => record.pasteId)).size, 3);
+  const restores = spies.restore();
+  assert.equal(restores.length, 1, "only the last restore fires");
+  assert.equal(restores[0][1].pasteId, records[2].pasteId);
+  assert.equal(cb.state.text, ORIGINAL);
+  assertNothingLeaks(spies, T1, T2, ORIGINAL);
+});
+
+test("(9g) the queue-cap warn carries the waiting paste's pasteId; totalMs excludes the wait", async (t) => {
+  const { mgr } = setup(t, { mockDate: true });
+  const spies = spyTelemetry(t);
+  const realPasteNow = mgr._pasteTextNow.bind(mgr);
+  let started = 0;
+  const metas = [];
+  mgr._pasteTextNow = (text, options, meta) => {
+    started += 1;
+    metas.push(meta);
+    return started === 1 ? new Promise(() => {}) : realPasteNow(text, options, meta);
+  };
+
+  mgr.pasteText(T1); // hangs
+  const second = settle(mgr.pasteText(T2));
+  await runFor(t, 15100, 100);
+  await runFor(t, 200);
+  assert.equal((await second).ok, true);
+
+  const cap = spies.warns(QUEUE_WARNING);
+  assert.equal(cap.length, 1);
+  assert.equal(cap[0][1].pasteId, metas[1].pasteId);
+  assert.notEqual(metas[0].pasteId, metas[1].pasteId);
+  const [[, record]] = spies.main();
+  assert.equal(record.pasteId, metas[1].pasteId);
+  assert.ok(record.queueWaitMs >= 15000, `queueWaitMs ${record.queueWaitMs}`);
+  assert.ok(record.totalMs < 15000, "totalMs excludes the queue wait");
+});
+
+for (const platform of ["darwin", "linux"]) {
+  test(`(9h) ${platform}: no Windows paste record or warn is emitted`, async (t) => {
+    const { mgr } = setup(t, { platform });
+    mgr.resolveFastPasteBinary = () => "/fake/macos-fast-paste";
+    mgr.checkAccessibilityPermissions = async () => true;
+    mgr._isWayland = () => false;
+    mgr._readPrimarySelection = () => null;
+    mgr._writePrimarySelection = () => {};
+    mgr.pasteLinux = async () => "xdotool";
+    const spies = spyTelemetry(t);
+
+    const outcome = settle(mgr.pasteText(T1));
+    await runFor(t, 1000);
+    assert.equal((await outcome).ok, true);
+    assert.deepEqual(spies.allWindowsCalls(), []);
+  });
+}
