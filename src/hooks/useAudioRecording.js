@@ -609,6 +609,9 @@ export const useAudioRecording = (toast, options = {}) => {
     }) => {
       const errorGeneration = ++dictationErrorGenerationRef.current;
       const isCurrent = () => errorGeneration === dictationErrorGenerationRef.current;
+      const onClose = () => {
+        if (isCurrent()) dictationErrorGenerationRef.current += 1;
+      };
       onDictationError?.();
       if (code === "ACCESSIBILITY_PERMISSION_REQUIRED") {
         let settingsOpening = false;
@@ -689,9 +692,7 @@ export const useAudioRecording = (toast, options = {}) => {
           presentation: "dictation-error",
           duration: 0,
           dismissible: true,
-          onClose: () => {
-            if (isCurrent()) dictationErrorGenerationRef.current += 1;
-          },
+          onClose,
           actions,
         });
         return;
@@ -755,9 +756,7 @@ export const useAudioRecording = (toast, options = {}) => {
         presentation: "dictation-error",
         // Long enough to follow the steps into the Sound dialog, still timed.
         duration: showsExclusiveModeSteps ? EXCLUSIVE_MODE_STEPS_DURATION_MS : duration,
-        onClose: () => {
-          if (isCurrent()) dictationErrorGenerationRef.current += 1;
-        },
+        onClose,
         actions,
       });
     };

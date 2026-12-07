@@ -255,7 +255,7 @@ const Toast: React.FC<
   title,
   description,
   descriptionHotkey,
-  dismissible,
+  dismissible = true,
   secondaryDescription,
   copyCommand,
   technicalDetails,
@@ -335,7 +335,6 @@ const Toast: React.FC<
   // description is a sentence to read; otherwise a destructive one is the raw error.
   const rawError =
     isDestructive && !actions?.length && !copyCommand && title ? description : undefined;
-  const dismissHandler = dismissible === false ? undefined : onClose;
 
   if (presentation === "dictation-error") {
     return (
@@ -351,7 +350,7 @@ const Toast: React.FC<
           title={title}
           description={description}
           descriptionHotkey={descriptionHotkey}
-          onDismiss={dismissHandler}
+          onDismiss={dismissible ? onClose : undefined}
           actions={actions ?? []}
           onAction={handleStructuredAction}
           role={isDestructive ? "alert" : "status"}
@@ -383,7 +382,7 @@ const Toast: React.FC<
         descriptionHotkey={descriptionHotkey}
         role={isDestructive ? "alert" : "status"}
         tone={isDestructive ? "error" : variant === "success" ? "success" : undefined}
-        onDismiss={dismissHandler}
+        onDismiss={dismissible ? onClose : undefined}
         actions={actions ?? []}
         onAction={handleStructuredAction}
         progressDuration={!isExiting ? duration : 0}
