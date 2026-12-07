@@ -58,14 +58,16 @@ async function create(name: string): Promise<Workspace> {
 }
 
 /**
- * The account's default workspace, made with `name` the first time and returned as it is after
- * that. Null for an Enterprise member (`reason: "enterprise_managed"`), who gets none.
+ * The account's default workspace: one it made marked as its own, or one made with `name` when it
+ * is in none, and returned as it is after that. Null for an Enterprise member
+ * (`reason: "enterprise_managed"`) or someone already in another's workspace
+ * (`"workspace_member"`), who get none.
  */
 async function ensureDefault(name: string): Promise<Workspace | null> {
-  const res = await cloudPost<{ data: Workspace | null; reason?: "enterprise_managed" }>(
-    "/api/workspaces/default",
-    { name }
-  );
+  const res = await cloudPost<{
+    data: Workspace | null;
+    reason?: "enterprise_managed" | "workspace_member";
+  }>("/api/workspaces/default", { name });
   return res.data ?? null;
 }
 

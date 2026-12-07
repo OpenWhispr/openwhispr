@@ -412,10 +412,11 @@ test("the default workspace is listed first and chosen when nothing is saved", a
 });
 
 test("ensureDefaultWorkspace posts the localized name once and refreshes", async (t) => {
+  // In no workspace yet: the server makes their default.
   const { useWorkspaceStore, ensureDefaultWorkspace, vite } = await loadPrivateNotesStore(t, {
-    list: async () => [TEAM],
+    list: async () => [],
     ensureDefault: async () => {
-      globalThis.__ws.list = async () => [TEAM, OWN];
+      globalThis.__ws.list = async () => [OWN];
       return OWN;
     },
   });
@@ -800,17 +801,17 @@ test("the default's own Private is never relocated by the row check", async (t) 
   assert.deepEqual(relocationsOf(calls), []);
 });
 
-test("the row check waits until the default workspace is known", async (t) => {
+test("with no default of their own, the row check relocates into the workspace they're in", async (t) => {
   const { useWorkspaceStore, calls } = await loadPrivateNotesStore(t, {
-    // No is_default and no Enterprise workspace yet: the default isn't made.
+    // No is_default and no Enterprise workspace: the server makes no default for a member.
     list: async () => [TEAM],
     spaces: [privateRow(3, "team"), privateRow(4, "lost")],
   });
 
   await useWorkspaceStore.getState().refresh();
 
-  assert.equal(useWorkspaceStore.getState().defaultWorkspaceId, null);
-  assert.deepEqual(relocationsOf(calls), []);
+  assert.equal(useWorkspaceStore.getState().defaultWorkspaceId, "team");
+  assert.deepEqual(relocationsOf(calls), [["relocate", "lost", null, "acct-1"]]);
 });
 
 test("the bridge sends the scope on startup and on every switch", async (t) => {
@@ -1227,10 +1228,10 @@ test("main hears the default's scope once a first sign-in's pick yields to it", 
   t.after(startWorkspaceScopeBridge());
   await useWorkspaceStore.getState().refresh();
   await flush();
-  // Provisional: main hears no active workspace, so nothing is filed as the team's for good.
+  // Provisional, and the workspace they're in stands in as the default, so main hears it.
   assert.deepEqual(calls.filter(([name]) => name === "scope").at(-1), [
     "scope",
-    { activeWorkspaceId: null, defaultWorkspaceId: null, accountId: "acct-1" },
+    { activeWorkspaceId: "team", defaultWorkspaceId: "team", accountId: "acct-1" },
   ]);
 
   calls.length = 0;
@@ -1415,8 +1416,30 @@ test("the user adopting a provisional pick tells main", async (t) => {
   assert.equal(storage.getItem(SOURCE_KEY), "user");
   assert.deepEqual(calls.filter(([name]) => name === "scope").at(-1), [
     "scope",
-    { activeWorkspaceId: "team", defaultWorkspaceId: null, accountId: "acct-1" },
+    { activeWorkspaceId: "team", defaultWorkspaceId: "team", accountId: "acct-1" },
   ]);
+});
+
+// Someone already in another's workspace gets no default of their own (workspace_member): that
+// workspace stands in, as an Enterprise one does, and their Private binds there.
+test("a workspace_member answer leaves the workspace they're in as default", async (t) => {
+  const { useWorkspaceStore, ensureDefaultWorkspace, vite, calls } = await loadPrivateNotesStore(
+    t,
+    { list: async () => [TEAM], ensureDefault: async () => null }
+  );
+  const { startWorkspaceScopeBridge } = await vite.ssrLoadModule("/stores/workspaceScopeBridge.ts");
+  t.after(startWorkspaceScopeBridge());
+  await useWorkspaceStore.getState().refresh();
+  await ensureDefaultWorkspace("Ada's workspace");
+  await flush();
+
+  assert.equal(globalThis.__ws.listCalls, 1);
+  assert.equal(useWorkspaceStore.getState().defaultWorkspaceId, "team");
+  assert.deepEqual(calls.filter(([name]) => name === "scope").at(-1), [
+    "scope",
+    { activeWorkspaceId: "team", defaultWorkspaceId: "team", accountId: "acct-1" },
+  ]);
+  assert.ok(calls.some((call) => call[0] === "bind" && call[1] === "team"));
 });
 
 // An Enterprise member's list never holds a default of their own, so their pick stays provisional;
