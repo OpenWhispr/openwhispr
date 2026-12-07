@@ -104,9 +104,15 @@ class ClipboardManager {
     this._pendingRestore = null;
     // Windows only: settles when the latest queued `pasteText` call settles.
     // Never rejects, so one failed paste cannot block the next.
-    // Each link is `{ started, settled }`: `started` resolves when that paste
-    // begins running, `settled` when it resolves or rejects.
-    this._windowsPasteChain = { started: Promise.resolve(), settled: Promise.resolve() };
+    // Each link is `{ started, startedAt, settled }`: `started` resolves when
+    // that paste begins running and `startedAt` records that moment
+    // (`Date.now()`); `settled` resolves when it resolves or rejects. The initial
+    // link has no paste behind it: `startedAt: null` means no queue cap applies.
+    this._windowsPasteChain = {
+      started: Promise.resolve(),
+      startedAt: null,
+      settled: Promise.resolve(),
+    };
 
     process.on("exit", () => {
       if (this._kwinScriptPath) {
@@ -784,10 +790,13 @@ class ClipboardManager {
    * still gets its own result or rejection. Other platforms are not queued.
    *
    * The wait is bounded by `WINDOWS_PASTE_QUEUE_MAX_WAIT_MS`, counted from the
-   * moment the predecessor STARTED running (not from when this call was
-   * queued, which would let a third paste overlap a slow-but-settling second
-   * one). A predecessor that never settles delays only the paste right after
-   * it, which then runs anyway; later pastes chain on their own predecessor.
+   * predecessor's actual START timestamp — not from when this call was queued
+   * (which would let a third paste overlap a slow-but-settling second one), and
+   * not from when this call observed the start (a paste queued 60 s into a hang
+   * would wait another full cap). Once the cap has already elapsed the paste
+   * runs at once. A predecessor that never settles delays only the paste right
+   * after it; later pastes chain on their own predecessor. The warn's
+   * `waitedMs` is the time since the predecessor started.
    */
   pasteText(text, options = {}) {
     if (process.platform !== "win32") {
@@ -798,36 +807,45 @@ class ClipboardManager {
     const started = new Promise((resolve) => {
       markStarted = resolve;
     });
+    const link = { started, startedAt: null, settled: null };
     // Neither `previous.started` nor `previous.settled` ever rejects.
     const turn = previous.started.then(
       () =>
         new Promise((resolve) => {
-          const predecessorStartedAt = Date.now();
-          const capTimer = setTimeout(() => {
-            debugLogger.warn(
-              "Windows paste queue: previous paste did not settle",
-              { waitedMs: Date.now() - predecessorStartedAt },
-              "clipboard"
+          let capTimer = null;
+          const predecessorStartedAt = previous.startedAt;
+          if (predecessorStartedAt !== null) {
+            const remainingMs = Math.max(
+              0,
+              WINDOWS_PASTE_QUEUE_MAX_WAIT_MS - (Date.now() - predecessorStartedAt)
             );
-            resolve();
-          }, WINDOWS_PASTE_QUEUE_MAX_WAIT_MS);
+            capTimer = setTimeout(() => {
+              debugLogger.warn(
+                "Windows paste queue: previous paste did not settle",
+                { waitedMs: Date.now() - predecessorStartedAt },
+                "clipboard"
+              );
+              resolve();
+            }, remainingMs);
+          }
+          // An already-settled predecessor wins even over a 0 ms cap: this
+          // callback is a microtask, the cap timer a macrotask.
           previous.settled.then(() => {
-            clearTimeout(capTimer);
+            if (capTimer !== null) clearTimeout(capTimer);
             resolve();
           });
         })
     );
     const run = turn.then(() => {
+      link.startedAt = Date.now();
       markStarted();
       return this._pasteTextNow(text, options);
     });
-    this._windowsPasteChain = {
-      started,
-      settled: run.then(
-        () => undefined,
-        () => undefined
-      ),
-    };
+    link.settled = run.then(
+      () => undefined,
+      () => undefined
+    );
+    this._windowsPasteChain = link;
     return run;
   }
 

@@ -142,11 +142,17 @@ const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
 
 function setup(
   t,
-  { platform = "win32", initialText = ORIGINAL, codes = [], closeDelayMs = 0 } = {}
+  {
+    platform = "win32",
+    initialText = ORIGINAL,
+    codes = [],
+    closeDelayMs = 0,
+    mockDate = false,
+  } = {}
 ) {
   Object.defineProperty(process, "platform", { ...platformDescriptor, value: platform });
   t.after(() => Object.defineProperty(process, "platform", platformDescriptor));
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: mockDate ? ["setTimeout", "Date"] : ["setTimeout"] });
 
   const cb = makeClipboard(initialText);
   currentClipboard = cb;
@@ -713,6 +719,70 @@ test("(8i) after a hang, the cap counts from the predecessor's start, not from e
   assert.equal((await b).ok, true);
   assert.equal((await c).ok, true);
   assert.equal(queueWarnings(warn).length, 1, "C never hit the cap");
+});
+
+const assertAbout = (actual, expected, label) =>
+  assert.ok(
+    actual >= expected && actual <= expected + 200,
+    `${label}: expected ~${expected}, got ${actual}`
+  );
+
+test("(8j) queued 10 s into a hang, the next paste starts at ~15 s, not ~25 s", async (t) => {
+  const { mgr } = setup(t, { mockDate: true });
+  const warn = t.mock.method(debugLogger, "warn", () => {});
+  const log = slowPasteDouble(mgr, { hang: [1] });
+
+  mgr.pasteText(T1); // A: hangs from t=0
+  await runFor(t, 10000, 100);
+  const b = settle(mgr.pasteText(T2)); // B: queued at t=10 s
+
+  await runFor(t, 4800, 100); // t = 14.8 s
+  assert.deepEqual(log, ["start1"]);
+
+  await runFor(t, 300, 100); // t = 15.1 s
+  assert.deepEqual(log, ["start1", "start2"]);
+  const warnings = queueWarnings(warn);
+  assert.equal(warnings.length, 1);
+  assertAbout(warnings[0].arguments[1].waitedMs, 15000, "waitedMs");
+
+  await runFor(t, 9100, 100);
+  assert.equal((await b).ok, true);
+});
+
+test("(8k) queued 60 s into a hang, the next paste starts at once with waitedMs ~60 s", async (t) => {
+  const { mgr } = setup(t, { mockDate: true });
+  const warn = t.mock.method(debugLogger, "warn", () => {});
+  const log = slowPasteDouble(mgr, { hang: [1] });
+
+  mgr.pasteText(T1); // A: hangs from t=0
+  await runFor(t, 60000, 1000);
+  const b = settle(mgr.pasteText(T2)); // B: queued at t=60 s, cap long elapsed
+
+  await runFor(t, 5);
+  assert.deepEqual(log, ["start1", "start2"]);
+  const warnings = queueWarnings(warn);
+  assert.equal(warnings.length, 1);
+  assertAbout(warnings[0].arguments[1].waitedMs, 60000, "waitedMs");
+
+  await runFor(t, 9100, 100);
+  assert.equal((await b).ok, true);
+});
+
+test("(8l) a paste queued long after its predecessor settled starts at once with no warn", async (t) => {
+  const { mgr } = setup(t, { mockDate: true });
+  const warn = t.mock.method(debugLogger, "warn", () => {});
+  const log = slowPasteDouble(mgr);
+
+  const a = settle(mgr.pasteText(T1)); // first paste ever: no cap can apply
+  await runFor(t, 70000, 1000); // A settles at 9 s, then 61 s idle
+  assert.equal((await a).ok, true);
+  const b = settle(mgr.pasteText(T2));
+
+  await runFor(t, 5);
+  assert.deepEqual(log, ["start1", "end1", "start2"]);
+  await runFor(t, 9100, 100);
+  assert.equal((await b).ok, true);
+  assert.equal(queueWarnings(warn).length, 0);
 });
 
 test("(8e) linux: two overlapping pastes are not queued", async (t) => {

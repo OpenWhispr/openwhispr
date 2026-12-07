@@ -315,6 +315,35 @@ Exactly 5 files across two slices:
   - Verification observed: focused 79/79 (parent re-ran); `node --test` 207 / 205 / 2 (the
     `extractArchive` pair); typecheck and i18n:check clean; verifier module 0 `require(`.
   - Commit: `fix(clipboard): run Windows pastes one at a time`
+  - [x] work-unit commit recorded: `87e2103e`
+  - [x] `gentle-ai review assess` recorded (2026-12-07): base `024d5a1a`, committed-only,
+        3 paths / 387 lines, risk **high** (agent escalation item 4 + `executable_change`),
+        independent verifier run (PARTIAL → cap-from-enqueue fixed and amended). Review
+        granted by the user, lineage `review-cb0bb2929368fdf1`, 2 lenses (resilience,
+        reliability), state **approved**, authority **burned**. Reviewed boundary advances
+        to `87e2103e`. 2 converging non-blocking findings → T1f.
+
+- [x] **T1f — count the queue cap from the predecessor's real start time**
+  - Findings `R3-queue-cap-counts-from-observation-not-predecessor-start` and
+    `R4-queue-cap-counts-from-handler-not-predecessor-start` (both WARNING,
+    `clipboard.js:802-813`): `predecessorStartedAt = Date.now()` is sampled inside the
+    `previous.started.then` handler, which runs at enqueue time when the predecessor had
+    already started. A paste queued 60 s into a hang still waits the full 15 s, and the
+    warn's `waitedMs` understates the hang. No overlap, no data loss.
+  - Fix: the link records the predecessor's actual start timestamp (`markStarted` stores
+    `Date.now()` where the next paste can read it); the cap timer runs for
+    `max(0, WINDOWS_PASTE_QUEUE_MAX_WAIT_MS - (now - predecessorStartedAt))`, and
+    `waitedMs` reports `now - predecessorStartedAt` when it fires. Doc comment matches.
+  - Tests: predecessor hung since t=0, next paste queued at t=10 s → starts at t=15 s,
+    `waitedMs` ≈ 15000; queued at t=60 s → starts immediately (cap already elapsed) with
+    one warn whose `waitedMs` ≈ 60000. (8a)-(8i) stay green.
+  - Delivered: links carry `startedAt` (set just before `markStarted`); the initial link has
+    `startedAt: null` meaning "no cap" (no timer at all — a sentinel like `Infinity`
+    would make `setTimeout` fire after 1 ms). TDD: RED 84 / 82 / 2 ((8j), (8k)) → GREEN
+    84/84; (8l) locks "no warn after a settled predecessor". Mutations: flat 15000 →
+    (8j)+(8k); no `clearTimeout` → (8g)-(8i)+(8l). `node --test` 212 / 210 / 2 (the
+    `extractArchive` pair); typecheck and i18n:check clean; parent re-ran focused 84/84.
+  - Commit: `fix(clipboard): count the Windows paste queue cap from the predecessor's start`
   - [ ] work-unit commit recorded: _pending_
   - [ ] `gentle-ai review assess` recorded: _pending_
 
