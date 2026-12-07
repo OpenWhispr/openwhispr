@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-OpenWhispr's own local models — **Ribbon 1** for 25-language speech-to-text and **OpenWhispr Text Edit** for dictation cleanup — join on-device **Cohere Transcribe 2 Nano** and native **Apple Neural Engine** acceleration on Apple Silicon Macs. Cloud and BYOK transcription gain **Zoom Scribe**, **Cohere Transcribe 2** and **Sarvam AI Saaras v4**, organizations can route desktop AI text through their workspace **Anthropic** account, and Note Recording separates live speakers automatically and supports a mic on Input 2. Dictation wake-word triggers are retired so the Voice Assistant runs exclusively from its own shortcut.
+## [1.12.5] - 2026-12-07
+
+OpenWhispr's own local models — **Ribbon 1** for 25-language speech-to-text and **OpenWhispr Text Edit** for dictation cleanup — join on-device **Cohere Transcribe 2 Nano** and native **Apple Neural Engine** acceleration on Apple Silicon Macs. Cloud and BYOK transcription gain **Zoom Scribe**, **Cohere Transcribe 2** and **Sarvam AI Saaras v4**, organizations can route desktop AI text through their workspace **Anthropic** account, and Note Recording separates live speakers automatically and supports a mic on Input 2. Plans now belong to workspaces: everyone in a workspace shares its plan, billed per member. Dictation wake-word triggers are retired so the Voice Assistant runs exclusively from its own shortcut.
 
 ### Local models and performance
 
@@ -41,13 +43,14 @@ OpenWhispr's own local models — **Ribbon 1** for 25-language speech-to-text an
 
 ### Plans, billing and organization controls
 
+- **One plan per workspace.** Everyone in a workspace shares its plan, billed per member, and Plans & Billing is one view of your workspace. Owners and admins upgrade it to Pro or Business, change plans in place and see the whole bill, members can ask the owner in one click, and inviting someone to a paid workspace shows what they'll cost before you send it. Personal plans move onto their owner's own workspace with nothing to buy again, and your limits follow your best plan in every workspace. (#3627)
 - **Workspace Anthropic accounts on desktop.** Organizations can route desktop cleanup, notes, translation and chat through their workspace Anthropic account. (#3501)
 - **Meeting hours and weekly limit upgrades.** OpenWhispr Cloud meeting hours are metered and listed on Plans cards, the dictation pill offers Upgrade at the weekly Cloud limit instead of recording a take it would refuse, the weekly limit dialog opens checkout directly, and Free hides `$0` and local-model rows from Cloud usage. (#3503, #3605, #3607, #3609, #3625)
 
 ### Security, sync and platforms
 
 - **Tighter local and IPC boundaries.** OAuth deep links require an app-initiated sign-in, local model servers verify child-process ownership, calendar logins stay isolated per account, settings IPC validates regions and account scope in main, Cloud sync stops duplicating legacy dictations without a client ID, and the active-model dot uses a static glow instead of an idle GPU pulse. (#2539, #3551, #3552, #3553, #3564, #3568)
-- **Windows.** Falls back to CPU with a clear notice when Smart App Control blocks a GPU pack, points to Windows exclusive-mode settings when another app holds the mic, recovers dictation if the hotkey listener drops, and ships a full-resolution app icon. (#2625, #3441, #3475, #3536, thanks @boseq)
+- **Windows.** GPU packs are Authenticode-signed so Smart App Control and App Control for Business let them run, and one that's still blocked falls back to CPU with a clear notice. OpenWhispr also points to Windows exclusive-mode settings when another app holds the mic, recovers dictation if the hotkey listener drops, and ships a full-resolution app icon. (#2625, #3441, #3475, #3536, #3670, thanks @boseq)
 - **Linux Hold works with arrow keys, Enter, Backspace, Delete, Print Screen, numpad and media keys.** OpenWhispr's key listener didn't recognize them and watched only the hotkey's modifiers, so with Hold on Ctrl+Shift+Up, any Ctrl+Shift shortcut started dictation. Without a desktop shortcut backend, a hotkey with a key the listener still doesn't know now turns Hold off for that hotkey and says so. (#3535)
 - **GNOME Hold explains how to stop when a modifier comes up first.** GNOME doesn't report a Hold's release when you let go of Ctrl or Shift before the hotkey's own key, so recording kept going. OpenWhispr already stops it in that case when it can read your keyboard. Without that access, Settings and onboarding now name the key to release first and show the command that grants access. (#3201, thanks @meisolated)
 - **More Linux fixes.** Escape cancels dictation on GNOME Wayland regardless of focus, KDE Plasma filters disconnected-screen panels from work-area bounds, and temp files and helper input stay private to your user. (#2642, #3550, #3669)
