@@ -665,9 +665,17 @@ export function ByokProviderStep({
                   <FieldLabel>{t("settings.language.transcriptionLabel")}</FieldLabel>
                   <ZoomScribeLanguageSelect
                     value={selectedModel}
-                    onValueChange={setSelectedModel}
+                    onValueChange={chooseModel}
+                    isModelAllowed={(id) => modelAllowed("zoom", id)}
                   />
                 </div>
+              )}
+            {!assistant &&
+              selectedProvider === "zoom" &&
+              selectedModel === "zoom-scribe-en-pro" && (
+                <p className="text-xs text-[var(--onboarding-text-secondary)]">
+                  {t("transcription.zoom.premiumNote")}
+                </p>
               )}
             {!assistant && currentProvider?.id === "elevenlabs" && (
               <p className="text-xs text-[var(--onboarding-text-secondary)]">

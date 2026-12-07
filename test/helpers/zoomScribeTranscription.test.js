@@ -420,3 +420,28 @@ test("Fast rechecks the encoded-body cap after a server-triggered compression", 
   );
   assert.equal(requests, 1);
 });
+
+test("Fast fails closed on redirects and builds JSON once", async () => {
+  const { buildZoomScribeFastBody, transcribeWithZoomScribe } = await load();
+  const built = buildZoomScribeFastBody({
+    audioBuffer: Buffer.from("abc"),
+    mimeType: "audio/webm",
+    model: "zoom-scribe-en",
+    language: "en",
+  });
+  assert.equal(built.bytes, Buffer.byteLength(built.json, "utf8"));
+  assert.deepEqual(JSON.parse(built.json), built.body);
+
+  let seenRedirect;
+  await transcribeWithZoomScribe({
+    apiKey: "k",
+    audioBuffer: Buffer.from("abc"),
+    mimeType: "audio/webm",
+    model: "zoom-scribe-en",
+    proxyFetch: async (_url, init) => {
+      seenRedirect = init.redirect;
+      return new Response(JSON.stringify({ result: { text_display: "ok" } }), { status: 200 });
+    },
+  });
+  assert.equal(seenRedirect, "error");
+});

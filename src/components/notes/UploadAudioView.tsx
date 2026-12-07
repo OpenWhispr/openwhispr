@@ -316,6 +316,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       elevenlabsApiKey: settings.elevenlabsApiKey,
       cohereApiKey: settings.cohereApiKey,
       openrouterApiKey: settings.openrouterApiKey,
+      zoomScribeApiKey: settings.zoomScribeApiKey,
       customTranscriptionApiKey: settings.customTranscriptionApiKey,
     }))
   );

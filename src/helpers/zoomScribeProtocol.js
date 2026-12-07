@@ -183,7 +183,3 @@ export function parseFastResponse(payload, model) {
   }
   return "";
 }
-
-export function encodedBodyBytes(body) {
-  return Buffer.byteLength(JSON.stringify(body), "utf8");
-}

@@ -3159,6 +3159,7 @@ class AudioManager {
       openrouter: ["openrouterApiKey"],
       deepgram: ["deepgramApiKey"],
       sarvam: ["sarvamApiKey"],
+      zoom: ["zoomScribeApiKey"],
       openai: ["openaiApiKey"],
     }[provider] || ["openaiApiKey"];
     if (typeof settingsStoreModule.waitForSecretPublication === "function") {
@@ -3242,11 +3243,10 @@ class AudioManager {
         apiKey = await window.electronAPI.getZoomScribeKey?.();
       }
       if (!apiKey?.trim()) {
-        const err = new Error(
-          "Zoom Scribe API key not found. Please set your API key in the Control Panel."
-        );
-        err.code = "API_KEY_MISSING";
-        throw err;
+        throw providerError(PROVIDER_ERROR_CODES.KEY_MISSING, {
+          provider: "Zoom Scribe",
+          surface: "transcription",
+        });
       }
     } else if (provider === "tinfoil") {
       apiKey = s.tinfoilApiKey;

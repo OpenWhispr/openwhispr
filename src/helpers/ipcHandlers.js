@@ -2525,7 +2525,8 @@ class IPCHandlers {
           channel === "proxy-assemblyai-transcription" ||
           channel === "proxy-sarvam-transcription" ||
           channel === "proxy-elevenlabs-transcription" ||
-          channel === "proxy-cohere-transcription"
+          channel === "proxy-cohere-transcription" ||
+          channel === "proxy-zoom-scribe-transcription"
         )
           operation.liveDictationSenderId = event.sender.id;
         // Retry and file routing can select a different provider. Capture the
@@ -7645,12 +7646,12 @@ class IPCHandlers {
 
     handleProviderTranscription(
       "proxy-zoom-scribe-transcription",
-      serializeIpcError((event, options, signal) =>
+      serializeIpcError((event, options = {}, signal) =>
         this._audioFeaturePolicy.run(
           event,
           "dictation",
           async (audioSignal) => {
-            const { audioBuffer, mimeType, model, language, vocabulary } = options;
+            const { audioBuffer, mimeType, model, language, vocabulary } = options || {};
             const { text, model: usedModel } = await transcribeZoomScribeProxyRequest(
               { audioBuffer, mimeType: mimeType || "audio/webm", model, language, vocabulary },
               zoomScribeDeps(this.environmentManager.getZoomScribeKey(), audioSignal)
@@ -11020,6 +11021,7 @@ class IPCHandlers {
           result = { text, source: "tinfoil", model };
         } else if (route.transport === "proxied" && route.provider === "zoom") {
           const { text } = await transcribeZoomScribeRoute({
+            signal,
             apiKey: this.environmentManager.getZoomScribeKey(),
             audioBuffer: buffer,
             model: route.model,
@@ -13808,12 +13810,14 @@ class IPCHandlers {
             ? ZOOM_SCRIBE_WARM_IDLE_MS
             : DICTATION_IDLE_TIMEOUT_MS;
       this._dictationIdleTimer = setTimeout(() => {
+        this._dictationIdleTimer = null;
         if (this._dictationStreaming) {
           debugLogger.debug("Closing idle dictation warmup connection");
-          this._dictationStreaming.disconnect().catch(() => {});
+          this._dictationStreaming.disconnect({ commit: false }).catch(() => {});
           this._dictationStreaming = null;
         }
       }, idleTimeoutMs);
+      this._dictationIdleTimer.unref?.();
     };
 
     // Cloud selects its OpenAI model when minting the token. The saved model belongs to BYOK.
@@ -13895,7 +13899,7 @@ class IPCHandlers {
               ? new ZoomScribeStreaming()
               : provider === "sarvam"
                 ? new SarvamRealtimeStreaming()
-              : new OpenAIRealtimeStreaming();
+                : new OpenAIRealtimeStreaming();
         if (provider === "orukeet")
           streaming.onUsageError = (metadata) =>
             debugLogger.error("Combined cleanup usage could not be recorded", metadata);
@@ -16458,8 +16462,8 @@ class IPCHandlers {
             // base64, and an over-cap file is re-encoded to m4a rather than refused.
             if (route.transport === "proxied" && route.provider === "zoom") {
               const { text } = await transcribeZoomScribeRoute({
-                apiKey: this.environmentManager.getZoomScribeKey(),
-                audioBuffer: fs.readFileSync(realByok),
+                apiKey: apiKey || this.environmentManager.getZoomScribeKey(),
+                audioBuffer: await fs.promises.readFile(realByok),
                 mimeType: providerContentType(realByok),
                 signal,
                 model: route.model,

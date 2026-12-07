@@ -26,6 +26,11 @@ import {
   joinZoomScribeTurns,
 } from "./zoomScribeProtocol.js";
 import { PROVIDER_ERROR_CODES, providerError, providerHttpError } from "./providerHttpErrors.js";
+import {
+  closedBeforeReady,
+  connectTimeoutError,
+  tagWebSocketError,
+} from "./streamingCloseError.js";
 import { ZOOM_SCRIBE_PROVIDER_NAME } from "./zoomScribeTranscription.js";
 import { PcmResampler } from "./pcmResampler.js";
 import debugLogger from "./debugLogger.js";
@@ -36,8 +41,20 @@ const CLOSE_TIMEOUT_MS = 5000;
 // Audio captured before session.updated is acknowledged. Older frames are dropped.
 // Counted in input bytes (the caller's rate, before resampling).
 const MAX_PENDING_SECONDS = 5;
+// Refused credentials, missing plan access, or an unavailable model fail every reconnect the same way.
+const FATAL_PROVIDER_ERROR_CODES = new Set([
+  PROVIDER_ERROR_CODES.AUTH_FAILED,
+  PROVIDER_ERROR_CODES.ACCESS_DENIED,
+  PROVIDER_ERROR_CODES.QUOTA_EXHAUSTED,
+  PROVIDER_ERROR_CODES.MODEL_NOT_FOUND,
+]);
 
 const defaultCreateSocket = (url, protocols, options) => new WebSocket(url, protocols, options);
+
+function markFatalIfAccountError(error) {
+  if (FATAL_PROVIDER_ERROR_CODES.has(error?.code)) error.fatal = true;
+  return error;
+}
 
 // A Live `error` event as a provider error. UNSUPPORTED_MODEL is the premium
 // model case (zoom-scribe-en-pro); providerHttpError turns it into a model message.
@@ -47,14 +64,18 @@ export function zoomLiveErrorFromEvent(error, model) {
   const detail = { underlyingError: `${code} ${message}`.trim().slice(0, 300) };
   const ctx = { provider: ZOOM_SCRIBE_PROVIDER_NAME, model, surface: "transcription" };
   if (/UNSUPPORTED_MODEL/i.test(code) || /UNSUPPORTED_MODEL/i.test(message)) {
-    return providerHttpError({
-      ...ctx,
-      status: 400,
-      body: JSON.stringify({ code, message }),
-    });
+    return markFatalIfAccountError(
+      providerHttpError({
+        ...ctx,
+        status: 400,
+        body: JSON.stringify({ code, message }),
+      })
+    );
   }
   if (/PERMISSION|PREMIUM|PLAN/i.test(code)) {
-    return providerError(PROVIDER_ERROR_CODES.ACCESS_DENIED, { ...ctx, technicalDetails: detail });
+    return markFatalIfAccountError(
+      providerError(PROVIDER_ERROR_CODES.ACCESS_DENIED, { ...ctx, technicalDetails: detail })
+    );
   }
   return providerError(PROVIDER_ERROR_CODES.ERROR, { ...ctx, technicalDetails: detail });
 }
@@ -62,13 +83,15 @@ export function zoomLiveErrorFromEvent(error, model) {
 // Handshake refusals (HTTP 401 with a JSON body, etc.) are classified like any
 // other provider HTTP failure.
 export function zoomLiveHandshakeError({ status, body, model }) {
-  return providerHttpError({
-    provider: ZOOM_SCRIBE_PROVIDER_NAME,
-    model,
-    status,
-    body,
-    surface: "transcription",
-  });
+  return markFatalIfAccountError(
+    providerHttpError({
+      provider: ZOOM_SCRIBE_PROVIDER_NAME,
+      model,
+      status,
+      body,
+      surface: "transcription",
+    })
+  );
 }
 
 export class ZoomScribeStreaming {
@@ -200,7 +223,7 @@ export class ZoomScribeStreaming {
       };
       this.pendingConnect = finish;
       const timer = setTimeout(
-        () => finish(new Error("Zoom Scribe WebSocket connection timeout")),
+        () => finish(connectTimeoutError("Zoom Scribe WebSocket connection timeout")),
         HANDSHAKE_TIMEOUT_MS
       );
 
@@ -250,6 +273,7 @@ export class ZoomScribeStreaming {
 
       ws.on("error", (error) => {
         if (!current()) return;
+        tagWebSocketError(error);
         if (!settled) return finish(error);
         this.teardown();
         this.notifyConnectionLost(error);
@@ -261,9 +285,13 @@ export class ZoomScribeStreaming {
         this.isConnected = false;
         this.sessionReady = false;
         if (this.closedWaiter) this.closedWaiter.resolve();
-        if (!settled) return finish(new Error(`Zoom Scribe closed before ready (code: ${code})`));
+        if (!settled)
+          return finish(closedBeforeReady(`Zoom Scribe closed before ready (code: ${code})`, code));
         if (wasReady && !this.closing) {
-          if (!this.audioSent) {
+          // Warm dictation sockets have no recovery hook and reconnect on next start;
+          // meeting streams must notify onConnectionLost even before audio arrives so a
+          // quiet channel does not stay permanently dead.
+          if (!this.audioSent && !this.onConnectionLost) {
             debugLogger.debug("Zoom Scribe idle connection closed by server", { code });
             return;
           }
@@ -343,9 +371,9 @@ export class ZoomScribeStreaming {
       case "session.closed":
         if (this.closing) this.closedWaiter?.resolve();
         else {
-          const hadAudio = this.audioSent;
+          const shouldNotify = this.audioSent || Boolean(this.onConnectionLost);
           this.teardown();
-          if (hadAudio)
+          if (shouldNotify)
             this.notifyConnectionLost(new Error("Zoom Scribe session ended unexpectedly"));
         }
         break;
@@ -415,6 +443,11 @@ export class ZoomScribeStreaming {
     if (tail.length > 0 && this.ws?.readyState === WebSocket.OPEN && this.sessionReady) {
       this.ws.send(tail, { binary: true });
     }
+  }
+
+  // Dictation realtime finalization closes the session and returns the drained transcript.
+  finalize() {
+    return this.disconnect();
   }
 
   // Ends the session and waits for session.closed. The remaining completed events

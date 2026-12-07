@@ -295,20 +295,20 @@ function convertToM4a(inputPath, outputPath, options = {}) {
 
 let reencodeSequence = 0;
 
-// Buffer in, buffer out. convertToWav works on paths, but retry paths hold
-// recordings in memory and should not repeat the temp-file handling.
-async function convertBufferToWav(audioBuffer, options = {}) {
+// Buffer in, buffer out. Path-based converters work on files, so retry/fallback
+// paths that hold recordings in memory share one private temp-file lifecycle.
+async function convertBufferWithTempFiles(audioBuffer, extension, convert) {
   const { getSafeTempDir } = require("./safeTempDir");
   const tempDir = getSafeTempDir();
   // process.pid is constant within a process and Date.now() only has
-  // millisecond resolution, so concurrent retries need a sequence suffix.
+  // millisecond resolution, so concurrent conversions need a sequence suffix.
   const stamp = `${Date.now()}-${process.pid}-${++reencodeSequence}`;
   const inputPath = path.join(tempDir, `ow-reencode-${stamp}.input`);
-  const outputPath = path.join(tempDir, `ow-reencode-${stamp}.wav`);
+  const outputPath = path.join(tempDir, `ow-reencode-${stamp}.${extension}`);
 
   try {
     fs.writeFileSync(inputPath, audioBuffer, { mode: 0o600 });
-    await convertToWav(inputPath, outputPath, { sampleRate: 16000, channels: 1, ...options });
+    await convert(inputPath, outputPath);
     return fs.readFileSync(outputPath);
   } finally {
     for (const filePath of [inputPath, outputPath]) {
@@ -319,6 +319,18 @@ async function convertBufferToWav(audioBuffer, options = {}) {
       }
     }
   }
+}
+
+function convertBufferToWav(audioBuffer, options = {}) {
+  return convertBufferWithTempFiles(audioBuffer, "wav", (inputPath, outputPath) =>
+    convertToWav(inputPath, outputPath, { sampleRate: 16000, channels: 1, ...options })
+  );
+}
+
+function convertBufferToM4a(audioBuffer, options = {}) {
+  return convertBufferWithTempFiles(audioBuffer, "m4a", (inputPath, outputPath) =>
+    convertToM4a(inputPath, outputPath, options)
+  );
 }
 
 function parseWavFormat(wavBuffer) {
@@ -607,29 +619,6 @@ async function mergeAudioSegments(segments) {
 
 function clearCache() {
   cachedFFmpegPath = null;
-}
-
-// Buffer in, buffer out, for the Zoom Scribe transcode fallback.
-async function convertBufferToM4a(audioBuffer, options = {}) {
-  const { getSafeTempDir } = require("./safeTempDir");
-  const tempDir = getSafeTempDir();
-  const stamp = `${Date.now()}-${process.pid}-${++reencodeSequence}`;
-  const inputPath = path.join(tempDir, `ow-reencode-${stamp}.input`);
-  const outputPath = path.join(tempDir, `ow-reencode-${stamp}.m4a`);
-
-  try {
-    fs.writeFileSync(inputPath, audioBuffer);
-    await convertToM4a(inputPath, outputPath, options);
-    return fs.readFileSync(outputPath);
-  } finally {
-    for (const filePath of [inputPath, outputPath]) {
-      try {
-        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-      } catch {
-        // A stale temp file should not hide the transcription result or error.
-      }
-    }
-  }
 }
 
 module.exports = {

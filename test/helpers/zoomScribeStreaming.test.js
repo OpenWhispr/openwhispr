@@ -431,3 +431,59 @@ test("pre-ready queue overflow preserves PCM16 alignment across odd-byte frames"
     }
   );
 });
+
+test("finalize drains the session like disconnect and account/model refusals are marked fatal", async () => {
+  const { ZoomScribeStreaming, zoomLiveErrorFromEvent, zoomLiveHandshakeError } = await load();
+  await withLiveServer(
+    (ws, message) => {
+      if (message.type === "session.update") ws.send(JSON.stringify({ type: "session.updated" }));
+      if (message.type === "session.close") {
+        ws.send(JSON.stringify({ type: "transcription.completed", transcript: "done." }));
+        ws.send(JSON.stringify({ type: "session.closed" }));
+      }
+    },
+    async ({ url }) => {
+      const client = new ZoomScribeStreaming({ createSocket: createSocketFor(url) });
+      await client.connect({ apiKey: "k", model: "zoom-scribe-en" });
+      const result = await client.finalize();
+      assert.equal(result.text, "done.");
+      assert.equal(client.isConnected, false);
+    }
+  );
+
+  assert.equal(
+    zoomLiveErrorFromEvent(
+      { code: "UNSUPPORTED_MODEL", message: "premium only" },
+      "zoom-scribe-en-pro"
+    ).fatal,
+    true
+  );
+  assert.equal(
+    zoomLiveErrorFromEvent({ code: "PERMISSION_DENIED", message: "denied" }, "zoom-scribe-en")
+      .fatal,
+    true
+  );
+  assert.equal(
+    zoomLiveHandshakeError({ status: 401, body: '{"code":124}', model: "zoom-scribe-en" }).fatal,
+    true
+  );
+  assert.equal(
+    zoomLiveHandshakeError({ status: 503, body: "unavailable", model: "zoom-scribe-en" }).fatal,
+    undefined
+  );
+});
+
+test("a 1006 close before ready carries a transient networkCode for meeting startup retries", async () => {
+  const { ZoomScribeStreaming } = await load();
+  const { EventEmitter } = require("node:events");
+  const socket = new EventEmitter();
+  socket.readyState = 1;
+  socket.close = () => {};
+  const client = new ZoomScribeStreaming({ createSocket: () => socket });
+  const connecting = client.connect({ apiKey: "k", model: "zoom-scribe-en" });
+  setImmediate(() => socket.emit("close", 1006));
+  await assert.rejects(connecting, (error) => {
+    assert.equal(error.networkCode, "ECONNRESET");
+    return true;
+  });
+});

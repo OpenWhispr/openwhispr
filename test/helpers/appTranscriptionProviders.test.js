@@ -101,3 +101,16 @@ test("Cohere survives a live catalog that does not list it and stays batch-only"
     assert.equal(model.streaming, undefined, `${model.id} must stay batch-only`);
   }
 });
+
+test("Zoom Scribe survives a live catalog that does not list it and exposes its default streaming model", () => {
+  const zoom = (catalog) => catalog.transcriptionProviders.find((p) => p.id === "zoom");
+  assert.equal(zoom(vendored), undefined, "sync the catalog, then drop the app's entry");
+  const applied = acceptCatalog(vendored, bundled, "1.12.3");
+
+  assert.equal(zoom(applied).defaultModel, "zoom-scribe-multilingual");
+  assert.ok(zoom(applied).models.some((model) => model.id === "zoom-scribe-en"));
+  assert.ok(zoom(applied).models.some((model) => model.id === "zoom-scribe-en-pro"));
+  for (const model of zoom(applied).models) {
+    assert.equal(model.streaming, true, `${model.id} must advertise streaming`);
+  }
+});

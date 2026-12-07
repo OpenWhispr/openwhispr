@@ -6,7 +6,6 @@ import {
   ZOOM_SCRIBE_FAST_URL,
   ZOOM_SCRIBE_TRACKING_PREFIX,
   buildFastRequestBody,
-  encodedBodyBytes,
   normalizeZoomScribeModel,
   parseFastResponse,
   resolveZoomScribeLanguage,
@@ -30,8 +29,8 @@ function logLanguageAdjustment(resolved, model, language) {
   });
 }
 
-// Builds the encoded request body and reports its size. Returns the body so the
-// caller sends exactly what was measured.
+// Builds and serializes the encoded request body once so the caller sends the
+// exact bytes that were measured without a second JSON.stringify pass.
 export function buildZoomScribeFastBody({ audioBuffer, mimeType, model, language, keyterms }) {
   const body = buildFastRequestBody({
     audioBase64: Buffer.from(audioBuffer).toString("base64"),
@@ -40,10 +39,11 @@ export function buildZoomScribeFastBody({ audioBuffer, mimeType, model, language
     language,
     keyterms,
   });
-  return { body, bytes: encodedBodyBytes(body) };
+  const json = JSON.stringify(body);
+  return { body, json, bytes: Buffer.byteLength(json, "utf8") };
 }
 
-async function postFast({ apiKey, body, model, proxyFetch, signal, timeoutMs }) {
+async function postFast({ apiKey, bodyJson, model, proxyFetch, signal, timeoutMs }) {
   const timeout = AbortSignal.timeout(timeoutMs);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   try {
@@ -51,12 +51,14 @@ async function postFast({ apiKey, body, model, proxyFetch, signal, timeoutMs }) 
     const response = await proxyFetch(ZOOM_SCRIBE_FAST_URL, {
       method: "POST",
       signal: requestSignal,
+      // Zoom's fixed endpoint never redirects; fail closed instead of forwarding audio or credentials.
+      redirect: "error",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
         "x-zm-trackingid": `${ZOOM_SCRIBE_TRACKING_PREFIX}${randomUUID()}`,
       },
-      body: JSON.stringify(body),
+      body: bodyJson,
     });
     if (!response.ok) {
       const errorText = await response.text();
@@ -131,23 +133,46 @@ export async function transcribeWithZoomScribe({
   const resolved = resolveZoomScribeLanguage({ model, language });
   logLanguageAdjustment(resolved, model, language);
 
-  const effectiveMime = sniffAudioMime(audioBuffer) ?? normalizeAudioMime(mimeType);
+  const rawBuffer = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
+  const effectiveMime = sniffAudioMime(rawBuffer) ?? normalizeAudioMime(mimeType);
   const documented = ZOOM_SCRIBE_DOCUMENTED_MIME_TYPES.has(effectiveMime);
 
-  let source = audioBuffer;
+  // Base64 inflates 4/3 plus JSON envelope overhead, so a raw buffer above 3/4 of
+  // limitBytes can never fit without re-encoding; skip base64 + stringify for it.
+  const maxRawBytesBeforeEncode = Math.floor((limitBytes * 3) / 4);
+  const buildTranscodedPayload = async () => {
+    signal?.throwIfAborted();
+    const transcodedBuffer = await transcodeToM4a(rawBuffer, { signal });
+    signal?.throwIfAborted();
+    const result = buildZoomScribeFastBody({
+      audioBuffer: transcodedBuffer,
+      mimeType: "audio/mp4",
+      model,
+      language,
+      keyterms,
+    });
+    if (result.bytes > limitBytes) {
+      throw providerError(PROVIDER_ERROR_CODES.PAYLOAD_TOO_LARGE, {
+        provider: ZOOM_SCRIBE_PROVIDER_NAME,
+        surface: "transcription",
+      });
+    }
+    return result;
+  };
+
   let sendMime = effectiveMime;
   let built = null;
   let transcoded = false;
-  if (documented) {
+  if (documented && rawBuffer.byteLength <= maxRawBytesBeforeEncode) {
     built = buildZoomScribeFastBody({
-      audioBuffer,
+      audioBuffer: rawBuffer,
       mimeType: effectiveMime,
       model,
       language,
       keyterms,
     });
   }
-  if (!documented || built.bytes > limitBytes) {
+  if (!documented || !built || built.bytes > limitBytes) {
     const oversize = documented;
     if (!transcodeToM4a) {
       throw providerError(
@@ -155,48 +180,33 @@ export async function transcribeWithZoomScribe({
         { provider: ZOOM_SCRIBE_PROVIDER_NAME, surface: "transcription" }
       );
     }
-    signal?.throwIfAborted();
-    source = await transcodeToM4a(audioBuffer, { signal });
-    signal?.throwIfAborted();
+    built = await buildTranscodedPayload();
     transcoded = true;
     sendMime = "audio/mp4";
-    built = buildZoomScribeFastBody({
-      audioBuffer: source,
-      mimeType: sendMime,
-      model,
-      language,
-      keyterms,
-    });
-    if (built.bytes > limitBytes) {
-      throw providerError(PROVIDER_ERROR_CODES.PAYLOAD_TOO_LARGE, {
-        provider: ZOOM_SCRIBE_PROVIDER_NAME,
-        surface: "transcription",
-      });
-    }
   }
 
   let payload;
   try {
-    payload = await postFast({ apiKey, body: built.body, model, proxyFetch, signal, timeoutMs });
+    payload = await postFast({
+      apiKey,
+      bodyJson: built.json,
+      model,
+      proxyFetch,
+      signal,
+      timeoutMs,
+    });
   } catch (error) {
     if (transcoded || !transcodeToM4a || ![413, 415].includes(error.status)) throw error;
-    signal?.throwIfAborted();
-    source = await transcodeToM4a(audioBuffer, { signal });
-    signal?.throwIfAborted();
+    built = await buildTranscodedPayload();
     sendMime = "audio/mp4";
-    built = buildZoomScribeFastBody({
-      audioBuffer: source,
-      mimeType: sendMime,
+    payload = await postFast({
+      apiKey,
+      bodyJson: built.json,
       model,
-      language,
-      keyterms,
+      proxyFetch,
+      signal,
+      timeoutMs,
     });
-    if (built.bytes > limitBytes)
-      throw providerError(PROVIDER_ERROR_CODES.PAYLOAD_TOO_LARGE, {
-        provider: ZOOM_SCRIBE_PROVIDER_NAME,
-        surface: "transcription",
-      });
-    payload = await postFast({ apiKey, body: built.body, model, proxyFetch, signal, timeoutMs });
   }
   return { text: parseFastResponse(payload, model), model, mimeType: sendMime };
 }

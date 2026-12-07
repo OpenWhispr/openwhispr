@@ -142,7 +142,7 @@ test("a socket lost after audio was sent calls onConnectionLost once and not onE
   });
 });
 
-test("an idle close before any audio calls neither hook", async () => {
+test("a meeting socket dropped before audio still triggers onConnectionLost instead of going silently dead", async () => {
   const { ZoomScribeStreaming } = await loadClient();
   await withLiveServer(readyServer, async ({ url }) => {
     const client = new ZoomScribeStreaming({ createSocket: createSocketFor(url) });
@@ -153,7 +153,8 @@ test("an idle close before any audio calls neither hook", async () => {
     await client.connect({ apiKey: "k", model: "zoom-scribe-en", sampleRate: 24000 });
     client.ws.terminate();
     await new Promise((resolve) => setTimeout(resolve, 120));
-    assert.equal(lost.length, 0);
+    assert.equal(lost.length, 1);
+    assert.match(lost[0].message, /connection lost/);
     assert.equal(errors.length, 0);
   });
 });
