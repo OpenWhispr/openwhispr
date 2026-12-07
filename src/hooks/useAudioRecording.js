@@ -755,6 +755,9 @@ export const useAudioRecording = (toast, options = {}) => {
         presentation: "dictation-error",
         // Long enough to follow the steps into the Sound dialog, still timed.
         duration: showsExclusiveModeSteps ? EXCLUSIVE_MODE_STEPS_DURATION_MS : duration,
+        onClose: () => {
+          if (isCurrent()) dictationErrorGenerationRef.current += 1;
+        },
         actions,
       });
     };
