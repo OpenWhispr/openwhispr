@@ -6322,12 +6322,12 @@
           "unlimited": "غير محدود",
           "wordsValue": "{{used}} / {{limit}} كلمة",
           "wordsLeft": "الكلمات المتبقية في آخر 7 أيام: {{remaining}}",
-          "rolling": "يُحتسب على آخر 7 أيام. النماذج المحلية ومفاتيح API الخاصة بك غير محدودة.",
+          "rolling": "يُحتسب على آخر 7 أيام.",
           "limitReached": "تم بلوغ الحد.",
           "cloudDictation": "الإملاء السحابي",
           "cloudMeetings": "تفريغ الاجتماعات السحابي",
           "meetingHoursValue": "{{used}} / {{limit}} ساعة",
-          "meetingHoursMonthly": "يُعاد التعيين في {{date}}. النماذج المحلية ومفاتيح API الخاصة بك غير محدودة.",
+          "meetingHoursMonthly": "يُعاد التعيين في {{date}}.",
           "meetingHoursAlmost": "اقتربت من حد هذا الشهر.",
           "meetingHoursReached": "تم بلوغ الحد حتى {{date}}."
         },
@@ -6352,7 +6352,6 @@
         "price": {
           "trialStarts": "تبدأ الفوترة في {{date}}",
           "trialYearlyStarts": "فوترة سنوية اعتبارًا من {{date}}",
-          "free": "$0",
           "billedYearly": "تدفع سنويًا"
         },
         "banners": {
@@ -6460,7 +6459,6 @@
         "planLine": {
           "seatPrice": "{{price}} لكل مقعد شهريًا",
           "customPricing": "أسعار مخصصة",
-          "free": "$0",
           "invoicedByOpenWhispr": "تصدر OpenWhispr الفواتير",
           "paidBy": "تدفع {{workspace}}",
           "personalApplies": "تنطبق خطتك الشخصية"

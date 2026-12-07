@@ -542,7 +542,7 @@ test("free workspace owner: free buttons, members count, plans grid", () => {
     tier: "free",
     badge: null,
     managedBadge: false,
-    planLine: { key: "planLine.free" },
+    planLine: null,
     billingInterval: null,
     seatPrice: null,
     planActions: [],

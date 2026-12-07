@@ -3364,12 +3364,12 @@
           "unlimited": "Unlimited",
           "wordsValue": "{{used}} / {{limit}} words",
           "wordsLeft": "{{remaining}} words left in the last 7 days",
-          "rolling": "Counts the last 7 days. Local models and your own API keys are unlimited.",
+          "rolling": "Counts the last 7 days.",
           "limitReached": "Limit reached.",
           "cloudDictation": "Cloud dictation",
           "cloudMeetings": "Cloud meeting transcription",
           "meetingHoursValue": "{{used}} / {{limit}} hours",
-          "meetingHoursMonthly": "Resets {{date}}. Local models and your own API keys are unlimited.",
+          "meetingHoursMonthly": "Resets {{date}}.",
           "meetingHoursAlmost": "Almost at this month's limit.",
           "meetingHoursReached": "Limit reached until {{date}}."
         },
@@ -3390,7 +3390,6 @@
         "price": {
           "trialStarts": "Billing starts {{date}}",
           "trialYearlyStarts": "Billed yearly from {{date}}",
-          "free": "$0",
           "billedYearly": "Billed yearly"
         },
         "banners": {
@@ -3494,7 +3493,6 @@
         "planLine": {
           "seatPrice": "{{price}} per seat per month",
           "customPricing": "Custom pricing",
-          "free": "$0",
           "invoicedByOpenWhispr": "Invoiced by OpenWhispr",
           "paidBy": "Paid by {{workspace}}",
           "personalApplies": "Your personal plan applies"

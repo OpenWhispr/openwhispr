@@ -3270,12 +3270,12 @@
           "unlimited": "無制限",
           "wordsValue": "{{used}} / {{limit}} 語",
           "wordsLeft": "過去 7 日間の残り {{remaining}} 語",
-          "rolling": "過去 7 日間で集計します。ローカルモデルとご自身の API キーは無制限です。",
+          "rolling": "過去 7 日間で集計します。",
           "limitReached": "上限に達しました。",
           "cloudDictation": "クラウドディクテーション",
           "cloudMeetings": "クラウド会議文字起こし",
           "meetingHoursValue": "{{used}} / {{limit}} 時間",
-          "meetingHoursMonthly": "{{date}} にリセットされます。ローカルモデルとご自身の API キーは無制限です。",
+          "meetingHoursMonthly": "{{date}} にリセットされます。",
           "meetingHoursAlmost": "今月の上限に近づいています。",
           "meetingHoursReached": "{{date}} まで上限に達しています。"
         },
@@ -3296,7 +3296,6 @@
         "price": {
           "trialStarts": "{{date}}から請求開始",
           "trialYearlyStarts": "{{date}}から年払い",
-          "free": "$0",
           "billedYearly": "年払い"
         },
         "banners": {
@@ -3400,7 +3399,6 @@
         "planLine": {
           "seatPrice": "1 席あたり月額 {{price}}",
           "customPricing": "個別料金",
-          "free": "$0",
           "invoicedByOpenWhispr": "OpenWhispr から請求",
           "paidBy": "{{workspace}} が支払い",
           "personalApplies": "個人プランが適用されます"

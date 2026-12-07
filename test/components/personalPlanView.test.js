@@ -58,7 +58,7 @@ const ready = (overrides = {}) => ({
   tier: "free",
   showPlansGrid: true,
   badge: null,
-  price: { key: "price.free" },
+  price: null,
   actions: [],
   banners: [],
   usage: [],
