@@ -8,38 +8,11 @@ const debugLogger = require("./debugLogger");
 
 const HUGGINGFACE_BASE_URL = "https://huggingface.co";
 
-function createAbortError() {
-  return Object.assign(new Error("Download cancelled"), { isAbort: true });
-}
-
-function toNativeAbortSignal(signal) {
-  if (!signal) return undefined;
-  if (signal instanceof AbortSignal) return signal;
-  if (signal.nativeSignal instanceof AbortSignal) return signal.nativeSignal;
-  return undefined;
-}
-
-async function fetchTreeJson(url, fetchOptions, signal) {
-  try {
-    return await fetchJson(url, fetchOptions);
-  } catch (err) {
-    throw signal?.aborted ? createAbortError() : err;
-  }
-}
-
 function runUnzip(zipPath, destDir, signal) {
-  if (signal?.aborted) {
-    return Promise.reject(createAbortError());
-  }
-  const abortSignal = toNativeAbortSignal(signal);
-  const options = abortSignal ? { signal: abortSignal } : {};
   return new Promise((resolve, reject) => {
-    const child = execFile("ditto", ["-x", "-k", zipPath, destDir], options, (err) => {
-      if (err) reject(signal?.aborted ? createAbortError() : err);
+    execFile("ditto", ["-x", "-k", zipPath, destDir], { signal: signal?.nativeSignal }, (err) => {
+      if (err) reject(err);
       else resolve();
-    });
-    child?.on?.("error", (err) => {
-      reject(signal?.aborted ? createAbortError() : err);
     });
   });
 }
@@ -55,26 +28,16 @@ function assertSafeRelativePath(relPath) {
 }
 
 async function listHfFilesForEntries(hfRepo, requiredEntries, signal) {
-  if (signal?.aborted) {
-    throw createAbortError();
-  }
-  const abortSignal = toNativeAbortSignal(signal);
-  const fetchOptions = abortSignal ? { signal: abortSignal } : {};
   const files = [];
-  const rootEntries = await fetchTreeJson(
-    `${HUGGINGFACE_BASE_URL}/api/models/${hfRepo}/tree/main`,
-    fetchOptions,
-    signal
-  );
+  const rootEntries = await fetchJson(`${HUGGINGFACE_BASE_URL}/api/models/${hfRepo}/tree/main`, {
+    signal: signal?.nativeSignal,
+  });
   if (!Array.isArray(rootEntries)) {
     throw new Error(`Unexpected HuggingFace listing for ${hfRepo}`);
   }
   const rootByPath = new Map(rootEntries.map((item) => [item.path, item]));
 
   for (const entry of requiredEntries) {
-    if (signal?.aborted) {
-      throw createAbortError();
-    }
     const rootItem = rootByPath.get(entry);
     if (!rootItem) {
       throw new Error(`Required CoreML entry "${entry}" missing from ${hfRepo}`);
@@ -83,10 +46,9 @@ async function listHfFilesForEntries(hfRepo, requiredEntries, signal) {
       assertSafeRelativePath(rootItem.path);
       files.push({ path: rootItem.path, size: Number(rootItem.size) || 0 });
     } else if (rootItem.type === "directory") {
-      const subItems = await fetchTreeJson(
+      const subItems = await fetchJson(
         `${HUGGINGFACE_BASE_URL}/api/models/${hfRepo}/tree/main/${encodeURIComponent(entry)}?recursive=true`,
-        fetchOptions,
-        signal
+        { signal: signal?.nativeSignal }
       );
       if (!Array.isArray(subItems)) {
         throw new Error(`Unexpected HuggingFace subtree listing for ${hfRepo}/${entry}`);
@@ -123,13 +85,13 @@ async function downloadZipCoreMl({ modelName, modelDir, spec, signal, onProgress
       await verifyFileSha256(zipPath, spec.sha256, signal);
     }
     if (signal?.aborted) {
-      throw createAbortError();
+      throw Object.assign(new Error("Download cancelled"), { isAbort: true });
     }
 
     await fsPromises.mkdir(stagingDir, { recursive: true });
     await runUnzip(zipPath, stagingDir, signal);
     if (signal?.aborted) {
-      throw createAbortError();
+      throw Object.assign(new Error("Download cancelled"), { isAbort: true });
     }
 
     const extractedRoot = spec.archiveRoot ? path.join(stagingDir, spec.archiveRoot) : stagingDir;
@@ -167,7 +129,7 @@ async function downloadHfTreeCoreMl({ modelName, modelDir, spec, signal, onProgr
 
     for (const file of files) {
       if (signal?.aborted) {
-        throw createAbortError();
+        throw Object.assign(new Error("Download cancelled"), { isAbort: true });
       }
       const destPath = path.join(stagingDir, file.path);
       await fsPromises.mkdir(path.dirname(destPath), { recursive: true });
@@ -188,7 +150,7 @@ async function downloadHfTreeCoreMl({ modelName, modelDir, spec, signal, onProgr
     }
 
     if (signal?.aborted) {
-      throw createAbortError();
+      throw Object.assign(new Error("Download cancelled"), { isAbort: true });
     }
 
     const missing = spec.requiredEntries.filter(

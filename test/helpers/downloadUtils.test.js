@@ -103,14 +103,13 @@ test("createDownloadSignal exposes a native AbortSignal that stays wired after o
   const { downloadUtils, restore } = loadWithNetFetch(async () => Response.json({}));
   t.after(restore);
 
-  const { signal, nativeSignal, abort } = downloadUtils.createDownloadSignal();
-  assert.ok(nativeSignal instanceof AbortSignal);
-  assert.equal(signal.nativeSignal, nativeSignal);
+  const { signal, abort } = downloadUtils.createDownloadSignal();
+  assert.ok(signal.nativeSignal instanceof AbortSignal);
   assert.equal(signal.aborted, false);
-  assert.equal(nativeSignal.aborted, false);
+  assert.equal(signal.nativeSignal.aborted, false);
 
   let nativeAbortCount = 0;
-  nativeSignal.addEventListener("abort", () => {
+  signal.nativeSignal.addEventListener("abort", () => {
     nativeAbortCount++;
   });
 
@@ -129,7 +128,7 @@ test("createDownloadSignal exposes a native AbortSignal that stays wired after o
   abort();
 
   assert.equal(signal.aborted, true);
-  assert.equal(nativeSignal.aborted, true);
+  assert.equal(signal.nativeSignal.aborted, true);
   assert.equal(nativeAbortCount, 1);
   assert.equal(overwrittenCalled, false);
   assert.equal(activeOnAbortCalled, true);

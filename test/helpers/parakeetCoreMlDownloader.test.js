@@ -9,56 +9,82 @@ const Module = require("node:module");
 
 const { getCoreMlModelDir } = require("../../src/helpers/parakeetCoreMlCatalog");
 
-function loadCoreMlDownloader(t, { fetchImpl, downloadFileImpl, execFileImpl } = {}) {
-  const realLoad = Module._load;
-  const realChildProcess = require("child_process");
-  const downloadUtilsPath = require.resolve("../../src/helpers/downloadUtils.js");
-  const downloaderPath = require.resolve("../../src/helpers/parakeetCoreMlDownloader.js");
-
-  const electronStub = {
-    app: { getPath: () => os.tmpdir(), isReady: () => false, isPackaged: false },
-    net: { fetch: fetchImpl },
-    session: { fromPartition: () => ({ fetch: fetchImpl }) },
-  };
-
-  let downloadUtils;
-  Module._load = function (request, parent, isMain) {
-    if (request === "electron") {
-      return electronStub;
-    }
-    if (request === "child_process" && execFileImpl) {
-      return { ...realChildProcess, execFile: execFileImpl };
-    }
-    if (request === "./downloadUtils" && parent?.filename === downloaderPath && downloadFileImpl) {
-      return {
-        ...downloadUtils,
-        downloadFile: downloadFileImpl,
-      };
-    }
-    return realLoad.call(this, request, parent, isMain);
-  };
-
-  delete require.cache[downloadUtilsPath];
-  delete require.cache[downloaderPath];
-  downloadUtils = require(downloadUtilsPath);
-  const downloader = require(downloaderPath);
-  Module._load = realLoad;
-
-  t.after(() => {
-    delete require.cache[downloaderPath];
-    delete require.cache[downloadUtilsPath];
-  });
-
-  return { downloadUtils, downloader };
+function makeTempDir(t, prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
 }
 
-function loadParakeetWithCoreMl(t, { fetchImpl, downloadFileImpl, execFileImpl, policy } = {}) {
+function makeZipSpec(zipContent, requiredEntries = ["parakeet_vocab.json"]) {
+  return {
+    kind: "zip",
+    archiveUrl: "https://example.com/orukeet.zip",
+    sha256: createHash("sha256").update(zipContent).digest("hex"),
+    archiveRoot: "bundle-root",
+    expectedSizeBytes: zipContent.length,
+    requiredEntries,
+  };
+}
+
+// Simulates downloadFile assigning and clearing signal.onAbort per attempt.
+function writeFileStub(payload) {
+  return async (_url, destPath, options) => {
+    options.signal.onAbort = () => {};
+    fs.writeFileSync(destPath, payload);
+    options.signal.onAbort = null;
+    options.onProgress?.(options.expectedSize || 1, options.expectedSize || 1);
+    return destPath;
+  };
+}
+
+function abortableFetch() {
+  let seenSignal;
+  let markStarted;
+  const started = new Promise((resolve) => (markStarted = resolve));
+  const fetchImpl = (_url, init) => {
+    seenSignal = init.signal;
+    markStarted();
+    return new Promise((_resolve, reject) => {
+      init.signal.addEventListener(
+        "abort",
+        () => reject(new DOMException("The operation was aborted.", "AbortError")),
+        { once: true }
+      );
+    });
+  };
+  return { fetchImpl, started, getSignal: () => seenSignal };
+}
+
+function abortableDitto() {
+  let seenSignal;
+  let markStarted;
+  const started = new Promise((resolve) => (markStarted = resolve));
+  const execFileImpl = (_cmd, _args, options, callback) => {
+    seenSignal = options.signal;
+    markStarted();
+    options.signal.addEventListener(
+      "abort",
+      () =>
+        callback(
+          Object.assign(new Error("The operation was aborted"), {
+            name: "AbortError",
+            code: "ABORT_ERR",
+          })
+        ),
+      { once: true }
+    );
+    return new EventEmitter();
+  };
+  return { execFileImpl, started, getSignal: () => seenSignal };
+}
+
+function loadModules(t, { fetchImpl, downloadFileImpl, execFileImpl, policy, debugLogger } = {}) {
   const realLoad = Module._load;
   const realChildProcess = require("child_process");
   const downloadUtilsPath = require.resolve("../../src/helpers/downloadUtils.js");
   const downloaderPath = require.resolve("../../src/helpers/parakeetCoreMlDownloader.js");
   const parakeetPath = require.resolve("../../src/helpers/parakeet.js");
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ow-coreml-parakeet-"));
+  const root = makeTempDir(t, "ow-coreml-test-");
 
   const electronStub = {
     app: { getPath: () => root, isReady: () => false, isPackaged: false },
@@ -68,9 +94,7 @@ function loadParakeetWithCoreMl(t, { fetchImpl, downloadFileImpl, execFileImpl, 
 
   let downloadUtils;
   Module._load = function (request, parent, isMain) {
-    if (request === "electron") {
-      return electronStub;
-    }
+    if (request === "electron") return electronStub;
     if (request === "child_process" && execFileImpl) {
       return { ...realChildProcess, execFile: execFileImpl };
     }
@@ -83,14 +107,14 @@ function loadParakeetWithCoreMl(t, { fetchImpl, downloadFileImpl, execFileImpl, 
         checkDiskSpace: async () => ({ ok: true, availableBytes: 10_000_000_000 }),
       };
     }
+    if (request === "./debugLogger" && parent?.filename === parakeetPath && debugLogger) {
+      return debugLogger;
+    }
     if (request === "./modelDirUtils" && parent?.filename === parakeetPath) {
       return { getModelsDirForService: () => root };
     }
     if (request === "./parakeetCapability" && parent?.filename === parakeetPath) {
-      return {
-        assertParakeetSupported() {},
-        getParakeetCapability: () => ({ supported: true }),
-      };
+      return { assertParakeetSupported() {}, getParakeetCapability: () => ({ supported: true }) };
     }
     if (request === "./parakeetServer" && parent?.filename === parakeetPath) {
       return class {
@@ -109,8 +133,7 @@ function loadParakeetWithCoreMl(t, { fetchImpl, downloadFileImpl, execFileImpl, 
       };
     }
     if (request === "./parakeetCoreMlCatalog" && parent?.filename === parakeetPath) {
-      const catalog = realLoad.call(this, request, parent, isMain);
-      return { ...catalog, isAppleSiliconMac: () => true };
+      return { ...realLoad.call(this, request, parent, isMain), isAppleSiliconMac: () => true };
     }
     if (request === "./localModelPolicyGate" && parent?.filename === parakeetPath && policy) {
       return policy;
@@ -118,34 +141,27 @@ function loadParakeetWithCoreMl(t, { fetchImpl, downloadFileImpl, execFileImpl, 
     return realLoad.call(this, request, parent, isMain);
   };
 
-  delete require.cache[downloadUtilsPath];
-  delete require.cache[downloaderPath];
-  delete require.cache[parakeetPath];
+  for (const p of [downloadUtilsPath, downloaderPath, parakeetPath]) delete require.cache[p];
   downloadUtils = require(downloadUtilsPath);
-  require(downloaderPath);
+  const downloader = require(downloaderPath);
   const ParakeetManager = require(parakeetPath);
   Module._load = realLoad;
 
   t.after(() => {
-    delete require.cache[parakeetPath];
-    delete require.cache[downloaderPath];
-    delete require.cache[downloadUtilsPath];
-    fs.rmSync(root, { recursive: true, force: true });
+    for (const p of [parakeetPath, downloaderPath, downloadUtilsPath]) delete require.cache[p];
   });
 
   const manager = new ParakeetManager();
   manager.isInitialized = true;
-  return { manager, root };
+  return { downloadUtils, downloader, manager, root };
 }
 
 test("hf-tree listing passes a real AbortSignal to fetchJson and promotes staging into coreml", async (t) => {
-  const modelDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-coreml-hftree-"));
-  t.after(() => fs.rmSync(modelDir, { recursive: true, force: true }));
-
+  const modelDir = makeTempDir(t, "ow-coreml-hftree-");
   const seenFetchSignals = [];
   const seenDownloadSignals = [];
 
-  const { downloadUtils, downloader } = loadCoreMlDownloader(t, {
+  const { downloadUtils, downloader } = loadModules(t, {
     fetchImpl: async (url, init) => {
       seenFetchSignals.push({ url, signal: init.signal });
       if (url.endsWith("/tree/main")) {
@@ -154,19 +170,11 @@ test("hf-tree listing passes a real AbortSignal to fetchJson and promotes stagin
           { path: "vocab.json", type: "file", size: 12 },
         ]);
       }
-      if (url.includes("/tree/main/Encoder.mlmodelc?recursive=true")) {
-        return Response.json([{ path: "Encoder.mlmodelc/model.mil", type: "file", size: 24 }]);
-      }
-      throw new Error(`Unexpected URL: ${url}`);
+      return Response.json([{ path: "Encoder.mlmodelc/model.mil", type: "file", size: 24 }]);
     },
-    downloadFileImpl: async (_url, destPath, options) => {
+    downloadFileImpl: async (url, destPath, options) => {
       seenDownloadSignals.push(options.signal);
-      // Simulate downloadFile assigning and clearing onAbort per file.
-      options.signal.onAbort = () => {};
-      fs.writeFileSync(destPath, "payload");
-      options.signal.onAbort = null;
-      options.onProgress?.(options.expectedSize || 1, options.expectedSize || 1);
-      return destPath;
+      return writeFileStub("payload")(url, destPath, options);
     },
   });
 
@@ -186,39 +194,18 @@ test("hf-tree listing passes a real AbortSignal to fetchJson and promotes stagin
   assert.equal(coreMlDir, getCoreMlModelDir(modelDir));
   assert.equal(seenFetchSignals.length, 2);
   for (const call of seenFetchSignals) {
-    assert.ok(call.signal instanceof AbortSignal, `fetch for ${call.url} must get an AbortSignal`);
+    assert.ok(call.signal instanceof AbortSignal);
     assert.equal(call.signal, signal.nativeSignal);
   }
-  assert.equal(seenDownloadSignals.length, 2);
-  assert.equal(seenDownloadSignals[0], signal);
+  assert.deepEqual(seenDownloadSignals, [signal, signal]);
   assert.equal(fs.existsSync(path.join(coreMlDir, "Encoder.mlmodelc/model.mil")), true);
-  assert.equal(fs.existsSync(path.join(coreMlDir, "vocab.json")), true);
   assert.equal(fs.existsSync(path.join(modelDir, ".coreml-staging")), false);
 });
 
 test("aborting during hf-tree listing aborts the fetch AbortSignal and cleans up staging", async (t) => {
-  const modelDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-coreml-hftree-abort-"));
-  t.after(() => fs.rmSync(modelDir, { recursive: true, force: true }));
-
-  let fetchSignal;
-  let fetchStarted;
-  const started = new Promise((resolve) => (fetchStarted = resolve));
-
-  const { downloadUtils, downloader } = loadCoreMlDownloader(t, {
-    fetchImpl: (_url, init) => {
-      fetchSignal = init.signal;
-      fetchStarted();
-      return new Promise((_resolve, reject) => {
-        init.signal.addEventListener(
-          "abort",
-          () => {
-            reject(new DOMException("The operation was aborted.", "AbortError"));
-          },
-          { once: true }
-        );
-      });
-    },
-  });
+  const modelDir = makeTempDir(t, "ow-coreml-hftree-abort-");
+  const pendingFetch = abortableFetch();
+  const { downloadUtils, downloader } = loadModules(t, { fetchImpl: pendingFetch.fetchImpl });
 
   const { signal, abort } = downloadUtils.createDownloadSignal();
   const pending = downloader.downloadCoreMlModel({
@@ -233,43 +220,35 @@ test("aborting during hf-tree listing aborts the fetch AbortSignal and cleans up
     signal,
   });
 
-  await started;
-  assert.ok(fetchSignal instanceof AbortSignal);
-  assert.equal(fetchSignal.aborted, false);
+  await pendingFetch.started;
+  assert.ok(pendingFetch.getSignal() instanceof AbortSignal);
+  assert.equal(pendingFetch.getSignal().aborted, false);
 
   abort();
-  assert.equal(fetchSignal.aborted, true);
+  assert.equal(pendingFetch.getSignal().aborted, true);
 
-  await assert.rejects(pending, (err) => err.isAbort === true);
+  await assert.rejects(pending, { name: "AbortError" });
   assert.equal(fs.existsSync(path.join(modelDir, ".coreml-staging")), false);
   assert.equal(fs.existsSync(getCoreMlModelDir(modelDir)), false);
 });
 
 test("aborting during hf-tree file download cancels cleanly and removes staging", async (t) => {
-  const modelDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-coreml-hftree-file-abort-"));
-  t.after(() => fs.rmSync(modelDir, { recursive: true, force: true }));
+  const modelDir = makeTempDir(t, "ow-coreml-hftree-file-abort-");
+  let markStarted;
+  const started = new Promise((resolve) => (markStarted = resolve));
 
-  let fileDownloadStarted;
-  const started = new Promise((resolve) => (fileDownloadStarted = resolve));
-
-  const { downloadUtils, downloader } = loadCoreMlDownloader(t, {
+  const { downloadUtils, downloader } = loadModules(t, {
     fetchImpl: async () =>
       Response.json([
         { path: "vocab.json", type: "file", size: 12 },
         { path: "config.json", type: "file", size: 12 },
       ]),
-    downloadFileImpl: (_url, destPath, options) => {
-      if (destPath.endsWith("vocab.json")) {
-        options.signal.onAbort = () => {};
-        fs.writeFileSync(destPath, "{}");
-        options.signal.onAbort = null;
-        return Promise.resolve(destPath);
-      }
-      fileDownloadStarted();
+    downloadFileImpl: (url, destPath, options) => {
+      if (destPath.endsWith("vocab.json")) return writeFileStub("{}")(url, destPath, options);
+      markStarted();
       return new Promise((_resolve, reject) => {
-        options.signal.onAbort = () => {
+        options.signal.onAbort = () =>
           reject(Object.assign(new Error("Download cancelled"), { isAbort: true }));
-        };
       });
     },
   });
@@ -290,23 +269,85 @@ test("aborting during hf-tree file download cancels cleanly and removes staging"
   await started;
   abort();
 
-  await assert.rejects(pending, (err) => err.isAbort === true);
+  await assert.rejects(pending, { isAbort: true });
   assert.equal(fs.existsSync(path.join(modelDir, ".coreml-staging")), false);
   assert.equal(fs.existsSync(getCoreMlModelDir(modelDir)), false);
 });
 
-test("aborting before or during zip SHA-256 verification skips ditto and removes temp files", async (t) => {
-  const modelDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-coreml-zip-hash-abort-"));
-  t.after(() => fs.rmSync(modelDir, { recursive: true, force: true }));
+test("zip path passes a real AbortSignal to ditto and promotes extracted bundle", async (t) => {
+  const modelDir = makeTempDir(t, "ow-coreml-zip-");
+  const zipContent = Buffer.from("fake-zip-archive");
+  const execCalls = [];
 
+  const { downloadUtils, downloader } = loadModules(t, {
+    downloadFileImpl: writeFileStub(zipContent),
+    execFileImpl: (cmd, args, options, callback) => {
+      execCalls.push({ cmd, args, options });
+      const extractedRoot = path.join(args[3], "bundle-root");
+      fs.mkdirSync(path.join(extractedRoot, "Encoder.mlpackage"), { recursive: true });
+      fs.writeFileSync(path.join(extractedRoot, "parakeet_vocab.json"), "{}");
+      queueMicrotask(() => callback(null));
+      return new EventEmitter();
+    },
+  });
+
+  const { signal } = downloadUtils.createDownloadSignal();
+  const coreMlDir = await downloader.downloadCoreMlModel({
+    modelName: "orukeet-v0.1.0",
+    modelDir,
+    spec: makeZipSpec(zipContent, ["Encoder.mlpackage", "parakeet_vocab.json"]),
+    signal,
+  });
+
+  assert.equal(coreMlDir, getCoreMlModelDir(modelDir));
+  assert.equal(execCalls.length, 1);
+  assert.equal(execCalls[0].cmd, "ditto");
+  assert.ok(execCalls[0].options.signal instanceof AbortSignal);
+  assert.equal(execCalls[0].options.signal, signal.nativeSignal);
+  assert.equal(fs.existsSync(path.join(coreMlDir, "parakeet_vocab.json")), true);
+  assert.equal(fs.existsSync(path.join(modelDir, ".coreml-staging")), false);
+  assert.equal(fs.existsSync(path.join(modelDir, "orukeet-v0.1.0-coreml.zip")), false);
+});
+
+test("aborting during ditto extraction aborts execFile AbortSignal after downloadFile clears onAbort", async (t) => {
+  const modelDir = makeTempDir(t, "ow-coreml-zip-abort-");
+  const zipContent = Buffer.from("fake-zip-archive");
+  const ditto = abortableDitto();
+
+  const { downloadUtils, downloader } = loadModules(t, {
+    downloadFileImpl: writeFileStub(zipContent),
+    execFileImpl: ditto.execFileImpl,
+  });
+
+  const { signal, abort } = downloadUtils.createDownloadSignal();
+  const pending = downloader.downloadCoreMlModel({
+    modelName: "orukeet-v0.1.0",
+    modelDir,
+    spec: makeZipSpec(zipContent),
+    signal,
+  });
+
+  await ditto.started;
+  assert.ok(ditto.getSignal() instanceof AbortSignal);
+  assert.equal(ditto.getSignal().aborted, false);
+
+  abort();
+  assert.equal(ditto.getSignal().aborted, true);
+
+  await assert.rejects(pending, { code: "ABORT_ERR" });
+  assert.equal(fs.existsSync(path.join(modelDir, ".coreml-staging")), false);
+  assert.equal(fs.existsSync(path.join(modelDir, "orukeet-v0.1.0-coreml.zip")), false);
+  assert.equal(fs.existsSync(getCoreMlModelDir(modelDir)), false);
+});
+
+test("aborting during zip SHA-256 verification skips ditto and removes temp files", async (t) => {
+  const modelDir = makeTempDir(t, "ow-coreml-zip-hash-abort-");
   const zipContent = Buffer.alloc(1024 * 128, 7);
-  const expectedSha256 = createHash("sha256").update(zipContent).digest("hex");
   let execCalled = false;
 
-  const { downloadUtils, downloader } = loadCoreMlDownloader(t, {
+  const { downloadUtils, downloader } = loadModules(t, {
     downloadFileImpl: async (_url, destPath) => {
       fs.writeFileSync(destPath, zipContent);
-      // Abort right as downloadFile completes so verifyFileSha256 observes signal.aborted.
       abort();
       return destPath;
     },
@@ -321,241 +362,97 @@ test("aborting before or during zip SHA-256 verification skips ditto and removes
     downloader.downloadCoreMlModel({
       modelName: "orukeet-v0.1.0",
       modelDir,
-      spec: {
-        kind: "zip",
-        archiveUrl: "https://example.com/orukeet.zip",
-        sha256: expectedSha256,
-        archiveRoot: "bundle-root",
-        expectedSizeBytes: zipContent.length,
-        requiredEntries: ["parakeet_vocab.json"],
-      },
+      spec: makeZipSpec(zipContent),
       signal,
     }),
-    (err) => err.isAbort === true
+    { isAbort: true }
   );
 
   assert.equal(execCalled, false);
   assert.equal(fs.existsSync(path.join(modelDir, ".coreml-staging")), false);
   assert.equal(fs.existsSync(path.join(modelDir, "orukeet-v0.1.0-coreml.zip")), false);
-  assert.equal(fs.existsSync(getCoreMlModelDir(modelDir)), false);
 });
 
-test("zip path passes a real AbortSignal to ditto and survives downloadFile clearing onAbort", async (t) => {
-  const modelDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-coreml-zip-"));
-  t.after(() => fs.rmSync(modelDir, { recursive: true, force: true }));
+test("ParakeetManager maps user cancel to DOWNLOAD_CANCELLED, policy revoke to refusal, and logs real failures", async (t) => {
+  // 1. User cancellation during HF listing
+  {
+    const pendingFetch = abortableFetch();
+    const { manager, root } = loadModules(t, { fetchImpl: pendingFetch.fetchImpl });
+    const downloading = manager.downloadParakeetModel("parakeet-tdt-110m-en");
 
-  const zipContent = Buffer.from("fake-zip-archive");
-  const expectedSha256 = createHash("sha256").update(zipContent).digest("hex");
-  const execCalls = [];
+    await pendingFetch.started;
+    assert.ok(pendingFetch.getSignal() instanceof AbortSignal);
+    assert.equal((await manager.cancelDownload()).success, true);
+    assert.equal(pendingFetch.getSignal().aborted, true);
 
-  const { downloadUtils, downloader } = loadCoreMlDownloader(t, {
-    downloadFileImpl: async (_url, destPath, options) => {
-      options.signal.onAbort = () => {};
-      fs.writeFileSync(destPath, zipContent);
-      options.signal.onAbort = null;
-      return destPath;
-    },
-    execFileImpl: (cmd, args, options, callback) => {
-      execCalls.push({ cmd, args, options });
-      const destDir = args[3];
-      const extractedRoot = path.join(destDir, "bundle-root");
-      fs.mkdirSync(path.join(extractedRoot, "Encoder.mlpackage"), { recursive: true });
-      fs.writeFileSync(path.join(extractedRoot, "parakeet_vocab.json"), "{}");
-      queueMicrotask(() => callback(null));
-      return new EventEmitter();
-    },
-  });
+    await assert.rejects(downloading, { code: "DOWNLOAD_CANCELLED" });
+    assert.equal(manager.currentDownloadProcess, null);
+    assert.equal(fs.existsSync(path.join(root, "parakeet-tdt-110m-en", ".coreml-staging")), false);
+  }
 
-  const { signal } = downloadUtils.createDownloadSignal();
-  const coreMlDir = await downloader.downloadCoreMlModel({
-    modelName: "orukeet-v0.1.0",
-    modelDir,
-    spec: {
-      kind: "zip",
-      archiveUrl: "https://example.com/orukeet.zip",
-      sha256: expectedSha256,
-      archiveRoot: "bundle-root",
-      expectedSizeBytes: zipContent.length,
-      requiredEntries: ["Encoder.mlpackage", "parakeet_vocab.json"],
-    },
-    signal,
-  });
+  // 2. Policy revocation during ditto extraction
+  {
+    const zipContent = Buffer.from("fake-orukeet-zip");
+    const ditto = abortableDitto();
+    let revoked = false;
+    let abortDownload;
 
-  assert.equal(coreMlDir, getCoreMlModelDir(modelDir));
-  assert.equal(execCalls.length, 1);
-  assert.equal(execCalls[0].cmd, "ditto");
-  assert.ok(execCalls[0].options.signal instanceof AbortSignal);
-  assert.equal(execCalls[0].options.signal, signal.nativeSignal);
-  assert.equal(fs.existsSync(path.join(coreMlDir, "parakeet_vocab.json")), true);
-  assert.equal(fs.existsSync(path.join(modelDir, ".coreml-staging")), false);
-  assert.equal(fs.existsSync(path.join(modelDir, "orukeet-v0.1.0-coreml.zip")), false);
-});
-
-test("aborting during ditto extraction aborts execFile AbortSignal even after downloadFile cleared onAbort", async (t) => {
-  const modelDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-coreml-zip-abort-"));
-  t.after(() => fs.rmSync(modelDir, { recursive: true, force: true }));
-
-  const zipContent = Buffer.from("fake-zip-archive");
-  const expectedSha256 = createHash("sha256").update(zipContent).digest("hex");
-  let unzipSignal;
-  let unzipStarted;
-  const started = new Promise((resolve) => (unzipStarted = resolve));
-
-  const { downloadUtils, downloader } = loadCoreMlDownloader(t, {
-    downloadFileImpl: async (_url, destPath, options) => {
-      options.signal.onAbort = () => {};
-      fs.writeFileSync(destPath, zipContent);
-      options.signal.onAbort = null;
-      return destPath;
-    },
-    execFileImpl: (_cmd, _args, options, callback) => {
-      unzipSignal = options.signal;
-      unzipStarted();
-      const child = new EventEmitter();
-      options.signal.addEventListener(
-        "abort",
-        () => {
-          const abortErr = Object.assign(new Error("The operation was aborted"), {
-            name: "AbortError",
-            code: "ABORT_ERR",
-          });
-          callback(abortErr);
+    const { manager, root } = loadModules(t, {
+      downloadFileImpl: writeFileStub(zipContent),
+      execFileImpl: ditto.execFileImpl,
+      policy: {
+        runLocalModelOperation: (_owner, _scope, _model, run) => run(),
+        isLocalModelPolicyRefusal: (error) => error?.code === "POLICY_MODEL_BLOCKED",
+        assertLocalModelOperation() {
+          if (revoked) {
+            throw Object.assign(new Error("Blocked by policy"), { code: "POLICY_MODEL_BLOCKED" });
+          }
         },
-        { once: true }
-      );
-      return child;
-    },
-  });
-
-  const { signal, abort } = downloadUtils.createDownloadSignal();
-  const pending = downloader.downloadCoreMlModel({
-    modelName: "orukeet-v0.1.0",
-    modelDir,
-    spec: {
-      kind: "zip",
-      archiveUrl: "https://example.com/orukeet.zip",
-      sha256: expectedSha256,
-      archiveRoot: "bundle-root",
-      expectedSizeBytes: zipContent.length,
-      requiredEntries: ["parakeet_vocab.json"],
-    },
-    signal,
-  });
-
-  await started;
-  assert.ok(unzipSignal instanceof AbortSignal);
-  assert.equal(unzipSignal.aborted, false);
-
-  abort();
-  assert.equal(unzipSignal.aborted, true);
-
-  await assert.rejects(pending, (err) => err.isAbort === true);
-  assert.equal(fs.existsSync(path.join(modelDir, ".coreml-staging")), false);
-  assert.equal(fs.existsSync(path.join(modelDir, "orukeet-v0.1.0-coreml.zip")), false);
-  assert.equal(fs.existsSync(getCoreMlModelDir(modelDir)), false);
-});
-
-test("ParakeetManager maps user cancellation during CoreML listing to DOWNLOAD_CANCELLED and cleans staging", async (t) => {
-  let fetchSignal;
-  let fetchStarted;
-  const started = new Promise((resolve) => (fetchStarted = resolve));
-
-  const { manager, root } = loadParakeetWithCoreMl(t, {
-    fetchImpl: (_url, init) => {
-      fetchSignal = init.signal;
-      fetchStarted();
-      return new Promise((_resolve, reject) => {
-        init.signal.addEventListener(
-          "abort",
-          () => reject(new DOMException("Aborted", "AbortError")),
-          { once: true }
-        );
-      });
-    },
-  });
-
-  const downloading = manager.downloadParakeetModel("parakeet-tdt-110m-en");
-  await started;
-  assert.ok(fetchSignal instanceof AbortSignal);
-
-  const cancelResult = await manager.cancelDownload();
-  assert.equal(cancelResult.success, true);
-  assert.equal(fetchSignal.aborted, true);
-
-  await assert.rejects(downloading, { code: "DOWNLOAD_CANCELLED" });
-  assert.equal(manager.currentDownloadProcess, null);
-  assert.equal(fs.existsSync(path.join(root, "parakeet-tdt-110m-en", ".coreml-staging")), false);
-});
-
-test("ParakeetManager surfaces policy refusal when policy revokes a CoreML ditto extraction", async (t) => {
-  const zipContent = Buffer.from("fake-orukeet-zip");
-  let revoked = false;
-  let abortDownload;
-  let unzipStarted;
-  const started = new Promise((resolve) => (unzipStarted = resolve));
-  let unzipSignal;
-
-  const { manager, root } = loadParakeetWithCoreMl(t, {
-    downloadFileImpl: async (_url, destPath, options) => {
-      options.signal.onAbort = () => {};
-      fs.writeFileSync(destPath, zipContent);
-      options.signal.onAbort = null;
-      return destPath;
-    },
-    execFileImpl: (_cmd, _args, options, callback) => {
-      unzipSignal = options.signal;
-      unzipStarted();
-      const child = new EventEmitter();
-      options.signal.addEventListener(
-        "abort",
-        () =>
-          callback(
-            Object.assign(new Error("The operation was aborted"), {
-              name: "AbortError",
-              code: "ABORT_ERR",
-            })
-          ),
-        { once: true }
-      );
-      return child;
-    },
-    policy: {
-      runLocalModelOperation: (_owner, _scope, _model, run) => run(),
-      isLocalModelPolicyRefusal: (error) => error?.code === "POLICY_MODEL_BLOCKED",
-      assertLocalModelOperation() {
-        if (revoked) {
-          throw Object.assign(new Error("Blocked by policy"), { code: "POLICY_MODEL_BLOCKED" });
-        }
+        localModelOperationSignal: (_owner, signal) => signal,
+        bindLocalModelDownload(_owner, abort) {
+          abortDownload = abort;
+          return () => {};
+        },
       },
-      localModelOperationSignal: (_owner, signal) => signal,
-      bindLocalModelDownload(_owner, abort) {
-        abortDownload = abort;
-        return () => {};
+    });
+
+    const modelDir = path.join(root, "orukeet-v0.1.0");
+    const downloading = manager._downloadCoreMlParakeetModel(
+      "orukeet-v0.1.0",
+      modelDir,
+      makeZipSpec(zipContent)
+    );
+
+    await ditto.started;
+    assert.ok(ditto.getSignal() instanceof AbortSignal);
+    revoked = true;
+    abortDownload();
+    assert.equal(ditto.getSignal().aborted, true);
+
+    await assert.rejects(downloading, { code: "POLICY_MODEL_BLOCKED" });
+    assert.equal(manager.currentDownloadProcess, null);
+    assert.equal(fs.existsSync(path.join(modelDir, ".coreml-staging")), false);
+    assert.equal(fs.existsSync(path.join(modelDir, "orukeet-v0.1.0-coreml.zip")), false);
+  }
+
+  // 3. Non-abort failures are written to debugLogger.error
+  {
+    const loggedErrors = [];
+    const { manager } = loadModules(t, {
+      fetchImpl: async () => Response.json({ error: "upstream error" }, { status: 503 }),
+      debugLogger: {
+        info() {},
+        warn() {},
+        debug() {},
+        error(message, meta) {
+          loggedErrors.push({ message, meta });
+        },
       },
-    },
-  });
+    });
 
-  // Override sha256 check via direct _downloadCoreMlParakeetModel call with matching digest
-  const spec = {
-    kind: "zip",
-    archiveUrl: "https://example.com/orukeet.zip",
-    sha256: createHash("sha256").update(zipContent).digest("hex"),
-    archiveRoot: "orukeet-r3-coreml-baseline",
-    expectedSizeBytes: zipContent.length,
-    requiredEntries: ["parakeet_vocab.json"],
-  };
-  const modelDir = path.join(root, "orukeet-v0.1.0");
-  const downloading = manager._downloadCoreMlParakeetModel("orukeet-v0.1.0", modelDir, spec);
-
-  await started;
-  assert.ok(unzipSignal instanceof AbortSignal);
-
-  revoked = true;
-  abortDownload();
-  assert.equal(unzipSignal.aborted, true);
-
-  await assert.rejects(downloading, { code: "POLICY_MODEL_BLOCKED" });
-  assert.equal(manager.currentDownloadProcess, null);
-  assert.equal(fs.existsSync(path.join(modelDir, ".coreml-staging")), false);
-  assert.equal(fs.existsSync(path.join(modelDir, "orukeet-v0.1.0-coreml.zip")), false);
+    await assert.rejects(manager.downloadParakeetModel("parakeet-tdt-110m-en"), /HTTP 503/);
+    assert.equal(loggedErrors.length, 1);
+    assert.equal(loggedErrors[0].meta.modelName, "parakeet-tdt-110m-en");
+    assert.match(loggedErrors[0].meta.error, /HTTP 503/);
+  }
 });

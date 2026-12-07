@@ -399,12 +399,9 @@ function createDownloadSignal() {
   const signal = { aborted: false, onAbort: null, nativeSignal: controller.signal };
   return {
     signal,
-    nativeSignal: controller.signal,
     abort() {
       signal.aborted = true;
-      if (!controller.signal.aborted) {
-        controller.abort();
-      }
+      controller.abort();
       if (typeof signal.onAbort === "function") {
         signal.onAbort();
       }

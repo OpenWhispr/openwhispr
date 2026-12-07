@@ -803,6 +803,11 @@ class ParakeetManager {
           code: "DOWNLOAD_CANCELLED",
         });
       }
+      debugLogger.error("CoreML Parakeet model download failed", {
+        modelName,
+        error: error.message,
+        code: error.code,
+      });
       throw error;
     } finally {
       unbindPolicy();
