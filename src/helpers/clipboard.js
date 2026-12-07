@@ -69,6 +69,11 @@ const RESTORE_DELAYS = {
   linux_kde_wayland: 600,
 };
 
+// A queued Windows paste waits for its predecessor at most this long, then runs
+// anyway. Above today's worst case (~9 s: fast-paste 2 s + nircmd 2 s +
+// PowerShell 5 s timeouts plus paste delays), so it only fires on a real hang.
+const WINDOWS_PASTE_QUEUE_MAX_WAIT_MS = 15000;
+
 function writeClipboardInRenderer(webContents, text) {
   if (!webContents || !webContents.executeJavaScript) {
     return Promise.reject(new Error("Invalid webContents for clipboard write"));
@@ -97,6 +102,11 @@ class ClipboardManager {
     // `_armWindowsRestore`, taken over by `_takePendingRestore`.
     // See `planClipboardSnapshot`.
     this._pendingRestore = null;
+    // Windows only: settles when the latest queued `pasteText` call settles.
+    // Never rejects, so one failed paste cannot block the next.
+    // Each link is `{ started, settled }`: `started` resolves when that paste
+    // begins running, `settled` when it resolves or rejects.
+    this._windowsPasteChain = { started: Promise.resolve(), settled: Promise.resolve() };
 
     process.on("exit", () => {
       if (this._kwinScriptPath) {
@@ -765,7 +775,63 @@ class ClipboardManager {
     }
   }
 
-  async pasteText(text, options = {}) {
+  /**
+   * Paste `text` into the focused app.
+   *
+   * Windows only: pastes run one at a time. Each call starts after the previous
+   * Windows `pasteText` call has SETTLED (resolved or rejected) — never after its
+   * restore timer — so no paste can observe another one mid-write. Each caller
+   * still gets its own result or rejection. Other platforms are not queued.
+   *
+   * The wait is bounded by `WINDOWS_PASTE_QUEUE_MAX_WAIT_MS`, counted from the
+   * moment the predecessor STARTED running (not from when this call was
+   * queued, which would let a third paste overlap a slow-but-settling second
+   * one). A predecessor that never settles delays only the paste right after
+   * it, which then runs anyway; later pastes chain on their own predecessor.
+   */
+  pasteText(text, options = {}) {
+    if (process.platform !== "win32") {
+      return this._pasteTextNow(text, options);
+    }
+    const previous = this._windowsPasteChain;
+    let markStarted;
+    const started = new Promise((resolve) => {
+      markStarted = resolve;
+    });
+    // Neither `previous.started` nor `previous.settled` ever rejects.
+    const turn = previous.started.then(
+      () =>
+        new Promise((resolve) => {
+          const predecessorStartedAt = Date.now();
+          const capTimer = setTimeout(() => {
+            debugLogger.warn(
+              "Windows paste queue: previous paste did not settle",
+              { waitedMs: Date.now() - predecessorStartedAt },
+              "clipboard"
+            );
+            resolve();
+          }, WINDOWS_PASTE_QUEUE_MAX_WAIT_MS);
+          previous.settled.then(() => {
+            clearTimeout(capTimer);
+            resolve();
+          });
+        })
+    );
+    const run = turn.then(() => {
+      markStarted();
+      return this._pasteTextNow(text, options);
+    });
+    this._windowsPasteChain = {
+      started,
+      settled: run.then(
+        () => undefined,
+        () => undefined
+      ),
+    };
+    return run;
+  }
+
+  async _pasteTextNow(text, options = {}) {
     const startTime = Date.now();
     const platform = process.platform;
     let method = "unknown";

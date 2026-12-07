@@ -57,6 +57,9 @@ try {
 // Every ClipboardManager registers one process "exit" listener.
 process.setMaxListeners(100);
 
+// Already loaded (with the stubbed electron) by clipboard.js; this is the cached instance.
+const debugLogger = require("../../src/helpers/debugLogger");
+
 // --- Doubles -----------------------------------------------------------------
 
 const ORIGINAL = "the user's original clipboard";
@@ -162,10 +165,10 @@ async function flush() {
 }
 
 /** Advance mocked time in small steps so chained timers and promises interleave. */
-async function runFor(t, ms) {
+async function runFor(t, ms, stepMs = 5) {
   await flush();
-  for (let elapsed = 0; elapsed < ms; elapsed += 5) {
-    t.mock.timers.tick(5);
+  for (let elapsed = 0; elapsed < ms; elapsed += stepMs) {
+    t.mock.timers.tick(stepMs);
     await flush();
   }
 }
@@ -350,9 +353,11 @@ test("(3f) a superseded paste that fails leaves the newer paste's slot entry alo
   // Spawn order: first fast-paste (fails), second fast-paste (ok), first PowerShell (fails).
   const { mgr } = setup(t, { codes: [1, 0, 1], closeDelayMs: 100 });
 
-  const first = settle(mgr.pasteText(T1));
+  // pasteText serializes win32 pastes (T1e), so this overlap is only reachable
+  // through _pasteTextNow; it keeps the ownership defence in depth covered.
+  const first = settle(mgr._pasteTextNow(T1));
   await flush();
-  const second = settle(mgr.pasteText(T2));
+  const second = settle(mgr._pasteTextNow(T2));
   const secondEntry = mgr._pendingRestore;
   assert.notEqual(secondEntry, null);
 
@@ -471,12 +476,14 @@ test("(4b) arming a superseded reservation arms nothing", async (t) => {
 test("(4c) a paste starting before the previous one arms takes it over; the original comes back once", async (t) => {
   const { mgr, cb } = setup(t);
 
-  const first = settle(mgr.pasteText(T1));
+  // pasteText serializes win32 pastes (T1e), so this overlap is only reachable
+  // through _pasteTextNow; it keeps the ownership defence in depth covered.
+  const first = settle(mgr._pasteTextNow(T1));
   // Let the first write verify, but not its keystroke delay elapse: the first
   // paste is still in flight and has not armed its restore yet.
   await flush();
   assert.equal(cb.state.text, T1);
-  const second = settle(mgr.pasteText(T2));
+  const second = settle(mgr._pasteTextNow(T2));
   await runFor(t, 200);
   assert.equal((await first).ok, true);
   assert.equal((await second).ok, true);
@@ -486,6 +493,244 @@ test("(4c) a paste starting before the previous one arms takes it over; the orig
   assert.equal(cb.state.text, ORIGINAL);
   assert.equal(writesOf(cb, ORIGINAL), 1);
   assert.equal(writesOf(cb, T1), 1, "the first transcript is never written back");
+});
+
+// --- (8) T1e: Windows pastes run one at a time --------------------------------
+
+const clipboardTouches = (cb) => cb.state.textReads + cb.state.formatReads + cb.state.writes.length;
+
+test("(8a) a second win32 paste waits for the first to settle before touching the clipboard", async (t) => {
+  const { mgr, cb, spawn } = setup(t, { closeDelayMs: 300 });
+
+  const first = settle(mgr.pasteText(T1));
+  await flush();
+  const touchesBefore = clipboardTouches(cb);
+  const second = settle(mgr.pasteText(T2));
+
+  await runFor(t, 200); // the first keystroke is still running
+  assert.equal(clipboardTouches(cb), touchesBefore, "no clipboard read/write by the second paste");
+  assert.equal(spawn.calls.length, 1, "only the first paste spawned");
+  assert.equal(spawn.closed, 0);
+
+  await runFor(t, 150); // the first settles; the second starts
+  assert.equal((await first).ok, true);
+  assert.ok(clipboardTouches(cb) > touchesBefore);
+  assert.equal(cb.state.text, T2);
+
+  await runFor(t, 400);
+  const secondOutcome = await second;
+  assert.equal(secondOutcome.ok, true);
+  assert.equal(secondOutcome.value, undefined);
+  assert.equal(spawn.calls.length, 2);
+});
+
+test("(8b) a first paste that rejects does not block the second; each caller gets its own result", async (t) => {
+  // Serialized spawn order: first fast-paste (fails), first PowerShell (fails), second fast-paste (ok).
+  const { mgr, cb, spawn } = setup(t, { codes: [1, 1, 0], closeDelayMs: 50 });
+
+  const first = settle(mgr.pasteText(T1));
+  const second = settle(mgr.pasteText(T2));
+  await runFor(t, 600);
+
+  const firstOutcome = await first;
+  assert.equal(firstOutcome.ok, false);
+  assert.equal(firstOutcome.error.message, FAILED_MESSAGE);
+  const secondOutcome = await second;
+  assert.equal(secondOutcome.ok, true);
+  assert.equal(secondOutcome.value, undefined);
+  assert.equal(spawn.calls.length, 3);
+  assert.equal(cb.state.text, T2);
+});
+
+test("(8c) T1c-B: second paste starts while the first write is still retrying; O is restored once", async (t) => {
+  const { mgr, cb } = setup(t, { closeDelayMs: 50 });
+  let contended = true;
+  cb.state.dropWrite = (text) => {
+    if (text === T1 && contended) {
+      contended = false; // the first attempt does not land; the retry will
+      return true;
+    }
+    return false;
+  };
+
+  const first = settle(mgr.pasteText(T1));
+  await flush();
+  assert.equal(cb.state.text, ORIGINAL, "the first write is still retrying");
+  const second = settle(mgr.pasteText(T2));
+
+  await runFor(t, 400);
+  assert.equal((await first).ok, true);
+  assert.equal((await second).ok, true);
+  assert.equal(cb.state.text, T2);
+
+  await runFor(t, 1500);
+  assert.equal(cb.state.text, ORIGINAL);
+  assert.equal(writesOf(cb, ORIGINAL), 1);
+  assert.equal(writesOf(cb, T1), 2, "T1 is written only by its own two write attempts");
+  assert.equal(writesOf(cb, T2), 1, "T2 is never handed back as the original");
+});
+
+test("(8d) darwin: two overlapping pastes are not queued", async (t) => {
+  const { mgr, spawn } = setup(t, { platform: "darwin", closeDelayMs: 300 });
+  mgr.resolveFastPasteBinary = () => "/fake/macos-fast-paste";
+  mgr.checkAccessibilityPermissions = async () => true;
+
+  const first = settle(mgr.pasteText(T1));
+  await flush();
+  const second = settle(mgr.pasteText(T2));
+  await runFor(t, 200);
+  assert.equal(spawn.closed, 0, "the first paste has not settled");
+  assert.equal(spawn.calls.length, 2, "the second paste already started");
+
+  await runFor(t, 1000);
+  assert.equal((await first).ok, true);
+  assert.equal((await second).ok, true);
+});
+
+const QUEUE_WARNING = "Windows paste queue: previous paste did not settle";
+const queueWarnings = (warn) =>
+  warn.mock.calls.filter((call) => call.arguments[0] === QUEUE_WARNING);
+
+test("(8f) a predecessor that never settles delays the next win32 paste by at most 15 s", async (t) => {
+  const { mgr, cb, spawn } = setup(t);
+  const warn = t.mock.method(debugLogger, "warn", () => {});
+  const realPasteNow = mgr._pasteTextNow.bind(mgr);
+  let started = 0;
+  mgr._pasteTextNow = (text, options) => {
+    started += 1;
+    return started === 1 ? new Promise(() => {}) : realPasteNow(text, options);
+  };
+
+  mgr.pasteText(T1); // hangs forever
+  const second = settle(mgr.pasteText(T2));
+
+  await runFor(t, 14900);
+  assert.equal(started, 1, "the second paste has not started yet");
+  assert.equal(cb.state.writes.length, 0);
+  assert.equal(queueWarnings(warn).length, 0);
+
+  await runFor(t, 200); // past 15000 ms: the cap fires and the second paste runs
+  assert.equal(started, 2);
+  const warnings = queueWarnings(warn);
+  assert.equal(warnings.length, 1);
+  assert.equal(typeof warnings[0].arguments[1].waitedMs, "number");
+  assert.equal(warnings[0].arguments[2], "clipboard");
+
+  await runFor(t, 200);
+  const outcome = await second;
+  assert.equal(outcome.ok, true);
+  assert.equal(outcome.value, undefined);
+  assert.equal(cb.state.text, T2);
+  assert.equal(spawn.calls.length, 1);
+
+  // Only the paste right after the hang pays the wait: the next one chains on
+  // its own (settled) predecessor and starts at once.
+  const third = settle(mgr.pasteText(T1));
+  await runFor(t, 100);
+  assert.equal(started, 3);
+  assert.equal((await third).ok, true);
+  assert.equal(spawn.calls.length, 2);
+  assert.equal(queueWarnings(warn).length, 1);
+});
+
+test("(8g) a predecessor that settles leaves no pending queue timer behind", async (t) => {
+  const { mgr, cb, spawn } = setup(t);
+  const warn = t.mock.method(debugLogger, "warn", () => {});
+
+  const first = settle(mgr.pasteText(T1));
+  const second = settle(mgr.pasteText(T2));
+  await runFor(t, 1500); // both settle and every restore fires
+  assert.equal((await first).ok, true);
+  assert.equal((await second).ok, true);
+  assert.equal(cb.state.text, ORIGINAL);
+
+  const touches = clipboardTouches(cb);
+  t.mock.timers.tick(15000);
+  await flush();
+  assert.equal(clipboardTouches(cb), touches, "no clipboard activity after the queue cap");
+  assert.equal(spawn.calls.length, 2);
+  assert.equal(queueWarnings(warn).length, 0);
+});
+
+/**
+ * Replace `_pasteTextNow` with a double that logs `start<n>` / `end<n>` and
+ * settles 9000 ms after it starts (about today's worst keystroke-fallback
+ * chain). Ids listed in `hang` never settle.
+ */
+function slowPasteDouble(mgr, { hang = [] } = {}) {
+  const log = [];
+  let count = 0;
+  mgr._pasteTextNow = () => {
+    count += 1;
+    const id = count;
+    log.push(`start${id}`);
+    if (hang.includes(id)) return new Promise(() => {});
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        log.push(`end${id}`);
+        resolve();
+      }, 9000);
+    });
+  };
+  return log;
+}
+
+test("(8h) three slow pastes queued together run strictly one after another", async (t) => {
+  const { mgr } = setup(t);
+  const warn = t.mock.method(debugLogger, "warn", () => {});
+  const log = slowPasteDouble(mgr);
+
+  const outcomes = [mgr.pasteText(T1), mgr.pasteText(T2), mgr.pasteText(T1)].map(settle);
+  await runFor(t, 30000, 100);
+
+  assert.deepEqual(log, ["start1", "end1", "start2", "end2", "start3", "end3"]);
+  for (const outcome of await Promise.all(outcomes)) assert.equal(outcome.ok, true);
+  assert.equal(queueWarnings(warn).length, 0);
+});
+
+test("(8i) after a hang, the cap counts from the predecessor's start, not from enqueue", async (t) => {
+  const { mgr } = setup(t);
+  const warn = t.mock.method(debugLogger, "warn", () => {});
+  const log = slowPasteDouble(mgr, { hang: [1] });
+
+  mgr.pasteText(T1); // A: never settles
+  const b = settle(mgr.pasteText(T2)); // B: queued at t0
+  await runFor(t, 1000, 100);
+  const c = settle(mgr.pasteText(T1)); // C: queued at t=1 s
+
+  await runFor(t, 13900, 100); // t = 14.9 s
+  assert.deepEqual(log, ["start1"]);
+
+  await runFor(t, 200, 100); // t = 15.1 s: the cap fires for B only
+  assert.deepEqual(log, ["start1", "start2"]);
+  assert.equal(queueWarnings(warn).length, 1);
+
+  await runFor(t, 8800, 100); // t = 23.9 s: B is still running, C must wait
+  assert.deepEqual(log, ["start1", "start2"]);
+
+  await runFor(t, 10000, 100); // B settles at ~24 s, then C runs to completion
+  assert.deepEqual(log, ["start1", "start2", "end2", "start3", "end3"]);
+  assert.equal((await b).ok, true);
+  assert.equal((await c).ok, true);
+  assert.equal(queueWarnings(warn).length, 1, "C never hit the cap");
+});
+
+test("(8e) linux: two overlapping pastes are not queued", async (t) => {
+  const { mgr } = setup(t, { platform: "linux" });
+  mgr._isWayland = () => false;
+  mgr._readPrimarySelection = () => null;
+  mgr._writePrimarySelection = () => {};
+  const pending = [];
+  mgr.pasteLinux = () => new Promise((resolve) => pending.push(resolve));
+
+  const first = settle(mgr.pasteText(T1));
+  const second = settle(mgr.pasteText(T2));
+  await flush();
+  assert.equal(pending.length, 2, "both pastes reached pasteLinux before either settled");
+
+  pending.forEach((resolve) => resolve("xdotool"));
+  assert.equal((await first).ok, true);
+  assert.equal((await second).ok, true);
 });
 
 // --- (5) NR-1: macOS and Linux never touch the slot ---------------------------

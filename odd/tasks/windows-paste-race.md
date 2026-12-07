@@ -259,6 +259,65 @@ Exactly 5 files across two slices:
         `review_due: false` / `under_budget`; no independent verifier (no high-risk item).
         No native review run. Reviewed boundary stays `e1e52f01`.
 
+- [x] **T1e — serialize Windows pastes** (T1c-B and the documented known limit)
+  - User decision 2026-12-07, verbatim: "Pegados de a uno en Windows, después T2".
+  - Route: delegated writer (context backstop). Files: `src/helpers/clipboard.js`,
+    `test/helpers/clipboardManagerRestore.test.js`.
+  - On win32 only, `pasteText` runs after the previous win32 `pasteText` call has SETTLED
+    (resolved or rejected) — it never waits for the previous paste's restore timer. Shape:
+    move today's body into an internal `_pasteTextNow(text, options)`; keep a
+    `_windowsPasteChain` promise on `ClipboardManager` (initially resolved); `pasteText`
+    on win32 chains `_pasteTextNow` after it and stores a never-rejecting continuation so
+    one failed paste does not block the next; it returns the call's own result or
+    rejection unchanged. On every other platform `pasteText` calls `_pasteTextNow`
+    directly (NR-1: no queueing, no behaviour change).
+  - Every in-flight interleaving T1c-B describes becomes unreachable through `pasteText`.
+    The T1c ownership code (reservation before the write, superseded arming, the
+    `finally`'s "still current" check) stays as defence in depth; tests that exercised it
+    through overlapping `pasteText` calls (4c, 3f) keep exercising it by calling
+    `_pasteTextNow` directly, with a comment saying why.
+  - Tests (public interface): a second win32 `pasteText` started while the first is in
+    flight (deferred spawn) performs no clipboard read/write until the first settles;
+    a first paste that rejects does not block the second, and each caller gets its own
+    result/rejection; the T1c-B sequence (first write contended and retrying when the
+    second paste starts) ends with O restored exactly once; on darwin/linux two
+    overlapping calls are NOT queued.
+  - The `"Windows paste"` record's `totalMs` keeps measuring from the start of the
+    paste itself (queue wait excluded); queue-wait telemetry, if wanted, belongs to T2.
+  - Bounded wait (added 2026-12-07 after the writer flagged that a never-settling paste
+    would block every later paste): a queued paste waits for its predecessor at most
+    `WINDOWS_PASTE_QUEUE_MAX_WAIT_MS = 15000` (above today's worst case of ~9 s: fast-paste
+    2 s + nircmd 2 s + PowerShell 5 s timeouts plus paste delays), then runs anyway and
+    `debugLogger.warn`s that the previous paste did not settle. Only the first paste after
+    a hang pays the wait; later ones chain on their own predecessor. Test: a predecessor
+    that never settles → the next paste starts after 15 s and completes.
+  - Revised after verify (2026-12-07): the 15 s cap counts from the moment the
+    predecessor STARTED running, not from when this paste was queued. Counting from
+    enqueue let a third queued paste start while a slow-but-settling second one was still
+    in flight (A, B, C queued together at ~9 s each → `start1 end1 start2 start3 end2
+    end3`). Test (8h): that sequence must be `start1 end1 start2 end2 start3 end3`.
+    Done (amended into the T1e commit): chain links are `{ started, settled }`; RED 81 /
+    79 / 2 ((8h), (8i) saw `start3` before `end2`) → GREEN 81/81; (8i) covers the hung
+    predecessor with C queued at t=1 s. Mutations: no cap → (8f)+(8i); no
+    `clearTimeout(capTimer)` → (8f)-(8i). `node --test` 209 / 207 / 2 (the `extractArchive`
+    pair); typecheck and i18n:check clean. `waitedMs` now measures from the predecessor's
+    start.
+  - TDD: RED 77 / 72 / 5 ((3f), (4c) `_pasteTextNow is not a function`; (8a), (8b), (8c))
+    → GREEN 77/77; bounded wait RED 79 / 78 / 1 ((8f): second paste never started) →
+    GREEN 79/79. Coverage: (8a) no clipboard I/O or spawn by the second paste until the
+    first settles; (8b) a rejected first paste does not block the second, each caller
+    gets its own outcome; (8c) T1c-B sequence → O restored once; (8d)/(8e) darwin/linux
+    not queued; (8f) hung predecessor → next paste starts after 15 s with one warn, a
+    third paste does not wait; (8g) no stray 15 s timer. (3f)/(4c) now call
+    `_pasteTextNow` directly to keep covering the T1c ownership defence. Mutations still
+    killed: M9 → (3f); superseded-arming guard → (4b); missing `clearTimeout(capTimer)` →
+    (8f)+(8g).
+  - Verification observed: focused 79/79 (parent re-ran); `node --test` 207 / 205 / 2 (the
+    `extractArchive` pair); typecheck and i18n:check clean; verifier module 0 `require(`.
+  - Commit: `fix(clipboard): run Windows pastes one at a time`
+  - [ ] work-unit commit recorded: _pending_
+  - [ ] `gentle-ai review assess` recorded: _pending_
+
 - [ ] **T2 — Slice B: Windows paste telemetry** (TM-1..TM-6)
   - Route: delegated direct (3 files).
   - TDD: RED first in `test/helpers/windowsPasteTelemetry.test.js`.
@@ -399,6 +458,7 @@ matters:
   write verifies) seen from the reservation side. Candidate systemic fix: serialize win32
   `pasteText` calls (each waits for the previous paste to settle, not for its restore),
   which removes every in-flight interleaving instead of adding another case to the planner.
+  → Accepted by the user 2026-12-07 as T1e.
 - **T1c-C — ownership decisions invisible in packaged builds** (SUGGESTION;
   `R4-ownership-decisions-invisible-in-packaged-builds`; `clipboard.js:713-716`). The
   `superseded` / `foreign` / `carry_forward` / released outcomes only reach `safeLog`
