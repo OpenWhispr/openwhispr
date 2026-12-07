@@ -156,8 +156,8 @@ test("a Free workspace's owner gets one Upgrade and the plans priced for everyon
   assert.deepEqual([...new Set(state.summaryReads)], [false]);
 
   assert.match(text(), /FreeLocal dictation, free forever/);
-  assert.match(text(), /Everyone in Acme has Free\./);
-  // Free states no price.
+  // Free states no price and doesn't say who has it.
+  assert.doesNotMatch(text(), /Everyone in Acme/);
   assert.doesNotMatch(text(), /\$0/);
   assert.deepEqual(
     buttons().filter((label) => label === "Upgrade"),
@@ -336,7 +336,7 @@ test("the user's own workspace waits for its own usage, since it may carry a per
 
 test("another workspace shows its own plan while only the meters wait", async (t) => {
   const { text } = await render(t, { workspace: FREE, usage: ELSEWHERE });
-  assert.match(text(), /Everyone in Acme has Free\./);
+  assert.match(text(), /FreeLocal dictation, free forever/);
   assert.doesNotMatch(text(), /words/);
 });
 

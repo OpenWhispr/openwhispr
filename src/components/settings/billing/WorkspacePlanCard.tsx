@@ -302,7 +302,7 @@ export default function WorkspacePlanCard({
 
   const detail = detailLine(card);
   const coverage =
-    card.payer.kind !== "workspace"
+    card.payer.kind !== "workspace" || card.tier === "free"
       ? null
       : t(card.members === 1 ? `${WP}.everyoneJustYou` : `${WP}.everyone`, {
           workspace: workspace.name,
