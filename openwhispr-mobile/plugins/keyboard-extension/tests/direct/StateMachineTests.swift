@@ -8,6 +8,7 @@ final class FakeCapture: DirectCapture {
   var onEnded: ((String) -> Void)?
   var startCount = 0
   var stopCount = 0
+  var resetCount = 0
   var startHook: (() -> Void)?
   private var capturing = false
 
@@ -23,6 +24,11 @@ final class FakeCapture: DirectCapture {
     guard capturing else { return }
     capturing = false
     onEnded?("stopped")
+  }
+
+  func reset() {
+    resetCount += 1
+    stop()
   }
 
   func started() { onStarted?() }
@@ -299,6 +305,8 @@ extension DirectDictationTests {
     machineCapAtFiveMinutes()
     machineEncodeFails()
     machineCaptureEndsByItself()
+    machineCaptureDiesImmediatelyAfterStart()
+    machineCaptureUnavailableExpiresAfterCooldown()
     machineLocalNoSpeech()
     machineCancelWhileRecording()
     machineCancelWhileTranscribing()
@@ -1150,12 +1158,16 @@ extension DirectDictationTests {
   static func machineStartTimeout() {
     let h = Harness()
     defer { h.cleanup() }
+    var logs: [String] = []
+    h.dictation.onCaptureLog = { logs.append($0) }
     h.dictation.start()
     h.scheduler.advance(seconds: 3.01)
     expect(h.state, .failed(.captureUnavailable), "timeout: capture unavailable")
     expect(h.capture.stopCount >= 1, true, "timeout: capture stopped")
+    expect(h.capture.resetCount, 1, "timeout: capture reset")
     expect(h.dictation.isEligible, false, "timeout: path off")
     expect(h.files(), [], "timeout: no record left")
+    expect(logs.first?.contains("start timeout"), true, "timeout: logged")
   }
 
   /// A Bluetooth link can take longer than the built-in mic to start, so a slow start there
@@ -1233,6 +1245,130 @@ extension DirectDictationTests {
     h.capture.ended("interrupted: track-ended")
     expect(h.state, .transcribing, "capture ends: transcribes what it has")
     expect(h.transport.uploads.count, 1, "capture ends: uploaded")
+  }
+
+  /// Capture dying on its own without usable speech (0 ms, < 250 ms, or >= 250 ms of dead/silent
+  /// buffers) is a broken capture session, not user silence: trip the fallback rather than loop on "No speech".
+  static func machineCaptureDiesImmediatelyAfterStart() {
+    do {
+      let h = Harness()
+      defer { h.cleanup() }
+      var logs: [String] = []
+      h.dictation.onCaptureLog = { logs.append($0) }
+      h.dictation.start()
+      h.capture.started()
+      h.capture.ended("interrupted: context-interrupted")
+      expect(h.state, .failed(.captureUnavailable), "immediate death (0 ms): capture unavailable")
+      expect(h.capture.resetCount, 1, "immediate death (0 ms): capture reset")
+      expect(h.dictation.isEligible, false, "immediate death (0 ms): path off for fallback")
+      expect(h.files(), [], "immediate death (0 ms): no record left")
+      expect(h.networkCalls, 0, "immediate death (0 ms): no network")
+      expect(logs.count, 1, "immediate death (0 ms): logged once")
+      expect(logs.first?.contains("context-interrupted"), true, "immediate death (0 ms): reason logged")
+    }
+    do {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.dictation.start()
+      h.capture.started()
+      h.feed(h.silence(seconds: 0.1))
+      h.capture.ended("interrupted: track-ended")
+      expect(h.state, .failed(.captureUnavailable), "immediate death (<250 ms): capture unavailable")
+      expect(h.capture.resetCount, 1, "immediate death (<250 ms): capture reset")
+      expect(h.dictation.isEligible, false, "immediate death (<250 ms): path off for fallback")
+      expect(h.files(), [], "immediate death (<250 ms): no record left")
+    }
+    do {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.dictation.start()
+      h.capture.started()
+      h.feed(h.silence(seconds: 0.5))
+      h.capture.ended("interrupted: track-ended")
+      expect(h.state, .failed(.captureUnavailable), "silent capture death (>=250 ms): capture unavailable")
+      expect(h.capture.resetCount, 1, "silent capture death (>=250 ms): capture reset")
+      expect(h.dictation.isEligible, false, "silent capture death (>=250 ms): path off for fallback")
+      expect(h.files(), [], "silent capture death (>=250 ms): no record left")
+    }
+    do {
+      // Normal stop() echo ("stopped") never emits capture failure logs or resets.
+      let h = Harness()
+      defer { h.cleanup() }
+      var logs: [String] = []
+      h.dictation.onCaptureLog = { logs.append($0) }
+      h.record(seconds: 1)
+      h.dictation.confirm()
+      expect(logs.isEmpty, true, "normal stop: no capture error logged")
+      expect(h.capture.resetCount, 0, "normal stop: capture not reset")
+    }
+  }
+
+  /// A capture-unavailable refusal expires after its cooldown so direct dictation can recover on
+  /// a fresh WKWebView, keeps mic-free operations (held text delivery, loaded Local model) intact,
+  /// and leaves auth/policy/limit refusals sticky until the credential or snapshot changes.
+  static func machineCaptureUnavailableExpiresAfterCooldown() {
+    do {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.dictation.start()
+      h.capture.started()
+      h.capture.ended("interrupted: context-interrupted")
+      expect(h.dictation.isEligible, false, "capture cooldown: off immediately")
+      h.clock.ms += DirectDictation.captureRefusalWindowMs - 1
+      expect(h.dictation.isEligible, false, "capture cooldown: still off before window")
+      h.clock.ms += 1
+      expect(h.dictation.isEligible, true, "capture cooldown: eligible again after window")
+      h.dictation.start()
+      expect(h.state, .starting, "capture cooldown: can start again")
+    }
+    for (status, expected, label) in [
+      (401, DirectFailure.signInAgain, "401 auth"),
+      (403, DirectFailure.setUpInApp, "403 policy"),
+      (429, DirectFailure.limitReached, "429 limit"),
+    ] {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.record(seconds: 1)
+      h.dictation.confirm()
+      h.transport.uploads.first?.complete(status)
+      expect(h.state, .failed(expected), "\(label) refusal: expected failure")
+      expect(h.dictation.isEligible, false, "\(label) refusal: off immediately")
+      h.clock.ms += DirectDictation.captureRefusalWindowMs + 60_000
+      expect(h.dictation.isEligible, false, "\(label) refusal: stays off past capture cooldown")
+    }
+    do {
+      // Local Mode keeps Parakeet loaded across a transient capture cooldown and recovers cleanly.
+      let h = Harness()
+      defer { h.cleanup() }
+      h.useLocal(.parakeetV2)
+      h.dictation.start()
+      h.capture.started()
+      h.capture.ended("interrupted: track-ended")
+      expect(h.state, .failed(.captureUnavailable), "local capture death: capture unavailable")
+      expect(h.dictation.isEligible, false, "local capture death: path off during cooldown")
+      expect(h.transcriber.readyModel, .parakeetV2, "local capture death: model stays loaded")
+      h.clock.ms += DirectDictation.captureRefusalWindowMs
+      expect(h.dictation.isEligible, true, "local capture death: eligible again after cooldown")
+    }
+    do {
+      // Held finished text stays deliverable during a capture cooldown (inserting needs no mic).
+      let h = Harness()
+      defer { h.cleanup() }
+      h.configJSON = DirectDictationTests.assistantConfig
+      h.record(seconds: 1)
+      h.dictation.confirm()
+      h.dictation.keyboardWillDisappear()
+      h.transport.uploads.first?.complete(200, sentText)
+      expect(h.dictation.hasHeldDictation, true, "held text: waiting before assistant failure")
+      h.documentID = UUID()
+      h.dictation.keyboardDidAppear()
+      _ = h.dictation.startAssistant(field: .empty, followUpOf: nil)
+      h.capture.ended("failed: NotAllowedError")
+      expect(h.state, .failed(.captureUnavailable), "held text: assistant capture unavailable")
+      expect(h.dictation.hasHeldDictation, true, "held text: remains offered during capture cooldown")
+      h.dictation.insertHeld()
+      expect(h.texts, ["send it to a@b.co"], "held text: inserts cleanly during capture cooldown")
+    }
   }
 
   static func machineLocalNoSpeech() {

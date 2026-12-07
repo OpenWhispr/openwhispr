@@ -202,7 +202,7 @@ private enum SimHarness {
       peak = max(peak, physFootprintMB())
     }
     sample("starting a dictation capture")
-    capture.stop()
+    capture.reset()
 
     log(String(format: "memory %@: baseline %.1f MB, peak phys_footprint %.1f MB", language.rawValue, baseline, peak))
   }

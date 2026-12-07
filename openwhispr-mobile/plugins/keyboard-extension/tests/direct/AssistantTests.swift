@@ -400,6 +400,38 @@ extension DirectDictationTests {
       expect(a.h.state, .failed(.noSpeech), "assistant empty instruction: no speech")
       expect(a.h.transport.sends.count, 0, "assistant empty instruction: assistant never asked")
     }
+    // Capture dying without usable speech trips fallback instead of flashing "No speech",
+    // while keeping an open session's mic-free Regenerate working during the capture cooldown.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      _ = a.h.dictation.startAssistant(field: .empty, followUpOf: nil)
+      a.h.capture.started()
+      a.h.capture.ended("interrupted: context-interrupted")
+      expect(a.h.state, .failed(.captureUnavailable), "assistant immediate capture death: capture unavailable")
+      expect(a.h.capture.resetCount, 1, "assistant immediate capture death: capture reset")
+      expect(a.h.dictation.canAssist, false, "assistant immediate capture death: path off")
+      expect(a.h.dictation.assistantNeedsSignIn, false, "assistant immediate capture death: not sign-in")
+      expect(a.h.files(), [], "assistant immediate capture death: no record left")
+      a.h.clock.ms += DirectDictation.captureRefusalWindowMs
+      expect(a.h.dictation.canAssist, true, "assistant immediate capture death: recovers after cooldown")
+    }
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("write a hello")
+      a.h.transport.sends.last?.complete(200, stream(["Hi there!"]))
+      let sessionId = a.h.dictation.assistantResult?.sessionId ?? ""
+      _ = a.h.dictation.startAssistant(field: .empty, followUpOf: sessionId)
+      a.h.capture.started()
+      a.h.feed(a.h.silence(seconds: 0.4))
+      a.h.capture.ended("interrupted: track-ended")
+      expect(a.h.state, .failed(.captureUnavailable), "assistant follow-up silent death: capture unavailable")
+      expect(a.h.dictation.assistantResult?.versions, ["Hi there!"], "assistant follow-up silent death: versions kept")
+      let regenFailure = a.h.dictation.regenerateAssistant(sessionId: sessionId)
+      expect(regenFailure, nil, "assistant regenerate: still works during capture cooldown")
+      expect(a.h.state, .writing, "assistant regenerate: enters writing state")
+    }
   }
 
   static func assistantCancelAndDisappear() {

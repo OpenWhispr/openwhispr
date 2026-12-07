@@ -22,6 +22,8 @@ protocol DirectDictationControlling: AnyObject {
   /// One line per on-device model load or transcription (timings and MB, never text). The runtime
   /// also keeps them in `direct-dictations/local-model.log` in the App Group.
   var onLocalModelLog: ((String) -> Void)? { get set }
+  /// One line per unexpected capture end or start timeout, for keyboard diagnostics.
+  var onCaptureLog: ((String) -> Void)? { get set }
   /// The on-device model became ready or stopped being ready (loaded, released, swapped), so
   /// whether the keyboard can dictate this way may have changed. Called on the main thread,
   /// never from inside an eligibility read.
@@ -211,6 +213,11 @@ extension DirectDictationRuntime: DirectDictationControlling {
       localModelLogListener = newValue
       #endif
     }
+  }
+
+  var onCaptureLog: ((String) -> Void)? {
+    get { dictation.onCaptureLog }
+    set { dictation.onCaptureLog = newValue }
   }
 
   var onLocalModelReadyChange: (() -> Void)? {
