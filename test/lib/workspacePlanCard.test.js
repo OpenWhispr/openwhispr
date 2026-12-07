@@ -62,6 +62,7 @@ test("an owner of a Free workspace gets one Upgrade and the plans, with no price
   assert.deepEqual(card, {
     tier: "free",
     payer: { kind: "workspace" },
+    yourPlan: null,
     members: 6,
     bill: null,
     renews: null,
@@ -234,6 +235,7 @@ test("a personal Pro on the user's own workspace shows as billed to them, manage
   assert.deepEqual(stripe, {
     tier: "pro",
     payer: { kind: "personal" },
+    yourPlan: null,
     members: 6,
     bill: null,
     renews: null,
@@ -254,12 +256,54 @@ test("a personal Pro on the user's own workspace shows as billed to them, manage
   assert.deepEqual(store.payer, { kind: "store", store: "app_store" });
   assert.deepEqual(store.actions, [{ kind: "manageInStore", store: "app_store" }]);
 
-  // Another workspace never carries a personal plan.
+  // Another workspace stays Free for everyone; the person's own plan still covers them there.
   const other = workspacePlanCard({
     workspace: workspace(),
-    usage: usage({ isPersonallySubscribed: true, workspaceScope: null }),
+    usage: usage({ plan: "pro", isPersonallySubscribed: true, workspaceScope: null }),
   });
   assert.equal(other.tier, "free");
+  assert.deepEqual(other.yourPlan, { tier: "pro", via: "own" });
+});
+
+test("in another Free workspace the person's own plan is named and managed beside the workspace's actions", () => {
+  const owner = workspacePlanCard({
+    workspace: workspace(),
+    usage: usage({ plan: "business", isPersonallySubscribed: true }),
+  });
+  assert.deepEqual(owner.yourPlan, { tier: "business", via: "own" });
+  assert.deepEqual(owner.actions, [{ kind: "upgrade" }, { kind: "managePersonalBilling" }]);
+
+  const member = workspacePlanCard({
+    workspace: workspace({ role: "member" }),
+    usage: usage({ plan: "pro", storeBilling: { store: "play_store", status: "active" } }),
+  });
+  assert.deepEqual(member.yourPlan, { tier: "pro", via: "own" });
+  assert.deepEqual(member.actions, [
+    { kind: "askOwner", owner: "Maya Rao", email: "maya@acme.co" },
+    { kind: "manageInStore", store: "play_store" },
+  ]);
+});
+
+test("a Free workspace names the best plan another workspace gives the person", () => {
+  const card = workspacePlanCard({
+    workspace: workspace(),
+    usage: usage(),
+    coveredBy: [
+      { name: "Initech", plan: "pro" },
+      { name: "Globex", plan: "business" },
+      { name: "Hooli", plan: "free" },
+    ],
+  });
+  assert.deepEqual(card.yourPlan, { tier: "business", via: "workspace", workspace: "Globex" });
+  assert.deepEqual(card.actions, [{ kind: "upgrade" }]);
+
+  // A paid workspace's own plan is what everyone has, so nothing else is named.
+  const paid = workspacePlanCard({
+    workspace: workspace(PRO),
+    usage: usage(),
+    coveredBy: [{ name: "Globex", plan: "business" }],
+  });
+  assert.equal(paid.yourPlan, null);
 });
 
 test("an API without the workspace scope reads the personal plan from today's usage", () => {

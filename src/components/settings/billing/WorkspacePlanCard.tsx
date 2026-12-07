@@ -22,8 +22,10 @@ import { useBillingSummary } from "../../../hooks/useBillingSummary";
 import { useUsage } from "../../../hooks/useUsage";
 import { useWorkspaceBillingRedirect } from "../../../hooks/useWorkspaceBillingRedirect";
 import { workspaceCan } from "../../../lib/capabilities";
+import { CONTACT_SALES_URL } from "../../../lib/contactSales";
 import { cloudUsageRows } from "../../../lib/personalPlanState";
 import { storeSubscriptionsUrl } from "../../../lib/upsell";
+import { coveringWorkspaces } from "../../../lib/workspaceBilling";
 import {
   billsPerMember,
   workspacePlanCard,
@@ -34,6 +36,7 @@ import {
 } from "../../../lib/workspacePlanCard";
 import { WORKSPACE_PLAN_NAMES } from "../../../lib/workspacePlanState";
 import { WorkspacesService } from "../../../services/WorkspacesService";
+import { useWorkspaceStore } from "../../../stores/workspaceStore";
 import type { Workspace } from "../../../types/electron";
 import { openExternalUrl } from "../../../utils/externalLinks";
 import { formatAmount } from "../../../utils/formatAmount";
@@ -72,6 +75,7 @@ export default function WorkspacePlanCard({
   const { t, i18n } = useTranslation();
   const { toast } = useToast();
   const usage = useUsage();
+  const workspaces = useWorkspaceStore((s) => s.workspaces);
   const askOwner = useAskOwner();
   const personalPortal = useBillingPortal(usage);
   // The bill is read for a paid plan billed per member, whose owner and admins may read it.
@@ -99,7 +103,12 @@ export default function WorkspacePlanCard({
     (!usage.workspaceScope || usage.workspaceScope.workspaceId === workspace.id)
       ? usage
       : null;
-  const card = workspacePlanCard({ workspace, usage: scopedUsage, summary });
+  const coveredBy = scopedUsage
+    ? coveringWorkspaces(scopedUsage.entitledWorkspaceIds, workspaces).filter(
+        (candidate) => candidate.id !== workspace.id
+      )
+    : [];
+  const card = workspacePlanCard({ workspace, usage: scopedUsage, summary, coveredBy });
   const currentPlanTitle = t("settingsPage.billing.personal.blocks.currentPlan");
 
   if (!card) {
@@ -138,6 +147,17 @@ export default function WorkspacePlanCard({
       : WORKSPACE_PLAN_NAMES[card.tier];
   const formatDate = (iso: string): string => formatBillingDate(iso, i18n.language);
 
+  function openLink(url: string): void {
+    openExternalUrl(url, t("settingsPage.account.checkout.couldNotOpenDescription")).catch(
+      (error: unknown) =>
+        toast({
+          title: t("common.error"),
+          description: error instanceof Error ? error.message : t("common.unknownError"),
+          variant: "destructive",
+        })
+    );
+  }
+
   function runAction(action: PlanCardAction): void {
     switch (action.kind) {
       case "upgrade":
@@ -160,16 +180,7 @@ export default function WorkspacePlanCard({
         void personalPortal.openBillingPortal();
         return;
       case "manageInStore":
-        openExternalUrl(
-          storeSubscriptionsUrl(action.store),
-          t("settingsPage.account.checkout.couldNotOpenDescription")
-        ).catch((error: unknown) =>
-          toast({
-            title: t("common.error"),
-            description: error instanceof Error ? error.message : t("common.unknownError"),
-            variant: "destructive",
-          })
-        );
+        openLink(storeSubscriptionsUrl(action.store));
         return;
     }
   }
@@ -301,13 +312,22 @@ export default function WorkspacePlanCard({
   }
 
   const detail = detailLine(card);
+  const { yourPlan } = card;
+  // Who has the plan: everyone in a paid workspace, or the person, covered from elsewhere.
   const coverage =
-    card.payer.kind !== "workspace" || card.tier === "free"
-      ? null
-      : t(card.members === 1 ? `${WP}.everyoneJustYou` : `${WP}.everyone`, {
+    card.payer.kind === "workspace" && card.tier !== "free"
+      ? t(card.members === 1 ? `${WP}.everyoneJustYou` : `${WP}.everyone`, {
           workspace: workspace.name,
           plan: planName,
-        });
+        })
+      : yourPlan?.via === "own"
+        ? t(`${WP}.yourPlan.own`, { plan: WORKSPACE_PLAN_NAMES[yourPlan.tier] })
+        : yourPlan?.via === "workspace"
+          ? t(`${WP}.yourPlan.workspace`, {
+              plan: WORKSPACE_PLAN_NAMES[yourPlan.tier],
+              workspace: yourPlan.workspace,
+            })
+          : null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -364,16 +384,18 @@ export default function WorkspacePlanCard({
       {card.showPlans && (
         <PlansGrid
           isSignedIn
-          cards={["pro", "business"]}
           pro={{ kind: "none" }}
           business={{ kind: "none" }}
           businessDowngrade={null}
           onBusinessAction={noop}
-          enterprise={{ action: { kind: "none" }, manage: null, entitled: false }}
-          onEnterprise={noop}
+          enterprise={{
+            action: { kind: "contactSales", ownerName: null },
+            manage: null,
+            entitled: false,
+          }}
+          onEnterprise={() => openLink(CONTACT_SALES_URL)}
           yearly={yearly}
           onYearlyChange={onYearlyChange}
-          columns={2}
           members={{ workspace: workspace.name, count: Math.max(1, card.members ?? 1) }}
         />
       )}

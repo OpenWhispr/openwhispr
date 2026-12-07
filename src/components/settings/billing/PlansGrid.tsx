@@ -2,19 +2,24 @@ import type { ComponentType, ReactElement, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import {
+  Archive,
   AudioLines,
-  Brain,
+  BarChart3,
+  Blocks,
+  BookOpen,
   Building2,
+  Cloud,
   Code2,
-  Key,
-  Link2,
+  Cpu,
+  KeyRound,
   Mail,
   MessageCircle,
-  MessageSquare,
-  MonitorSmartphone,
+  ScrollText,
+  Server,
   Shield,
   ShieldCheck,
   Sliders,
+  UserSettings,
   Users,
   Video,
   Zap,
@@ -90,29 +95,36 @@ interface Feature {
 const PLANS = "settingsPage.billing.plans";
 const PRICING = "settingsPage.account.pricing";
 
-// Only limits the product enforces: cloud dictation, and the meeting hours the API meters per UTC month.
+// The pricing page's plan ladder: sync, AI chat, the iPhone app and the assistant are free, so
+// the paid plans list what they add. The allowances are the limits the API meters.
 const PRO_FEATURES: Feature[] = [
   { icon: AudioLines, key: `${PLANS}.pro.features.unlimitedCloud` },
   { icon: Video, key: `${PLANS}.pro.features.meetingHours` },
-  { icon: MonitorSmartphone, key: `${PLANS}.pro.features.syncDevices` },
-  { icon: Link2, key: `${PLANS}.pro.features.publicLinks` },
+  { icon: Blocks, key: `${PLANS}.pro.features.connectors` },
   { icon: Code2, key: `${PLANS}.pro.features.apiMcp` },
-  { icon: MonitorSmartphone, key: `${PLANS}.pro.features.mobileApp` },
+  { icon: Mail, key: `${PLANS}.pro.features.emailSupport` },
 ];
 
 const BUSINESS_FEATURES: Feature[] = [
   { icon: Video, key: `${PLANS}.business.features.unlimitedMeetings` },
-  { icon: Users, key: `${PLANS}.business.features.workspaceRoles` },
-  { icon: Brain, key: `${PLANS}.business.features.assistantMode` },
-  { icon: MessageSquare, key: `${PLANS}.business.features.chatOverData` },
+  { icon: Cloud, key: `${PLANS}.business.features.salesforce` },
+  { icon: Code2, key: `${PLANS}.business.features.workspaceApi` },
+  { icon: BookOpen, key: `${PLANS}.business.features.sharedDictionary` },
+  { icon: Users, key: `${PLANS}.business.features.groupsPolicies` },
+  { icon: ShieldCheck, key: `${PLANS}.business.features.hipaaBaa` },
   { icon: MessageCircle, key: `${PLANS}.business.features.prioritySupport` },
 ];
 
 const ENTERPRISE_FEATURES: Feature[] = [
-  { icon: Key, key: `${PLANS}.enterprise.features.managedCredits` },
-  { icon: ShieldCheck, key: `${PLANS}.enterprise.features.ssoCompliance` },
+  { icon: KeyRound, key: `${PLANS}.enterprise.features.ssoScim` },
+  { icon: ScrollText, key: `${PLANS}.enterprise.features.auditMdm` },
+  { icon: ShieldCheck, key: `${PLANS}.enterprise.features.orgHipaa` },
   { icon: Sliders, key: `${PLANS}.enterprise.features.adminControls` },
-  { icon: MessageCircle, key: `${PLANS}.enterprise.features.dedicatedSupport` },
+  { icon: Cpu, key: `${PLANS}.enterprise.features.modelControls` },
+  { icon: Server, key: `${PLANS}.enterprise.features.hostedModels` },
+  { icon: Archive, key: `${PLANS}.enterprise.features.retention` },
+  { icon: BarChart3, key: `${PLANS}.enterprise.features.analyticsSupport` },
+  { icon: UserSettings, key: `${PLANS}.enterprise.features.freeAdminSeats` },
 ];
 
 const ALL_CARDS: PlanCardId[] = ["pro", "business", "enterprise"];
@@ -409,7 +421,7 @@ export function PlansGrid({
             plan="enterprise"
             icon={Shield}
             name={t(`${PRICING}.enterprise.name`)}
-            price={t(`${PRICING}.enterprise.price`)}
+            price={planPriceLine(t, "enterprise", yearly, Boolean(members))}
             actions={enterpriseActions}
             includes={t(`${PLANS}.enterprise.includes`)}
             features={ENTERPRISE_FEATURES}

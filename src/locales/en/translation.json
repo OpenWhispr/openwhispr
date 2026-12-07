@@ -2539,7 +2539,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "Custom",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "Contact Sales",
           "upgradeCta": "Upgrade to Enterprise",
           "askOwner": "Ask {{name}} to upgrade your workspace."
@@ -3317,30 +3318,36 @@
           "includes": "Everything in Free, plus",
           "features": {
             "unlimitedCloud": "Unlimited cloud dictation",
-            "meetingHours": "20 cloud meeting hours a month",
-            "syncDevices": "Sync across devices",
-            "publicLinks": "Public links for notes",
-            "apiMcp": "Personal API and MCP access",
-            "mobileApp": "Mobile app"
+            "meetingHours": "20 hours of cloud meeting transcription a month",
+            "connectors": "Connectors for Gmail, Slack, Linear and GitHub",
+            "apiMcp": "Personal API, MCP and the remote CLI",
+            "emailSupport": "Email support"
           }
         },
         "business": {
           "includes": "Everything in Pro, plus",
           "features": {
             "unlimitedMeetings": "Unlimited cloud meeting transcription",
-            "workspaceRoles": "Workspace roles and members",
-            "assistantMode": "Assistant mode",
-            "chatOverData": "Chat over your data",
+            "salesforce": "Salesforce integration",
+            "workspaceApi": "Workspace API access",
+            "sharedDictionary": "Shared dictionary and snippets",
+            "groupsPolicies": "Groups and workspace policies",
+            "hipaaBaa": "HIPAA with a signed BAA for your workspace",
             "prioritySupport": "Priority support"
           }
         },
         "enterprise": {
           "includes": "Everything in Business, plus",
           "features": {
-            "managedCredits": "Managed API credits",
-            "ssoCompliance": "SSO and compliance",
-            "adminControls": "Admin controls and policies",
-            "dedicatedSupport": "Dedicated support"
+            "ssoScim": "SSO and SCIM provisioning",
+            "auditMdm": "Audit logs and managed deployment (MDM)",
+            "orgHipaa": "Org-wide HIPAA with a signed BAA",
+            "adminControls": "Admin controls for sharing and API access",
+            "modelControls": "Model controls, including local-only",
+            "hostedModels": "Hosted models on Azure, Bedrock or Vertex",
+            "retention": "Org-wide retention and auto-deletion",
+            "analyticsSupport": "Usage analytics and dedicated support",
+            "freeAdminSeats": "Free IT admin seats"
           }
         },
         "pricePerMember": "{{price}} / member / month",
@@ -3595,6 +3602,10 @@
         },
         "everyone": "Everyone in {{workspace}} has {{plan}}.",
         "everyoneJustYou": "Everyone in {{workspace}} has {{plan}}. Right now that's just you.",
+        "yourPlan": {
+          "own": "You have {{plan}} on your own plan.",
+          "workspace": "You have {{plan}} through {{workspace}}."
+        },
         "billedToYou": "Billed to you",
         "billedByAppStore": "Billed to you through the App Store",
         "billedByPlayStore": "Billed to you through Google Play",

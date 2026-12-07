@@ -1784,7 +1784,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "カスタム",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "営業に問い合わせる",
           "upgradeCta": "Enterpriseにアップグレード",
           "askOwner": "{{name}}さんにワークスペースのアップグレードを依頼してください。"
@@ -3223,30 +3224,36 @@
           "includes": "Free の全機能に加えて",
           "features": {
             "unlimitedCloud": "クラウドディクテーション無制限",
-            "meetingHours": "クラウド会議 月20時間",
-            "syncDevices": "デバイス間の同期",
-            "publicLinks": "ノートの公開リンク",
-            "apiMcp": "個人 API と MCP アクセス",
-            "mobileApp": "モバイルアプリ"
+            "meetingHours": "クラウド会議文字起こし 月20時間",
+            "connectors": "Gmail・Slack・Linear・GitHub のコネクタ",
+            "apiMcp": "個人 API、MCP、リモート CLI",
+            "emailSupport": "メールサポート"
           }
         },
         "business": {
           "includes": "Pro の全機能に加えて",
           "features": {
             "unlimitedMeetings": "クラウド会議文字起こし無制限",
-            "workspaceRoles": "ワークスペースのロールとメンバー",
-            "assistantMode": "アシスタントモード",
-            "chatOverData": "データと対話",
+            "salesforce": "Salesforce 連携",
+            "workspaceApi": "ワークスペース API アクセス",
+            "sharedDictionary": "共有辞書とスニペット",
+            "groupsPolicies": "グループとワークスペースのポリシー",
+            "hipaaBaa": "ワークスペース単位の署名済み BAA による HIPAA 対応",
             "prioritySupport": "優先サポート"
           }
         },
         "enterprise": {
           "includes": "Business の全機能に加えて",
           "features": {
-            "managedCredits": "管理された API クレジット",
-            "ssoCompliance": "SSO とコンプライアンス",
-            "adminControls": "管理者コントロールとポリシー",
-            "dedicatedSupport": "専任サポート"
+            "ssoScim": "SSO と SCIM プロビジョニング",
+            "auditMdm": "監査ログと管理配布（MDM）",
+            "orgHipaa": "組織全体の署名済み BAA による HIPAA 対応",
+            "adminControls": "共有と API アクセスの管理者コントロール",
+            "modelControls": "モデルの管理（ローカル限定を含む）",
+            "hostedModels": "Azure・Bedrock・Vertex 上のホスト型モデル",
+            "retention": "組織全体の保持期間と自動削除",
+            "analyticsSupport": "利用状況の分析と専任サポート",
+            "freeAdminSeats": "IT 管理者の無料シート"
           }
         },
         "pricePerMember": "{{price}} / メンバー / 月",
@@ -3501,6 +3508,10 @@
         },
         "everyone": "{{workspace}} の全員が {{plan}} を利用できます。",
         "everyoneJustYou": "{{workspace}} の全員が {{plan}} を利用できます。今のところメンバーはあなただけです。",
+        "yourPlan": {
+          "own": "ご自身のプランで {{plan}} をご利用中です。",
+          "workspace": "{{workspace}} を通じて {{plan}} をご利用中です。"
+        },
         "billedToYou": "あなたに請求されます",
         "billedByAppStore": "App Store を通じてあなたに請求されます",
         "billedByPlayStore": "Google Play を通じてあなたに請求されます",

@@ -26,22 +26,27 @@ const enterprise = (overrides = {}) => ({
 
 const ICONS = [
   "Loader2",
-  "Zap",
-  "Building2",
-  "Shield",
+  "Archive",
   "AudioLines",
-  "MonitorSmartphone",
-  "Link2",
+  "BarChart3",
+  "Blocks",
+  "BookOpen",
+  "Building2",
+  "Cloud",
   "Code2",
-  "Users",
-  "Brain",
-  "MessageSquare",
+  "Cpu",
+  "KeyRound",
+  "Mail",
   "MessageCircle",
-  "Key",
+  "ScrollText",
+  "Server",
+  "Shield",
   "ShieldCheck",
   "Sliders",
-  "Mail",
+  "UserSettings",
+  "Users",
   "Video",
+  "Zap",
 ];
 
 async function setup(t) {
@@ -657,7 +662,7 @@ test("Pro states its 20 cloud meeting hours and Business unlimited meetings, the
     assert.equal(card(container, "pro").textContent.includes(proHours), true);
     assert.equal(card(container, "business").textContent.includes(businessMeetings), true);
   }
-  assert.equal(resolve(en, proHours), "20 cloud meeting hours a month");
+  assert.equal(resolve(en, proHours), "20 hours of cloud meeting transcription a month");
   assert.match(resolve(de, proHours), /20 Stunden/);
 });
 

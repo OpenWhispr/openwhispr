@@ -4,7 +4,7 @@ const React = require("react");
 const { createRendererServer, installHappyDom } = require("../lib/rendererTestHarness");
 
 // Plan & Billing for one plan per workspace, rendered with the English strings.
-async function render(t, { workspace, usage = USAGE, summary } = {}) {
+async function render(t, { workspace, usage = USAGE, summary, workspaces = [] } = {}) {
   const cleanup = [];
   const context = { after: (callback) => cleanup.push(callback) };
   t.after(async () => {
@@ -14,6 +14,7 @@ async function render(t, { workspace, usage = USAGE, summary } = {}) {
   const state = {
     usage,
     summary,
+    workspaces,
     portals: [],
     opened: [],
     personalPortals: 0,
@@ -60,7 +61,8 @@ async function render(t, { workspace, usage = USAGE, summary } = {}) {
       "/lib/auth": "export const openAdminConsole = async () => {};",
       "/services/cloudApi": "export class CloudApiError extends Error {}",
       "/stores/workspaceStore": `
-        export const useWorkspaceStore = () => null;
+        export const useWorkspaceStore = (selector) =>
+          selector({ workspaces: globalThis.__planCardTest.workspaces });
         useWorkspaceStore.getState = () => ({ refresh: async () => {} });
       `,
       "/services/WorkspacesService": `export const WorkspacesService = {
@@ -121,6 +123,7 @@ const USAGE = {
   limit: 2000,
   wordsRemaining: 760,
   storeBilling: null,
+  entitledWorkspaceIds: [],
   meeting: { usedSeconds: 7200, limitSeconds: 18000, resetAt: "2027-01-01T00:00:00.000Z" },
   workspaceScope: { workspaceId: "w1", plan: "free", source: "none" },
 };
@@ -169,9 +172,54 @@ test("a Free workspace's owner gets one Upgrade and the plans priced for everyon
   assert.match(text(), /For Acme: \$80\.00 a month/);
   assert.match(text(), /1,240 \/ 2,000 words/);
   assert.match(text(), /2 \/ 5 hours/);
+  // Enterprise is sold by sales, at its list price per member and with no workspace total.
+  assert.match(text(), /\$20 \/ member \/ month, billed yearly/);
+  assert.doesNotMatch(text(), /For Acme: \$120/);
 
   await click("Upgrade");
   assert.deepEqual(state.upgrades, ["plansBilling"]);
+  await click("Contact Sales");
+  assert.deepEqual(state.opened, ["https://openwhispr.com/contact-sales"]);
+});
+
+test("someone with their own Pro sees it covers them in another Free workspace", async (t) => {
+  const { state, buttons, click, text } = await render(t, {
+    workspace: FREE,
+    usage: {
+      ...USAGE,
+      plan: "pro",
+      isSubscribed: true,
+      isPersonallySubscribed: true,
+      limit: -1,
+      wordsRemaining: -1,
+    },
+  });
+
+  assert.match(text(), /FreeLocal dictation, free forever/);
+  assert.match(text(), /You have Pro on your own plan\./);
+  // The workspace can still be upgraded for everyone; the person's own plan is managed beside it.
+  assert.deepEqual(
+    buttons().filter((label) => label === "Upgrade" || label === "Manage billing"),
+    ["Upgrade", "Manage billing"]
+  );
+  await click("Manage billing");
+  assert.equal(state.personalPortals, 1);
+});
+
+test("a plan from another workspace says which workspace covers the person", async (t) => {
+  const { text } = await render(t, {
+    workspace: FREE,
+    usage: {
+      ...USAGE,
+      isSubscribed: true,
+      limit: -1,
+      wordsRemaining: -1,
+      entitledWorkspaceIds: ["w2"],
+    },
+    workspaces: [{ id: "w2", name: "Globex", plan: "business" }],
+  });
+
+  assert.match(text(), /You have Business through Globex\./);
 });
 
 test("a member of a Free workspace asks whoever manages billing, and sees no plans", async (t) => {

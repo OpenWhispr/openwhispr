@@ -2545,7 +2545,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "Sur devis",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "Contacter les ventes",
           "upgradeCta": "Passer à Enterprise",
           "askOwner": "Demandez à {{name}} de mettre à niveau votre espace de travail."
@@ -3324,30 +3325,36 @@
           "includes": "Tout ce que propose Free, plus",
           "features": {
             "unlimitedCloud": "Dictée cloud illimitée",
-            "meetingHours": "20 heures de réunions cloud par mois",
-            "syncDevices": "Synchronisation entre appareils",
-            "publicLinks": "Liens publics pour les notes",
-            "apiMcp": "Accès personnel à l'API et au MCP",
-            "mobileApp": "Application mobile"
+            "meetingHours": "20 heures de transcription cloud des réunions par mois",
+            "connectors": "Connecteurs pour Gmail, Slack, Linear et GitHub",
+            "apiMcp": "API personnelle, MCP et CLI à distance",
+            "emailSupport": "Support par e-mail"
           }
         },
         "business": {
           "includes": "Tout ce que propose Pro, plus",
           "features": {
             "unlimitedMeetings": "Transcription cloud des réunions illimitée",
-            "workspaceRoles": "Rôles et membres de l'espace de travail",
-            "assistantMode": "Mode assistant",
-            "chatOverData": "Discutez avec vos données",
+            "salesforce": "Intégration Salesforce",
+            "workspaceApi": "Accès à l'API de l'espace de travail",
+            "sharedDictionary": "Dictionnaire et extraits partagés",
+            "groupsPolicies": "Groupes et règles de l'espace de travail",
+            "hipaaBaa": "HIPAA avec un BAA signé pour votre espace de travail",
             "prioritySupport": "Support prioritaire"
           }
         },
         "enterprise": {
           "includes": "Tout ce que propose Business, plus",
           "features": {
-            "managedCredits": "Crédits API gérés",
-            "ssoCompliance": "SSO et conformité",
-            "adminControls": "Contrôles et règles d'administration",
-            "dedicatedSupport": "Support dédié"
+            "ssoScim": "SSO et provisionnement SCIM",
+            "auditMdm": "Journaux d'audit et déploiement géré (MDM)",
+            "orgHipaa": "HIPAA pour toute l'organisation avec un BAA signé",
+            "adminControls": "Contrôles d'administration du partage et de l'accès à l'API",
+            "modelControls": "Contrôle des modèles, y compris en local uniquement",
+            "hostedModels": "Modèles hébergés sur Azure, Bedrock ou Vertex",
+            "retention": "Conservation et suppression automatique pour toute l'organisation",
+            "analyticsSupport": "Statistiques d'utilisation et support dédié",
+            "freeAdminSeats": "Places gratuites pour les administrateurs informatiques"
           }
         },
         "pricePerMember": "{{price}} / membre / mois",
@@ -3602,6 +3609,10 @@
         },
         "everyone": "Tout le monde dans {{workspace}} a {{plan}}.",
         "everyoneJustYou": "Tout le monde dans {{workspace}} a {{plan}}. Pour l’instant, il n’y a que vous.",
+        "yourPlan": {
+          "own": "Vous avez {{plan}} avec votre propre forfait.",
+          "workspace": "Vous avez {{plan}} grâce à {{workspace}}."
+        },
         "billedToYou": "Facturé à votre nom",
         "billedByAppStore": "Facturé à votre nom via l’App Store",
         "billedByPlayStore": "Facturé à votre nom via Google Play",

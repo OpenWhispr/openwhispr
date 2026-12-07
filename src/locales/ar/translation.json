@@ -5461,7 +5461,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "مخصص",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "اتصل بالمبيعات",
           "upgradeCta": "الترقية إلى Enterprise",
           "askOwner": "اطلب من {{name}} ترقية مساحة العمل الخاصة بك."
@@ -6269,30 +6270,36 @@
           "includes": "كل ما في Free، بالإضافة إلى",
           "features": {
             "unlimitedCloud": "إملاء سحابي غير محدود",
-            "meetingHours": "20 ساعة من الاجتماعات السحابية شهريًا",
-            "syncDevices": "مزامنة عبر الأجهزة",
-            "publicLinks": "روابط عامة للملاحظات",
-            "apiMcp": "وصول شخصي إلى API وMCP",
-            "mobileApp": "تطبيق الجوال"
+            "meetingHours": "20 ساعة من تفريغ الاجتماعات السحابي شهريًا",
+            "connectors": "موصلات لـ Gmail وSlack وLinear وGitHub",
+            "apiMcp": "API شخصية وMCP وواجهة CLI عن بُعد",
+            "emailSupport": "دعم عبر البريد الإلكتروني"
           }
         },
         "business": {
           "includes": "كل ما في Pro، بالإضافة إلى",
           "features": {
             "unlimitedMeetings": "تفريغ سحابي غير محدود للاجتماعات",
-            "workspaceRoles": "أدوار مساحة العمل وأعضاؤها",
-            "assistantMode": "وضع المساعد",
-            "chatOverData": "الدردشة حول بياناتك",
+            "salesforce": "التكامل مع Salesforce",
+            "workspaceApi": "وصول إلى API مساحة العمل",
+            "sharedDictionary": "قاموس ومقتطفات مشتركة",
+            "groupsPolicies": "المجموعات وسياسات مساحة العمل",
+            "hipaaBaa": "HIPAA مع اتفاقية BAA موقّعة لمساحة عملك",
             "prioritySupport": "دعم ذو أولوية"
           }
         },
         "enterprise": {
           "includes": "كل ما في Business، بالإضافة إلى",
           "features": {
-            "managedCredits": "أرصدة API مُدارة",
-            "ssoCompliance": "SSO والامتثال",
-            "adminControls": "عناصر تحكم وسياسات المسؤول",
-            "dedicatedSupport": "دعم مخصص"
+            "ssoScim": "SSO وتوفير المستخدمين عبر SCIM",
+            "auditMdm": "سجلات التدقيق والنشر المُدار (MDM)",
+            "orgHipaa": "HIPAA على مستوى المؤسسة مع اتفاقية BAA موقّعة",
+            "adminControls": "عناصر تحكم المسؤول في المشاركة والوصول إلى API",
+            "modelControls": "التحكم في النماذج، بما في ذلك المحلية فقط",
+            "hostedModels": "نماذج مستضافة على Azure أو Bedrock أو Vertex",
+            "retention": "الاحتفاظ والحذف التلقائي على مستوى المؤسسة",
+            "analyticsSupport": "تحليلات الاستخدام ودعم مخصص",
+            "freeAdminSeats": "مقاعد مجانية لمسؤولي تقنية المعلومات"
           }
         },
         "pricePerMember": "{{price}} / عضو / شهر",
@@ -6563,6 +6570,10 @@
         },
         "everyone": "كل من في {{workspace}} لديه {{plan}}.",
         "everyoneJustYou": "كل من في {{workspace}} لديه {{plan}}. حاليًا أنت فقط.",
+        "yourPlan": {
+          "own": "لديك {{plan}} من خلال خطتك الخاصة.",
+          "workspace": "لديك {{plan}} من خلال {{workspace}}."
+        },
         "billedToYou": "تُحتسب الفاتورة عليك",
         "billedByAppStore": "تُحتسب الفاتورة عليك عبر App Store",
         "billedByPlayStore": "تُحتسب الفاتورة عليك عبر Google Play",

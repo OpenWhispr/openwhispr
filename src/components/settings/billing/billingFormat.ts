@@ -14,12 +14,13 @@ export const PLAN_PRICE_CENTS = {
 } as const;
 
 /**
- * A plan's price line, yearly as the monthly equivalent. Pro is per month and Business per seat,
- * or both per member where a workspace buys one plan for everyone (`perMember`).
+ * A plan's price line, yearly as the monthly equivalent. Pro is per month, Business and
+ * Enterprise per seat, or all per member where a workspace buys one plan for everyone
+ * (`perMember`). Enterprise's is the list price; sales sets the contract.
  */
 export function planPriceLine(
   t: TFunction,
-  plan: "pro" | "business",
+  plan: "pro" | "business" | "enterprise",
   yearly: boolean,
   perMember = false
 ): string {

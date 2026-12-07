@@ -1804,7 +1804,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "Индивидуально",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "Связаться с отделом продаж",
           "upgradeCta": "Перейти на Enterprise",
           "askOwner": "Попросите {{name}} обновить план вашего рабочего пространства."
@@ -3313,30 +3314,36 @@
           "includes": "Всё из Free, а также",
           "features": {
             "unlimitedCloud": "Безлимитная облачная диктовка",
-            "meetingHours": "20 часов облачных встреч в месяц",
-            "syncDevices": "Синхронизация между устройствами",
-            "publicLinks": "Публичные ссылки на заметки",
-            "apiMcp": "Персональный доступ к API и MCP",
-            "mobileApp": "Мобильное приложение"
+            "meetingHours": "20 часов облачной транскрипции встреч в месяц",
+            "connectors": "Коннекторы для Gmail, Slack, Linear и GitHub",
+            "apiMcp": "Персональный API, MCP и удалённый CLI",
+            "emailSupport": "Поддержка по электронной почте"
           }
         },
         "business": {
           "includes": "Всё из Pro, а также",
           "features": {
             "unlimitedMeetings": "Безлимитная облачная транскрипция встреч",
-            "workspaceRoles": "Роли и участники рабочего пространства",
-            "assistantMode": "Режим помощника",
-            "chatOverData": "Чат с вашими данными",
+            "salesforce": "Интеграция с Salesforce",
+            "workspaceApi": "Доступ к API рабочего пространства",
+            "sharedDictionary": "Общий словарь и сниппеты",
+            "groupsPolicies": "Группы и политики рабочего пространства",
+            "hipaaBaa": "HIPAA с подписанным BAA для вашего рабочего пространства",
             "prioritySupport": "Приоритетная поддержка"
           }
         },
         "enterprise": {
           "includes": "Всё из Business, а также",
           "features": {
-            "managedCredits": "Управляемые кредиты API",
-            "ssoCompliance": "SSO и соответствие требованиям",
-            "adminControls": "Административный контроль и политики",
-            "dedicatedSupport": "Выделенная поддержка"
+            "ssoScim": "SSO и подготовка пользователей через SCIM",
+            "auditMdm": "Журналы аудита и управляемое развёртывание (MDM)",
+            "orgHipaa": "HIPAA для всей организации с подписанным BAA",
+            "adminControls": "Административный контроль общего доступа и доступа к API",
+            "modelControls": "Управление моделями, включая только локальные",
+            "hostedModels": "Размещённые модели в Azure, Bedrock или Vertex",
+            "retention": "Хранение и автоудаление данных для всей организации",
+            "analyticsSupport": "Аналитика использования и выделенная поддержка",
+            "freeAdminSeats": "Бесплатные места для ИТ-администраторов"
           }
         },
         "pricePerMember": "{{price}} / участник / месяц",
@@ -3599,6 +3606,10 @@
         },
         "everyone": "У всех в {{workspace}} тариф {{plan}}.",
         "everyoneJustYou": "У всех в {{workspace}} тариф {{plan}}. Пока это только вы.",
+        "yourPlan": {
+          "own": "У вас {{plan}} по вашему собственному тарифу.",
+          "workspace": "У вас {{plan}} через {{workspace}}."
+        },
         "billedToYou": "Оплачиваете вы",
         "billedByAppStore": "Оплачиваете вы через App Store",
         "billedByPlayStore": "Оплачиваете вы через Google Play",

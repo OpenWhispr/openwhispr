@@ -1804,7 +1804,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "自定义",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "联系销售",
           "upgradeCta": "升级到 Enterprise",
           "askOwner": "请 {{name}} 升级您的工作区。"
@@ -3223,30 +3224,36 @@
           "includes": "包含 Free 全部功能，另加",
           "features": {
             "unlimitedCloud": "无限云端听写",
-            "meetingHours": "每月 20 小时云端会议",
-            "syncDevices": "跨设备同步",
-            "publicLinks": "笔记公开链接",
-            "apiMcp": "个人 API 与 MCP 访问",
-            "mobileApp": "移动应用"
+            "meetingHours": "每月 20 小时云端会议转录",
+            "connectors": "Gmail、Slack、Linear 和 GitHub 连接器",
+            "apiMcp": "个人 API、MCP 和远程 CLI",
+            "emailSupport": "邮件支持"
           }
         },
         "business": {
           "includes": "包含 Pro 全部功能，另加",
           "features": {
             "unlimitedMeetings": "无限云端会议转录",
-            "workspaceRoles": "工作区角色与成员",
-            "assistantMode": "助手模式",
-            "chatOverData": "与您的数据对话",
+            "salesforce": "Salesforce 集成",
+            "workspaceApi": "工作区 API 访问",
+            "sharedDictionary": "共享词典和片段",
+            "groupsPolicies": "群组和工作区策略",
+            "hipaaBaa": "为你的工作区签署 BAA，符合 HIPAA",
             "prioritySupport": "优先支持"
           }
         },
         "enterprise": {
           "includes": "包含 Business 全部功能，另加",
           "features": {
-            "managedCredits": "托管 API 额度",
-            "ssoCompliance": "SSO 与合规",
-            "adminControls": "管理控制与策略",
-            "dedicatedSupport": "专属支持"
+            "ssoScim": "SSO 和 SCIM 预配",
+            "auditMdm": "审计日志和托管部署（MDM）",
+            "orgHipaa": "全组织签署 BAA，符合 HIPAA",
+            "adminControls": "共享和 API 访问的管理控制",
+            "modelControls": "模型控制，包括仅限本地",
+            "hostedModels": "托管在 Azure、Bedrock 或 Vertex 上的模型",
+            "retention": "全组织数据保留和自动删除",
+            "analyticsSupport": "使用分析和专属支持",
+            "freeAdminSeats": "IT 管理员免费席位"
           }
         },
         "pricePerMember": "{{price}} / 成员 / 月",
@@ -3501,6 +3508,10 @@
         },
         "everyone": "{{workspace}} 中的每个人都享有 {{plan}}。",
         "everyoneJustYou": "{{workspace}} 中的每个人都享有 {{plan}}。目前只有你一人。",
+        "yourPlan": {
+          "own": "你通过自己的套餐享有 {{plan}}。",
+          "workspace": "你通过 {{workspace}} 享有 {{plan}}。"
+        },
         "billedToYou": "由你付费",
         "billedByAppStore": "由你通过 App Store 付费",
         "billedByPlayStore": "由你通过 Google Play 付费",

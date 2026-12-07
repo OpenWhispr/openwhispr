@@ -40,9 +40,19 @@ export interface PlanCardBill {
 export type PlanCardPayer =
   { kind: "workspace" } | { kind: "personal" } | { kind: "store"; store: ProviderStore | null };
 
+type PaidTier = Exclude<PlanCardTier, "free">;
+
+/**
+ * A plan that covers the person in a Free workspace: their own (Stripe or a store), or another
+ * workspace's. Limits follow the best plan a person has anywhere.
+ */
+export type PlanCardYourPlan =
+  { tier: PaidTier; via: "own" } | { tier: PaidTier; via: "workspace"; workspace: string };
+
 export interface WorkspacePlanCard {
   tier: PlanCardTier;
   payer: PlanCardPayer;
+  yourPlan: PlanCardYourPlan | null;
   members: number | null;
   /** For owners and admins: the bill, or `null` when the summary can't say it. */
   bill: PlanCardBill | null;
@@ -117,6 +127,34 @@ function personalPayer(
   return source === "personal" ? { tier, payer: { kind: "personal" } } : null;
 }
 
+/** The person's own plan, with the way to manage it, wherever they are. */
+function ownPlan(
+  usage: PlanCardUsage | null
+): { tier: PaidTier; action: PlanCardAction | null } | null {
+  if (!usage || !(usage.isPersonallySubscribed || usage.storeBilling)) return null;
+  const tier: PaidTier = usage.plan === "business" ? "business" : "pro";
+  if (!usage.storeBilling) return { tier, action: { kind: "managePersonalBilling" } };
+  const { store } = usage.storeBilling;
+  return { tier, action: store ? { kind: "manageInStore", store } : null };
+}
+
+const TIER_RANK: Record<PaidTier, number> = { pro: 1, business: 2, enterprise: 3 };
+
+/** The best plan among other workspaces that cover the person. */
+function teamPlan(
+  coveredBy: ReadonlyArray<Pick<Workspace, "name" | "plan">>
+): Extract<PlanCardYourPlan, { via: "workspace" }> | null {
+  let best: Extract<PlanCardYourPlan, { via: "workspace" }> | null = null;
+  for (const { name, plan } of coveredBy) {
+    if (!PAID_PLANS.has(plan)) continue;
+    const tier = plan as PaidTier;
+    if (!best || TIER_RANK[tier] > TIER_RANK[best.tier]) {
+      best = { tier, via: "workspace", workspace: name };
+    }
+  }
+  return best;
+}
+
 /** Someone who can't upgrade asks whoever manages the billing, when the list names their address. */
 export function askOwnerAction(
   workspace: Pick<Workspace, "billing_manager" | "billing_manager_email">
@@ -152,15 +190,18 @@ function billOf(summary: WorkspaceBillingSummary | undefined): PlanCardBill | nu
  * What Plan & Billing shows for a workspace with one plan for everyone. `null` while the plan
  * depends on usage not read yet: only the user's own Free workspace, which may carry a personal
  * plan. `usage` must describe this workspace (or come from an API without the scope).
+ * `coveredBy` lists the other workspaces whose plan covers the person.
  */
 export function workspacePlanCard({
   workspace,
   usage,
   summary,
+  coveredBy = [],
 }: {
   workspace: Workspace;
   usage: PlanCardUsage | null;
   summary?: WorkspaceBillingSummary;
+  coveredBy?: ReadonlyArray<Pick<Workspace, "name" | "plan">>;
 }): WorkspacePlanCard | null {
   const canUpgrade = workspaceCan(workspace, "upgrade_workspace");
   const canManageBilling = workspaceCan(workspace, "manage_billing");
@@ -175,6 +216,7 @@ export function workspacePlanCard({
       const { payer } = personal;
       return {
         ...personal,
+        yourPlan: null,
         members,
         bill: null,
         renews: null,
@@ -202,15 +244,20 @@ export function workspacePlanCard({
         : askOwnerAction(workspace);
     // At the limit, the banner holds the one Upgrade (or Ask).
     const atLimit = Boolean(usage?.isOverLimit);
+    const own = ownPlan(usage);
+    const actions: PlanCardAction[] = action && !atLimit ? [action] : [];
+    // A lapsed plan's Manage billing is the workspace's; a second one would read the same.
+    if (own?.action && !lapsedOnStripe) actions.push(own.action);
     return {
       tier,
       payer: { kind: "workspace" },
+      yourPlan: own ? { tier: own.tier, via: "own" } : teamPlan(coveredBy),
       members,
       bill: null,
       renews: null,
       manager:
         lapsedOnStripe && !canManageBilling ? workspace.billing_manager?.trim() || null : manager,
-      actions: action && !atLimit ? [action] : [],
+      actions,
       banner: atLimit ? { kind: "weeklyLimit", action } : null,
       showPlans: canUpgrade && !lapsedOnStripe,
     };
@@ -231,6 +278,7 @@ export function workspacePlanCard({
   return {
     tier,
     payer: { kind: "workspace" },
+    yourPlan: null,
     members,
     bill: showsBill ? billOf(summary) : null,
     renews: showsBill ? (summary?.next_invoice?.date ?? workspace.current_period_end) : null,
