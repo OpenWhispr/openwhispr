@@ -7,6 +7,23 @@ const path = require("path");
 const COREML_SUBDIR = "coreml";
 
 const COREML_MODEL_CATALOG = {
+  "openwhispr-ribbon-1": {
+    kind: "zip",
+    archiveUrl:
+      "https://huggingface.co/OpenWhispr/ribbon-1/resolve/ba14e13d579ab6c5966abcd178a82bf4487cad90/coreml/openwhispr-ribbon-1-coreml.zip",
+    sha256: "7b543746c1877056b2f9e1ea4c89febb7f68a75bd50ed5211d57f68bd212ba72",
+    archiveRoot: "openwhispr-ribbon-1-coreml",
+    expectedSizeBytes: 556_001_729,
+    version: "v3",
+    precision: "int8",
+    requiredEntries: [
+      "Preprocessor.mlmodelc",
+      "Encoder.mlmodelc",
+      "Decoder.mlmodelc",
+      "JointDecisionv3.mlmodelc",
+      "parakeet_vocab.json",
+    ],
+  },
   "parakeet-unified-en-0.6b": {
     kind: "hf-tree",
     hfRepo: "FluidInference/parakeet-unified-en-0.6b-coreml",

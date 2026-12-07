@@ -516,13 +516,15 @@ struct ParakeetCoreMLMain {
                     version: version,
                     precision: precision
                 )
-                let manager = AsrManager()
+                let blankId = max(version.blankId, (models.vocabulary.keys.max() ?? -1) + 1)
+                let manager = AsrManager(config: ASRConfig(tdtConfig: TdtConfig(blankId: blankId)))
                 try await manager.loadModels(models)
                 loaded = .tdt(
                     manager: manager,
                     version: version,
                     supportsLanguageFilter: supportsLanguageFilter
                 )
+                logErr("TDT vocabulary=\(models.vocabulary.count), blankId=\(blankId)")
             case .unified:
                 let manager = UnifiedAsrManager(
                     config: UnifiedConfig(family: .parakeetEnglish),
