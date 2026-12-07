@@ -34,6 +34,7 @@ final class WebAudioCapture: NSObject {
   var onStarted: (() -> Void)?
   var onAudio: ((Data, Float) -> Void)?
   var onEnded: ((String) -> Void)?
+  var onAudioReleased: ((Bool) -> Void)?
 
   private var webView: WKWebView?
   private var isReady = false
@@ -139,6 +140,8 @@ final class WebAudioCapture: NSObject {
       onAudio?(data, rms)
     case "interrupted", "failed":
       finish(reason: "\(type): \(message["reason"] as? String ?? "unknown")")
+    case "released":
+      onAudioReleased?((message["late"] as? Bool) == true)
     default:
       break
     }
@@ -160,9 +163,18 @@ final class WebAudioCapture: NSObject {
     window.stopCapture = () => stopCapture();
     window.startCapture = async (options = {}) => {
       const processing = options.processing === true;
-      let stopping = false, stream, context, source, processor, sink, watchdog;
+      let stopping = false, pendingGetUserMedia = false, released = false;
+      let stream, context, source, processor, sink, watchdog;
       const audioSession = navigator.audioSession;
       const previousType = audioSession?.type ?? 'auto';
+      const emitReleased = late => {
+        if (released) return;
+        released = true;
+        post({ type: 'released', late });
+      };
+      const restoreAudioSession = () => {
+        if (processing) { try { if (audioSession) audioSession.type = previousType; } catch (_) {} }
+      };
       const cleanup = () => {
         if (stopping) return;
         stopping = true;
@@ -171,22 +183,32 @@ final class WebAudioCapture: NSObject {
         source?.disconnect();
         sink?.disconnect();
         stream?.getTracks().forEach(track => track.stop());
-        context?.close().catch(() => {});
-        if (processing) { try { if (audioSession) audioSession.type = previousType; } catch (_) {} }
+        if (pendingGetUserMedia) return;
+        restoreAudioSession();
+        const closing = context ? context.close().catch(() => {}) : Promise.resolve();
+        closing.then(() => emitReleased(false));
       };
       const interrupted = reason => { if (!stopping) { cleanup(); post({ type: 'interrupted', reason }); } };
       stopCapture = cleanup;
       try {
         if (processing) { try { if (audioSession) audioSession.type = 'play-and-record'; } catch (_) {} }
+        pendingGetUserMedia = true;
         stream = await navigator.mediaDevices.getUserMedia({
           audio: { channelCount: 1, echoCancellation: processing, noiseSuppression: processing, autoGainControl: processing },
         });
-        if (stopping) { stream.getTracks().forEach(track => track.stop()); return; }
+        pendingGetUserMedia = false;
+        if (stopping) {
+          stream.getTracks().forEach(track => track.stop());
+          restoreAudioSession();
+          emitReleased(true);
+          return;
+        }
         const track = stream.getAudioTracks()[0];
         track.onended = () => interrupted('track-ended');
         // Created only now: an AudioContext can take audio focus or change the Bluetooth route.
         context = new AudioContext({ latencyHint: 'interactive' });
         await context.resume();
+        if (stopping) return;
         processor = context.createScriptProcessor(1024, 1, 1);
         sink = context.createGain();
         sink.gain.value = 0;
@@ -217,7 +239,12 @@ final class WebAudioCapture: NSObject {
         };
         post({ type: 'started', sampleRate: context.sampleRate });
       } catch (error) {
-        if (stopping) return;
+        pendingGetUserMedia = false;
+        if (stopping) {
+          restoreAudioSession();
+          emitReleased(false);
+          return;
+        }
         cleanup();
         post({ type: 'failed', reason: error.name + ': ' + error.message });
       }

@@ -6,6 +6,7 @@ final class FakeCapture: DirectCapture {
   var onStarted: (() -> Void)?
   var onAudio: ((Data, Float) -> Void)?
   var onEnded: ((String) -> Void)?
+  var onAudioReleased: ((Bool) -> Void)?
   var startCount = 0
   var stopCount = 0
   var startHook: (() -> Void)?
@@ -31,6 +32,7 @@ final class FakeCapture: DirectCapture {
     capturing = false
     onEnded?(reason)
   }
+  func audioReleased(lateStream: Bool = false) { onAudioReleased?(lateStream) }
 }
 
 final class FakeCall: DirectCancellable {
@@ -180,6 +182,10 @@ final class Harness {
   var translationReads = 0
   /// The audio route's port types, as `readRoutePortTypes` reports them.
   var routePortTypes = ["Speaker"]
+  var otherAudioPlaying = false
+  var callActive = false
+  var audioResumes = 0
+  var audioResumeCancels = 0
   var tone = "default"
   /// Runs after each `readTranslation`, to change the target between two reads.
   var afterTranslationRead: (() -> Void)?
@@ -228,7 +234,11 @@ final class Harness {
       localTranscriber: transcriberAvailable ? transcriber : nil,
       isMeetingRecording: { [unowned self] in
         MeetingCaptureLease.isMeetingRecording(defaults: self.meetingDefaults, nowMs: self.clock.ms)
-      }
+      },
+      isOtherAudioPlaying: { [unowned self] in self.otherAudioPlaying },
+      isCallActive: { [unowned self] in self.callActive },
+      resumeOtherAudio: { [unowned self] in self.audioResumes += 1 },
+      cancelAudioResume: { [unowned self] in self.audioResumeCancels += 1 }
     ))
     machine.readDocumentID = { [unowned self] in self.documentID }
     machine.readContextBefore = { [unowned self] in self.contextBefore }
@@ -294,6 +304,7 @@ extension DirectDictationTests {
     machineHappyPath()
     machineStartTimeout()
     machineBluetoothStartWaitsLonger()
+    machineResumesPausedAudio()
     machineStartFailure()
     machineEligibleAgainAfterNewSnapshot()
     machineCapAtFiveMinutes()
@@ -1156,6 +1167,279 @@ extension DirectDictationTests {
     expect(h.capture.stopCount >= 1, true, "timeout: capture stopped")
     expect(h.dictation.isEligible, false, "timeout: path off")
     expect(h.files(), [], "timeout: no record left")
+  }
+
+  /// WebKit's capture pauses other audio and never tells it to resume, so the keyboard blocks
+  /// direct capture while other audio plays unless `pauseOtherAudio` is on, always blocks during
+  /// active calls, and otherwise asks iOS to resume once capture finishes releasing audio.
+  static func machineResumesPausedAudio() {
+    let delay = DirectAudioRoute.resumeOtherAudioDelay
+    let pausingConfig = validConfig.replacingOccurrences(of: #","futureField":1"#, with: #","pauseOtherAudio":true"#)
+
+    // Default (pauseOtherAudio false) blocks eligibility and start while other audio plays.
+    do {
+      let blocked = Harness()
+      defer { blocked.cleanup() }
+      blocked.otherAudioPlaying = true
+      expect(blocked.dictation.isEligible, false, "pause audio off: ineligible while other audio plays")
+      blocked.dictation.start()
+      expect(blocked.capture.startCount, 0, "pause audio off: start refused while other audio plays")
+      expect(blocked.state, .idle, "pause audio off: stays idle")
+      blocked.scheduler.advance(seconds: delay + 0.01)
+      expect(blocked.audioResumes, 0, "pause audio off: no resume fired")
+    }
+
+    // Active phone/VoIP call blocks eligibility and start even when pauseOtherAudio is true.
+    do {
+      let call = Harness()
+      defer { call.cleanup() }
+      call.configJSON = pausingConfig
+      call.callActive = true
+      call.otherAudioPlaying = true
+      expect(call.dictation.isEligible, false, "active call: ineligible even with pauseOtherAudio")
+      call.dictation.start()
+      expect(call.capture.startCount, 0, "active call: start refused")
+      expect(call.state, .idle, "active call: stays idle")
+    }
+
+    // Quiet take with pauseOtherAudio enabled: nothing was playing, nothing to resume.
+    do {
+      let quiet = Harness()
+      defer { quiet.cleanup() }
+      quiet.configJSON = pausingConfig
+      quiet.record(seconds: 1)
+      quiet.dictation.cancel()
+      quiet.scheduler.advance(seconds: delay + 0.01)
+      expect(quiet.audioResumes, 0, "resume audio: nothing was playing, nothing to resume")
+    }
+
+    // Happy path confirm.
+    do {
+      let h = Harness()
+      defer { h.cleanup() }
+      h.configJSON = pausingConfig
+      h.otherAudioPlaying = true
+      expect(h.dictation.isEligible, true, "pause audio on: eligible while other audio plays")
+      h.record(seconds: 1)
+      // The take paused it, so iOS no longer reports it playing.
+      h.otherAudioPlaying = false
+      h.scheduler.advance(seconds: delay + 0.01)
+      expect(h.audioResumes, 0, "resume audio: not while recording")
+      h.dictation.confirm()
+      expect(h.audioResumes, 0, "resume audio: not before WebKit lets go of its session")
+      h.scheduler.advance(seconds: delay + 0.01)
+      expect(h.audioResumes, 1, "resume audio: asked once the take stopped")
+      h.scheduler.advance(seconds: delay + 0.01)
+      expect(h.audioResumes, 1, "resume audio: asked once")
+    }
+
+    // A second take before the resume ran: cancels pending resume and waits until it ends.
+    do {
+      let again = Harness()
+      defer { again.cleanup() }
+      again.configJSON = pausingConfig
+      again.otherAudioPlaying = true
+      again.record(seconds: 1)
+      expect(again.audioResumeCancels, 1, "resume audio: first take invalidates any queued resume")
+      again.otherAudioPlaying = false
+      again.dictation.cancel()
+      again.record(seconds: 1)
+      expect(again.audioResumeCancels, 2, "resume audio: second take cancels queued resume")
+      again.scheduler.advance(seconds: delay + 0.01)
+      expect(again.audioResumes, 0, "resume audio: a new take holds the resume back")
+      again.dictation.cancel()
+      again.scheduler.advance(seconds: delay + 0.01)
+      expect(again.audioResumes, 1, "resume audio: after the second take")
+    }
+
+    // Failed start.
+    do {
+      let failed = Harness()
+      defer { failed.cleanup() }
+      failed.configJSON = pausingConfig
+      failed.otherAudioPlaying = true
+      failed.dictation.start()
+      failed.capture.ended("failed: NotAllowedError")
+      failed.scheduler.advance(seconds: delay + 0.01)
+      expect(failed.audioResumes, 1, "resume audio: after a failed start")
+    }
+
+    // Start timer timeout (captureUnavailable).
+    do {
+      let timedOut = Harness()
+      defer { timedOut.cleanup() }
+      timedOut.configJSON = pausingConfig
+      timedOut.otherAudioPlaying = true
+      timedOut.dictation.start()
+      timedOut.scheduler.advance(seconds: DirectAudioRoute.defaultStartTimeout + 0.01)
+      expect(timedOut.state, .failed(.captureUnavailable), "resume audio timeout: capture unavailable")
+      expect(timedOut.audioResumes, 0, "resume audio timeout: waits delay after stop")
+      timedOut.scheduler.advance(seconds: delay + 0.01)
+      expect(timedOut.audioResumes, 1, "resume audio timeout: resumed after start timeout")
+    }
+
+    // 5-minute cap timer.
+    do {
+      let capped = Harness()
+      defer { capped.cleanup() }
+      capped.configJSON = pausingConfig
+      capped.otherAudioPlaying = true
+      capped.record(seconds: 1)
+      capped.otherAudioPlaying = false
+      capped.scheduler.advance(seconds: DirectDictation.takeCap + 0.01)
+      expect(capped.state, .transcribing, "resume audio cap: transcribes at cap")
+      expect(capped.audioResumes, 0, "resume audio cap: waits delay after cap stop")
+      capped.scheduler.advance(seconds: delay + 0.01)
+      expect(capped.audioResumes, 1, "resume audio cap: resumed after cap")
+    }
+
+    // Cancel while still starting.
+    do {
+      let cancelledStart = Harness()
+      defer { cancelledStart.cleanup() }
+      cancelledStart.configJSON = pausingConfig
+      cancelledStart.otherAudioPlaying = true
+      cancelledStart.dictation.start()
+      cancelledStart.dictation.cancel()
+      cancelledStart.scheduler.advance(seconds: delay + 0.01)
+      expect(cancelledStart.audioResumes, 1, "resume audio: after cancel while starting")
+    }
+
+    // Mid-recording interruption.
+    do {
+      let interrupted = Harness()
+      defer { interrupted.cleanup() }
+      interrupted.configJSON = pausingConfig
+      interrupted.otherAudioPlaying = true
+      interrupted.record(seconds: 1)
+      interrupted.otherAudioPlaying = false
+      interrupted.capture.ended("interrupted: track-ended")
+      interrupted.scheduler.advance(seconds: delay + 0.01)
+      expect(interrupted.audioResumes, 1, "resume audio: after mid-recording interruption")
+    }
+
+    // keyboardWillDisappear while starting and while recording.
+    do {
+      let disappearStart = Harness()
+      defer { disappearStart.cleanup() }
+      disappearStart.configJSON = pausingConfig
+      disappearStart.otherAudioPlaying = true
+      disappearStart.dictation.start()
+      disappearStart.dictation.keyboardWillDisappear()
+      disappearStart.scheduler.advance(seconds: delay + 0.01)
+      expect(disappearStart.audioResumes, 1, "resume audio: after disappear while starting")
+
+      let disappearRec = Harness()
+      defer { disappearRec.cleanup() }
+      disappearRec.configJSON = pausingConfig
+      disappearRec.otherAudioPlaying = true
+      disappearRec.record(seconds: 1)
+      disappearRec.otherAudioPlaying = false
+      disappearRec.dictation.keyboardWillDisappear()
+      disappearRec.scheduler.advance(seconds: delay + 0.01)
+      expect(disappearRec.audioResumes, 1, "resume audio: after disappear while recording")
+    }
+
+    // Overdue resume dropped on keyboardDidAppear after suspend.
+    do {
+      let staleAppear = Harness()
+      defer { staleAppear.cleanup() }
+      staleAppear.configJSON = pausingConfig
+      staleAppear.otherAudioPlaying = true
+      staleAppear.record(seconds: 1)
+      staleAppear.otherAudioPlaying = false
+      staleAppear.dictation.keyboardWillDisappear()
+      // Simulate iOS suspending the keyboard longer than the staleness window before waking.
+      staleAppear.clock.ms += DirectAudioRoute.resumeOtherAudioMaxStalenessMs + 1_000
+      staleAppear.dictation.keyboardDidAppear()
+      staleAppear.scheduler.advance(seconds: delay + 0.01)
+      expect(staleAppear.audioResumes, 0, "resume audio: overdue timer dropped on keyboardDidAppear")
+    }
+
+    // Overdue resume dropped when timer fires late after suspend (even without keyboardDidAppear).
+    do {
+      let staleFire = Harness()
+      defer { staleFire.cleanup() }
+      staleFire.configJSON = pausingConfig
+      staleFire.otherAudioPlaying = true
+      staleFire.record(seconds: 1)
+      staleFire.otherAudioPlaying = false
+      staleFire.dictation.confirm()
+      staleFire.clock.ms += DirectAudioRoute.resumeOtherAudioMaxStalenessMs + 1_000
+      staleFire.scheduler.advance(seconds: 0.01)
+      expect(staleFire.audioResumes, 0, "resume audio: overdue timer fire is dropped")
+    }
+
+    // Resume suppressed if a phone/VoIP call becomes active before the timer fires.
+    do {
+      let callDuringDelay = Harness()
+      defer { callDuringDelay.cleanup() }
+      callDuringDelay.configJSON = pausingConfig
+      callDuringDelay.otherAudioPlaying = true
+      callDuringDelay.record(seconds: 1)
+      callDuringDelay.otherAudioPlaying = false
+      callDuringDelay.dictation.confirm()
+      callDuringDelay.callActive = true
+      callDuringDelay.scheduler.advance(seconds: delay + 0.01)
+      expect(callDuringDelay.audioResumes, 0, "resume audio: suppressed when call becomes active")
+    }
+
+    // onAudioReleased(false) resets the 0.5 s delay after async JS AudioContext cleanup finishes.
+    do {
+      let asyncRelease = Harness()
+      defer { asyncRelease.cleanup() }
+      asyncRelease.configJSON = pausingConfig
+      asyncRelease.otherAudioPlaying = true
+      asyncRelease.record(seconds: 1)
+      asyncRelease.otherAudioPlaying = false
+      asyncRelease.dictation.confirm()
+      asyncRelease.scheduler.advance(seconds: 0.3)
+      asyncRelease.capture.audioReleased(lateStream: false)
+      asyncRelease.scheduler.advance(seconds: 0.3)
+      expect(asyncRelease.audioResumes, 0, "resume audio: onAudioReleased resets delay from cleanup finish")
+      asyncRelease.scheduler.advance(seconds: 0.25)
+      expect(asyncRelease.audioResumes, 1, "resume audio: fires full delay after onAudioReleased")
+    }
+
+    // onAudioReleased(true) resumes after a late Bluetooth getUserMedia resolution even if the
+    // initial fallback timer already fired while getUserMedia was still pending.
+    do {
+      let lateBt = Harness()
+      defer { lateBt.cleanup() }
+      lateBt.configJSON = pausingConfig
+      lateBt.otherAudioPlaying = true
+      lateBt.dictation.start()
+      lateBt.dictation.cancel()
+      // Initial fallback timer runs while getUserMedia is still pending (audio was not paused yet).
+      lateBt.scheduler.advance(seconds: delay + 0.01)
+      expect(lateBt.audioResumes, 1, "late Bluetooth: initial fallback timer fired")
+      // 1 s later getUserMedia resolves, pauses music, stops tracks, and emits released(late: true).
+      lateBt.scheduler.advance(seconds: 1.0)
+      lateBt.capture.audioReleased(lateStream: true)
+      expect(lateBt.audioResumes, 1, "late Bluetooth: waits delay after late track stop")
+      lateBt.scheduler.advance(seconds: delay + 0.01)
+      expect(lateBt.audioResumes, 2, "late Bluetooth: resumes audio paused by late getUserMedia")
+      // A duplicate late event does not resume again.
+      lateBt.capture.audioReleased(lateStream: true)
+      lateBt.scheduler.advance(seconds: delay + 0.01)
+      expect(lateBt.audioResumes, 2, "late Bluetooth: duplicate late release ignored")
+    }
+
+    // A stale late release outside the 15 s window never triggers a surprise resume.
+    do {
+      let staleLate = Harness()
+      defer { staleLate.cleanup() }
+      staleLate.configJSON = pausingConfig
+      staleLate.otherAudioPlaying = true
+      staleLate.dictation.start()
+      staleLate.dictation.cancel()
+      staleLate.scheduler.advance(seconds: delay + 0.01)
+      expect(staleLate.audioResumes, 1, "stale late release: initial resume fired")
+      staleLate.clock.ms += DirectDictation.lateAudioReleaseWindowMs + 1_000
+      staleLate.capture.audioReleased(lateStream: true)
+      staleLate.scheduler.advance(seconds: delay + 0.01)
+      expect(staleLate.audioResumes, 1, "stale late release: ignored past max age window")
+    }
   }
 
   /// A Bluetooth link can take longer than the built-in mic to start, so a slow start there

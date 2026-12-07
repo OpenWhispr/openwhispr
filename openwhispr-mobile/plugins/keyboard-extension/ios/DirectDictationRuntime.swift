@@ -1,4 +1,6 @@
 import AVFoundation
+import CallKit
+import os
 import UIKit
 
 /// What the keyboard's view controller asks of the direct path. The runtime in the keyboard;
@@ -64,6 +66,8 @@ final class DirectDictationRuntime {
 
   let dictation: DirectDictation
   private let capture = WebAudioCapture()
+  private let callObserver: CXCallObserver
+  private let audioResumer: AudioSessionResumer
   private let hasContainer: Bool
   #if canImport(FluidAudio)
   private let parakeet: KeyboardParakeetTranscriber
@@ -90,6 +94,11 @@ final class DirectDictationRuntime {
     let localTranscriber: DirectLocalTranscriber? = nil
     #endif
 
+    let callObserver = CXCallObserver()
+    let audioResumer = AudioSessionResumer()
+    self.callObserver = callObserver
+    self.audioResumer = audioResumer
+
     dictation = DirectDictation(DirectDependencies(
       capture: capture,
       transport: URLSessionTransport(),
@@ -110,7 +119,11 @@ final class DirectDictationRuntime {
       localTranscriber: localTranscriber,
       isMeetingRecording: {
         MeetingCaptureLease.isMeetingRecording(defaults: defaults, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
-      }
+      },
+      isOtherAudioPlaying: { AVAudioSession.sharedInstance().isOtherAudioPlaying },
+      isCallActive: { callObserver.calls.contains { !$0.hasEnded } },
+      resumeOtherAudio: { audioResumer.resume() },
+      cancelAudioResume: { audioResumer.invalidate() }
     ))
     #if canImport(FluidAudio)
     parakeet.log = { [weak self] line in
@@ -121,21 +134,16 @@ final class DirectDictationRuntime {
   }
 
   /// The path is usable right now: the snapshot and the session allow it, OpenWhispr has the
-  /// microphone, and recording here wouldn't interrupt the user's audio. `isEligible` is false
-  /// while the app records a meeting (its capture-lease heartbeat), so the keyboard never takes
-  /// the microphone from one.
+  /// microphone, and `isEligible` allows direct capture (it returns false while the app records
+  /// a meeting, during an active call, or while other audio plays unless pausing other audio is
+  /// enabled).
   var canRecordHere: Bool { canCapture(dictation.isEligible) }
 
   /// As `canRecordHere`, for an instruction to the voice assistant.
   var canAssistHere: Bool { canCapture(dictation.canAssist) }
 
   private func canCapture(_ eligible: @autoclosure () -> Bool) -> Bool {
-    guard hasContainer, readDocumentID?() != nil, eligible(), AVAudioApplication.shared.recordPermission == .granted else {
-      return false
-    }
-    return !DirectAudioRoute.blocksDirectCapture(
-      otherAudioPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying
-    )
+    hasContainer && readDocumentID?() != nil && eligible() && AVAudioApplication.shared.recordPermission == .granted
   }
 
   /// Moves the hidden web view into this controller's view. The web view is only made for a
@@ -341,4 +349,59 @@ private struct MainQueueScheduler: DirectScheduler {
 private struct WorkItemCancellable: DirectCancellable {
   let item: DispatchWorkItem
   func cancel() { item.cancel() }
+}
+
+/// WebKit ends its capture session without `.notifyOthersOnDeactivation`, so the app whose audio
+/// the take paused is never told it may play again. A session of the keyboard's own, started and
+/// ended at once with that option on a serial background queue, sends the notice instead. Nothing
+/// is done when audio already plays again (the user resumed it, or iOS did): starting a session
+/// would pause it once more. A generation token drops queued work if a new take starts first.
+private final class AudioSessionResumer: @unchecked Sendable {
+  private static let logger = Logger(subsystem: "com.gizmolabs.openwhispr.keyboard", category: "Audio")
+
+  private let lock = NSLock()
+  private var generation = 0
+  private let queue = DispatchQueue(label: "com.gizmolabs.openwhispr.keyboard.audioResume", qos: .userInitiated)
+
+  func invalidate() {
+    lock.lock()
+    generation += 1
+    lock.unlock()
+  }
+
+  func resume() {
+    let token = currentGeneration()
+    queue.async { [weak self] in
+      guard let self, self.currentGeneration() == token else { return }
+      let session = AVAudioSession.sharedInstance()
+      guard !session.isOtherAudioPlaying else { return }
+      do {
+        // Not mixable: only a session that interrupts others notifies them when it ends.
+        try session.setCategory(.soloAmbient)
+        try session.setActive(true)
+      } catch {
+        self.logError("Failed to activate audio session for resume: \(error.localizedDescription)")
+        return
+      }
+      do {
+        try session.setActive(false, options: .notifyOthersOnDeactivation)
+      } catch {
+        self.logError("Failed to deactivate audio session with notifyOthersOnDeactivation: \(error.localizedDescription)")
+        try? session.setActive(false)
+      }
+    }
+  }
+
+  private func currentGeneration() -> Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return generation
+  }
+
+  private func logError(_ message: String) {
+    Self.logger.error("\(message, privacy: .public)")
+    #if DEBUG
+    NSLog("[OpenWhisprKeyboard] %@", message)
+    #endif
+  }
 }
