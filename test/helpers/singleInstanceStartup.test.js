@@ -32,6 +32,7 @@ function runStartup({ lockAvailable, hidden }) {
     http: {},
     tls: { getCACertificates: () => [] },
     dotenv: { config: () => ({}) },
+    "./src/helpers/authSessionUrl": { captureShellEnv() {} },
     "./src/helpers/xwayland": {
       XWAYLAND_FLAG: "--ozone-platform=x11",
       shouldForceXWayland: () => false,

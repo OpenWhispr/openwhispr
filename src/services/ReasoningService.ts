@@ -4,16 +4,15 @@ import {
   getOpenAiApiConfig,
   getProviderDisplayName,
   isEnterpriseProvider,
-  type EnterpriseProvider,
+  type EnterpriseTextProvider,
 } from "../models/ModelRegistry";
 import { BaseReasoningService, ReasoningConfig } from "./BaseReasoningService";
-import { SecureCache } from "../utils/SecureCache";
 import { withRetry, createApiRetryStrategy, httpError } from "../utils/retry";
 import { API_ENDPOINTS, TOKEN_LIMITS, buildApiUrl, ensureV1Suffix } from "../config/constants";
 import { resolveRetiredCloudModel } from "../config/retiredCloudModelPolicy.js";
 import logger from "../utils/logger";
 import { assertValidCleanupOutput } from "../utils/cleanupOutput";
-import { getSettings, isCloudCleanupMode } from "../stores/settingsStore";
+import { getSettings, isCloudCleanupMode, waitForSecretPublication } from "../stores/settingsStore";
 import { CLAIM_CHECK_NOTE, STEP_LIMIT_NOTE, wrapCleanupTranscript } from "../config/prompts";
 import { stripThinkingTags } from "../helpers/stripThinking.js";
 import {
@@ -27,10 +26,13 @@ import { getAIModel } from "./ai/providers";
 import { localServerFetch, startLocalServer } from "./ai/localServerFetch";
 import { createEnterpriseChatModel } from "./ai/enterpriseChatModel";
 import {
+  DICTATION_INFERENCE_SCOPES,
+  captureInferenceOwner,
   getManagedScopeResolution,
   refreshEnterpriseIdentityForUse,
 } from "../stores/enterpriseIdentityStore";
 import type { InferenceScope } from "../config/inferenceScopes";
+import { enterpriseProvider } from "./ai/inferenceProviders/enterprise";
 import { PROVIDER_REGISTRY, type ProviderContext } from "./ai/inferenceProviders";
 import {
   canBorrowCleanupCustomKey,
@@ -254,9 +256,7 @@ function logParamFallback(logEvent: string) {
 }
 
 class ReasoningService extends BaseReasoningService {
-  private apiKeyCache: SecureCache<string>;
   private static readonly MAX_TOOL_STEPS = 20;
-  private cacheCleanupStop: (() => void) | undefined;
   private activeStreamControllers = new Set<AbortController>();
   private activeRequestControllers = new Set<AbortController>();
   private requestCancellationGeneration = 0;
@@ -265,8 +265,6 @@ class ReasoningService extends BaseReasoningService {
 
   constructor() {
     super();
-    this.apiKeyCache = new SecureCache();
-    this.cacheCleanupStop = this.apiKeyCache.startAutoCleanup();
     this.providerContext = {
       getApiKey: (provider: string) =>
         this.getApiKey(provider as Parameters<ReasoningService["getApiKey"]>[0]),
@@ -296,8 +294,18 @@ class ReasoningService extends BaseReasoningService {
     config: T,
     fallbackScope: InferenceScope
   ): Promise<{ model: string; provider: P; config: T; isManaged: boolean }> {
-    await refreshEnterpriseIdentityForUse();
     const inferenceScope = config.inferenceScope || fallbackScope;
+    const sameOwner = captureInferenceOwner(inferenceScope);
+    const requestGeneration = this.requestCancellationGeneration;
+    await refreshEnterpriseIdentityForUse();
+    // A cancel while the identity refreshed comes before any provider registered
+    // the request, so it is honored here or the request would still be sent.
+    if (
+      !sameOwner() ||
+      requestGeneration !== this.requestCancellationGeneration ||
+      isRequestCancelled(config.requestId)
+    )
+      throw requestCancelledError();
     const managed = getManagedScopeResolution(inferenceScope, getSettings().enterpriseSetupMode);
     if (managed.kind === "error") {
       throw Object.assign(new Error(managed.message), {
@@ -313,7 +321,10 @@ class ReasoningService extends BaseReasoningService {
       provider: managed.provider as P,
       config: {
         ...config,
-        inferenceScope,
+        inferenceScope:
+          inferenceScope === "dictationAgentVision" && managed.provider === "anthropic"
+            ? "dictationAgent"
+            : inferenceScope,
         provider: managed.provider,
         lanUrl: undefined,
         baseUrl: undefined,
@@ -328,14 +339,13 @@ class ReasoningService extends BaseReasoningService {
       "openai" | "anthropic" | "gemini" | "groq" | "tinfoil" | "custom" | "openrouter" | "corti"
   ): Promise<string> {
     if (provider === "custom") {
-      let customKey = "";
+      await waitForSecretPublication("cleanupCustomApiKey");
+      let customKey = getSettings().cleanupCustomApiKey || "";
       try {
-        customKey = (await window.electronAPI?.getCleanupCustomKey?.()) || "";
+        const published = await window.electronAPI?.getCleanupCustomKey?.();
+        if (typeof published === "string") customKey = published;
       } catch (err) {
         logger.logReasoning("CUSTOM_KEY_IPC_FALLBACK", { error: (err as Error)?.message });
-      }
-      if (!customKey || !customKey.trim()) {
-        customKey = getSettings().cleanupCustomApiKey || "";
       }
       const trimmedKey = customKey.trim();
 
@@ -348,43 +358,30 @@ class ReasoningService extends BaseReasoningService {
       return trimmedKey;
     }
 
-    let apiKey = this.apiKeyCache.get(provider);
-
-    logger.logReasoning(`${provider.toUpperCase()}_KEY_RETRIEVAL`, {
-      provider,
-      fromCache: !!apiKey,
-      cacheSize: this.apiKeyCache.size || 0,
-    });
-
-    if (!apiKey) {
-      try {
-        const keyGetters = {
-          openai: () => window.electronAPI.getOpenAIKey(),
-          anthropic: () => window.electronAPI.getAnthropicKey(),
-          gemini: () => window.electronAPI.getGeminiKey(),
-          groq: () => window.electronAPI.getGroqKey(),
-          openrouter: () => window.electronAPI.getOpenrouterKey(),
-          tinfoil: () => window.electronAPI.getTinfoilKey?.(),
-          corti: () => window.electronAPI.getCortiKey?.(),
-        };
-        apiKey = (await keyGetters[provider]()) ?? undefined;
-
-        logger.logReasoning(`${provider.toUpperCase()}_KEY_FETCHED`, {
-          provider,
-          hasKey: !!apiKey,
-          keyLength: apiKey?.length || 0,
-        });
-
-        if (apiKey) {
-          this.apiKeyCache.set(provider, apiKey);
-        }
-      } catch (error) {
-        logger.logReasoning(`${provider.toUpperCase()}_KEY_FETCH_ERROR`, {
-          provider,
-          error: (error as Error).message,
-          stack: (error as Error).stack,
-        });
-      }
+    await waitForSecretPublication(`${provider}ApiKey`);
+    let apiKey: string | undefined;
+    try {
+      const keyGetters = {
+        openai: () => window.electronAPI.getOpenAIKey(),
+        anthropic: () => window.electronAPI.getAnthropicKey(),
+        gemini: () => window.electronAPI.getGeminiKey(),
+        groq: () => window.electronAPI.getGroqKey(),
+        openrouter: () => window.electronAPI.getOpenrouterKey(),
+        tinfoil: () => window.electronAPI.getTinfoilKey?.(),
+        corti: () => window.electronAPI.getCortiKey?.(),
+      };
+      apiKey = (await keyGetters[provider]()) ?? undefined;
+      logger.logReasoning(`${provider.toUpperCase()}_KEY_FETCHED`, {
+        provider,
+        hasKey: !!apiKey,
+        keyLength: apiKey?.length || 0,
+      });
+    } catch (error) {
+      logger.logReasoning(`${provider.toUpperCase()}_KEY_FETCH_ERROR`, {
+        provider,
+        error: (error as Error).message,
+        stack: (error as Error).stack,
+      });
     }
 
     if (!apiKey) {
@@ -650,9 +647,7 @@ class ReasoningService extends BaseReasoningService {
           ...config,
           provider: implicitProvider,
           baseUrl: isImplicitCustomCleanup ? settings.cleanupCloudBaseUrl : undefined,
-          customApiKey: isImplicitCustomCleanup
-            ? (config.customApiKey ?? settings.cleanupCustomApiKey)
-            : config.customApiKey,
+          customApiKey: config.customApiKey,
         }
       : config;
     const isLanCleanup = !!dispatchConfig.lanUrl || dispatchConfig.provider === "lan";
@@ -666,7 +661,7 @@ class ReasoningService extends BaseReasoningService {
       if (dispatchConfig.requiresAgent) assertAgentAllowedByPolicy();
       assertReasoningAllowedByPolicy(
         providerId,
-        resolveLlmDispatchMode(providerId, dispatchConfig),
+        managed.isManaged ? "enterprise" : resolveLlmDispatchMode(providerId, dispatchConfig),
         trimmedModel
       );
     };
@@ -684,7 +679,7 @@ class ReasoningService extends BaseReasoningService {
       textLength: text.length,
     });
 
-    const handler = PROVIDER_REGISTRY[providerId];
+    const handler = managed.isManaged ? enterpriseProvider : PROVIDER_REGISTRY[providerId];
     if (!handler) {
       throw new Error(`Unsupported reasoning provider: ${providerId}`);
     }
@@ -699,7 +694,9 @@ class ReasoningService extends BaseReasoningService {
       const result = await handler.call({
         text,
         // A saved selection the catalog has retired must not reach the provider.
-        model: resolveRetiredCloudModel(providerId, trimmedModel),
+        model: managed.isManaged
+          ? trimmedModel
+          : resolveRetiredCloudModel(providerId, trimmedModel),
         agentName,
         config: { ...dispatchConfig, requestId },
         ctx: this.providerContext,
@@ -761,6 +758,69 @@ class ReasoningService extends BaseReasoningService {
     const { controller: abortController, release } = this.createStreamOperation(signal);
     try {
       if (abortController.signal.aborted) return;
+      let resolved;
+      try {
+        resolved = await this.resolveManagedScope(model, provider, config, "chatIntelligence");
+      } catch (error) {
+        if (abortController.signal.aborted) return;
+        throw error;
+      }
+      if (abortController.signal.aborted) return;
+      if (resolved.isManaged) {
+        const scope = resolved.config.inferenceScope;
+        const check = createAgentStreamPolicyCheck(
+          resolved.provider,
+          "enterprise",
+          resolved.model,
+          abortController
+        );
+        check();
+        const unsubscribe = onPolicyRestriction(check, () => abortController.abort());
+        try {
+          const chatMessages = messages
+            .filter(
+              (message, index) =>
+                !(
+                  index === 0 &&
+                  message.role === "system" &&
+                  message.content === config.systemPrompt
+                )
+            )
+            .map(({ role, content }) => {
+              if (role !== "user" && role !== "assistant" && role !== "system") {
+                throw new Error("Unsupported chat message role");
+              }
+              return { role: role as "user" | "assistant" | "system", content };
+            });
+          const response = streamText({
+            model: createEnterpriseChatModel(
+              resolved.provider as EnterpriseTextProvider,
+              resolved.model,
+              scope
+            ),
+            system: config.systemPrompt,
+            messages: chatMessages,
+            abortSignal: abortController.signal,
+            maxOutputTokens: config.maxTokens,
+            maxRetries: 0,
+          });
+          for await (const part of response.fullStream) {
+            if (abortController.signal.aborted) return;
+            check();
+            if (part.type === "error") {
+              if (abortController.signal.aborted) return;
+              throw part.error;
+            }
+            if (part.type === "text-delta") yield part.text;
+          }
+        } catch (error) {
+          if (abortController.signal.aborted) return;
+          throw error;
+        } finally {
+          unsubscribe();
+        }
+        return;
+      }
       yield* this.processTextStreamingRaw(messages, model, provider, config, abortController);
     } finally {
       release();
@@ -1071,17 +1131,13 @@ class ReasoningService extends BaseReasoningService {
     tools?: Record<string, import("ai").Tool>,
     signal?: AbortSignal
   ): AsyncGenerator<AgentStreamChunk, void, unknown> {
-    ({ model, provider, config } = await this.resolveManagedScope(
-      model,
-      provider,
-      config,
-      "chatIntelligence"
-    ));
+    const managed = await this.resolveManagedScope(model, provider, config, "chatIntelligence");
+    ({ model, provider, config } = managed);
     const route = resolveChatRoute({
       provider,
       lanUrl: config.lanUrl,
       customApiKey: config.customApiKey,
-      isEnterpriseProvider: isEnterpriseProvider(provider),
+      isEnterpriseProvider: managed.isManaged || isEnterpriseProvider(provider),
     });
     const mode: InferenceMode =
       route.kind === "self-hosted"
@@ -1192,7 +1248,11 @@ class ReasoningService extends BaseReasoningService {
       let aiModel: LanguageModel;
       try {
         aiModel = isEnterprise
-          ? createEnterpriseChatModel(provider as EnterpriseProvider, model, config.inferenceScope)
+          ? createEnterpriseChatModel(
+              provider as EnterpriseTextProvider,
+              model,
+              config.inferenceScope
+            )
           : await resolveStreamSetup(
               getAIModel(aiProvider, model, apiKey, baseURL, {
                 mode,
@@ -1838,11 +1898,15 @@ class ReasoningService extends BaseReasoningService {
   async isAvailable(): Promise<boolean> {
     try {
       const settings = getSettings();
-      // Mirrors processText's precedence: managed access outranks every manual route.
-      if (
-        getManagedScopeResolution("dictationCleanup", settings.enterpriseSetupMode).kind ===
-        "managed"
-      ) {
+      // Mirrors processText's precedence: managed access on any dictation scope
+      // (cleanup, agent, or translation) outranks manual routes.
+      const managedResolutions = DICTATION_INFERENCE_SCOPES.map((scope) =>
+        getManagedScopeResolution(scope, settings.enterpriseSetupMode)
+      );
+      // A held managed scope still runs its route, which reports the policy
+      // message: a command is never pasted as text, nor cleanup/translation skipped silently.
+      if (managedResolutions.some((managed) => managed.kind === "error")) return true;
+      if (managedResolutions.some((managed) => managed.kind === "managed")) {
         logger.logReasoning("API_KEY_CHECK", { managedEnterprise: true });
         return true;
       }
@@ -1886,6 +1950,15 @@ class ReasoningService extends BaseReasoningService {
         if (hasVertexCreds) return true;
       }
 
+      await Promise.allSettled([
+        waitForSecretPublication("openaiApiKey"),
+        waitForSecretPublication("anthropicApiKey"),
+        waitForSecretPublication("geminiApiKey"),
+        waitForSecretPublication("groqApiKey"),
+        waitForSecretPublication("openrouterApiKey"),
+        waitForSecretPublication("tinfoilApiKey"),
+        waitForSecretPublication("cortiApiKey"),
+      ]);
       const openaiKey = await window.electronAPI?.getOpenAIKey?.();
       const anthropicKey = await window.electronAPI?.getAnthropicKey?.();
       const geminiKey = await window.electronAPI?.getGeminiKey?.();
@@ -1926,38 +1999,13 @@ class ReasoningService extends BaseReasoningService {
     }
   }
 
-  clearApiKeyCache(
-    provider?:
-      | "openai"
-      | "anthropic"
-      | "gemini"
-      | "groq"
-      | "mistral"
-      | "tinfoil"
-      | "custom"
-      | "openrouter"
-      | "corti"
-  ): void {
-    if (provider) {
-      if (provider !== "custom") {
-        this.apiKeyCache.delete(provider);
-      }
-      if (provider === "tinfoil") {
-        clearTinfoilClientCache();
-      }
-      logger.logReasoning("API_KEY_CACHE_CLEARED", { provider });
-    } else {
-      this.apiKeyCache.clear();
-      clearTinfoilClientCache();
-      logger.logReasoning("API_KEY_CACHE_CLEARED", { provider: "all" });
-    }
+  clearApiKeyCache(): void {
+    clearTinfoilClientCache();
+    logger.logReasoning("API_KEY_CACHE_CLEARED", { provider: "tinfoil" });
   }
 
   destroy(): void {
     this.cancelAllRequests();
-    if (this.cacheCleanupStop) {
-      this.cacheCleanupStop();
-    }
   }
 }
 

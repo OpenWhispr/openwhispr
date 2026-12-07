@@ -3,6 +3,7 @@ import type { InteractionRecord } from "../../types/agentInteractions";
 import { buildAgentRequestText } from "../../utils/agentSelectionContext";
 import { answerText } from "../../utils/interactionAnswers";
 import { estimateNoteTokens } from "../../helpers/noteChunking";
+import { createdNoteFolder } from "./noteCardRecord";
 
 export interface HistoryMessage {
   role: string;
@@ -64,6 +65,9 @@ const ACTION_OUTCOME: Record<string, string> = {
   skipped: "skipped by the user",
   changed: "not saved, the skill had changed",
   not_saved: "not saved",
+  // A note card's outcomes (create_note and update_note writing a note others read).
+  declined: "declined by the user",
+  outdated: "not saved, the note or its destination had changed",
 };
 const OUTCOME_URL_MAX_CHARS = 200;
 
@@ -131,6 +135,10 @@ interface CallOutcome {
 function callOutcome(call: ToolCallInfo): CallOutcome | null {
   const data = call.metadata && !Array.isArray(call.metadata) ? call.metadata : null;
   const status = typeof data?.status === "string" ? data.status : "";
+  if (createdNoteFolder(call.name, data)) {
+    const outcome = Object.hasOwn(ACTION_OUTCOME, status) ? ACTION_OUTCOME[status] : "not saved";
+    return { outcome: `${outcome}, folder created` };
+  }
   if (!data || !Object.hasOwn(ACTION_OUTCOME, status)) {
     const cutOff = call.status === "executing" || call.status === "stopped";
     return cutOff ? { outcome: "outcome not recorded" } : null;

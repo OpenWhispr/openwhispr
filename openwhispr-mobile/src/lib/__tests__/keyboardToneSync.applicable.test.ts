@@ -25,6 +25,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 }));
 
 jest.mock('react-native', () => ({
+  Platform: require('./reactNativePlatformMock').mockIosPlatform,
   AppState: { addEventListener: () => ({ remove: () => {} }) },
 }));
 

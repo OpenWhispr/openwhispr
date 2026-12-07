@@ -36,6 +36,23 @@ protocol DirectDictationControlling: AnyObject {
   func cancel()
   func keyboardWillDisappear()
   func keyboardDidAppear()
+  /// The voice assistant can be asked here without the app: as `canRecordHere`, for a snapshot
+  /// that lets the keyboard run the assistant.
+  var canAssistHere: Bool { get }
+  /// Every version the assistant has written in its session, for the review card.
+  var onAssistantResult: ((DirectAssistantResult) -> Void)? { get set }
+  /// An assistant failure that happened while the keyboard was hidden, surfaced on return.
+  var onAssistantFailure: ((DirectFailure) -> Void)? { get set }
+  /// The take or request in progress is the assistant's.
+  var isAssistantTurn: Bool { get }
+  var assistantNeedsSetup: Bool { get }
+  var assistantNeedsSignIn: Bool { get }
+  var assistantResult: DirectAssistantResult? { get }
+  func selectAssistantVersion(_ index: Int, sessionId: String)
+  func dismissAssistant(sessionId: String)
+  /// Both return why nothing started, or nil once under way.
+  func startAssistant(field: DirectAssistantField, followUpOf sessionId: String?) -> DirectFailure?
+  func regenerateAssistant(sessionId: String) -> DirectFailure?
 }
 
 /// Real dependencies for `DirectDictation`, one per keyboard process. The view controller is
@@ -107,8 +124,13 @@ final class DirectDictationRuntime {
   /// microphone, and recording here wouldn't interrupt the user's audio. `isEligible` is false
   /// while the app records a meeting (its capture-lease heartbeat), so the keyboard never takes
   /// the microphone from one.
-  var canRecordHere: Bool {
-    guard hasContainer, readDocumentID?() != nil, dictation.isEligible, AVAudioApplication.shared.recordPermission == .granted else {
+  var canRecordHere: Bool { canCapture(dictation.isEligible) }
+
+  /// As `canRecordHere`, for an instruction to the voice assistant.
+  var canAssistHere: Bool { canCapture(dictation.canAssist) }
+
+  private func canCapture(_ eligible: @autoclosure () -> Bool) -> Bool {
+    guard hasContainer, readDocumentID?() != nil, eligible(), AVAudioApplication.shared.recordPermission == .granted else {
       return false
     }
     return !DirectAudioRoute.blocksDirectCapture(
@@ -220,6 +242,36 @@ extension DirectDictationRuntime: DirectDictationControlling {
   func cancel() { dictation.cancel() }
   func keyboardWillDisappear() { dictation.keyboardWillDisappear() }
   func keyboardDidAppear() { dictation.keyboardDidAppear() }
+
+  var onAssistantResult: ((DirectAssistantResult) -> Void)? {
+    get { dictation.onAssistantResult }
+    set { dictation.onAssistantResult = newValue }
+  }
+
+  var onAssistantFailure: ((DirectFailure) -> Void)? {
+    get { dictation.onAssistantFailure }
+    set { dictation.onAssistantFailure = newValue }
+  }
+
+  var isAssistantTurn: Bool { dictation.isAssistantTurn }
+
+  var assistantNeedsSetup: Bool { dictation.assistantNeedsSetup }
+  var assistantNeedsSignIn: Bool { dictation.assistantNeedsSignIn }
+  var assistantResult: DirectAssistantResult? { dictation.assistantResult }
+
+  func selectAssistantVersion(_ index: Int, sessionId: String) {
+    dictation.selectAssistantVersion(index, sessionId: sessionId)
+  }
+
+  func dismissAssistant(sessionId: String) { dictation.dismissAssistant(sessionId: sessionId) }
+
+  func startAssistant(field: DirectAssistantField, followUpOf sessionId: String?) -> DirectFailure? {
+    dictation.startAssistant(field: field, followUpOf: sessionId)
+  }
+
+  func regenerateAssistant(sessionId: String) -> DirectFailure? {
+    dictation.regenerateAssistant(sessionId: sessionId)
+  }
 }
 
 /// No cookie store or cache, so the only credential sent is the explicit Cookie header, and
@@ -250,6 +302,15 @@ private final class URLSessionTransport: DirectTransport {
     return TaskCancellable(task: task)
   }
 
+  func stream(_ request: URLRequest, completion: @escaping (DirectAssistantOutcome) -> Void) -> DirectCancellable {
+    let task = Task { @MainActor in
+      guard !Task.isCancelled else { return }
+      let outcome = await DirectAssistantRequests.stream(request, using: session)
+      if !Task.isCancelled { completion(outcome) }
+    }
+    return StreamCancellable(task: task)
+  }
+
   private static func deliver(
     _ data: Data?, _ response: URLResponse?, _ error: Error?, _ completion: @escaping (Int, Data) -> Void
   ) {
@@ -257,6 +318,11 @@ private final class URLSessionTransport: DirectTransport {
     let body = data ?? Data()
     DispatchQueue.main.async { completion(status, body) }
   }
+}
+
+private struct StreamCancellable: DirectCancellable {
+  let task: Task<Void, Never>
+  func cancel() { task.cancel() }
 }
 
 private struct TaskCancellable: DirectCancellable {

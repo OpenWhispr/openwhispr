@@ -4,6 +4,7 @@ const { act, createElement } = require("react");
 const { createRoot } = require("react-dom/client");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 const { installInteractiveDom, findElement } = require("../lib/interactiveDom");
+const { localDateKey } = require("../../src/helpers/analytics.js");
 
 const READY_SCOPE = {
   key: "workspace:team",
@@ -26,9 +27,7 @@ const BOARD = {
   scope: READY_SCOPE,
   viewerUserId: "user-a",
   metric: "total_words",
-  range: "week",
-  weekStart: "2026-11-09",
-  availableWeekStarts: ["2026-11-09"],
+  range: "last_7_days",
   leaders: [],
   members: [],
   totalMembers: 2,
@@ -38,7 +37,13 @@ const BOARD = {
   generatedAt: "2026-11-17T10:00:00.000Z",
   refreshAfterSeconds: 60,
 };
-const BOARD_KEY = JSON.stringify([READY_SCOPE.key, "total_words", "week", null, 0]);
+const BOARD_KEY = JSON.stringify([
+  READY_SCOPE.key,
+  "total_words",
+  "last_7_days",
+  localDateKey(),
+  0,
+]);
 
 // Mounts the real LeaderboardSection over mocked services. `state.getAccess` and
 // `state.getLeaderboard` answer the reads; the dialogs are stand-ins that only
@@ -267,7 +272,13 @@ for (const { status, clears } of [
   { status: 404, clears: true },
 ]) {
   test(`a board ${status} ${clears ? "drops" : "keeps"} the other kept boards`, async (t) => {
-    const otherPageKey = JSON.stringify([READY_SCOPE.key, "total_words", "week", null, 1]);
+    const otherPageKey = JSON.stringify([
+      READY_SCOPE.key,
+      "total_words",
+      "last_7_days",
+      localDateKey(),
+      1,
+    ]);
     const state = { getAccess: async () => READY_ACCESS };
     const { cache } = await mountSection(t, {
       access: READY_ACCESS,

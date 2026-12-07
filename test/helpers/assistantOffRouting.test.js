@@ -4,7 +4,7 @@ const { loadAudioManager } = require("./harness/audioManager");
 
 // Onboarding's "assistant off" writes the agent scope as this device with no model
 // and turns the agent off (localSetupSettings.ts). For a signed-in user that must
-// never route the wake word or the voice-assistant key to OpenWhispr Cloud.
+// never route normal dictation or the voice-assistant key to OpenWhispr Cloud.
 const ASSISTANT_OFF = {
   isSignedIn: true,
   useCleanupModel: false,
@@ -23,9 +23,8 @@ const KEY = "__assistantOffRoutingSettings";
 
 test("the switched-off agent scope is neither Cloud nor reachable", async () => {
   const { selectIsCloudDictationAgentMode } = await import("../../src/stores/settingsStore.ts");
-  const { resolveDictationAgentInference } = await import(
-    "../../src/helpers/dictationAgentInference.js"
-  );
+  const { resolveDictationAgentInference } =
+    await import("../../src/helpers/dictationAgentInference.js");
   const isCloudAgent = selectIsCloudDictationAgentMode(ASSISTANT_OFF);
   assert.equal(isCloudAgent, false, "signed in, but the scope is local");
   const agent = resolveDictationAgentInference(ASSISTANT_OFF, { isCloudAgent });
@@ -64,7 +63,7 @@ async function loadRoute(t) {
     resolveReasoningRoute(text, ASSISTANT_OFF, "Jarvis", voiceAgentRequested, false);
 }
 
-test("the wake word with the assistant off goes out as plain dictation", async (t) => {
+test("speaking an assistant name during dictation goes out as plain dictation", async (t) => {
   const route = await loadRoute(t);
   const result = route("Jarvis, what is on my calendar today");
   assert.equal(result.kind, "skip");

@@ -89,7 +89,7 @@ export function AgentPill({
         />
       ) : null}
       {hasStatus && !controls.thinking && (
-        <span className="mx-3 h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
+        <span className="mx-2.5 h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
       )}
       <div className="flex items-center gap-0.5">
         {controls.buttons.map((button) => {

@@ -53,6 +53,20 @@ final class FakeTransport: DirectTransport {
   var uploads: [FakeCall] = []
   var sends: [FakeCall] = []
 
+  static func parseStream(status: Int, body: Data) -> DirectAssistantOutcome {
+    if let failure = DirectAssistantRequests.refusal(status: status) { return failure }
+    var stream = DirectAssistantRequests.Stream()
+    for line in String(decoding: body, as: UTF8.self).split(separator: "\n") {
+      let trimmed = line.hasSuffix("\r") ? String(line.dropLast()) : String(line)
+      if let outcome = stream.consume(trimmed) { return outcome }
+    }
+    return .retryable
+  }
+
+  func stream(_ request: URLRequest, completion: @escaping (DirectAssistantOutcome) -> Void) -> DirectCancellable {
+    send(request) { status, body in completion(Self.parseStream(status: status, body: body)) }
+  }
+
   func upload(_ request: URLRequest, fromFile: URL, completion: @escaping (Int, Data) -> Void) -> DirectCancellable {
     let call = FakeCall(request: request, file: fromFile, completion: completion)
     uploads.append(call)
@@ -166,6 +180,7 @@ final class Harness {
   var translationReads = 0
   /// The audio route's port types, as `readRoutePortTypes` reports them.
   var routePortTypes = ["Speaker"]
+  var tone = "default"
   /// Runs after each `readTranslation`, to change the target between two reads.
   var afterTranslationRead: (() -> Void)?
   /// The App Group the capture-lease heartbeat is read from; nil reads as no meeting.
@@ -192,7 +207,7 @@ final class Harness {
       store: store,
       readConfigJSON: { [unowned self] in self.configJSON },
       readCookie: { [unowned self] userId in userId == self.cookieUser ? self.cookie : nil },
-      readTone: { "default" },
+      readTone: { [unowned self] in self.tone },
       readTranslation: { [unowned self] in
         self.translationReads += 1
         defer { self.afterTranslationRead?() }

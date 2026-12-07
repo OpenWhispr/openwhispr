@@ -181,7 +181,15 @@ export type TranscriptionRoute =
   | {
       transport: "proxied";
       provider:
-        "tinfoil" | "mistral" | "sarvam" | "xai" | "corti" | "gemini" | "assemblyai" | "elevenlabs";
+        | "tinfoil"
+        | "mistral"
+        | "sarvam"
+        | "xai"
+        | "corti"
+        | "gemini"
+        | "assemblyai"
+        | "elevenlabs"
+        | "cohere";
       model: string | null;
       language?: string;
       sizeCapBytes: number | null;
@@ -207,6 +215,24 @@ export type TranscriptionRoute =
       sizeCapBytes: number;
       language?: string;
     };
+
+// Cohere Transcribe 2 supports 14 languages plus "auto" detection.
+export const COHERE_STT_LANGUAGES = new Set([
+  "ar",
+  "de",
+  "el",
+  "en",
+  "es",
+  "fr",
+  "it",
+  "ja",
+  "ko",
+  "nl",
+  "pl",
+  "pt",
+  "vi",
+  "zh",
+]);
 
 // xAI STT supports 25 languages; language must be in this set to enable ITN via format=true
 export const XAI_STT_LANGUAGES = new Set([
@@ -311,6 +337,7 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
       (provider === "corti" && trimmed.startsWith("corti-")) ||
       (provider === "gemini" && trimmed.startsWith("gemini-")) ||
       (provider === "elevenlabs" && trimmed.startsWith("scribe_")) ||
+      (provider === "cohere" && trimmed.startsWith("transcribe-")) ||
       (provider === "deepgram" && (trimmed.startsWith("nova-") || trimmed.startsWith("flux-"))) ||
       (provider === "assemblyai" &&
         (trimmed.startsWith("universal-") ||
@@ -325,6 +352,7 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
   if (provider === "corti") return "corti-transcribe";
   if (provider === "gemini") return "gemini-3.5-transcribe";
   if (provider === "elevenlabs") return "scribe_v3";
+  if (provider === "cohere") return "transcribe-2.0";
   if (provider === "deepgram") return "nova-3";
   if (provider === "assemblyai") return "universal-3-6-pro";
   if (provider === "openrouter") return "mistralai/voxtral-mini-transcribe-3-0";
@@ -477,12 +505,15 @@ export function resolveTranscriptionRoute({
   // Sarvam audio is converted locally and sent in 30-second pieces, so no file cap applies.
   if (provider === "sarvam")
     return { transport: "proxied", provider, model, language, sizeCapBytes: null };
-  if (provider === "gemini" || provider === "elevenlabs") {
+  if (provider === "gemini" || provider === "elevenlabs" || provider === "cohere") {
     return {
       transport: "proxied",
       provider,
       model,
-      language,
+      language:
+        provider === "cohere" && language && !COHERE_STT_LANGUAGES.has(language)
+          ? undefined
+          : language,
       sizeCapBytes: byokFileSizeLimit(provider),
     };
   }

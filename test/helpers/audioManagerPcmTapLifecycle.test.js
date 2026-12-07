@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { deferred } = require("./harness/deferred");
 const { loadAudioManager } = require("./harness/audioManager");
 const { installMicCaptureGlobals } = require("../lib/rendererTestHarness");
 
@@ -306,3 +307,71 @@ for (const [label, settings, resolution, previews] of [
     }
   });
 }
+
+test("batch dictation keeps its managed route across a delayed transcript", async (t) => {
+  const { AudioManager, vite, window } = await loadWithSettings(
+    t,
+    {
+      useLocalWhisper: false,
+      isSignedIn: true,
+      cloudTranscriptionMode: "openwhispr",
+      useCleanupModel: true,
+      dataRetentionEnabled: true,
+    },
+    {
+      "/stores/settingsStore": `
+      export const getSettings = () => globalThis.__pcmTapStartSettings;
+      export const getEffectiveCleanupModel = () => "managed-model";
+      export const selectResolvedLLMConfig = () => ({model: "managed-model", mode: "enterprise", provider: "anthropic"});
+      export const isCloudCleanupMode = () => false;
+      export const isCloudDictationAgentMode = () => false;
+      export const isCloudTranslationMode = () => false;
+      export const useSettingsStore = {subscribe: () => () => {}};
+    `,
+    }
+  );
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+  t.after(() => delete navigator.onLine);
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  useEnterpriseIdentityStore.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    managedScopes: ["dictationCleanup"],
+  });
+  const manager = startingManager(AudioManager, { prepared: null, tap: null, events: [] });
+  manager.micRecovery = { stop() {} };
+  manager.getWhisperPrompt = () => null;
+  const started = deferred();
+  const decoded = deferred();
+  window.electronAPI.cloudTranscribe = () => {
+    started.resolve();
+    return decoded.promise;
+  };
+  const reason = t.mock.fn(async () => "cleaned");
+  const publish = t.mock.fn();
+  const saved = [];
+  window.electronAPI.saveTranscription = async (...args) => {
+    saved.push(args);
+    return { id: 7 };
+  };
+  window.electronAPI.saveTranscriptionAudio = async () => ({ success: true });
+  manager.processWithReasoningModel = reason;
+  manager.onTranscriptionComplete = publish;
+  assert.equal(await manager.startRecording(), true);
+  manager._receivedAudioData = true;
+  const finalizing = manager.finalizeBatchRecording(webm());
+  await started.promise;
+  useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
+  decoded.resolve({ success: true, text: "Workspace A words" });
+  await finalizing;
+  await new Promise(setImmediate);
+  assert.equal(reason.mock.callCount(), 0);
+  assert.equal(publish.mock.callCount(), 0);
+  assert.equal(manager.isProcessing, false);
+  assert.equal(saved.length, 1, "the recording is kept on this device instead of dropped");
+  assert.equal(saved[0][2].status, "failed");
+  assert.equal(saved[0][2].errorCode, "WORKSPACE_CHANGED");
+});

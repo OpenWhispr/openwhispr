@@ -1,6 +1,5 @@
 const { spawn } = require("child_process");
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const debugLogger = require("./debugLogger");
 const { createAbortError } = require("./abortError");
@@ -276,7 +275,7 @@ async function convertBufferToWav(audioBuffer, options = {}) {
   const outputPath = path.join(tempDir, `ow-reencode-${stamp}.wav`);
 
   try {
-    fs.writeFileSync(inputPath, audioBuffer);
+    fs.writeFileSync(inputPath, audioBuffer, { mode: 0o600 });
     await convertToWav(inputPath, outputPath, { sampleRate: 16000, channels: 1, ...options });
     return fs.readFileSync(outputPath);
   } finally {
@@ -509,7 +508,8 @@ async function mergeAudioSegments(segments) {
   const ffmpegPath = getFFmpegPath();
   if (!ffmpegPath) throw new Error("FFmpeg not found - required for audio segment recovery");
 
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-audio-merge-"));
+  const { getSafeTempDir } = require("./safeTempDir");
+  const tempDir = fs.mkdtempSync(path.join(getSafeTempDir(), "openwhispr-audio-merge-"));
   const outputPath = path.join(tempDir, "merged.webm");
   try {
     const inputPaths = segments.map((segment, index) => {
@@ -520,7 +520,7 @@ async function mergeAudioSegments(segments) {
           ? "m4a"
           : "webm";
       const inputPath = path.join(tempDir, `segment-${index}.${extension}`);
-      fs.writeFileSync(inputPath, Buffer.from(segment.buffer));
+      fs.writeFileSync(inputPath, Buffer.from(segment.buffer), { mode: 0o600 });
       return inputPath;
     });
 

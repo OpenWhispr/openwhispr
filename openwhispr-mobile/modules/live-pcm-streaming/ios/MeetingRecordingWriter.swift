@@ -176,12 +176,12 @@ final class MeetingRecordingWriter {
 
   /// Rewrites a recording's size fields from its real size, for a file whose
   /// writer never finished (the app was killed). False when the file is
-  /// missing, shorter than a header, not a canonical WAV file (its data chunk
-  /// right after a 16-byte fmt chunk), or cannot be written.
+  /// missing, holds no audio beyond its header, not a canonical WAV file (its
+  /// data chunk right after a 16-byte fmt chunk), or cannot be written.
   static func repairHeader(at url: URL) -> Bool {
     guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
           let size = (attributes[.size] as? NSNumber)?.uint64Value,
-          size >= UInt64(WavHeader.byteCount) else {
+          size > UInt64(WavHeader.byteCount) else {
       return false
     }
     do {
@@ -196,6 +196,9 @@ final class MeetingRecordingWriter {
         return false
       }
       let bytes = WavHeader.dataBytes(forFileSize: size, channels: channels, bitsPerSample: bitsPerSample)
+      guard bytes > 0 else {
+        return false
+      }
       try writeSizes(to: handle, dataBytes: bytes)
       try handle.synchronize()
       return true

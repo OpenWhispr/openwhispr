@@ -10,6 +10,8 @@ private enum TestEnvironment {
   /// A compact vertical size class: a phone in landscape.
   static var landscape = false
   static var tablet = false
+  /// A regular horizontal size class: iPad, or iPhone Duo's inner display on a phone idiom.
+  static var regularWidth = false
   static var proxy = TestTextProxy()
   /// hasFullAccess: on, as Mac Catalyst reports it (off would cover the keys with the Full
   /// Access panel).
@@ -27,6 +29,10 @@ private enum TestEnvironment {
       MainActor.assumeIsolated { landscape ? .compact : .regular }
     }
     stub(UITraitCollection.self, #selector(getter: UITraitCollection.verticalSizeClass), sizeClassStub)
+    let widthClassStub: @convention(block) (AnyObject) -> UIUserInterfaceSizeClass = { _ in
+      MainActor.assumeIsolated { regularWidth || tablet ? .regular : .compact }
+    }
+    stub(UITraitCollection.self, #selector(getter: UITraitCollection.horizontalSizeClass), widthClassStub)
     let idiomStub: @convention(block) (AnyObject) -> UIUserInterfaceIdiom = { _ in
       MainActor.assumeIsolated { tablet ? .pad : .phone }
     }
@@ -39,6 +45,7 @@ private enum TestEnvironment {
     globe = false
     landscape = false
     tablet = false
+    regularWidth = false
     proxy = TestTextProxy()
     fullAccess = true
   }
@@ -48,6 +55,40 @@ private enum TestEnvironment {
 @MainActor
 private final class FakeDirectDictation: DirectDictationControlling {
   var canRecordHere = true
+  var canAssistHere = false
+  var assistantNeedsSetup = false
+  var assistantNeedsSignIn = false
+  var isAssistantTurn = false
+  var assistantResult: DirectAssistantResult?
+  var onAssistantResult: ((DirectAssistantResult) -> Void)?
+  var onAssistantFailure: ((DirectFailure) -> Void)?
+  var nextRegenerateFailure: DirectFailure?
+  var nextStartAssistantFailure: DirectFailure?
+  func selectAssistantVersion(_ index: Int, sessionId: String) {
+    guard let result = assistantResult, result.sessionId == sessionId else { return }
+    assistantResult = DirectAssistantResult(sessionId: sessionId, versions: result.versions, activeIndex: index)
+  }
+  func dismissAssistant(sessionId: String) {
+    if assistantResult?.sessionId == sessionId { assistantResult = nil }
+  }
+  func startAssistant(field: DirectAssistantField, followUpOf sessionId: String?) -> DirectFailure? {
+    if let failure = nextStartAssistantFailure {
+      nextStartAssistantFailure = nil
+      return failure
+    }
+    isAssistantTurn = true
+    push(.recording)
+    return nil
+  }
+  func regenerateAssistant(sessionId: String) -> DirectFailure? {
+    if let failure = nextRegenerateFailure {
+      nextRegenerateFailure = nil
+      return failure
+    }
+    isAssistantTurn = true
+    push(.writing)
+    return nil
+  }
   var readDocumentID: (() -> UUID?)?
   var readContextBefore: (() -> String?)?
   var hasHeldDictation = false
@@ -87,6 +128,7 @@ private final class FakeDirectDictation: DirectDictationControlling {
   func keyboardDidAppear() { appears += 1 }
 
   func push(_ next: DirectDictationState) {
+    if next == .idle { isAssistantTurn = false }
     state = next
     onStateChange?(next)
   }
@@ -248,6 +290,47 @@ private extension KeyboardViewController {
     showAgentReviewCard(AgentResult(versions: ["Hi"], activeIndex: 0, sessionId: "s", jobId: "j", updatedAtMs: nil))
   }
   func touchTestRegenerate() { enterAgentRegenerating(minUpdatedAtMs: 0) }
+  func checkRegenerateResume(_ checks: inout TouchChecks) {
+    guard let defaults = KeyboardHandoffProvider.shared.sharedDefaults() else {
+      checks.check("regenerate: the App Group suite opens", false)
+      return
+    }
+    let keys = ["keyboard_agent_result", "keyboard_transcription_status",
+                "keyboard_transcription_status_updated_at_ms", "keyboard_recording_job_id"]
+    let saved = keys.map { defaults.object(forKey: $0) }
+    defer {
+      stopWaitingForAgentResult()
+      for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+    }
+    let now = Int64(Date().timeIntervalSince1970 * 1000)
+    func ready(_ stamp: Int64) {
+      defaults.set("agent_ready", forKey: "keyboard_transcription_status")
+      defaults.set(
+        #"{"versions":["Updated"],"sessionId":"s","jobId":"\#(stamp)-test","updatedAtMs":\#(stamp)}"#,
+        forKey: "keyboard_agent_result")
+    }
+    defaults.removeObject(forKey: "keyboard_recording_job_id")
+    defaults.set(String(now), forKey: "keyboard_transcription_status_updated_at_ms")
+    touchTestShowAgentResult()
+    enterAgentRegenerating(minUpdatedAtMs: now)
+    stopWaitingForAgentResult()
+    ready(now)
+    checks.check("reply arrived while away: controls usable again",
+      resumeFreshHandoffState() && isAgentReviewShown && agentReviewVersions == ["Updated"]
+        && !isAgentGenerating && !isAgentActionInFlight && agentActionMinUpdatedAtMs == nil)
+
+    enterAgentRegenerating(minUpdatedAtMs: now + 1)
+    stopWaitingForAgentResult()
+    checks.check("previous reply cannot complete the next action",
+      resumeFreshHandoffState() && !isAgentReviewShown && waitForAgentResultTimer?.isValid == true)
+    defaults.set("agent_generating", forKey: "keyboard_transcription_status")
+    checks.check("return during generation preserves the action",
+      resumeFreshHandoffState() && agentActionMinUpdatedAtMs == now + 1)
+    rememberRejectedAgentGeneration()
+    ready(now + 1)
+    checks.check("late rejected reply stays hidden", !resumeFreshHandoffState() && !isAgentReviewShown)
+  }
+
   func touchTestAgentError() { handleAgentError(detail: nil) }
   func touchTestEndCardAction() {
     stopWaitingForAgentResult()
@@ -388,6 +471,7 @@ private enum KeyboardTouchTests {
     checkProductionLayout("landscape with globe", width: 667, globe: true, landscape: true, &checks)
     checkProductionLayout("iPad", width: 1024, tablet: true, &checks)
     checkProductionLayout("iPad floating", width: 320, tablet: true, &checks)
+    checkProductionLayout("iPhone Duo inner", width: 669, regularWidth: true, &checks)
     let fieldTypes: [(UIKeyboardType, String)] = [(.URL, "URL"), (.emailAddress, "email"), (.webSearch, "web search"), (.twitter, "twitter")]
     for (type, name) in fieldTypes {
       let proxy = TestTextProxy()
@@ -410,6 +494,7 @@ private enum KeyboardTouchTests {
     checkDirectHeldDictation(&checks)
     checkMeetingHoldsMicrophone(&checks)
     checkMeetingHoldsAssistantMicrophone(&checks)
+    KeyboardViewController.checkDirectAssistant(&checks)
     checkOptionsButton(&checks)
     checkTranslationSelectionRefreshesPill(&checks)
     checkKeyboardSettingsRefused(&checks)
@@ -575,6 +660,7 @@ private enum KeyboardTouchTests {
     globe: Bool = false,
     landscape: Bool = false,
     tablet: Bool = false,
+    regularWidth: Bool = false,
     proxy: TestTextProxy? = nil,
     prepare: (KeyboardViewController) -> Void = { _ in },
     _ checks: inout TouchChecks
@@ -584,6 +670,7 @@ private enum KeyboardTouchTests {
     TestEnvironment.globe = globe
     TestEnvironment.landscape = landscape
     TestEnvironment.tablet = tablet
+    TestEnvironment.regularWidth = regularWidth
     TestEnvironment.proxy = proxy ?? TestTextProxy()
     let controller = KeyboardViewController.makeLaidOutKeyboard(width: width, page: page, prepare: prepare)
     let rows = controller.touchTestRows
@@ -878,12 +965,54 @@ private enum KeyboardTouchTests {
     card.touchTestDismissCard()
     checks.check("card dismissed: Apple's height again", height() == keyboardHeight)
 
+    card.checkRegenerateResume(&checks)
+
     // A docked iPad keyboard keeps the height it had before the rebuild.
     TestEnvironment.tablet = true
     let tablet = KeyboardViewController.makeLaidOutKeyboard(width: 1024)
     checks.check("iPad: 309pt, with a gap above the toolbar", tablet.touchTestIsTablet && tablet.touchTestKeyboardHeight == 309 && tablet.uiTestPillFrame.minY > 0)
     let floating = KeyboardViewController.makeLaidOutKeyboard(width: 320)
     checks.check("floating iPad keyboard: phone metrics", !floating.touchTestIsTablet)
+
+    // iPhone Duo: a phone idiom whose inner display has iPad's size classes takes the iPad
+    // metrics; folded, the outer display is an ordinary phone.
+    TestEnvironment.tablet = false
+    TestEnvironment.regularWidth = true
+    let duoInner = KeyboardViewController.makeLaidOutKeyboard(width: 669)
+    checks.check("iPhone Duo inner display: iPad metrics", duoInner.touchTestIsTablet && duoInner.touchTestKeyboardHeight == 309)
+    TestEnvironment.regularWidth = false
+    let duoOuter = KeyboardViewController.makeLaidOutKeyboard(width: 466)
+    checks.check(
+      "iPhone Duo outer display: phone large metrics (280pt)",
+      !duoOuter.touchTestIsTablet && duoOuter.touchTestKeyboardHeight == 280
+    )
+    // Live fold/unfold on an already-open keyboard: outer (466) -> inner upright (669) ->
+    // inner sideways (951, touch reach widens without rebuilding metrics) -> folded back (466).
+    TestEnvironment.regularWidth = true
+    layout(duoOuter, width: 669, height: duoOuter.view.bounds.height)
+    checks.check(
+      "iPhone Duo unfold (466 -> 669): switches to iPad metrics",
+      duoOuter.touchTestIsTablet && duoOuter.touchTestKeyboardHeight == 309
+    )
+    layout(duoOuter, width: 951, height: duoOuter.view.bounds.height)
+    let sidewaysKeyWidth = duoOuter.touchTestLetters[0].bounds.width
+    checks.check(
+      "iPhone Duo inner sideways (951): stays iPad and updates touch reach",
+      duoOuter.touchTestIsTablet
+        && duoOuter.touchTestKeyboardHeight == 309
+        && abs(duoOuter.touchTestLetters[0].hitTestOutsets.left - sidewaysKeyWidth) < 0.5
+    )
+    TestEnvironment.regularWidth = false
+    layout(duoOuter, width: 466, height: duoOuter.view.bounds.height)
+    checks.check(
+      "iPhone Duo fold (951 -> 466): returns to phone large metrics",
+      !duoOuter.touchTestIsTablet && duoOuter.touchTestKeyboardHeight == 280
+    )
+    // A Pro Max in landscape is regular wide but compact high: still the phone landscape layout.
+    TestEnvironment.regularWidth = true
+    TestEnvironment.landscape = true
+    let proMaxLandscape = KeyboardViewController.makeLaidOutKeyboard(width: 956)
+    checks.check("Pro Max landscape: landscape metrics, not iPad", !proMaxLandscape.touchTestIsTablet && proMaxLandscape.touchTestIsLandscape)
   }
 
   /// Shift, delete and quotes.
@@ -1405,9 +1534,17 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
 
   direct.push(.transcribing)
   checks.check("direct: transcribing hides the canvas", !keyboard.touchTestCanvasShown)
+  let key = keyboard.touchTestLetters[0]
+  let center = key.convert(CGPoint(x: key.bounds.midX, y: key.bounds.midY), to: keyboard.view)
+  checks.expect("direct: keys return while transcribing", keyboard.view, center, key)
   checks.check("direct: transcribing reads Transcribing", keyboard.touchTestPillTitle == "Transcribing")
   keyboard.touchTestRefreshPill()
   checks.check("direct: a pill refresh keeps Transcribing", keyboard.touchTestPillTitle == "Transcribing")
+
+  direct.push(.idle)
+  direct.onText?("hello")
+  checks.check("direct: text goes into the field", TestEnvironment.proxy.inserted == ["hello"])
+  checks.expect("direct: keys remain tappable after insertion", keyboard.view, center, key)
 
   direct.push(.failed(.limitReached))
   checks.check("direct: limit reached reads Limit reached", keyboard.touchTestPillTitle == "Limit reached")
@@ -1417,8 +1554,6 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   checks.check("direct: no speech reads No speech", keyboard.touchTestPillTitle == "No speech")
 
   direct.push(.idle)
-  direct.onText?("hello")
-  checks.check("direct: text goes into the field", TestEnvironment.proxy.inserted == ["hello"])
 
   // Music started or AirPods connected after the pill was drawn: the tap checks again.
   direct.canRecordHere = true
@@ -1612,5 +1747,131 @@ private func checkMeetingHoldsAssistantMicrophone(_ checks: inout TouchChecks) {
   keyboard.touchTestDismissCard()
 }
 
+private extension KeyboardViewController {
+  static func checkDirectAssistant(_ checks: inout TouchChecks) {
+    TestEnvironment.reset()
+    defer { TestEnvironment.reset() }
+    guard let defaults = KeyboardHandoffProvider.shared.sharedDefaults() else {
+      checks.check("direct assistant: the App Group suite opens", false)
+      return
+    }
+    let keys = [
+      "keyboard_agent_enabled", "keyboard_agent_applicable", "keyboard_agent_request",
+      "background_session_ready", "containing_app_foreground_at_ms", MeetingCaptureLease.heartbeatKey,
+    ]
+    let saved = keys.map { defaults.object(forKey: $0) }
+    defer {
+      for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+    }
+    for key in keys { defaults.removeObject(forKey: key) }
+    defaults.set("1", forKey: "keyboard_agent_enabled")
+    defaults.set("1", forKey: "keyboard_agent_applicable")
+
+    let keyboard = makeLaidOutKeyboard(width: 402)
+    let direct = FakeDirectDictation()
+    keyboard.touchTestUseDirect(direct)
+    keyboard.refreshRecordButton()
+    func linkEnabled() -> Bool { keyboard.agentLinkHosting?.view.isUserInteractionEnabled == true }
+    checks.check("app-backed wand: handoff at rest", linkEnabled())
+    direct.push(.transcribing)
+    keyboard.handleAgentButtonTapped()
+    checks.check("busy wand: no link or request",
+      !keyboard.agentButton.isUserInteractionEnabled && !linkEnabled()
+        && defaults.string(forKey: "keyboard_agent_request") == nil)
+    direct.push(.idle)
+    checks.check("busy wand: handoff restored", keyboard.agentButton.isUserInteractionEnabled && linkEnabled())
+
+    direct.assistantNeedsSetup = true
+    keyboard.refreshAgentButton()
+    checks.check("policy refusal: no recording link", !linkEnabled())
+    // When OpenWhispr is alive (recordsInPlace), assistantNeedsSetup does not hijack the wand.
+    keyboard.touchTestSetHostIsOwnApp(true)
+    keyboard.refreshAgentButton()
+    checks.check("policy refusal: live app keeps assistant accessibility label",
+      keyboard.agentButton.accessibilityLabel == "Ask the voice assistant")
+    keyboard.touchTestSetHostIsOwnApp(false)
+    direct.assistantNeedsSetup = false
+
+    // Wand drawn direct, then audio starts before touch-up: must NOT write keyboard_agent_request
+    // or set isAgentRecordingActive because the Link was not armed at touch-down.
+    direct.canAssistHere = true
+    keyboard.refreshAgentButton()
+    direct.canAssistHere = false
+    let press = TestLongPress(target: nil, action: nil)
+    press.state = .began
+    keyboard.handleAgentButtonPress(press)
+    press.state = .ended
+    keyboard.handleAgentButtonPress(press)
+    checks.check("wand route flip mid-press: does not poison handoff request",
+      defaults.string(forKey: "keyboard_agent_request") == nil && !keyboard.touchTestAgentRecordingActive && linkEnabled())
+
+    // A meeting starting between wand draw and press disarms the armed Link on touch-down.
+    defaults.set(String(Int64(Date().timeIntervalSince1970 * 1000)), forKey: MeetingCaptureLease.heartbeatKey)
+    press.state = .began
+    keyboard.handleAgentButtonPress(press)
+    checks.check("meeting started before wand press: disarms Link on touch-down", !linkEnabled())
+    defaults.removeObject(forKey: MeetingCaptureLease.heartbeatKey)
+    keyboard.refreshAgentButton()
+
+    direct.canAssistHere = true
+    keyboard.refreshAgentButton()
+    keyboard.handleAgentButtonTapped()
+    checks.check("direct wand: records here", !linkEnabled() && direct.state == .recording)
+    direct.push(.transcribing)
+    checks.check("direct wand: writing clears stale pill targets",
+      keyboard.touchTestPillTitle == "Writing" && keyboard.touchTestPillActions.isEmpty)
+    let result = DirectAssistantResult(sessionId: "direct", versions: ["first", "second"], activeIndex: 1)
+    direct.assistantResult = result
+    direct.onAssistantResult?(result)
+    direct.push(.idle)
+    keyboard.handleAgentReviewPagerPrevTapped()
+    // Synchronous sessionExpired keeps the card open without hiding and flashes "Start over".
+    direct.nextRegenerateFailure = .sessionExpired
+    keyboard.handleAgentReviewRegenerateTapped()
+    checks.check("direct wand: sync expired keeps card and flashes Start over",
+      keyboard.isAgentReviewShown && keyboard.touchTestReviewNote == "Start over" && keyboard.rootStack.alpha == 0)
+    keyboard.hideRecordingCanvas()
+    checks.check("hideRecordingCanvas keeps keys hidden behind open review card", keyboard.rootStack.alpha == 0)
+
+    keyboard.handleAgentReviewRegenerateTapped()
+    checks.check("direct regenerate: writing clears stale pill targets",
+      keyboard.touchTestPillTitle == "Writing" && keyboard.touchTestPillActions.isEmpty)
+    direct.push(.idle)
+    checks.check("direct wand: cancel restores the selected page",
+      keyboard.isAgentReviewShown && keyboard.agentReviewTextView.text == "first")
+    // Direct follow-up starts recording and keeps recording canvas unobstructed.
+    keyboard.handleAgentReviewFollowUpTapped()
+    checks.check("direct follow-up: records here with canvas up",
+      direct.state == .recording && keyboard.touchTestCanvasShown && !keyboard.isAgentReviewShown)
+    direct.push(.idle)
+    checks.check("direct follow-up: cancel restores the review card", keyboard.isAgentReviewShown)
+
+    keyboard.handleAgentReviewInsertTapped()
+    checks.check("direct wand: explicit insert consumes the draft",
+      TestEnvironment.proxy.inserted == ["first"] && direct.assistantResult == nil)
+
+    // An app-backed review card is not clobbered by a late direct assistant result.
+    keyboard.touchTestShowAgentResult()
+    direct.assistantResult = result
+    direct.onAssistantResult?(result)
+    checks.check("app review card: not clobbered by direct result",
+      keyboard.isAgentReviewShown && !keyboard.isDirectReview && keyboard.agentReviewTextView.text == "Hi")
+    keyboard.handleAgentReviewDismissTapped()
+
+    direct.assistantResult = result
+    direct.onAssistantResult?(result)
+    direct.assistantResult = nil
+    keyboard.handleAgentReviewInsertTapped()
+    checks.check("revoked draft: never inserted",
+      !keyboard.isAgentReviewShown && TestEnvironment.proxy.inserted == ["first"])
+  }
+}
+
 /// A long press whose state a test can set.
-final class TestLongPress: UILongPressGestureRecognizer {}
+final class TestLongPress: UILongPressGestureRecognizer {
+  private var forcedState: UIGestureRecognizer.State = .possible
+  override var state: UIGestureRecognizer.State {
+    get { forcedState }
+    set { forcedState = newValue }
+  }
+}

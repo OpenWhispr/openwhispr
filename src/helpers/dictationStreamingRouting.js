@@ -51,11 +51,13 @@ export function shouldRetranscribeOrukeetLanguage({ language, final }) {
 // Opt-in, server-controlled rollout. Missing/unknown modes retain the existing
 // rule; shadow records the comparison without changing the user's result.
 const ORUKEET_LANGUAGE_ROUTING_MODES = new Set(["shadow", "supported-0.30", "supported-0.10"]);
-export const ORUKEET_EXPERIMENT_CONFIG_TTL_MS = 30000;
+export const STT_EXPERIMENT_CONFIG_TTL_MS = 30000;
 export function hasOrukeetExperiment(config) {
   return (
     ORUKEET_LANGUAGE_ROUTING_MODES.has(config?.orukeetLanguageRouting) ||
-    config?.orukeetPipeline === "gemma12"
+    config?.orukeetPipeline === "gemma12" ||
+    config?.geminiPipeline === "gemma12" ||
+    config?.geminiPipeline === "gemma31"
   );
 }
 const validScore = (value) => Number.isFinite(value) && value >= 0 && value <= 1;
@@ -191,6 +193,17 @@ export function resolveManagedOrukeetRoute({ settings, sttConfig, language }) {
   return isOrukeetLanguage(language) ? "orukeet" : "language_unsupported";
 }
 
+export function resolveManagedGeminiRoute({ settings, sttConfig }) {
+  if (
+    settings.cloudTranscriptionMode !== "openwhispr" ||
+    sttConfig?.dictation?.mode !== "streaming" ||
+    sttConfig?.streamingProvider !== "gemini"
+  ) {
+    return null;
+  }
+  return "gemini";
+}
+
 export function resolveStreamingProviderName({ settings, context, sttConfig, language }) {
   // The managed rollout must outrank a stale personal model selection. Notes
   // keep their separate provider contract; this endpoint is for dictation.
@@ -198,6 +211,7 @@ export function resolveStreamingProviderName({ settings, context, sttConfig, lan
     const managedOrukeet = resolveManagedOrukeetRoute({ settings, sttConfig, language });
     if (managedOrukeet === "orukeet") return "orukeet";
     if (managedOrukeet === "language_unsupported") return defaultStreamingProviderName(context);
+    if (resolveManagedGeminiRoute({ settings, sttConfig }) === "gemini") return "gemini";
   }
   if (isOrukeetStreaming(settings)) return "orukeet";
   if (settings.cloudTranscriptionProvider === "tinfoil") {
@@ -276,6 +290,9 @@ export function buildStreamingSessionOptions({
   // assistant voice skips it because the agent window owns that surface.
   if (providerName === "tinfoil-realtime" && !voiceAgentRequested) {
     options.preview = true;
+  }
+  if (providerName === "gemini" && options.mode !== "byok" && pipelineOptions) {
+    options.pipelineOptions = pipelineOptions;
   }
   if (providerName === "orukeet") {
     options.model = ORUKEET_MODEL;

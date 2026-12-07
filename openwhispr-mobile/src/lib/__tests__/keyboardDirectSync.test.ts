@@ -1,4 +1,7 @@
 import { DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
+import { buildComposerSystemPrompt } from '@/services/agent/composerPrompt';
+import * as fs from 'fs';
+import * as path from 'path';
 import {
   buildKeyboardDirectConfig,
   startKeyboardDirectSync,
@@ -8,7 +11,10 @@ import {
 // The pure rule and the sync loop are tested here; gathering from the stores is glue the
 // device checklist covers.
 jest.mock('@/lib/keyboardDirectInputs', () => ({ gatherKeyboardDirectInputs: jest.fn() }));
-jest.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove: () => {} }) } }));
+jest.mock('react-native', () => ({
+  Platform: require('./reactNativePlatformMock').mockIosPlatform,
+  AppState: { addEventListener: () => ({ remove: () => {} }) },
+}));
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: { setItem: jest.fn(() => true) },
   APP_GROUP_KEYS: { KEYBOARD_DIRECT_CONFIG: 'keyboard_direct_config' },
@@ -37,6 +43,7 @@ function inputs(overrides: Partial<KeyboardDirectInputs> = {}): KeyboardDirectIn
     localEngine: null,
     localLanguageHint: null,
     translationApplies: false,
+    assistant: { onCloud: false, dictionary: { personal: [], shared: [] }, language: null },
     ...overrides,
   };
 }
@@ -61,6 +68,108 @@ describe('buildKeyboardDirectConfig', () => {
       },
       snippets: [{ trigger: 'my email', replacement: 'a@b.co' }],
       translation: { enabled: false, prompt: '' },
+      assistant: null,
+    });
+  });
+
+  describe('assistant', () => {
+    const onCloud = {
+      onCloud: true,
+      dictionary: { personal: ['Kubernetes'], shared: ['Gizmo'] },
+      language: 'en',
+    };
+
+    // The keyboard joins the parts as DirectAssistant.swift does; the result must be the prompt
+    // the app's composer would send for the same field.
+    function assemble(
+      parts: { prefix: string; suffix: string; tones: Record<string, string> },
+      tone: string,
+      blocks: string[],
+    ): string {
+      return [parts.prefix, ...blocks, parts.tones[tone] ?? '', parts.suffix]
+        .filter((part) => part !== '')
+        .join('\n\n');
+    }
+
+    it('carries the composer prompt parts when the assistant runs on Cloud', () => {
+      const { assistant } = buildKeyboardDirectConfig(inputs({ assistant: onCloud }));
+      expect(assistant).not.toBeNull();
+      expect(assistant!.prompt.tones).not.toHaveProperty('default');
+      const options = {
+        customDictionary: ['Kubernetes'],
+        sharedDictionary: ['Gizmo'],
+        language: 'en',
+      };
+      expect(assemble(assistant!.prompt, 'default', [])).toBe(buildComposerSystemPrompt(options));
+      for (const tone of ['formal', 'casual', 'very_casual', 'excited'] as const) {
+        expect(assemble(assistant!.prompt, tone, [])).toBe(
+          buildComposerSystemPrompt({ ...options, tone }),
+        );
+      }
+      expect(
+        assemble(assistant!.prompt, 'casual', [
+          'REWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. The instruction says how to transform it.\n\nOld draft',
+          "FIELD CONTEXT:\nThe following is text near the cursor — match its tone and thread, don't repeat it.\nBefore cursor: Hi Sam\nAfter cursor: Thanks",
+        ]),
+      ).toBe(
+        buildComposerSystemPrompt({
+          ...options,
+          tone: 'casual',
+          selectedText: ' Old draft ',
+          contextBefore: ' Hi Sam ',
+          contextAfter: ' Thanks ',
+        }),
+      );
+      const swift = fs.readFileSync(
+        path.resolve(__dirname, '../../../plugins/keyboard-extension/ios/DirectAssistant.swift'),
+        'utf8',
+      );
+      expect(swift).toContain(
+        'REWRITE TARGET:\\nThe following text is selected in the field — your output replaces it exactly. The instruction says how to transform it.\\n\\n\\(selectedText)',
+      );
+      expect(swift).toContain(
+        "The following is text near the cursor — match its tone and thread, don't repeat it.",
+      );
+      expect(swift).toContain('Before cursor: \\(contextBefore)');
+      expect(swift).toContain('After cursor: \\(contextAfter)');
+    });
+
+    it('has no suffix without words or a language', () => {
+      const { assistant } = buildKeyboardDirectConfig(
+        inputs({
+          assistant: { onCloud: true, dictionary: { personal: [], shared: [] }, language: null },
+        }),
+      );
+      expect(assistant?.prompt.suffix).toBe('');
+      expect(assemble(assistant!.prompt, 'default', [])).toBe(buildComposerSystemPrompt({}));
+    });
+
+    it('keeps the handoff when the assistant does not run on Cloud', () => {
+      expect(
+        buildKeyboardDirectConfig(inputs({ assistant: { ...onCloud, onCloud: false } })).assistant,
+      ).toBeNull();
+    });
+
+    it('keeps the handoff when the keyboard cannot dictate by itself', () => {
+      expect(
+        buildKeyboardDirectConfig(inputs({ settingEnabled: false, assistant: onCloud })).assistant,
+      ).toBeNull();
+      expect(
+        buildKeyboardDirectConfig(inputs({ hasSessionCookie: false, assistant: onCloud }))
+          .assistant,
+      ).toBeNull();
+    });
+
+    it('keeps the handoff for a Local snapshot, which never reaches the network', () => {
+      const config = buildKeyboardDirectConfig(
+        inputs({
+          route: { provider: 'local', cleanupMode: null, cleanupUnavailable: false },
+          localEngine: { engine: 'parakeet', version: 'v3' } as KeyboardDirectInputs['localEngine'],
+          assistant: onCloud,
+        }),
+      );
+      expect(config.enabled).toBe(true);
+      expect(config.assistant).toBeNull();
     });
   });
 

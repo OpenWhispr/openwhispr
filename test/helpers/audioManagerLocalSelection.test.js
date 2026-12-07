@@ -56,7 +56,7 @@ test("local edits use a dedicated request and preserve the replacement through f
   assert.equal(options.contextSize, 16384);
 });
 
-test("wake address is removed from local instructions and custom preferences are subordinate", async (t) => {
+test("local instructions pass through verbatim and custom preferences are subordinate", async (t) => {
   const { createManager, setSettings } = await setup(t);
   setSettings({
     preferredLanguage: "en",
@@ -67,19 +67,13 @@ test("wake address is removed from local instructions and custom preferences are
   });
   let request;
   const manager = createManager({
-    voiceAgentRequested: false,
+    voiceAgentRequested: true,
     processWithReasoningModel: async (...args) => {
       request = args;
       return '{"replacement":"OK"}';
     },
   });
-  await manager.processAgentCommand(
-    "Hey OpenWhispr, replace this with OK",
-    "local-model",
-    "OpenWhispr",
-    config
-  );
-  assert.ok(!request[0].includes("Hey OpenWhispr"));
+  await manager.processAgentCommand("replace this with OK", "local-model", "OpenWhispr", config);
   assert.match(request[0], /replace this with OK/);
   assert.match(request[3].systemPrompt, /OpenWhispr prefers brief prose/);
   assert.match(request[3].systemPrompt, /only when compatible/);
@@ -150,41 +144,25 @@ test("selection failures retain translated provider recovery details", async (t)
   );
 });
 
-test("wake removal preserves literal operands, spacing and original Unicode in local edit requests", async (t) => {
+test("local edit requests preserve literal operands, spacing, and original Unicode", async (t) => {
   const { createManager } = await setup(t);
-  for (const [language, instruction, expected] of [
-    [
-      "ja",
-      "ねぇ、OpenWhispr、「こんにちは。」を「こんばんは。」に置き換えて。",
-      "「こんにちは。」を「こんばんは。」に置き換えて。",
-    ],
-    [
-      "en",
-      "OpenWhisp, R. Replace the selection with the letter after your name.",
-      "R. Replace the selection with the letter after your name.",
-    ],
-    ["en", 'Hey OpenWhispr, replace "a  b" with "c\n\td".', 'replace "a  b" with "c\n\td".'],
-    [
-      "ja",
-      "Cafe\u0301.  OpenWhispr、「か\u3099」を「き」に置き換えて。",
-      "Cafe\u0301.  「か\u3099」を「き」に置き換えて。",
-    ],
+  for (const instruction of [
+    "「こんにちは。」を「こんばんは。」に置き換えて。",
+    'replace "a  b" with "c\n\td".',
+    "Cafe\u0301.  「か\u3099」を「き」に置き換えて。",
   ]) {
     let request;
     const manager = createManager({
-      voiceAgentRequested: false,
+      voiceAgentRequested: true,
       processWithReasoningModel: async (prompt) => {
         request = prompt;
         return '{"replacement":"OK"}';
       },
     });
-    await manager.processAgentCommand(instruction, "local-model", "OpenWhispr", {
-      ...config,
-      wakeWordLanguage: language,
-    });
+    await manager.processAgentCommand(instruction, "local-model", "OpenWhispr", config);
     assert.ok(
       request.includes(
-        `\nEditing instruction:\n${expected}\n\nReturn the replacement JSON object.`
+        `\nEditing instruction:\n${instruction}\n\nReturn the replacement JSON object.`
       ),
       request
     );
@@ -211,34 +189,6 @@ test("a late local result after cancellation cannot bank an edit, and legitimate
     "  原來的文字\n"
   );
   assert.equal(manager.pendingSelectionEdit.sessionId, "captured-session");
-});
-
-test("wake removal keeps short operands before exact and fuzzy names, including hotkey instructions", async (t) => {
-  const { createManager } = await setup(t);
-  for (const prefix of ["A.", "B.", "10.", "123.", "🙂."]) {
-    for (const name of ["OpenWhispr", "OpenWhisper", "Open Whispr", "Open Whisper"]) {
-      for (const voiceAgentRequested of [false, true]) {
-        const instruction = `${prefix}  ${name}, replace the entire selection with the operand before your name.`;
-        const expected = voiceAgentRequested
-          ? instruction
-          : `${prefix}  replace the entire selection with the operand before your name.`;
-        let request;
-        const manager = createManager({
-          voiceAgentRequested,
-          processWithReasoningModel: async (prompt) => {
-            request = prompt;
-            return '{"replacement":"synthetic"}';
-          },
-        });
-        await manager.processAgentCommand(instruction, "local-model", "OpenWhispr", {
-          ...config,
-          wakeWordLanguage: "en",
-        });
-        assert.ok(request.includes(`Editing instruction:\n${expected}\n\nReturn`), request);
-        assert.equal(manager.pendingSelectionEdit.sessionId, "captured-session");
-      }
-    }
-  }
 });
 
 test("non-local empty and truncated failures use selection recovery and retain provider metadata", async (t) => {

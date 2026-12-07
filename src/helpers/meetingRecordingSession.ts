@@ -13,7 +13,7 @@ export function canStopMeetingRecordingSession(
   return expectedSessionId == null || activeSessionId === expectedSessionId;
 }
 
-export function requestMeetingRecordingAutoEnd(
+export function requestMeetingRecordingStop(
   payload: { sessionId?: unknown } | null | undefined,
   stopRecording: (sessionId: string) => unknown,
   onError: (error: unknown, sessionId: string) => void

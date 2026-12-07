@@ -11,17 +11,23 @@ import type {
 export const LEADERBOARD_PAGE_SIZE = 20;
 export const LEADERBOARD_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 
-export interface LeaderboardWeekStartsCacheEntry {
-  values: string[];
-  expiresAt: number;
-}
+// The period picker, in the order it lists them.
+export const LEADERBOARD_RANGES: LeaderboardRange[] = [
+  "today",
+  "last_7_days",
+  "last_4_weeks",
+  "last_6_months",
+  "month_to_date",
+  "quarter_to_date",
+  "all",
+];
 
-// Which metrics a week can rank is one fact: the weekly ones are what the
-// picker offers under "This week", and the lifetime ones are what forces a
+// Which metrics a period can rank is one fact: the period ones are what the
+// picker offers for any period, and the lifetime ones are what forces a
 // selection over to "All time".
-export const WEEKLY_METRICS: LeaderboardMetric[] = ["total_words", "desktop_words", "mobile_words"];
+export const PERIOD_METRICS: LeaderboardMetric[] = ["total_words", "desktop_words", "mobile_words"];
 const LIFETIME_METRICS: LeaderboardMetric[] = ["words_per_minute", "current_daily_streak"];
-export const ALL_TIME_METRICS: LeaderboardMetric[] = [...WEEKLY_METRICS, ...LIFETIME_METRICS];
+export const ALL_TIME_METRICS: LeaderboardMetric[] = [...PERIOD_METRICS, ...LIFETIME_METRICS];
 
 export type LeaderboardSurface =
   | "accept_invite"
@@ -65,25 +71,16 @@ export function resolveLeaderboardSurface({
   return "board";
 }
 
-export function shouldFetchLeaderboardWeekStarts(
-  cached: LeaderboardWeekStartsCacheEntry | undefined,
-  now: number = Date.now()
-): boolean {
-  return !cached || cached.expiresAt <= now;
-}
-
-export function mergeLeaderboardWeekStarts(...sources: string[][]): string[] {
-  return [...new Set(sources.flat())].sort((left, right) => right.localeCompare(left));
-}
-
+// `today` is part of the question: a board read before midnight does not
+// answer "Today" after it.
 export function leaderboardRequestKey(
   scopeKey: string | null,
   metric: LeaderboardMetric,
   range: LeaderboardRange,
-  weekStart: string | null,
+  today: string,
   page: number
 ): string {
-  return JSON.stringify([scopeKey, metric, range, weekStart, page]);
+  return JSON.stringify([scopeKey, metric, range, today, page]);
 }
 
 export function domainToWorkspaceName(domain: string | null): string {
@@ -165,7 +162,7 @@ export function selectionForRange(
   metric: LeaderboardMetric,
   range: LeaderboardRange
 ): { metric: LeaderboardMetric; range: LeaderboardRange } {
-  if (range === "week" && LIFETIME_METRICS.includes(metric)) {
+  if (range !== "all" && LIFETIME_METRICS.includes(metric)) {
     return { metric: "total_words", range };
   }
   return { metric, range };

@@ -190,7 +190,7 @@ async function transcribeWithSarvam({
     let input = filePath;
     if (!input) {
       input = path.join(dir, "recording");
-      await fs.writeFile(input, Buffer.from(audioBuffer));
+      await fs.writeFile(input, Buffer.from(audioBuffer), { mode: 0o600 });
     }
     // Sample count stays exact even for streaming WebM without a duration header.
     const pcmPath = path.join(dir, "recording.pcm");

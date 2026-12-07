@@ -33,7 +33,15 @@ const idToken = (claims) =>
 
 function createOAuth(saved) {
   const MicrosoftCalendarOAuth = loadOAuth();
-  return new MicrosoftCalendarOAuth({ saveMicrosoftTokens: (tokens) => saved.push(tokens) });
+  // A connect saves a login; a refresh updates the stored one in place.
+  return new MicrosoftCalendarOAuth({
+    activeAccountId: null,
+    saveMicrosoftTokens: (tokens) => saved.push(tokens),
+    updateMicrosoftTokens: (id, tokens) => {
+      saved.push({ id, ...tokens });
+      return { success: true };
+    },
+  });
 }
 
 test("signing in stores and returns the id_token's tenant", async () => {
@@ -45,13 +53,19 @@ test("signing in stores and returns the id_token's tenant", async () => {
     access_token: "access",
     refresh_token: "refresh",
     expires_in: 3600,
-    id_token: idToken({ email: "chad@corp.test", tid: "tenant-1" }),
+    id_token: idToken({ email: "chad@corp.test", tid: "tenant-1", oid: "user-1" }),
   });
 
   const result = await flowOptions.handleCallback("code", "http://127.0.0.1/cb", "verifier");
 
   assert.deepEqual(result, { success: true, email: "chad@corp.test", tenantId: "tenant-1" });
   assert.equal(saved[0].tenant_id, "tenant-1");
+  assert.equal(saved[0].object_id, "user-1");
+  oauth.databaseManager.saveMicrosoftTokens = () => ({
+    success: false,
+    error: "microsoft_identity_conflict",
+  });
+  await assert.rejects(flowOptions.handleCallback("code"), /microsoft_identity_conflict/);
 });
 
 test("a refresh without an id_token saves no tenant, so the stored one is kept", async () => {
@@ -60,7 +74,7 @@ test("a refresh without an id_token saves no tenant, so the stored one is kept",
   oauth.refreshAccessToken = async () => ({ access_token: "new", expires_in: 3600 });
 
   await oauth._refreshAndSaveTokens({
-    microsoft_email: "chad@corp.test",
+    id: 1,
     refresh_token: "refresh",
     scope: "scope",
   });
@@ -78,7 +92,7 @@ test("a refresh with an id_token saves its tenant", async () => {
     id_token: idToken({ tid: "tenant-2" }),
   });
 
-  await oauth._refreshAndSaveTokens({ microsoft_email: "chad@corp.test", refresh_token: "r" });
+  await oauth._refreshAndSaveTokens({ id: 1, refresh_token: "r" });
 
   assert.equal(saved[0].tenant_id, "tenant-2");
 });

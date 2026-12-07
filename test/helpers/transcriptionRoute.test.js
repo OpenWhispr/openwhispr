@@ -151,6 +151,23 @@ test("proxied providers carry their quirks as route data", async () => {
   assert.equal(elevenlabs.sizeCapBytes, 25 * 1024 * 1024);
   assert.equal("endpoint" in elevenlabs, false, "the key never reaches an OpenAI-shaped endpoint");
 
+  const cohere = await resolve({
+    cloudTranscriptionProvider: "cohere",
+    cloudTranscriptionModel: "transcribe-2.0-nano",
+    preferredLanguage: "de",
+  });
+  assert.equal(cohere.transport, "proxied");
+  assert.equal(cohere.provider, "cohere");
+  assert.equal(cohere.model, "transcribe-2.0-nano");
+  assert.equal(cohere.language, "de");
+  assert.equal(cohere.sizeCapBytes, 25 * 1024 * 1024);
+  const cohereUnsupportedLang = await resolve({
+    cloudTranscriptionProvider: "cohere",
+    preferredLanguage: "ru",
+  });
+  assert.equal(cohereUnsupportedLang.model, "transcribe-2.0");
+  assert.equal(cohereUnsupportedLang.language, undefined, "outside Cohere's 14-language allowlist");
+
   const sarvam = await resolve({
     cloudTranscriptionProvider: "sarvam",
     cloudTranscriptionModel: "whisper-1",

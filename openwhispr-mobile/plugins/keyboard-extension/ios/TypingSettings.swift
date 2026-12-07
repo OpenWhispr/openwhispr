@@ -26,11 +26,12 @@ struct TypingSettings: Equatable {
   /// place. Corrections still apply at the word boundary, and backspace still takes them back.
   var suggestionsEnabled = true
   /// False when the user types in a language the keyboard has no word list for: no
-  /// suggestions, corrections, swipe or smart targets, which would all pull towards English
-  /// or German words. The keys, haptics and trackpad stay.
+  /// suggestions, corrections, swipe or smart targets, which would all pull towards another
+  /// language's words. The keys, haptics and trackpad stay.
   var typingHelpEnabled = true
   /// Swiss French: è, é and à have keys of their own, where the umlauts are on a German
-  /// keyboard. There is no French word list, so it comes without typing help.
+  /// keyboard. These rows come without typing help; French with it is the French language,
+  /// on any layout.
   var swissFrenchKeys = false
 
   static let languageKey = "keyboard_typing_language"
@@ -53,9 +54,9 @@ struct TypingSettings: Equatable {
   /// The style used when none is stored. Flip this to compare the two layouts.
   static let defaultBarStyle = SuggestionBarStyle.strip
 
-  /// Unset values fall back to the device: typing help when one of its preferred languages is
-  /// English or German, German rows when German comes before English, and the layout that
-  /// language usually has.
+  /// Unset values fall back to the device: typing help when one of its preferred languages
+  /// has a word list (English, German, Spanish, French), the rows of the first that has, and
+  /// the layout that language usually has where the device says the user is.
   init(
     defaults: UserDefaults?,
     preferredLanguages: [String] = Locale.preferredLanguages
@@ -66,17 +67,18 @@ struct TypingSettings: Equatable {
       typingHelpEnabled = storedLanguage != TypingSettings.otherLanguageValue && !swissFrenchKeys
     } else {
       // Nobody chose: help only when one of the device's languages is one the keyboard has a
-      // word list for. A French speaker's text must not be corrected towards English; someone
-      // who lists English second does type it.
+      // word list for. An Italian speaker's text must not be corrected towards English;
+      // someone who lists English second does type it.
       typingHelpEnabled = preferredLanguages.isEmpty
-        || preferredLanguages.contains { TypingLanguage(rawValue: String($0.lowercased().prefix(2))) != nil }
+        || preferredLanguages.contains { TypingLanguage.from(identifier: $0) != nil }
     }
-    // "Other" still needs letter rows and an emoji search language: the device's.
-    let language = storedLanguage.flatMap(TypingLanguage.init(rawValue:))
-      ?? TypingLanguage.preferred(from: preferredLanguages)
+    // Swiss French uses French emoji/punctuation; "Other" falls back to the device's language.
+    let language = swissFrenchKeys
+      ? .french
+      : (storedLanguage.flatMap(TypingLanguage.init(rawValue:)) ?? TypingLanguage.preferred(from: preferredLanguages))
     self.language = language
     layout = defaults?.string(forKey: TypingSettings.layoutKey).flatMap(KeyLayoutKind.init(rawValue:))
-      ?? (swissFrenchKeys ? .qwertz : language.defaultLayout)
+      ?? (swissFrenchKeys ? .qwertz : language.defaultLayout(from: preferredLanguages))
     hapticsEnabled = defaults?.string(forKey: TypingSettings.hapticsKey) != "0"
     barStyle = defaults?.string(forKey: TypingSettings.barStyleKey).flatMap(SuggestionBarStyle.init(rawValue:))
       ?? TypingSettings.defaultBarStyle

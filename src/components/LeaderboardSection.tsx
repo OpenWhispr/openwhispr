@@ -24,33 +24,32 @@ import {
   UserPlus,
 } from "./icons";
 import { useTranslation } from "react-i18next";
+import { localDateKey } from "../helpers/analytics";
 import {
   ALL_TIME_METRICS,
   LEADERBOARD_PAGE_SIZE,
+  LEADERBOARD_RANGES,
   LEADERBOARD_REFRESH_INTERVAL_MS,
   domainToWorkspaceName,
   missingLeaderboardMembers,
   memberValue,
   leaderboardRequestKey,
-  mergeLeaderboardWeekStarts,
   normalizeLeaderboardSelection,
   pageCount,
   pageForRank,
   leaderboardInviteScope,
   resolveLeaderboardScopeKey,
   resolveLeaderboardSurface,
-  shouldFetchLeaderboardWeekStarts,
   shouldShowLeaderboardEmptyStrip,
   shouldShowLeaderboardJumpToMe,
   selectionForRange,
-  WEEKLY_METRICS,
+  PERIOD_METRICS,
 } from "../helpers/leaderboard";
 import { getValidatedAuthGeneration } from "../lib/authRequestContext";
 import { workspaceCan } from "../lib/capabilities";
 import {
   cacheLeaderboard,
   cacheLeaderboardAccess,
-  cachedLeaderboardWeekStarts,
   clearCachedLeaderboards,
   getLeaderboardCacheVersion,
   isInsightFresh,
@@ -234,8 +233,7 @@ export default function LeaderboardSection({
     access ? resolveLeaderboardScopeKey(access.scopes, null) : null
   );
   const [metric, setMetric] = useState<LeaderboardMetric>("total_words");
-  const [range, setRange] = useState<LeaderboardRange>("week");
-  const [weekStart, setWeekStart] = useState<string | null>(null);
+  const [range, setRange] = useState<LeaderboardRange>("last_7_days");
   const [leaderboard, setLeaderboard] = useState<Leaderboard | null>(null);
   const [loadedRequestKey, setLoadedRequestKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -276,14 +274,15 @@ export default function LeaderboardSection({
   };
   const canListSelectedInvites =
     selectedScope?.state === "invite" && canInviteToScope(selectedScope);
+  const today = localDateKey();
   const selectedRequestKey = leaderboardRequestKey(
     selectedScope?.key ?? null,
     metric,
     range,
-    weekStart,
+    today,
     page
   );
-  // A page turn, metric change or week change asks the same board a different
+  // A page turn, metric change or period change asks the same board a different
   // question, so the answer already on screen stays there until the next one
   // arrives — blanking it would take the board, the period picker, Share and
   // the pagination control the user just clicked with it. A different scope is
@@ -435,7 +434,6 @@ export default function LeaderboardSection({
     participationRecoveryAttemptedRef.current = false;
     skipAutomaticLoadRef.current = null;
     setLeaderboard((current) => (current?.scope.key === scopeKey ? current : null));
-    setWeekStart(null);
     setPage(0);
   }, [scopeKey]);
 
@@ -483,47 +481,28 @@ export default function LeaderboardSection({
       // An older board stays dimmed until this read answers, so a failed read
       // still shows its error instead of passing the old board off as current.
     }
-    const weekStartsCache = cachedLeaderboardWeekStarts(accountId);
     const cacheVersion = getLeaderboardCacheVersion(accountId);
-    const cachedWeekStarts = weekStartsCache.get(selectedScope.key);
-    const includeWeekStarts = shouldFetchLeaderboardWeekStarts(cachedWeekStarts);
     setLoading(true);
     setFailure(null);
     try {
       const response = await LeaderboardService.getLeaderboard(selectedScope, {
         metric,
         range,
-        weekStart,
-        includeWeekStarts,
+        today,
         page,
       });
       if (requestId !== requestIdRef.current || !isLeaderboardCacheCurrent(accountId, cacheVersion))
         return;
-      const nextLeaderboard = includeWeekStarts
-        ? response
-        : {
-            ...response,
-            availableWeekStarts: mergeLeaderboardWeekStarts(
-              response.availableWeekStarts,
-              cachedWeekStarts?.values ?? []
-            ),
-          };
-      if (includeWeekStarts) {
-        weekStartsCache.set(selectedScope.key, {
-          values: response.availableWeekStarts,
-          expiresAt: Date.now() + Math.max(60_000, response.refreshAfterSeconds * 1000),
-        });
-      }
       participationRecoveryAttemptedRef.current = false;
       const responseRequestKey = leaderboardRequestKey(
         selectedScope.key,
         metric,
         range,
-        weekStart,
+        today,
         response.page
       );
-      cacheLeaderboard(accountId, responseRequestKey, nextLeaderboard);
-      setLeaderboard(nextLeaderboard);
+      cacheLeaderboard(accountId, responseRequestKey, response);
+      setLeaderboard(response);
       setLoadedRequestKey(responseRequestKey);
       if (response.page !== page) {
         skipAutomaticLoadRef.current = { authGeneration, requestKey: responseRequestKey };
@@ -602,7 +581,7 @@ export default function LeaderboardSection({
     range,
     selectedScope,
     selectedRequestKey,
-    weekStart,
+    today,
   ]);
 
   useEffect(() => {
@@ -890,20 +869,7 @@ export default function LeaderboardSection({
   }
 
   const number = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 0 });
-  const date = new Intl.DateTimeFormat(i18n.language, { month: "short", day: "numeric" });
-  const formatWeek = (value: string) => {
-    const start = new Date(`${value}T12:00:00`);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 6);
-    return `${date.format(start)} – ${date.format(end)}`;
-  };
-  const activeWeekStart = weekStart ?? visibleLeaderboard?.weekStart;
-  const periodLabel =
-    range === "all"
-      ? t("insights.leaderboard.allTime")
-      : activeWeekStart
-        ? formatWeek(activeWeekStart)
-        : t("insights.leaderboard.thisWeek");
+  const periodLabel = t(`insights.leaderboard.ranges.${range}`);
   // A domain board withholds the address, so a member with no display name has
   // nothing left to be called.
   const memberLabel = (member: LeaderboardMember) =>
@@ -1034,33 +1000,25 @@ export default function LeaderboardSection({
         <div className="flex items-center gap-2">
           {visibleLeaderboard ? (
             <Select
-              value={range === "all" ? "all" : activeWeekStart}
-              onValueChange={(value) => {
-                const nextRange: LeaderboardRange = value === "all" ? "all" : "week";
-                const next = selectionForRange(metric, nextRange);
+              value={range}
+              onValueChange={(value: LeaderboardRange) => {
+                const next = selectionForRange(metric, value);
                 setMetric(next.metric);
                 setRange(next.range);
-                setWeekStart(nextRange === "week" ? value : null);
                 setPage(0);
               }}
             >
-              <SelectTrigger className="h-8 w-44 rounded-lg border border-border/70 bg-background/30 px-2.5 text-xs font-medium shadow-none hover:bg-muted/40">
+              <SelectTrigger
+                className="h-8 w-auto min-w-44 gap-2 rounded-lg border border-border/70 bg-background/30 px-2.5 text-xs font-medium shadow-none hover:bg-muted/40"
+                aria-label={t("insights.leaderboard.choosePeriod")}
+              >
                 <CalendarDays size={13} className="text-muted-foreground" />
-                <SelectValue>
-                  {range === "all"
-                    ? t("insights.leaderboard.allTime")
-                    : activeWeekStart
-                      ? formatWeek(activeWeekStart)
-                      : t("insights.leaderboard.thisWeek")}
-                </SelectValue>
+                <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">{t("insights.leaderboard.allTime")}</SelectItem>
-                {visibleLeaderboard.availableWeekStarts.map((value, index) => (
+                {LEADERBOARD_RANGES.map((value) => (
                   <SelectItem key={value} value={value}>
-                    {index === 0
-                      ? `${t("insights.leaderboard.thisWeek")} · ${formatWeek(value)}`
-                      : formatWeek(value)}
+                    {t(`insights.leaderboard.ranges.${value}`)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -1213,7 +1171,6 @@ export default function LeaderboardSection({
                         const next = normalizeLeaderboardSelection(value, range);
                         setMetric(next.metric);
                         setRange(next.range);
-                        setWeekStart(next.range === "week" ? weekStart : null);
                         setPage(0);
                       }}
                     >
@@ -1222,7 +1179,7 @@ export default function LeaderboardSection({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {(range === "week" ? WEEKLY_METRICS : ALL_TIME_METRICS).map((value) => (
+                        {(range === "all" ? ALL_TIME_METRICS : PERIOD_METRICS).map((value) => (
                           <SelectItem key={value} value={value}>
                             {t(`insights.leaderboard.metrics.${value}`)}
                           </SelectItem>

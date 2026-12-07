@@ -11,6 +11,7 @@ import { CHAT_HOME_ROUTE, chatConversationRoute } from '@/lib/chat/chatRoutes';
 import { confirmDestructive } from '@/lib/alerts';
 import { safeHaptics } from '@/lib/utils';
 import { useChatStore } from '@/store/useChatStore';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 export function ChatHistoryScreen(): React.JSX.Element {
   const conversations = useChatStore((s) => s.conversations);
@@ -42,7 +43,7 @@ export function ChatHistoryScreen(): React.JSX.Element {
       {conversations.length > 0 ? (
         <ScrollView
           contentContainerClassName="pt-3"
-          contentContainerStyle={{ paddingBottom: TAB_BAR_CLEARANCE }}
+          contentContainerStyle={[readableColumn, { paddingBottom: TAB_BAR_CLEARANCE }]}
           showsVerticalScrollIndicator={false}
         >
           {conversations.map((conversation) => (
