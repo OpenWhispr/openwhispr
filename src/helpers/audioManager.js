@@ -652,6 +652,12 @@ const STREAMING_PROVIDERS = {
     onSessionEnd: (cb) => window.electronAPI.onCortiSessionEnd(cb),
   },
   "tinfoil-realtime": makeDictationRealtimeProvider("tinfoil-realtime"),
+  // Its finalize answers once Soniox has made every word final (`<fin>`).
+  soniox: {
+    ...makeDictationRealtimeProvider("soniox-realtime"),
+    finalizeAcknowledged: true,
+    finalize: () => window.electronAPI.dictationRealtimeFinalize(),
+  },
 };
 
 // Batch providers that must transcribe via a main-process proxy (CORS,
@@ -3140,6 +3146,7 @@ class AudioManager {
       openrouter: ["openrouterApiKey"],
       deepgram: ["deepgramApiKey"],
       sarvam: ["sarvamApiKey"],
+      soniox: ["sonioxApiKey"],
       openai: ["openaiApiKey"],
     }[provider] || ["openaiApiKey"];
     if (typeof settingsStoreModule.waitForSecretPublication === "function") {
@@ -6171,7 +6178,8 @@ class AudioManager {
       // These routes cue the user before their session exists, and main can drop
       // what reaches a connection it replaces (a warmup for another route, a failed
       // one, a session retry). So the audio waits here until the session has started.
-      let heldFrames = holdUntilConnected ? [] : null;
+      // A cold Soniox start has no socket in main yet, so its opening words wait here too.
+      let heldFrames = holdUntilConnected || providerName === "soniox" ? [] : null;
       let workletFlushed = false;
 
       this.streamingProcessor.port.onmessage = (event) => {

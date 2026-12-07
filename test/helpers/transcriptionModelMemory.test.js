@@ -173,6 +173,50 @@ test("per-provider transcription model memory", async (t) => {
     assert.equal(state().uploadCloudTranscriptionModel, "gpt-4o-transcribe");
     assert.equal(state().transcriptionModelByProvider["dictation:openai"], "gpt-4o-transcribe");
   });
+
+  await t.test(
+    "selecting dictation-only soniox in Settings or Onboarding preserves Note Recording and Audio Upload",
+    () => {
+      state().setCloudTranscriptionForAllScopes({
+        useLocalWhisper: false,
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "openai",
+        cloudTranscriptionModel: "gpt-4o-transcribe",
+      });
+      state().setUploadCloudTranscriptionProvider("groq");
+      state().setUploadCloudTranscriptionModel("whisper-large-v3");
+
+      // Settings dictation switch:
+      state().switchCloudTranscriptionProvider("dictation", "soniox");
+      assert.equal(state().cloudTranscriptionProvider, "soniox");
+      assert.equal(state().cloudTranscriptionModel, "stt-rt-v6");
+      assert.equal(state().meetingCloudTranscriptionProvider, "openai");
+      assert.equal(state().meetingCloudTranscriptionModel, "gpt-4o-transcribe");
+      assert.equal(state().uploadCloudTranscriptionProvider, "groq");
+      assert.equal(state().uploadCloudTranscriptionModel, "whisper-large-v3");
+
+      // Onboarding setCloudTranscriptionForAllScopes with soniox:
+      state().setCloudTranscriptionForAllScopes({
+        useLocalWhisper: false,
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "soniox",
+        cloudTranscriptionModel: "stt-rt-v6",
+      });
+      assert.equal(state().cloudTranscriptionProvider, "soniox");
+      assert.equal(state().meetingCloudTranscriptionProvider, "openai");
+      assert.equal(state().meetingCloudTranscriptionModel, "gpt-4o-transcribe");
+      assert.equal(state().uploadCloudTranscriptionProvider, "groq");
+      assert.equal(state().uploadCloudTranscriptionModel, "whisper-large-v3");
+
+      // Settings validation for Soniox hints and keep-alive:
+      state().setSonioxLanguageHints("vi,\nen\r\nfr");
+      assert.equal(state().sonioxLanguageHints, "vi, en fr");
+      state().setSonioxKeepAliveSeconds("120");
+      assert.equal(state().sonioxKeepAliveSeconds, "120");
+      state().setSonioxKeepAliveSeconds("9999");
+      assert.equal(state().sonioxKeepAliveSeconds, "0");
+    }
+  );
 });
 
 test("unset upload/meeting local providers inherit dictation, and onboarding mirrors them", async (t) => {

@@ -196,6 +196,8 @@ function providerCredential(provider: string, store: ReturnType<typeof useSettin
       return { value: store.elevenlabsApiKey, set: store.setElevenlabsApiKey };
     case "cohere":
       return { value: store.cohereApiKey, set: store.setCohereApiKey };
+    case "soniox":
+      return { value: store.sonioxApiKey, set: store.setSonioxApiKey };
     default:
       return { value: "", set: (_value: string) => undefined };
   }

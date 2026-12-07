@@ -201,11 +201,45 @@ test("policy judges a saved-key provider as bring-your-own-key whatever mode the
   const { SAVED_KEY_PROVIDERS, realtimeSelection } = require("../../src/helpers/productPolicy");
 
   assert.ok(SAVED_KEY_PROVIDERS.has("elevenlabs-realtime"));
+  assert.ok(SAVED_KEY_PROVIDERS.has("soniox-realtime"));
   for (const provider of SAVED_KEY_PROVIDERS) {
     assert.deepEqual(
       realtimeSelection({ provider, mode: "openwhispr" }),
       { mode: "providers", provider: provider.replace(/-realtime$/, "") },
       provider
+    );
+    assert.deepEqual(
+      realtimeSelection({ provider }),
+      { mode: "providers", provider: provider.replace(/-realtime$/, "") },
+      `${provider} (omitted mode)`
+    );
+  }
+});
+
+test("soniox-realtime dictation channels enforce BYOK provider allowlists regardless of mode", () => {
+  const policy = defaultDevicePolicy();
+  policy.transcription.allowedByokProviders = ["deepgram"];
+  const snapshot = { success: true, managed: true, policy };
+  for (const channel of ["dictation-realtime-start", "dictation-realtime-warmup"]) {
+    assert.equal(
+      productOperationAllowed(snapshot, "1.12.3", channel, [{ provider: "soniox-realtime" }]),
+      false,
+      channel
+    );
+    assert.equal(
+      productOperationAllowed(snapshot, "1.12.3", channel, [
+        { provider: "soniox-realtime", mode: "openwhispr" },
+      ]),
+      false,
+      `${channel} openwhispr`
+    );
+  }
+  policy.transcription.allowedByokProviders = ["soniox"];
+  for (const channel of ["dictation-realtime-start", "dictation-realtime-warmup"]) {
+    assert.equal(
+      productOperationAllowed(snapshot, "1.12.3", channel, [{ provider: "soniox-realtime" }]),
+      true,
+      channel
     );
   }
 });
