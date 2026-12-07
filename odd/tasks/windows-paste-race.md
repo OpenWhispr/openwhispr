@@ -253,8 +253,11 @@ Exactly 5 files across two slices:
   - Verification observed: focused 72/72 (parent re-ran); `node --test` 200 / 198 / 2 (the
     `extractArchive` pair); typecheck and i18n:check clean; verifier module 0 `require(`.
   - Commit: `fix(clipboard): skip the Windows paste keystroke when the clipboard write is unverified`
-  - [ ] work-unit commit recorded: _pending_
-  - [ ] `gentle-ai review assess` recorded: _pending_
+  - [x] work-unit commit recorded: `f4366811`
+  - [x] `gentle-ai review assess` recorded (2026-12-07): base `e1e52f01`, committed-only,
+        4 paths / 209 lines, risk **medium** (`executable_change` on `clipboard.js`),
+        `review_due: false` / `under_budget`; no independent verifier (no high-risk item).
+        No native review run. Reviewed boundary stays `e1e52f01`.
 
 - [ ] **T2 — Slice B: Windows paste telemetry** (TM-1..TM-6)
   - Route: delegated direct (3 files).
@@ -446,7 +449,13 @@ the reviewer IDs that converged on each:
   Outside this feature's scope.
 
 ## Next step
-T1 and T1b are shipped and reviewed. T1b closed findings 1, 2 and 6 but its carry-forward
+2026-12-07: T1c (`e1e52f01`, reviewed) and T1d (`f4366811`, assessed medium, not due) are
+shipped. Open: T2 (now also carrying T1c-C's ownership reasons into the packaged-build
+records), the T1c-B decision (serialize win32 `pasteText` to remove in-flight races), and
+T1b-E. Not pushed: `cae22ebc`, `e1e52f01`, `f4366811` and this docs commit; a push lands
+them in PR OpenWhispr/openwhispr#3585.
+
+Previous (superseded) next step: T1 and T1b are shipped and reviewed. T1b closed findings 1, 2 and 6 but its carry-forward
 introduced T1b-A (a regression on the intervening-copy path) and left T1b-B and T1b-C open;
 these three share the `_pendingRestore` wiring and should be fixed together before T2, with
 T1b-D (a `ClipboardManager` test with a stubbed clipboard and fake timers) as the proof that
