@@ -6,7 +6,7 @@ jest.mock('@/store/useAuthStore', () => ({
 }));
 let mockAccounts: unknown[] = [];
 let mockError: string | null = null;
-const mockLoad = jest.fn(async () => undefined);
+const mockLoad = jest.fn<Promise<void>, []>(async () => undefined);
 jest.mock('@/store/useGoogleCalendarStore', () => {
   const getState = () => ({ accounts: mockAccounts, error: mockError, load: mockLoad });
   const useGoogleCalendarStore = (selector: (state: unknown) => unknown) => selector(getState());
