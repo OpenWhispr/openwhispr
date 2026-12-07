@@ -3,8 +3,8 @@
   "basis": "Design §8 as tightened 2026-10-26 (Titan 7f688d9e3; Part A report, 'Tightening pass'), Macs keyed by chip (Titan f794efae2; Part A report, 'Macs by chip'). M = measured on Josh's M5 Pro, P = predicted. graphicsPackBytes are the llama.cpp b12110 Vulkan release asset sizes.",
   "models": {
     "dictation": {
-      "english": "parakeet-unified-en-0.6b",
-      "european": "orukeet-v0.1.0",
+      "english": "openwhispr-ribbon-1",
+      "european": "openwhispr-ribbon-1",
       "hindi": "nemotron-3.5-asr-streaming-0.6b",
       "other": "small",
       "olderMac": "small"

@@ -3502,7 +3502,8 @@
         "nemotron_speech_streaming_en_0_6b": "NVIDIA Nemotron の英語ストリーミング ASR",
         "nemotron_3_5_asr_streaming_0_6b": "NVIDIA Nemotron の多言語ストリーミング ASR、自動言語検出対応（15 言語）",
         "orukeet": "多言語音声認識向けに調整したParakeet",
-        "parakeet_tdt_110m_en": "低スペックマシン向けの句読点付き軽量英語 ASR"
+        "parakeet_tdt_110m_en": "低スペックマシン向けの句読点付き軽量英語 ASR",
+        "ribbon_1": "ディクテーションと音声コード入力向けに学習された、OpenWhisprの高速25言語音声モデル"
       },
       "whisper": {
         "tiny": "最速、品質は低め",

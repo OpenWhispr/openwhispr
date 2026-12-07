@@ -3502,7 +3502,8 @@
         "nemotron_speech_streaming_en_0_6b": "NVIDIA Nemotron 英语流式语音识别",
         "nemotron_3_5_asr_streaming_0_6b": "NVIDIA Nemotron 多语言流式语音识别，自动语言检测（15 种语言）",
         "orukeet": "针对多语言语音识别微调的 Parakeet",
-        "parakeet_tdt_110m_en": "适用于低配设备的轻量英语 ASR，带标点"
+        "parakeet_tdt_110m_en": "适用于低配设备的轻量英语 ASR，带标点",
+        "ribbon_1": "OpenWhispr 快速 25 种语言语音模型，专为听写与口述代码训练"
       },
       "whisper": {
         "tiny": "最快速度，较低质量",

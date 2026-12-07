@@ -3603,7 +3603,8 @@
         "nemotron_speech_streaming_en_0_6b": "ASR anglais en streaming de NVIDIA Nemotron",
         "nemotron_3_5_asr_streaming_0_6b": "ASR multilingue en streaming de NVIDIA Nemotron avec détection automatique de langue (15 langues)",
         "orukeet": "Parakeet affiné pour la reconnaissance vocale multilingue",
-        "parakeet_tdt_110m_en": "ASR anglais léger avec ponctuation pour les machines modestes"
+        "parakeet_tdt_110m_en": "ASR anglais léger avec ponctuation pour les machines modestes",
+        "ribbon_1": "Le modèle vocal rapide d'OpenWhispr en 25 langues, entraîné pour la dictée et le code dicté"
       },
       "diarization": {
         "segmentation": "Détection des limites de parole pour l'identification des intervenants",

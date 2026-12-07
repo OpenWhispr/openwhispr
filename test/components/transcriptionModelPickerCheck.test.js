@@ -762,7 +762,7 @@ test("a guest keeps every tab", async (t) => {
   const panel = await localPicker(t, {
     overrides: { selectedLocalProvider: "whisper", selectedLocalModel: "" },
   });
-  assert.deepEqual(tabIds(panel), ["oruk", "whisper", "nvidia", "cohere"]);
+  assert.deepEqual(tabIds(panel), ["openwhispr", "oruk", "whisper", "nvidia", "cohere"]);
 });
 
 test("an unsupported Mac reroutes a blank sherpa selection to Whisper", async (t) => {

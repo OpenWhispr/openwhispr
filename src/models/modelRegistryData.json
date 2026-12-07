@@ -292,7 +292,6 @@
       "manifestUrl": "https://huggingface.co/oruk/orukeet/resolve/55a984d46f68323301837194ce647c702f55facc/onnx/manifest.json",
       "runtime": "offline",
       "sherpaModelType": "nemo_transducer",
-      "recommended": true,
       "license": "CC-BY-SA-4.0",
       "modelCardUrl": "https://huggingface.co/oruk/orukeet",
       "organization": {
@@ -321,6 +320,55 @@
       "organization": {
         "id": "oruk",
         "name": "Oruk"
+      }
+    },
+    "openwhispr-ribbon-1": {
+      "name": "Ribbon 1",
+      "description": "OpenWhispr's fast 25-language speech model, trained for dictation and spoken code",
+      "descriptionKey": "models.descriptions.parakeet.ribbon_1",
+      "minAppVersion": "1.12.5",
+      "size": "509MB",
+      "sizeMb": 508.5324,
+      "expectedSizeBytes": 508532411,
+      "language": "multilingual",
+      "supportedLanguages": [
+        "bg",
+        "hr",
+        "cs",
+        "da",
+        "nl",
+        "en",
+        "et",
+        "fi",
+        "fr",
+        "de",
+        "el",
+        "hu",
+        "it",
+        "lv",
+        "lt",
+        "mt",
+        "pl",
+        "pt",
+        "ro",
+        "sk",
+        "sl",
+        "es",
+        "sv",
+        "ru",
+        "uk"
+      ],
+      "downloadUrl": "https://huggingface.co/OpenWhispr/ribbon-1/resolve/ba14e13d579ab6c5966abcd178a82bf4487cad90/onnx/sherpa-onnx-ribbon-1-int8.tar.bz2",
+      "extractDir": "sherpa-onnx-ribbon-1-int8",
+      "runtime": "offline",
+      "sherpaModelType": "nemo_transducer",
+      "recommended": true,
+      "sha256": "903f8f3e2c96fb60d6916c4d4c85bbc1ec3d9eef9d887f6fb766761bd3b58695",
+      "license": "AGPL-3.0",
+      "modelCardUrl": "https://huggingface.co/OpenWhispr/ribbon-1",
+      "organization": {
+        "id": "openwhispr",
+        "name": "OpenWhispr"
       }
     }
   },

@@ -29,17 +29,54 @@ async function render(vite, element) {
   return renderToStaticMarkup(React.createElement(ToastProvider, null, element));
 }
 
-test("OpenWhispr local provider uses the full-color desktop app icon", async (t) => {
+test("OpenWhispr leads local speech organizations and uses the full-color desktop app icon", async (t) => {
   const vite = await renderer(t);
+  const {
+    LOCAL_ASR_ORGANIZATIONS,
+    getASRModelOrganization,
+    getSelectedASROrganization,
+    usesParakeetManager,
+  } = await vite.ssrLoadModule("/helpers/localASROrganization.ts");
   const { getProviderIcon, isMonochromeProvider } =
     await vite.ssrLoadModule("/utils/providerIcons.ts");
 
+  assert.deepEqual(
+    LOCAL_ASR_ORGANIZATIONS.map((org) => org.id),
+    ["openwhispr", "oruk", "whisper", "nvidia", "cohere"]
+  );
+  assert.equal(LOCAL_ASR_ORGANIZATIONS[0].name, "OpenWhispr");
+  assert.equal(usesParakeetManager("openwhispr"), true);
+  assert.equal(getASRModelOrganization("openwhispr-ribbon-1"), "openwhispr");
+  assert.equal(getSelectedASROrganization("nvidia", "openwhispr-ribbon-1"), "openwhispr");
+  assert.equal(getSelectedASROrganization("nvidia", ""), "nvidia");
+
   const speechIcon = getProviderIcon("openwhispr");
   const cleanupIcon = getProviderIcon("openwhispr-local");
-  assert.ok(cleanupIcon, "cleanup icon registered");
+  assert.ok(speechIcon, "speech icon registered");
   assert.equal(speechIcon, cleanupIcon, "both local surfaces share the desktop app icon");
   assert.equal(isMonochromeProvider("openwhispr"), false);
   assert.equal(isMonochromeProvider("openwhispr-local"), false);
+});
+
+test("all three transcription pickers open the OpenWhispr tab for Ribbon 1", async (t) => {
+  const vite = await renderer(t);
+  const { default: Picker } = await vite.ssrLoadModule("/components/TranscriptionModelPicker.tsx");
+  for (const transcriptionContext of ["dictation", "upload", "meeting"]) {
+    const markup = await render(
+      vite,
+      React.createElement(Picker, {
+        transcriptionContext,
+        selectedLocalProvider: "nvidia",
+        selectedLocalModel: "openwhispr-ribbon-1",
+        useLocalWhisper: true,
+        onLocalModelSelect: noop,
+        onModeChange: noop,
+      })
+    );
+    assert.match(markup, />OpenWhispr</, transcriptionContext);
+    assert.match(markup, />Ribbon 1</, transcriptionContext);
+    assert.doesNotMatch(markup, />Orukeet</, transcriptionContext);
+  }
 });
 
 test("Dictation Cleanup puts OpenWhispr first and hides cleanup-only models from general LLM scopes", async (t) => {
