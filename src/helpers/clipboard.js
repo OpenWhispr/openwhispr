@@ -838,7 +838,8 @@ class ClipboardManager {
         this._writePrimarySelection(text);
       } else if (platform === "win32") {
         // A locked or contended Windows clipboard accepts writeText() silently,
-        // so read the value back and retry before trusting it.
+        // so read the value back and retry. The result gates the keystroke below:
+        // an unverified write sends no Ctrl+V at all.
         writeResult = await writeTextVerified({
           text,
           write: (t) => clipboard.writeText(t),
@@ -876,6 +877,32 @@ class ClipboardManager {
           await this.pasteMacOS(originalClipboard, options);
         }
       } else if (platform === "win32") {
+        const ctx = { text, writeResult, startTime, reservation };
+        const logWindowsPaste = () =>
+          debugLogger.debug(
+            "Windows paste",
+            {
+              method,
+              writeVerified: writeResult ? writeResult.verified : null,
+              writeAttempts: writeResult ? writeResult.attempts : null,
+              writeMismatchKind: writeResult ? writeResult.mismatchKind : null,
+              exitCode: ctx.exitCode ?? null,
+              restoreDelayMs: ctx.restoreDelayMs ?? null,
+              totalMs: Date.now() - startTime,
+            },
+            "clipboard"
+          );
+
+        // Ctrl+V on an unverified write would paste whatever the clipboard holds
+        // now (stale or third-party text). Send no keystroke; the `finally` below
+        // settles the reservation (re-arms a carried snapshot, else releases it).
+        if (!writeResult || writeResult.verified !== true) {
+          method = "skipped";
+          logWindowsPaste();
+          this.safeLog("⏭️ Paste keystroke skipped", { reason: "clipboard_unverified" });
+          return { pasted: false, reason: "clipboard_unverified" };
+        }
+
         const winFastPaste = this.resolveWindowsFastPasteBinary();
         if (winFastPaste) {
           method = "sendinput";
@@ -883,21 +910,8 @@ class ClipboardManager {
           const nircmdPath = this.getNircmdPath();
           method = nircmdPath ? "nircmd" : "powershell";
         }
-        const ctx = { text, writeResult, startTime, reservation };
         await this.pasteWindows(originalClipboard, ctx);
-        debugLogger.debug(
-          "Windows paste",
-          {
-            method,
-            writeVerified: writeResult ? writeResult.verified : null,
-            writeAttempts: writeResult ? writeResult.attempts : null,
-            writeMismatchKind: writeResult ? writeResult.mismatchKind : null,
-            exitCode: ctx.exitCode ?? null,
-            restoreDelayMs: ctx.restoreDelayMs ?? null,
-            totalMs: Date.now() - startTime,
-          },
-          "clipboard"
-        );
+        logWindowsPaste();
       } else {
         method =
           (await this.pasteLinux(originalClipboard, { ...options, originalPrimary })) ||

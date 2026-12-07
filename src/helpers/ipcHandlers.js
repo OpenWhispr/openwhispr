@@ -1567,7 +1567,9 @@ class IPCHandlers {
         hasMonitor: !!this.textEditMonitor,
         targetPid,
       });
-      if (this.textEditMonitor && this._autoLearnEnabled) {
+      // A skipped paste (`pasted: false`) never reached the target field, so
+      // monitoring it would learn from foreign content.
+      if (this.textEditMonitor && this._autoLearnEnabled && result?.pasted !== false) {
         setTimeout(() => {
           try {
             debugLogger.debug("[AutoLearn] Starting monitoring", {

@@ -172,7 +172,7 @@ async function runFor(t, ms) {
 
 const settle = (promise) =>
   promise.then(
-    () => ({ ok: true }),
+    (value) => ({ ok: true, value }),
     (error) => ({ ok: false, error })
   );
 
@@ -264,7 +264,7 @@ test("(3a) carried snapshot + every keystroke fails: the new text that landed st
   assert.equal(writesOf(cb, ORIGINAL), 0);
 });
 
-test("(3b) carried snapshot + write did not land + keystroke fails: the original comes back", async (t) => {
+test("(3b) carried snapshot + write did not land (keystroke would fail): no keystroke, the original comes back", async (t) => {
   const { mgr, cb, spawn } = setup(t);
 
   const first = settle(mgr.pasteText(T1));
@@ -276,8 +276,9 @@ test("(3b) carried snapshot + write did not land + keystroke fails: the original
   const second = settle(mgr.pasteText(T2));
   await runFor(t, 300);
   const outcome = await second;
-  assert.equal(outcome.ok, false);
-  assert.equal(outcome.error.message, FAILED_MESSAGE);
+  assert.equal(outcome.ok, true);
+  assert.deepEqual(outcome.value, { pasted: false, reason: "clipboard_unverified" });
+  assert.equal(spawn.calls.length, 1, "only the first paste sent a keystroke");
   assert.equal(cb.state.text, T1);
 
   await runFor(t, 1500);
@@ -383,6 +384,59 @@ test("(3g) an image copied inside the restore window is foreign: the original is
   assert.equal(writesOf(cb, ORIGINAL), 0);
 });
 
+// --- (7) T1d: an unverified write sends no keystroke ---------------------------
+
+test("(7a) win32 unverified write: no keystroke, resolves clipboard_unverified, slot released", async (t) => {
+  const { mgr, cb, spawn } = setup(t);
+  cb.state.dropWrite = (text) => text === T1;
+
+  const outcome = settle(mgr.pasteText(T1));
+  await runFor(t, 300);
+  const result = await outcome;
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.value, { pasted: false, reason: "clipboard_unverified" });
+  assert.equal(spawn.calls.length, 0);
+  assert.equal(mgr._pendingRestore, null);
+
+  await runFor(t, 1000);
+  assert.equal(cb.state.text, ORIGINAL);
+  assert.equal(writesOf(cb, ORIGINAL), 0, "nothing to restore: our text never landed");
+});
+
+test("(7b) T1c-A: carried O + write does not land + keystroke would succeed: no keystroke, O comes back", async (t) => {
+  const { mgr, cb, spawn } = setup(t);
+
+  const first = settle(mgr.pasteText(T1));
+  await runFor(t, 100);
+  assert.equal((await first).ok, true);
+  assert.equal(spawn.calls.length, 1);
+
+  cb.state.dropWrite = (text) => text === T2; // the clipboard keeps T1
+  const second = settle(mgr.pasteText(T2)); // every keystroke path would exit 0
+  await runFor(t, 300);
+  const outcome = await second;
+  assert.equal(outcome.ok, true);
+  assert.deepEqual(outcome.value, { pasted: false, reason: "clipboard_unverified" });
+  assert.equal(spawn.calls.length, 1, "the second paste sent no keystroke");
+  assert.equal(cb.state.text, T1);
+
+  await runFor(t, 1500);
+  assert.equal(cb.state.text, ORIGINAL);
+  assert.equal(writesOf(cb, ORIGINAL), 1);
+});
+
+test("(7c) win32 verified write: the keystroke is sent and pasteText still resolves undefined", async (t) => {
+  const { mgr, cb, spawn } = setup(t);
+
+  const outcome = settle(mgr.pasteText(T1));
+  await runFor(t, 100);
+  const result = await outcome;
+  assert.equal(result.ok, true);
+  assert.equal(result.value, undefined);
+  assert.deepEqual(spawn.calls, ["C:\\fake\\windows-fast-paste.exe"]);
+  assert.equal(cb.state.text, T1);
+});
+
 test("(4a) a superseded entry's timer does not null the newer entry", async (t) => {
   const { mgr, cb } = setup(t);
   cb.state.text = T1;
@@ -445,7 +499,9 @@ test("(5a) darwin: the slot is never touched and the restore stays unguarded", a
 
   const outcome = settle(mgr.pasteText(T1));
   await runFor(t, 1000);
-  assert.equal((await outcome).ok, true);
+  const result = await outcome;
+  assert.equal(result.ok, true);
+  assert.equal(result.value, undefined);
   assert.equal(mgr._pendingRestore, sentinel);
   assert.equal(cb.state.text, ORIGINAL);
   assert.equal(writesOf(cb, X), 0);
@@ -462,9 +518,45 @@ test("(5b) linux: the slot is never touched", async (t) => {
 
   const outcome = settle(mgr.pasteText(T1));
   await runFor(t, 1000);
-  assert.equal((await outcome).ok, true);
+  const result = await outcome;
+  assert.equal(result.ok, true);
+  assert.equal(result.value, undefined);
   assert.equal(mgr._pendingRestore, sentinel);
   assert.equal(writesOf(cb, X), 0);
+});
+
+test("(5c) darwin: a write that does not land still sends the keystroke and resolves undefined", async (t) => {
+  const { mgr, cb, spawn } = setup(t, { platform: "darwin" });
+  mgr.resolveFastPasteBinary = () => "/fake/macos-fast-paste";
+  mgr.checkAccessibilityPermissions = async () => true;
+  cb.state.dropWrite = (text) => text === T1;
+
+  const outcome = settle(mgr.pasteText(T1));
+  await runFor(t, 1000);
+  const result = await outcome;
+  assert.equal(result.ok, true);
+  assert.equal(result.value, undefined);
+  assert.deepEqual(spawn.calls, ["/fake/macos-fast-paste"]);
+});
+
+test("(5d) linux: a write that does not land still pastes and resolves undefined", async (t) => {
+  const { mgr, cb } = setup(t, { platform: "linux" });
+  mgr._isWayland = () => false;
+  mgr._readPrimarySelection = () => null;
+  mgr._writePrimarySelection = () => {};
+  let pasted = 0;
+  mgr.pasteLinux = async () => {
+    pasted += 1;
+    return "xdotool";
+  };
+  cb.state.dropWrite = (text) => text === T1;
+
+  const outcome = settle(mgr.pasteText(T1));
+  await runFor(t, 1000);
+  const result = await outcome;
+  assert.equal(result.ok, true);
+  assert.equal(result.value, undefined);
+  assert.equal(pasted, 1);
 });
 
 // --- (6) _restoreClipboard read cost and fail-open ----------------------------

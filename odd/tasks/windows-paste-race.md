@@ -211,10 +211,16 @@ Exactly 5 files across two slices:
     then reverted. `node --test` 195 / 193 / 2 (the `extractArchive` pair); typecheck and
     i18n:check clean. Parent re-ran the focused suites: 67/67.
   - Commit: `fix(clipboard): carry a pending restore forward only while the clipboard is still ours`
-  - [ ] work-unit commit recorded: _pending_
-  - [ ] `gentle-ai review assess` recorded: _pending_
+  - [x] work-unit commit recorded: `e1e52f01`
+  - [x] `gentle-ai review assess` recorded (2026-12-07): base `cae22ebc`, committed-only,
+        5 paths / 873 lines, risk **high** (agent escalation item 4 concurrency +
+        `executable_change` on `clipboard.js`), independent verifier required and run
+        (PASS). Review granted by the user, lineage `review-3b9079052c81e927`, 3 lenses
+        (risk, resilience, reliability), state **approved**, authority **burned**. Reviewed
+        boundary advances to `e1e52f01`. 6 non-blocking findings, see "Review findings —
+        T1c".
 
-- [ ] **T1d — skip the keystroke on an unverified write** (finding 7; also finding 8)
+- [x] **T1d — skip the keystroke on an unverified write** (finding 7; also finding 8)
   - User decision 2026-12-07, verbatim: "No pegar (recomendado)". No new notice: NR-2 holds.
   - Depends on T1c (same `pasteText` hunk, uses its reservation settling).
   - On win32, when `writeResult.verified` is false, `pasteText` sends no keystroke, lets
@@ -230,7 +236,22 @@ Exactly 5 files across two slices:
   - Tests in `test/helpers/clipboardManagerRestore.test.js`: unverified → no `spawn`,
     returns `{ pasted: false, reason: "clipboard_unverified" }`; unverified with a carried
     snapshot → the carried restore is armed and O comes back; verified → the keystroke is
-    sent as before.
+    sent as before. Also the exact sequence T1c-A names: carried O + a write that does not
+    land (clipboard keeps T1) + a keystroke path that WOULD succeed → no keystroke, and
+    after the restore delay O is back on the clipboard (today it arms with T2, reads
+    `foreign` and loses O).
+  - TDD: RED 72 / 69 / 3 ((3b), (7a), (7b) resolved `undefined` instead of
+    `{ pasted: false, … }`) → GREEN 72/72. (3b)'s premise changed: an unverified write no
+    longer sends the keystroke, so it now expects `{ pasted: false }`, no second spawn, and
+    O restored. Coverage: (7a) unverified → no spawn + return value; (7b) T1c-A exact
+    sequence → O back; (7c) verified → one spawn, resolves `undefined`; (5a)-(5d) NR-1
+    return values on darwin/linux unchanged, including an unlanded write there.
+  - `ipcHandlers.js`: AutoLearn guard `result?.pasted !== false`, verified by read-back
+    (no harness for that file). The renderer (`audioManager.js:2202`) ignores the value,
+    so a skipped paste looks like a completed one in the UI — accepted per the user's
+    "no notice" decision; the `"Windows paste"` record carries `method: "skipped"`.
+  - Verification observed: focused 72/72 (parent re-ran); `node --test` 200 / 198 / 2 (the
+    `extractArchive` pair); typecheck and i18n:check clean; verifier module 0 `require(`.
   - Commit: `fix(clipboard): skip the Windows paste keystroke when the clipboard write is unverified`
   - [ ] work-unit commit recorded: _pending_
   - [ ] `gentle-ai review assess` recorded: _pending_
@@ -352,6 +373,34 @@ matters:
    SKIPPING it. Worth a product decision.
 8. **R2-002** (SUGGESTION, `clipboard.js:724-732`). The comment says "before trusting it"
    but nothing gates on the result; a maintainer could misread it as gating.
+
+## Review findings — T1c (all non-blocking, carried forward as separate work)
+
+- **T1c-A — carried snapshot + unverified write + successful keystroke loses O**
+  (WARNING, pre-existing, all three lenses: `R1-carried-unverified-write-arms-wrong-expected-text`,
+  `R3-carried-unverified-write-successful-keystroke`,
+  `R4-unverified-write-success-arms-with-wrong-expected`; `clipboard.js:1124-1129`). The
+  success branch arms O with `expectedText = ctx.text` (T2) while the clipboard still holds
+  T1, so the guard reads `foreign` and O is lost; the `finally` re-arm with
+  `carried.expectedText` only runs when every keystroke fails. Same at the T1b baseline.
+  Closed by T1d (skip the keystroke, let the `finally` re-arm); T1d's tests cover this
+  exact sequence.
+- **T1c-B — an in-flight reservation is judged before its write lands** (WARNING, not a
+  regression; `R1-superseded-inflight-reservation-loses-original`,
+  `R4-inflight-reservation-judged-before-its-write-lands`; `clipboard.js:712-715`,
+  `clipboardWriteVerifier.js:265-272`). A reservation is published with the transcript it
+  is ABOUT to write. A paste that takes it while that write is still retrying reads the old
+  clipboard, classifies it `foreign` against the unwritten transcript, snapshots fresh, and
+  the original can be lost (worst case when the first paste's retry later lands over the
+  second transcript). This is the documented known limit (pastes racing before the first
+  write verifies) seen from the reservation side. Candidate systemic fix: serialize win32
+  `pasteText` calls (each waits for the previous paste to settle, not for its restore),
+  which removes every in-flight interleaving instead of adding another case to the planner.
+- **T1c-C — ownership decisions invisible in packaged builds** (SUGGESTION;
+  `R4-ownership-decisions-invisible-in-packaged-builds`; `clipboard.js:713-716`). The
+  `superseded` / `foreign` / `carry_forward` / released outcomes only reach `safeLog`
+  (development only). T2 should carry these reasons when it converts the Windows `safeLog`
+  calls.
 
 ## Review findings — T1b (all non-blocking, carried forward as separate work)
 
