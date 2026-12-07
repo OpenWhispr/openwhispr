@@ -86,6 +86,10 @@ function throwIfTranscriptionAborted(signal) {
   if (signal?.aborted) throw createAbortError("Parakeet transcription cancelled");
 }
 
+function isBackendActive(backend) {
+  return Boolean(backend.process || backend.child || backend.startupPromise);
+}
+
 // Runs fn over items with at most `limit` in flight; results keep item order.
 // Once one item rejects, no further items are started.
 async function mapWithConcurrency(items, limit, fn) {
@@ -376,12 +380,13 @@ class ParakeetServerManager {
       : { text, elapsed };
   }
 
-  async _stopOtherBackends(backend) {
-    for (const other of [this.wsServer, this.coreMlServer, this.cohereOnnxServer]) {
-      if (other !== backend && (other.process || other.child || other.startupPromise)) {
-        await other.stop();
-      }
-    }
+  async _startCoreMlBackend(modelName, modelDir, signal) {
+    const backend = this.coreMlServer;
+    // CoreML start captures its stop signal; finish a model switch before it does.
+    const currentModel = backend.starting?.modelName ?? backend.modelName;
+    if (currentModel && currentModel !== modelName) await backend.stop();
+    throwIfTranscriptionAborted(signal);
+    await backend.start(modelName, getCoreMlModelDir(modelDir));
   }
 
   async _startBackend(
@@ -391,15 +396,15 @@ class ParakeetServerManager {
     language,
     { transcription, signal = this.stopController.signal } = {}
   ) {
-    await this._stopOtherBackends(backend);
+    // With no backend to stop, call start before yielding so another request sees it starting.
+    for (const other of [this.wsServer, this.coreMlServer, this.cohereOnnxServer]) {
+      if (other !== backend && isBackendActive(other)) {
+        await other.stop();
+      }
+    }
 
     if (backend === this.coreMlServer) {
-      // CoreML start captures its stop signal; finish a model switch before it does.
-      const currentModel = backend.starting?.modelName ?? backend.modelName;
-      if (currentModel && currentModel !== modelName) await backend.stop();
-      throwIfTranscriptionAborted(signal);
-      await backend.start(modelName, getCoreMlModelDir(modelDir));
-      return;
+      return this._startCoreMlBackend(modelName, modelDir, signal);
     }
     throwIfTranscriptionAborted(signal);
     if (backend === this.cohereOnnxServer) {
