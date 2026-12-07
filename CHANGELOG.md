@@ -43,7 +43,7 @@ OpenWhispr's own local models — **Ribbon 1** for 25-language speech-to-text an
 
 ### Plans, billing and organization controls
 
-- **One plan per workspace.** Everyone in a workspace shares its plan, billed per member, and Plans & Billing is one view of your workspace. Owners and admins upgrade it to Pro or Business, change plans in place and see the whole bill, members can ask the owner in one click, and inviting someone to a paid workspace shows what they'll cost before you send it. Personal plans move onto their owner's own workspace with nothing to buy again, and your limits follow your best plan in every workspace. (#3627)
+- **One plan per workspace.** Everyone in a workspace shares its plan, billed per member, and Plan & Billing is one view of your workspace. Owners and admins upgrade it to Pro or Business, change plans in place and see the whole bill, members can ask the owner in one click, and inviting someone to a paid workspace shows what they'll cost before you send it. Personal plans move onto their owner's own workspace with nothing to buy again, and your limits follow your best plan in every workspace. (#3627)
 - **Workspace Anthropic accounts on desktop.** Organizations can route desktop cleanup, notes, translation and chat through their workspace Anthropic account. (#3501)
 - **Meeting hours and weekly limit upgrades.** OpenWhispr Cloud meeting hours are metered and listed on Plans cards, the dictation pill offers Upgrade at the weekly Cloud limit instead of recording a take it would refuse, the weekly limit dialog opens checkout directly, and Free hides `$0` and local-model rows from Cloud usage. (#3503, #3605, #3607, #3609, #3625)
 
