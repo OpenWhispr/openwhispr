@@ -5163,6 +5163,7 @@
         "localOnlyDescription": "Escribe a support@openwhispr.com. La versión de la app y el sistema operativo se añaden al borrador por ti.",
         "unverifiedDescription": "Verifica tu correo para enviarlos desde aquí o escribe a support@openwhispr.com. La versión de la app y el sistema operativo se añaden al borrador por ti.",
         "send": "Escribir a soporte",
+        "copyAddress": "Copiar dirección",
         "signIn": "Iniciar sesión"
       }
     },
