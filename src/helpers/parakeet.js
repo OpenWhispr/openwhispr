@@ -50,6 +50,7 @@ const {
   isSherpaLocalProvider,
 } = require("./parakeetModelInfo");
 const { installBundle, discardStaging, stagedBytes } = require("./qwen3AsrBundle");
+const cohereOnnxBundle = require("./cohereOnnxBundle");
 
 // Room a download reserves: the archive plus its unpacked model while both exist.
 const PARAKEET_DISK_SPACE_FACTOR = 2.5;
@@ -120,7 +121,8 @@ class ParakeetManager {
   // encoder.int8.onnx; Apple Silicon CoreML bundles live in coreml/.
   _getModelWeightsSize(modelDir) {
     const name = path.basename(modelDir);
-    if (getModelType(name) === "qwen3-asr") {
+    const modelType = getModelType(name);
+    if (modelType === "qwen3-asr" || modelType === "cohere-transcribe-v2") {
       return getRequiredModelFiles(name).reduce(
         (bytes, file) =>
           bytes + (fs.statSync(path.join(modelDir, file), { throwIfNoEntry: false })?.size || 0),
@@ -148,7 +150,7 @@ class ParakeetManager {
       isSherpaLocalProvider(localTranscriptionProvider) &&
       parakeetModel &&
       getRunnableSpeechModel("parakeetModels", parakeetModel) &&
-      this.serverManager.isAvailable(getModelRuntime(parakeetModel))
+      this.serverManager.isAvailable(getModelRuntime(parakeetModel), parakeetModel)
     ) {
       if (this.serverManager.isModelDownloaded(parakeetModel)) {
         debugLogger.info("Pre-warming parakeet server", { model: parakeetModel });
@@ -381,7 +383,7 @@ class ParakeetManager {
     assertParakeetSupported();
     // An unknown model has no engine metadata; guessing one could run the wrong decoder.
     this.validateModelName(model);
-    const serverAvailable = this.serverManager.isAvailable(getModelRuntime(model));
+    const serverAvailable = this.serverManager.isAvailable(getModelRuntime(model), model);
 
     debugLogger.logSTTPipeline("transcribeLocalParakeet - start", {
       options,
@@ -392,7 +394,9 @@ class ParakeetManager {
 
     if (!serverAvailable) {
       throw new Error(
-        "sherpa-onnx binary not found. Please ensure the app is installed correctly."
+        getModelType(model) === "cohere-transcribe-v2"
+          ? "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture."
+          : "sherpa-onnx binary not found. Please ensure the app is installed correctly."
       );
     }
 
@@ -505,6 +509,16 @@ class ParakeetManager {
       return this._downloadCoreMlParakeetModel(modelName, modelPath, coreMlSpec, progressCallback);
     }
 
+    const modelType = getModelType(modelName);
+    if (
+      modelType === "cohere-transcribe-v2" &&
+      !this.serverManager.cohereOnnxServer.isAvailable()
+    ) {
+      throw new Error(
+        "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture."
+      );
+    }
+
     const archivePath = path.join(modelsDir, `${modelName}.tar.bz2`);
     const { signal, abort } = createDownloadSignal();
     const unbindPolicy = bindLocalModelDownload(this, abort);
@@ -518,13 +532,17 @@ class ParakeetManager {
     };
     this.currentDownloadProcess = downloadProcess;
     let archiveRejected = false;
-    const modelType = getModelType(modelName);
 
     try {
       await fsPromises.mkdir(modelsDir, { recursive: true });
 
       // A bundle resumes from what an earlier attempt verified, so only the rest needs room.
-      const alreadyStaged = modelType === "qwen3-asr" ? await stagedBytes(modelPath) : 0;
+      const alreadyStaged =
+        modelType === "qwen3-asr"
+          ? await stagedBytes(modelPath)
+          : modelType === "cohere-transcribe-v2"
+            ? await cohereOnnxBundle.stagedBytes(modelPath)
+            : 0;
       const requiredSpace = Math.max(
         0,
         parakeetDownloadSpace(modelConfig.size, modelType, PARAKEET_DISK_SPACE_FACTOR) -
@@ -554,8 +572,10 @@ class ParakeetManager {
         }
       };
       let archiveReady = false;
-      if (modelType === "qwen3-asr") {
-        await installBundle(modelConfig, modelPath, {
+      if (modelType === "qwen3-asr" || modelType === "cohere-transcribe-v2") {
+        const bundleInstaller =
+          modelType === "cohere-transcribe-v2" ? cohereOnnxBundle.installBundle : installBundle;
+        await bundleInstaller(modelConfig, modelPath, {
           download: downloadFile,
           signal,
           onProgress,
@@ -653,7 +673,7 @@ class ParakeetManager {
       // serving (or starting) another model — e.g. mid-dictation.
       const serverStatus = this.serverManager.getServerStatus();
       if (
-        this.serverManager.isAvailable(getModelRuntime(modelName)) &&
+        this.serverManager.isAvailable(getModelRuntime(modelName), modelName) &&
         !serverStatus.running &&
         !serverStatus.starting
       ) {
@@ -694,6 +714,8 @@ class ParakeetManager {
         await fsPromises.unlink(archivePath).catch(() => {});
         if (modelType === "qwen3-asr") {
           await discardStaging(modelPath).catch(() => {});
+        } else if (modelType === "cohere-transcribe-v2") {
+          await cohereOnnxBundle.discardStaging(modelPath).catch(() => {});
         }
         throw Object.assign(new Error("Download interrupted by user"), {
           code: "DOWNLOAD_CANCELLED",
@@ -768,7 +790,7 @@ class ParakeetManager {
 
       const serverStatus = this.serverManager.getServerStatus();
       if (
-        this.serverManager.isAvailable(getModelRuntime(modelName)) &&
+        this.serverManager.isAvailable(getModelRuntime(modelName), modelName) &&
         !serverStatus.running &&
         !serverStatus.starting
       ) {
@@ -1070,6 +1092,7 @@ class ParakeetManager {
       isPackaged: !!process.resourcesPath && !process.resourcesPath.includes("node_modules"),
       sherpaOnnx: { available: false, path: null },
       coreMl: { available: Boolean(coreMlPath), path: coreMlPath },
+      cohereOnnx: { available: Boolean(this.serverManager?.cohereOnnxServer?.isAvailable()) },
       modelsDir: this.getModelsDir(),
       models: [],
     };

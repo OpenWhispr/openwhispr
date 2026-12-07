@@ -73,6 +73,9 @@ function matchesNativeArtifact(model) {
   if (model.modelType === "qwen3-asr")
     return model.runtime === "offline" && !!model.sha256 && !!model.expectedSizeBytes &&
       !model.sherpaModelType && isPinnedUrl(model.downloadUrl) && model.downloadUrl.endsWith("/SHA256SUMS");
+  if (model.modelType === "cohere-transcribe-v2")
+    return model.runtime === "offline" && !!model.sha256 && !!model.expectedSizeBytes &&
+      !model.sherpaModelType && isPinnedUrl(model.downloadUrl) && model.downloadUrl.endsWith("/manifest.json");
   return model.downloadUrl.endsWith(".tar.bz2");
 }
 
@@ -156,7 +159,7 @@ const parakeetModel = {
   extractDir: safeName,
   manifestUrl: modelUrl.optional(),
   runtime: z.enum(["offline", "online"]).optional(),
-  modelType: z.enum(["transducer", "cohere-transcribe", "qwen3-asr"]).optional(),
+  modelType: z.enum(["transducer", "cohere-transcribe", "cohere-transcribe-v2", "qwen3-asr"]).optional(),
   sherpaModelType: z.literal("nemo_transducer").optional(),
   recommended: z.boolean().optional(),
   sha256: sha256.optional(),
@@ -190,7 +193,7 @@ function buildSchemas(strict) {
     transcription: object(transcriptionModel),
     local: object(localModel).refine(completeDraft, "Incomplete draft artifact"),
     whisper: object(whisperModel),
-    parakeet: object({ ...parakeetModel, organization: object(organizationShape).optional() }).refine(matchesNativeArtifact, "Expected a .tar.bz2 archive or a pinned Qwen3 ASR SHA256SUMS manifest with hash and bundle size"),
+    parakeet: object({ ...parakeetModel, organization: object(organizationShape).optional() }).refine(matchesNativeArtifact, "Expected a .tar.bz2 archive, a pinned Qwen3 ASR SHA256SUMS manifest, or a pinned Cohere ONNX manifest.json with hash and bundle size"),
   };
   const providers = {
     cloudProviders: object(providerShape({}, models.cloud)),
@@ -528,7 +531,8 @@ function assertCompatibleCatalog(input, previousInput, { floor } = {}) {
       if (section === "parakeetModels")
         requireCondition(
           Object.values(previous.parakeetModels).some((old) => same(engine(old), engine(model))) ||
-            same(engine(model), ["offline", "qwen3-asr", "auto"]),
+            same(engine(model), ["offline", "qwen3-asr", "auto"]) ||
+            same(engine(model), ["offline", "cohere-transcribe-v2", "auto"]),
           "Unsupported native engine combination"
         );
       if (!Object.hasOwn(bundled[section], modelId)) assertNewDownload(model);

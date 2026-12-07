@@ -106,6 +106,70 @@ test("the Fourier manifest, payload digests and total size must all match", asyn
   assert.match((await verifyArtifact(artifact, { fetch })).join("\n"), /sha256/i);
 });
 
+test("the Cohere ONNX manifest, packed asset digests and total size must all match", async () => {
+  const { bundleFiles } = require("../lib/cohereOnnxManifest.cjs");
+  const hash = (bytes) => require("node:crypto").createHash("sha256").update(bytes).digest("hex");
+  const model = base.parakeetModels["cohere-transcribe-2.0-nano"];
+  const filesMap = {};
+  const tree = [];
+  let totalPacked = 0;
+
+  for (const name of bundleFiles) {
+    const packed = name.endsWith(".onnx.data");
+    const asset = packed ? `${name}.bsgz` : name;
+    const assetPayload = `asset:${asset}`;
+    const restoredPayload = `restored:${name}`;
+    const assetBytes = Buffer.byteLength(assetPayload);
+    const assetSha = hash(assetPayload);
+    filesMap[name] = {
+      asset,
+      encoding: packed ? "byte-shuffle-gzip-v1" : "raw",
+      bytes: Buffer.byteLength(restoredPayload),
+      sha256: hash(restoredPayload),
+      asset_bytes: assetBytes,
+      asset_sha256: assetSha,
+    };
+    totalPacked += assetBytes;
+    tree.push({ path: asset, size: assetBytes, lfs: { oid: assetSha, size: assetBytes } });
+  }
+
+  const manifestText = JSON.stringify({
+    schema_version: 1,
+    architecture: "encoder-cached-decoder",
+    storage_block_bytes: 1048576,
+    eos_token_id: 3,
+    max_length: 512,
+    prompts: { auto: { clean: [13764, 7, 4, 5, 222, 21] } },
+    files: filesMap,
+  });
+  tree.push({ path: "manifest.json", size: Buffer.byteLength(manifestText) });
+
+  const artifact = {
+    key: "parakeetModels/cohere-transcribe-2.0-nano",
+    kind: "cohere-onnx-manifest",
+    url: model.downloadUrl,
+    sha256: hash(manifestText),
+    size: totalPacked,
+  };
+  const fetch = async (url) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.includes("/api/models/")) {
+      assert.equal(searchParams.get("recursive"), "true");
+      return Response.json(tree);
+    }
+    if (pathname.endsWith("/manifest.json")) return new Response(manifestText);
+    throw new Error(`unexpected fetch: ${url}`);
+  };
+
+  assert.deepEqual(await verifyArtifact(artifact, { fetch }), []);
+  assert.match(
+    (await verifyArtifact({ ...artifact, size: totalPacked + 1 }, { fetch })).join("\n"),
+    /size/i
+  );
+  tree[0].lfs.oid = sha;
+  assert.match((await verifyArtifact(artifact, { fetch })).join("\n"), /sha256/i);
+});
+
 test("GitHub release assets are checked by digest, or downloaded and hashed", async () => {
   const archive = {
     key: "parakeetModels/new",
