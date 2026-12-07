@@ -9,32 +9,36 @@ export const CALENDAR_CONNECT_AVAILABLE = Platform.OS === 'ios';
 
 /**
  * Whether Notes offers to connect a calendar: to a signed-in user, where Google Calendar can be
- * connected, while no Google account is connected. Nothing shows until accounts have been read,
- * so the row never flashes.
+ * connected, while no Google account is connected. Nothing shows until accounts have been read
+ * for the current user, so the row never flashes.
  */
 export function useCalendarConnectCard(): { visible: boolean } {
   const userId = useAuthStore((state) => calendarOwnerUserId(state.user));
-  const accountCount = useGoogleCalendarStore(
-    (state) => state.accounts.filter((account) => account.ownerUserId === userId).length,
+  const hasAccount = useGoogleCalendarStore((state) =>
+    state.accounts.some((account) => account.ownerUserId === userId),
   );
   const load = useGoogleCalendarStore((state) => state.load);
-  const [accountsRead, setAccountsRead] = useState(false);
+  const [readForUserId, setReadForUserId] = useState<string | null>(null);
 
   useEffect(() => {
-    setAccountsRead(false);
-    if (!userId || !CALENDAR_CONNECT_AVAILABLE) return;
+    if (!userId || !CALENDAR_CONNECT_AVAILABLE) {
+      setReadForUserId(null);
+      return;
+    }
     let cancelled = false;
     load()
-      .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) setAccountsRead(true);
-      });
+      .then(() => {
+        if (!cancelled && !useGoogleCalendarStore.getState().error) {
+          setReadForUserId(userId);
+        }
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, [load, userId]);
 
-  const visible = !!userId && CALENDAR_CONNECT_AVAILABLE && accountsRead && accountCount === 0;
+  const visible = !!userId && CALENDAR_CONNECT_AVAILABLE && readForUserId === userId && !hasAccount;
 
   return { visible };
 }

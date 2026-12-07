@@ -8,22 +8,31 @@ jest.mock('@/lib/utils', () => ({
   safeHaptics: jest.fn(),
 }));
 
+import { safeHaptics } from '@/lib/utils';
 import { CalendarConnectCard } from '../CalendarConnectCard';
 
+beforeEach(() => {
+  jest.clearAllMocks();
+});
+
 describe('CalendarConnectCard', () => {
-  it('renders a non-dismissible action row and connects from either the button or row', () => {
+  it('renders a non-dismissible single-button action row with today’s tile', () => {
     const onConnect = jest.fn();
-    render(<CalendarConnectCard onConnect={onConnect} />);
+    render(<CalendarConnectCard now={new Date(2026, 11, 7)} onConnect={onConnect} />);
 
     expect(screen.getByText('Connect calendar')).toBeTruthy();
     expect(screen.getByText('See upcoming meetings')).toBeTruthy();
-    expect(screen.getByText('Connect')).toBeTruthy();
+    expect(screen.getByText('Connect', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.getByText('7', { includeHiddenElements: true })).toBeTruthy();
     expect(screen.queryByTestId('calendar-connect-dismiss')).toBeNull();
 
-    fireEvent.press(screen.getByTestId('calendar-connect-button'));
-    expect(onConnect).toHaveBeenCalledTimes(1);
+    const buttons = screen.getAllByRole('button');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].props.accessibilityLabel).toBe('Connect calendar');
+    expect(buttons[0].props.accessibilityHint).toBe('See upcoming meetings');
 
     fireEvent.press(screen.getByTestId('calendar-connect-card'));
-    expect(onConnect).toHaveBeenCalledTimes(2);
+    expect(onConnect).toHaveBeenCalledTimes(1);
+    expect(safeHaptics).toHaveBeenCalledWith('selection');
   });
 });

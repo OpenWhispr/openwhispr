@@ -176,7 +176,7 @@ export default function FoldersScreen(): ReactElement {
 
         {calendarCard.visible ? (
           <View className="mb-2">
-            <CalendarConnectCard onConnect={() => setConnectSheetVisible(true)} />
+            <CalendarConnectCard now={today.now} onConnect={() => setConnectSheetVisible(true)} />
           </View>
         ) : null}
 

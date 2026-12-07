@@ -14,8 +14,14 @@ function CalendarTile({ now = new Date() }: { now?: Date }) {
       style={styles.calendarTile}
       className="h-9 w-8 items-center overflow-hidden rounded-[8px] bg-secondarySystemGroupedBackground"
     >
-      <View className="h-[11px] items-center justify-center self-stretch bg-systemRed">
-        <Text allowFontScaling={false} className="text-[7px] font-bold tracking-wide text-white">
+      <View className="h-[11px] items-center justify-center self-stretch bg-systemRed px-0.5">
+        <Text
+          allowFontScaling={false}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.75}
+          className="text-[7px] font-bold tracking-wide text-white"
+        >
           {month}
         </Text>
       </View>
@@ -27,7 +33,7 @@ function CalendarTile({ now = new Date() }: { now?: Date }) {
 }
 
 /** Compact action row offering to connect a calendar until one is connected. */
-export function CalendarConnectCard({ onConnect }: { onConnect: () => void }) {
+export function CalendarConnectCard({ onConnect, now }: { onConnect: () => void; now?: Date }) {
   const handleConnect = () => {
     safeHaptics('selection');
     onConnect();
@@ -46,7 +52,7 @@ export function CalendarConnectCard({ onConnect }: { onConnect: () => void }) {
       ]}
       className="flex-row items-center gap-3 rounded-[16px] bg-secondarySystemGroupedBackground px-3.5 py-2.5"
     >
-      <CalendarTile />
+      <CalendarTile now={now} />
       <View className="min-w-0 flex-1">
         <Text numberOfLines={1} className="text-[15px] font-semibold leading-5 text-label">
           Connect calendar
@@ -58,8 +64,12 @@ export function CalendarConnectCard({ onConnect }: { onConnect: () => void }) {
       <Button
         testID="calendar-connect-button"
         size="sm"
-        className="h-9 shrink-0 px-3.5 py-0"
-        onPress={handleConnect}
+        pointerEvents="none"
+        accessible={false}
+        focusable={false}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        className="h-auto min-h-9 shrink-0 px-3.5 py-1.5"
       >
         Connect
       </Button>
