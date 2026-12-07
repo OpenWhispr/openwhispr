@@ -54,7 +54,7 @@ const { captureAuthFence, createCloudApiRequestHandler } = require("./cloudApiRe
 const { MetaActivation } = require("./metaActivation");
 const { ProductEvents, createFileStore: createProductEventsStore } = require("./productEvents");
 const { decodeLeaderboardPngDataUrl, leaderboardImageFilename } = require("./leaderboardImage");
-const { withPolicyRequestHeaders } = require("./policyRequestHeaders");
+const { withPolicyRequestHeaders, withWorkspaceHeader } = require("./policyRequestHeaders");
 const {
   createWorkspacePolicyManager,
   isScreenContextBlocked,
@@ -9440,7 +9440,9 @@ class IPCHandlers {
       if (!operation?.preserveReceipt || !response.ok) assertAllowed();
       return response;
     };
-    const withPolicyHeaders = (headers) => withPolicyRequestHeaders(headers, app.getVersion());
+    // The active workspace scopes every limit check to that workspace's plan.
+    const withPolicyHeaders = (headers) =>
+      withPolicyRequestHeaders(headers, app.getVersion(), this.databaseManager.activeWorkspaceId);
 
     const preuploadedScreenContexts = new Map();
     const MAX_PREUPLOADED_SCREEN_CONTEXTS = 4;
@@ -9548,9 +9550,11 @@ class IPCHandlers {
       const key = screenContextDigestKey(accountId, screenContext);
       if (key) preuploadedScreenContexts.delete(key);
     };
+    const getActiveWorkspaceId = () => this.databaseManager.activeWorkspaceId;
     const handleCloudApiRequest = createCloudApiRequestHandler({
       getApiUrl,
       getAppVersion: () => app.getVersion(),
+      getWorkspaceId: getActiveWorkspaceId,
       proxyFetch,
       tokenStore,
       logger: debugLogger,
@@ -9558,6 +9562,7 @@ class IPCHandlers {
     const backgroundCloudApiRequest = createCloudApiRequestHandler({
       getApiUrl,
       getAppVersion: () => app.getVersion(),
+      getWorkspaceId: getActiveWorkspaceId,
       tokenStore,
       proxyFetch: (url, init) => proxyFetch(url, { ...init, signal: AbortSignal.timeout(10_000) }),
     });
@@ -15777,9 +15782,10 @@ class IPCHandlers {
         if (!Object.keys(authHeader).length) throw new Error("Not authenticated");
 
         // Never serve entitlement from Chromium's HTTP cache: a cached
-        // response can outlive the account that produced it.
+        // response can outlive the account that produced it. The active
+        // workspace scopes the answer to that workspace's plan.
         const response = await proxyFetch(`${apiUrl}/api/usage`, {
-          headers: authHeader,
+          headers: withWorkspaceHeader(authHeader, this.databaseManager.activeWorkspaceId),
           cache: "no-store",
         });
 

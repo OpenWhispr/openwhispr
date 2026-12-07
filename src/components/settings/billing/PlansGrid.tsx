@@ -26,8 +26,9 @@ import type {
   EnterpriseTileAction,
   WorkspacePlanAction,
 } from "../../../lib/workspaceBilling";
+import { formatAmount } from "../../../utils/formatAmount";
 import { PillButton, PlanName } from "./BillingUi";
-import { planPriceLine } from "./billingFormat";
+import { PLAN_PRICE_CENTS, planPriceLine } from "./billingFormat";
 
 type IconComponent = ComponentType<{ className?: string }>;
 
@@ -77,6 +78,8 @@ type PlansGridProps = PlansGridAuth &
     onEnterprise: (action: EnterpriseCardAction) => void;
     onRefreshEntitlement?: () => Promise<void>;
     columns?: 2 | 3;
+    /** Prices per member, with what the plan costs for everyone in this workspace. */
+    members?: { workspace: string; count: number };
   };
 
 interface Feature {
@@ -124,6 +127,7 @@ function PlanCard({
   icon,
   name,
   price,
+  total,
   actions,
   includes,
   features,
@@ -132,6 +136,7 @@ function PlanCard({
   icon: IconComponent;
   name: string;
   price: string;
+  total?: string;
   actions: ReactNode;
   includes: string;
   features: Feature[];
@@ -144,6 +149,11 @@ function PlanCard({
         <p dir="auto" className="text-xs text-foreground">
           {price}
         </p>
+        {total && (
+          <p dir="auto" className="text-xs text-muted-foreground">
+            {total}
+          </p>
+        )}
       </div>
       <div className="flex flex-col gap-1.5 border-b border-border pb-3">{actions}</div>
       <div className="flex flex-col gap-2">
@@ -185,13 +195,25 @@ export function PlansGrid({
   onEnterprise,
   onRefreshEntitlement,
   columns = 3,
+  members,
 }: PlansGridProps): ReactElement {
   const { t } = useTranslation();
   const shown = new Set<PlanCardId>(cards);
   const showsPro = shown.has("pro") && pro !== undefined;
 
-  const proPrice = planPriceLine(t, "pro", yearly);
-  const businessPrice = planPriceLine(t, "business", yearly);
+  const proPrice = planPriceLine(t, "pro", yearly, Boolean(members));
+  const businessPrice = planPriceLine(t, "business", yearly, Boolean(members));
+  // A month for everyone, at the price the line above it shows (yearly as its monthly equivalent).
+  const workspaceTotal = (plan: "pro" | "business"): string | undefined =>
+    members &&
+    t(`${PLANS}.forWorkspace`, {
+      workspace: members.workspace,
+      amount: formatAmount(
+        (yearly ? PLAN_PRICE_CENTS[plan].annual / 12 : PLAN_PRICE_CENTS[plan].monthly) *
+          members.count,
+        "usd"
+      ),
+    });
 
   const proActions = !pro ? null : pro.kind === "subscribe" ? (
     <PillButton variant="primary" busy={pro.busy} onClick={pro.onClick} className={CARD_BUTTON}>
@@ -364,6 +386,7 @@ export function PlansGrid({
             icon={Zap}
             name={t(`${PRICING}.pro.name`)}
             price={proPrice}
+            total={workspaceTotal("pro")}
             actions={proActions}
             includes={t(`${PLANS}.pro.includes`)}
             features={PRO_FEATURES}
@@ -375,6 +398,7 @@ export function PlansGrid({
             icon={Building2}
             name={t(`${PRICING}.business.name`)}
             price={businessPrice}
+            total={workspaceTotal("business")}
             actions={businessActions}
             includes={t(`${PLANS}.business.includes`)}
             features={BUSINESS_FEATURES}

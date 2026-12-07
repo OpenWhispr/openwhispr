@@ -3219,7 +3219,10 @@
             "adminControls": "Controles e políticas de administração",
             "dedicatedSupport": "Suporte dedicado"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / membro / mês",
+        "pricePerMemberYearly": "{{price}} / membro / mês, cobrança anual",
+        "forWorkspace": "Para {{workspace}}: {{amount}} por mês"
       },
       "personal": {
         "blocks": {
@@ -3459,6 +3462,62 @@
           "paidSeat": "Vaga paga",
           "noPaidSeat": "Sem vaga paga"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "Ditado local, grátis para sempre",
+          "pro": "Ditado na nuvem ilimitado",
+          "business": "Transcrição de reuniões ilimitada",
+          "enterprise": "SSO e controles de administração"
+        },
+        "everyone": "Todos em {{workspace}} têm o {{plan}}.",
+        "everyoneJustYou": "Todos em {{workspace}} têm o {{plan}}. Por enquanto, só você.",
+        "billedToYou": "Cobrado de você",
+        "billedByAppStore": "Cobrado de você pela App Store",
+        "billedByPlayStore": "Cobrado de você pelo Google Play",
+        "billedByStore": "Cobrado de você pela loja de apps do seu celular",
+        "perMonth": "{{amount}} por mês",
+        "perYear": "{{amount}} por ano",
+        "memberCount_one": "{{count}} membro",
+        "memberCount_many": "{{count}} de membros",
+        "memberCount_other": "{{count}} membros",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "renova em {{date}}",
+        "managedBy": "{{owner}} gerencia a cobrança de {{workspace}}.",
+        "actions": {
+          "upgrade": "Fazer upgrade",
+          "askOwner": "Pedir a {{owner}}",
+          "changePlan": "Mudar de plano"
+        },
+        "banners": {
+          "weeklyLimitBody": "As palavras de cada dia só contam por 7 dias. Faça upgrade para ter ditado na nuvem ilimitado agora.",
+          "weeklyLimitAskBody": "{{workspace}} está no {{plan}}. Com um upgrade, todos teriam ditado na nuvem ilimitado.",
+          "paymentFailedBody": "Atualize o pagamento para manter o {{plan}} para todos em {{workspace}}.",
+          "memberPaymentFailedTitle": "O pagamento de {{workspace}} não foi concluído",
+          "memberPaymentFailedBody": "Todos continuam com o {{plan}} enquanto o pagamento é tentado novamente.",
+          "endingBody": "Depois disso, todos em {{workspace}} passam para o Gratuito."
+        },
+        "ask": {
+          "subject": "Upgrade de {{workspace}}?",
+          "body": "Olá, {{owner}},\n\nvocê poderia fazer upgrade de {{workspace}} no OpenWhispr? Todos teriam ditado na nuvem ilimitado. Isso fica em Configurações, em Plano e cobrança.",
+          "failed": "Não foi possível abrir seu app de e-mail. Escreva para {{email}} para pedir."
+        },
+        "errors": {
+          "subscriptionActive": "Este espaço de trabalho já tem um plano. Altere-o em Plano e cobrança."
+        }
+      },
+      "changePlan": {
+        "title": "Mudar o plano de {{workspace}}",
+        "description": "Todos no espaço de trabalho mudam juntos.",
+        "current": "Seu plano atual",
+        "newBill": "{{plan}}, {{members}}",
+        "prorated": "Proporcional pelo resto deste período",
+        "credit": "Crédito pelo resto deste período",
+        "note": "Entra na próxima fatura, em {{date}}.",
+        "noteUndated": "Entra na próxima fatura.",
+        "confirm": "Mudar para {{plan}}",
+        "done": "{{workspace}} agora está no {{plan}}.",
+        "previewFailed": "Não foi possível carregar o novo preço."
       }
     }
   },
@@ -3684,11 +3743,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}, 12 meses a {{price}}",
-      "dueToday": "Total hoje"
+      "dueToday": "Total hoje",
+      "fullYearMembers": "{{plan}}, {{members}}, 12 meses a {{price}}",
+      "monthMembers": "{{plan}}, {{members}} a {{price}} por mês"
     },
     "renewsYearly": "Renova anualmente. Cancele quando quiser. O pagamento abre no seu navegador.",
     "renewsMonthly": "Renova mensalmente. Cancele quando quiser. O pagamento abre no seu navegador.",
-    "businessNote": "O Business é cobrado por usuário no seu espaço de trabalho. Você vai configurá-lo em {{section}}."
+    "businessNote": "O Business é cobrado por usuário no seu espaço de trabalho. Você vai configurá-lo em {{section}}.",
+    "workspace": {
+      "title": "Fazer upgrade de {{workspace}}",
+      "justYou": "Todos em {{workspace}} recebem o plano. Por enquanto, só você.",
+      "everyone": "Todos em {{workspace}} recebem o plano: {{members}}.",
+      "askDescription": "Só proprietários e administradores podem fazer upgrade de {{workspace}}. O upgrade dá ditado na nuvem ilimitado a todos."
+    }
   },
   "windowControls": {
     "minimize": "Minimizar",
@@ -6869,7 +6936,9 @@
         "requestFailed": "Não foi possível convidar {{email}}. Verifique sua conexão e tente novamente.",
         "refused": "Não foi possível convidar {{email}}: {{reason}}"
       },
-      "sending": "Convidando…"
+      "sending": "Convidando…",
+      "memberCost": "Se aceitarem: +{{members}} na cobrança · cobrança proporcional estimada de {{amount}}.",
+      "memberCostUnpriced": "Se aceitarem: +{{members}} na cobrança."
     },
     "join": {
       "title": "Entre na sua equipe",

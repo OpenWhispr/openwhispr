@@ -31,7 +31,11 @@ export interface SeatPreview {
   next_invoice_date?: string | null;
 }
 
-export interface EnterpriseUpgradePreview {
+/** A paid plan a workspace can buy for all its members. */
+export type MemberPlanTier = "pro" | "business";
+
+/** What moving a subscribed workspace to another plan costs: Enterprise, or Pro and Business. */
+export interface PlanChangePreview {
   // Prorated difference in cents, collected on the next invoice (Stripe
   // create_prorations), not charged at confirmation time.
   prorated_amount: number;
@@ -169,10 +173,18 @@ async function getPeopleCounts(workspaceId: string): Promise<WorkspacePeopleCoun
   return counts;
 }
 
+/**
+ * `billing: "members"` buys one plan for everyone in the workspace, billed per member; without it
+ * the checkout buys seats.
+ */
 async function billingCheckout(
   workspaceId: string,
   interval: "monthly" | "annual" = "monthly",
-  options?: { tier?: "business" | "enterprise"; additionalSeats?: number }
+  options?: {
+    tier?: MemberPlanTier | "enterprise";
+    additionalSeats?: number;
+    billing?: "members";
+  }
 ): Promise<string> {
   const res = await cloudPost<DataWrap<{ url: string }>>(
     `/api/workspaces/${workspaceId}/billing/checkout`,
@@ -180,6 +192,7 @@ async function billingCheckout(
       interval,
       ...(options?.tier ? { tier: options.tier } : {}),
       ...(options?.additionalSeats ? { additional_seats: options.additionalSeats } : {}),
+      ...(options?.billing ? { billing: options.billing } : {}),
     }
   );
   return res.data.url;
@@ -213,8 +226,8 @@ async function previewSeats(
   return res.data;
 }
 
-async function previewEnterpriseUpgrade(workspaceId: string): Promise<EnterpriseUpgradePreview> {
-  const res = await cloudPost<DataWrap<EnterpriseUpgradePreview>>(
+async function previewEnterpriseUpgrade(workspaceId: string): Promise<PlanChangePreview> {
+  const res = await cloudPost<DataWrap<PlanChangePreview>>(
     `/api/workspaces/${workspaceId}/billing/preview-upgrade`
   );
   return res.data;
@@ -222,6 +235,27 @@ async function previewEnterpriseUpgrade(workspaceId: string): Promise<Enterprise
 
 async function upgradeToEnterprise(workspaceId: string): Promise<void> {
   await cloudPost<DataWrap<{ plan: string }>>(`/api/workspaces/${workspaceId}/billing/upgrade`);
+}
+
+/** What moving everyone in the workspace to `tier` costs, before it changes. */
+async function previewChangePlan(
+  workspaceId: string,
+  tier: MemberPlanTier
+): Promise<PlanChangePreview> {
+  const res = await cloudPost<DataWrap<PlanChangePreview>>(
+    `/api/workspaces/${workspaceId}/billing/preview-change-plan`,
+    { tier }
+  );
+  return res.data;
+}
+
+/** Moves everyone in the workspace to `tier`; the proration goes on the next invoice. */
+async function changePlan(workspaceId: string, tier: MemberPlanTier): Promise<string> {
+  const res = await cloudPost<DataWrap<{ plan: string }>>(
+    `/api/workspaces/${workspaceId}/billing/change-plan`,
+    { tier }
+  );
+  return res.data.plan;
 }
 
 /** With an auth generation the change is fenced to that sign-in. */
@@ -302,5 +336,7 @@ export const WorkspacesService = {
   previewSeats,
   previewEnterpriseUpgrade,
   upgradeToEnterprise,
+  previewChangePlan,
+  changePlan,
   updateSeats,
 };

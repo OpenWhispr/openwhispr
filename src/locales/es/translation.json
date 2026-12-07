@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}, 12 meses a {{price}}",
-      "dueToday": "A pagar hoy"
+      "dueToday": "A pagar hoy",
+      "fullYearMembers": "{{plan}}, {{members}}, 12 meses a {{price}}",
+      "monthMembers": "{{plan}}, {{members}} a {{price}} al mes"
     },
     "renewsYearly": "Se renueva cada año. Cancela cuando quieras. El pago se abre en tu navegador.",
     "renewsMonthly": "Se renueva cada mes. Cancela cuando quieras. El pago se abre en tu navegador.",
-    "businessNote": "Business se factura por usuario para tu espacio de trabajo. Lo configurarás en {{section}}."
+    "businessNote": "Business se factura por usuario para tu espacio de trabajo. Lo configurarás en {{section}}.",
+    "workspace": {
+      "title": "Mejorar {{workspace}}",
+      "justYou": "Todos en {{workspace}} reciben el plan. Por ahora solo eres tú.",
+      "everyone": "Todos en {{workspace}} reciben el plan: {{members}}.",
+      "askDescription": "Solo un propietario o administrador puede mejorar {{workspace}}. Al mejorarlo, todos tendrán dictado en la nube ilimitado."
+    }
   },
   "windowControls": {
     "minimize": "Minimizar",
@@ -3293,7 +3301,10 @@
             "adminControls": "Controles y políticas de administración",
             "dedicatedSupport": "Soporte dedicado"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / miembro / mes",
+        "pricePerMemberYearly": "{{price}} / miembro / mes, facturación anual",
+        "forWorkspace": "Para {{workspace}}: {{amount}} al mes"
       },
       "personal": {
         "blocks": {
@@ -3533,6 +3544,62 @@
           "paidSeat": "Puesto de pago",
           "noPaidSeat": "Sin puesto de pago"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "Dictado local, gratis para siempre",
+          "pro": "Dictado en la nube ilimitado",
+          "business": "Transcripción de reuniones ilimitada",
+          "enterprise": "SSO y controles de administración"
+        },
+        "everyone": "Todos en {{workspace}} tienen {{plan}}.",
+        "everyoneJustYou": "Todos en {{workspace}} tienen {{plan}}. Por ahora solo eres tú.",
+        "billedToYou": "Se te factura a ti",
+        "billedByAppStore": "Se te factura a través de App Store",
+        "billedByPlayStore": "Se te factura a través de Google Play",
+        "billedByStore": "Se te factura a través de la tienda de apps de tu teléfono",
+        "perMonth": "{{amount}} al mes",
+        "perYear": "{{amount}} al año",
+        "memberCount_one": "{{count}} miembro",
+        "memberCount_many": "{{count}} de miembros",
+        "memberCount_other": "{{count}} miembros",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "se renueva el {{date}}",
+        "managedBy": "{{owner}} gestiona la facturación de {{workspace}}.",
+        "actions": {
+          "upgrade": "Mejorar",
+          "askOwner": "Pedírselo a {{owner}}",
+          "changePlan": "Cambiar plan"
+        },
+        "banners": {
+          "weeklyLimitBody": "Las palabras de cada día dejan de contar a los 7 días. Mejora tu plan para tener dictado en la nube ilimitado ya.",
+          "weeklyLimitAskBody": "{{workspace}} está en {{plan}}. Si se mejora, todos tendrán dictado en la nube ilimitado.",
+          "paymentFailedBody": "Actualiza el pago para que todos en {{workspace}} mantengan {{plan}}.",
+          "memberPaymentFailedTitle": "El pago de {{workspace}} no se completó",
+          "memberPaymentFailedBody": "Todos mantienen {{plan}} mientras se reintenta el pago.",
+          "endingBody": "Entonces todos en {{workspace}} pasarán a Gratis."
+        },
+        "ask": {
+          "subject": "¿Mejoramos {{workspace}}?",
+          "body": "Hola, {{owner}}:\n\n¿Podrías mejorar {{workspace}} en OpenWhispr? Todos tendríamos dictado en la nube ilimitado. Se hace en Ajustes, en Plan y facturación.",
+          "failed": "No se pudo abrir tu app de correo. Escribe a {{email}} para pedirlo."
+        },
+        "errors": {
+          "subscriptionActive": "Este espacio de trabajo ya tiene un plan. Cámbialo en Plan y facturación."
+        }
+      },
+      "changePlan": {
+        "title": "Cambiar el plan de {{workspace}}",
+        "description": "Todos en el espacio de trabajo cambian juntos.",
+        "current": "Tu plan actual",
+        "newBill": "{{plan}}, {{members}}",
+        "prorated": "Prorrateo por el resto de este período",
+        "credit": "Crédito por el resto de este período",
+        "note": "Se aplica en la próxima factura, el {{date}}.",
+        "noteUndated": "Se aplica en la próxima factura.",
+        "confirm": "Cambiar a {{plan}}",
+        "done": "{{workspace}} ahora tiene {{plan}}.",
+        "previewFailed": "No se pudo cargar el nuevo precio."
       }
     }
   },
@@ -6863,7 +6930,9 @@
         "requestFailed": "No se pudo invitar a {{email}}. Revisa tu conexión e inténtalo de nuevo.",
         "refused": "No se pudo invitar a {{email}}: {{reason}}"
       },
-      "sending": "Invitando…"
+      "sending": "Invitando…",
+      "memberCost": "Si aceptan: +{{members}} en la factura · cargo prorrateado estimado de {{amount}}.",
+      "memberCostUnpriced": "Si aceptan: +{{members}} en la factura."
     },
     "join": {
       "title": "Únete a tu equipo",

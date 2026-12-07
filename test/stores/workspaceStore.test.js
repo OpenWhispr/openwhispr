@@ -863,6 +863,32 @@ test("the bridge sends the scope on startup and on every switch", async (t) => {
   ]);
 });
 
+test("the bridge has usage read again each time main takes another active workspace", async (t) => {
+  const { useWorkspaceStore, vite } = await loadPrivateNotesStore(t, {
+    list: async () => [TEAM, OWN],
+  });
+  const usageReads = [];
+  globalThis.window.dispatchEvent = (event) => usageReads.push(event.type);
+  const { startWorkspaceScopeBridge } = await vite.ssrLoadModule("/stores/workspaceScopeBridge.ts");
+  t.after(startWorkspaceScopeBridge());
+  await flush();
+  // The first scope main takes may not be the one usage was read in.
+  assert.deepEqual(usageReads, ["usage-changed"]);
+
+  await useWorkspaceStore.getState().refresh();
+  await flush();
+  assert.deepEqual(usageReads, ["usage-changed", "usage-changed"]);
+
+  // Sending the same workspace again (a bind, a token rotation) reads nothing more.
+  await useWorkspaceStore.getState().refresh({ fresh: true });
+  await flush();
+  assert.equal(usageReads.length, 2);
+
+  useWorkspaceStore.getState().setActiveWorkspaceId("team");
+  await flush();
+  assert.equal(usageReads.length, 3);
+});
+
 test("the bridge leaves the sign-in claim to main", async (t) => {
   const { useWorkspaceStore, vite, calls, changeDatabaseAccount } = await loadPrivateNotesStore(t, {
     list: async () => [OWN],

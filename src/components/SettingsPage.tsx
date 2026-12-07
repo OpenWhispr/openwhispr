@@ -174,7 +174,11 @@ import WorkspaceTeamspacesSection from "./settings/WorkspaceTeamspacesSection";
 import WorkspaceDeveloperSection from "./settings/WorkspaceDeveloperSection";
 import HelpSection from "./settings/HelpSection";
 import type { PlansBillingRequest, SettingsSectionType } from "../lib/settingsNav";
-import { resolveBillingView, settleBillingRequest } from "../lib/plansBillingView";
+import {
+  resolveBillingView,
+  settleBillingRequest,
+  workspacePlanView,
+} from "../lib/plansBillingView";
 import {
   businessDowngradeAction,
   businessTileAction,
@@ -183,6 +187,7 @@ import {
   coveringWorkspaces,
   entitledWorkspacePlans,
 } from "../lib/workspaceBilling";
+import { settingsWorkspace } from "../lib/workspaceSwitcher";
 import { showsCreatorLink, type PersonalAction } from "../lib/personalPlanState";
 import { PersonalPlanView } from "./settings/billing/PersonalPlanView";
 import { formatBillingDate } from "./settings/billing/billingFormat";
@@ -2124,7 +2129,15 @@ export default function SettingsPage({
     }
   }, [usage, yearlyBilling, toast, t]);
 
-  const billingEnabled = Boolean(AUTH_URL) && activeSection === "plansBilling" && isLoaded;
+  // One plan per workspace: the active workspace's plan, in place of the Personal view and picker.
+  const planView = isSignedIn
+    ? workspacePlanView(
+        billingWorkspacesLoaded,
+        settingsWorkspace(billingWorkspaces, activeWorkspaceId)
+      )
+    : null;
+  const billingEnabled =
+    Boolean(AUTH_URL) && activeSection === "plansBilling" && isLoaded && !planView;
   const { state: personalState, refreshSummary: refreshPersonalSummary } = usePersonalPlanBilling({
     enabled: billingEnabled,
     view: billingView.kind,
@@ -2560,6 +2573,13 @@ export default function SettingsPage({
                   </SettingsPanelRow>
                 </SettingsPanel>
               </>
+            ) : isLoaded && planView ? (
+              <WorkspaceBillingView
+                view={planView}
+                yearly={yearlyBilling}
+                onYearlyChange={setYearlyBilling}
+                onRefreshEntitlement={usage?.refetch}
+              />
             ) : isLoaded ? (
               <>
                 {isSignedIn && (

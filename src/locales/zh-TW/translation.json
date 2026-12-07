@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}，12 個月 × {{price}}",
-      "dueToday": "今日應付"
+      "dueToday": "今日應付",
+      "fullYearMembers": "{{plan}}，{{members}}，12 個月 × {{price}}",
+      "monthMembers": "{{plan}}，{{members}}，每月 {{price}}"
     },
     "renewsYearly": "按年自動續訂。可隨時取消。付款將在瀏覽器中開啟。",
     "renewsMonthly": "按月自動續訂。可隨時取消。付款將在瀏覽器中開啟。",
-    "businessNote": "Business 按工作區席位計費，你將在{{section}}中設定。"
+    "businessNote": "Business 按工作區席位計費，你將在{{section}}中設定。",
+    "workspace": {
+      "title": "升級 {{workspace}}",
+      "justYou": "{{workspace}} 中的每個人都會獲得此方案。目前只有你一人。",
+      "everyone": "{{workspace}} 中的每個人都會獲得此方案：{{members}}。",
+      "askDescription": "只有擁有者和管理員可以升級 {{workspace}}。升級後，每個人都能使用無限雲端聽寫。"
+    }
   },
   "windowControls": {
     "minimize": "最小化",
@@ -3240,7 +3248,10 @@
             "adminControls": "管理控制與政策",
             "dedicatedSupport": "專屬支援"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / 成員 / 月",
+        "pricePerMemberYearly": "{{price}} / 成員 / 月，按年計費",
+        "forWorkspace": "{{workspace}}：每月 {{amount}}"
       },
       "personal": {
         "blocks": {
@@ -3480,6 +3491,61 @@
           "paidSeat": "付費席位",
           "noPaidSeat": "無付費席位"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "本機聽寫，永久免費",
+          "pro": "無限雲端聽寫",
+          "business": "無限會議轉錄",
+          "enterprise": "SSO 與管理控制"
+        },
+        "everyone": "{{workspace}} 中的每個人都享有 {{plan}}。",
+        "everyoneJustYou": "{{workspace}} 中的每個人都享有 {{plan}}。目前只有你一人。",
+        "billedToYou": "由你付費",
+        "billedByAppStore": "由你透過 App Store 付費",
+        "billedByPlayStore": "由你透過 Google Play 付費",
+        "billedByStore": "由你透過手機的應用程式商店付費",
+        "perMonth": "每月 {{amount}}",
+        "perYear": "每年 {{amount}}",
+        "memberCount_one": "{{count}} 位成員",
+        "memberCount_other": "{{count}} 位成員",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "{{date}} 續訂",
+        "managedBy": "{{workspace}} 的帳單由 {{owner}} 管理。",
+        "actions": {
+          "upgrade": "升級",
+          "askOwner": "請 {{owner}} 升級",
+          "changePlan": "變更方案"
+        },
+        "banners": {
+          "weeklyLimitBody": "每天的字數只計入 7 天。立即升級，享受無限雲端聽寫。",
+          "weeklyLimitAskBody": "{{workspace}} 目前為 {{plan}}。升級後，每個人都能享受無限雲端聽寫。",
+          "paymentFailedBody": "請更新付款方式，讓 {{workspace}} 中的每個人繼續使用 {{plan}}。",
+          "memberPaymentFailedTitle": "{{workspace}} 的付款未成功",
+          "memberPaymentFailedBody": "重試付款期間，每個人仍可使用 {{plan}}。",
+          "endingBody": "屆時 {{workspace}} 中的每個人都將轉為免費方案。"
+        },
+        "ask": {
+          "subject": "升級 {{workspace}}？",
+          "body": "{{owner}}，你好：\n\n能否在 OpenWhispr 中升級 {{workspace}}？升級後每個人都能使用無限雲端聽寫。可在「設定」的「方案與帳單」中操作。",
+          "failed": "無法開啟你的郵件應用程式。請寄信至 {{email}} 提出請求。"
+        },
+        "errors": {
+          "subscriptionActive": "此工作區已有方案。請在「方案與帳單」中變更。"
+        }
+      },
+      "changePlan": {
+        "title": "變更 {{workspace}} 的方案",
+        "description": "工作區中的所有人會一起變更。",
+        "current": "目前方案",
+        "newBill": "{{plan}}，{{members}}",
+        "prorated": "本週期剩餘時間按比例計費",
+        "credit": "本週期剩餘時間的折抵額",
+        "note": "將計入 {{date}} 的下一張帳單。",
+        "noteUndated": "將計入下一張帳單。",
+        "confirm": "切換到 {{plan}}",
+        "done": "{{workspace}} 現已使用 {{plan}}。",
+        "previewFailed": "無法載入新價格。"
       }
     }
   },
@@ -6841,7 +6907,9 @@
         "requestFailed": "無法邀請 {{email}}。請檢查你的網路連線後再試。",
         "refused": "無法邀請 {{email}}：{{reason}}"
       },
-      "sending": "正在邀請…"
+      "sending": "正在邀請…",
+      "memberCost": "接受邀請後帳單將增加 {{members}} · 預計按比例收取 {{amount}}。",
+      "memberCostUnpriced": "接受邀請後帳單將增加 {{members}}。"
     },
     "join": {
       "title": "加入你的團隊",

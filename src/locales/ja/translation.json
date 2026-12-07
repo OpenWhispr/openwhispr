@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}、{{price}} × 12か月",
-      "dueToday": "本日のお支払い"
+      "dueToday": "本日のお支払い",
+      "fullYearMembers": "{{plan}}、{{members}}、{{price}} × 12か月",
+      "monthMembers": "{{plan}}、{{members}}、月額 {{price}}"
     },
     "renewsYearly": "毎年自動更新されます。いつでも解約できます。お支払いはブラウザで開きます。",
     "renewsMonthly": "毎月自動更新されます。いつでも解約できます。お支払いはブラウザで開きます。",
-    "businessNote": "Business はワークスペースのシート単位で課金されます。{{section}} で設定します。"
+    "businessNote": "Business はワークスペースのシート単位で課金されます。{{section}} で設定します。",
+    "workspace": {
+      "title": "{{workspace}} をアップグレード",
+      "justYou": "{{workspace}} の全員がこのプランを利用できます。今のところメンバーはあなただけです。",
+      "everyone": "{{workspace}} の全員（{{members}}）がこのプランを利用できます。",
+      "askDescription": "{{workspace}} をアップグレードできるのはオーナーと管理者だけです。アップグレードすると全員がクラウドディクテーションを無制限に使えます。"
+    }
   },
   "windowControls": {
     "minimize": "最小化",
@@ -3240,7 +3248,10 @@
             "adminControls": "管理者コントロールとポリシー",
             "dedicatedSupport": "専任サポート"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / メンバー / 月",
+        "pricePerMemberYearly": "{{price}} / メンバー / 月（年払い）",
+        "forWorkspace": "{{workspace}} の場合: 月額 {{amount}}"
       },
       "personal": {
         "blocks": {
@@ -3480,6 +3491,61 @@
           "paidSeat": "有料シート",
           "noPaidSeat": "有料シートなし"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "ローカルディクテーション、ずっと無料",
+          "pro": "クラウドディクテーション無制限",
+          "business": "会議の文字起こし無制限",
+          "enterprise": "SSO と管理機能"
+        },
+        "everyone": "{{workspace}} の全員が {{plan}} を利用できます。",
+        "everyoneJustYou": "{{workspace}} の全員が {{plan}} を利用できます。今のところメンバーはあなただけです。",
+        "billedToYou": "あなたに請求されます",
+        "billedByAppStore": "App Store を通じてあなたに請求されます",
+        "billedByPlayStore": "Google Play を通じてあなたに請求されます",
+        "billedByStore": "スマートフォンのアプリストアを通じてあなたに請求されます",
+        "perMonth": "月額 {{amount}}",
+        "perYear": "年額 {{amount}}",
+        "memberCount_one": "{{count}} 人のメンバー",
+        "memberCount_other": "{{count}} 人のメンバー",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "{{date}} に更新",
+        "managedBy": "{{workspace}} の請求は {{owner}} が管理しています。",
+        "actions": {
+          "upgrade": "アップグレード",
+          "askOwner": "{{owner}} に依頼",
+          "changePlan": "プランを変更"
+        },
+        "banners": {
+          "weeklyLimitBody": "各日の単語は 7 日間だけカウントされます。今すぐアップグレードして、クラウドディクテーションを無制限に。",
+          "weeklyLimitAskBody": "{{workspace}} は {{plan}} プランです。アップグレードすると全員がクラウドディクテーションを無制限に使えます。",
+          "paymentFailedBody": "{{workspace}} の全員が {{plan}} を使い続けられるよう、支払いを更新してください。",
+          "memberPaymentFailedTitle": "{{workspace}} の支払いが完了しませんでした",
+          "memberPaymentFailedBody": "支払いの再試行中も、全員が {{plan}} を引き続き利用できます。",
+          "endingBody": "その後、{{workspace}} の全員が Free に移行します。"
+        },
+        "ask": {
+          "subject": "{{workspace}} をアップグレードしませんか？",
+          "body": "{{owner}} さん\n\nOpenWhispr で {{workspace}} をアップグレードしていただけますか？全員がクラウドディクテーションを無制限に使えるようになります。設定の「プランと請求」から行えます。",
+          "failed": "メールアプリを開けませんでした。{{email}} 宛てに連絡して依頼してください。"
+        },
+        "errors": {
+          "subscriptionActive": "このワークスペースにはすでにプランがあります。「プランと請求」で変更してください。"
+        }
+      },
+      "changePlan": {
+        "title": "{{workspace}} のプランを変更",
+        "description": "ワークスペースの全員が一緒に移行します。",
+        "current": "現在のプラン",
+        "newBill": "{{plan}}、{{members}}",
+        "prorated": "この期間の残りの日割り",
+        "credit": "この期間の残りのクレジット",
+        "note": "{{date}} の次回請求に反映されます。",
+        "noteUndated": "次回の請求に反映されます。",
+        "confirm": "{{plan}} に切り替える",
+        "done": "{{workspace}} は {{plan}} になりました。",
+        "previewFailed": "新しい料金を読み込めませんでした。"
       }
     }
   },
@@ -6841,7 +6907,9 @@
         "requestFailed": "{{email}} を招待できませんでした。接続を確認してもう一度お試しください。",
         "refused": "{{email}} を招待できませんでした：{{reason}}"
       },
-      "sending": "招待中…"
+      "sending": "招待中…",
+      "memberCost": "承諾されると請求に {{members}} が追加され、日割りの見積額 {{amount}} が請求されます。",
+      "memberCostUnpriced": "承諾されると請求に {{members}} が追加されます。"
     },
     "join": {
       "title": "チームに参加",

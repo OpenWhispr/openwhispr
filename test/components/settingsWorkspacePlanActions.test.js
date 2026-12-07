@@ -608,6 +608,36 @@ test("the yearly switch sits in the Plans header and picks the yearly or monthly
   );
 });
 
+test("a workspace's plans are priced per member, with the total for everyone and no buttons", async (t) => {
+  const { container, render } = await setup(t);
+  const props = (yearly) => ({
+    isSignedIn: true,
+    cards: ["pro", "business"],
+    yearly,
+    onYearlyChange: () => {},
+    pro: { kind: "none" },
+    business: { kind: "none" },
+    businessDowngrade: null,
+    onBusinessAction: () => {},
+    enterprise: { action: { kind: "none" }, manage: null, entitled: false },
+    onEnterprise: () => {},
+    members: { workspace: "Acme", count: 6 },
+  });
+  await render(props(true));
+  for (const plan of ["pro", "business"]) {
+    const text = card(container, plan).textContent;
+    assert.equal(text.includes("settingsPage.billing.plans.pricePerMemberYearly"), true, plan);
+    assert.equal(text.includes("settingsPage.billing.plans.forWorkspace"), true, plan);
+    assert.equal(card(container, plan).querySelectorAll("button").length, 0, plan);
+  }
+  assert.equal(card(container, "enterprise"), null);
+
+  await render(props(false));
+  const pro = card(container, "pro").textContent;
+  assert.equal(pro.includes("settingsPage.billing.plans.pricePerMember"), true);
+  assert.equal(pro.includes("settingsPage.billing.plans.forWorkspace"), true);
+});
+
 test("Pro states its 20 cloud meeting hours and Business unlimited meetings, the only hour figure", async (t) => {
   const { container, propsFor, signedOut, render } = await setup(t);
   const proHours = "settingsPage.billing.plans.pro.features.meetingHours";
