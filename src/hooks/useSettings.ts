@@ -110,6 +110,7 @@ export interface ApiKeySettings {
   tinfoilApiKey: string;
   deepgramApiKey: string;
   assemblyaiApiKey: string;
+  zoomScribeApiKey: string;
   elevenlabsApiKey: string;
   cohereApiKey: string;
   customTranscriptionApiKey: string;

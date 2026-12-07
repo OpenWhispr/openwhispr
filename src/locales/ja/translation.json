@@ -1012,6 +1012,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr は辞書の用語のうち条件を満たすものを ElevenLabs に送信します。用語が含まれる場合、ElevenLabs の料金が 20% 高くなります。"
+    },
+    "zoom": {
+      "premiumNote": "English Pro には Zoom Scribe のプレミアムモデルへのアクセスが必要です。"
     }
   },
   "hooks": {
@@ -3546,7 +3549,10 @@
         "openrouter_elevenlabs_scribe_v2": "ElevenLabs の高精度な文字起こし（90 以上の言語）",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "Mistral の大型多言語文字起こしモデル",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "NVIDIA の低コストな文字起こし（ヨーロッパの言語）",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA の最も低コストな多言語文字起こし"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA の最も低コストな多言語文字起こし",
+        "zoom_scribe_multilingual": "10言語に対応したリアルタイムおよびファイルの文字起こし（言語の自動検出付き）",
+        "zoom_scribe_single_language": "指定した言語でのリアルタイム・ファイル文字起こし",
+        "zoom_scribe_en_pro": "英語で最高精度。Zoom Scribe のプレミアムモデルへのアクセスが必要です。"
       },
       "cloud": {
         "openai_gpt_5_2": "強力な推論モデル",
@@ -7130,7 +7136,8 @@
     "details": {
       "provider": "プロバイダー",
       "requestId": "リクエストID"
-    }
+    },
+    "modelUnavailable": "このアカウントでは {{provider}} の「{{model}}」を使用できません。プレミアムモデルへのアクセスが必要な場合があります。"
   },
   "toneStyle": {
     "title": "トーンとスタイル",

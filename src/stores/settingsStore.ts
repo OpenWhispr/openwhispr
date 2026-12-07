@@ -1495,6 +1495,7 @@ export interface SettingsState
   setTinfoilApiKey: (key: string) => void;
   setDeepgramApiKey: (key: string) => void;
   setAssemblyaiApiKey: (key: string) => void;
+  setZoomScribeApiKey: (key: string) => void;
   setElevenlabsApiKey: (key: string) => void;
   setCohereApiKey: (key: string) => void;
   setCustomTranscriptionApiKey: (key: string) => void;
@@ -1758,6 +1759,7 @@ const SECRET_IPC_SAVERS = {
   tinfoil: "saveTinfoilKey",
   deepgram: "saveDeepgramKey",
   assemblyai: "saveAssemblyAIKey",
+  zoomScribe: "saveZoomScribeKey",
   elevenlabs: "saveElevenlabsKey",
   cohere: "saveCohereKey",
   customTranscription: "saveCustomTranscriptionKey",
@@ -1834,6 +1836,7 @@ const STALE_SECRET_LOCALSTORAGE_KEYS = [
   "tinfoilApiKey",
   "deepgramApiKey",
   "assemblyaiApiKey",
+  "zoomScribeApiKey",
   "elevenlabsApiKey",
   "cohereApiKey",
   "customTranscriptionApiKey",
@@ -1971,6 +1974,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   tinfoilApiKey: "",
   deepgramApiKey: "",
   assemblyaiApiKey: "",
+  zoomScribeApiKey: "",
   elevenlabsApiKey: "",
   cohereApiKey: "",
   customTranscriptionApiKey: "",
@@ -2685,6 +2689,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setTinfoilApiKey: createSecretSetter("tinfoilApiKey", "tinfoil", "tinfoil"),
   setDeepgramApiKey: createSecretSetter("deepgramApiKey", "deepgram"),
   setAssemblyaiApiKey: createSecretSetter("assemblyaiApiKey", "assemblyai"),
+  setZoomScribeApiKey: createSecretSetter("zoomScribeApiKey", "zoomScribe"),
   setElevenlabsApiKey: createSecretSetter("elevenlabsApiKey", "elevenlabs"),
   setCohereApiKey: createSecretSetter("cohereApiKey", "cohere"),
   setCustomTranscriptionApiKey: createSecretSetter(
@@ -3188,6 +3193,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (keys.tinfoilApiKey !== undefined) s.setTinfoilApiKey(keys.tinfoilApiKey);
     if (keys.deepgramApiKey !== undefined) s.setDeepgramApiKey(keys.deepgramApiKey);
     if (keys.assemblyaiApiKey !== undefined) s.setAssemblyaiApiKey(keys.assemblyaiApiKey);
+    if (keys.zoomScribeApiKey !== undefined) s.setZoomScribeApiKey(keys.zoomScribeApiKey);
     if (keys.elevenlabsApiKey !== undefined) s.setElevenlabsApiKey(keys.elevenlabsApiKey);
     if (keys.cohereApiKey !== undefined) s.setCohereApiKey(keys.cohereApiKey);
     if (keys.customTranscriptionApiKey !== undefined)
@@ -4452,6 +4458,7 @@ export async function initializeSettings(): Promise<void> {
         vertexApiKey,
         deepgram,
         assemblyai,
+        zoomScribe,
         elevenlabs,
         cohere,
       ] = await Promise.all([
@@ -4482,6 +4489,7 @@ export async function initializeSettings(): Promise<void> {
         window.electronAPI.getVertexApiKey?.(),
         window.electronAPI.getDeepgramKey?.(),
         window.electronAPI.getAssemblyAIKey?.(),
+        window.electronAPI.getZoomScribeKey?.(),
         window.electronAPI.getElevenlabsKey?.(),
         window.electronAPI.getCohereKey?.(),
       ]);
@@ -4529,6 +4537,7 @@ export async function initializeSettings(): Promise<void> {
         vertexApiKey: vertexApiKey || "",
         deepgramApiKey: deepgram || "",
         assemblyaiApiKey: assemblyai || "",
+        zoomScribeApiKey: zoomScribe || "",
         elevenlabsApiKey: elevenlabs || "",
         cohereApiKey: cohere || "",
       };

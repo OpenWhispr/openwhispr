@@ -1012,6 +1012,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr envoie à ElevenLabs les termes de votre dictionnaire qui respectent ses critères. ElevenLabs facture 20 % de plus lorsque ces termes sont inclus."
+    },
+    "zoom": {
+      "premiumNote": "English Pro nécessite l’accès aux modèles premium de Zoom Scribe."
     }
   },
   "hooks": {
@@ -3651,7 +3654,10 @@
         "openrouter_elevenlabs_scribe_v2": "Transcription précise d'ElevenLabs en plus de 90 langues",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "Le plus grand modèle de transcription multilingue de Mistral",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "Transcription économique de NVIDIA pour les langues européennes",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "La transcription multilingue la plus économique de NVIDIA"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "La transcription multilingue la plus économique de NVIDIA",
+        "zoom_scribe_multilingual": "Transcription en temps réel et de fichiers en 10 langues, avec détection automatique",
+        "zoom_scribe_single_language": "Transcription en direct et de fichiers dans une langue sélectionnée",
+        "zoom_scribe_en_pro": "Précision maximale en anglais. Nécessite l’accès aux modèles premium de Zoom Scribe."
       },
       "cloud": {
         "openai_gpt_5_2": "Modèle de raisonnement performant",
@@ -7158,7 +7164,8 @@
     "details": {
       "provider": "Fournisseur",
       "requestId": "ID de requête"
-    }
+    },
+    "modelUnavailable": "{{provider}} ne peut pas utiliser « {{model}} » avec ce compte. Un accès aux modèles premium peut être nécessaire."
   },
   "toneStyle": {
     "title": "Ton et style",

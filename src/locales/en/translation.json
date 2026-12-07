@@ -1012,6 +1012,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr sends eligible words from your dictionary to ElevenLabs. ElevenLabs charges 20% more when those words are included."
+    },
+    "zoom": {
+      "premiumNote": "English Pro requires Zoom Scribe premium model access."
     }
   },
   "hooks": {
@@ -3644,7 +3647,10 @@
         "openrouter_elevenlabs_scribe_v2": "ElevenLabs' accurate transcription in 90+ languages",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "Mistral's larger multilingual transcription model",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "NVIDIA's low-cost transcription for European languages",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA's lowest-cost multilingual transcription"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "NVIDIA's lowest-cost multilingual transcription",
+        "zoom_scribe_multilingual": "Realtime and file transcription in 10 languages, with auto-detect",
+        "zoom_scribe_single_language": "Single-language realtime and file transcription",
+        "zoom_scribe_en_pro": "Highest accuracy for English. Requires Zoom Scribe premium model access."
       },
       "cloud": {
         "openai_gpt_5_2": "Strong reasoning model",
@@ -7130,7 +7136,8 @@
     "details": {
       "provider": "Provider",
       "requestId": "Request ID"
-    }
+    },
+    "modelUnavailable": "{{provider}} can't use “{{model}}” on this account. It may require premium model access."
   },
   "toneStyle": {
     "title": "Tone & Style",
