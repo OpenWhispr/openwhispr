@@ -132,7 +132,7 @@ test("free solo: Pro leads, then Business; no banners; a normal words row", () =
     { kind: "words", used: 100, limit: 2000, remaining: 1900, tone: "normal" },
   ]);
   assert.equal(result.badge, null);
-  assert.deepEqual(result.price, { key: "price.free" });
+  assert.equal(result.price, null);
   assert.deepEqual(result.details, []);
 });
 

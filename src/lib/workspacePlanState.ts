@@ -170,7 +170,6 @@ function resolveBadge(facts: Facts, now: number): WorkspacePlanState["badge"] {
 function resolvePlanLine(facts: Facts): WorkspacePlanState["planLine"] {
   const { workspace, role, tier, stripe, provisioned, paidSeat } = facts;
   if (role === "owner") {
-    if (tier === "free") return { key: "planLine.free" };
     if (provisioned) return { key: "planLine.invoicedByOpenWhispr" };
     if (stripe && tier === "enterprise") return { key: "planLine.customPricing" };
     return null;

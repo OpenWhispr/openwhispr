@@ -3360,12 +3360,12 @@
           "unlimited": "Без ограничений",
           "wordsValue": "{{used}} / {{limit}} слов",
           "wordsLeft": "Осталось слов за последние 7 дней: {{remaining}}",
-          "rolling": "Учитываются последние 7 дней. Локальные модели и ваши API-ключи без ограничений.",
+          "rolling": "Учитываются последние 7 дней.",
           "limitReached": "Лимит исчерпан.",
           "cloudDictation": "Облачная диктовка",
           "cloudMeetings": "Облачная транскрипция встреч",
           "meetingHoursValue": "{{used}} / {{limit}} ч",
-          "meetingHoursMonthly": "Сбрасывается {{date}}. Локальные модели и ваши API-ключи без ограничений.",
+          "meetingHoursMonthly": "Сбрасывается {{date}}.",
           "meetingHoursAlmost": "Лимит на этот месяц почти исчерпан.",
           "meetingHoursReached": "Лимит исчерпан до {{date}}."
         },
@@ -3388,7 +3388,6 @@
         "price": {
           "trialStarts": "Оплата начнётся {{date}}",
           "trialYearlyStarts": "Ежегодная оплата с {{date}}",
-          "free": "$0",
           "billedYearly": "Годовая оплата"
         },
         "banners": {
@@ -3494,7 +3493,6 @@
         "planLine": {
           "seatPrice": "{{price}} за место в месяц",
           "customPricing": "Индивидуальная цена",
-          "free": "$0",
           "invoicedByOpenWhispr": "Счета выставляет OpenWhispr",
           "paidBy": "Оплачивает {{workspace}}",
           "personalApplies": "Действует ваш личный тариф"

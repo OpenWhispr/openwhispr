@@ -3323,12 +3323,12 @@
           "unlimited": "Ilimitada",
           "wordsValue": "{{used}} / {{limit}} palabras",
           "wordsLeft": "Quedan {{remaining}} palabras en los últimos 7 días",
-          "rolling": "Cuenta los últimos 7 días. Los modelos locales y tus propias claves de API son ilimitados.",
+          "rolling": "Cuenta los últimos 7 días.",
           "limitReached": "Límite alcanzado.",
           "cloudDictation": "Transcripción de dictado en la nube",
           "cloudMeetings": "Transcripción de reuniones en la nube",
           "meetingHoursValue": "{{used}} / {{limit}} h",
-          "meetingHoursMonthly": "Se restablece el {{date}}. Los modelos locales y tus propias claves de API son ilimitados.",
+          "meetingHoursMonthly": "Se restablece el {{date}}.",
           "meetingHoursAlmost": "Casi en el límite de este mes.",
           "meetingHoursReached": "Límite alcanzado hasta el {{date}}."
         },
@@ -3349,7 +3349,6 @@
         "price": {
           "trialStarts": "La facturación comienza el {{date}}",
           "trialYearlyStarts": "Facturación anual a partir del {{date}}",
-          "free": "$0",
           "billedYearly": "Facturación anual"
         },
         "banners": {
@@ -3453,7 +3452,6 @@
         "planLine": {
           "seatPrice": "{{price}} por plaza al mes",
           "customPricing": "Precios personalizados",
-          "free": "$0",
           "invoicedByOpenWhispr": "Facturado por OpenWhispr",
           "paidBy": "Pagado por {{workspace}}",
           "personalApplies": "Se aplica tu plan personal"

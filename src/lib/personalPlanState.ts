@@ -202,7 +202,6 @@ function resolvePrice({
   ending,
   summary,
 }: Facts): PersonalPrice | null {
-  if (tier === "free") return { key: "price.free" };
   // Usage supplies cadence. Only an invoice establishes what the subscriber owes.
   if (!stripeBilled || tier !== "pro") return null;
   if (stripeTrial) {

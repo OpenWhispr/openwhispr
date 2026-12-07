@@ -3270,12 +3270,12 @@
           "unlimited": "無限制",
           "wordsValue": "{{used}} / {{limit}} 個字詞",
           "wordsLeft": "過去 7 天還剩 {{remaining}} 個字詞",
-          "rolling": "以過去 7 天計算。本機模型和您自己的 API 金鑰不受限制。",
+          "rolling": "以過去 7 天計算。",
           "limitReached": "已達上限。",
           "cloudDictation": "雲端聽寫",
           "cloudMeetings": "雲端會議轉錄",
           "meetingHoursValue": "{{used}} / {{limit}} 小時",
-          "meetingHoursMonthly": "將於 {{date}} 重設。本機模型和您自己的 API 金鑰不受限制。",
+          "meetingHoursMonthly": "將於 {{date}} 重設。",
           "meetingHoursAlmost": "即將達到本月上限。",
           "meetingHoursReached": "已達上限，將於 {{date}} 重設。"
         },
@@ -3296,7 +3296,6 @@
         "price": {
           "trialStarts": "{{date}}開始計費",
           "trialYearlyStarts": "{{date}}起按年計費",
-          "free": "$0",
           "billedYearly": "按年計費"
         },
         "banners": {
@@ -3400,7 +3399,6 @@
         "planLine": {
           "seatPrice": "每席每月 {{price}}",
           "customPricing": "客製化定價",
-          "free": "$0",
           "invoicedByOpenWhispr": "由 OpenWhispr 開立發票",
           "paidBy": "由 {{workspace}} 付費",
           "personalApplies": "適用您的個人方案"
