@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Annotate the screen while dictating (experimental).** An opt-in shortcut: draw on a screenshot, speak, and send the image and transcript to the app you were in. (#3634)
+- **Annotate the screen while dictating (experimental).** An opt-in shortcut: draw on a screenshot, speak, and send the image and transcript to the app you were in. (#3665)
 
 ### Fixed
 
