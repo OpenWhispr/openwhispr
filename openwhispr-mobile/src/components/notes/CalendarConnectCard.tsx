@@ -1,78 +1,76 @@
-import { Pressable, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { SystemIcon } from '@/components/ui/SystemIcon';
-import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
+import { Button } from '@/components/ui/Button';
 import { safeHaptics } from '@/lib/utils';
 import { CARD_SHADOW } from '@/components/ui/cardShadow';
 
-/** Today on a calendar page: the month in a red band, the day under it. */
+/** Compact calendar page for today: the month in a red band, the day under it. */
 function CalendarTile({ now = new Date() }: { now?: Date }) {
   const month = now.toLocaleDateString(undefined, { month: 'short' }).toUpperCase();
   return (
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={{ borderCurve: 'continuous' }}
-      className="h-[52px] w-12 items-center overflow-hidden rounded-xl bg-secondarySystemGroupedBackground"
+      style={styles.calendarTile}
+      className="h-9 w-8 items-center overflow-hidden rounded-[8px] bg-secondarySystemGroupedBackground"
     >
-      <View className="h-[15px] items-center justify-center self-stretch bg-systemRed">
-        <Text className="text-[9px] font-bold tracking-wide text-white">{month}</Text>
+      <View className="h-[11px] items-center justify-center self-stretch bg-systemRed">
+        <Text allowFontScaling={false} className="text-[7px] font-bold tracking-wide text-white">
+          {month}
+        </Text>
       </View>
-      <Text className="text-[21px] font-bold leading-[34px] text-label">{now.getDate()}</Text>
+      <Text allowFontScaling={false} className="text-[15px] font-bold leading-[24px] text-label">
+        {now.getDate()}
+      </Text>
     </View>
   );
 }
 
-/** Notes' offer to connect a calendar, until one is connected or the user dismisses it. */
-export function CalendarConnectCard({
-  onConnect,
-  onDismiss,
-}: {
-  onConnect: () => void;
-  onDismiss: () => void;
-}) {
+/** Compact action row offering to connect a calendar until one is connected. */
+export function CalendarConnectCard({ onConnect }: { onConnect: () => void }) {
+  const handleConnect = () => {
+    safeHaptics('selection');
+    onConnect();
+  };
+
   return (
-    <View
+    <Pressable
       testID="calendar-connect-card"
-      accessibilityLabel="Connect your calendar"
-      style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
-      className="gap-3.5 rounded-[20px] bg-secondarySystemGroupedBackground p-4"
+      accessibilityRole="button"
+      accessibilityLabel="Connect calendar"
+      accessibilityHint="See upcoming meetings"
+      onPress={handleConnect}
+      style={({ pressed }) => [
+        CARD_SHADOW,
+        { borderCurve: 'continuous', opacity: pressed ? 0.85 : 1 },
+      ]}
+      className="flex-row items-center gap-3 rounded-[16px] bg-secondarySystemGroupedBackground px-3.5 py-2.5"
     >
-      <View className="flex-row items-start gap-3.5 pr-6">
-        <CalendarTile />
-        <View className="min-w-0 flex-1 gap-[3px]">
-          <Text className="text-[17px] font-semibold text-label">Connect your calendar</Text>
-          <Text className="text-[14px] leading-5 text-secondaryLabel">
-            See your next meetings here and start notes in one tap.
-          </Text>
-        </View>
+      <CalendarTile />
+      <View className="min-w-0 flex-1">
+        <Text numberOfLines={1} className="text-[15px] font-semibold leading-5 text-label">
+          Connect calendar
+        </Text>
+        <Text numberOfLines={1} className="text-[13px] leading-[17px] text-secondaryLabel">
+          See upcoming meetings
+        </Text>
       </View>
-      <Pressable
+      <Button
         testID="calendar-connect-button"
-        accessibilityRole="button"
-        onPress={() => {
-          safeHaptics('selection');
-          onConnect();
-        }}
-        style={({ pressed }) => ({ borderCurve: 'continuous', opacity: pressed ? 0.9 : 1 })}
-        className="relative h-11 items-center justify-center overflow-hidden rounded-xl bg-link"
+        size="sm"
+        className="h-9 shrink-0 px-3.5 py-0"
+        onPress={handleConnect}
       >
-        <GradientGlassSurface />
-        <Text className="text-[15px] font-semibold text-white">Connect calendar</Text>
-      </Pressable>
-      <Pressable
-        testID="calendar-connect-dismiss"
-        accessibilityRole="button"
-        accessibilityLabel="Dismiss"
-        hitSlop={6}
-        onPress={() => {
-          safeHaptics('light');
-          onDismiss();
-        }}
-        className="absolute right-2 top-2 h-8 w-8 items-center justify-center rounded-full active:opacity-60"
-      >
-        <SystemIcon name="xmark" mdName="X" size={13} color="tertiaryLabel" />
-      </Pressable>
-    </View>
+        Connect
+      </Button>
+    </Pressable>
   );
 }
+
+const styles = StyleSheet.create({
+  calendarTile: {
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(0, 0, 0, 0.08)',
+  },
+});
