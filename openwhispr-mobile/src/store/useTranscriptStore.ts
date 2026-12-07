@@ -38,6 +38,7 @@ export type FailedTranscriptInput = {
   audioFileName?: string;
   audioMimeType?: string;
   duration?: number;
+  spokenDurationMs?: number;
   provider: TranscriptionProvider;
   localOnly?: boolean;
   inferenceRoute?: Transcript['inferenceRoute'];
@@ -355,6 +356,9 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           audioFileName: transcript.audioFileName,
           audioMimeType: transcript.audioMimeType,
           duration: transcript.duration,
+          ...(transcript.spokenDurationMs !== undefined
+            ? { spokenDurationMs: transcript.spokenDurationMs }
+            : {}),
           provider: transcript.provider,
           ...(transcript.localOnly ? { localOnly: true } : {}),
           inferenceRoute: transcript.inferenceRoute,

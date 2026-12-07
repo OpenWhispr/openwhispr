@@ -154,6 +154,7 @@ describe('drainKeyboardDirectOutbox', () => {
         requestContext: 'keyboard',
         keyboardTone: 'formal',
         duration: 4,
+        spokenDurationMs: 4000,
         createdAt: NOW - 29 * MINUTE,
       },
     ]);
@@ -290,6 +291,7 @@ describe('drainKeyboardDirectOutbox', () => {
         audioFileName: 'job-1.m4a',
         audioMimeType: 'audio/mp4',
         duration: 4,
+        spokenDurationMs: 4000,
         provider: 'cloud',
         requestContext: 'keyboard',
         keyboardTone: 'formal',
@@ -454,6 +456,7 @@ describe('drainKeyboardDirectOutbox', () => {
         requestContext: 'keyboard',
         keyboardTone: 'formal',
         duration: 4,
+        spokenDurationMs: 4000,
         createdAt: NOW - 29 * MINUTE,
       },
     ]);
@@ -483,6 +486,7 @@ describe('drainKeyboardDirectOutbox', () => {
         audioFileName: 'job-1.wav',
         audioMimeType: 'audio/wav',
         duration: 4,
+        spokenDurationMs: 4000,
         provider: 'local',
         localOnly: true,
         requestContext: 'keyboard',

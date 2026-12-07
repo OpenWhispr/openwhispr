@@ -52,6 +52,7 @@ import { KeyboardFullAccessBanner } from '@/components/features/KeyboardFullAcce
 import { KeyboardHandoffReturnView } from '@/components/features/KeyboardHandoffReturnView';
 import { returnToHost, selectHandoffView } from '@/lib/handoffReturn';
 import { HardwareKeyboardNudgeBanner } from '@/components/features/HardwareKeyboardNudgeBanner';
+import { DictationAnalyticsCarousel } from '@/components/features/DictationAnalyticsCarousel';
 import { SwipeableCard } from '@/components/ui/SwipeableCard';
 import { Glass } from '@/components/ui/Glass';
 import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
@@ -477,8 +478,14 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[readableColumn, { paddingBottom: insets.bottom + 16 }]}
       >
+        <DictationAnalyticsCarousel
+          transcripts={transcripts}
+          dictatesInApp={dictatesInApp}
+          hideEmptyState={!keyboardInstalled}
+        />
+
         {keyboardInstalled ? (
-          <View className="mt-3 items-center gap-2">
+          <View className="mt-4 items-center gap-2">
             <Pressable
               testID="home-upload-button"
               onPress={handleFileUpload}

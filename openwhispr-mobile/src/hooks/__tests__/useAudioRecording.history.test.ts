@@ -523,3 +523,29 @@ it('reports the retention error even when deleting its ephemeral capture fails',
   expect(onError).toHaveBeenCalledWith(stopError);
   expect(FileSystem.deleteAsync).toHaveBeenCalled();
 });
+
+it('saves spokenDurationMs from speech analysis on completed and failed recordings', async () => {
+  jest.mocked(analyzeSpeechActivity).mockResolvedValueOnce({
+    noSpeechLikely: false,
+    durationMs: 3420.4,
+  } as Awaited<ReturnType<typeof analyzeSpeechActivity>>);
+  mockTranscribe.mockResolvedValueOnce(transcribed('Hello world'));
+
+  await recordAndStop({});
+
+  expect(mockAddTranscript).toHaveBeenCalledWith(
+    expect.objectContaining({ spokenDurationMs: 3420 }),
+  );
+
+  jest.mocked(analyzeSpeechActivity).mockResolvedValueOnce({
+    noSpeechLikely: false,
+    durationMs: 5100,
+  } as Awaited<ReturnType<typeof analyzeSpeechActivity>>);
+  mockTranscribe.mockRejectedValueOnce(new Error('Network down'));
+
+  await recordAndStop({});
+
+  expect(mockAddFailedTranscript).toHaveBeenCalledWith(
+    expect.objectContaining({ spokenDurationMs: 5100 }),
+  );
+});
