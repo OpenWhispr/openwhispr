@@ -191,12 +191,34 @@ test("a plan set to end names the date, offers the owner Keep, and states no bil
   assert.equal(card.renews, null);
 });
 
-test("a plan billed per member that lapsed is Free again, and can be bought again", () => {
-  for (const status of ["canceled", "unpaid", "incomplete_expired"]) {
-    const card = workspacePlanCard({ workspace: workspace({ ...PRO, status }), usage: usage() });
+test("a plan billed per member that ended is Free again, and can be bought again", () => {
+  // The API clears the subscription when Stripe deletes it.
+  for (const status of ["canceled", "incomplete_expired"]) {
+    const card = workspacePlanCard({
+      workspace: workspace({ ...PRO, status, stripe_subscription_id: null }),
+      usage: usage(),
+    });
     assert.equal(card.tier, "free", status);
     assert.deepEqual(card.actions, [{ kind: "upgrade" }], status);
+    assert.equal(card.showPlans, true, status);
   }
+});
+
+test("a plan billed per member that Stripe still holds unpaid is settled in the portal", () => {
+  const unpaid = { ...PRO, status: "unpaid" };
+  const owner = workspacePlanCard({ workspace: workspace(unpaid), usage: usage() });
+  assert.equal(owner.tier, "free");
+  assert.deepEqual(owner.actions, [{ kind: "manageBilling" }]);
+  assert.equal(owner.showPlans, false);
+
+  // An admin can't settle it, and a new checkout would be refused: they see who can.
+  const admin = workspacePlanCard({
+    workspace: workspace({ ...unpaid, role: "admin" }),
+    usage: usage(),
+  });
+  assert.deepEqual(admin.actions, []);
+  assert.equal(admin.manager, "Maya Rao");
+  assert.equal(admin.showPlans, false);
 });
 
 test("a personal Pro on the user's own workspace shows as billed to them, managed as today", () => {

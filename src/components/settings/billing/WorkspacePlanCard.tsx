@@ -25,6 +25,7 @@ import { workspaceCan } from "../../../lib/capabilities";
 import { cloudUsageRows } from "../../../lib/personalPlanState";
 import { storeSubscriptionsUrl } from "../../../lib/upsell";
 import {
+  billsPerMember,
   workspacePlanCard,
   type PlanCardAction,
   type PlanCardBanner,
@@ -73,11 +74,12 @@ export default function WorkspacePlanCard({
   const usage = useUsage();
   const askOwner = useAskOwner();
   const personalPortal = useBillingPortal(usage);
+  // The bill is read for a paid plan billed per member, whose owner and admins may read it.
   const { summary, refresh: refreshSummary } = useBillingSummary(
     {
       kind: "workspace",
       workspaceId: workspace.id,
-      canManageBilling: workspaceCan(workspace, "manage_billing"),
+      canManageBilling: billsPerMember(workspace) && workspaceCan(workspace, "upgrade_workspace"),
     },
     JSON.stringify([
       workspace.plan,

@@ -189,7 +189,17 @@ export function workspacePlanCard({
         showPlans: false,
       };
     }
-    const action = canUpgrade ? { kind: "upgrade" as const } : askOwnerAction(workspace);
+    // A plan billed per member that lapsed while Stripe still holds the subscription (unpaid) is
+    // settled in the billing portal: the API refuses a new checkout until it ends.
+    const lapsedOnStripe =
+      workspace.billing_model === "members" && Boolean(workspace.stripe_subscription_id);
+    const action: PlanCardAction | null = lapsedOnStripe
+      ? canManageBilling
+        ? { kind: "manageBilling" }
+        : null
+      : canUpgrade
+        ? { kind: "upgrade" }
+        : askOwnerAction(workspace);
     // At the limit, the banner holds the one Upgrade (or Ask).
     const atLimit = Boolean(usage?.isOverLimit);
     return {
@@ -198,10 +208,11 @@ export function workspacePlanCard({
       members,
       bill: null,
       renews: null,
-      manager,
+      manager:
+        lapsedOnStripe && !canManageBilling ? workspace.billing_manager?.trim() || null : manager,
       actions: action && !atLimit ? [action] : [],
       banner: atLimit ? { kind: "weeklyLimit", action } : null,
-      showPlans: canUpgrade,
+      showPlans: canUpgrade && !lapsedOnStripe,
     };
   }
 

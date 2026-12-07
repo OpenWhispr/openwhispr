@@ -20,6 +20,7 @@ async function render(t, { workspace, usage = USAGE, summary } = {}) {
     upgrades: [],
     planChanges: [],
     toasts: [],
+    summaryReads: [],
   };
   globalThis.__planCardTest = state;
   context.after(() => delete globalThis.__planCardTest);
@@ -51,10 +52,10 @@ async function render(t, { workspace, usage = USAGE, summary } = {}) {
         openBillingPortal: async () => { globalThis.__planCardTest.personalPortals++; },
         isOpening: false,
       });`,
-      "/hooks/useBillingSummary": `export const useBillingSummary = () => ({
-        summary: globalThis.__planCardTest.summary,
-        refresh: () => {},
-      });`,
+      "/hooks/useBillingSummary": `export const useBillingSummary = (view) => {
+        globalThis.__planCardTest.summaryReads.push(view.canManageBilling);
+        return { summary: globalThis.__planCardTest.summary, refresh: () => {} };
+      };`,
       "/lib/authRequestContext": "export const getValidatedAuthGeneration = () => 7;",
       "/lib/auth": "export const openAdminConsole = async () => {};",
       "/services/cloudApi": "export class CloudApiError extends Error {}",
@@ -151,6 +152,9 @@ const PRO = {
 test("a Free workspace's owner gets one Upgrade and the plans priced for everyone", async (t) => {
   const { state, buttons, click, text } = await render(t, { workspace: FREE });
 
+  // A Free workspace has no bill to read.
+  assert.deepEqual([...new Set(state.summaryReads)], [false]);
+
   assert.match(text(), /FreeLocal dictation, free forever/);
   assert.match(text(), /Everyone in Acme has Free\./);
   // Free states no price.
@@ -233,7 +237,28 @@ test("an admin of a paid workspace changes the plan but leaves billing to the ow
 
   assert.ok(buttons().includes("Change plan"));
   assert.ok(!buttons().includes("Manage billing"));
+  // Until the summary answers, the members and the date say what the bill counts.
   assert.match(text(), /6 members · renews Jan 5, 2027/);
+});
+
+test("an admin of a paid workspace reads the bill, as the owner does", async (t) => {
+  const { state, text } = await render(t, {
+    workspace: { ...PRO, role: "admin" },
+    summary: {
+      interval: "monthly",
+      unit_amount: 800,
+      quantity: 6,
+      next_invoice: { date: "2027-01-05T12:00:00.000Z", amount: 4800, currency: "usd" },
+    },
+  });
+
+  assert.deepEqual([...new Set(state.summaryReads)], [true]);
+  assert.match(text(), /\$48\.00 a month6 members × \$8\.00 · renews Jan 5, 2027/);
+});
+
+test("a member of a paid workspace never asks for the bill", async (t) => {
+  const { state } = await render(t, { workspace: { ...PRO, role: "member" } });
+  assert.deepEqual([...new Set(state.summaryReads)], [false]);
 });
 
 test("a member of a paid workspace reads the plan and who manages it", async (t) => {
