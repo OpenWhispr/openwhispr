@@ -425,6 +425,78 @@ test("planClipboardSnapshot: a pending restore without an original falls back to
   });
 });
 
+// --- planClipboardSnapshot: carry forward only what is still ours (T1c-A) ---
+
+const CARRIED = { type: "text", data: "the user's own clipboard" };
+const carryForward = { reuse: true, original: CARRIED, reason: "carry_forward" };
+const foreignPlan = { reuse: false, original: null, reason: "foreign" };
+
+test("planClipboardSnapshot: carries forward while the clipboard still holds our text", () => {
+  assert.deepEqual(
+    planClipboardSnapshot({
+      pendingRestore: { original: CARRIED, expectedText: MULTILINE_LF },
+      currentText: MULTILINE_CRLF,
+      currentFormats: ["text/plain"],
+    }),
+    carryForward
+  );
+});
+
+test("planClipboardSnapshot: carries forward over a cleared clipboard", () => {
+  assert.deepEqual(
+    planClipboardSnapshot({
+      pendingRestore: { original: CARRIED, expectedText: MULTILINE_LF },
+      currentText: "",
+      currentFormats: [],
+    }),
+    carryForward
+  );
+});
+
+test("planClipboardSnapshot: carries forward over an unreadable clipboard (fail open)", () => {
+  assert.deepEqual(
+    planClipboardSnapshot({
+      pendingRestore: { original: CARRIED, expectedText: MULTILINE_LF },
+      currentText: null,
+      currentFormats: null,
+    }),
+    carryForward
+  );
+});
+
+test("planClipboardSnapshot: an unguarded pending restore carries forward", () => {
+  assert.deepEqual(
+    planClipboardSnapshot({
+      pendingRestore: { original: CARRIED },
+      currentText: FOREIGN_TEXT,
+      currentFormats: ["text/plain"],
+    }),
+    carryForward
+  );
+});
+
+test("planClipboardSnapshot: an intervening foreign copy is not carried over", () => {
+  assert.deepEqual(
+    planClipboardSnapshot({
+      pendingRestore: { original: CARRIED, expectedText: MULTILINE_LF },
+      currentText: FOREIGN_TEXT,
+      currentFormats: ["text/plain"],
+    }),
+    foreignPlan
+  );
+});
+
+test("planClipboardSnapshot: an intervening image copy is not carried over", () => {
+  assert.deepEqual(
+    planClipboardSnapshot({
+      pendingRestore: { original: CARRIED, expectedText: MULTILINE_LF },
+      currentText: "",
+      currentFormats: ["image/png"],
+    }),
+    foreignPlan
+  );
+});
+
 test("planClipboardSnapshot: malformed input resolves to fresh and never throws", () => {
   for (const input of [undefined, null, 42, "pending", {}, [], { pendingRestore: 42 }]) {
     assert.deepEqual(

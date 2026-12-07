@@ -125,6 +125,116 @@ Exactly 5 files across two slices:
         `review.acknowledge-approved`. Reviewed boundary advances to `82a84dd0`. 9 non-blocking
         findings, see "Review findings — T1b".
 
+- [x] **T1c — own the pending restore; carry forward only what is still ours**
+      (T1b-A, T1b-B, T1b-C; closes T1b-D and T1 finding 5)
+  - User decision 2026-12-07, verbatim: "Ahora, antes de T2 (recomendado)".
+  - Route: delegated writer (context backstop). Files: `src/helpers/clipboard.js`,
+    `src/helpers/clipboardWriteVerifier.js`, `test/helpers/clipboardWriteVerifier.test.js`,
+    new `test/helpers/clipboardManagerRestore.test.js`.
+  - **C1 — ownership helpers.** Add `_takePendingRestore()` (clears the entry's timer if
+    any, nulls the slot, returns the entry or null) and
+    `_armWindowsRestore(entry, original, expectedText, delayMs)`, and replace the three
+    duplicated timer blocks in `pasteWithFastPaste` / `pasteWithNircmd` /
+    `pasteWithPowerShell` with one call each. The timer callback nulls the slot only
+    `if (this._pendingRestore === entry)`. `_armWindowsRestore` arms nothing (safeLog
+    `superseded`) when `entry` is given but is no longer the slot's current entry: a newer
+    paste took this snapshot over. It writes `original`, `expectedText` and `timeoutId`
+    onto the entry.
+  - **C2 — reserve before the async paste.** In `pasteText` (win32 + shouldRestore only),
+    right after the snapshot decision and BEFORE `writeTextVerified`, publish
+    `reservation = { original, expectedText: text, timeoutId: null }` as `_pendingRestore`
+    and pass it to the helpers as `ctx.reservation`. A paste that starts while another is
+    still in flight then takes that reservation instead of finding the slot empty.
+  - **A — carry forward only what is still ours.**
+    `planClipboardSnapshot({ pendingRestore, currentText, currentFormats })` carries forward
+    exactly when `shouldRestoreClipboard({ expectedText: pendingRestore.expectedText,
+    currentText, currentFormats }).restore` is true, i.e. when the pending restore itself
+    would have restored (`ours`, `cleared`, `unknown`, `unguarded`). Otherwise it returns
+    `{ reuse: false, original: null, reason: "foreign" }` and `pasteText` takes a fresh
+    `_saveClipboard()`. Malformed input still returns `reason: "fresh"`. `pasteText` reads
+    `clipboard.readText()` and `clipboard.availableFormats()` (each in try/catch, null on
+    throw) only when it took a pending entry. The taken entry's timer is cancelled in both
+    outcomes (with identical transcripts a stale timer would read `ours` and restore
+    mid-paste). Replace the docstring's false premise ("would have put that same older
+    content back anyway").
+  - **B — never drop a carried snapshot.** In a win32 `finally` in `pasteText`: if the
+    reservation is still the current slot entry and was never armed (`timeoutId === null`),
+    then if this paste carried a snapshot AND its own write was not verified (no
+    `writeResult`, or `writeResult.verified !== true`), re-arm the carried snapshot
+    unchanged: `_armWindowsRestore(reservation, carried.original, carried.expectedText,
+    RESTORE_DELAYS.win32_fast)`; otherwise release it (slot → null). A verified write
+    followed by a keystroke failure keeps today's contract: the transcript stays on the
+    clipboard for manual paste. (Revised 2026-12-07 after verify: re-arming in the verified
+    case relied on the guard reading `foreign`, which fails when two consecutive
+    transcripts are identical — the guard read `ours` and restored over the transcript the
+    user was told to paste manually.)
+  - NR-1: all of the above is gated on `platform === "win32"`; macOS/Linux paths and the
+    three 1-arg `_restoreClipboard` sites are untouched.
+  - **D — tests.** Extend `test/helpers/clipboardWriteVerifier.test.js` for A (carry
+    forward on ours / cleared / unknown / unguarded; foreign text → `foreign`; empty text +
+    `image/png` → `foreign`; malformed → `fresh`). New
+    `test/helpers/clipboardManagerRestore.test.js` loads `src/helpers/clipboard.js` under
+    plain `node --test` by intercepting `require("electron")` (stub `clipboard`,
+    `systemPreferences`, `app`) and `require("child_process")` (fake `spawn` emitting
+    `close` with a scripted exit code), forces `process.platform`, and drives timers with
+    `node:test` `mock.timers`. It asserts through `pasteText` / `_restoreClipboard` and the
+    stub clipboard's final content, never by reading `_pendingRestore` except where the
+    rule is about the slot itself. Required scenarios: (1) T1b-A: X copied inside the
+    window, second paste → X ends on the clipboard, not O; (2) chained `ours`: second paste
+    carries O → O restored exactly once, first timer never restores; (3) T1b-B: carried
+    snapshot + every keystroke path fails → rejects with today's message; new text landed →
+    it stays; write did not land → O restored; (4) T1b-C: a superseded entry's timer does
+    not null the newer entry; a second paste starting before the first arms → the first
+    never arms and O is restored once; (5) NR-1: on `darwin` and `linux` the slot is never
+    touched; (6) a 1-arg `_restoreClipboard` performs zero clipboard reads, and a throwing
+    `availableFormats()` fails open.
+  - TDD: RED observed first — focused suites 63 / pass 56 / fail 7 (scenarios 1, 3b, 4a,
+    4b, 4c and the two `planClipboardSnapshot` intervening-copy cases); GREEN 63/63.
+  - Verification observed (worker, re-run by parent): focused 63/63; `node --test` 191 /
+    189 / 2 (the two pre-existing `extractArchive` environmental failures);
+    `npm run typecheck` and `npm run i18n:check` clean; `clipboardWriteVerifier.js` still
+    has 0 `require(`. Parent read-back: the reservation sits inside `shouldRestore` and is
+    win32-gated.
+  - Known limit, out of scope: two `pasteText` calls racing before the first write is
+    verified still interleave their `writeTextVerified` retries; scenario 4c starts the
+    second paste after the first write verified.
+  - Independent verify (2026-12-07, `Risk: item 4`): PASS on C1, C2, A, B, NR-1, NR-4,
+    NR-6, no data-losing interleaving found. Mutation testing: 7/10 killed; survivors M4
+    (`_takePendingRestore` not cancelling the old timer), M9 (`finally` without the
+    "still current" check) and M10 (`pasteText` not passing `availableFormats()` to the
+    plan) — tests to be added. Edge case found: identical consecutive transcripts + every
+    keystroke path failing re-armed O over the manual-paste transcript → B revised above.
+  - Follow-up (same work unit, amended into the T1c commit): B now re-arms only after an
+    unverified write; new tests 3d (identical transcripts, verified write, keystroke
+    failure → transcript stays), 3e (M4), 3f (M9), 3g (M10). RED 67/66/1 (3d) → GREEN
+    67/67; each mutation re-applied and observed failing (M4 → 3d+3e, M9 → 3f, M10 → 3g),
+    then reverted. `node --test` 195 / 193 / 2 (the `extractArchive` pair); typecheck and
+    i18n:check clean. Parent re-ran the focused suites: 67/67.
+  - Commit: `fix(clipboard): carry a pending restore forward only while the clipboard is still ours`
+  - [ ] work-unit commit recorded: _pending_
+  - [ ] `gentle-ai review assess` recorded: _pending_
+
+- [ ] **T1d — skip the keystroke on an unverified write** (finding 7; also finding 8)
+  - User decision 2026-12-07, verbatim: "No pegar (recomendado)". No new notice: NR-2 holds.
+  - Depends on T1c (same `pasteText` hunk, uses its reservation settling).
+  - On win32, when `writeResult.verified` is false, `pasteText` sends no keystroke, lets
+    the T1c `finally` settle the reservation (re-arm a carried snapshot, else release),
+    emits the `"Windows paste"` debug record with `method: "skipped"`, and returns
+    `{ pasted: false, reason: "clipboard_unverified" }`. Every other path returns what it
+    returns today.
+  - `src/helpers/ipcHandlers.js` `paste-text` handler: skip AutoLearn `startMonitoring`
+    when `result?.pasted === false` — the text never reached the target field, so
+    monitoring it would learn from foreign content. Scope extension (+1 file), decided
+    with finding 7.
+  - Finding 8: the "before trusting it" comment now states the gate it describes.
+  - Tests in `test/helpers/clipboardManagerRestore.test.js`: unverified → no `spawn`,
+    returns `{ pasted: false, reason: "clipboard_unverified" }`; unverified with a carried
+    snapshot → the carried restore is armed and O comes back; verified → the keystroke is
+    sent as before.
+  - Commit: `fix(clipboard): skip the Windows paste keystroke when the clipboard write is unverified`
+  - [ ] work-unit commit recorded: _pending_
+  - [ ] `gentle-ai review assess` recorded: _pending_
+
 - [ ] **T2 — Slice B: Windows paste telemetry** (TM-1..TM-6)
   - Route: delegated direct (3 files).
   - TDD: RED first in `test/helpers/windowsPasteTelemetry.test.js`.
@@ -195,6 +305,10 @@ manually on Windows after both slices land.
 - 2026-12-07: T1b review approved (lineage `review-cf45641fc433b4f9`, authority burned).
   All three lenses independently found that the carry-forward can lose a copy the user made
   inside the restore window (finding T1b-A) — a regression against T1 on that path.
+  Docs commit `cae22ebc`. User decisions: T1b-A..C now, before T2 ("Ahora, antes de T2
+  (recomendado)") → T1c; finding 7 → "No pegar (recomendado)" → T1d. Found while
+  preparing T1d: a resolved `pasteText` starts AutoLearn monitoring in `ipcHandlers.js`, so
+  a skipped paste must say so in its return value.
 
 ## Review findings — T1 (all non-blocking, carried forward as separate work)
 

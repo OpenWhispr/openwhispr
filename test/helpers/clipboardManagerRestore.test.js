@@ -1,0 +1,498 @@
+// Wiring tests for ClipboardManager's pending-restore slot (T1c).
+//
+// Loads src/helpers/clipboard.js under plain `node --test`: `electron` and
+// `child_process` are intercepted at load time, `process.platform` is forced per
+// test and every setTimeout is driven by `mock.timers`. Assertions go through
+// `pasteText` / `_restoreClipboard` and the stub clipboard's content; the slot
+// itself is read only where the rule is about the slot.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const Module = require("node:module");
+const { EventEmitter } = require("node:events");
+
+// --- Stubs wired in before clipboard.js is required ---------------------------
+
+let currentClipboard = null;
+let currentSpawn = null;
+
+const clipboardProxy = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      const value = currentClipboard[prop];
+      return typeof value === "function" ? value.bind(currentClipboard) : value;
+    },
+  }
+);
+
+const electronStub = {
+  clipboard: clipboardProxy,
+  systemPreferences: { isTrustedAccessibilityClient: () => true },
+  app: {
+    isReady: () => false,
+    getPath: () => require("node:os").tmpdir(),
+    getAppPath: () => require("node:os").tmpdir(),
+  },
+};
+
+const childProcessStub = {
+  spawn: (...args) => currentSpawn(...args),
+  spawnSync: () => ({ status: 1, stdout: Buffer.from(""), stderr: Buffer.from("") }),
+};
+
+const originalLoad = Module._load;
+Module._load = function patchedLoad(request, ...rest) {
+  if (request === "electron") return electronStub;
+  if (request === "child_process") return childProcessStub;
+  return originalLoad.call(this, request, ...rest);
+};
+let ClipboardManager;
+try {
+  ClipboardManager = require("../../src/helpers/clipboard");
+} finally {
+  Module._load = originalLoad;
+}
+
+// Every ClipboardManager registers one process "exit" listener.
+process.setMaxListeners(100);
+
+// --- Doubles -----------------------------------------------------------------
+
+const ORIGINAL = "the user's original clipboard";
+const T1 = "first transcript ";
+const T2 = "second transcript ";
+const X = "copied by the user inside the restore window";
+const FAILED_MESSAGE =
+  "Windows paste failed with code 1. Text is copied to clipboard - please paste manually with Ctrl+V.";
+
+function makeClipboard(initialText) {
+  const state = {
+    text: initialText,
+    formats: null,
+    textReads: 0,
+    formatReads: 0,
+    writes: [],
+    dropWrite: null,
+    throwFormats: false,
+  };
+  return {
+    state,
+    readText() {
+      state.textReads += 1;
+      return state.text;
+    },
+    availableFormats() {
+      state.formatReads += 1;
+      if (state.throwFormats) throw new Error("availableFormats failed");
+      if (state.formats) return state.formats;
+      return state.text ? ["text/plain"] : [];
+    },
+    writeText(text) {
+      state.writes.push(text);
+      if (state.dropWrite && state.dropWrite(text)) return;
+      state.text = text;
+      state.formats = null;
+    },
+    readHTML: () => "",
+    readImage: () => ({ isEmpty: () => true }),
+    write(value) {
+      state.text = value.text;
+    },
+    writeImage() {},
+  };
+}
+
+/**
+ * Fake spawn: each process closes with the next scripted code (default 0) — on
+ * the next tick, or after `closeDelayMs` of mocked time when one is given.
+ */
+function makeSpawn(codes = [], closeDelayMs = 0) {
+  const queue = [...codes];
+  const calls = [];
+  let closed = 0;
+  const fn = (command) => {
+    calls.push(command);
+    const proc = new EventEmitter();
+    proc.stdout = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.pid = 4242;
+    proc.exitCode = null;
+    proc.kill = () => {};
+    const code = queue.length > 0 ? queue.shift() : 0;
+    const close = () => {
+      closed += 1;
+      proc.exitCode = code;
+      proc.emit("close", code);
+    };
+    if (closeDelayMs > 0) setTimeout(close, closeDelayMs);
+    else process.nextTick(close);
+    return proc;
+  };
+  fn.calls = calls;
+  Object.defineProperty(fn, "closed", { get: () => closed });
+  fn.script = (more) => queue.push(...more);
+  return fn;
+}
+
+const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
+
+function setup(
+  t,
+  { platform = "win32", initialText = ORIGINAL, codes = [], closeDelayMs = 0 } = {}
+) {
+  Object.defineProperty(process, "platform", { ...platformDescriptor, value: platform });
+  t.after(() => Object.defineProperty(process, "platform", platformDescriptor));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+
+  const cb = makeClipboard(initialText);
+  currentClipboard = cb;
+  currentSpawn = makeSpawn(codes, closeDelayMs);
+
+  const mgr = new ClipboardManager();
+  mgr.resolveWindowsFastPasteBinary = () => "C:\\fake\\windows-fast-paste.exe";
+  mgr.getNircmdPath = () => null;
+  return { mgr, cb, spawn: currentSpawn };
+}
+
+async function flush() {
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+/** Advance mocked time in small steps so chained timers and promises interleave. */
+async function runFor(t, ms) {
+  await flush();
+  for (let elapsed = 0; elapsed < ms; elapsed += 5) {
+    t.mock.timers.tick(5);
+    await flush();
+  }
+}
+
+const settle = (promise) =>
+  promise.then(
+    () => ({ ok: true }),
+    (error) => ({ ok: false, error })
+  );
+
+const writesOf = (cb, text) => cb.state.writes.filter((w) => w === text).length;
+
+// --- Single paste: the restore is armed on all three Windows paths -----------
+
+for (const { name, fast, nircmd, codes } of [
+  { name: "fast-paste", fast: true, nircmd: false, codes: [0] },
+  { name: "nircmd (after fast-paste fails)", fast: true, nircmd: true, codes: [1, 0] },
+  { name: "PowerShell", fast: false, nircmd: false, codes: [0] },
+]) {
+  test(`win32 ${name}: the original comes back after the delay and the slot is freed`, async (t) => {
+    const { mgr, cb } = setup(t, { codes });
+    if (!fast) mgr.resolveWindowsFastPasteBinary = () => null;
+    if (nircmd) mgr.getNircmdPath = () => "C:\\fake\\nircmd.exe";
+
+    const result = settle(mgr.pasteText(T1));
+    await runFor(t, 100);
+    assert.equal((await result).ok, true);
+    assert.equal(cb.state.text, T1);
+
+    await runFor(t, 600);
+    assert.equal(cb.state.text, ORIGINAL);
+    assert.equal(writesOf(cb, ORIGINAL), 1);
+    assert.equal(mgr._pendingRestore, null);
+  });
+}
+
+// --- (1) T1b-A: an intervening copy is never overwritten ----------------------
+
+test("(1) a copy made inside the restore window survives the next dictation", async (t) => {
+  const { mgr, cb } = setup(t);
+
+  const first = settle(mgr.pasteText(T1));
+  await runFor(t, 100);
+  assert.equal((await first).ok, true);
+
+  cb.state.text = X; // the user copies X while the first restore is pending
+
+  const second = settle(mgr.pasteText(T2));
+  await runFor(t, 100);
+  assert.equal((await second).ok, true);
+  assert.equal(cb.state.text, T2);
+
+  await runFor(t, 1000);
+  assert.equal(cb.state.text, X);
+  assert.equal(writesOf(cb, ORIGINAL), 0);
+});
+
+// --- (2) chained `ours`: the carried original is restored exactly once --------
+
+test("(2) chained dictations carry the original forward and restore it once", async (t) => {
+  const { mgr, cb } = setup(t);
+
+  const first = settle(mgr.pasteText(T1));
+  await runFor(t, 100);
+  assert.equal((await first).ok, true);
+
+  const second = settle(mgr.pasteText(T2));
+  await runFor(t, 100);
+  assert.equal((await second).ok, true);
+  assert.equal(cb.state.text, T2);
+
+  await runFor(t, 1500);
+  assert.equal(cb.state.text, ORIGINAL);
+  assert.equal(writesOf(cb, ORIGINAL), 1);
+  assert.equal(writesOf(cb, T1), 1, "the first transcript is never written back");
+});
+
+// --- (3) T1b-B: a carried snapshot survives a failed paste --------------------
+
+test("(3a) carried snapshot + every keystroke fails: the new text that landed stays", async (t) => {
+  const { mgr, cb, spawn } = setup(t);
+
+  const first = settle(mgr.pasteText(T1));
+  await runFor(t, 100);
+  assert.equal((await first).ok, true);
+
+  spawn.script([1, 1]); // fast-paste fails, then PowerShell fails
+  const second = settle(mgr.pasteText(T2));
+  await runFor(t, 200);
+  const outcome = await second;
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.error.message, FAILED_MESSAGE);
+
+  await runFor(t, 1500);
+  assert.equal(cb.state.text, T2, "the transcript stays for a manual paste");
+  assert.equal(writesOf(cb, ORIGINAL), 0);
+});
+
+test("(3b) carried snapshot + write did not land + keystroke fails: the original comes back", async (t) => {
+  const { mgr, cb, spawn } = setup(t);
+
+  const first = settle(mgr.pasteText(T1));
+  await runFor(t, 100);
+  assert.equal((await first).ok, true);
+
+  cb.state.dropWrite = (text) => text === T2; // locked clipboard: T2 never lands
+  spawn.script([1, 1]);
+  const second = settle(mgr.pasteText(T2));
+  await runFor(t, 300);
+  const outcome = await second;
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.error.message, FAILED_MESSAGE);
+  assert.equal(cb.state.text, T1);
+
+  await runFor(t, 1500);
+  assert.equal(cb.state.text, ORIGINAL);
+  assert.equal(writesOf(cb, ORIGINAL), 1);
+});
+
+test("(3c) no carried snapshot + paste fails: the reservation is released", async (t) => {
+  const { mgr, cb } = setup(t, { codes: [1, 1] });
+
+  const outcome = await (async () => {
+    const pending = settle(mgr.pasteText(T1));
+    await runFor(t, 200);
+    return pending;
+  })();
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.error.message, FAILED_MESSAGE);
+  assert.equal(mgr._pendingRestore, null);
+
+  await runFor(t, 1000);
+  assert.equal(cb.state.text, T1);
+  assert.equal(writesOf(cb, ORIGINAL), 0);
+});
+
+// --- (4) T1b-C: the slot has an owner -----------------------------------------
+
+test("(3d) identical transcripts + verified write + every keystroke fails: the transcript stays", async (t) => {
+  const { mgr, cb, spawn } = setup(t);
+
+  const first = settle(mgr.pasteText(T1));
+  await runFor(t, 100);
+  assert.equal((await first).ok, true);
+
+  spawn.script([1, 1]);
+  const second = settle(mgr.pasteText(T1)); // same transcript: the guard would read `ours`
+  await runFor(t, 200);
+  const outcome = await second;
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.error.message, FAILED_MESSAGE);
+
+  await runFor(t, 1500);
+  assert.equal(cb.state.text, T1, "the transcript the user must paste manually stays");
+  assert.equal(writesOf(cb, ORIGINAL), 0);
+});
+
+test("(3e) the old restore timer is cancelled when the next paste takes it over", async (t) => {
+  // Keystrokes take 600ms, so the first paste's restore (armed at ~610ms, due
+  // at ~1110ms) would expire while the second keystroke is still running.
+  const { mgr, cb, spawn } = setup(t, { closeDelayMs: 600 });
+
+  const first = settle(mgr.pasteText(T1));
+  await runFor(t, 700);
+  assert.equal((await first).ok, true);
+
+  const second = settle(mgr.pasteText(T1));
+  await runFor(t, 550); // ~1250ms: past the old due time, before the second close
+  assert.equal(spawn.closed, 1, "the second keystroke is still running");
+  assert.equal(writesOf(cb, ORIGINAL), 0, "no restore fires mid-paste");
+  assert.equal(cb.state.text, T1);
+
+  await runFor(t, 200);
+  assert.equal((await second).ok, true);
+  await runFor(t, 600);
+  assert.equal(cb.state.text, ORIGINAL);
+  assert.equal(writesOf(cb, ORIGINAL), 1);
+});
+
+test("(3f) a superseded paste that fails leaves the newer paste's slot entry alone", async (t) => {
+  // Spawn order: first fast-paste (fails), second fast-paste (ok), first PowerShell (fails).
+  const { mgr } = setup(t, { codes: [1, 0, 1], closeDelayMs: 100 });
+
+  const first = settle(mgr.pasteText(T1));
+  await flush();
+  const second = settle(mgr.pasteText(T2));
+  const secondEntry = mgr._pendingRestore;
+  assert.notEqual(secondEntry, null);
+
+  await runFor(t, 300);
+  const firstOutcome = await first;
+  assert.equal(firstOutcome.ok, false);
+  assert.equal(firstOutcome.error.message, FAILED_MESSAGE);
+  assert.equal((await second).ok, true);
+  assert.equal(mgr._pendingRestore, secondEntry);
+});
+
+test("(3g) an image copied inside the restore window is foreign: the original is not carried", async (t) => {
+  const { mgr, cb } = setup(t);
+
+  const first = settle(mgr.pasteText(T1));
+  await runFor(t, 100);
+  assert.equal((await first).ok, true);
+
+  cb.state.text = "";
+  cb.state.formats = ["image/png"]; // the user copies an image
+  const formatReadsBefore = cb.state.formatReads;
+
+  const second = settle(mgr.pasteText(T2));
+  await runFor(t, 100);
+  assert.equal((await second).ok, true);
+  assert.ok(cb.state.formatReads > formatReadsBefore, "formats were read");
+
+  await runFor(t, 1500);
+  assert.equal(writesOf(cb, ORIGINAL), 0);
+});
+
+test("(4a) a superseded entry's timer does not null the newer entry", async (t) => {
+  const { mgr, cb } = setup(t);
+  cb.state.text = T1;
+
+  const older = { original: { type: "text", data: ORIGINAL }, expectedText: T1, timeoutId: null };
+  mgr._pendingRestore = older;
+  mgr._armWindowsRestore(older, older.original, T1, 500);
+
+  const newer = { original: { type: "text", data: ORIGINAL }, expectedText: T2, timeoutId: null };
+  mgr._pendingRestore = newer;
+
+  await runFor(t, 600);
+  assert.equal(mgr._pendingRestore, newer);
+});
+
+test("(4b) arming a superseded reservation arms nothing", async (t) => {
+  const { mgr, cb } = setup(t);
+  cb.state.text = T1;
+
+  const stale = { original: { type: "text", data: ORIGINAL }, expectedText: T1, timeoutId: null };
+  const current = { original: { type: "text", data: X }, expectedText: T2, timeoutId: null };
+  mgr._pendingRestore = current;
+  mgr._armWindowsRestore(stale, stale.original, T1, 500);
+
+  assert.equal(mgr._pendingRestore, current);
+  assert.equal(stale.timeoutId, null);
+  await runFor(t, 600);
+  assert.equal(cb.state.text, T1);
+  assert.equal(writesOf(cb, ORIGINAL), 0);
+});
+
+test("(4c) a paste starting before the previous one arms takes it over; the original comes back once", async (t) => {
+  const { mgr, cb } = setup(t);
+
+  const first = settle(mgr.pasteText(T1));
+  // Let the first write verify, but not its keystroke delay elapse: the first
+  // paste is still in flight and has not armed its restore yet.
+  await flush();
+  assert.equal(cb.state.text, T1);
+  const second = settle(mgr.pasteText(T2));
+  await runFor(t, 200);
+  assert.equal((await first).ok, true);
+  assert.equal((await second).ok, true);
+  assert.equal(cb.state.text, T2);
+
+  await runFor(t, 1500);
+  assert.equal(cb.state.text, ORIGINAL);
+  assert.equal(writesOf(cb, ORIGINAL), 1);
+  assert.equal(writesOf(cb, T1), 1, "the first transcript is never written back");
+});
+
+// --- (5) NR-1: macOS and Linux never touch the slot ---------------------------
+
+test("(5a) darwin: the slot is never touched and the restore stays unguarded", async (t) => {
+  const { mgr, cb } = setup(t, { platform: "darwin" });
+  mgr.resolveFastPasteBinary = () => "/fake/macos-fast-paste";
+  mgr.checkAccessibilityPermissions = async () => true;
+  const sentinel = { original: { type: "text", data: X }, expectedText: T1, timeoutId: null };
+  mgr._pendingRestore = sentinel;
+
+  const outcome = settle(mgr.pasteText(T1));
+  await runFor(t, 1000);
+  assert.equal((await outcome).ok, true);
+  assert.equal(mgr._pendingRestore, sentinel);
+  assert.equal(cb.state.text, ORIGINAL);
+  assert.equal(writesOf(cb, X), 0);
+});
+
+test("(5b) linux: the slot is never touched", async (t) => {
+  const { mgr, cb } = setup(t, { platform: "linux" });
+  mgr._isWayland = () => false;
+  mgr._readPrimarySelection = () => null;
+  mgr._writePrimarySelection = () => {};
+  mgr.pasteLinux = async () => "xdotool";
+  const sentinel = { original: { type: "text", data: X }, expectedText: T1, timeoutId: null };
+  mgr._pendingRestore = sentinel;
+
+  const outcome = settle(mgr.pasteText(T1));
+  await runFor(t, 1000);
+  assert.equal((await outcome).ok, true);
+  assert.equal(mgr._pendingRestore, sentinel);
+  assert.equal(writesOf(cb, X), 0);
+});
+
+// --- (6) _restoreClipboard read cost and fail-open ----------------------------
+
+test("(6a) a 1-arg _restoreClipboard performs zero clipboard reads", (t) => {
+  const { mgr, cb } = setup(t, { initialText: X });
+
+  const result = mgr._restoreClipboard({ type: "text", data: ORIGINAL });
+  assert.deepEqual(result, { restored: true, reason: "unguarded" });
+  assert.equal(cb.state.textReads, 0);
+  assert.equal(cb.state.formatReads, 0);
+  assert.equal(cb.state.text, ORIGINAL);
+});
+
+test("(6b) a throwing availableFormats() fails open", (t) => {
+  const { mgr, cb } = setup(t, { initialText: "" });
+  cb.state.throwFormats = true;
+
+  const result = mgr._restoreClipboard({ type: "text", data: ORIGINAL }, T1);
+  assert.deepEqual(result, { restored: true, reason: "cleared" });
+  assert.equal(cb.state.text, ORIGINAL);
+});
+
+test("(6c) the guarded restore skips over a foreign image", (t) => {
+  const { mgr, cb } = setup(t, { initialText: "" });
+  cb.state.formats = ["image/png"];
+
+  const result = mgr._restoreClipboard({ type: "text", data: ORIGINAL }, T1);
+  assert.deepEqual(result, { restored: false, reason: "foreign" });
+  assert.equal(writesOf(cb, ORIGINAL), 0);
+});

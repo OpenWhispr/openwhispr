@@ -233,16 +233,20 @@ function shouldRestoreClipboard({ expectedText, currentText, currentFormats } = 
  * snapshot forward keeps the real pre-dictation clipboard across the whole
  * chain of overlapping pastes.
  *
- * Carrying forward is also correct when the user copied something legitimately
- * between the two dictations: the pending restore would have put that same
- * older content back anyway.
+ * Carrying forward is NOT correct when a third party (usually the user) put
+ * something on the clipboard inside the restore window: the pending restore
+ * would have seen that content, called it `foreign` and left it alone, so the
+ * next paste must snapshot it fresh and give THAT back, not the older original.
+ * The snapshot is therefore carried forward exactly when the pending restore
+ * itself would still have restored (`ours`, `cleared`, `unknown`,
+ * `unguarded`), judged by the same `shouldRestoreClipboard` guard.
  *
  * Total by construction — any malformed input resolves to a fresh snapshot,
  * because taking a redundant snapshot is harmless while throwing here would
  * abort a paste.
  *
- * @param {unknown} options
- * @returns {{reuse: boolean, original: unknown, reason: "fresh"|"carry_forward"}}
+ * @param {unknown} options `{ pendingRestore, currentText, currentFormats }`
+ * @returns {{reuse: boolean, original: unknown, reason: "fresh"|"carry_forward"|"foreign"}}
  */
 function planClipboardSnapshot(options) {
   const fresh = { reuse: false, original: null, reason: "fresh" };
@@ -257,6 +261,14 @@ function planClipboardSnapshot(options) {
   const original = pendingRestore.original;
   if (original === null || original === undefined) {
     return fresh;
+  }
+  const { restore } = shouldRestoreClipboard({
+    expectedText: pendingRestore.expectedText,
+    currentText: options.currentText,
+    currentFormats: options.currentFormats,
+  });
+  if (!restore) {
+    return { reuse: false, original: null, reason: "foreign" };
   }
   return { reuse: true, original, reason: "carry_forward" };
 }

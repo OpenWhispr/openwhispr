@@ -91,8 +91,11 @@ class ClipboardManager {
     this.linuxFastPasteChecked = false;
     this.portalDenied = false;
     this._kwinScriptPath = null;
-    // Windows only: the still-pending restore of a previous paste, as
-    // `{ timeoutId, original, expectedText }`. See `planClipboardSnapshot`.
+    // Windows only: the restore owned by the latest paste, as
+    // `{ timeoutId, original, expectedText }`. Published as a reservation
+    // (`timeoutId: null`) before the async paste starts, armed by
+    // `_armWindowsRestore`, taken over by `_takePendingRestore`.
+    // See `planClipboardSnapshot`.
     this._pendingRestore = null;
 
     process.on("exit", () => {
@@ -681,6 +684,49 @@ class ClipboardManager {
     return { restored: true, reason };
   }
 
+  /**
+   * Windows only: take ownership of the pending restore, if any. Cancels its
+   * timer and empties the slot, so the previous paste can no longer restore
+   * (and, if it is still in flight, can no longer arm — see
+   * `_armWindowsRestore`).
+   *
+   * @returns {{timeoutId: unknown, original: unknown, expectedText: unknown} | null}
+   */
+  _takePendingRestore() {
+    const entry = this._pendingRestore;
+    if (!entry) return null;
+    if (entry.timeoutId != null) clearTimeout(entry.timeoutId);
+    this._pendingRestore = null;
+    return entry;
+  }
+
+  /**
+   * Windows only: arm the guarded restore of `original` after `delayMs`.
+   *
+   * When `entry` (the paste's reservation) is given but is no longer the slot's
+   * current entry, a newer paste took this snapshot over: nothing is armed.
+   * The timer frees the slot only while it still holds this entry, so it can
+   * never wipe a newer paste's reservation.
+   */
+  _armWindowsRestore(entry, original, expectedText, delayMs) {
+    if (entry && this._pendingRestore !== entry) {
+      this.safeLog("⏭️ Clipboard restore not armed", { reason: "superseded" });
+      return null;
+    }
+    const target = entry || {};
+    if (target.timeoutId != null) clearTimeout(target.timeoutId);
+    target.original = original;
+    target.expectedText = expectedText;
+    target.timeoutId = setTimeout(() => {
+      if (this._pendingRestore === target) this._pendingRestore = null;
+      this._restoreClipboard(original, expectedText);
+    }, delayMs);
+    // Published so a dictation starting inside this window decides from the
+    // live clipboard whether to inherit the snapshot (`planClipboardSnapshot`).
+    this._pendingRestore = target;
+    return target;
+  }
+
   safeLog(...args) {
     if (process.env.NODE_ENV === "development") {
       try {
@@ -726,24 +772,55 @@ class ClipboardManager {
     let writeResult = null;
     const webContents = options.webContents;
     const allowClipboardFallback = options.allowClipboardFallback === true;
+    // Windows only: this paste's slot entry, and the snapshot it inherited.
+    let reservation = null;
+    let carried = null;
 
     try {
       const shouldRestore = options.restoreClipboard !== false;
       let originalClipboard = null;
       if (shouldRestore) {
-        // Windows only (NR-1): when a restore from a previous dictation is still
-        // pending, the clipboard currently holds OUR last transcript, so a fresh
-        // snapshot here would capture it and later hand it back to the user as
-        // their "original". Cancel that pending restore and inherit its snapshot.
-        if (platform === "win32" && this._pendingRestore) {
-          const pending = this._pendingRestore;
-          this._pendingRestore = null;
-          clearTimeout(pending.timeoutId);
-          const plan = planClipboardSnapshot({ pendingRestore: pending });
-          originalClipboard = plan.reuse ? plan.original : this._saveClipboard();
+        // Windows only (NR-1): when a previous dictation still owns a restore,
+        // the clipboard may hold OUR last transcript, and a fresh snapshot would
+        // later hand it back to the user as their "original". Take that restore
+        // over (its timer is cancelled either way: with identical transcripts a
+        // stale timer would read `ours` and restore mid-paste) and inherit its
+        // snapshot only while the live clipboard is still ours.
+        const pending = platform === "win32" ? this._takePendingRestore() : null;
+        if (pending) {
+          let currentText = null;
+          let currentFormats = null;
+          try {
+            currentText = clipboard.readText();
+          } catch {
+            currentText = null;
+          }
+          try {
+            currentFormats = clipboard.availableFormats();
+          } catch {
+            currentFormats = null;
+          }
+          const plan = planClipboardSnapshot({
+            pendingRestore: pending,
+            currentText,
+            currentFormats,
+          });
+          if (plan.reuse) {
+            originalClipboard = plan.original;
+            carried = { original: pending.original, expectedText: pending.expectedText };
+          } else {
+            originalClipboard = this._saveClipboard();
+          }
           this.safeLog("🧷 Clipboard snapshot plan", { reason: plan.reason });
         } else {
           originalClipboard = this._saveClipboard();
+        }
+        if (platform === "win32") {
+          // Reserve the slot BEFORE the async write/paste, so a paste starting
+          // while this one is in flight takes this snapshot over instead of
+          // finding the slot empty and snapshotting our transcript.
+          reservation = { original: originalClipboard, expectedText: text, timeoutId: null };
+          this._pendingRestore = reservation;
         }
       }
       const originalPrimary =
@@ -806,7 +883,7 @@ class ClipboardManager {
           const nircmdPath = this.getNircmdPath();
           method = nircmdPath ? "nircmd" : "powershell";
         }
-        const ctx = { text, writeResult, startTime };
+        const ctx = { text, writeResult, startTime, reservation };
         await this.pasteWindows(originalClipboard, ctx);
         debugLogger.debug(
           "Windows paste",
@@ -841,6 +918,29 @@ class ClipboardManager {
         error: error.message,
       });
       throw error;
+    } finally {
+      // Windows only: settle a reservation that was never armed (the write or
+      // every keystroke path failed). A carried snapshot is re-armed unchanged
+      // only when this paste's own write was NOT verified: the clipboard may
+      // still hold the previous transcript, and the guard then reads `ours` and
+      // brings the user's original back. After a verified write the transcript
+      // stays on the clipboard for a manual paste (today's contract); re-arming
+      // there would rely on the guard reading `foreign`, which fails when two
+      // consecutive transcripts are identical. Otherwise the reservation is
+      // simply released.
+      if (reservation && this._pendingRestore === reservation && reservation.timeoutId === null) {
+        const writeVerified = Boolean(writeResult && writeResult.verified === true);
+        if (carried && !writeVerified) {
+          this._armWindowsRestore(
+            reservation,
+            carried.original,
+            carried.expectedText,
+            RESTORE_DELAYS.win32_fast
+          );
+        } else {
+          this._pendingRestore = null;
+        }
+      }
     }
   }
 
@@ -1021,17 +1121,12 @@ class ClipboardManager {
             });
             if (originalClipboard != null) {
               ctx.restoreDelayMs = RESTORE_DELAYS.win32_fast;
-              const restoreTimeoutId = setTimeout(() => {
-                this._pendingRestore = null;
-                this._restoreClipboard(originalClipboard, ctx.text);
-              }, RESTORE_DELAYS.win32_fast);
-              // Published so a dictation starting inside this window inherits the
-              // snapshot instead of capturing our own transcript as the original.
-              this._pendingRestore = {
-                timeoutId: restoreTimeoutId,
-                original: originalClipboard,
-                expectedText: ctx.text,
-              };
+              this._armWindowsRestore(
+                ctx.reservation,
+                originalClipboard,
+                ctx.text,
+                RESTORE_DELAYS.win32_fast
+              );
             }
             resolve();
           } else {
@@ -1105,17 +1200,7 @@ class ClipboardManager {
             });
             if (originalClipboard != null) {
               ctx.restoreDelayMs = restoreDelay;
-              const restoreTimeoutId = setTimeout(() => {
-                this._pendingRestore = null;
-                this._restoreClipboard(originalClipboard, ctx.text);
-              }, restoreDelay);
-              // Published so a dictation starting inside this window inherits the
-              // snapshot instead of capturing our own transcript as the original.
-              this._pendingRestore = {
-                timeoutId: restoreTimeoutId,
-                original: originalClipboard,
-                expectedText: ctx.text,
-              };
+              this._armWindowsRestore(ctx.reservation, originalClipboard, ctx.text, restoreDelay);
             }
             resolve();
           } else {
@@ -1192,17 +1277,7 @@ class ClipboardManager {
             });
             if (originalClipboard != null) {
               ctx.restoreDelayMs = restoreDelay;
-              const restoreTimeoutId = setTimeout(() => {
-                this._pendingRestore = null;
-                this._restoreClipboard(originalClipboard, ctx.text);
-              }, restoreDelay);
-              // Published so a dictation starting inside this window inherits the
-              // snapshot instead of capturing our own transcript as the original.
-              this._pendingRestore = {
-                timeoutId: restoreTimeoutId,
-                original: originalClipboard,
-                expectedText: ctx.text,
-              };
+              this._armWindowsRestore(ctx.reservation, originalClipboard, ctx.text, restoreDelay);
             }
             resolve();
           } else {
