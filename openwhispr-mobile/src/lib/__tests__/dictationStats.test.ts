@@ -39,6 +39,7 @@ describe('computeDictationStats', () => {
     expect(stats).toMatchObject({
       totalWords: 0,
       wordsToday: 0,
+      wordsLast7Days: 0,
       totalDictations: 0,
       dictationsToday: 0,
       averageWordsPerDictation: 0,
@@ -140,6 +141,8 @@ describe('computeDictationStats', () => {
 
     expect(stats.currentStreakDays).toBe(0);
     expect(stats.longestStreakDays).toBe(4);
+    expect(stats.totalWords).toBe(12);
+    expect(stats.wordsLast7Days).toBe(4);
   });
 
   it('ignores invalid or pre-epoch createdAt values without corrupting streaks', () => {
