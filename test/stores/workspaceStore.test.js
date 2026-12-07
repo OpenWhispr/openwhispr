@@ -1354,10 +1354,11 @@ test("an account change forgets who picked the active workspace", async (t) => {
 
 // D46 M3: while the pick is provisional main hears no active workspace, so an unattended note goes
 // to the pending Private the bind folds into the default, and no team scope is saved for launch.
-test("main files unattended notes into the default while the pick is provisional", async (t) => {
+// A real database behind main's scope and bind, recording each scope main is told.
+async function dbBackedPrivateNotes(t, list) {
   const { createDb } = require("../helpers/harness/db.js");
   const db = createDb(t);
-  if (!db) return;
+  if (!db) return null;
   db.setActiveAccountId("acct-1");
   const scopes = [];
   const main = {
@@ -1373,25 +1374,34 @@ test("main files unattended notes into the default while the pick is provisional
     },
     getSpaces: async () => db.getSpaces(),
   };
-  const { useWorkspaceStore, ensureDefaultWorkspace, vite } = await loadPrivateNotesStore(t, {
-    list: async () => [TEAM],
-    main,
-  });
-  const { startWorkspaceScopeBridge } = await vite.ssrLoadModule("/stores/workspaceScopeBridge.ts");
+  const loaded = await loadPrivateNotesStore(t, { list, main });
+  const { startWorkspaceScopeBridge } = await loaded.vite.ssrLoadModule(
+    "/stores/workspaceScopeBridge.ts"
+  );
   t.after(startWorkspaceScopeBridge());
-  await useWorkspaceStore.getState().refresh();
+  await loaded.useWorkspaceStore.getState().refresh();
   await flush();
+  return { ...loaded, db, scopes };
+}
 
-  assert.equal(useWorkspaceStore.getState().activeWorkspaceId, "team");
-  assert.deepEqual(scopes.at(-1), { activeWorkspaceId: null, defaultWorkspaceId: null });
+test("main files unattended notes into the pending row until a default exists", async (t) => {
+  const run = await dbBackedPrivateNotes(t, async () => []);
+  if (!run) return;
+  const { db, scopes, useWorkspaceStore, ensureDefaultWorkspace } = run;
+
+  assert.equal(useWorkspaceStore.getState().activeWorkspaceId, null);
+  assert.deepEqual(scopes.at(-1) ?? { activeWorkspaceId: null, defaultWorkspaceId: null }, {
+    activeWorkspaceId: null,
+    defaultWorkspaceId: null,
+  });
   // A meeting prompt, the CLI or an upload: a note saved with no space.
   const note = db.saveNote("Tray meeting", "").note;
   const pending = (await db.getSpaces()).find((space) => space.id === note.space_id);
   assert.equal(pending.kind, "private");
-  assert.equal(pending.workspace_id, null, "the pending row, not the team's Private");
+  assert.equal(pending.workspace_id, null, "the pending row");
 
   globalThis.__ws.ensureDefault = async () => {
-    globalThis.__ws.list = async () => [TEAM, OWN];
+    globalThis.__ws.list = async () => [OWN];
     return OWN;
   };
   await ensureDefaultWorkspace("Ada's workspace");
@@ -1399,6 +1409,19 @@ test("main files unattended notes into the default while the pick is provisional
 
   assert.deepEqual(scopes.at(-1), { activeWorkspaceId: "own", defaultWorkspaceId: "own" });
   assert.equal(db.getNote(note.id).space_id, db.getPrivateSpaceId("own"), "bound into the default");
+});
+
+// The server makes no default for someone already in a workspace, so that workspace stands in
+// and is the default main hears, provisional pick or not.
+test("main files unattended notes into the Private of the team that stands in", async (t) => {
+  const run = await dbBackedPrivateNotes(t, async () => [TEAM]);
+  if (!run) return;
+  const { db, scopes, useWorkspaceStore } = run;
+
+  assert.equal(useWorkspaceStore.getState().activeWorkspaceId, "team");
+  assert.deepEqual(scopes.at(-1), { activeWorkspaceId: "team", defaultWorkspaceId: "team" });
+  const note = db.saveNote("Tray meeting", "").note;
+  assert.equal(note.space_id, db.getPrivateSpaceId("team"));
 });
 
 test("the user adopting a provisional pick tells main", async (t) => {

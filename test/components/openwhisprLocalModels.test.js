@@ -90,7 +90,8 @@ test("all three transcription pickers open the OpenWhispr tab for Ribbon 1", asy
     })
   );
   assert.match(cohereMarkup, />Cohere Transcribe 2 Nano</);
-  assert.match(cohereMarkup, />common\.recommended</);
+  // The picker renders through the app's real i18n, so the badge reads in English.
+  assert.match(cohereMarkup, />Recommended</);
 });
 
 test("Dictation Cleanup puts OpenWhispr first and hides cleanup-only models from general LLM scopes", async (t) => {
