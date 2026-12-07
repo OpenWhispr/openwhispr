@@ -15,6 +15,7 @@ const TRUSTED_HF_PUBLISHERS = new Set([
   "mradermacher",
   "oruk",
   "unsloth",
+  "whisperian",
 ]);
 
 const LOCATION_FIELDS = [

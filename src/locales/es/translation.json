@@ -3543,6 +3543,7 @@
     "legacyHint": "Ya no se ofrece. Cuando cambies a otro modelo, dejará de aparecer.",
     "descriptions": {
       "cohere": {
+        "cohere_transcribe_2_0_nano": "ASR multilingüe rápido y compacto con detección automática de idioma (14 idiomas, 450M)",
         "cohere_transcribe_03_2026": "ASR local más preciso (5,42% WER promedio, 14 idiomas). Sin detección automática de idioma"
       },
       "parakeet": {

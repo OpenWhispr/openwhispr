@@ -1568,6 +1568,8 @@ export interface ParakeetDiagnosticsResult {
   resourcesPath: string | null;
   isPackaged: boolean;
   sherpaOnnx: { available: boolean; path: string | null };
+  coreMl?: { available: boolean; path: string | null };
+  cohereOnnx?: { available: boolean };
   modelsDir: string;
   models: string[];
 }

@@ -1341,8 +1341,9 @@ export default function TranscriptionModelPicker({
       const organization = getASRModelOrganization(modelId);
       // The engine, not the publisher, decides the route: a streaming model published by
       // Cohere still runs on the NVIDIA/sherpa streaming path.
+      const modelType = getRegistryData().parakeetModels[modelId]?.modelType;
       const provider =
-        getRegistryData().parakeetModels[modelId]?.modelType === "cohere-transcribe"
+        modelType === "cohere-transcribe" || modelType === "cohere-transcribe-v2"
           ? "cohere"
           : "nvidia";
       setInternalLocalProvider(organization);

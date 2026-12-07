@@ -3490,6 +3490,7 @@
     "legacyHint": "已不再提供。切换到其他模型后将不再显示。",
     "descriptions": {
       "cohere": {
+        "cohere_transcribe_2_0_nano": "快速轻量的多语言本地语音识别，支持自动语言检测（14 种语言，450M）",
         "cohere_transcribe_03_2026": "最准确的本地语音识别(平均 WER 5.42%,支持 14 种语言)。不支持自动语言检测"
       },
       "parakeet": {
