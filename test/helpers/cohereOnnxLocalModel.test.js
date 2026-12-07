@@ -536,7 +536,9 @@ test("ParakeetServerManager routes cohere-transcribe-2.0-nano to CohereOnnxServe
       });
       const port = Object.assign(new EventEmitter(), {
         close() {},
-        postMessage(msg) {
+        postMessage(msg, ports = []) {
+          // MessagePortMain rejects non-port entries in the second argument.
+          assert.equal(ports.length, 0);
           if (msg.method === "load") {
             cohereStartArgs = msg.payload;
             setImmediate(() =>
