@@ -42,14 +42,16 @@ Allowlist all four unless a specific provider is pinned in configuration.
 
 ## Required for local model downloads
 
-Contacted only when a user opts into a local model (Whisper, Parakeet, or a
-local GGUF reasoning model). Not required for cloud-only installs.
+Contacted only when a user opts into a local speech model (Ribbon 1, Whisper,
+Parakeet, Cohere Transcribe, Orukeet, or Fourier) or a local GGUF language
+model (such as OpenWhispr Text Edit or Qwen). Not required for cloud-only
+installs.
 
-| Host                                                    | Protocol | Port | Purpose                                                                     |
-| ------------------------------------------------------- | -------- | ---- | --------------------------------------------------------------------------- |
-| `huggingface.co`                                        | HTTPS    | 443  | Whisper GGML, Parakeet, GGUF, and embedding model downloads.                |
-| `cdn-lfs.huggingface.co`, `cdn-lfs-us-1.huggingface.co` | HTTPS    | 443  | HuggingFace large-file CDN (LFS-backed model files).                        |
-| `github.com`, `objects.githubusercontent.com`           | HTTPS    | 443  | sherpa-onnx, llama.cpp, whisper.cpp, and Qdrant binaries (GitHub releases). |
+| Host                                                    | Protocol | Port | Purpose                                                                                                                                          |
+| ------------------------------------------------------- | -------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `huggingface.co`                                        | HTTPS    | 443  | Ribbon 1 (ONNX and Core ML), OpenWhispr Text Edit (GGUF), Whisper GGML, Parakeet, Cohere Transcribe 2 Nano, Fourier, GGUF, and embedding models. |
+| `cdn-lfs.huggingface.co`, `cdn-lfs-us-1.huggingface.co` | HTTPS    | 443  | HuggingFace large-file CDN (LFS-backed model files).                                                                                             |
+| `github.com`, `objects.githubusercontent.com`           | HTTPS    | 443  | sherpa-onnx, llama.cpp, whisper.cpp, and Qdrant binaries (GitHub releases).                                                                      |
 
 ## Required for Google Calendar (optional feature)
 
