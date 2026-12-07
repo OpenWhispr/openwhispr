@@ -7,7 +7,8 @@ import {
 } from "../stores/settingsStore";
 import logger from "../utils/logger";
 import { subscribeAgentNameChanges } from "../utils/agentName";
-import { getCleanupSystemPrompt } from "../config/prompts";
+import { appendCleanupSuffixes, getCleanupSystemPrompt } from "../config/prompts";
+import { getCleanupPromptProfile } from "../config/cleanupPromptProfiles";
 import { getCleanupLanguageContext } from "../utils/chineseScript";
 import { getLlmDictionaryWords, type Snippet } from "../utils/snippets";
 import { useLocalStorage } from "./useLocalStorage";
@@ -263,11 +264,28 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       sourceLanguage,
       state.chineseScriptPreference
     );
+    const dictionaryWords = getLlmDictionaryWords(state, { includeTriggers: true });
+    const uiLanguage = state.uiLanguage || "en";
+    const profile = getCleanupPromptProfile(localServerPrefs.cleanupModel, {
+      inferenceScope: "dictationCleanup",
+      hasCustomCleanupPrompt: !!state.customPrompts.cleanup,
+    });
+    if (profile) {
+      return profile.appendsCleanupSuffixes
+        ? appendCleanupSuffixes(profile.systemPrompt, {
+            customDictionary: dictionaryWords,
+            language,
+            uiLanguage,
+            toneStyle: null,
+            cleanupScript,
+          })
+        : profile.systemPrompt;
+    }
     return getCleanupSystemPrompt(
       state.agentName,
-      getLlmDictionaryWords(state, { includeTriggers: true }),
+      dictionaryWords,
       language,
-      state.uiLanguage || "en",
+      uiLanguage,
       null,
       cleanupScript
     );

@@ -48,8 +48,8 @@ export type LocalSetupLine =
 export interface LocalSetupRow {
   id: LocalSetupRowId;
   modelId: string;
-  modelName: string; // registry name, e.g. "Parakeet Unified EN 0.6B"
-  providerIcon: string; // ProviderIcon id: "nvidia" | "oruk" | "openai" | "qwen"
+  modelName: string; // registry name, e.g. "Ribbon 1"
+  providerIcon: string; // ProviderIcon id: "openwhispr" | "openwhispr-local" | "nvidia" | "oruk" | "openai" | "qwen"
   download: LocalSetupDownload;
   label: LocalSetupLabel | null; // null only for an organisation-required model
   /** organization: dictation only, when no model the allow-list approves runs on this computer. */
