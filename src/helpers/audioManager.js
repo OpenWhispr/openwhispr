@@ -107,6 +107,7 @@ import {
   isOnlineParakeetModel,
   isSherpaLocalProvider,
 } from "../models/ModelRegistry";
+import { isDictationOnlyTranscriptionModel } from "../models/appTranscriptionProviders.js";
 import { TINFOIL_PROXY_REQUIRED_ERROR } from "../services/transcriptionBaseUrl";
 import {
   batchTranscriptionHttpError,
@@ -1441,6 +1442,15 @@ class AudioManager {
 
   getStreamingProvider(name) {
     const provider = STREAMING_PROVIDERS[name];
+    const liveCaptureId = this._activeStreamingConfig?.openAiLiveCaptureId;
+    if (name === "openai-realtime" && liveCaptureId) {
+      return {
+        ...provider,
+        send: (buffer) => window.electronAPI.dictationRealtimeSend(buffer, liveCaptureId),
+        stop: () => window.electronAPI.dictationRealtimeStop(liveCaptureId),
+        abort: () => window.electronAPI.dictationRealtimeAbort(liveCaptureId),
+      };
+    }
     const captureId = this._activeStreamingConfig?.sarvamCaptureId;
     if (name === "sarvam" && captureId) {
       return {
@@ -1470,6 +1480,7 @@ class AudioManager {
     if (this._activeStreamingConfig?.sarvamCaptureId)
       window.electronAPI?.releaseSarvamDictation?.(this._activeStreamingConfig.sarvamCaptureId);
     this._activeStreamingConfig = null;
+    this._cancelPendingStreamingFinal = null;
     this._connectingCaptureStop = null;
     this._activePipelineOptions = undefined;
     this._assemblyAiAudioQueue?.cancel();
@@ -6077,6 +6088,16 @@ class AudioManager {
       const ownsSession = () => this._activeStreamingSessionId === sessionId && sameOwner();
       const cancellationGeneration = this._streamingCancellationGeneration;
       startWasCancelled = () => cancellationGeneration !== this._streamingCancellationGeneration;
+      const captureSettings = getSettings();
+      const isOpenAiLive =
+        providerName === "openai-realtime" &&
+        captureSettings.cloudTranscriptionMode === "byok" &&
+        isDictationOnlyTranscriptionModel("openai", captureSettings.cloudTranscriptionModel);
+      if (isOpenAiLive) {
+        this._activeStreamingConfig.openAiLiveTranscriptionModel =
+          captureSettings.cloudTranscriptionModel;
+        this._activeStreamingConfig.openAiLiveCaptureId = crypto.randomUUID();
+      }
       if (providerName === "sarvam") {
         const captureId = crypto.randomUUID();
         const settings = getSettings();
@@ -6105,7 +6126,7 @@ class AudioManager {
         window.electronAPI?.reserveSarvamDictation?.(captureId);
       }
 
-      // Sarvam's sender closes over the recording ID reserved above.
+      // Scoped senders close over their recording ID.
       const provider = this.getStreamingProvider(providerName);
       const assemblyAiAudioQueue = isByokAssemblyAiStream({
         providerName,
@@ -6199,10 +6220,12 @@ class AudioManager {
       // change how this session's stream errors are handled. Only a
       // session whose fallback recorder started has a capture to fail over
       // to; stop finishes that recorder before a refused commit can arrive.
-      const holdUntilConnected = holdsAudioUntilConnected({
-        providerName,
-        cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
-      });
+      const holdUntilConnected =
+        isOpenAiLive ||
+        holdsAudioUntilConnected({
+          providerName,
+          cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
+        });
       const failsOver = Boolean(this.streamingFallbackRecorder) && holdUntilConnected;
       // These routes cue the user before their session exists, and main can drop
       // what reaches a connection it replaces (a warmup for another route, a failed
@@ -6357,8 +6380,10 @@ class AudioManager {
 
       // 4. Connect WebSocket.
       const result = await withSessionRefresh(async () => {
-        if (!sameOwner()) throw new DOMException("Transcription cancelled", "AbortError");
-        const streamingSettings = getSettings();
+        if (!sameOwner() || startWasCancelled())
+          throw new DOMException("Transcription cancelled", "AbortError");
+        const streamingSettings =
+          providerName === "openai-realtime" ? captureSettings : getSettings();
         const { useLocalWhisper } = streamingSettings;
         const sessionOptions = buildStreamingSessionOptions({
           providerName,
@@ -6373,6 +6398,8 @@ class AudioManager {
         // Decided from the credentials this session opens with, so a mode
         // switch before stop cannot move its words in or out of Cloud usage.
         this._streamingMeteredByCloud = isCloudMeteredStream(sessionOptions);
+        if (isOpenAiLive)
+          sessionOptions.liveCaptureId = this._activeStreamingConfig.openAiLiveCaptureId;
         if (providerName === "sarvam") {
           this._activeStreamingConfig.sarvamMode = sessionOptions.sarvamMode;
           sessionOptions.sarvamCaptureId = this._activeStreamingConfig.sarvamCaptureId;
@@ -6652,15 +6679,26 @@ class AudioManager {
   }
 
   stopStreamingCaptureDuringStart() {
-    if (!this.streamingStartInProgress || !this._assemblyAiAudioQueue) return false;
+    const liveCaptureId = this._activeStreamingConfig?.openAiLiveCaptureId;
+    if (!this.streamingStartInProgress || (!this._assemblyAiAudioQueue && !liveCaptureId))
+      return false;
     if (!this.isRecording) {
-      if (this._earlyStreamingCaptureStop || this._streamingStopPromise) return false;
+      if (
+        this._earlyStreamingCaptureStop ||
+        this._connectingCaptureStop ||
+        this._streamingStopPromise
+      )
+        return false;
       // A release before the capture report must also close a mic that is open
       // while Chromium is still preparing the audio context or worklet.
       void this.cancelStreamingRecording();
       return true;
     }
     this.stopRequestedDuringStreamingStart = true;
+    if (liveCaptureId) {
+      this.stopConnectingCapture();
+      return true;
+    }
     this.isRecording = false;
     this.isProcessing = true;
     this.micRecovery.stop();
@@ -6757,6 +6795,7 @@ class AudioManager {
     const sessionId = this._activeStreamingSessionId;
     const spool = this._takeRecordingSpool();
     const providerName = this.getActiveStreamingProviderName();
+    const provider = this.getStreamingProvider(providerName);
     const cancelPromise = (async () => {
       this._requestStreamingCancellation();
       this.stopRequestedDuringStreamingStart = false;
@@ -6770,10 +6809,14 @@ class AudioManager {
       this._streamingFallbackSegments = [];
       this.onStateChange?.({ isRecording: false, isProcessing: true, isStreaming: false });
 
+      // Abort the captured Live session before awaiting startup. A cancellation
+      // sent before dispatch is harmless, and the cancelled start never dispatches.
+      const liveAbort = provider.abort?.().catch(() => {});
       // Esc is live during a per-recording cold connect, which can take seconds.
       // Stopping aborts the mint and socket, so the start settles now and the pill
       // doesn't sit busy until the connect times out.
       if (
+        !liveAbort &&
         this.streamingStartInProgress &&
         holdsAudioUntilConnected({
           providerName,
@@ -6794,7 +6837,7 @@ class AudioManager {
           this.micRecovery.stop();
           this.cleanupStreamingAudio();
           this.cleanupStreamingListeners(sessionId);
-          return this.getStreamingProvider(providerName).stop?.();
+          return liveAbort || this.getStreamingProvider(providerName).stop?.();
         })
         .catch((error) => {
           logger.debug(
@@ -6842,6 +6885,8 @@ class AudioManager {
     }
 
     const providerName = this.getActiveStreamingProviderName();
+    const provider = this.getStreamingProvider(providerName);
+    const openAiLiveTranscriptionModel = this._activeStreamingConfig?.openAiLiveTranscriptionModel;
     const cancellationGeneration = this._streamingCancellationGeneration;
     const sameOwner = this._recordingOwner ?? captureInferenceOwner(DICTATION_INFERENCE_SCOPES);
     const wasCancelled = () =>
@@ -6878,7 +6923,7 @@ class AudioManager {
       this.cleanupStreamingListeners(sessionId);
       this._streamingFallbackSegments = [];
       try {
-        await (cancelledSocketStop || this.getStreamingProvider(providerName).stop?.());
+        await (cancelledSocketStop || (provider.abort ? provider.abort() : provider.stop?.()));
       } catch (error) {
         logger.debug(
           "Streaming disconnect after cancellation failed",
@@ -6890,6 +6935,13 @@ class AudioManager {
     };
 
     const stoppedCapture = this._earlyStreamingCaptureStop;
+    if (openAiLiveTranscriptionModel) {
+      this._cancelPendingStreamingFinal = () => {
+        this._cancelPendingStreamingFinal = null;
+        this._streamingFlushResolve?.();
+        cancelledSocketStop = provider.abort().catch(() => {});
+      };
+    }
 
     // Enter processing synchronously, before any mic/provider await. This is
     // the authoritative guard that makes a second hotkey a no-op for the full
@@ -6916,7 +6968,6 @@ class AudioManager {
     const t0 = performance.now();
     finalText = this.streamingFinalText || "";
 
-    const provider = this.getStreamingProvider(providerName);
     // Sarvam's session.end can take up to 15 seconds. Closing its socket settles
     // the pending final immediately, including when the user cancels processing.
     const finalizeAcknowledgedStream = async () => {
@@ -6937,9 +6988,18 @@ class AudioManager {
     let finalAcknowledged = false;
     let orukeetFinal = null;
     let pipelineFinal = null;
+    let liveAudioFlushed = true;
     // The worklet emits PCM followed by "flushed" on the same message port.
-    // IPC sends and the finalize invoke preserve that order in the main process.
-    if (
+    // IPC sends and the finalization invoke preserve that order in the main process.
+    if (openAiLiveTranscriptionModel) {
+      try {
+        const flush = await (this._connectingCaptureStop?.flush ?? this.flushStreamingWorklet());
+        liveAudioFlushed = flush?.success !== false;
+      } catch {
+        liveAudioFlushed = false;
+      }
+      if (wasCancelled()) return abandonFinalization();
+    } else if (
       provider.finalizeAcknowledged &&
       (this.streamingProcessor || this._connectingCaptureStop?.flush)
     ) {
@@ -6983,7 +7043,7 @@ class AudioManager {
     if (delivery.batchFallback) {
       this.isStreaming = false;
       this.cleanupStreamingListeners(sessionId);
-      await provider.stop().catch((error) => {
+      await (provider.abort ? provider.abort() : provider.stop()).catch((error) => {
         logger.debug("Streaming disconnect error", { error: error.message }, "streaming");
       });
       if (wasCancelled()) return keepFencedTranscript();
@@ -7006,7 +7066,7 @@ class AudioManager {
     //    still holds at once.
     if (this._assemblyAiAudioQueue) {
       this._assemblyAiAudioQueue.flush();
-    } else if (!provider.finalizeAcknowledged) {
+    } else if (!provider.finalizeAcknowledged && !openAiLiveTranscriptionModel) {
       await new Promise((resolve) => setTimeout(resolve, 120));
     }
     if (wasCancelled()) return abandonFinalization();
@@ -7032,7 +7092,9 @@ class AudioManager {
       }
     } else if (provider.awaitsFinalTranscript) {
       provider.finalize?.();
-      await this.awaitStreamingTextSettled(provider.finalCeilingMs);
+      // GPT-Live-Transcribe can only finalize after stop commits its audio.
+      if (!openAiLiveTranscriptionModel)
+        await this.awaitStreamingTextSettled(provider.finalCeilingMs);
     } else {
       provider.finalize?.();
       await new Promise((resolve) => setTimeout(resolve, 300));
@@ -7040,40 +7102,53 @@ class AudioManager {
     if (wasCancelled()) return abandonFinalization();
     const tForceEndpoint = performance.now();
 
-    const stopResult = await provider.stop().catch((e) => {
+    const stopResult = await (liveAudioFlushed ? provider.stop() : provider.abort()).catch((e) => {
       logger.debug("Streaming disconnect error", { error: e.message }, "streaming");
       return { success: false };
     });
     const tTerminate = performance.now();
 
-    finalText =
-      (provider.preferStopTranscript && stopResult?.text) || this.streamingFinalText || "";
-
-    if (!finalText && this.streamingPartialText) {
-      finalText = this.streamingPartialText;
-      logger.debug("Using partial text as fallback", { textLength: finalText.length }, "streaming");
-    }
-
-    if (!finalText && stopResult?.text) {
-      finalText = stopResult.text;
-      logger.debug(
-        "Using disconnect result text as fallback",
-        { textLength: finalText.length },
-        "streaming"
-      );
-    }
-
-    if (providerName === "sarvam") {
+    const liveHadPreview = openAiLiveTranscriptionModel && !!this.streamingPartialText;
+    if (openAiLiveTranscriptionModel) {
+      this._cancelPendingStreamingFinal = null;
+      finalAcknowledged =
+        liveAudioFlushed && stopResult?.success === true && stopResult.finalStatus === "completed";
+      finalText = finalAcknowledged ? stopResult.text || "" : "";
+      this._streamingFailoverReason = finalAcknowledged ? null : "stream_no_final";
+    } else if (providerName === "sarvam") {
       // A partial or an earlier utterance omits the tail when the socket drops.
       finalText = finalAcknowledged ? this.streamingFinalText : "";
       if (!finalAcknowledged) this._streamingFailoverReason ??= "stream_no_final";
+    } else {
+      finalText =
+        (provider.preferStopTranscript && stopResult?.text) || this.streamingFinalText || "";
+      if (!finalText && this.streamingPartialText) {
+        finalText = this.streamingPartialText;
+        logger.debug(
+          "Using partial text as fallback",
+          { textLength: finalText.length },
+          "streaming"
+        );
+      }
+      if (!finalText && stopResult?.text) {
+        finalText = stopResult.text;
+        logger.debug(
+          "Using disconnect result text as fallback",
+          { textLength: finalText.length },
+          "streaming"
+        );
+      }
     }
     this.cleanupStreamingListeners(sessionId);
     if (wasCancelled()) return keepFencedTranscript();
 
+    const sessionModel = stopResult?.model || openAiLiveTranscriptionModel || pipelineFinal?.model;
+    const streamingSttModel =
+      sessionModel || (providerName === "gemini" ? "gemini-3.5-transcribe-live" : "nova-3");
     logger.info(
       "Streaming stop timing",
       {
+        ...(sessionModel ? { model: sessionModel } : {}),
         durationSeconds,
         audioCleanupMs: Math.round(tAudioCleanup - t0),
         flushWaitMs: Math.round(tForceEndpoint - tAudioCleanup),
@@ -7087,10 +7162,6 @@ class AudioManager {
 
     const stSettings = getSettings();
     const meteredByCloud = this._streamingMeteredByCloud;
-    const streamingSttModel =
-      stopResult?.model ||
-      pipelineFinal?.model ||
-      (providerName === "gemini" ? "gemini-3.5-transcribe-live" : "nova-3");
     const streamingSttProcessingMs = Number.isFinite(pipelineFinal?.asrFinalMs)
       ? Math.round(pipelineFinal.asrFinalMs)
       : Math.round(tTerminate - t0);
@@ -7436,6 +7507,7 @@ class AudioManager {
     // length, unless it was the silence the batch speech gate skips.
     const failoverSilent =
       Boolean(failoverReason) &&
+      !liveHadPreview &&
       getLocalSpeechGateDecision(this._streamingSpeechGateState).reason === "silence";
     if (failoverSilent) {
       logger.info("Speech gate skipped the failed-over upload", { failoverReason }, "streaming");
@@ -7465,6 +7537,10 @@ class AudioManager {
     };
     if (this._activeStreamingConfig?.sarvamFailure) {
       failBatchFallback(this._activeStreamingConfig.sarvamFailure);
+    } else if (openAiLiveTranscriptionModel && !finalAcknowledged && !fallbackBlob?.size) {
+      failBatchFallback(
+        new Error("Live transcription ended before receiving the final transcript")
+      );
     } else if (
       !finalText &&
       (failoverReason ? !failoverSilent : !finalAcknowledged && durationSeconds > 2) &&
@@ -7472,11 +7548,16 @@ class AudioManager {
     ) {
       const current = getSettings();
       const target = resolveStreamingFallbackTarget(current);
+      const captureRoute = openAiLiveTranscriptionModel
+        ? { provider: "openai", model: openAiLiveTranscriptionModel }
+        : providerName === "sarvam"
+          ? { provider: "sarvam", model: this._activeStreamingConfig?.sarvamModel }
+          : null;
       if (
-        providerName === "sarvam" &&
+        captureRoute &&
         (target !== "byok" ||
-          current.cloudTranscriptionProvider !== "sarvam" ||
-          current.cloudTranscriptionModel !== this._activeStreamingConfig?.sarvamModel ||
+          (current.cloudTranscriptionProvider || "openai") !== captureRoute.provider ||
+          current.cloudTranscriptionModel !== captureRoute.model ||
           current.useLocalWhisper ||
           isSelfHostedTranscription(current) ||
           getManagedTranscriptionResolution())
@@ -7820,7 +7901,7 @@ class AudioManager {
 
   cleanup() {
     // Read before cleanupStreaming ends the session below.
-    const streamingProviderName = this.getActiveStreamingProviderName();
+    const streamingProvider = this.getStreamingProvider(this.getActiveStreamingProviderName());
     this.micRecovery.stop();
     this._unsubscribeSettings?.();
     this.preparedMicCapture.cancel();
@@ -7843,7 +7924,8 @@ class AudioManager {
       this.workletBlobUrl = null;
     }
     try {
-      this.getStreamingProvider(streamingProviderName).stop?.();
+      const disconnect = streamingProvider?.abort ?? streamingProvider?.stop;
+      disconnect?.()?.catch(() => {});
     } catch (e) {
       // Ignore errors during cleanup (page may be unloading)
     }
