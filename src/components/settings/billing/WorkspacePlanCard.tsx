@@ -286,6 +286,11 @@ export default function WorkspacePlanCard({
   /** The line under the plan: what it costs, who pays, or who manages it. */
   function detailLine({ payer, bill, members, renews, manager, tier }: PlanCard): string | null {
     if (payer.kind === "personal") return t(`${WP}.billedToYou`);
+    if (payer.kind === "trial") {
+      return payer.daysLeft === null
+        ? t(`${WORKSPACE_COPY}.badges.trialUndated`)
+        : t(`${WORKSPACE_COPY}.badges.trial`, { count: payer.daysLeft });
+    }
     if (payer.kind === "store") {
       return t(
         payer.store === "app_store"

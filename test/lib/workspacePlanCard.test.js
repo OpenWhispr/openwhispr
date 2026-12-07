@@ -35,8 +35,10 @@ const PRO = {
 const usage = (overrides = {}) => ({
   isOverLimit: false,
   isPersonallySubscribed: false,
+  isTrial: false,
   plan: "free",
   storeBilling: null,
+  trialDaysLeft: null,
   workspaceScope: { workspaceId: "w1", plan: "free", source: "none" },
   ...overrides,
 });
@@ -282,6 +284,26 @@ test("in another Free workspace the person's own plan is named and managed besid
     { kind: "askOwner", owner: "Maya Rao", email: "maya@acme.co" },
     { kind: "manageInStore", store: "play_store" },
   ]);
+});
+
+test("a trial with no card has nothing in the portal: its workspace offers the plans instead", () => {
+  const trial = { plan: "pro", isPersonallySubscribed: true, isTrial: true, trialDaysLeft: 5 };
+  const own = workspacePlanCard({
+    workspace: workspace({ is_default: true, member_count: 1 }),
+    usage: usage({
+      ...trial,
+      workspaceScope: { workspaceId: "w1", plan: "pro", source: "personal" },
+    }),
+  });
+  assert.equal(own.tier, "pro");
+  assert.deepEqual(own.payer, { kind: "trial", daysLeft: 5 });
+  assert.deepEqual(own.actions, [{ kind: "upgrade" }]);
+  assert.equal(own.showPlans, true);
+
+  // In another Free workspace the trial is named, with only the workspace's own action.
+  const other = workspacePlanCard({ workspace: workspace(), usage: usage(trial) });
+  assert.deepEqual(other.yourPlan, { tier: "pro", via: "own" });
+  assert.deepEqual(other.actions, [{ kind: "upgrade" }]);
 });
 
 test("a Free workspace names the best plan another workspace gives the person", () => {

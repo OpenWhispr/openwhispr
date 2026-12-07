@@ -117,6 +117,8 @@ const USAGE = {
   plan: "free",
   isSubscribed: false,
   isPersonallySubscribed: false,
+  isTrial: false,
+  trialDaysLeft: null,
   isOverLimit: false,
   isApproachingLimit: false,
   wordsUsed: 1240,
@@ -350,6 +352,30 @@ test("a personal Pro on the user's own workspace is billed to them, managed as t
   assert.doesNotMatch(stripe.text(), /Everyone in/);
   await stripe.click("Manage billing");
   assert.equal(stripe.state.personalPortals, 1);
+});
+
+test("a trial with no card shows its days left and the plans to keep it, never the portal", async (t) => {
+  const { state, buttons, click, text } = await render(t, {
+    workspace: { ...FREE, is_default: true, member_count: 1 },
+    usage: {
+      ...USAGE,
+      plan: "pro",
+      isSubscribed: true,
+      isPersonallySubscribed: true,
+      isTrial: true,
+      trialDaysLeft: 5,
+      workspaceScope: { workspaceId: "w1", plan: "pro", source: "personal" },
+    },
+  });
+
+  assert.match(text(), /ProUnlimited cloud dictation/);
+  assert.match(text(), /Trial · 5 days left/);
+  assert.doesNotMatch(text(), /Billed to you/);
+  assert.ok(!buttons().includes("Manage billing"));
+  assert.match(text(), /For Acme: \$6\.67 a month/);
+  await click("Upgrade");
+  assert.deepEqual(state.upgrades, ["plansBilling"]);
+  assert.equal(state.personalPortals, 0);
 });
 
 test("a store Pro is managed in the store, never the portal", async (t) => {

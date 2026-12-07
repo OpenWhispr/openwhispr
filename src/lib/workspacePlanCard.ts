@@ -2,6 +2,7 @@ import type { UseUsageResult } from "../hooks/useUsage";
 import type { WorkspaceBillingSummary } from "../services/BillingSummaryService";
 import type { Workspace } from "../types/electron";
 import { workspaceCan } from "./capabilities";
+import { isCardlessTrial } from "./personalPlanState";
 import type { ProviderStore } from "./usageStore";
 
 const PAID_PLANS = new Set(["pro", "business", "enterprise"]);
@@ -36,9 +37,15 @@ export interface PlanCardBill {
   unitAmount: number;
 }
 
-/** Who pays for the plan: the workspace, or the person's own plan from before (Stripe or a store). */
+/**
+ * Who pays for the plan: the workspace, or the person's own plan from before (Stripe or a store).
+ * A trial with no card has nobody paying yet, so nothing to manage until a plan is bought.
+ */
 export type PlanCardPayer =
-  { kind: "workspace" } | { kind: "personal" } | { kind: "store"; store: ProviderStore | null };
+  | { kind: "workspace" }
+  | { kind: "personal" }
+  | { kind: "store"; store: ProviderStore | null }
+  | { kind: "trial"; daysLeft: number | null };
 
 type PaidTier = Exclude<PlanCardTier, "free">;
 
@@ -69,7 +76,13 @@ export interface WorkspacePlanCard {
 /** The scoped `/api/usage` answer for this workspace; `null` until there is one. */
 export type PlanCardUsage = Pick<
   UseUsageResult,
-  "isOverLimit" | "isPersonallySubscribed" | "plan" | "storeBilling" | "workspaceScope"
+  | "isOverLimit"
+  | "isPersonallySubscribed"
+  | "isTrial"
+  | "plan"
+  | "storeBilling"
+  | "trialDaysLeft"
+  | "workspaceScope"
 >;
 
 /**
@@ -124,7 +137,24 @@ function personalPayer(
   if (source === "store") {
     return { tier, payer: { kind: "store", store: usage.storeBilling?.store ?? null } };
   }
-  return source === "personal" ? { tier, payer: { kind: "personal" } } : null;
+  if (source !== "personal") return null;
+  return isCardlessTrial(usage)
+    ? { tier, payer: { kind: "trial", daysLeft: usage.trialDaysLeft } }
+    : { tier, payer: { kind: "personal" } };
+}
+
+/** Where a plan the person holds themselves is managed; a trial with no card is only bought. */
+function personalActions(payer: PlanCardPayer, canUpgrade: boolean): PlanCardAction[] {
+  switch (payer.kind) {
+    case "personal":
+      return [{ kind: "managePersonalBilling" }];
+    case "store":
+      return payer.store ? [{ kind: "manageInStore", store: payer.store }] : [];
+    case "trial":
+      return canUpgrade ? [{ kind: "upgrade" }] : [];
+    default:
+      return [];
+  }
 }
 
 /** The person's own plan, with the way to manage it, wherever they are. */
@@ -133,7 +163,10 @@ function ownPlan(
 ): { tier: PaidTier; action: PlanCardAction | null } | null {
   if (!usage || !(usage.isPersonallySubscribed || usage.storeBilling)) return null;
   const tier: PaidTier = usage.plan === "business" ? "business" : "pro";
-  if (!usage.storeBilling) return { tier, action: { kind: "managePersonalBilling" } };
+  if (!usage.storeBilling) {
+    // A trial with no card has nothing in the billing portal.
+    return { tier, action: isCardlessTrial(usage) ? null : { kind: "managePersonalBilling" } };
+  }
   const { store } = usage.storeBilling;
   return { tier, action: store ? { kind: "manageInStore", store } : null };
 }
@@ -221,14 +254,10 @@ export function workspacePlanCard({
         bill: null,
         renews: null,
         manager: null,
-        actions:
-          payer.kind === "personal"
-            ? [{ kind: "managePersonalBilling" }]
-            : payer.kind === "store" && payer.store
-              ? [{ kind: "manageInStore", store: payer.store }]
-              : [],
+        actions: personalActions(payer, canUpgrade),
         banner: null,
-        showPlans: false,
+        // A trial keeps its plan only once one is bought.
+        showPlans: payer.kind === "trial" && canUpgrade,
       };
     }
     // A plan billed per member that lapsed while Stripe still holds the subscription (unpaid) is
