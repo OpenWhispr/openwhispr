@@ -1,5 +1,6 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -22,19 +23,20 @@ import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { CARD_SHADOW } from '@/components/ui/cardShadow';
 import { READABLE_CONTENT_MAX_WIDTH } from '@/components/ui/readableColumn';
-import { BRAND } from '@/config/colors';
+import { BRAND, CHAT_COLORS } from '@/config/colors';
 import { computeDictationStats } from '@/lib/dictationStats';
+import { localDateKey } from '@/lib/groupByDay';
 import { safeHaptics } from '@/lib/utils';
 import type { Transcript } from '@/types';
 
 const HORIZONTAL_INSET = 16;
-const CARD_GAP = 12;
+const CARD_GAP = HORIZONTAL_INSET;
 const SPARKLINE_MAX_HEIGHT = 38;
 const SPARKLINE_MIN_BAR_HEIGHT = 3;
 
-const STREAK_ACCENT = '#FF9500';
-const DICTATIONS_ACCENT = '#28A745';
-const DICTATIONS_BADGE_TEXT = '#1E7A3D';
+const STREAK_ICON_COLOR = '#FF9500';
+const STREAK_TEXT_COLOR = '#B85A00';
+const DICTATIONS_ICON_COLOR = '#28A745';
 
 const EMPTY_CARD_GRADIENT = ['#FFFBF5', '#FFFFFF'] as const;
 const EMPTY_CARD_LOCATIONS = [0, 0.65] as const;
@@ -45,12 +47,21 @@ function formatDays(count: number): string {
   return `${count} ${count === 1 ? 'day' : 'days'}`;
 }
 
+function formatWordsAvg(count: number): string {
+  return `${count.toLocaleString()} ${count === 1 ? 'word' : 'words'} avg`;
+}
+
 function StreakFlameIllustration({ size = 44 }: { size?: number }) {
+  const idPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const outerId = `${idPrefix}-outer`;
+  const midId = `${idPrefix}-mid`;
+  const coreId = `${idPrefix}-core`;
+
   return (
     <Svg width={size} height={size} viewBox="0 0 56 56" fill="none">
       <Defs>
         <SvgLinearGradient
-          id="streakFlameOuter"
+          id={outerId}
           x1="28"
           y1="6"
           x2="28"
@@ -62,7 +73,7 @@ function StreakFlameIllustration({ size = 44 }: { size?: number }) {
           <Stop offset="100%" stopColor="#E63900" />
         </SvgLinearGradient>
         <SvgLinearGradient
-          id="streakFlameMid"
+          id={midId}
           x1="28"
           y1="18"
           x2="28"
@@ -74,7 +85,7 @@ function StreakFlameIllustration({ size = 44 }: { size?: number }) {
           <Stop offset="100%" stopColor="#FF5500" />
         </SvgLinearGradient>
         <SvgLinearGradient
-          id="streakFlameCore"
+          id={coreId}
           x1="28"
           y1="29"
           x2="28"
@@ -93,15 +104,15 @@ function StreakFlameIllustration({ size = 44 }: { size?: number }) {
       />
       <Path
         d="M29.8 6.5C30.4 14.2 38.2 18.8 40.9 26.8C43.1 33.4 40.3 41.8 34.4 45.8C30.4 48.5 24.4 48.8 20.1 46C13.7 41.9 11.9 33.1 15 26.2C16.3 23.3 18.4 20.9 20.4 18.9C20.2 21.6 21.1 23.7 22.8 24.6C21.6 17.7 24.9 11.1 29.8 6.5Z"
-        fill="url(#streakFlameOuter)"
+        fill={`url(#${outerId})`}
       />
       <Path
         d="M28.4 18.2C29.4 23.2 34.5 26.3 36.1 31.6C37.5 36.2 35.3 42.1 31.1 44.5C27.9 46.3 23.5 46.2 20.7 43.9C17.2 41 16.5 35.6 18.7 31.4C19.5 29.8 20.9 28.4 22.1 27.3C22 29.1 22.7 30.4 23.8 31C23.2 26.1 25.3 21.4 28.4 18.2Z"
-        fill="url(#streakFlameMid)"
+        fill={`url(#${midId})`}
       />
       <Path
         d="M27.6 29.8C29.8 32.8 32.3 35.4 31.9 39.2C31.6 42.3 29.1 44.6 26.2 44.6C23.3 44.6 21.2 42.3 21.4 39.2C21.7 35.9 24.6 33.2 27.6 29.8Z"
-        fill="url(#streakFlameCore)"
+        fill={`url(#${coreId})`}
       />
     </Svg>
   );
@@ -109,7 +120,11 @@ function StreakFlameIllustration({ size = 44 }: { size?: number }) {
 
 function FirstDictationCard({ dictatesInApp }: { dictatesInApp: boolean }) {
   return (
-    <View testID="dictation-analytics-empty" style={styles.emptyCardOuter} className="mx-4 mt-3">
+    <View
+      testID="dictation-analytics-empty"
+      style={styles.emptyCardOuter}
+      className="mx-4 mt-3 bg-secondarySystemGroupedBackground"
+    >
       <LinearGradient
         colors={EMPTY_CARD_GRADIENT}
         locations={EMPTY_CARD_LOCATIONS}
@@ -126,7 +141,10 @@ function FirstDictationCard({ dictatesInApp }: { dictatesInApp: boolean }) {
             <StreakFlameIllustration size={44} />
           </View>
           <View className="min-w-0 flex-1">
-            <Text className="text-[16px] font-bold tracking-tight text-label">
+            <Text
+              accessibilityRole="header"
+              className="text-[16px] font-bold tracking-tight text-label"
+            >
               Say your first words
             </Text>
             <Text className="mt-0.5 text-xs leading-[17px] text-secondaryLabel">
@@ -149,7 +167,7 @@ export interface DictationAnalyticsCarouselProps {
   hideEmptyState?: boolean;
 }
 
-export function DictationAnalyticsCarousel({
+export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarousel({
   transcripts,
   dictatesInApp = false,
   hideEmptyState = false,
@@ -157,22 +175,58 @@ export function DictationAnalyticsCarousel({
   const { width: windowWidth } = useWindowDimensions();
   const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [todayKey, setTodayKey] = useState(() => localDateKey(new Date()));
   const scrollRef = useRef<ScrollViewInstance>(null);
+  const activeIndexRef = useRef(0);
+  const programmaticTargetRef = useRef<number | null>(null);
 
-  const stats = useMemo(() => computeDictationStats(transcripts), [transcripts]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active') {
+        const currentKey = localDateKey(new Date());
+        setTodayKey((prev) => (prev === currentKey ? prev : currentKey));
+      }
+    });
+    return () => subscription.remove();
+  }, []);
+
+  const stats = useMemo(
+    () => computeDictationStats(transcripts, new Date()),
+    // Recompute when transcripts change or the local calendar day rolls over on foreground.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [transcripts, todayKey],
+  );
   const maxDailyWords = useMemo(
     () => Math.max(1, ...stats.last7Days.map((day) => day.words)),
     [stats.last7Days],
   );
 
+  const containerWidth = measuredWidth ?? Math.min(windowWidth, READABLE_CONTENT_MAX_WIDTH);
+  const cardWidth = Math.max(0, containerWidth - HORIZONTAL_INSET * 2);
+  const snapInterval = cardWidth + CARD_GAP;
+
+  useEffect(() => {
+    if (stats.totalDictations === 0) {
+      activeIndexRef.current = 0;
+      programmaticTargetRef.current = null;
+      setActiveIndex(0);
+      setMeasuredWidth(null);
+    }
+  }, [stats.totalDictations]);
+
+  useEffect(() => {
+    if (stats.totalDictations === 0 || snapInterval <= 0 || activeIndexRef.current === 0) return;
+    programmaticTargetRef.current = activeIndexRef.current;
+    scrollRef.current?.scrollTo({
+      x: activeIndexRef.current * snapInterval,
+      animated: false,
+    });
+  }, [snapInterval, stats.totalDictations]);
+
   if (stats.totalDictations === 0) {
     if (hideEmptyState) return null;
     return <FirstDictationCard dictatesInApp={dictatesInApp} />;
   }
-
-  const containerWidth = measuredWidth ?? Math.min(windowWidth, READABLE_CONTENT_MAX_WIDTH);
-  const cardWidth = Math.max(0, containerWidth - HORIZONTAL_INSET * 2);
-  const snapInterval = cardWidth + CARD_GAP;
 
   const handleLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
@@ -183,6 +237,31 @@ export function DictationAnalyticsCarousel({
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     if (snapInterval <= 0) return;
+    const offsetX = event.nativeEvent.contentOffset.x;
+    const target = programmaticTargetRef.current;
+    if (target !== null) {
+      if (Math.abs(offsetX - target * snapInterval) < 2) {
+        programmaticTargetRef.current = null;
+      }
+      return;
+    }
+    const nextIndex = Math.max(
+      0,
+      Math.min(SLIDE_LABELS.length - 1, Math.round(offsetX / snapInterval)),
+    );
+    if (nextIndex !== activeIndexRef.current) {
+      activeIndexRef.current = nextIndex;
+      setActiveIndex(nextIndex);
+    }
+  };
+
+  const handleScrollBeginDrag = () => {
+    programmaticTargetRef.current = null;
+  };
+
+  const handleMomentumScrollEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    programmaticTargetRef.current = null;
+    if (snapInterval <= 0) return;
     const nextIndex = Math.max(
       0,
       Math.min(
@@ -190,37 +269,49 @@ export function DictationAnalyticsCarousel({
         Math.round(event.nativeEvent.contentOffset.x / snapInterval),
       ),
     );
-    if (nextIndex !== activeIndex) {
+    if (nextIndex !== activeIndexRef.current) {
+      activeIndexRef.current = nextIndex;
       setActiveIndex(nextIndex);
     }
   };
 
   const scrollToSlide = (index: number) => {
-    if (snapInterval <= 0) return;
+    if (snapInterval <= 0 || index === activeIndexRef.current) return;
+    activeIndexRef.current = index;
+    programmaticTargetRef.current = index;
     setActiveIndex(index);
     safeHaptics('light');
     scrollRef.current?.scrollTo({ x: index * snapInterval, animated: true });
   };
 
   const cardStyle = [styles.card, { width: cardWidth }];
+  const avgWordsLabel = formatWordsAvg(stats.averageWordsPerDictation);
+  const wordsAccessibilityLabel = `Words Dictated: ${stats.totalWords.toLocaleString()} total, ${stats.wordsToday.toLocaleString()} today. Slide 1 of 3.`;
+  const streakAccessibilityLabel = `Dictation Streak: ${formatDays(stats.currentStreakDays)} current, best ${formatDays(stats.longestStreakDays)}. Slide 2 of 3.`;
+  const dictationsAccessibilityLabel = `Dictations: ${stats.totalDictations.toLocaleString()} total, ${stats.averageWordsPerDictation.toLocaleString()} ${stats.averageWordsPerDictation === 1 ? 'word' : 'words'} average, ${stats.dictationsToday.toLocaleString()} today so far. Slide 3 of 3.`;
 
   return (
-    <View testID="dictation-analytics-carousel" onLayout={handleLayout} className="mt-3">
+    <View testID="dictation-analytics-carousel" onLayout={handleLayout} className="mt-1.5">
       <ScrollView
         ref={scrollRef}
         testID="dictation-analytics-scroll"
         horizontal
         showsHorizontalScrollIndicator={false}
         decelerationRate="fast"
+        disableIntervalMomentum
+        directionalLockEnabled
         snapToInterval={snapInterval > 0 ? snapInterval : undefined}
         snapToAlignment="start"
         onScroll={handleScroll}
+        onScrollBeginDrag={handleScrollBeginDrag}
+        onMomentumScrollEnd={handleMomentumScrollEnd}
         scrollEventThrottle={16}
         contentContainerStyle={styles.scrollContent}
       >
-        {/* Slide 1: Words Dictated */}
         <View
           testID="analytics-slide-words"
+          accessible
+          accessibilityLabel={wordsAccessibilityLabel}
           style={cardStyle}
           className="flex-row items-center justify-between gap-3 bg-secondarySystemGroupedBackground p-4"
         >
@@ -231,12 +322,15 @@ export function DictationAnalyticsCarousel({
             </View>
             <Text
               testID="analytics-words-value"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
               style={styles.metricValue}
               className="mt-1.5 text-[26px] font-bold tracking-tight text-label"
             >
               {stats.totalWords.toLocaleString()}
             </Text>
-            <Text className="mt-0.5 text-xs text-secondaryLabel" numberOfLines={1}>
+            <Text className="mt-0.5 text-xs text-secondaryLabel">
               {`+${stats.wordsToday.toLocaleString()} today · last 7 days`}
             </Text>
           </View>
@@ -269,15 +363,16 @@ export function DictationAnalyticsCarousel({
           </View>
         </View>
 
-        {/* Slide 2: Dictation Streak */}
         <View
           testID="analytics-slide-streak"
+          accessible
+          accessibilityLabel={streakAccessibilityLabel}
           style={cardStyle}
           className="justify-between bg-secondarySystemGroupedBackground p-4"
         >
-          <View className="flex-row items-center justify-between gap-2">
+          <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
             <View className="flex-row items-center gap-1.5">
-              <SystemIcon name="flame.fill" mdName="Flame" size={13} color={STREAK_ACCENT} />
+              <SystemIcon name="flame.fill" mdName="Flame" size={13} color={STREAK_ICON_COLOR} />
               <Text style={styles.streakLabel} className="text-xs font-semibold">
                 Dictation Streak
               </Text>
@@ -290,13 +385,17 @@ export function DictationAnalyticsCarousel({
           <View className="mt-2 flex-row items-center justify-between gap-2">
             <Text
               testID="analytics-streak-value"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.72}
               style={styles.metricValue}
-              className="text-[26px] font-bold tracking-tight text-label"
+              className="min-w-0 flex-1 shrink text-[26px] font-bold tracking-tight text-label"
             >
               {formatDays(stats.currentStreakDays)}
             </Text>
             <View
               style={styles.streakRow}
+              className="shrink-0"
               accessibilityElementsHidden
               importantForAccessibility="no-hide-descendants"
             >
@@ -316,6 +415,7 @@ export function DictationAnalyticsCarousel({
                     />
                   </View>
                   <Text
+                    maxFontSizeMultiplier={1.2}
                     style={styles.streakDayLetter}
                     className={
                       day.isToday
@@ -331,34 +431,37 @@ export function DictationAnalyticsCarousel({
           </View>
         </View>
 
-        {/* Slide 3: Dictations */}
         <View
           testID="analytics-slide-dictations"
+          accessible
+          accessibilityLabel={dictationsAccessibilityLabel}
           style={cardStyle}
           className="flex-row items-center justify-between gap-3 bg-secondarySystemGroupedBackground p-4"
         >
           <View className="min-w-0 flex-1">
             <View className="flex-row items-center gap-1.5">
-              <SystemIcon name="mic.fill" mdName="Mic" size={13} color={DICTATIONS_ACCENT} />
+              <SystemIcon name="mic.fill" mdName="Mic" size={13} color={DICTATIONS_ICON_COLOR} />
               <Text style={styles.dictationsLabel} className="text-xs font-semibold">
                 Dictations
               </Text>
             </View>
             <Text
               testID="analytics-dictations-value"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
               style={styles.metricValue}
               className="mt-1.5 text-[26px] font-bold tracking-tight text-label"
             >
               {stats.totalDictations.toLocaleString()}
             </Text>
-            <Text className="mt-0.5 text-xs text-secondaryLabel" numberOfLines={1}>
-              {`${stats.averageWordsPerDictation.toLocaleString()} words avg`}
-            </Text>
+            <Text className="mt-0.5 text-xs text-secondaryLabel">{avgWordsLabel}</Text>
           </View>
 
-          <View style={styles.todayPill} className="items-end px-3 py-2">
+          <View style={styles.todayPill} className="shrink-0 items-end px-3 py-2">
             <Text
               testID="analytics-dictations-today"
+              numberOfLines={1}
               style={[styles.metricValue, styles.todayPillValue]}
               className="text-sm font-bold"
             >
@@ -371,8 +474,7 @@ export function DictationAnalyticsCarousel({
         </View>
       </ScrollView>
 
-      {/* Pagination Dots */}
-      <View className="mt-1.5 flex-row items-center justify-center gap-1.5">
+      <View className="flex-row items-center justify-center">
         {SLIDE_LABELS.map((label, index) => {
           const isActive = index === activeIndex;
           return (
@@ -380,18 +482,19 @@ export function DictationAnalyticsCarousel({
               key={label}
               testID={`analytics-dot-${index}`}
               onPress={() => scrollToSlide(index)}
-              hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel={`Show ${label}`}
               accessibilityState={{ selected: isActive }}
-              style={[styles.dot, isActive ? styles.dotActive : styles.dotInactive]}
-            />
+              style={styles.dotTouchTarget}
+            >
+              <View style={[styles.dot, isActive ? styles.dotActive : styles.dotInactive]} />
+            </Pressable>
           );
         })}
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   emptyCardOuter: {
@@ -399,7 +502,6 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderWidth: 1,
     borderColor: 'rgba(255, 149, 0, 0.18)',
-    backgroundColor: '#FFFFFF',
     boxShadow: '0px 2px 10px rgba(255, 138, 0, 0.08)',
   },
   emptyCardInner: {
@@ -410,7 +512,8 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: HORIZONTAL_INSET,
-    paddingVertical: 4,
+    paddingTop: 6,
+    paddingBottom: 10,
     gap: CARD_GAP,
   },
   card: {
@@ -451,7 +554,7 @@ const styles = StyleSheet.create({
     backgroundColor: BRAND,
   },
   streakLabel: {
-    color: STREAK_ACCENT,
+    color: STREAK_TEXT_COLOR,
   },
   streakRow: {
     flexDirection: 'row',
@@ -477,7 +580,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   streakDotActive: {
-    backgroundColor: STREAK_ACCENT,
+    backgroundColor: STREAK_ICON_COLOR,
   },
   streakDotInactive: {
     backgroundColor: 'rgba(60, 60, 67, 0.24)',
@@ -487,7 +590,7 @@ const styles = StyleSheet.create({
     lineHeight: 12,
   },
   dictationsLabel: {
-    color: DICTATIONS_ACCENT,
+    color: CHAT_COLORS.successForeground,
   },
   todayPill: {
     borderRadius: 12,
@@ -495,11 +598,17 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(52, 199, 89, 0.11)',
   },
   todayPillValue: {
-    color: DICTATIONS_BADGE_TEXT,
+    color: CHAT_COLORS.successForeground,
   },
   todayPillSub: {
     fontSize: 11,
     lineHeight: 14,
+  },
+  dotTouchTarget: {
+    minWidth: 28,
+    minHeight: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   dot: {
     height: 6,

@@ -167,7 +167,11 @@ const mockSafeHaptics = jest.fn();
 jest.mock('@/lib/utils', () => ({
   safeHaptics: (...args: unknown[]) => mockSafeHaptics(...args),
 }));
-jest.mock('@/config/colors', () => ({ BRAND: '#000000', iosColor: jest.fn(() => '#000000') }));
+jest.mock('@/config/colors', () => ({
+  BRAND: '#000000',
+  CHAT_COLORS: { successForeground: '#1E7A3D' },
+  iosColor: jest.fn(() => '#000000'),
+}));
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: { getItem: jest.fn(), setItem: jest.fn() },
   APP_GROUP_KEYS: {},

@@ -135,6 +135,7 @@ export default function HomeScreen() {
   const handoffReturnHostName = useHandoffStore((s) => s.returnHostName);
   const { register: registerSuperwallGate } = useSuperwallGate();
   const transcripts = useTranscriptStore((state) => state.transcripts);
+  const transcriptsPending = useTranscriptStore((state) => state.isLoaded === false);
   const deleteTranscript = useTranscriptStore((state) => state.deleteTranscript);
   const retryTranscript = useTranscriptStore((state) => state.retryTranscript);
   const activeMode = useProcessingModeStore((state) => state.activeMode);
@@ -481,7 +482,7 @@ export default function HomeScreen() {
         <DictationAnalyticsCarousel
           transcripts={transcripts}
           dictatesInApp={dictatesInApp}
-          hideEmptyState={!keyboardInstalled}
+          hideEmptyState={!keyboardInstalled || transcriptsPending}
         />
 
         {keyboardInstalled ? (

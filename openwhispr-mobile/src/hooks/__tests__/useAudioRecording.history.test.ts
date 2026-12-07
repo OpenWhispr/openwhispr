@@ -549,3 +549,33 @@ it('saves spokenDurationMs from speech analysis on completed and failed recordin
     expect.objectContaining({ spokenDurationMs: 5100 }),
   );
 });
+
+it('falls back to elapsed recording time when speech analysis returns null or zero duration', async () => {
+  const nowSpy = jest.spyOn(Date, 'now');
+  try {
+    nowSpy.mockReturnValueOnce(10_000).mockReturnValueOnce(12_750);
+    jest.mocked(analyzeSpeechActivity).mockResolvedValueOnce(null);
+    mockTranscribe.mockResolvedValueOnce(transcribed('Elapsed null VAD'));
+
+    await recordAndStop({});
+
+    expect(mockAddTranscript).toHaveBeenLastCalledWith(
+      expect.objectContaining({ spokenDurationMs: 2750 }),
+    );
+
+    nowSpy.mockReturnValueOnce(20_000).mockReturnValueOnce(24_100);
+    jest.mocked(analyzeSpeechActivity).mockResolvedValueOnce({
+      noSpeechLikely: false,
+      durationMs: 0,
+    } as Awaited<ReturnType<typeof analyzeSpeechActivity>>);
+    mockTranscribe.mockResolvedValueOnce(transcribed('Elapsed zero VAD'));
+
+    await recordAndStop({});
+
+    expect(mockAddTranscript).toHaveBeenLastCalledWith(
+      expect.objectContaining({ spokenDurationMs: 4100 }),
+    );
+  } finally {
+    nowSpy.mockRestore();
+  }
+});

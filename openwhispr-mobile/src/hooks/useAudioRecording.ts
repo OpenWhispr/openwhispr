@@ -220,6 +220,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
 
       // Release any stale state from a previous recording attempt.
       if (recorder.isRecording) {
+        recordingStartedAtRef.current = null;
         try {
           await recorder.stop();
         } catch {}
@@ -265,10 +266,10 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         recordingStartedAtRef.current !== null
           ? Date.now() - recordingStartedAtRef.current
           : undefined;
-      recordingStartedAtRef.current = null;
       stoppingRef.current = true;
       try {
         await recorder.stop();
+        recordingStartedAtRef.current = null;
         openRef.current = false;
       } finally {
         stoppingRef.current = false;
@@ -308,7 +309,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       if (speechAnalysis?.noSpeechLikely) {
         throw createNoSpeechError();
       }
-      const spokenDurationMs = normalizeSpokenDurationMs(speechAnalysis?.durationMs ?? elapsedMs);
+      const spokenDurationMs =
+        normalizeSpokenDurationMs(speechAnalysis?.durationMs) ??
+        normalizeSpokenDurationMs(elapsedMs);
       const clientTranscriptionId = `recording-${randomUUID()}`;
 
       const retained = await retainRecording(uri, spokenDurationMs);

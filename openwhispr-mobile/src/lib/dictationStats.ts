@@ -1,8 +1,11 @@
+import { localDateKey } from '@/lib/groupByDay';
 import { countSpokenWords } from '@/lib/wordCount';
 import type { Transcript } from '@/types';
 
 const DAY_MS = 86_400_000;
 const WEEKDAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
+// Han, Hiragana, and Katakana have no spaces between words; Hangul is space-delimited like Latin.
+const CJK_UNSPACED_CHAR_PATTERN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
 
 export interface DictationDayBucket {
   /** Local calendar day as `YYYY-MM-DD`. */
@@ -31,13 +34,6 @@ export function normalizeSpokenDurationMs(value: number | null | undefined): num
   return Math.round(value);
 }
 
-function localDateKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 function dayNumber(key: string): number {
   return Math.floor(Date.parse(`${key}T00:00:00Z`) / DAY_MS);
 }
@@ -46,34 +42,50 @@ function calculateStreaks(
   activeDays: readonly string[],
   todayKey: string,
 ): { currentStreakDays: number; longestStreakDays: number } {
-  const days = [...new Set(activeDays)].sort();
-  if (days.length === 0) return { currentStreakDays: 0, longestStreakDays: 0 };
+  const todayDayNum = dayNumber(todayKey);
+  const dayNums = [...new Set(activeDays)]
+    .sort()
+    .map(dayNumber)
+    .filter((value) => Number.isFinite(value));
+  if (dayNums.length === 0 || !Number.isFinite(todayDayNum)) {
+    return { currentStreakDays: 0, longestStreakDays: 0 };
+  }
 
   let run = 1;
   let longestStreakDays = 1;
-  for (let index = 1; index < days.length; index += 1) {
-    run = dayNumber(days[index]) - dayNumber(days[index - 1]) === 1 ? run + 1 : 1;
+  for (let index = 1; index < dayNums.length; index += 1) {
+    run = dayNums[index] - dayNums[index - 1] === 1 ? run + 1 : 1;
     longestStreakDays = Math.max(longestStreakDays, run);
   }
 
-  if (dayNumber(todayKey) - dayNumber(days[days.length - 1]) > 1) {
+  if (todayDayNum - dayNums[dayNums.length - 1] > 1) {
     return { currentStreakDays: 0, longestStreakDays };
   }
 
   let currentStreakDays = 1;
-  for (let index = days.length - 1; index > 0; index -= 1) {
-    if (dayNumber(days[index]) - dayNumber(days[index - 1]) !== 1) break;
+  for (let index = dayNums.length - 1; index > 0; index -= 1) {
+    if (dayNums[index] - dayNums[index - 1] !== 1) break;
     currentStreakDays += 1;
   }
   return { currentStreakDays, longestStreakDays };
 }
 
+function countWordsWithoutSegmenter(text: string): number {
+  const cjkChars = text.match(CJK_UNSPACED_CHAR_PATTERN)?.length ?? 0;
+  const remainder = text.replace(CJK_UNSPACED_CHAR_PATTERN, ' ').trim();
+  const spacedWords = remainder ? remainder.split(/\s+/).length : 0;
+  return cjkChars + spacedWords;
+}
+
 function countTranscriptWords(transcript: Transcript): number {
-  const source = (transcript.originalText || transcript.text).trim();
+  const original =
+    typeof transcript.originalText === 'string' ? transcript.originalText.trim() : '';
+  const fallback = typeof transcript.text === 'string' ? transcript.text.trim() : '';
+  const source = original || fallback;
   if (!source) return 0;
-  // countSpokenWords returns null for CJK on Hermes (no Intl.Segmenter); fall back to whitespace
-  // tokens so the local counter still reflects activity instead of showing 0.
-  return countSpokenWords(source) ?? source.split(/\s+/).length;
+  // countSpokenWords returns null for CJK on Hermes (no Intl.Segmenter); fall back to counting
+  // unspaced CJK characters alongside whitespace-delimited tokens so Chinese/Japanese don't collapse to 1.
+  return countSpokenWords(source) ?? countWordsWithoutSegmenter(source);
 }
 
 /**
@@ -85,7 +97,6 @@ export function computeDictationStats(
   now: Date = new Date(),
 ): DictationStats {
   const todayKey = localDateKey(now);
-  const todayDayNum = dayNumber(todayKey);
   const daily = new Map<string, { words: number; dictations: number }>();
 
   let totalWords = 0;
@@ -96,8 +107,18 @@ export function computeDictationStats(
     const words = countTranscriptWords(transcript);
     if (words === 0) continue;
 
-    const rawKey = localDateKey(new Date(transcript.createdAt));
-    const key = dayNumber(rawKey) > todayDayNum ? todayKey : rawKey;
+    totalWords += words;
+    totalDictations += 1;
+
+    if (typeof transcript.createdAt !== 'number' || !Number.isFinite(transcript.createdAt)) {
+      continue;
+    }
+    const createdDate = new Date(transcript.createdAt);
+    const year = createdDate.getFullYear();
+    if (!Number.isFinite(year) || year < 1970) continue;
+
+    const rawKey = localDateKey(createdDate);
+    const key = rawKey > todayKey ? todayKey : rawKey;
     const existing = daily.get(key);
     if (existing) {
       existing.words += words;
@@ -105,8 +126,6 @@ export function computeDictationStats(
     } else {
       daily.set(key, { words, dictations: 1 });
     }
-    totalWords += words;
-    totalDictations += 1;
   }
 
   const todayBucket = daily.get(todayKey);
@@ -114,7 +133,8 @@ export function computeDictationStats(
 
   const last7Days: DictationDayBucket[] = [];
   for (let offset = 6; offset >= 0; offset -= 1) {
-    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
+    // Local noon avoids DST midnight transitions shifting calendar dates.
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset, 12);
     const key = localDateKey(date);
     const bucket = daily.get(key);
     last7Days.push({

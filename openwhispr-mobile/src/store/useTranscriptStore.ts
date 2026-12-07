@@ -22,6 +22,7 @@ import { useHandoffStore } from '@/store/useHandoffStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { snapshotTextInference, snapshotTranscriptionJob } from '@/lib/inferenceRouting';
 import { logTranscriptionCompleted } from '@/lib/appsflyer';
+import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
 import { getErrorMessage } from '@/lib/utils';
 import type { KeyboardTone, Transcript, TranscriptionProvider } from '../types';
 import { StorageService } from '../services/storage/StorageService';
@@ -284,9 +285,12 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       await ensureLoaded();
       const id = transcript.id ?? createTranscriptId();
       const now = Date.now();
+      const spokenDurationMs = normalizeSpokenDurationMs(transcript.spokenDurationMs);
+      const { spokenDurationMs: _rawSpokenDurationMs, ...rest } = transcript;
       const newTranscript: Transcript = {
-        ...transcript,
+        ...rest,
         id,
+        ...(spokenDurationMs !== undefined ? { spokenDurationMs } : {}),
         // A completed transcript is never retried, so it has no use for its audio.
         audioUrl: undefined,
         status: 'completed',
@@ -347,6 +351,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
             });
         if (options?.mayWrite && !options.mayWrite()) return;
 
+        const failedSpokenDurationMs = normalizeSpokenDurationMs(transcript.spokenDurationMs);
         const failedTranscript: Transcript = {
           id,
           text: '',
@@ -356,8 +361,8 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           audioFileName: transcript.audioFileName,
           audioMimeType: transcript.audioMimeType,
           duration: transcript.duration,
-          ...(transcript.spokenDurationMs !== undefined
-            ? { spokenDurationMs: transcript.spokenDurationMs }
+          ...(failedSpokenDurationMs !== undefined
+            ? { spokenDurationMs: failedSpokenDurationMs }
             : {}),
           provider: transcript.provider,
           ...(transcript.localOnly ? { localOnly: true } : {}),
@@ -442,6 +447,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
       let audioUri = current.audioUrl;
       let fileName = current.audioFileName;
       let mimeType = current.audioMimeType;
+      let transcodedDurationMs: number | undefined;
 
       set({ isLoading: true, error: null });
       retainActiveRetryAudio(current.audioUrl);
@@ -451,6 +457,7 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
           audioUri = transcoded.uri;
           fileName = `${id}-retry.wav`;
           mimeType = 'audio/wav';
+          transcodedDurationMs = normalizeSpokenDurationMs(transcoded.durationMs);
           tempUris.push(transcoded.uri);
         }
 
@@ -483,11 +490,19 @@ export const useTranscriptStore = create<TranscriptState>((set, get) => {
               : undefined,
         });
 
+        const spokenDurationMs =
+          scope === 'dictation'
+            ? (normalizeSpokenDurationMs(current.spokenDurationMs) ??
+              transcodedDurationMs ??
+              normalizeSpokenDurationMs(current.duration ? current.duration * 1000 : undefined))
+            : normalizeSpokenDurationMs(current.spokenDurationMs);
+
         const updated: Transcript = {
           ...current,
           text: processed.text,
           originalText: processed.originalText,
           duration: processed.transcription.duration,
+          ...(spokenDurationMs !== undefined ? { spokenDurationMs } : {}),
           provider: processed.transcription.provider,
           inferenceRoute: processed.transcription.inferenceRoute,
           cleanupRoute: processed.transcription.cleanupRoute,

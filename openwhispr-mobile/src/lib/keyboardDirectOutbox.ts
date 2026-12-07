@@ -215,9 +215,9 @@ export async function drainKeyboardDirectOutbox(
       result.dropped += 1;
       continue;
     }
-    const failedSpokenDurationMs = normalizeSpokenDurationMs(
-      record.durationMs ?? (audio.duration ? audio.duration * 1000 : undefined),
-    );
+    const failedSpokenDurationMs =
+      normalizeSpokenDurationMs(record.durationMs) ??
+      normalizeSpokenDurationMs(audio.duration ? audio.duration * 1000 : undefined);
     await deps.addFailedTranscript(
       {
         id: record.jobId,

@@ -338,7 +338,7 @@ describe('drainKeyboardDirectOutbox', () => {
       'job-1.pcm': 'x'.repeat(64000),
     });
     await drainKeyboardDirectOutbox(h.deps);
-    expect(h.failed).toEqual([expect.objectContaining({ duration: 2 })]);
+    expect(h.failed).toEqual([expect.objectContaining({ duration: 2, spokenDurationMs: 2000 })]);
   });
 
   it('leaves a recent pending dictation to the keyboard', async () => {

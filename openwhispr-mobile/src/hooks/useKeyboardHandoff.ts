@@ -1039,7 +1039,11 @@ export function useKeyboardHandoff(
           const speechAnalysis = await analyzeSpeechActivity(fileUri, 'keyboard');
           markTiming('vad_done');
           if (speechAnalysis) {
-            spokenDurationMs ??= normalizeSpokenDurationMs(speechAnalysis.durationMs);
+            // Prefer exact audio-frame length from VAD over wall-clock recordingDurationMs.
+            const analyzedDurationMs = normalizeSpokenDurationMs(speechAnalysis.durationMs);
+            if (analyzedDurationMs !== undefined) {
+              spokenDurationMs = analyzedDurationMs;
+            }
             Object.entries(serializeSpeechActivityMetrics(speechAnalysis)).forEach(
               ([key, value]) => {
                 writeTimingMetric(key, value);

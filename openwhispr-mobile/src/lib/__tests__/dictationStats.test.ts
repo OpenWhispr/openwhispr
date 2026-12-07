@@ -1,4 +1,5 @@
 import { computeDictationStats, normalizeSpokenDurationMs } from '@/lib/dictationStats';
+import * as wordCountModule from '@/lib/wordCount';
 import type { Transcript } from '@/types';
 
 const NOW = new Date(2026, 11, 7, 11, 0, 0); // Mon Dec 7, 2026 11:00 local
@@ -79,17 +80,24 @@ describe('computeDictationStats', () => {
     expect(stats.longestStreakDays).toBe(1);
   });
 
-  it('prefers originalText when present so cleanup rewrites do not inflate or erase spoken words', () => {
+  it('prefers originalText when non-blank and falls back to text when originalText is whitespace-only', () => {
     const stats = computeDictationStats(
       [
         makeTranscript({
           originalText: 'send it to my email',
           text: 'Send it to a@b.co.',
         }),
+        makeTranscript({
+          originalText: '   ',
+          text: 'valid cleaned text',
+        }),
+        // Corrupt stored row missing text should be safely skipped rather than throwing.
+        makeTranscript({ text: undefined as unknown as string, originalText: undefined }),
       ],
       NOW,
     );
-    expect(stats.totalWords).toBe(5);
+    expect(stats.totalWords).toBe(8);
+    expect(stats.totalDictations).toBe(2);
   });
 
   it('keeps current streak alive when the latest dictation was yesterday', () => {
@@ -134,6 +142,23 @@ describe('computeDictationStats', () => {
     expect(stats.longestStreakDays).toBe(4);
   });
 
+  it('ignores invalid or pre-epoch createdAt values without corrupting streaks', () => {
+    const stats = computeDictationStats(
+      [
+        makeTranscript({ text: 'one two', createdAt: daysAgo(0) }),
+        makeTranscript({ text: 'three four', createdAt: daysAgo(1) }),
+        makeTranscript({ text: 'five', createdAt: Number.NaN }),
+        makeTranscript({ text: 'six', createdAt: Date.UTC(999, 0, 1) }),
+      ],
+      NOW,
+    );
+
+    expect(stats.currentStreakDays).toBe(2);
+    expect(stats.longestStreakDays).toBe(2);
+    expect(stats.totalWords).toBe(6);
+    expect(stats.totalDictations).toBe(4);
+  });
+
   it('aggregates multiple dictations on the same day into daily sparkline totals', () => {
     const stats = computeDictationStats(
       [
@@ -166,5 +191,19 @@ describe('computeDictationStats', () => {
 
     expect(stats.wordsToday).toBe(2);
     expect(stats.currentStreakDays).toBe(2);
+  });
+
+  it('counts unspaced CJK characters alongside Latin words when Hermes lacks Intl.Segmenter', () => {
+    const spy = jest.spyOn(wordCountModule, 'countSpokenWords').mockReturnValue(null);
+    try {
+      const stats = computeDictationStats(
+        [makeTranscript({ text: '今日はいい天気ですね OpenWhispr' })],
+        NOW,
+      );
+      // 10 Japanese characters + 1 Latin word
+      expect(stats.totalWords).toBe(11);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
