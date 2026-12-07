@@ -1059,7 +1059,12 @@ function createFakeCloud(config = {}) {
       if (input.deleted_at) row.deleted_at = toIso(input.deleted_at);
       return structuredClone(row);
     },
-    seedTranscription: (input) => structuredClone(insertRow(transcriptionCollection, input)),
+    // An explicit null client id seeds a row as uploads and older clients leave it.
+    seedTranscription: (input) => {
+      const row = insertRow(transcriptionCollection, input);
+      if (input.client_transcription_id === null) row.client_transcription_id = null;
+      return structuredClone(row);
+    },
     deleteTranscription: (id) => structuredClone(tombstone(transcriptionCollection, id)),
     deleteConversation: (id) => structuredClone(tombstone(conversationCollection, id)),
     deleteNote: (id) => structuredClone(tombstone(noteCollection, id)),

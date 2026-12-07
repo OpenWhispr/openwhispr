@@ -30,13 +30,23 @@ export function useMainProcessNotifications({
 
     // Main's translated reason names the hotkey, which matters when several slots
     // restore at startup.
-    const unsubscribeFailed = window.electronAPI?.onHotkeyRegistrationFailed?.((data) => {
+    const showHotkeyFailure = (data: { error: string }) => {
       toast({
         title: t("app.toasts.hotkeyUnavailable.title"),
         description: data?.error || t("app.toasts.hotkeyUnavailable.description"),
         duration: 10000,
       });
+    };
+    const unsubscribeFailed = window.electronAPI?.onHotkeyRegistrationFailed?.(showHotkeyFailure);
+    // evdev can reject several restored shortcuts before this window mounts.
+    const takeLinuxRefusals = async () => {
+      const refusals = await window.electronAPI?.takeLinuxHotkeyRefusals?.();
+      refusals?.forEach(showHotkeyFailure);
+    };
+    const unsubscribeLinuxRefusals = window.electronAPI?.onLinuxHotkeyUnrecognized?.(() => {
+      void takeLinuxRefusals();
     });
+    void takeLinuxRefusals();
 
     // Recorded when the helper was blocked and dictation switched to a Tap
     // shortcut, often before this window listens, so it is taken from main on
@@ -116,6 +126,7 @@ export function useMainProcessNotifications({
     return () => {
       unsubscribeFallback?.();
       unsubscribeFailed?.();
+      unsubscribeLinuxRefusals?.();
       unsubscribeListenerBlocked?.();
       unsubscribeCudaFallback?.();
       unsubscribeGpuFallback?.();

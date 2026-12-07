@@ -5,7 +5,7 @@ import type {
 } from "./enterpriseAudio";
 import type { InferenceScope } from "../config/inferenceScopes";
 
-export type ManagedEnterpriseProvider = "bedrock" | "azure" | "openai-compatible";
+export type ManagedEnterpriseProvider = "bedrock" | "azure" | "openai-compatible" | "anthropic";
 export type ManagedEnterpriseProviderMode = "disabled" | "managed_default" | "managed_required";
 export type EnterpriseSetupMode = "auto" | "managed" | "manual";
 
@@ -52,7 +52,7 @@ export interface ManagedEnterpriseConfig {
     issuer: string;
     jwksUri: string;
     subject: string;
-    audiences: Record<ManagedEnterpriseProvider, string>;
+    audiences: Record<"bedrock" | "azure", string>;
   };
   providers: ManagedEnterpriseProviderRecord[];
   audioContractVersion?: 1;

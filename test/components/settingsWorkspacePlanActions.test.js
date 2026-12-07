@@ -41,6 +41,7 @@ const ICONS = [
   "ShieldCheck",
   "Sliders",
   "Mail",
+  "Video",
 ];
 
 async function setup(t) {
@@ -607,19 +608,27 @@ test("the yearly switch sits in the Plans header and picks the yearly or monthly
   );
 });
 
-test("no card advertises meeting hours, in English or German", async (t) => {
+test("Pro states its 20 cloud meeting hours and Business unlimited meetings, the only hour figure", async (t) => {
   const { container, propsFor, signedOut, render } = await setup(t);
+  const proHours = "settingsPage.billing.plans.pro.features.meetingHours";
+  const businessMeetings = "settingsPage.billing.plans.business.features.unlimitedMeetings";
   for (const props of [propsFor([]), propsFor([], signedOut), propsFor([enterprise()])]) {
     await render(props);
     const texts = renderedTexts(container);
     assert.ok(texts.length > 10, "the grid rendered its text");
     for (const key of texts) {
-      const english = resolve(en, key);
-      assert.equal(typeof english, "string", `${key} is an English string key`);
-      assert.doesNotMatch(english, /hour/i, `${key} mentions hours`);
-      assert.doesNotMatch(String(resolve(de, key)), /stunde/i, `${key} mentions Stunden`);
+      assert.equal(typeof resolve(en, key), "string", `${key} is an English string key`);
     }
+    assert.deepEqual(
+      texts.filter((key) => /hour/i.test(resolve(en, key))),
+      [proHours],
+      "only Pro states an hour figure"
+    );
+    assert.equal(card(container, "pro").textContent.includes(proHours), true);
+    assert.equal(card(container, "business").textContent.includes(businessMeetings), true);
   }
+  assert.equal(resolve(en, proHours), "20 cloud meeting hours a month");
+  assert.match(resolve(de, proHours), /20 Stunden/);
 });
 
 const workspaceGridProps = (overrides = {}) => ({

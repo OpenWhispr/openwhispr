@@ -1,11 +1,16 @@
+import { requestSignal, requestCancelledError } from "../requestCancellation";
 import type { InferenceProvider } from "./types";
 import {
   getOpenAiApiConfig,
+  getCloudModel,
   isEnterpriseProvider,
-  type EnterpriseProvider as EnterpriseProviderId,
+  type EnterpriseTextProvider,
 } from "../../../models/ModelRegistry";
 import { getSettings } from "../../../stores/settingsStore";
-import { getEnterpriseCallSettings } from "../enterpriseSettings";
+import {
+  getEnterpriseCallSettings,
+  waitForEnterpriseSecretPublication,
+} from "../enterpriseSettings";
 import { wrapCleanupTranscript } from "../../../config/prompts";
 import { getLlmRequestTimeoutSeconds } from "../../../helpers/llmRequestTimeout.js";
 import logger from "../../../utils/logger";
@@ -18,32 +23,44 @@ export const enterpriseProvider: InferenceProvider = {
     }
 
     const provider = config.provider || getSettings().cleanupProvider;
-    if (!isEnterpriseProvider(provider)) {
+    if (provider !== "anthropic" && !isEnterpriseProvider(provider)) {
       throw new Error(`Unsupported enterprise provider: ${provider}`);
     }
-    const enterpriseId = provider as EnterpriseProviderId;
+    const enterpriseId = provider as EnterpriseTextProvider;
 
     logger.logReasoning("ENTERPRISE_START", { provider: enterpriseId, model, agentName });
 
     const systemPrompt = config.systemPrompt || ctx.getSystemPrompt(agentName, config);
     const userContent = config.systemPrompt ? text : wrapCleanupTranscript(text);
-    const { supportsTemperature } = getOpenAiApiConfig(model);
+    const supportsTemperature =
+      provider === "anthropic"
+        ? getCloudModel(model, "anthropic")?.supportsTemperature === true
+        : getOpenAiApiConfig(model).supportsTemperature;
+
+    const callSettings = getEnterpriseCallSettings(
+      enterpriseId,
+      config.inferenceScope || "dictationCleanup"
+    );
+    await waitForEnterpriseSecretPublication(enterpriseId, callSettings);
 
     const startTime = Date.now();
-    const result = await window.electronAPI.processEnterpriseReasoning(
-      userContent,
-      model,
-      agentName,
-      {
+    const signal = requestSignal(config.requestId);
+    if (signal?.aborted) throw requestCancelledError();
+    const cancel = (): void => window.electronAPI.cancelEnterpriseReasoning?.(config.requestId);
+    signal?.addEventListener("abort", cancel, { once: true });
+    let result;
+    try {
+      result = await window.electronAPI.processEnterpriseReasoning(userContent, model, agentName, {
         ...config,
         systemPrompt,
         provider: enterpriseId,
         supportsTemperature,
         timeoutMs: getLlmRequestTimeoutSeconds({ scope: config.inferenceScope }) * 1000,
-        ...getEnterpriseCallSettings(enterpriseId, config.inferenceScope || "dictationCleanup"),
-      }
-    );
-
+        ...callSettings,
+      });
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
     const processingTimeMs = Date.now() - startTime;
 
     if (!result.success) {
@@ -54,6 +71,7 @@ export const enterpriseProvider: InferenceProvider = {
         error: result.error,
       });
       const enhanced = new Error(result.error || `${enterpriseId} reasoning failed`) as Error & {
+        code?: string;
         messageKey?: string;
         messageParams?: Record<string, string | number>;
         action?: string;
@@ -67,6 +85,7 @@ export const enterpriseProvider: InferenceProvider = {
           underlyingError?: string;
         };
       };
+      if (result.code) enhanced.code = result.code;
       enhanced.messageKey = result.messageKey;
       enhanced.messageParams = result.messageParams;
       enhanced.action = result.action;

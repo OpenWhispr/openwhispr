@@ -23,7 +23,7 @@ test("the leaderboard paints a kept board first and never keeps one a gate refus
         load.indexOf("LeaderboardService.getLeaderboard("),
     "a fresh kept board settles the spinner of the load it retired"
   );
-  assert.ok(load.includes("cacheLeaderboard(accountId, responseRequestKey, nextLeaderboard)"));
+  assert.ok(load.includes("cacheLeaderboard(accountId, responseRequestKey, response)"));
   assert.ok(
     section.includes(
       "clearCachedLeaderboards({ revalidate: false });\n                  void load();"

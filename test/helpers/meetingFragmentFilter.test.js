@@ -17,6 +17,7 @@ const {
 } = require("../../src/helpers/meetingFragmentFilter");
 const { pickIdentificationForPoint } = require("../../src/helpers/speakerRangeMatch");
 const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk");
+const { createMeetingUsageMeter } = require("../../src/helpers/meetingUsageMeter");
 
 test("a short fragment in a script the meeting language doesn't use is dropped", () => {
   for (const fragment of ["어.", "Да.", "うん。", "是啊。", "음."]) {
@@ -75,7 +76,16 @@ test("the meeting language wins, and spoken languages stand in for auto", () => 
   assert.deepEqual(fragmentFilterLanguages({ spokenLanguages: ["en", "ru"] }), ["en", "ru"]);
   assert.deepEqual(fragmentFilterLanguages({ language: "auto", spokenLanguages: ["de"] }), ["de"]);
   assert.deepEqual(fragmentFilterLanguages({}), []);
+  // Sarvam on auto keeps a short Indian-language reply even for an English speaker.
+  const sarvam = { provider: "sarvam-realtime", language: "auto", spokenLanguages: ["en"] };
+  assert.equal(isWrongScriptFragment("हाँ", fragmentFilterLanguages(sarvam)), false);
+  assert.deepEqual(fragmentFilterLanguages({ ...sarvam, language: "hi" }), ["hi"]);
   assert.deepEqual(fragmentFilterLanguages(null), []);
+});
+
+test("an unsupported Sarvam language uses auto detection for short replies", () => {
+  const options = { provider: "sarvam-realtime", language: "fr", spokenLanguages: ["en"] };
+  assert.equal(isWrongScriptFragment("हाँ", fragmentFilterLanguages(options)), false);
 });
 
 // Runs the real streaming final handler from ipcHandlers.js with its
@@ -102,6 +112,7 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
   const noSuppression = { suppress: false, reason: null };
   const context = {
     DeepgramStreaming,
+    createMeetingUsageMeter,
     _meetingMicStreaming: streams.mic,
     _meetingSystemStreaming: streams.system,
     windowManager: { controlPanelWindow: win },
@@ -119,6 +130,10 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     hasRiskyMicDuplicateProfile: () => false,
     removePendingMicFinalsFor: () => [],
     removeRacingMicEntriesFor: () => [],
+    cancelMeetingReconnect: null,
+    meetingReconnectPromise: null,
+    meetingTranscriptIncomplete: false,
+    drainingMeetingStreams: new Map(),
     clearMeetingSystemAudioSilenceTimer() {},
     stopMeetingSystemAudioWatchdog() {},
     flushPendingMeetingMicChunks() {},
@@ -139,6 +154,7 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
       "const attachMeetingStreamingHandlers = ",
       "const resetMeetingReconnectAudio = "
     )}
+    ${sliceBetween("const stopMeetingReconnect = ", "const resetMeetingStreamingState = ")}
     ${sliceBetween("const disconnectMeetingStreaming = ", "const clearMeetingSystemAudioSilenceTimer = ")}
     ${sliceBetween("const stopMeetingTranscription = ", "const meetingTranscriptionLifecycle = ")}
     this.attach = attachMeetingStreamingHandlers;

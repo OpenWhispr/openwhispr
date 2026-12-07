@@ -5,6 +5,7 @@ const CortiStreaming = require("./cortiStreaming");
 const ElevenLabsStreaming = require("./elevenLabsStreaming");
 const { TinfoilRealtimeStreaming } = require("./tinfoilRealtimeStreaming");
 const { ZoomScribeStreaming } = require("./zoomScribeStreaming");
+const { SarvamMeetingStreaming } = require("./sarvamRealtimeStreaming");
 const { SAVED_KEY_PROVIDERS } = require("./productPolicy");
 
 const STREAMING_CLIENT_BY_PROVIDER = {
@@ -16,6 +17,7 @@ const STREAMING_CLIENT_BY_PROVIDER = {
   "elevenlabs-realtime": ElevenLabsStreaming,
   "tinfoil-realtime": TinfoilRealtimeStreaming,
   "zoom-realtime": ZoomScribeStreaming,
+  "sarvam-realtime": SarvamMeetingStreaming,
 };
 
 // Derived from the registry so an allowed provider can never lack a client
@@ -36,6 +38,7 @@ const getMeetingConnectionKey = (options = {}, credentialGeneration = null) =>
     model: options.model,
     language: options.language,
     mode: options.mode,
+    sarvamMode: options.sarvamMode,
     environment: options.environment,
     tenant: options.tenant,
     keyterms: options.keyterms,

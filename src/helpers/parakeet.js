@@ -1,3 +1,4 @@
+const { canLaunchSpeechDecoder } = require("../utils/serverUtils");
 const {
   runLocalModelOperation,
   isLocalModelPolicyRefusal,
@@ -9,7 +10,9 @@ const fs = require("fs");
 const fsPromises = require("fs").promises;
 const path = require("path");
 const debugLogger = require("./debugLogger");
+const { listSpeechModelInventory } = require("./localTranscriptionModels");
 const { runSystemTar } = require("./systemTar");
+const { removeExtractDir, resetExtractDir } = require("./extractDirReset");
 const {
   downloadFile,
   verifyFileSha256,
@@ -22,12 +25,19 @@ const {
 const { validateModelArchive, extractModelArchive } = require("./modelArchiveIntegrity");
 const ParakeetServerManager = require("./parakeetServer");
 const {
+  isAppleSiliconMac,
+  getCoreMlModelSpec,
+  getCoreMlModelDir,
+} = require("./parakeetCoreMlCatalog");
+const { downloadCoreMlModel } = require("./parakeetCoreMlDownloader");
+const {
   rememberInstalledModel,
   forgetInstalledModels,
   pruneInstalledModels,
 } = require("./installedModels");
-const { getModelsDirForService } = require("./modelDirUtils");
+const { getModelsDirForService, isModelFileReadable } = require("./modelDirUtils");
 const { assertParakeetSupported, getParakeetCapability } = require("./parakeetCapability");
+const { parakeetDownloadSpace } = require("../models/parakeetDownload.ts");
 
 const {
   registryData: modelRegistryData,
@@ -36,8 +46,11 @@ const {
 const {
   getModelRuntime,
   getRequiredModelFiles,
+  getModelType,
   isSherpaLocalProvider,
 } = require("./parakeetModelInfo");
+const { installBundle, discardStaging, stagedBytes } = require("./qwen3AsrBundle");
+const cohereOnnxBundle = require("./cohereOnnxBundle");
 
 // Room a download reserves: the archive plus its unpacked model while both exist.
 const PARAKEET_DISK_SPACE_FACTOR = 2.5;
@@ -88,16 +101,42 @@ class ParakeetManager {
   }
 
   isModelDownloaded(modelName) {
-    return this.serverManager.isModelDownloaded(modelName);
+    this.validateModelName(modelName);
+    return this.serverManager.isModelDownloaded(modelName, isModelFileReadable);
+  }
+
+  _getDirectorySize(dirPath) {
+    let total = 0;
+    try {
+      for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+        const full = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) total += this._getDirectorySize(full);
+        else if (entry.isFile()) total += fs.statSync(full).size;
+      }
+    } catch {}
+    return total;
   }
 
   // Cohere models keep their weights in encoder.int8.onnx.data; transducers in
-  // encoder.int8.onnx. Used as the reported on-disk size of a model.
+  // encoder.int8.onnx; Apple Silicon CoreML bundles live in coreml/.
   _getModelWeightsSize(modelDir) {
+    const name = path.basename(modelDir);
+    const modelType = getModelType(name);
+    if (modelType === "qwen3-asr" || modelType === "cohere-transcribe-v2") {
+      return getRequiredModelFiles(name).reduce(
+        (bytes, file) =>
+          bytes + (fs.statSync(path.join(modelDir, file), { throwIfNoEntry: false })?.size || 0),
+        0
+      );
+    }
     for (const file of ["encoder.int8.onnx.data", "encoder.int8.onnx"]) {
       try {
         return fs.statSync(path.join(modelDir, file)).size;
       } catch {}
+    }
+    const coreMlDir = getCoreMlModelDir(modelDir);
+    if (fs.existsSync(coreMlDir)) {
+      return this._getDirectorySize(coreMlDir);
     }
     return 0;
   }
@@ -111,7 +150,7 @@ class ParakeetManager {
       isSherpaLocalProvider(localTranscriptionProvider) &&
       parakeetModel &&
       getRunnableSpeechModel("parakeetModels", parakeetModel) &&
-      this.serverManager.isAvailable(getModelRuntime(parakeetModel))
+      this.serverManager.isAvailable(getModelRuntime(parakeetModel), parakeetModel)
     ) {
       if (this.serverManager.isModelDownloaded(parakeetModel)) {
         debugLogger.info("Pre-warming parakeet server", { model: parakeetModel });
@@ -186,11 +225,16 @@ class ParakeetManager {
   }
 
   async logDependencyStatus() {
+    const coreMlPath = this.serverManager?.coreMlServer?.getBinaryPath() || null;
     const status = {
       sherpaOnnx: {
         available: this.serverManager.hasAnyWsBinary(),
         path:
           this.serverManager.getBinaryPath("offline") || this.serverManager.getBinaryPath("online"),
+      },
+      coreMl: {
+        available: Boolean(coreMlPath),
+        path: coreMlPath,
       },
       models: [],
     };
@@ -219,9 +263,10 @@ class ParakeetManager {
     debugLogger.info(`[Parakeet] Models: ${modelsStatus}`);
   }
 
-  async checkInstallation() {
-    const binaryPath =
-      this.serverManager.getBinaryPath("offline") || this.serverManager.getBinaryPath("online");
+  async checkInstallation(verifyRuntime) {
+    const offlinePath = this.serverManager.getBinaryPath("offline");
+    const onlinePath = this.serverManager.getBinaryPath("online");
+    const binaryPath = offlinePath || onlinePath;
     const capability = getParakeetCapability();
 
     if (!capability.supported) {
@@ -236,7 +281,19 @@ class ParakeetManager {
       return { installed: false, working: false, supported: true };
     }
 
-    return { installed: true, working: true, supported: true, path: binaryPath };
+    const runtimes = { offline: Boolean(offlinePath), online: Boolean(onlinePath) };
+    if (verifyRuntime === "offline" || verifyRuntime === "online") {
+      runtimes[verifyRuntime] = await canLaunchSpeechDecoder(
+        verifyRuntime === "offline" ? offlinePath : onlinePath
+      );
+    }
+    return {
+      installed: true,
+      working: runtimes.offline || runtimes.online,
+      supported: true,
+      runtimes,
+      path: binaryPath,
+    };
   }
 
   async startServer(modelName, language) {
@@ -326,7 +383,7 @@ class ParakeetManager {
     assertParakeetSupported();
     // An unknown model has no engine metadata; guessing one could run the wrong decoder.
     this.validateModelName(model);
-    const serverAvailable = this.serverManager.isAvailable(getModelRuntime(model));
+    const serverAvailable = this.serverManager.isAvailable(getModelRuntime(model), model);
 
     debugLogger.logSTTPipeline("transcribeLocalParakeet - start", {
       options,
@@ -337,7 +394,9 @@ class ParakeetManager {
 
     if (!serverAvailable) {
       throw new Error(
-        "sherpa-onnx binary not found. Please ensure the app is installed correctly."
+        getModelType(model) === "cohere-transcribe-v2"
+          ? "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture."
+          : "sherpa-onnx binary not found. Please ensure the app is installed correctly."
       );
     }
 
@@ -431,13 +490,33 @@ class ParakeetManager {
     const modelPath = this.getModelPath(modelName);
     const modelsDir = this.getModelsDir();
 
-    if (this.serverManager.isModelDownloaded(modelName)) {
+    if (this.serverManager.isModelDownloaded(modelName, isModelFileReadable)) {
       rememberInstalledModel("parakeetModels", "", modelName);
       return { model: modelName, downloaded: true, path: modelPath, success: true };
     }
 
     if (this.currentDownloadProcess) {
       throw createDownloadInProgressError(modelName, this.currentDownloadProcess.model);
+    }
+
+    // On macOS Apple Silicon, prefer native CoreML/ANE bundles when the sidecar
+    // binary and CoreML catalog entry exist; all other platforms use ONNX.
+    const coreMlSpec =
+      isAppleSiliconMac() && this.serverManager?.coreMlServer?.isAvailable()
+        ? getCoreMlModelSpec(modelName)
+        : null;
+    if (coreMlSpec) {
+      return this._downloadCoreMlParakeetModel(modelName, modelPath, coreMlSpec, progressCallback);
+    }
+
+    const modelType = getModelType(modelName);
+    if (
+      modelType === "cohere-transcribe-v2" &&
+      !this.serverManager.cohereOnnxServer.isAvailable()
+    ) {
+      throw new Error(
+        "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture."
+      );
     }
 
     const archivePath = path.join(modelsDir, `${modelName}.tar.bz2`);
@@ -457,110 +536,134 @@ class ParakeetManager {
     try {
       await fsPromises.mkdir(modelsDir, { recursive: true });
 
-      const spaceCheck = await checkDiskSpace(
-        modelsDir,
-        modelConfig.size * PARAKEET_DISK_SPACE_FACTOR
+      // A bundle resumes from what an earlier attempt verified, so only the rest needs room.
+      const alreadyStaged =
+        modelType === "qwen3-asr"
+          ? await stagedBytes(modelPath)
+          : modelType === "cohere-transcribe-v2"
+            ? await cohereOnnxBundle.stagedBytes(modelPath)
+            : 0;
+      const requiredSpace = Math.max(
+        0,
+        parakeetDownloadSpace(modelConfig.size, modelType, PARAKEET_DISK_SPACE_FACTOR) -
+          alreadyStaged
       );
+      const spaceCheck = await checkDiskSpace(modelsDir, requiredSpace);
       if (!spaceCheck.ok) {
         throw new Error(
-          `Not enough disk space to download and extract model. Need ~${Math.round((modelConfig.size * PARAKEET_DISK_SPACE_FACTOR) / 1_000_000)}MB, ` +
+          `Not enough disk space to download and extract model. Need ~${Math.round(requiredSpace / 1_000_000)}MB, ` +
             `only ${Math.round(spaceCheck.availableBytes / 1_000_000)}MB available.`
         );
       }
 
-      let archiveReady = false;
-      try {
-        const stats = await fsPromises.stat(archivePath);
-        // A visibly truncated leftover would just fail extraction forever.
-        if (stats.size >= modelConfig.size * 0.9) {
-          if (modelConfig.sha256) await verifyFileSha256(archivePath, modelConfig.sha256, signal);
-          archiveReady = true;
-          debugLogger.info("Reusing existing archive from previous attempt", {
-            archivePath,
-            size: stats.size,
+      const onProgress = (downloadedBytes, totalBytes) => {
+        downloadProcess.percentage =
+          totalBytes > 0 ? Math.round((downloadedBytes / totalBytes) * 100) : 0;
+        downloadProcess.downloadedBytes = downloadedBytes;
+        downloadProcess.totalBytes = totalBytes;
+        if (progressCallback) {
+          progressCallback({
+            type: "progress",
+            model: modelName,
+            downloaded_bytes: downloadedBytes,
+            total_bytes: totalBytes,
+            percentage: totalBytes > 0 ? Math.round((downloadedBytes / totalBytes) * 100) : 0,
           });
-        } else if (stats.size > 0) {
-          await fsPromises.unlink(archivePath).catch(() => {});
         }
-      } catch {
-        await fsPromises.unlink(archivePath).catch(() => {});
-      }
-
-      if (!archiveReady) {
-        await downloadFile(modelConfig.url, archivePath, {
-          expectedSha256: modelConfig.sha256,
-          timeout: 600000,
+      };
+      let archiveReady = false;
+      if (modelType === "qwen3-asr" || modelType === "cohere-transcribe-v2") {
+        const bundleInstaller =
+          modelType === "cohere-transcribe-v2" ? cohereOnnxBundle.installBundle : installBundle;
+        await bundleInstaller(modelConfig, modelPath, {
+          download: downloadFile,
           signal,
-          onProgress: (downloadedBytes, totalBytes) => {
-            downloadProcess.percentage =
-              totalBytes > 0 ? Math.round((downloadedBytes / totalBytes) * 100) : 0;
-            downloadProcess.downloadedBytes = downloadedBytes;
-            downloadProcess.totalBytes = totalBytes;
-            if (progressCallback) {
-              progressCallback({
-                type: "progress",
-                model: modelName,
-                downloaded_bytes: downloadedBytes,
-                total_bytes: totalBytes,
-                percentage: totalBytes > 0 ? Math.round((downloadedBytes / totalBytes) * 100) : 0,
-              });
-            }
+          onProgress,
+          beforePublish: () => {
+            assertLocalModelOperation(this);
+            downloadProcess.phase = "installing";
+            progressCallback?.({ type: "installing", model: modelName, percentage: 100 });
           },
         });
-      }
-
-      // Checking a large archive takes minutes; show its progress, still cancellable.
-      const archiveBytes = (await fsPromises.stat(archivePath)).size;
-      const verifying = (bytesRead) =>
-        progressCallback?.({
-          type: "verifying",
-          model: modelName,
-          percentage: Math.min(100, Math.round((bytesRead / archiveBytes) * 100)),
-        });
-      verifying(0);
-      try {
-        await validateModelArchive(
-          archivePath,
-          modelConfig.extractDir,
-          signal,
-          modelConfig.size,
-          verifying
-        );
-      } catch (validationError) {
-        if (!validationError.isAbort && !signal.aborted) archiveRejected = true;
-        throw validationError;
-      }
-      if (signal.aborted) throw Object.assign(new Error("Download cancelled"), { isAbort: true });
-      downloadProcess.phase = "installing";
-      downloadProcess.percentage = 100;
-      if (progressCallback) {
-        progressCallback({ type: "installing", model: modelName, percentage: 100 });
-      }
-
-      const MAX_EXTRACT_RETRIES = 2;
-      for (let attempt = 1; attempt <= MAX_EXTRACT_RETRIES; attempt++) {
+      } else {
         try {
-          await this._extractModel(archivePath, modelName, modelConfig);
-          break;
-        } catch (extractError) {
-          // A revocation isn't a bad archive: no retry, and the finished file stays.
-          if (isLocalModelPolicyRefusal(extractError)) throw extractError;
-          debugLogger.warn("Model extraction failed", {
-            attempt,
-            maxAttempts: MAX_EXTRACT_RETRIES,
-            error: extractError.message,
-          });
-          if (attempt >= MAX_EXTRACT_RETRIES) {
-            // The archive is the prime suspect; drop it so the next attempt re-downloads.
+          const stats = await fsPromises.stat(archivePath);
+          // A visibly truncated leftover would just fail extraction forever.
+          if (stats.size >= modelConfig.size * 0.9) {
+            if (modelConfig.sha256) await verifyFileSha256(archivePath, modelConfig.sha256, signal);
+            archiveReady = true;
+            debugLogger.info("Reusing existing archive from previous attempt", {
+              archivePath,
+              size: stats.size,
+            });
+          } else if (stats.size > 0) {
             await fsPromises.unlink(archivePath).catch(() => {});
-            const err = new Error(`Model installation failed: ${extractError.message}`);
-            err.code = "EXTRACTION_FAILED";
-            throw err;
+          }
+        } catch {
+          await fsPromises.unlink(archivePath).catch(() => {});
+        }
+
+        if (!archiveReady) {
+          await downloadFile(modelConfig.url, archivePath, {
+            expectedSha256: modelConfig.sha256,
+            timeout: 600000,
+            signal,
+            onProgress,
+          });
+        }
+
+        // Checking a large archive takes minutes; show its progress, still cancellable.
+        const archiveBytes = (await fsPromises.stat(archivePath)).size;
+        const verifying = (bytesRead) =>
+          progressCallback?.({
+            type: "verifying",
+            model: modelName,
+            percentage: Math.min(100, Math.round((bytesRead / archiveBytes) * 100)),
+          });
+        verifying(0);
+        try {
+          await validateModelArchive(
+            archivePath,
+            modelConfig.extractDir,
+            signal,
+            modelConfig.size,
+            verifying
+          );
+        } catch (validationError) {
+          if (!validationError.isAbort && !signal.aborted) archiveRejected = true;
+          throw validationError;
+        }
+        if (signal.aborted) throw Object.assign(new Error("Download cancelled"), { isAbort: true });
+        downloadProcess.phase = "installing";
+        downloadProcess.percentage = 100;
+        if (progressCallback) {
+          progressCallback({ type: "installing", model: modelName, percentage: 100 });
+        }
+
+        const MAX_EXTRACT_RETRIES = 2;
+        for (let attempt = 1; attempt <= MAX_EXTRACT_RETRIES; attempt++) {
+          try {
+            await this._extractModel(archivePath, modelName, modelConfig);
+            break;
+          } catch (extractError) {
+            // A revocation isn't a bad archive: no retry, and the finished file stays.
+            if (isLocalModelPolicyRefusal(extractError)) throw extractError;
+            debugLogger.warn("Model extraction failed", {
+              attempt,
+              maxAttempts: MAX_EXTRACT_RETRIES,
+              error: extractError.message,
+            });
+            if (attempt >= MAX_EXTRACT_RETRIES) {
+              // The archive is the prime suspect; drop it so the next attempt re-downloads.
+              await fsPromises.unlink(archivePath).catch(() => {});
+              const err = new Error(`Model installation failed: ${extractError.message}`);
+              err.code = "EXTRACTION_FAILED";
+              throw err;
+            }
           }
         }
+        await fsPromises.unlink(archivePath).catch(() => {});
       }
-      await fsPromises.unlink(archivePath).catch(() => {});
-
       if (progressCallback) {
         assertLocalModelOperation(this);
         progressCallback({ type: "complete", model: modelName, percentage: 100 });
@@ -570,7 +673,7 @@ class ParakeetManager {
       // serving (or starting) another model — e.g. mid-dictation.
       const serverStatus = this.serverManager.getServerStatus();
       if (
-        this.serverManager.isAvailable(getModelRuntime(modelName)) &&
+        this.serverManager.isAvailable(getModelRuntime(modelName), modelName) &&
         !serverStatus.running &&
         !serverStatus.starting
       ) {
@@ -609,6 +712,11 @@ class ParakeetManager {
       if (isLocalModelPolicyRefusal(error)) throw error;
       if (error.isAbort || signal.aborted) {
         await fsPromises.unlink(archivePath).catch(() => {});
+        if (modelType === "qwen3-asr") {
+          await discardStaging(modelPath).catch(() => {});
+        } else if (modelType === "cohere-transcribe-v2") {
+          await cohereOnnxBundle.discardStaging(modelPath).catch(() => {});
+        }
         throw Object.assign(new Error("Download interrupted by user"), {
           code: "DOWNLOAD_CANCELLED",
         });
@@ -616,6 +724,112 @@ class ParakeetManager {
       // A bad archive is never reused (extraction drops its own); one that never got that far,
       // such as after a disk-space refusal, is kept for the next attempt.
       if (archiveRejected) await fsPromises.unlink(archivePath).catch(() => {});
+      throw error;
+    } finally {
+      unbindPolicy();
+      if (this.currentDownloadProcess === downloadProcess) {
+        this.currentDownloadProcess = null;
+      }
+    }
+  }
+
+  async _downloadCoreMlParakeetModel(modelName, modelPath, spec, progressCallback = null) {
+    const modelsDir = this.getModelsDir();
+    const { signal, abort } = createDownloadSignal();
+    const unbindPolicy = bindLocalModelDownload(this, abort);
+    const downloadProcess = {
+      abort,
+      model: modelName,
+      phase: "progress",
+      percentage: 0,
+      downloadedBytes: 0,
+      totalBytes: spec.expectedSizeBytes || 0,
+    };
+    this.currentDownloadProcess = downloadProcess;
+
+    try {
+      await fsPromises.mkdir(modelsDir, { recursive: true });
+      const spaceCheck = await checkDiskSpace(
+        modelsDir,
+        (spec.expectedSizeBytes || 600_000_000) * PARAKEET_DISK_SPACE_FACTOR
+      );
+      if (!spaceCheck.ok) {
+        throw new Error(
+          `Not enough disk space to download and install CoreML model. Need ~${Math.round(((spec.expectedSizeBytes || 600_000_000) * PARAKEET_DISK_SPACE_FACTOR) / 1_000_000)}MB, ` +
+            `only ${Math.round(spaceCheck.availableBytes / 1_000_000)}MB available.`
+        );
+      }
+
+      await downloadCoreMlModel({
+        modelName,
+        modelDir: modelPath,
+        spec,
+        signal,
+        onProgress: (downloadedBytes, totalBytes) => {
+          const pct =
+            totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
+          downloadProcess.percentage = pct;
+          downloadProcess.downloadedBytes = downloadedBytes;
+          downloadProcess.totalBytes = totalBytes;
+          if (progressCallback) {
+            progressCallback({
+              type: "progress",
+              model: modelName,
+              downloaded_bytes: downloadedBytes,
+              total_bytes: totalBytes,
+              percentage: pct,
+            });
+          }
+        },
+      });
+
+      if (progressCallback) {
+        assertLocalModelOperation(this);
+        progressCallback({ type: "complete", model: modelName, percentage: 100 });
+      }
+
+      const serverStatus = this.serverManager.getServerStatus();
+      if (
+        this.serverManager.isAvailable(getModelRuntime(modelName), modelName) &&
+        !serverStatus.running &&
+        !serverStatus.starting
+      ) {
+        this.serverManager.startServer(modelName).catch((err) => {
+          debugLogger.warn("Post-download CoreML server pre-warm failed (non-fatal)", {
+            error: err.message,
+            model: modelName,
+          });
+        });
+      }
+
+      rememberInstalledModel("parakeetModels", "", modelName);
+      return {
+        model: modelName,
+        downloaded: true,
+        path: modelPath,
+        success: true,
+        backend: "coreml-ane",
+      };
+    } catch (caught) {
+      let error = caught;
+      if (error.isAbort || signal.aborted) {
+        try {
+          assertLocalModelOperation(this);
+        } catch (policyRefusal) {
+          if (isLocalModelPolicyRefusal(policyRefusal)) error = policyRefusal;
+        }
+      }
+      if (isLocalModelPolicyRefusal(error)) throw error;
+      if (error.isAbort || signal.aborted) {
+        throw Object.assign(new Error("Download interrupted by user"), {
+          code: "DOWNLOAD_CANCELLED",
+        });
+      }
+      debugLogger.error("CoreML Parakeet model download failed", {
+        modelName,
+        error: error.message,
+        code: error.code,
+      });
       throw error;
     } finally {
       unbindPolicy();
@@ -656,8 +870,9 @@ class ParakeetManager {
     const extractDir = path.join(modelsDir, `temp-extract-${modelName}`);
 
     try {
-      if (modelConfig.sha256) await fsPromises.rm(extractDir, { recursive: true, force: true });
-      await fsPromises.mkdir(extractDir, { recursive: true });
+      // Never unpack over what an earlier attempt left behind: system tar follows a
+      // link it finds on disk. If it can't be removed, the attempt fails.
+      await resetExtractDir(extractDir);
       debugLogger.info("Extracting parakeet archive", { archivePath, extractDir });
       assertLocalModelOperation(this);
       await this._runTarExtract(archivePath, extractDir);
@@ -714,14 +929,14 @@ class ParakeetManager {
         throw new Error(`Extracted model is missing required files: ${missing.join(", ")}`);
       }
 
-      await fsPromises.rm(extractDir, { recursive: true, force: true });
-
       debugLogger.info("Parakeet model extracted", { modelName, targetDir });
-    } catch (error) {
-      try {
-        await fsPromises.rm(extractDir, { recursive: true, force: true });
-      } catch {}
-      throw error;
+    } finally {
+      await removeExtractDir(extractDir).catch((cleanupError) => {
+        debugLogger.warn("Could not remove parakeet extract directory", {
+          extractDir,
+          error: cleanupError.message,
+        });
+      });
     }
   }
 
@@ -736,6 +951,8 @@ class ParakeetManager {
       });
     }
 
+    // Start the fallback from an empty directory too, not from what tar left.
+    await resetExtractDir(extractDir);
     try {
       await extractModelArchive(archivePath, extractDir, localModelOperationSignal(this));
     } catch (err) {
@@ -775,7 +992,7 @@ class ParakeetManager {
       totalBytes: activeDownload ? this.currentDownloadProcess.totalBytes : 0,
     };
 
-    if (this.serverManager.isModelDownloaded(modelName)) {
+    if (this.serverManager.isModelDownloaded(modelName, isModelFileReadable)) {
       const sizeBytes = this._getModelWeightsSize(modelPath);
       return {
         model: modelName,
@@ -792,19 +1009,7 @@ class ParakeetManager {
   }
 
   async listParakeetModels() {
-    const models = getValidModelNames();
-    const modelInfo = [];
-
-    for (const model of models) {
-      const status = await this.checkModelStatus(model);
-      modelInfo.push(status);
-    }
-
-    return {
-      models: modelInfo,
-      cache_dir: this.getModelsDir(),
-      success: true,
-    };
+    return listSpeechModelInventory(this, getValidModelNames());
   }
 
   async deleteParakeetModel(modelName) {
@@ -829,13 +1034,16 @@ class ParakeetManager {
       }
     }
 
-    return { model: modelName, deleted: false, error: "Model not found", success: false };
+    // Already absent counts as deleted, so the renderer refreshes its stale list.
+    forgetInstalledModels("parakeetModels", "", modelName);
+    return { model: modelName, deleted: false, freed_bytes: 0, freed_mb: 0, success: true };
   }
 
   async deleteAllParakeetModels() {
     const modelsDir = this.getModelsDir();
     let totalFreed = 0;
     let deletedCount = 0;
+    let failed = false;
 
     try {
       if (!fs.existsSync(modelsDir)) {
@@ -847,17 +1055,25 @@ class ParakeetManager {
         if (entry.isDirectory()) {
           const dirPath = path.join(modelsDir, entry.name);
           try {
-            totalFreed += this._getModelWeightsSize(dirPath);
-
+            const size = this._getModelWeightsSize(dirPath);
             fs.rmSync(dirPath, { recursive: true, force: true });
+            totalFreed += size;
             deletedCount++;
-          } catch {}
+          } catch (error) {
+            if (error?.code === "ENOENT") continue;
+            failed = true;
+            debugLogger.error(
+              "Failed to delete Parakeet model",
+              { model: entry.name, error: error?.message },
+              "parakeet"
+            );
+          }
         }
       }
 
       pruneInstalledModels("parakeetModels", (id) => fs.existsSync(path.join(modelsDir, id)));
       return {
-        success: true,
+        success: !failed,
         deleted_count: deletedCount,
         freed_bytes: totalFreed,
         freed_mb: Math.round(totalFreed / (1024 * 1024)),
@@ -868,12 +1084,15 @@ class ParakeetManager {
   }
 
   async getDiagnostics() {
+    const coreMlPath = this.serverManager?.coreMlServer?.getBinaryPath() || null;
     const diagnostics = {
       platform: process.platform,
       arch: process.arch,
       resourcesPath: process.resourcesPath || null,
       isPackaged: !!process.resourcesPath && !process.resourcesPath.includes("node_modules"),
       sherpaOnnx: { available: false, path: null },
+      coreMl: { available: Boolean(coreMlPath), path: coreMlPath },
+      cohereOnnx: { available: Boolean(this.serverManager?.cohereOnnxServer?.isAvailable()) },
       modelsDir: this.getModelsDir(),
       models: [],
     };

@@ -9,9 +9,9 @@ export type ProcessingMode = 'cloud' | 'private' | 'providers';
 export type TranscriptionProvider = 'local' | 'cloud' | 'byok';
 export type KeyboardTone = 'default' | 'formal' | 'casual' | 'very_casual' | 'excited';
 // 'other': a language the keyboard has no word list for, typed without suggestions or autocorrect.
-// 'fr_CH': the same, with è, é and à on keys of their own.
-export type KeyboardTypingLanguage = 'en' | 'de' | 'fr_CH' | 'other';
-export type KeyboardTypingLayout = 'qwerty' | 'qwertz';
+// 'fr_CH': the same, with è, é and à on keys of their own ('fr' is French with typing help).
+export type KeyboardTypingLanguage = 'en' | 'de' | 'es' | 'fr' | 'fr_CH' | 'other';
+export type KeyboardTypingLayout = 'qwerty' | 'qwertz' | 'azerty';
 export type InferenceMode = 'openwhispr' | 'local' | 'providers';
 
 export interface UserConfig {
@@ -54,10 +54,12 @@ export interface UserConfig {
   // through keyboardDirectDictationEnabled.
   keyboardDirectDictation?: boolean;
   // The keyboard's typing help (src/lib/keyboardTypingSync.ts), apart from the dictation language.
-  // Unset or null follows the device's languages / the typing language; haptics default on.
+  // Unset or null follows the device's languages / the typing language; haptics and word
+  // suggestions default on.
   keyboardTypingLanguage?: KeyboardTypingLanguage | null;
   keyboardTypingLayout?: KeyboardTypingLayout | null;
   keyboardHapticsEnabled?: boolean;
+  keyboardSuggestionsEnabled?: boolean;
   // Apple Foundation Models local generation for notes. Default on; users can
   // disable it from AI Models.
   appleLocalIntelligenceEnabled?: boolean;
@@ -100,6 +102,8 @@ export interface Transcript extends CleanupInferenceSnapshot {
   audioFileName?: string;
   audioMimeType?: string;
   duration?: number;
+  /** Measured recording length in ms (distinct from provider-reported `duration`). */
+  spokenDurationMs?: number;
   provider: TranscriptionProvider;
   /**
    * Recorded for the keyboard's Local engine, which promises the take never leaves this iPhone:

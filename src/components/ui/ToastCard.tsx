@@ -255,7 +255,7 @@ export function ToastCard({
           type="button"
           onClick={onDismiss}
           aria-label={t("common.close")}
-          className="absolute -end-2 -top-2 z-20 flex size-6 items-center justify-center rounded-full border border-border/60 bg-surface-0 text-muted-foreground opacity-0 shadow-sm transition-opacity duration-150 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 group-hover:opacity-100"
+          className="absolute -start-2 -top-2 z-20 flex size-6 items-center justify-center rounded-full border border-border/60 bg-surface-0 text-muted-foreground opacity-0 shadow-sm transition-opacity duration-150 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 group-hover:opacity-100"
         >
           <X className="size-3" aria-hidden="true" />
         </button>

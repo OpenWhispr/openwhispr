@@ -7,19 +7,22 @@ import { AppGroupStorage } from '../../modules/app-group-storage/src';
  * What the keyboard reads from the App Group for typing (not dictation). Keep the keys and
  * values in step with the Swift keyboard in plugins/keyboard-extension/ios. A missing language
  * follows the device's preferred languages, a missing layout follows the language, and missing
- * haptics are on. The keyboard also writes the language and layout when the user switches them
- * there, so those two are read back before they are mirrored out.
+ * haptics and word suggestions are on. The keyboard also writes the language and layout when the
+ * user switches them there, so those two are read back before they are mirrored out.
  */
 export const KEYBOARD_TYPING_KEYS = {
   LANGUAGE: 'keyboard_typing_language',
   LAYOUT: 'keyboard_typing_layout',
   HAPTICS_ENABLED: 'keyboard_haptics_enabled',
+  SUGGESTIONS_ENABLED: 'keyboard_suggestions_enabled',
   LEARNED_WORDS_CLEARED_AT_MS: 'keyboard_learned_words_cleared_at_ms',
 } as const;
 
 export const KEYBOARD_TYPING_LANGUAGES: { value: KeyboardTypingLanguage; label: string }[] = [
   { value: 'en', label: 'English' },
   { value: 'de', label: 'Deutsch' },
+  { value: 'es', label: 'Español' },
+  { value: 'fr', label: 'Français' },
   { value: 'fr_CH', label: 'Français (Suisse)' },
   { value: 'other', label: 'Other (no typing help)' },
 ];
@@ -27,6 +30,7 @@ export const KEYBOARD_TYPING_LANGUAGES: { value: KeyboardTypingLanguage; label: 
 export const KEYBOARD_TYPING_LAYOUTS: { value: KeyboardTypingLayout; label: string }[] = [
   { value: 'qwerty', label: 'QWERTY' },
   { value: 'qwertz', label: 'QWERTZ' },
+  { value: 'azerty', label: 'AZERTY' },
 ];
 
 // Anything else in a saved config reads as unset, so the keyboard's own default applies.
@@ -49,6 +53,10 @@ export function keyboardHapticsEnabled(config: UserConfig | null): boolean {
   return config?.keyboardHapticsEnabled ?? true;
 }
 
+export function keyboardSuggestionsEnabled(config: UserConfig | null): boolean {
+  return config?.keyboardSuggestionsEnabled ?? true;
+}
+
 function writeOrRemove(key: string, value: string | null): void {
   if (value === null) AppGroupStorage.removeItem(key);
   else AppGroupStorage.setItem(key, value);
@@ -61,6 +69,10 @@ function writeKeyboardTypingKeys(): void {
   AppGroupStorage.setItem(
     KEYBOARD_TYPING_KEYS.HAPTICS_ENABLED,
     keyboardHapticsEnabled(config) ? '1' : '0',
+  );
+  AppGroupStorage.setItem(
+    KEYBOARD_TYPING_KEYS.SUGGESTIONS_ENABLED,
+    keyboardSuggestionsEnabled(config) ? '1' : '0',
   );
 }
 
@@ -90,6 +102,14 @@ export function setKeyboardHapticsEnabled(enabled: boolean): void {
     .catch(() => {});
 }
 
+export function setKeyboardSuggestionsEnabled(enabled: boolean): void {
+  AppGroupStorage.setItem(KEYBOARD_TYPING_KEYS.SUGGESTIONS_ENABLED, enabled ? '1' : '0');
+  useConfigStore
+    .getState()
+    .updateConfig({ keyboardSuggestionsEnabled: enabled })
+    .catch(() => {});
+}
+
 /** The keyboard forgets every word it learned the next time it opens. */
 export function clearKeyboardLearnedWords(): void {
   AppGroupStorage.setItem(KEYBOARD_TYPING_KEYS.LEARNED_WORDS_CLEARED_AT_MS, String(Date.now()));
@@ -99,21 +119,27 @@ export function clearKeyboardLearnedWords(): void {
 // shows it and the mirror doesn't undo it. A missing or invalid App Group value leaves config as the
 // source of truth.
 export async function reconcileKeyboardTypingFromAppGroup(): Promise<void> {
-  const config = useConfigStore.getState().config;
-  const language = knownValue(
-    KEYBOARD_TYPING_LANGUAGES,
-    AppGroupStorage.getItem(KEYBOARD_TYPING_KEYS.LANGUAGE),
-  );
-  const layout = knownValue(
-    KEYBOARD_TYPING_LAYOUTS,
-    AppGroupStorage.getItem(KEYBOARD_TYPING_KEYS.LAYOUT),
-  );
-  const updates: Partial<UserConfig> = {};
-  if (language && language !== keyboardTypingLanguage(config)) {
-    updates.keyboardTypingLanguage = language;
+  const wasReconciling = reconciling;
+  reconciling = true;
+  try {
+    const config = useConfigStore.getState().config;
+    const language = knownValue(
+      KEYBOARD_TYPING_LANGUAGES,
+      AppGroupStorage.getItem(KEYBOARD_TYPING_KEYS.LANGUAGE),
+    );
+    const layout = knownValue(
+      KEYBOARD_TYPING_LAYOUTS,
+      AppGroupStorage.getItem(KEYBOARD_TYPING_KEYS.LAYOUT),
+    );
+    const updates: Partial<UserConfig> = {};
+    if (language && language !== keyboardTypingLanguage(config)) {
+      updates.keyboardTypingLanguage = language;
+    }
+    if (layout && layout !== keyboardTypingLayout(config)) updates.keyboardTypingLayout = layout;
+    if (Object.keys(updates).length > 0) await useConfigStore.getState().updateConfig(updates);
+  } finally {
+    reconciling = wasReconciling;
   }
-  if (layout && layout !== keyboardTypingLayout(config)) updates.keyboardTypingLayout = layout;
-  if (Object.keys(updates).length > 0) await useConfigStore.getState().updateConfig(updates);
 }
 
 let reconciling = false;

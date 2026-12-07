@@ -1,6 +1,5 @@
 const { spawn } = require("child_process");
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const debugLogger = require("./debugLogger");
 const { createAbortError } = require("./abortError");
@@ -175,7 +174,11 @@ function runFFmpegConversion(args, outputPath, { signal } = {}) {
 
       const stats = fs.statSync(outputPath);
       if (stats.size === 0) {
-        reject(new Error("FFmpeg conversion produced empty output file"));
+        reject(
+          Object.assign(new Error("FFmpeg conversion produced empty output file"), {
+            code: "FFMPEG_EMPTY_OUTPUT",
+          })
+        );
         return;
       }
 
@@ -183,6 +186,31 @@ function runFFmpegConversion(args, outputPath, { signal } = {}) {
       resolve();
     });
   });
+}
+
+// Exact sample counts for duration-limited STT requests, including headerless WebM.
+function convertToPcm16(inputPath, outputPath, options = {}) {
+  return runFFmpegConversion(
+    // Only self-contained media: a playlist disguised as audio must never load another file.
+    [
+      "-protocol_whitelist",
+      "file",
+      "-format_whitelist",
+      "wav,w64,mp3,aac,ac3,aiff,au,ogg,flac,wv,ape,mov,matroska,webm,amr,asf,caf,avi,mpeg,mpegts",
+      "-i",
+      inputPath,
+      // Use the default audio track, as convertToWav does for speaker detection.
+      "-vn",
+      "-ar",
+      "16000",
+      "-ac",
+      "1",
+      "-f",
+      "s16le",
+    ],
+    outputPath,
+    options
+  );
 }
 
 function convertToWav(inputPath, outputPath, options = {}) {
@@ -279,7 +307,7 @@ async function convertBufferToWav(audioBuffer, options = {}) {
   const outputPath = path.join(tempDir, `ow-reencode-${stamp}.wav`);
 
   try {
-    fs.writeFileSync(inputPath, audioBuffer);
+    fs.writeFileSync(inputPath, audioBuffer, { mode: 0o600 });
     await convertToWav(inputPath, outputPath, { sampleRate: 16000, channels: 1, ...options });
     return fs.readFileSync(outputPath);
   } finally {
@@ -512,7 +540,8 @@ async function mergeAudioSegments(segments) {
   const ffmpegPath = getFFmpegPath();
   if (!ffmpegPath) throw new Error("FFmpeg not found - required for audio segment recovery");
 
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-audio-merge-"));
+  const { getSafeTempDir } = require("./safeTempDir");
+  const tempDir = fs.mkdtempSync(path.join(getSafeTempDir(), "openwhispr-audio-merge-"));
   const outputPath = path.join(tempDir, "merged.webm");
   try {
     const inputPaths = segments.map((segment, index) => {
@@ -523,7 +552,7 @@ async function mergeAudioSegments(segments) {
           ? "m4a"
           : "webm";
       const inputPath = path.join(tempDir, `segment-${index}.${extension}`);
-      fs.writeFileSync(inputPath, Buffer.from(segment.buffer));
+      fs.writeFileSync(inputPath, Buffer.from(segment.buffer), { mode: 0o600 });
       return inputPath;
     });
 
@@ -609,6 +638,7 @@ module.exports = {
   parseWavFormat,
   isPcm16Mono16kWav,
   convertToWav,
+  convertToPcm16,
   convertBufferToWav,
   convertToMp3,
   convertToM4a,

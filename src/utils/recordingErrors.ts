@@ -9,6 +9,8 @@ type RecordingError = {
   messageParams?: Record<string, string | number | boolean>;
   surface?: string;
   selectionEditFatal?: boolean;
+  /** A refusal at the weekly Cloud limit whose recording History kept for a retry. */
+  recordingKept?: boolean;
   /** Toast variant; defaults to destructive for genuine failures. */
   variant?: "default" | "destructive";
 };
@@ -42,8 +44,6 @@ export function getRecordingErrorTitle(error: RecordingError, t: TFunction): str
   if (error.code === "SCREEN_CONTEXT_SKIPPED") {
     return t("hooks.audioRecording.errorTitles.screenContextSkipped");
   }
-  if (error.code === "LIMIT_REACHED")
-    return t("hooks.audioRecording.errorTitles.cloudLimitReached");
   if (error.code === "PROVIDER_RATE_LIMITED")
     return t("hooks.audioRecording.errorTitles.providerRateLimited");
   if (error.code === "OPENROUTER_OUT_OF_CREDITS")
@@ -59,6 +59,14 @@ export function getRecordingErrorTitle(error: RecordingError, t: TFunction): str
 export function getRecordingErrorDescription(error: RecordingError, t: TFunction): string {
   if (error.code === "ACCESSIBILITY_PERMISSION_REQUIRED") {
     return t("hooks.audioRecording.pastePermission.description");
+  }
+  // Never the API's English refusal; a recording History kept can still be transcribed there.
+  if (error.code === "LIMIT_REACHED") {
+    return t(
+      error.recordingKept
+        ? "hooks.audioRecording.errorDescriptions.cloudLimitReachedSaved"
+        : "controlPanel.limit.weeklyDescription"
+    );
   }
   if (error.messageKey) return describeProviderError(error, t).description;
   return error.description ?? "";

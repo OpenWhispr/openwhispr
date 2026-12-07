@@ -33,10 +33,68 @@ function isNativeBindingUnavailable(error) {
   );
 }
 
+// Calendars only show through a login of the signed-in account (or, signed
+// out, one connected signed out), so the calendars these tests save come with
+// one, as a connect would store it.
+function withCalendarLogins(db) {
+  for (const provider of ["google", "microsoft"]) {
+    const name = provider === "google" ? "Google" : "Microsoft";
+    const saveCalendars = db[`save${name}Calendars`].bind(db);
+    db[`save${name}Calendars`] = (calendars, accountEmail) => {
+      if (accountEmail) {
+        db.db
+          .prepare(
+            `INSERT OR IGNORE INTO ${provider}_calendar_tokens
+               (${provider}_email, access_token, refresh_token, expires_at, scope, account_id)
+             VALUES (?, 'access', 'refresh', 0, 'scope', ?)`
+          )
+          .run(accountEmail, db.activeAccountId);
+      }
+      return saveCalendars(calendars, accountEmail);
+    };
+  }
+  return db;
+}
+
+// The REST events these tests store directly read as synced by a connected
+// login: each provider's test address has one (signed out, as the tests run),
+// and an event whose calendar the test didn't create gets an unselected one,
+// so selected-calendar queries still leave it out as before.
+const TEST_CALENDAR_ADDRESSES = ["google@example.com", "microsoft@example.com", "me@example.com"];
+
+function withStoredEventCalendars(db) {
+  for (const provider of ["google", "microsoft"]) {
+    for (const email of TEST_CALENDAR_ADDRESSES) {
+      db.db
+        .prepare(
+          `INSERT OR IGNORE INTO ${provider}_calendar_tokens
+             (${provider}_email, access_token, refresh_token, expires_at, scope, account_id)
+           VALUES (?, 'access', 'refresh', 0, 'scope', ?)`
+        )
+        .run(email, db.activeAccountId);
+    }
+  }
+  const upsertCalendarEvents = db.upsertCalendarEvents.bind(db);
+  db.upsertCalendarEvents = (events) => {
+    for (const event of events) {
+      const provider = event.provider || "google";
+      if (provider === "apple") continue;
+      db.db
+        .prepare(
+          `INSERT OR IGNORE INTO ${provider}_calendars (id, summary, is_selected, account_email)
+           SELECT ?, ?, 0, ? WHERE NOT EXISTS (SELECT 1 FROM ${provider}_calendars WHERE id = ?)`
+        )
+        .run(event.calendar_id, event.calendar_id, `${provider}@example.com`, event.calendar_id);
+    }
+    return upsertCalendarEvents(events);
+  };
+  return db;
+}
+
 function createDb(t) {
   userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-calendar-db-"));
   try {
-    return new DatabaseManager();
+    return withStoredEventCalendars(withCalendarLogins(new DatabaseManager()));
   } catch (error) {
     if (isNativeBindingUnavailable(error)) {
       t.skip("better-sqlite3 native binding is not available for this Node runtime");
@@ -89,6 +147,42 @@ function restEvent(provider, calendarId, id, overrides = {}) {
     ...overrides,
   };
 }
+
+test("synced mobile links resolve to Google instances without losing link metadata", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const id = "series_20260722T100000Z";
+  const next = "series_20260723T100000Z";
+  const mobileLink = (eventId) =>
+    JSON.stringify({
+      provider: "google_calendar",
+      calendarId: "cal",
+      eventId,
+      iCalUID: "series",
+    });
+  db.upsertCalendarEvents([
+    restEvent("google", "cal", id),
+    restEvent("google", "cal", next),
+    restEvent("microsoft", "ms", "other"),
+  ]);
+  const note = db.saveNote("From mobile", "", "meeting").note;
+  db.updateNote(note.id, { calendar_event_id: mobileLink(id) });
+  const resumed = db.createMeetingNoteForNotification({ title: "Meeting", eventId: id });
+  assert.equal(resumed.created, false);
+  assert.equal(resumed.note.id, note.id);
+  assert.equal(resumed.note.calendar_event_id, mobileLink(id));
+  assert.equal(db.getOwnNoteByCalendarEventId(next), null);
+  assert.equal(db.getCalendarEventById(mobileLink(id)).id, id);
+  assert.equal(db.getCalendarEventById(mobileLink("other")), null);
+  assert.equal(db.getCalendarEventById("{broken"), null);
+  db.upsertCalendarEvents([restEvent("microsoft", "ms", id)]);
+  assert.equal(db.getOwnNoteByCalendarEventId(id, { provider: "google" }).id, note.id);
+  assert.equal(db.getOwnNoteByCalendarEventId(id, { provider: "microsoft" }), null);
+  db.removeStaleCalendarEvents("google", "cal", []);
+  assert.equal(db.getCalendarEventById(mobileLink(id)).attendees_omitted, 1);
+  assert.equal(db.getCalendarEventById(next), null);
+  db.db.close();
+});
 
 test("full-sync prune drops stale events but keeps fresh, note-linked, and other-scope rows", (t) => {
   const db = createDb(t);
@@ -153,7 +247,7 @@ function insertCalendar(db, provider, id, selected = 1) {
   const table = provider === "google" ? "google_calendars" : "microsoft_calendars";
   db.db
     .prepare(
-      `INSERT INTO ${table} (id, summary, is_selected, is_primary, account_email) VALUES (?, ?, ?, 1, ?)`
+      `INSERT OR REPLACE INTO ${table} (id, summary, is_selected, is_primary, account_email) VALUES (?, ?, ?, 1, ?)`
     )
     .run(id, id, selected, `${provider}@example.com`);
 }
@@ -252,7 +346,7 @@ test("reopening a pre-v2 database clears microsoft sync tokens once", (t) => {
   assert.equal(calendar.sync_token, null);
   assert.equal(calendar.sync_token_expires_at, null);
   // Reopening runs every later migration too.
-  assert.equal(reopened.db.pragma("user_version", { simple: true }), 6);
+  assert.equal(reopened.db.pragma("user_version", { simple: true }), 7);
   reopened.db.close();
 });
 
@@ -308,7 +402,7 @@ test("Google shared RSVP repair is scoped, preserves notes, and runs once", (t) 
     assert.equal(repaired.getCalendarEventById(id).self_response_status, "declined");
   }
   // Reopening also runs the v5 lookback reset, which clears every REST token.
-  assert.equal(repaired.db.pragma("user_version", { simple: true }), 6);
+  assert.equal(repaired.db.pragma("user_version", { simple: true }), 7);
   const calendars = repaired.getGoogleCalendars();
   assert.equal(calendars.find((c) => c.id === "shared").sync_token, null);
   assert.equal(calendars.find((c) => c.id === "shared").sync_token_expires_at, null);

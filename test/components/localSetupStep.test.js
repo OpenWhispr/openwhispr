@@ -13,7 +13,7 @@ const {
 // with any interpolation values appended as JSON.
 const K = "onboarding.rehaul.localSetup.";
 const DICTATION = "parakeet-unified-en-0.6b";
-const CLEANUP = "qwen3.5-2b-q4_k_m";
+const CLEANUP = "openwhispr-text-edit-2b-v1-q4_k_m";
 const ASSISTANT = "qwen3.5-4b-q4_k_m";
 const FACTORS = { whisper: 1.2, parakeet: 2.5, llm: 1.2, llamaVulkan: 2.5 };
 const PLENTY = 200e9;

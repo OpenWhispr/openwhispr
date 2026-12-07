@@ -107,6 +107,39 @@
     "extractDir": "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11",
     "descriptionKey": "models.descriptions.parakeet.nemotron_3_5_asr_streaming_0_6b"
   },
+  "cohere-transcribe-2.0-nano": {
+    "name": "Cohere Transcribe 2 Nano",
+    "description": "Fast, compact multilingual ASR with auto language detection (14 languages, 450M)",
+    "descriptionKey": "models.descriptions.cohere.cohere_transcribe_2_0_nano",
+    "minAppVersion": "1.12.4",
+    "size": "482MB",
+    "sizeMb": 482,
+    "expectedSizeBytes": 284767339,
+    "language": "multilingual",
+    "supportedLanguages": [
+      "ar",
+      "de",
+      "el",
+      "en",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "nl",
+      "pl",
+      "pt",
+      "vi",
+      "zh"
+    ],
+    "runtime": "offline",
+    "modelType": "cohere-transcribe-v2",
+    "downloadUrl": "https://huggingface.co/whisperian/cohere-transcribe-2.0-nano-onnx/resolve/d3beeb71aba1920e59e2e3b83ecae8a5501c42bf/manifest.json",
+    "extractDir": "cohere-transcribe-2.0-nano",
+    "sha256": "ab3f434734deb2dcaa79f08d1100abe6800c309ec5635a6781126f15728ba0a6",
+    "license": "Apache-2.0",
+    "modelCardUrl": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano"
+  },
   "cohere-transcribe-03-2026": {
     "name": "Cohere Transcribe 2B",
     "description": "Most accurate local ASR (5.42% avg WER, 14 languages). No auto language detection",
@@ -182,5 +215,28 @@
       "name": "Oruk"
     },
     "modelCardUrl": "https://huggingface.co/oruk/orukeet"
+  },
+  "oruk-fourier-2b": {
+    "name": "Fourier 2B",
+    "description": "Experimental on-device English dictation. Noncommercial use under CC BY-NC 4.0.",
+    "size": "2.41 GB",
+    "sizeMb": 2410,
+    "expectedSizeBytes": 2409908809,
+    "language": "en",
+    "supportedLanguages": [
+      "en"
+    ],
+    "runtime": "offline",
+    "modelType": "qwen3-asr",
+    "downloadUrl": "https://huggingface.co/oruk/oruk-fourier-2b/resolve/3fda023e157ce7986f137f76fcf326ed6e08fa73/onnx/sherpa-int8/SHA256SUMS",
+    "sha256": "f327beacfa4f04f2f08667b302b5853f9de89005f5f4a9f8d54c426794d43cad",
+    "extractDir": "oruk-fourier-2b",
+    "organization": {
+      "id": "oruk",
+      "name": "Oruk"
+    },
+    "modelCardUrl": "https://huggingface.co/oruk/oruk-fourier-2b",
+    "license": "CC-BY-NC-4.0",
+    "minAppVersion": "1.12.3"
   }
 }

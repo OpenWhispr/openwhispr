@@ -22,6 +22,7 @@ import { useLiveMeetingNoteId } from '@/components/notes/liveMeetingNote';
 import { SyncStatusLabel } from '@/components/notes/SyncStatusLabel';
 import { useManualSyncRefresh } from '@/hooks/useManualSyncRefresh';
 import { useMoveNote } from '@/hooks/useMoveNote';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 export default function NotesListScreen() {
   const params = useLocalSearchParams<{ folderId?: string; spaceId?: string }>();
@@ -40,8 +41,6 @@ export default function NotesListScreen() {
     setActiveFolderId,
     setActiveSpaceId,
     setActiveNoteId,
-    setSearchQuery,
-    searchQuery,
     createNote,
     deleteNote,
     createFolder,
@@ -117,9 +116,8 @@ export default function NotesListScreen() {
     );
   }, [spaceId, notes.length, spaceFolders, folderCounts]);
 
-  // Folders replace the empty state while browsing a space, but a search must
-  // still be able to report "no results".
-  const showSpaceFolders = spaceId != null && spaceFolders.length > 0 && !searchQuery;
+  // Folders replace the empty state while browsing a space.
+  const showSpaceFolders = spaceId != null && spaceFolders.length > 0;
 
   const { refreshing, onRefresh } = useManualSyncRefresh();
 
@@ -260,14 +258,18 @@ export default function NotesListScreen() {
       <NotesTopBar
         showBack
         title={screenTitle}
-        searchValue={searchQuery}
-        onSearchChange={setSearchQuery}
+        onSearchPress={() =>
+          router.push({
+            pathname: '/(tabs)/(notes)/search',
+            params: folderId != null ? { folderId: String(folderId) } : {},
+          })
+        }
       />
       <ScrollView
-        contentContainerStyle={{
-          padding: SCROLL_PADDING,
-          paddingBottom: FAB_BOTTOM_PADDING,
-        }}
+        contentContainerStyle={[
+          readableColumn,
+          { padding: SCROLL_PADDING, paddingBottom: FAB_BOTTOM_PADDING },
+        ]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
@@ -330,48 +332,32 @@ export default function NotesListScreen() {
           <View className="mt-6">
             <GroupedList>
               <GroupedList.Row contentInsetLeft={16}>
-                {searchQuery ? (
-                  <View className="items-center gap-2 py-8">
-                    <SystemIcon
-                      name="magnifyingglass"
-                      mdName="Search"
-                      size={32}
-                      color="quaternaryLabel"
-                    />
+                <View className="items-center gap-3 py-10">
+                  <SystemIcon
+                    name="note.text"
+                    mdName="FileText"
+                    size={36}
+                    color="quaternaryLabel"
+                  />
+                  <View className="items-center gap-1">
+                    <Text className="text-[17px] font-semibold text-label">No notes here yet</Text>
                     <Text className="text-[15px] text-tertiaryLabel">
-                      {`No results for "${searchQuery}"`}
+                      Create your first note to start writing
                     </Text>
                   </View>
-                ) : (
-                  <View className="items-center gap-3 py-10">
-                    <SystemIcon
-                      name="note.text"
-                      mdName="FileText"
-                      size={36}
-                      color="quaternaryLabel"
-                    />
-                    <View className="items-center gap-1">
-                      <Text className="text-[17px] font-semibold text-label">
-                        No notes here yet
-                      </Text>
-                      <Text className="text-[15px] text-tertiaryLabel">
-                        Create your first note to start writing
-                      </Text>
-                    </View>
-                    <Pressable
-                      onPress={handleCompose}
-                      accessibilityRole="button"
-                      accessibilityLabel="Create note"
-                      className="mt-2 h-10 items-center justify-center rounded-[10px] bg-brand px-4"
-                      style={({ pressed }) => ({
-                        borderCurve: 'continuous',
-                        opacity: pressed ? 0.85 : 1,
-                      })}
-                    >
-                      <Text className="text-[15px] font-semibold text-white">+ Create Note</Text>
-                    </Pressable>
-                  </View>
-                )}
+                  <Pressable
+                    onPress={handleCompose}
+                    accessibilityRole="button"
+                    accessibilityLabel="Create note"
+                    className="mt-2 h-10 items-center justify-center rounded-[10px] bg-brand px-4"
+                    style={({ pressed }) => ({
+                      borderCurve: 'continuous',
+                      opacity: pressed ? 0.85 : 1,
+                    })}
+                  >
+                    <Text className="text-[15px] font-semibold text-white">+ Create Note</Text>
+                  </Pressable>
+                </View>
               </GroupedList.Row>
             </GroupedList>
           </View>

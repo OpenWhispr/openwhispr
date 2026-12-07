@@ -3,8 +3,8 @@ import Foundation
 /// Unit tests for the hit-target model and the space-bar trackpad.
 extension TypingTests {
   static func runHitTargetTests(plugin: URL) {
-    let prefixes = ["", "q", "t", "th", "s", "sc", "a", "e", "i", "n", "un", "be", "wh", "ge", "ei", "zu", "x", "xqzj"]
-      .map(TypingLexicon.key(of:))
+    let prefixes = ["", "q", "t", "th", "s", "sc", "a", "e", "i", "l", "n", "ñ", "qu", "un", "be", "wh", "ge", "ei", "zu", "x", "xqzj"]
+      .map { TypingLexicon.key(of: $0) }
     for language in TypingLanguage.allCases {
       for layout in KeyLayoutKind.allCases {
         let environment = BenchEnvironment(plugin: plugin, language: language, layout: layout, split: "dev")
@@ -12,7 +12,14 @@ extension TypingTests {
         let geometry = environment.geometry()
         let model = HitTargetModel(lexicon: lexicon, geometry: geometry)
         let name = "\(language.rawValue)-\(layout.rawValue)"
-        let previous: [Int?] = [nil, TypingLexicon.sentenceStart, lexicon.id(of: language == .german ? "der" : "the")]
+        let sampleWord: String
+        switch language {
+        case .english: sampleWord = "the"
+        case .german: sampleWord = "der"
+        case .spanish: sampleWord = "el"
+        case .french: sampleWord = "l'"
+        }
+        let previous: [Int?] = [nil, TypingLexicon.sentenceStart, lexicon.id(of: sampleWord)]
         let halfWidth = Double(geometry.keySize.width) * 0.3, halfHeight = Double(geometry.keySize.height) * 0.3
 
         // The guarantee, against the tuned model and one with nothing holding the lexicon back.
@@ -46,6 +53,8 @@ extension TypingTests {
 
         // Between two keys the expected letter wins; without a word to go on the nearer key does.
         guard let u = geometry.centresByCode[0x75], let i = geometry.centresByCode[0x69] else { continue }
+        // The top-left key: a on AZERTY, q elsewhere.
+        let corner: UInt16 = layout == .azerty ? 0x61 : 0x71
         let towardI = CGPoint(x: (u.x + i.x) / 2 + 2, y: u.y)
         check("\(name): fixed targets type the nearer key", model.fixedLetter(at: towardI) == 0x69)
         check("\(name): after q the boundary leans toward u", model.letter(at: towardI, prefix: [0x71], previousID: nil) == 0x75)
@@ -56,8 +65,8 @@ extension TypingTests {
         )
         check(
           "\(name): a tap outside the letter area types the nearest key",
-          model.letter(at: CGPoint(x: -20, y: -30), prefix: [], previousID: nil) == 0x71
-            && model.fixedLetter(at: CGPoint(x: -20, y: -30)) == 0x71
+          model.letter(at: CGPoint(x: -20, y: -30), prefix: [], previousID: nil) == corner
+            && model.fixedLetter(at: CGPoint(x: -20, y: -30)) == corner
         )
       }
     }

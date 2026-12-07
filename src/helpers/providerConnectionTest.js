@@ -7,6 +7,7 @@ const ENDPOINTS = {
   openai: "https://api.openai.com/v1/models",
   groq: "https://api.groq.com/openai/v1/models",
   xai: "https://api.x.ai/v1/models",
+  sarvam: "https://api.sarvam.ai/speech-to-text",
   mistral: "https://api.mistral.ai/v1/models",
   // The largest page each API allows, so a valid but older model is still listed.
   anthropic: "https://api.anthropic.com/v1/models?limit=1000",
@@ -26,6 +27,9 @@ const ENDPOINTS = {
   // The transcription route checks the key before the body, so a request without audio is
   // refused as unauthorised or as invalid, and transcribes nothing.
   elevenlabs: "https://api.elevenlabs.io/v1/speech-to-text",
+  // Cohere's transcription route authenticates the Bearer key before validating the body,
+  // so a request without audio confirms the key without transcribing anything.
+  cohere: "https://api.cohere.com/v2/audio/transcriptions",
 };
 // Listing the key's projects proves the key too: used only if Deepgram retires the route above.
 const DEEPGRAM_PROJECTS_ENDPOINT = "https://api.deepgram.com/v1/projects";
@@ -255,6 +259,8 @@ function resolveProviderRequest(config) {
       headers["anthropic-version"] = "2023-06-01";
     } else if (provider === "gemini") {
       headers["x-goog-api-key"] = apiKey;
+    } else if (provider === "sarvam") {
+      headers["api-subscription-key"] = apiKey;
     } else if (provider === "deepgram") {
       headers.Authorization = `Token ${apiKey}`;
     } else if (provider === "assemblyai") {
@@ -522,8 +528,45 @@ async function testProviderConnection(
   }
 
   const provider = String(config?.provider || "").toLowerCase();
+  if (provider === "sarvam") {
+    // Sarvam authenticates before it validates, so its refusal of a request with no
+    // file confirms the key without sending speech, whatever wording it uses.
+    const body = new FormData();
+    body.set("model", config.model || "saaras:v4");
+    const failure = await probe(
+      request.endpoint,
+      request,
+      fetchImpl,
+      async (response) => {
+        if (response.status === 400 || response.status === 422) return null;
+        // 402 means Sarvam accepted the key but the account has no credit left.
+        if (response.status === 402) {
+          return {
+            status: response.status,
+            errorCode: "sarvamNoCredits",
+            error: "Your Sarvam AI account has no credits left. Add credits to continue.",
+          };
+        }
+        if (
+          response.status === 429 &&
+          (await readJson(response))?.error?.code === "seat_budget_exhausted_error"
+        ) {
+          return {
+            status: response.status,
+            errorCode: "sarvamSeatBudgetExhausted",
+            error:
+              "Your Sarvam AI seat has reached its spending limit. Raise the limit to continue.",
+          };
+        }
+        return describeStatusFailure(response.status, provider);
+      },
+      { method: "POST", body }
+    );
+    return failure ? { success: false, ...failure } : { success: true };
+  }
   if (provider === "deepgram") return testDeepgramKey(request, fetchImpl);
   if (provider === "elevenlabs") return testElevenLabsKey(request, fetchImpl);
+  if (provider === "cohere") return testCohereKey(request, config.model, fetchImpl);
 
   const model = String(config?.model || "").trim();
   let failure = null;
@@ -658,6 +701,26 @@ async function testElevenLabsKey(request, fetchImpl) {
   return failure ? { success: false, ...failure } : { success: true };
 }
 
+// Cohere authenticates the Bearer key before validating the multipart body, so a
+// transcription request with a model and no audio answers 400/422 once the key is
+// accepted, without transcribing anything.
+async function testCohereKey(request, model, fetchImpl) {
+  const body = new FormData();
+  body.set("model", String(model || "").trim() || "transcribe-2.0");
+  body.set("language", "auto");
+  const failure = await probe(
+    request.endpoint,
+    request,
+    fetchImpl,
+    async (response) => {
+      if (response.ok || response.status === 400 || response.status === 422) return null;
+      return describeStatusFailure(response.status, "cohere");
+    },
+    { method: "POST", body }
+  );
+  return failure ? { success: false, ...failure } : { success: true };
+}
+
 // Runs once Tinfoil's public model list has vouched for the model. A valid key pays for one
 // embedded token, hence runPaidCheck. A 404 means this check's own model was retired, which
 // says nothing about the key.
@@ -688,7 +751,13 @@ function testTinfoilKey(request, apiKey, fetchImpl, runPaidCheck) {
 // reporting it as "credentials rejected" sends the user to re-type a key that was never the
 // issue.
 function describeCortiTokenFailure(error) {
-  if (error?.name === "AbortError") return { success: false, ...TIMEOUT_FAILURE };
+  if (
+    error?.name === "AbortError" ||
+    error?.name === "TimeoutError" ||
+    error?.networkCode === "ETIMEDOUT"
+  ) {
+    return { success: false, ...TIMEOUT_FAILURE };
+  }
   if (!/^(Corti authentication failed|Invalid Corti)/.test(error?.message || "")) {
     return { success: false, ...NETWORK_FAILURE };
   }

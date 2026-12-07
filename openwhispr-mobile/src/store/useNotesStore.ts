@@ -44,6 +44,7 @@ import type { RealtimeUtterance } from '@/services/transcription/realtimeEvents'
 import type { CloudMeetingResult } from '@/hooks/useCloudMeeting';
 import type { AudioWindow } from '@/services/transcription/realtimeReconnect';
 import { assertTransition, canTransition } from '@/lib/diarization/transcriptionStatus';
+import { canRecordIntoMeetingNote } from '@/lib/notes/meetingNote';
 import { formatTranscriptForExport } from '@/lib/diarization/transcriptDisplay';
 import { assignSpeakersToSegments } from '@/lib/diarization/assignSpeakers';
 import { diarizationToTurns, speakerLabelFor } from '@/lib/diarization/diarizationBridge';
@@ -324,6 +325,15 @@ const assertDiarizerModelReadyForEnrollment = async (
     );
   }
 };
+
+/**
+ * A note in a team space can't take a Private-mode meeting: a private note can't be shared, the
+ * same rule that files a Private-mode meeting started from scratch in the personal space.
+ */
+export const meetingNoteBlockedByPrivateMode = (note: Note): boolean =>
+  useProcessingModeStore.getState().activeMode === 'private' &&
+  note.spaceId != null &&
+  note.spaceId !== spacesRepository.getPrivateSpace().id;
 
 const canUseCloudForMeetingNote = (note: Note | null | undefined): note is Note => {
   if (
@@ -743,6 +753,18 @@ interface NotesStore {
    * (e.g. via getNoteById) to refresh any locally-held draft — this only updates the repository. */
   resolveConflictUseServer: (noteId: number) => void;
   createMeetingNote: (context?: number | CreateMeetingNoteContext) => Note;
+  /** A meeting note for a calendar event, ready to record into later; nothing is recording. */
+  createCalendarMeetingNote: (context: CreateMeetingNoteContext) => Note;
+  /** Shared by the two creators above. */
+  insertMeetingNote: (context: CreateMeetingNoteContext, startRecording: boolean) => Note;
+  /**
+   * Starts recording into a meeting note that hasn't been recorded yet (one opened from Coming
+   * up). Null when the note is gone or already has a recording.
+   */
+  beginMeetingInNote: (
+    noteId: number,
+    options: Pick<CreateMeetingNoteContext, 'expectedSpeakerCount' | 'diarizationEnabled'>,
+  ) => Note | null;
   transitionStatus: (noteId: number, to: TranscriptionStatus) => void;
   runMeetingPipeline: (
     noteId: number,
@@ -1194,6 +1216,52 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   createMeetingNote: (input) => {
     const context: CreateMeetingNoteContext =
       typeof input === 'number' ? { expectedSpeakerCount: input } : (input ?? {});
+    return get().insertMeetingNote(context, true);
+  },
+
+  createCalendarMeetingNote: (context) => get().insertMeetingNote(context, false),
+
+  beginMeetingInNote: (noteId, options) => {
+    const note = notesRepository.getNoteById(noteId);
+    if (
+      !note ||
+      !canRecordIntoMeetingNote(
+        note,
+        useAuthStore.getState().user?.id,
+        note.spaceId == null || note.spaceId === spacesRepository.getPrivateSpace().id,
+        notesRepository.getSegments(noteId).length > 0,
+      )
+    )
+      return null;
+    // Privacy follows the mode the meeting is recorded in, as for a meeting started from scratch:
+    // a Private-mode meeting is a private note, so one in a team space can't be recorded, and a
+    // note made earlier in Cloud mode becomes private (its cloud copy goes) before audio lands.
+    if (meetingNoteBlockedByPrivateMode(note)) return null;
+    const privateMode = useProcessingModeStore.getState().activeMode === 'private';
+    // Only the cloud recorder requests a flat transcript.
+    if (options.diarizationEnabled === false && (privateMode || note.isPrivate === 1)) return null;
+    if (privateMode && note.isPrivate !== 1) {
+      // Remote cleanup can be retried. Require the synchronous local opt-out to have
+      // actually succeeded before continuing, even if the async setter handled an error.
+      get()
+        .setNotePrivacy(noteId, true)
+        .catch((error) => {
+          Sentry.captureException(error, {
+            tags: { feature: 'meeting-session', operation: 'privatize_premade_meeting_note' },
+          });
+        });
+      if (notesRepository.getNoteById(noteId)?.isPrivate !== 1) return null;
+    }
+    notesRepository.updateNoteMeta(noteId, {
+      diarizationEnabled: options.diarizationEnabled === false ? 0 : 1,
+      expectedSpeakerCount: options.expectedSpeakerCount ?? null,
+    });
+    get().transitionStatus(noteId, 'recording');
+    get().loadNotes();
+    return notesRepository.getNoteById(noteId);
+  },
+
+  insertMeetingNote: (context, startRecording) => {
     const title = context.title?.trim() || DEFAULT_MEETING_TITLE;
     const participants =
       context.participants === undefined || context.participants === null
@@ -1211,7 +1279,8 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         participants,
       });
     }
-    get().transitionStatus(note.id, 'recording'); // idle -> recording via the guarded boundary
+    // idle -> recording via the guarded boundary
+    if (startRecording) get().transitionStatus(note.id, 'recording');
     if (useProcessingModeStore.getState().activeMode === 'private') {
       notesRepository.setNotePrivacy(note.id, true);
     }

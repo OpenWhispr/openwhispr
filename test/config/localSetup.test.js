@@ -134,25 +134,26 @@ test("language pick follows design §6.2 and call 4", async () => {
   assert.equal(pickDictationModel(["en-GB", "de"], mac({})).group, "european");
 });
 
-test("never offers a model for a language it lacks", async () => {
+test("selects a supported local model, falling back to Whisper auto-detection for cloud-only languages", async () => {
   const { pickDictationModel } = await load();
-  const englishFallback = table.models.dictation.english;
   for (const { code, whisper } of languageRegistry.languages) {
     if (code === "auto") continue;
     const base = code.split("-")[0].toLowerCase();
     const { modelId } = pickDictationModel([code], mac({}));
+    const hasLocalModel =
+      whisper ||
+      Object.values(registry.parakeetModels).some((model) =>
+        model.supportedLanguages?.includes(base)
+      );
+    if (!hasLocalModel) {
+      assert.equal(modelId, table.models.dictation.other, code);
+      continue;
+    }
     const parakeet = registry.parakeetModels[modelId];
     const ok =
       (parakeet && (parakeet.supportedLanguages || []).includes(base)) ||
-      (registry.whisperModels[modelId] && whisper === true) ||
-      modelId === englishFallback;
+      (registry.whisperModels[modelId] && whisper === true);
     assert.ok(ok, `${code} → ${modelId}`);
-    // The English fallback is only used for English or a language nothing local supports.
-    if (modelId === englishFallback && base !== "en") {
-      assert.equal(whisper, false, `${code} fell back to English but Whisper supports it`);
-      const european = registry.parakeetModels[table.models.dictation.european];
-      assert.ok(!european.supportedLanguages.includes(base), `${code} is in Orukeet's list`);
-    }
   }
 });
 
@@ -190,13 +191,23 @@ test("each table machine gets its table labels", async () => {
   assert.equal(linux.graphicsPack.bytes, table.graphicsPackBytes["linux-x64"]);
 });
 
+test("dictation names the spoken languages no local model transcribes", async () => {
+  const bodo = await plan(mac({}), { spokenLanguages: ["en-IN", "brx", "or"] });
+  assert.equal(row(bodo, "dictation").modelId, table.models.dictation.other);
+  assert.deepEqual(row(bodo, "dictation").line, {
+    key: "languageNotLocal",
+    languages: ["brx", "or"],
+  });
+  assert.equal(row(await plan(mac({})), "dictation").line, null);
+});
+
 test("rows follow memory needs on top of the table, per platform", async () => {
   const mac8 = await plan(mac({ memoryGb: 8 }));
   assert.equal(row(mac8, "cleanup").reason, "memory");
   assert.equal(row(mac8, "assistant").reason, "memory");
   assert.deepEqual(row(mac8, "cleanup").line, {
     key: "notEnoughMemory",
-    model: "Qwen3.5 2B",
+    model: "OpenWhispr Text Edit 2B",
     neededGb: 16,
     haveGb: 8,
   });
@@ -300,11 +311,11 @@ test("rows carry the registry name, icon and download", async () => {
   assert.equal(whisper.download.kind, "whisper");
   assert.equal(whisper.download.bytes, registry.whisperModels.small.expectedSizeBytes);
   const cleanup = row(p, "cleanup");
-  assert.equal(cleanup.providerIcon, "qwen");
+  assert.equal(cleanup.providerIcon, "openwhispr-local");
   assert.deepEqual(cleanup.download, {
     kind: "llm",
-    id: "qwen3.5-2b-q4_k_m",
-    bytes: 1329766560,
+    id: "openwhispr-text-edit-2b-v1-q4_k_m",
+    bytes: 1274396960,
   });
   assert.deepEqual(
     p.rows.map((r) => r.id),
@@ -528,7 +539,7 @@ test("sizes match what Settings shows", async () => {
   const p = await plan(pc({ nvidia: rtx }));
   assert.equal(rowSizeLabel(row(p, "cleanup"), null), "1.3 GB");
   assert.equal(rowSizeLabel(row(p, "assistant"), null), "2.7 GB");
-  assert.equal(rowSizeLabel(row(p, "cleanup"), p.graphicsPack), "1.3 GB");
+  assert.equal(rowSizeLabel(row(p, "cleanup"), p.graphicsPack), "1.2 GB");
   // The real pack hides in the rounding; a larger one shows it is folded in.
   const bigPack = { ...p.graphicsPack, bytes: 0.5 * 2 ** 30 };
   assert.equal(rowSizeLabel(row(p, "cleanup"), bigPack), "1.7 GB");
@@ -552,7 +563,7 @@ test("enabledDownloads folds the graphics pack into the first switched-on text r
   const parakeet = ["dictation", ["parakeet-unified-en-0.6b"]];
   assert.deepEqual(ids(enabledDownloads(p, { cleanup: true, assistant: true })), [
     parakeet,
-    ["cleanup", ["qwen3.5-2b-q4_k_m", "llama-vulkan"]],
+    ["cleanup", ["openwhispr-text-edit-2b-v1-q4_k_m", "llama-vulkan"]],
     ["assistant", ["qwen3.5-4b-q4_k_m"]],
   ]);
   assert.deepEqual(ids(enabledDownloads(p, { cleanup: false, assistant: true })), [
@@ -565,7 +576,7 @@ test("enabledDownloads folds the graphics pack into the first switched-on text r
   const slow = await plan(pc({}));
   assert.deepEqual(ids(enabledDownloads(slow, { cleanup: true, assistant: true })), [
     parakeet,
-    ["cleanup", ["qwen3.5-2b-q4_k_m"]],
+    ["cleanup", ["openwhispr-text-edit-2b-v1-q4_k_m"]],
   ]);
 });
 
@@ -653,8 +664,20 @@ const llmBytes = (id) =>
   registry.localProviders.flatMap((p) => p.models).find((m) => m.id === id).sizeBytes;
 // mac-m5-pro English: Parakeet EN 631 MB ×2.5, Qwen 2B ×1.2, Qwen 4B ×1.2 ≈ 6.62 GB in all.
 const DICTATION_NEED = 631e6 * 2.5;
-const CLEANUP_NEED = llmBytes("qwen3.5-2b-q4_k_m") * 1.2;
+const CLEANUP_NEED = llmBytes("openwhispr-text-edit-2b-v1-q4_k_m") * 1.2;
 const ASSISTANT_NEED = llmBytes("qwen3.5-4b-q4_k_m") * 1.2;
+
+test("managed Fourier setup can install the bundle with three GB free", async () => {
+  const { fitLocalSetupToSpace } = await load();
+  const id = "oruk-fourier-2b";
+  const selected = await plan(mac({}), {
+    policy: managed({ speechModels: [id] }),
+    requiredSpeechModelId: id,
+  });
+  const fit = fitLocalSetupToSpace(selected, { cleanup: false, assistant: false }, space(3));
+  assert.equal(fit.state, "fits");
+  assert.equal(fit.requiredBytes, registry.parakeetModels[id].expectedSizeBytes * 1.01);
+});
 
 test("required bytes apply each download's reserve factor", async () => {
   const { localSetupRequiredBytes, enabledDownloads } = await load();
@@ -662,7 +685,7 @@ test("required bytes apply each download's reserve factor", async () => {
   const items = enabledDownloads(p, { cleanup: true, assistant: true }).flatMap((r) => r.items);
   const total = DICTATION_NEED + CLEANUP_NEED + ASSISTANT_NEED;
   assert.ok(Math.abs(localSetupRequiredBytes(items, factors) - total) < 1);
-  assert.ok(Math.abs(total / GB - 6.62) < 0.01);
+  assert.ok(Math.abs(total / GB - 6.55) < 0.01);
 
   const nv = await plan(pc({ nvidia: rtx }));
   const nvItems = enabledDownloads(nv, { cleanup: true, assistant: false }).flatMap((r) => r.items);

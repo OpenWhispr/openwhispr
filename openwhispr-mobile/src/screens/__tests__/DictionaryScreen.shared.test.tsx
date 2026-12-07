@@ -11,14 +11,12 @@ let mockHiddenOnlyKeys = new Set<string>();
 
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
-jest.mock('@/components/ui/TabScreenHeader', () => ({ TabScreenHeader: () => null }));
+jest.mock('@/components/ui/SearchableHeader', () => ({ SearchableHeader: () => null }));
 jest.mock('@/components/ui/SwipeableCard', () => ({
   SwipeableCard: ({ children }: { children: React.ReactNode }) => children,
 }));
-jest.mock('@/components/ui/SearchField', () => ({ SearchField: () => null }));
 jest.mock('@/components/ui/Fab', () => ({ Fab: () => null, FAB_BOTTOM_PADDING: 0 }));
 jest.mock('@/components/features/AddWordsSheet', () => ({ AddWordsSheet: () => null }));
-jest.mock('@/components/features/SnippetsView', () => ({ SnippetsView: () => null }));
 jest.mock('@/components/notes/SyncStatusLabel', () => ({ SyncStatusLabel: () => null }));
 jest.mock('@/lib/utils', () => ({
   safeHaptics: jest.fn(),

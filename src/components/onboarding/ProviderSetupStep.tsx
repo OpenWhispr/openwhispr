@@ -180,6 +180,8 @@ function providerCredential(provider: string, store: ReturnType<typeof useSettin
       return { value: store.groqApiKey, set: store.setGroqApiKey };
     case "xai":
       return { value: store.xaiApiKey, set: store.setXaiApiKey };
+    case "sarvam":
+      return { value: store.sarvamApiKey, set: store.setSarvamApiKey };
     case "mistral":
       return { value: store.mistralApiKey, set: store.setMistralApiKey };
     case "openrouter":
@@ -196,6 +198,8 @@ function providerCredential(provider: string, store: ReturnType<typeof useSettin
       return { value: store.zoomScribeApiKey, set: store.setZoomScribeApiKey };
     case "elevenlabs":
       return { value: store.elevenlabsApiKey, set: store.setElevenlabsApiKey };
+    case "cohere":
+      return { value: store.cohereApiKey, set: store.setCohereApiKey };
     default:
       return { value: "", set: (_value: string) => undefined };
   }

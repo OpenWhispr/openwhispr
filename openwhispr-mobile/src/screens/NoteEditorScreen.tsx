@@ -7,19 +7,23 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  AccessibilityInfo,
   Alert,
+  findNodeHandle,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { isMicPermissionError, showMicPermissionAlert } from '@/lib/permissions';
 import { type Href, useLocalSearchParams, useRouter } from 'expo-router';
-import { useLiveMeetingNoteId } from '@/components/notes/liveMeetingNote';
+import { useLiveMeetingNoteId, useMeetingOpen } from '@/components/notes/liveMeetingNote';
+import { isMeetingBarShown, meetingBarStackOffset } from '@/components/notes/meetingBarLayout';
 import { isCaptureLeaseHeld } from '@/lib/captureLease';
 import { MEETING_RECORDING_REFUSAL } from '@/lib/meetingRecordingRefusal';
 import { useNotesStore } from '@/store/useNotesStore';
 import { useActionsStore } from '@/store/useActionsStore';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useHandoffStore } from '@/store/useHandoffStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useUsageStore } from '@/store/useUsageStore';
 import { useConfigStore } from '@/store/useConfigStore';
@@ -83,6 +87,7 @@ import {
   showAccountRequiredAlert,
 } from '@/lib/accountAccess';
 import { promptLocalModelFallback } from '@/lib/privateMode';
+import { calendarOwnerUserId } from '@/lib/calendar/calendarAccountStatus';
 import {
   getLocalReasoningReadiness,
   getLocalReasoningUnavailableMessage,
@@ -105,8 +110,18 @@ import { isDefaultGenerateNotesAction } from '@/lib/notes/generateNotesPrompt';
 import { isRegenerableNoteTitle } from '@/lib/notes/regenerableNoteTitle';
 import {
   getCalendarSpeakerLabelSuggestions,
+  getHumanParticipants,
   parseCalendarParticipants,
 } from '@/lib/calendar/meetingContext';
+import { findTodaysLinkedEvent, formatMeetingTimeRange } from '@/lib/calendar/upcomingMeetings';
+import { isTranscriptionInProgress } from '@/lib/diarization/transcriptionStatus';
+import { canRecordIntoMeetingNote } from '@/lib/notes/meetingNote';
+import { calendarRepository } from '@/data/calendarRepository';
+import { MeetingNoteHeader } from '@/components/notes/MeetingNoteHeader';
+import { RecordMeetingCapsule } from '@/components/notes/RecordMeetingCapsule';
+import { RecordingCapsule } from '@/components/ui/RecordingCapsule';
+import { useElapsedSeconds } from '@/hooks/useElapsedSeconds';
+import { spokenDuration } from '@/lib/notes/meetingCapture';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import type { Note } from '@/data/types';
@@ -119,6 +134,8 @@ import {
   groupTranscriptSegments,
   type TranscriptBlock,
 } from '@/lib/diarization/transcriptDisplay';
+import { readableColumn } from '@/components/ui/readableColumn';
+import { useReadableInset } from '@/components/ui/horizontalSafeArea';
 
 const NOTE_EDITOR_BOTTOM_PADDING = 180;
 const NOTE_EDITOR_KEYBOARD_BOTTOM_PADDING = 8;
@@ -175,6 +192,15 @@ export default function NoteEditorScreen({
   const noteId = parseInt(id ?? '', 10);
   const router = useRouter();
   const liveMeetingNoteId = useLiveMeetingNoteId();
+  const meetingOpen = useMeetingOpen();
+  const handoffActive = useHandoffStore((s) => s.isActive);
+  const signedInForMeetingBar = useAuthStore((s) => s.user != null || s.isGuest);
+  const meetingBarShown = isMeetingBarShown({
+    meetingOpen,
+    signedIn: signedInForMeetingBar,
+    handoffActive,
+    onMeetingScreen: false,
+  });
 
   const { notes, updateNote, deleteNote, getNoteById } = useNotesStore();
   const transcriptRevision = useNotesStore((s) => s.transcriptRevision);
@@ -268,6 +294,7 @@ export default function NoteEditorScreen({
   const [awaitingConnectionCheck, setAwaitingConnectionCheck] = useState(0);
   const keyboardHeight = useKeyboardHeight();
   const insets = useSafeAreaInsets();
+  const columnInset = useReadableInset();
 
   const contentRef = useRef(content);
   contentRef.current = content;
@@ -487,6 +514,34 @@ export default function NoteEditorScreen({
     [calendarParticipants, note?.ownerUserId, user?.email, user?.id],
   );
   const attendeeLabel = formatAttendeeChipLabel(attendees);
+  // A meeting note made from Coming up, not recorded yet: it shows when the meeting is, who's
+  // invited, and a capsule to record it. Only this app's calendar link counts: a note desktop
+  // linked to an event (a notes-only join, a manual start) keeps the usual editor and dictation.
+  const isUnrecordedMeeting =
+    note != null &&
+    canRecordIntoMeetingNote(
+      note,
+      user?.id,
+      note.spaceId == null || noteSpace?.kind === 'private',
+      hasTranscriptSegments,
+    );
+  const calendarOwnerId = calendarOwnerUserId(user);
+  const linkedEvent = useMemo(() => {
+    if (!isUnrecordedMeeting || !calendarOwnerId) return null;
+    try {
+      return findTodaysLinkedEvent(
+        note?.calendarEventId ?? null,
+        calendarRepository.getAccounts(),
+        calendarRepository,
+      );
+    } catch {
+      return null;
+    }
+  }, [calendarOwnerId, isUnrecordedMeeting, note?.calendarEventId]);
+  const meetingAttendeeChips = useMemo(() => getHumanParticipants(attendees), [attendees]);
+  const recordMeeting = useCallback((): void => {
+    router.push(`/(tabs)/(notes)/meeting-record?noteId=${noteId}` as Href);
+  }, [noteId, router]);
   const meetingNotesContext = useMemo(
     () =>
       note?.calendarEventId
@@ -542,9 +597,7 @@ export default function NoteEditorScreen({
       (suggestion) => suggestion.label.trim().toLowerCase() !== currentName,
     );
   }, [activeSpeakerName, calendarParticipants]);
-  const isTranscriptInProgress = ['recording', 'transcribing', 'diarizing'].includes(
-    transcriptStatus,
-  );
+  const isTranscriptInProgress = isTranscriptionInProgress(transcriptStatus);
   const shouldShowTranscriptStatus =
     isAudioTranscript && !hasTranscriptSegments && isTranscriptInProgress;
   const shouldShowTranscriptFailed =
@@ -856,6 +909,27 @@ export default function NoteEditorScreen({
       onUsageLimitReached: handleUsageLimitReached,
       recordsDictation: true,
     });
+
+  const dictationSeconds = useElapsedSeconds(isRecording);
+  // The dictation button goes away when a take starts and the stop goes away when it is being
+  // transcribed, so VoiceOver is moved to the stop and told what happens next.
+  const dictationStopRef = useRef<React.ComponentRef<typeof Pressable>>(null);
+  useEffect(() => {
+    if (!isRecording) return;
+    const timer = setTimeout(() => {
+      const node = findNodeHandle(dictationStopRef.current);
+      if (node != null) AccessibilityInfo.setAccessibilityFocus(node);
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [isRecording]);
+  const wasProcessingDictationRef = useRef(false);
+  useEffect(() => {
+    if (isProcessing) AccessibilityInfo.announceForAccessibility('Transcribing dictation');
+    else if (wasProcessingDictationRef.current) {
+      AccessibilityInfo.announceForAccessibility('Dictation finished');
+    }
+    wasProcessingDictationRef.current = isProcessing;
+  }, [isProcessing]);
 
   const handleDictate = useCallback(async () => {
     // First, so a refused press gives no haptic and never reaches the paywall.
@@ -1313,6 +1387,8 @@ export default function NoteEditorScreen({
     chatEnabled && usesSegmentTranscript && !isTranscriptInProgress && !contentEmpty;
   // The tab bar is hidden on the note editor, so the pill sits on the home-indicator inset.
   const askPillBottom = insets.bottom + ASK_PILL_GAP;
+  // The pill lines up with the note's text column, which a wide window centres.
+  const askPillSide = columnInset + 20;
   // Uploads can be lectures or voice memos, so only meetings get meeting-worded shortcuts.
   const chatSuggestions = getNoteChatSuggestions(
     usesSegmentTranscript && note?.noteType !== 'upload',
@@ -1426,16 +1502,19 @@ export default function NoteEditorScreen({
           contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
-          contentContainerStyle={{
-            paddingHorizontal: 20,
-            paddingTop: 16,
-            paddingBottom:
-              keyboardHeight > 0
-                ? NOTE_EDITOR_KEYBOARD_BOTTOM_PADDING
-                : showAskPill
-                  ? askPillBottom + ASK_PILL_HEIGHT + ASK_PILL_GAP * 2
-                  : NOTE_EDITOR_BOTTOM_PADDING,
-          }}
+          contentContainerStyle={[
+            readableColumn,
+            {
+              paddingHorizontal: 20,
+              paddingTop: 16,
+              paddingBottom:
+                keyboardHeight > 0
+                  ? NOTE_EDITOR_KEYBOARD_BOTTOM_PADDING
+                  : showAskPill
+                    ? askPillBottom + ASK_PILL_HEIGHT + ASK_PILL_GAP * 2
+                    : NOTE_EDITOR_BOTTOM_PADDING,
+            },
+          ]}
         >
           <TextInput
             value={title}
@@ -1447,18 +1526,33 @@ export default function NoteEditorScreen({
             style={{ fontFamily: AppFont.bold }}
           />
 
-          <NoteMetaRow
-            dateLabel={formatNoteMetaDate(
-              noteTakenAt(note?.createdAt, note?.cloudUpdatedAt ?? note?.updatedAt),
-              new Date(),
-            )}
-            attendeeLabel={attendeeLabel}
-            folderLabel={folderName}
-            onPressAttendees={() => setAttendeesVisible(true)}
-            onPressFolder={note && !isSpaceUnknown ? () => move.open(note.id) : undefined}
-          />
+          {isUnrecordedMeeting ? (
+            <MeetingNoteHeader
+              whenLabel={
+                linkedEvent
+                  ? `Today · ${formatMeetingTimeRange(linkedEvent)}`
+                  : formatNoteMetaDate(
+                      noteTakenAt(note?.createdAt, note?.cloudUpdatedAt ?? note?.updatedAt),
+                      new Date(),
+                    )
+              }
+              attendees={meetingAttendeeChips}
+              onPressAttendees={() => setAttendeesVisible(true)}
+            />
+          ) : (
+            <NoteMetaRow
+              dateLabel={formatNoteMetaDate(
+                noteTakenAt(note?.createdAt, note?.cloudUpdatedAt ?? note?.updatedAt),
+                new Date(),
+              )}
+              attendeeLabel={attendeeLabel}
+              folderLabel={folderName}
+              onPressAttendees={() => setAttendeesVisible(true)}
+              onPressFolder={note && !isSpaceUnknown ? () => move.open(note.id) : undefined}
+            />
+          )}
 
-          {conflict ? (
+          {conflict && !isTranscriptInProgress ? (
             <ConflictBanner
               canUseServerCopy={conflict.conflictServerNote != null}
               onKeepMine={handleKeepMine}
@@ -1549,7 +1643,13 @@ export default function NoteEditorScreen({
                   onChangeText={handleContentChange}
                   selection={selection}
                   onSelectionChange={(e) => setSelection(e.nativeEvent.selection)}
-                  placeholder={hasTypedMeetingNotes ? 'Add your own notes…' : 'Type or dictate…'}
+                  placeholder={
+                    isUnrecordedMeeting
+                      ? 'Write notes here, or record the meeting and OpenWhispr writes them for you.'
+                      : hasTypedMeetingNotes
+                        ? 'Add your own notes…'
+                        : 'Type or dictate…'
+                  }
                   placeholderTextColor="rgba(0,0,0,0.2)"
                   multiline
                   // The recording screen still writes these notes until the recording stops.
@@ -1635,29 +1735,76 @@ export default function NoteEditorScreen({
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
-      {shouldRenderPlainEditor ? (
-        <Pressable
-          onPress={handleDictate}
-          disabled={isProcessing || isEnhancing || isRecoveringUsageLimit}
-          accessibilityRole="button"
-          accessibilityLabel={
-            isRecording
-              ? 'Stop dictation'
-              : isProcessing
-                ? 'Processing dictation'
-                : 'Start dictation'
-          }
+      {isUnrecordedMeeting ? (
+        keyboardHeight > 0 || meetingOpen ? null : (
+          <View
+            pointerEvents="box-none"
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: insets.bottom + ASK_PILL_GAP,
+              alignItems: 'center',
+            }}
+          >
+            <RecordMeetingCapsule onPress={recordMeeting} />
+          </View>
+        )
+      ) : shouldRenderPlainEditor && (isRecording || isProcessing) ? (
+        <View
+          testID="dictation-capsule-dock"
+          pointerEvents="box-none"
           style={{
             position: 'absolute',
-            right: 20,
+            left: 0,
+            right: 0,
+            // Plain notes have no ask pill, so the capsule sits where the meeting bar does (the tab
+            // bar is hidden here); while a meeting is open or finishing, it stacks above the bar.
+            bottom:
+              (keyboardHeight > 0 ? keyboardHeight + 12 : insets.bottom + 12) +
+              (meetingBarShown ? meetingBarStackOffset() : 0),
+            alignItems: 'center',
+          }}
+        >
+          {isRecording ? (
+            <RecordingCapsule
+              testID="dictation-capsule"
+              label="RECORDING"
+              recordingAudio
+              seconds={dictationSeconds}
+              accessibilityLabel={`Dictating, ${spokenDuration(dictationSeconds)}`}
+              onStop={() => {
+                handleDictate().catch(() => undefined);
+              }}
+              stopAccessibilityLabel="Stop dictation"
+              stopRef={dictationStopRef}
+            />
+          ) : (
+            <RecordingCapsule
+              testID="dictation-capsule"
+              label="TRANSCRIBING…"
+              recordingAudio={false}
+              accessibilityLabel="Transcribing dictation"
+            />
+          )}
+        </View>
+      ) : shouldRenderPlainEditor ? (
+        <Pressable
+          onPress={handleDictate}
+          disabled={isEnhancing || isRecoveringUsageLimit}
+          accessibilityRole="button"
+          accessibilityLabel="Start dictation"
+          style={{
+            position: 'absolute',
+            right: columnInset + 20,
             bottom: FAB_BOTTOM,
             width: 56,
             height: 56,
             borderRadius: 28,
-            backgroundColor: isRecording ? SYSTEM_RED : BRAND,
+            backgroundColor: BRAND,
             alignItems: 'center',
             justifyContent: 'center',
-            opacity: isProcessing || isRecoveringUsageLimit ? 0.5 : 1,
+            opacity: isRecoveringUsageLimit ? 0.5 : 1,
             shadowColor: '#000',
             shadowOffset: { width: 0, height: 4 },
             shadowOpacity: 0.18,
@@ -1665,13 +1812,8 @@ export default function NoteEditorScreen({
             elevation: 6,
           }}
         >
-          {!isRecording ? <GradientGlassSurface shape="circle" /> : null}
-          <SystemIcon
-            name={isRecording ? 'stop.fill' : isProcessing ? 'waveform' : 'mic.fill'}
-            mdName={isRecording ? 'Square' : isProcessing ? 'AudioWaveform' : 'Mic'}
-            size={24}
-            color="#FFF"
-          />
+          <GradientGlassSurface shape="circle" />
+          <SystemIcon name="mic.fill" mdName="Mic" size={24} color="#FFF" />
         </Pressable>
       ) : null}
       {showAskPill ? (
@@ -1686,8 +1828,8 @@ export default function NoteEditorScreen({
           accessibilityHint="Opens a chat about this note"
           style={{
             position: 'absolute',
-            left: 20,
-            right: 20,
+            left: askPillSide,
+            right: askPillSide,
             bottom: askPillBottom,
             shadowColor: '#000',
             shadowOffset: { width: 0, height: 4 },
@@ -1759,4 +1901,3 @@ export default function NoteEditorScreen({
 const FAB_BOTTOM = TAB_BAR_CLEARANCE + 32;
 const ASK_PILL_HEIGHT = 52;
 const ASK_PILL_GAP = 12;
-const SYSTEM_RED = '#FF3B30';

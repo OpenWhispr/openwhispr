@@ -249,7 +249,18 @@ class ModelManager {
   async serverStartOptions(modelInfo, overrides = {}) {
     const options = { ...this.serverOptions(modelInfo), ...overrides };
     const draftPath = await this.resolveDraftPath(modelInfo.model);
-    if (draftPath) options.draftModelPath = draftPath;
+    if (draftPath) {
+      options.draftModelPath = draftPath;
+      if (modelInfo.model.draftSpecType) {
+        options.draftSpecType = modelInfo.model.draftSpecType;
+      }
+    }
+    if (
+      options.speculativePromptLookup === undefined &&
+      (!draftPath || options.draftSpecType === "draft-dflash")
+    ) {
+      options.speculativePromptLookup = true;
+    }
     return options;
   }
 
@@ -978,13 +989,13 @@ class ModelManager {
     this.serverManager.cancelInference();
   }
 
-  async prewarmServer(modelId, dictationSignal) {
+  async prewarmServer(modelId, dictationSignal, systemPrompt) {
     try {
       return await runLocalModelOperation(
         this,
         "llm",
         modelId,
-        () => this._policyAllowedPrewarmServer(modelId, dictationSignal),
+        () => this._policyAllowedPrewarmServer(modelId, dictationSignal, systemPrompt),
         {
           memoryOnly: true,
           // The pre-warm may be checking whether another model is answering, so
@@ -1006,7 +1017,7 @@ class ModelManager {
           // recording still needs to hold a matching server through cleanup.
           if (!dictationSignal && (this.serverManager.ready || this.serverManager.startupPromise))
             return;
-          this.prewarmServer(modelId, dictationSignal).catch((resumeError) => {
+          this.prewarmServer(modelId, dictationSignal, systemPrompt).catch((resumeError) => {
             debugLogger.warn("Resumed llama-server pre-warm failed", {
               error: resumeError.message,
             });
@@ -1017,7 +1028,7 @@ class ModelManager {
     }
   }
 
-  async _policyAllowedPrewarmServer(modelId, dictationSignal) {
+  async _policyAllowedPrewarmServer(modelId, dictationSignal, systemPrompt) {
     if (!modelId || dictationSignal?.aborted) return false;
     this.ensureInitialized();
 
@@ -1041,6 +1052,9 @@ class ModelManager {
       this.currentServerModelId = modelId;
       if (dictationSignal && !dictationSignal.aborted) {
         this.serverManager.holdForDictation(modelPath, dictationSignal);
+      }
+      if (systemPrompt && !dictationSignal?.aborted) {
+        await this.serverManager.prewarmPrompt(systemPrompt, dictationSignal);
       }
       debugLogger.info("llama-server pre-warmed", { modelId });
       return true;

@@ -32,9 +32,12 @@ test("a toast that is neither success nor failure has no status icon", async (t)
   assert.doesNotMatch(await renderCard(t, {}), /text-success|text-destructive|<svg/);
 });
 
-test("the close button shows on hover or keyboard focus, and only with a way to dismiss", async (t) => {
+test("the close button sits on the top-left corner, shows on hover or keyboard focus, and only with a way to dismiss", async (t) => {
   const html = await renderCard(t, { onDismiss() {} });
   const button = html.match(/<button[^>]*aria-label="common\.close"[^>]*>/)?.[0] ?? "";
+  assert.match(button, /(?:^|\s)-start-2\b/);
+  assert.match(button, /(?:^|\s)-top-2\b/);
+  assert.doesNotMatch(button, /(?:^|\s)-end-2\b/);
   assert.match(button, /\bopacity-0\b/);
   assert.match(button, /group-hover:opacity-100/);
   assert.match(button, /focus-visible:opacity-100/);
