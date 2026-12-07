@@ -2325,7 +2325,16 @@
         "dictationAgent": "Assistente vocale",
         "noteFormatting": "Formattazione note",
         "chatIntelligence": "Chat",
-        "dictationTranslation": "Traduzione"
+        "dictationTranslation": "Traduzione",
+        "serverSettings": "Impostazioni del server"
+      },
+      "serverSettings": {
+        "title": "Impostazioni del server",
+        "description": "Configura gli argomenti globali per l'avvio dei modelli LLM",
+        "customArgsLabel": "Argomenti di avvio personalizzati",
+        "customArgsDescription": "Argomenti aggiuntivi da passare a llama-server all'avvio dei modelli. Separa più argomenti con spazi.",
+        "customArgsPlaceholder": "--arg1 value1 --arg2 value2",
+        "customArgsHint": "Esempio: --threads 8 --ctx-size 2048"
       }
     },
     "noteFormatting": {

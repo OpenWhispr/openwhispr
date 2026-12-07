@@ -2325,7 +2325,16 @@
         "dictationAgent": "語音助理",
         "noteFormatting": "筆記格式化",
         "chatIntelligence": "聊天",
-        "dictationTranslation": "翻譯"
+        "dictationTranslation": "翻譯",
+        "serverSettings": "伺服器設定"
+      },
+      "serverSettings": {
+        "title": "伺服器設定",
+        "description": "設定 LLM 模型啟動的全域參數",
+        "customArgsLabel": "自訂啟動參數",
+        "customArgsDescription": "啟動模型時傳給 llama-server 的額外參數。多個參數之間用空格分隔。",
+        "customArgsPlaceholder": "--arg1 value1 --arg2 value2",
+        "customArgsHint": "範例：--threads 8 --ctx-size 2048"
       }
     },
     "noteFormatting": {

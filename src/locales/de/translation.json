@@ -3080,7 +3080,16 @@
         "dictationAgent": "Sprachassistent",
         "noteFormatting": "Notizformatierung",
         "chatIntelligence": "Chat",
-        "dictationTranslation": "Übersetzung"
+        "dictationTranslation": "Übersetzung",
+        "serverSettings": "Servereinstellungen"
+      },
+      "serverSettings": {
+        "title": "Servereinstellungen",
+        "description": "Globale Startargumente für LLM-Modelle konfigurieren",
+        "customArgsLabel": "Benutzerdefinierte Startargumente",
+        "customArgsDescription": "Zusätzliche Argumente, die beim Starten von Modellen an llama-server übergeben werden. Mehrere Argumente durch Leerzeichen trennen.",
+        "customArgsPlaceholder": "--arg1 value1 --arg2 value2",
+        "customArgsHint": "Beispiel: --threads 8 --ctx-size 2048"
       }
     },
     "noteFormatting": {

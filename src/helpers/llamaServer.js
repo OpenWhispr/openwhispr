@@ -498,6 +498,13 @@ class LlamaServerManager {
       "--jinja",
     ];
 
+    // Custom launch args set in Settings (LLMs → Server Settings) are pushed
+    // from the renderer via the save-llama-custom-args IPC and live in
+    // process.env — the renderer's localStorage is not reachable here.
+    const customArgs = process.env.LLAMA_CUSTOM_ARGS || "";
+    const customArgsArray = customArgs.trim() ? customArgs.split(/\s+/) : [];
+    if (customArgsArray.length > 0) args.push(...customArgsArray);
+
     // llama-server otherwise reserves 8192 MiB of host RAM for the prompt
     // cache, on top of the KV cache, which would undo the memory budget. Cap
     // it rather than disabling it: 0 forces a full re-prefill every request.

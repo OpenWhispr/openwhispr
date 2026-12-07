@@ -16,6 +16,7 @@ export const LLM_TABS = [
   "dictationTranslation",
   "noteFormatting",
   "chatIntelligence",
+  "serverSettings",
 ] as const;
 export type LlmTab = (typeof LLM_TABS)[number];
 export const AGENT_LLM_TABS = new Set<LlmTab>(["dictationAgent", "chatIntelligence"]);

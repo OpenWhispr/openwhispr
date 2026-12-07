@@ -2327,7 +2327,16 @@
         "dictationAgent": "Голосовой помощник",
         "noteFormatting": "Форматирование заметок",
         "chatIntelligence": "Чат",
-        "dictationTranslation": "Перевод"
+        "dictationTranslation": "Перевод",
+        "serverSettings": "Настройки сервера"
+      },
+      "serverSettings": {
+        "title": "Настройки сервера",
+        "description": "Глобальные аргументы запуска локальных моделей (llama-server)",
+        "customArgsLabel": "Пользовательские аргументы запуска",
+        "customArgsDescription": "Дополнительные аргументы для llama-server при запуске модели. Несколько аргументов разделите пробелом.",
+        "customArgsPlaceholder": "--arg1 value1 --arg2 value2",
+        "customArgsHint": "Пример: --threads 8 --ctx-size 2048"
       }
     },
     "noteFormatting": {

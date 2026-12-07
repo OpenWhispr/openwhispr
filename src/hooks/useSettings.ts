@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   useSettingsStore,
@@ -351,6 +351,34 @@ export function useAutoLearnCorrections(): AutoLearnCorrectionsValue {
 export function useSettings() {
   const autoLearn = useAutoLearnCorrections();
   const store = useSettingsStore();
+
+  // Keep the main process' llama-server launch arguments in sync
+  // (Settings → LLMs → Server Settings). Debounced like the other env
+  // persistence: every save rewrites .env and restarts a running
+  // llama-server, so we must not fire one per keystroke. The value also
+  // survives restarts because it is persisted to .env (LLAMA_CUSTOM_ARGS)
+  // and reloaded by EnvironmentManager at startup.
+  const llamaCustomArgs = store.llamaCustomArgs;
+  const llamaArgsSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.electronAPI?.saveLlamaCustomArgs) return;
+    if (llamaArgsSyncTimer.current) clearTimeout(llamaArgsSyncTimer.current);
+    llamaArgsSyncTimer.current = setTimeout(() => {
+      window.electronAPI
+        ?.saveLlamaCustomArgs(llamaCustomArgs)
+        .catch((err) =>
+          logger.warn(
+            "Failed to sync llama custom args",
+            { error: (err as Error).message },
+            "settings"
+          )
+        );
+    }, 1000);
+    return () => {
+      if (llamaArgsSyncTimer.current) clearTimeout(llamaArgsSyncTimer.current);
+    };
+  }, [llamaCustomArgs]);
+
   return { ...store, ...autoLearn };
 }
 

@@ -2325,7 +2325,16 @@
         "dictationAgent": "音声アシスタント",
         "noteFormatting": "ノートのフォーマット",
         "chatIntelligence": "チャット",
-        "dictationTranslation": "翻訳"
+        "dictationTranslation": "翻訳",
+        "serverSettings": "サーバー設定"
+      },
+      "serverSettings": {
+        "title": "サーバー設定",
+        "description": "LLM モデルの起動時のグローバル引数を設定します",
+        "customArgsLabel": "カスタム起動引数",
+        "customArgsDescription": "モデルの起動時に llama-server に渡す追加の引数。複数の引数はスペースで区切ってください。",
+        "customArgsPlaceholder": "--arg1 value1 --arg2 value2",
+        "customArgsHint": "例: --threads 8 --ctx-size 2048"
       }
     },
     "noteFormatting": {

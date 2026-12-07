@@ -1089,6 +1089,7 @@ function LlmsTabs({
   renderDictationTranslation,
   renderNoteFormatting,
   renderChatIntelligence,
+  renderServerSettings,
 }: {
   initialTab?: LlmTab;
   selectedTab?: LlmTab;
@@ -1098,6 +1099,7 @@ function LlmsTabs({
   renderDictationTranslation: () => React.ReactNode;
   renderNoteFormatting: () => React.ReactNode;
   renderChatIntelligence: () => React.ReactNode;
+  renderServerSettings: () => React.ReactNode;
 }) {
   const { t } = useTranslation();
   const agentAllowed = usePolicyStore(isAgentAllowed);
@@ -1118,6 +1120,7 @@ function LlmsTabs({
     { id: "dictationTranslation", name: t("settingsPage.llms.tabs.dictationTranslation") },
     { id: "noteFormatting", name: t("settingsPage.llms.tabs.noteFormatting") },
     { id: "chatIntelligence", name: t("settingsPage.llms.tabs.chatIntelligence") },
+    { id: "serverSettings", name: t("settingsPage.llms.tabs.serverSettings") },
   ].filter((item) => visibleTabIds.includes(item.id as LlmTab));
 
   return (
@@ -1126,24 +1129,28 @@ function LlmsTabs({
         title={t("settingsPage.llms.title")}
         description={t("settingsPage.llms.description")}
       />
-      <ProviderTabs
-        providers={subTabs}
-        selectedId={tab}
-        onSelect={(id) => setTab(id as LlmTab)}
-        renderIcon={(id) => {
-          if (id === "dictationCleanup") return <Wand2 className="w-3.5 h-3.5" />;
-          if (id === "dictationAgent") return <Sparkles className="w-3.5 h-3.5" />;
-          if (id === "dictationTranslation") return <Languages className="w-3.5 h-3.5" />;
-          if (id === "noteFormatting") return <BookOpen className="w-3.5 h-3.5" />;
-          return <MessageSquare className="w-3.5 h-3.5" />;
-        }}
-      />
+      <div className="overflow-x-auto -mx-1 px-1 pb-1">
+        <ProviderTabs
+          providers={subTabs}
+          selectedId={tab}
+          onSelect={(id) => setTab(id as LlmTab)}
+          renderIcon={(id) => {
+            if (id === "dictationCleanup") return <Wand2 className="w-3.5 h-3.5" />;
+            if (id === "dictationAgent") return <Sparkles className="w-3.5 h-3.5" />;
+            if (id === "dictationTranslation") return <Languages className="w-3.5 h-3.5" />;
+            if (id === "noteFormatting") return <BookOpen className="w-3.5 h-3.5" />;
+            if (id === "serverSettings") return <Network className="w-3.5 h-3.5" />;
+            return <MessageSquare className="w-3.5 h-3.5" />;
+          }}
+        />
+      </div>
       <TabPanel active={tab === "dictationCleanup"}>{renderDictationCleanup()}</TabPanel>
       {agentAllowed && (
         <TabPanel active={tab === "dictationAgent"}>{renderDictationAgent()}</TabPanel>
       )}
       <TabPanel active={tab === "dictationTranslation"}>{renderDictationTranslation()}</TabPanel>
       <TabPanel active={tab === "noteFormatting"}>{renderNoteFormatting()}</TabPanel>
+      <TabPanel active={tab === "serverSettings"}>{renderServerSettings()}</TabPanel>
       {agentAllowed && (
         <TabPanel active={tab === "chatIntelligence"}>{renderChatIntelligence()}</TabPanel>
       )}
@@ -4877,10 +4884,51 @@ EOF`,
             renderDictationAgent={() => <DictationAgentSettings />}
             renderDictationTranslation={() => <DictationTranslationSettings />}
             renderNoteFormatting={() => <NoteFormattingSettings />}
+            renderServerSettings={() => <ServerSettings />}
           />
         </TabPanel>
       )}
       {renderSectionContent()}
     </>
+  );
+}
+
+function ServerSettings() {
+  const { t } = useTranslation();
+  // Persisted via settingsStore and pushed to the main process
+  // (save-llama-custom-args IPC) so llama-server actually starts with them.
+  // useSettings() spreads the whole store, so both keys are included.
+  const { llamaCustomArgs, setLlamaCustomArgs } = useSettings();
+
+  return (
+    <div className="space-y-6">
+      <SectionHeader
+        title={t("settingsPage.llms.serverSettings.title")}
+        description={t("settingsPage.llms.serverSettings.description")}
+      />
+
+      <SettingsPanel>
+        <SettingsPanelRow>
+          <div className="flex flex-col space-y-2">
+            <label className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
+              {t("settingsPage.llms.serverSettings.customArgsLabel")}
+            </label>
+            <p className="text-sm text-muted-foreground">
+              {t("settingsPage.llms.serverSettings.customArgsDescription")}
+            </p>
+            <Input
+              dir="ltr"
+              value={llamaCustomArgs}
+              onChange={(e) => setLlamaCustomArgs(e.target.value)}
+              placeholder={t("settingsPage.llms.serverSettings.customArgsPlaceholder")}
+              className="max-w-md"
+            />
+            <p className="text-xs text-muted-foreground mt-1">
+              {t("settingsPage.llms.serverSettings.customArgsHint")}
+            </p>
+          </div>
+        </SettingsPanelRow>
+      </SettingsPanel>
+    </div>
   );
 }

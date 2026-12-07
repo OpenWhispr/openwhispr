@@ -8740,6 +8740,39 @@ class IPCHandlers {
       this.llamaServerStartAborts.get(requestId)?.abort();
     });
 
+    // Save llama-server custom launch args (Settings → LLMs → Server
+    // Settings). The renderer's localStorage is not reachable from the main
+    // process, so the value is mirrored here and persisted like the other
+    // env settings.
+    ipcMain.handle("save-llama-custom-args", async (_event, args) => {
+      const value = typeof args === "string" ? args.trim() : "";
+      if (value) {
+        process.env.LLAMA_CUSTOM_ARGS = value;
+      } else {
+        delete process.env.LLAMA_CUSTOM_ARGS;
+      }
+      await this.environmentManager.saveAllKeysToEnvFile().catch((error) => {
+        debugLogger.error("Failed to persist llama custom args to .env", {
+          error: error.message,
+        });
+      });
+
+      // A running llama-server keeps its original argv, so stop it — the
+      // next inference restarts it with the new arguments.
+      try {
+        const modelManager = require("./modelManagerBridge").default;
+        if (modelManager.serverManager.ready) {
+          await modelManager.stopServer();
+        }
+      } catch (error) {
+        debugLogger.debug("Could not stop llama-server after custom args change", {
+          error: error.message,
+        });
+      }
+
+      return { success: true };
+    });
+
     ipcMain.handle("llama-server-status", async () => {
       try {
         const modelManager = require("./modelManagerBridge").default;

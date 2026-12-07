@@ -1,6 +1,31 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
+const Module = require("node:module");
+const os = require("node:os");
+const path = require("node:path");
+
+// llamaServer.js pulls in debugLogger.js, whose singleton reads electron
+// app properties (app.isPackaged / app.getPath) at module load. Under plain
+// Node those are undefined — on Windows that throws, while Linux/macOS get by
+// because a platform check short-circuits first. Stub electron the same way
+// localReasoningBridgeChain.test.js does so this file loads cross-platform.
+const originalLoad = Module._load;
+Module._load = function (request, parent, isMain) {
+  if (request === "electron") {
+    return {
+      app: {
+        isPackaged: false,
+        isReady: () => true,
+        getVersion: () => "test",
+        getAppPath: () => process.cwd(),
+        getPath: (name) => (name === "home" ? os.tmpdir() : path.join(os.tmpdir(), name)),
+      },
+      net: {},
+    };
+  }
+  return originalLoad.call(this, request, parent, isMain);
+};
 
 const LlamaServerManager = require("../../src/helpers/llamaServer.js");
 const {
@@ -273,6 +298,41 @@ test("every GPU ladder rung inherits the requested context and cache bounds", as
     // llama-server defaults --cache-ram to 8192 MiB of host RAM on top of the
     // KV cache. Left unbounded it would undo the memory budget entirely.
     assert.equal(args[args.indexOf("--cache-ram") + 1], "1024");
+  }
+});
+
+test("custom launch args from settings are appended to the server args", async () => {
+  const manager = new LlamaServerManager();
+  const previous = process.env.LLAMA_CUSTOM_ARGS;
+  process.env.LLAMA_CUSTOM_ARGS = "--flash-attn on --temp 0.7";
+  try {
+    const args = manager._buildBaseArgs("/models/main.gguf", 8221, {
+      contextSize: 32768,
+    });
+    const idx = args.indexOf("--flash-attn");
+    assert.ok(idx > -1, "the custom args are present");
+    assert.deepEqual(args.slice(idx, idx + 4), ["--flash-attn", "on", "--temp", "0.7"]);
+    // Appended after the base flags so the user's values win on collisions.
+    assert.ok(idx > args.indexOf("--jinja"));
+  } finally {
+    if (previous === undefined) delete process.env.LLAMA_CUSTOM_ARGS;
+    else process.env.LLAMA_CUSTOM_ARGS = previous;
+  }
+});
+
+test("a blank custom-args setting adds nothing to the server args", async () => {
+  const manager = new LlamaServerManager();
+  const previous = process.env.LLAMA_CUSTOM_ARGS;
+  process.env.LLAMA_CUSTOM_ARGS = "   ";
+  try {
+    const args = manager._buildBaseArgs("/models/main.gguf", 8221, {
+      contextSize: 16384,
+    });
+    assert.equal(args.includes("--flash-attn"), false);
+    assert.equal(args.includes("--temp"), false);
+  } finally {
+    if (previous === undefined) delete process.env.LLAMA_CUSTOM_ARGS;
+    else process.env.LLAMA_CUSTOM_ARGS = previous;
   }
 });
 

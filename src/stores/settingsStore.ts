@@ -1352,6 +1352,11 @@ export interface SettingsState
   noteFormattingReasoningEffort: string;
   chatAgentReasoningEffort: string;
 
+  // llama-server launch options (Settings → LLMs → Server Settings). The
+  // value is mirrored to the main process (LLAMA_CUSTOM_ARGS) so the server
+  // actually starts with it.
+  llamaCustomArgs: string;
+
   customPrompts: Record<PromptKind, string>;
   setCustomPrompt: (kind: PromptKind, value: string) => void;
 
@@ -1431,6 +1436,7 @@ export interface SettingsState
   setTranslationSourceLanguage: (value: string) => void;
   setTranslationTargetLanguage: (value: string) => void;
   setTranslationTargets: (targets: string[]) => void;
+  setLlamaCustomArgs: (value: string) => void;
 
   setCleanupDisableThinking: (value: boolean) => void;
   setDictationAgentDisableThinking: (value: boolean) => void;
@@ -2302,6 +2308,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (isBrowser) localStorage.setItem("translationTargets", JSON.stringify(normalized));
     set({ translationTargets: normalized });
   },
+  setLlamaCustomArgs: createStringSetter("llamaCustomArgs"),
+  llamaCustomArgs: readString("llamaCustomArgs", ""),
 
   chatAgentModel: readString("chatAgentModel", "openai/gpt-oss-120b"),
   chatAgentProvider: readString("chatAgentProvider", "groq"),

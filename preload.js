@@ -855,6 +855,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   llamaServerStatus: () => ipcRenderer.invoke("llama-server-status"),
   llamaGpuReset: () => ipcRenderer.invoke("llama-gpu-reset"),
 
+  // Save llama-server custom launch args (Settings → LLMs → Server Settings)
+  saveLlamaCustomArgs: (args) => ipcRenderer.invoke("save-llama-custom-args", args),
+
   // Vulkan GPU acceleration
   detectVulkanGpu: () => ipcRenderer.invoke("detect-vulkan-gpu"),
   getComputerProfile: () => ipcRenderer.invoke("get-computer-profile"),

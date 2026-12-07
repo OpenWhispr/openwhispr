@@ -6030,7 +6030,16 @@
         "dictationAgent": "المساعد الصوتي",
         "noteFormatting": "تنسيق الملاحظات",
         "chatIntelligence": "الدردشة",
-        "dictationTranslation": "الترجمة"
+        "dictationTranslation": "الترجمة",
+        "serverSettings": "إعدادات الخادم"
+      },
+      "serverSettings": {
+        "title": "إعدادات الخادم",
+        "description": "تكوين الحجج العالمية لبدء تشغيل نموذج LLM",
+        "customArgsLabel": "حجج الإقلاع المخصصة",
+        "customArgsDescription": "حجج إضافية تُمرَّر إلى llama-server عند بدء تشغيل النماذج. افصل بين الحجج المتعددة بمسافات.",
+        "customArgsPlaceholder": "--arg1 value1 --arg2 value2",
+        "customArgsHint": "مثال: --threads 8 --ctx-size 2048"
       }
     },
     "noteFormatting": {
