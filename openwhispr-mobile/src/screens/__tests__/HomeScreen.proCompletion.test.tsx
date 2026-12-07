@@ -35,6 +35,24 @@ const mockSetStringAsync = jest.fn();
 jest.mock('expo-clipboard', () => ({
   setStringAsync: (...args: unknown[]) => mockSetStringAsync(...args),
 }));
+jest.mock('expo-linear-gradient', () => ({
+  LinearGradient: ({ children, ...props }: { children?: React.ReactNode }) => {
+    const { View } = require('react-native');
+    return <View {...props}>{children}</View>;
+  },
+}));
+jest.mock('react-native-svg', () => {
+  const { View } = require('react-native');
+  return {
+    __esModule: true,
+    default: View,
+    Circle: View,
+    Defs: View,
+    LinearGradient: View,
+    Path: View,
+    Stop: View,
+  };
+});
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: require('react-native').View,
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
@@ -149,7 +167,11 @@ const mockSafeHaptics = jest.fn();
 jest.mock('@/lib/utils', () => ({
   safeHaptics: (...args: unknown[]) => mockSafeHaptics(...args),
 }));
-jest.mock('@/config/colors', () => ({ BRAND: '#000000', iosColor: jest.fn(() => '#000000') }));
+jest.mock('@/config/colors', () => ({
+  BRAND: '#000000',
+  CHAT_COLORS: { successForeground: '#1E7A3D' },
+  iosColor: jest.fn(() => '#000000'),
+}));
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: { getItem: jest.fn(), setItem: jest.fn() },
   APP_GROUP_KEYS: {},
@@ -291,15 +313,45 @@ describe('HomeScreen Dictation tab', () => {
     mockKeyboardInstalled = false;
     const view = render(<HomeScreen />);
     expect(screen.getByTestId('keyboard-setup-card')).toBeTruthy();
+    expect(screen.queryByTestId('dictation-analytics-empty')).toBeNull();
 
     mockKeyboardInstalled = true;
     view.rerender(<HomeScreen />);
     expect(screen.queryByTestId('keyboard-setup-card')).toBeNull();
+    expect(screen.getByTestId('dictation-analytics-empty')).toBeTruthy();
   });
 
   it('says where dictations will show while there are none', () => {
     render(<HomeScreen />);
+    expect(screen.getByTestId('dictation-analytics-empty')).toBeTruthy();
+    expect(screen.getByText('Say your first words')).toBeTruthy();
     expect(screen.getByText('Your dictations will show up here.')).toBeTruthy();
+  });
+
+  it('shows dictation analytics above upload and ignores file uploads', () => {
+    const now = Date.now();
+    mockTranscriptStoreState.transcripts = [
+      {
+        id: 'd1',
+        text: 'one two three four',
+        createdAt: now,
+        updatedAt: now,
+        provider: 'cloud',
+        requestContext: 'keyboard',
+      },
+      {
+        id: 'u1',
+        text: 'uploaded voice memo words',
+        createdAt: now,
+        updatedAt: now,
+        provider: 'cloud',
+        requestContext: 'file',
+      },
+    ];
+    render(<HomeScreen />);
+    expect(screen.getByTestId('analytics-words-value')).toHaveTextContent('4');
+    expect(screen.getByTestId('analytics-streak-value')).toHaveTextContent('1 day');
+    expect(screen.getByTestId('analytics-dictations-value')).toHaveTextContent('1');
   });
 
   it('groups history by day with where each came from', () => {
