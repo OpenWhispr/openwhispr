@@ -99,26 +99,28 @@ describe('DictationAnalyticsCarousel', () => {
     );
 
     expect(screen.queryByTestId('dictation-analytics-empty')).toBeNull();
+    expect(screen.getByText('Total Words Dictated')).toBeTruthy();
     expect(screen.getByTestId('analytics-words-value')).toHaveTextContent('5');
-    expect(screen.getByText('+3 today · last 7 days')).toBeTruthy();
+    expect(screen.getByText('5 in the last 7 days')).toBeTruthy();
     expect(screen.getByTestId('analytics-streak-value')).toHaveTextContent('2 days');
     expect(screen.getByText('Best: 2 days')).toBeTruthy();
+    expect(screen.getByText('Total dictations')).toBeTruthy();
     expect(screen.getByTestId('analytics-dictations-value')).toHaveTextContent('2');
-    expect(screen.getByText('3 words avg')).toBeTruthy();
+    expect(screen.getByText('On average you speak 3 words per dictation')).toBeTruthy();
     expect(screen.getByTestId('analytics-dictations-today')).toHaveTextContent('1 today');
 
     expect(screen.getByTestId('analytics-slide-words').props.accessibilityLabel).toBe(
-      'Words Dictated: 5 total, 3 today. Slide 1 of 3.',
+      'Total Words Dictated: 5 total, 5 in the last 7 days. Slide 1 of 3.',
     );
     expect(screen.getByTestId('analytics-slide-streak').props.accessibilityLabel).toBe(
       'Dictation Streak: 2 days current, best 2 days. Slide 2 of 3.',
     );
     expect(screen.getByTestId('analytics-slide-dictations').props.accessibilityLabel).toBe(
-      'Dictations: 2 total, 3 words average, 1 today so far. Slide 3 of 3.',
+      'Total dictations: 2 total, on average you speak 3 words per dictation, 1 today so far. Slide 3 of 3.',
     );
   });
 
-  it('uses singular grammar for 1 day and 1 word avg, and preserves Best streak when current streak is 0', () => {
+  it('uses singular grammar for 1 day and 1 word per dictation, and preserves Best streak when current streak is 0', () => {
     const view = render(
       <DictationAnalyticsCarousel
         transcripts={[makeTranscript({ text: 'Hello', createdAt: localDay(0) })]}
@@ -127,7 +129,7 @@ describe('DictationAnalyticsCarousel', () => {
 
     expect(screen.getByTestId('analytics-streak-value')).toHaveTextContent('1 day');
     expect(screen.getByText('Best: 1 day')).toBeTruthy();
-    expect(screen.getByText('1 word avg')).toBeTruthy();
+    expect(screen.getByText('On average you speak 1 word per dictation')).toBeTruthy();
 
     view.rerender(
       <DictationAnalyticsCarousel

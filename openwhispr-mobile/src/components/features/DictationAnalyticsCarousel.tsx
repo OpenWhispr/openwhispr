@@ -31,8 +31,9 @@ import type { Transcript } from '@/types';
 
 const HORIZONTAL_INSET = 16;
 const CARD_GAP = HORIZONTAL_INSET;
-const SPARKLINE_MAX_HEIGHT = 38;
-const SPARKLINE_MIN_BAR_HEIGHT = 3;
+const SPARKLINE_MAX_HEIGHT = 54;
+const SPARKLINE_MIN_BAR_HEIGHT = 4;
+const SPARKLINE_MIN_ACTIVE_HEIGHT = 8;
 
 const STREAK_ICON_COLOR = '#FF9500';
 const STREAK_TEXT_COLOR = '#B85A00';
@@ -41,14 +42,14 @@ const DICTATIONS_ICON_COLOR = '#28A745';
 const EMPTY_CARD_GRADIENT = ['#FFFBF5', '#FFFFFF'] as const;
 const EMPTY_CARD_LOCATIONS = [0, 0.65] as const;
 
-const SLIDE_LABELS = ['Words Dictated', 'Dictation Streak', 'Dictations'] as const;
+const SLIDE_LABELS = ['Total Words Dictated', 'Dictation Streak', 'Total dictations'] as const;
 
 function formatDays(count: number): string {
   return `${count} ${count === 1 ? 'day' : 'days'}`;
 }
 
 function formatWordsAvg(count: number): string {
-  return `${count.toLocaleString()} ${count === 1 ? 'word' : 'words'} avg`;
+  return `On average you speak ${count.toLocaleString()} ${count === 1 ? 'word' : 'words'} per dictation`;
 }
 
 function StreakFlameIllustration({ size = 44 }: { size?: number }) {
@@ -286,9 +287,10 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
 
   const cardStyle = [styles.card, { width: cardWidth }];
   const avgWordsLabel = formatWordsAvg(stats.averageWordsPerDictation);
-  const wordsAccessibilityLabel = `Words Dictated: ${stats.totalWords.toLocaleString()} total, ${stats.wordsToday.toLocaleString()} today. Slide 1 of 3.`;
+  const wordsLast7DaysLabel = `${stats.wordsLast7Days.toLocaleString()} in the last 7 days`;
+  const wordsAccessibilityLabel = `Total Words Dictated: ${stats.totalWords.toLocaleString()} total, ${wordsLast7DaysLabel}. Slide 1 of 3.`;
   const streakAccessibilityLabel = `Dictation Streak: ${formatDays(stats.currentStreakDays)} current, best ${formatDays(stats.longestStreakDays)}. Slide 2 of 3.`;
-  const dictationsAccessibilityLabel = `Dictations: ${stats.totalDictations.toLocaleString()} total, ${stats.averageWordsPerDictation.toLocaleString()} ${stats.averageWordsPerDictation === 1 ? 'word' : 'words'} average, ${stats.dictationsToday.toLocaleString()} today so far. Slide 3 of 3.`;
+  const dictationsAccessibilityLabel = `Total dictations: ${stats.totalDictations.toLocaleString()} total, ${avgWordsLabel.toLowerCase()}, ${stats.dictationsToday.toLocaleString()} today so far. Slide 3 of 3.`;
 
   return (
     <View testID="dictation-analytics-carousel" onLayout={handleLayout} className="mt-1.5">
@@ -318,7 +320,7 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
           <View className="min-w-0 flex-1">
             <View className="flex-row items-center gap-1.5">
               <SystemIcon name="text.alignleft" mdName="AlignLeft" size={13} color="brand" />
-              <Text className="text-xs font-semibold text-brand">Words Dictated</Text>
+              <Text className="shrink text-xs font-semibold text-brand">Total Words Dictated</Text>
             </View>
             <Text
               testID="analytics-words-value"
@@ -330,9 +332,7 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
             >
               {stats.totalWords.toLocaleString()}
             </Text>
-            <Text className="mt-0.5 text-xs text-secondaryLabel">
-              {`+${stats.wordsToday.toLocaleString()} today · last 7 days`}
-            </Text>
+            <Text className="mt-0.5 text-xs text-secondaryLabel">{wordsLast7DaysLabel}</Text>
           </View>
 
           <View
@@ -344,7 +344,7 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
               const barHeight =
                 day.words > 0
                   ? Math.max(
-                      SPARKLINE_MIN_BAR_HEIGHT + 3,
+                      SPARKLINE_MIN_ACTIVE_HEIGHT,
                       Math.round((day.words / maxDailyWords) * SPARKLINE_MAX_HEIGHT),
                     )
                   : SPARKLINE_MIN_BAR_HEIGHT;
@@ -355,8 +355,21 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
                     ? styles.sparklineBarToday
                     : styles.sparklineBarActive;
               return (
-                <View key={day.date} style={styles.sparklineTrack}>
-                  <View style={[styles.sparklineBar, barToneStyle, { height: barHeight }]} />
+                <View key={day.date} style={styles.sparklineColumn}>
+                  <View style={styles.sparklineTrack}>
+                    <View style={[styles.sparklineBar, barToneStyle, { height: barHeight }]} />
+                  </View>
+                  <Text
+                    maxFontSizeMultiplier={1.2}
+                    style={styles.streakDayLetter}
+                    className={
+                      day.isToday
+                        ? 'font-semibold text-secondaryLabel'
+                        : 'font-semibold text-tertiaryLabel'
+                    }
+                  >
+                    {day.dayLetter}
+                  </Text>
                 </View>
               );
             })}
@@ -442,7 +455,7 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
             <View className="flex-row items-center gap-1.5">
               <SystemIcon name="mic.fill" mdName="Mic" size={13} color={DICTATIONS_ICON_COLOR} />
               <Text style={styles.dictationsLabel} className="text-xs font-semibold">
-                Dictations
+                Total dictations
               </Text>
             </View>
             <Text
@@ -526,23 +539,29 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   sparklineRow: {
+    flex: 1.15,
     flexDirection: 'row',
     alignItems: 'flex-end',
+    gap: 6,
+    minWidth: 136,
+    maxWidth: 184,
+  },
+  sparklineColumn: {
+    flex: 1,
+    alignItems: 'center',
     gap: 4,
-    width: 96,
-    height: SPARKLINE_MAX_HEIGHT,
   },
   sparklineTrack: {
-    flex: 1,
+    width: '100%',
     height: SPARKLINE_MAX_HEIGHT,
-    borderRadius: 3,
+    borderRadius: 5,
     backgroundColor: 'rgba(0, 122, 255, 0.08)',
     justifyContent: 'flex-end',
     overflow: 'hidden',
   },
   sparklineBar: {
     width: '100%',
-    borderRadius: 3,
+    borderRadius: 5,
   },
   sparklineBarEmpty: {
     backgroundColor: 'rgba(0, 122, 255, 0.16)',

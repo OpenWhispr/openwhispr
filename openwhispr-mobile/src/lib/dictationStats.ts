@@ -20,6 +20,7 @@ export interface DictationDayBucket {
 export interface DictationStats {
   totalWords: number;
   wordsToday: number;
+  wordsLast7Days: number;
   totalDictations: number;
   dictationsToday: number;
   averageWordsPerDictation: number;
@@ -132,15 +133,18 @@ export function computeDictationStats(
   const { currentStreakDays, longestStreakDays } = calculateStreaks([...daily.keys()], todayKey);
 
   const last7Days: DictationDayBucket[] = [];
+  let wordsLast7Days = 0;
   for (let offset = 6; offset >= 0; offset -= 1) {
     // Local noon avoids DST midnight transitions shifting calendar dates.
     const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset, 12);
     const key = localDateKey(date);
     const bucket = daily.get(key);
+    const dayWords = bucket?.words ?? 0;
+    wordsLast7Days += dayWords;
     last7Days.push({
       date: key,
       dayLetter: WEEKDAY_LETTERS[date.getDay()],
-      words: bucket?.words ?? 0,
+      words: dayWords,
       dictations: bucket?.dictations ?? 0,
       active: (bucket?.dictations ?? 0) > 0,
       isToday: offset === 0,
@@ -150,6 +154,7 @@ export function computeDictationStats(
   return {
     totalWords,
     wordsToday: todayBucket?.words ?? 0,
+    wordsLast7Days,
     totalDictations,
     dictationsToday: todayBucket?.dictations ?? 0,
     averageWordsPerDictation: totalDictations > 0 ? Math.round(totalWords / totalDictations) : 0,

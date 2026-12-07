@@ -377,7 +377,7 @@ describe('HomeScreen Dictation tab', () => {
     ];
     render(<HomeScreen />);
     expect(screen.getByText('Today')).toBeTruthy();
-    expect(screen.getByText('2 min ago · Keyboard')).toBeTruthy();
+    expect(screen.getByText('2 min ago')).toBeTruthy();
     expect(screen.getByText(/· Upload · 3 min$/)).toBeTruthy();
     expect(screen.queryByText('Your dictations will show up here.')).toBeNull();
   });
