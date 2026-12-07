@@ -134,3 +134,31 @@ test("buffers a possible close tag and flushes it when the stream ends", async (
   assert.equal(filter("text</thi"), "text");
   assert.equal(filter.finish(), "</thi");
 });
+
+test("channel filter strips a leaked Gemma thought channel", async () => {
+  const { createStreamingChannelFilter } = await load();
+  const filter = createStreamingChannelFilter();
+  assert.equal(
+    filter("<|channel>thought\n<channel|>The email draft was cancelled."),
+    "The email draft was cancelled."
+  );
+});
+
+test("channel filter handles markers split across chunks", async () => {
+  const { createStreamingChannelFilter } = await load();
+  const filter = createStreamingChannelFilter();
+  const out = filterAll(filter, ["<|chan", "nel>thou", "ght\n<chan", "nel|", ">Hi"]) + filter.finish();
+  assert.equal(out, "Hi");
+});
+
+test("channel filter drops an orphan closer and keeps plain text", async () => {
+  const { createStreamingChannelFilter } = await load();
+  const filter = createStreamingChannelFilter();
+  assert.equal(filterAll(filter, ["a <channel|>b", " c <"]) + filter.finish(), "a b c <");
+});
+
+test("channel filter discards an unterminated channel at finish", async () => {
+  const { createStreamingChannelFilter } = await load();
+  const filter = createStreamingChannelFilter();
+  assert.equal(filter("Hi<|channel>thinking") + filter.finish(), "Hi");
+});

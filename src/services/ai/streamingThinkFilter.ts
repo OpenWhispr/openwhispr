@@ -3,7 +3,6 @@ const CLOSE_TAG = "</think>";
 const OPEN_RE = /<think>/gi;
 const CLOSE_RE = /<\/think>/gi;
 const THINK_TAGS = [OPEN_TAG, CLOSE_TAG] as const;
-const MAX_PARTIAL_TAG_LENGTH = CLOSE_TAG.length - 1;
 
 export interface StreamingThinkFilter {
   (chunk: string): string;
@@ -17,7 +16,8 @@ function indexOfTag(re: RegExp, input: string, from: number): number {
 }
 
 function getPartialTagSuffix(value: string, tags: readonly string[]): string {
-  const maxLength = Math.min(value.length, MAX_PARTIAL_TAG_LENGTH);
+  const longestTag = Math.max(...tags.map((tag) => tag.length));
+  const maxLength = Math.min(value.length, longestTag - 1);
   for (let length = maxLength; length > 0; length -= 1) {
     const suffix = value.slice(-length);
     if (tags.some((tag) => tag.startsWith(suffix.toLowerCase()))) return suffix;
@@ -82,6 +82,61 @@ export function createStreamingThinkFilter(): StreamingThinkFilter {
   filter.finish = (): string => {
     const trailing = depth === 0 ? pending : "";
     depth = 0;
+    pending = "";
+    return trailing;
+  };
+
+  return filter;
+}
+
+const CHANNEL_OPEN = "<|channel>";
+const CHANNEL_CLOSE = "<channel|>";
+const CHANNEL_TAGS = [CHANNEL_OPEN, CHANNEL_CLOSE] as const;
+
+// Filters Gemma reasoning channels (`<|channel>thought …<channel|>`) out of
+// streamed deltas, holding back a tag split between chunks. An orphan closing
+// marker is dropped; an unterminated channel at finish() is discarded.
+export function createStreamingChannelFilter(): StreamingThinkFilter {
+  let inChannel = false;
+  let pending = "";
+
+  const filter = (chunk: string): string => {
+    let input = pending + chunk;
+    pending = "";
+    let visible = "";
+
+    while (input.length > 0) {
+      if (inChannel) {
+        const close = input.indexOf(CHANNEL_CLOSE);
+        if (close === -1) {
+          pending = getPartialTagSuffix(input, [CHANNEL_CLOSE]);
+          return visible;
+        }
+        inChannel = false;
+        input = input.slice(close + CHANNEL_CLOSE.length);
+        continue;
+      }
+      const open = input.indexOf(CHANNEL_OPEN);
+      const close = input.indexOf(CHANNEL_CLOSE);
+      const next = open === -1 || (close !== -1 && close < open) ? close : open;
+      if (next === -1) {
+        pending = getPartialTagSuffix(input, CHANNEL_TAGS);
+        return visible + input.slice(0, input.length - pending.length);
+      }
+      visible += input.slice(0, next);
+      if (next === open) {
+        inChannel = true;
+        input = input.slice(open + CHANNEL_OPEN.length);
+      } else {
+        input = input.slice(close + CHANNEL_CLOSE.length);
+      }
+    }
+    return visible;
+  };
+
+  filter.finish = (): string => {
+    const trailing = inChannel ? "" : pending;
+    inChannel = false;
     pending = "";
     return trailing;
   };
