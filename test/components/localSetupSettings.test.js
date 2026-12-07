@@ -251,6 +251,13 @@ test("dictation writes the engine and model for all three transcription contexts
 
   applyLocalSetupSettings(plan(mac({}), { languages: ["ja"] }), switches);
   state = store.useSettingsStore.getState();
+  assert.equal(state.localTranscriptionProvider, "cohere");
+  assert.equal(state.cohereModel, "cohere-transcribe-2.0-nano");
+  assert.equal(state.meetingLocalTranscriptionProvider, "cohere");
+  assert.equal(state.uploadLocalTranscriptionProvider, "cohere");
+
+  applyLocalSetupSettings(plan(mac({}), { languages: ["nb"] }), switches);
+  state = store.useSettingsStore.getState();
   assert.equal(state.localTranscriptionProvider, "whisper");
   assert.equal(state.whisperModel, "small");
   assert.equal(state.meetingLocalTranscriptionProvider, "whisper");

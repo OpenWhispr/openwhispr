@@ -119,9 +119,18 @@ test("language pick follows design §6.2 and call 4", async () => {
   assert.equal(m(["hi"]), "nemotron-3.5-asr-streaming-0.6b");
   assert.equal(m(["hi", "en-US"]), "nemotron-3.5-asr-streaming-0.6b");
   assert.equal(m(["hi", "fr"]), "small");
-  assert.equal(m(["es", "ja"]), "small");
-  assert.equal(m(["zh-TW"]), "small");
-  assert.equal(m(["nb"]), "small"); // Norwegian: whisper yes, Parakeet v3 / Ribbon no
+  assert.equal(m(["es", "ja"]), "cohere-transcribe-2.0-nano");
+  assert.equal(m(["zh-TW"]), "cohere-transcribe-2.0-nano");
+  assert.equal(m(["en-US", "zh-CN"]), "cohere-transcribe-2.0-nano");
+  assert.equal(m(["ar"]), "cohere-transcribe-2.0-nano");
+  assert.equal(m(["ko", "vi"]), "cohere-transcribe-2.0-nano");
+  // European languages shared with Cohere still stay on Ribbon 1
+  assert.equal(m(["el", "pl"]), "openwhispr-ribbon-1");
+  // Mixed Russian + Japanese: neither Ribbon 1 nor Cohere covers both, so Whisper detects
+  assert.equal(m(["ru", "ja"]), "small");
+  // Intel Mac has no onnxruntime-node darwin/x64 binding, so Cohere 2 Nano falls back to Whisper
+  assert.equal(m(["ja"], mac({ arch: "x64", appleChip: null })), "small");
+  assert.equal(m(["nb"]), "small"); // Norwegian: whisper yes, Parakeet v3 / Ribbon / Cohere no
   assert.equal(m([]), "openwhispr-ribbon-1");
   assert.equal(m(["auto"]), "openwhispr-ribbon-1");
   // a language no local model knows goes to Whisper, never the English/European model
@@ -132,6 +141,7 @@ test("language pick follows design §6.2 and call 4", async () => {
   assert.equal(m(["en-US"], mac({ parakeetSupported: false })), "small");
   assert.equal(pickDictationModel(["en-US"], mac({ parakeetSupported: false })).group, "olderMac");
   assert.equal(pickDictationModel(["en-GB", "de"], mac({})).group, "european");
+  assert.equal(pickDictationModel(["zh-TW"], mac({})).group, "cohere");
 });
 
 test("selects a supported local model, falling back to Whisper auto-detection for cloud-only languages", async () => {
@@ -239,13 +249,16 @@ test("rows follow memory needs on top of the table, per platform", async () => {
 });
 
 test("Whisper Small on a PC reads slower, other languages on a Mac don't", async () => {
-  const ja = { spokenLanguages: ["ja"] };
-  const pcJa = row(await plan(pc({}), ja), "dictation");
-  assert.equal(pcJa.modelId, "small");
-  assert.equal(pcJa.label, "slower");
+  const nb = { spokenLanguages: ["nb"] };
+  const pcNb = row(await plan(pc({}), nb), "dictation");
+  assert.equal(pcNb.modelId, "small");
+  assert.equal(pcNb.label, "slower");
+  const pcJa = row(await plan(pc({}), { spokenLanguages: ["ja"] }), "dictation");
+  assert.equal(pcJa.modelId, "cohere-transcribe-2.0-nano");
+  assert.equal(pcJa.label, "fast");
   assert.equal(row(await plan(pc({})), "dictation").label, "fast");
-  const macJa = row(await plan(mac({ appleChip: null }), ja), "dictation");
-  assert.equal(macJa.label, "fast");
+  const macNb = row(await plan(mac({ appleChip: null }), nb), "dictation");
+  assert.equal(macNb.label, "fast");
 });
 
 test("rows quote no seconds: only an organisation or memory reason gets a line", async () => {
@@ -431,6 +444,11 @@ test("an allow-list with nothing this computer can run leaves dictation unavaila
       mac({ parakeetSupported: false }),
       ["parakeet-tdt-0.6b-v3"],
     ],
+    [
+      "Cohere 2 Nano only, on an Intel Mac without onnxruntime-node",
+      mac({ arch: "x64", appleChip: null }),
+      ["cohere-transcribe-2.0-nano"],
+    ],
     ["an empty list", mac({}), []],
     ["ids this build doesn't know", mac({}), ["not-a-model"]],
   ]) {
@@ -534,7 +552,8 @@ test("sizes match what Settings shows", async () => {
     await size(mac({}), ["de"]),
     registry.parakeetModels[table.models.dictation.european].size.replace("MB", " MB")
   );
-  assert.equal(await size(mac({}), ["ja"]), "466 MB");
+  assert.equal(await size(mac({}), ["ja"]), "482 MB");
+  assert.equal(await size(mac({}), ["nb"]), "466 MB");
   assert.equal(await size(mac({}), ["hi"]), "650 MB");
   const p = await plan(pc({ nvidia: rtx }));
   assert.equal(rowSizeLabel(row(p, "cleanup"), null), "1.3 GB");
@@ -589,7 +608,7 @@ test("the table is complete and reachable", async () => {
   assert.ok(llmIds.has(table.models.assistant));
 
   const LABELS = ["fast", "slower", "unavailable"];
-  const GROUPS = ["english", "european", "hindi", "other"];
+  const GROUPS = ["english", "european", "hindi", "cohere", "other"];
   const isRange = (r) =>
     Array.isArray(r) && r.length === 2 && typeof r[0] === "number" && r[0] >= 0;
   const checkEntry = (where, entry, rangeKey) => {

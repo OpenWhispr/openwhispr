@@ -128,6 +128,7 @@
     ],
     "runtime": "offline",
     "modelType": "cohere-transcribe-v2",
+    "recommended": true,
     "downloadUrl": "https://huggingface.co/whisperian/cohere-transcribe-2.0-nano-onnx/resolve/d3beeb71aba1920e59e2e3b83ecae8a5501c42bf/manifest.json",
     "extractDir": "cohere-transcribe-2.0-nano",
     "sha256": "ab3f434734deb2dcaa79f08d1100abe6800c309ec5635a6781126f15728ba0a6",

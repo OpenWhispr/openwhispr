@@ -214,6 +214,7 @@
       "extractDir": "cohere-transcribe-2.0-nano",
       "runtime": "offline",
       "modelType": "cohere-transcribe-v2",
+      "recommended": true,
       "sha256": "ab3f434734deb2dcaa79f08d1100abe6800c309ec5635a6781126f15728ba0a6",
       "license": "Apache-2.0",
       "modelCardUrl": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano"
