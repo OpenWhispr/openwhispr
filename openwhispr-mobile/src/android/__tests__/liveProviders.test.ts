@@ -448,10 +448,11 @@ describe('live meetings on a key', () => {
       model: 'gpt-4o-transcribe',
       language: 'fr',
     });
-    // Noise reduction erased the quieter voices before OpenAI heard them (A73, 4 Dec).
+    // Noise reduction erased the quieter voices before OpenAI heard them, and the phone ends each
+    // line itself (A73, 4 Dec).
     expect(JSON.parse(init.body).session.audio.input).toMatchObject({
       noise_reduction: null,
-      turn_detection: { type: 'server_vad', threshold: 0.5, silence_duration_ms: 500 },
+      turn_detection: null,
     });
   });
 });

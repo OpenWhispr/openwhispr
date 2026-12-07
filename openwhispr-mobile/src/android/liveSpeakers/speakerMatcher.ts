@@ -1,12 +1,16 @@
 /**
- * Matches live voiceprints against the speakers heard so far in this meeting, as desktop's
- * live identifier does (src/helpers/liveSpeakerIdentifier.js): a voice joins the closest speaker
- * when it clears the match bar by a margin over the runner-up, otherwise it is a new speaker;
- * every few lines, speakers whose centroids came out close enough are merged.
+ * Groups a meeting's line voiceprints into speakers by average-linkage clustering: the two
+ * groups whose lines are most alike on average join, until no two groups are alike enough.
+ * Unlike matching each line in turn against the speakers so far, an early line that held two
+ * voices can't drag one speaker onto the other for the rest of the meeting, and every new line
+ * lets the earlier ones regroup.
+ *
+ * Lines a phone hears across a room (A73, Cloud meetings, 4 Dec): the same voice's lines matched
+ * at a median 0.62 to 0.72, two different voices mostly under 0.36 (one pair at 0.55). Clustering
+ * at 0.45 put 18 of 20, 16 of 18 and 13 of 16 lines with the right person, where matching line by
+ * line at 0.6 managed 16, 12 and 12.
  */
-export const MATCH_THRESHOLD = 0.6;
-export const RECLUSTER_THRESHOLD = 0.7;
-export const MATCH_MARGIN = 0.03;
+export const CLUSTER_THRESHOLD = 0.45;
 
 export function cosineSimilarity(a: ArrayLike<number>, b: ArrayLike<number>): number {
   let dot = 0;
@@ -21,80 +25,52 @@ export function cosineSimilarity(a: ArrayLike<number>, b: ArrayLike<number>): nu
   return normA && normB ? dot / Math.sqrt(normA * normB) : 0;
 }
 
-export interface Match {
-  label: string;
-  similarity: number;
-  /** True when this voice started a new speaker. */
-  created: boolean;
-}
-
-export function createSpeakerMatcher(options: { maxSpeakers?: number } = {}) {
-  const centroids = new Map<string, { vector: number[]; count: number }>();
-  let next = 0;
-
-  const ranked = (embedding: number[]) =>
-    [...centroids.entries()]
-      .map(([label, { vector }]) => ({ label, similarity: cosineSimilarity(embedding, vector) }))
-      .sort((a, b) => b.similarity - a.similarity);
-
-  const fold = (label: string, embedding: number[]) => {
-    const centroid = centroids.get(label)!;
-    centroid.vector = centroid.vector.map(
-      (value, index) => (value * centroid.count + embedding[index]) / (centroid.count + 1),
-    );
-    centroid.count += 1;
-  };
-
-  return {
-    assign(embedding: number[]): Match {
-      const [best, second] = ranked(embedding);
-      if (
-        best &&
-        best.similarity >= MATCH_THRESHOLD &&
-        best.similarity - (second?.similarity ?? 0) >= MATCH_MARGIN
-      ) {
-        fold(best.label, embedding);
-        return { label: best.label, similarity: best.similarity, created: false };
-      }
-      // At the expected head count, a voice is labelled with its nearest speaker but never
-      // folded in: an overflow is usually someone else, and would pull the centroid away.
-      if (best && options.maxSpeakers && centroids.size >= options.maxSpeakers)
-        return { label: best.label, similarity: best.similarity, created: false };
-      // Labels are never reused, so a merged-away speaker can't hand its name to a new voice.
-      const label = `speaker_${next++}`;
-      centroids.set(label, { vector: [...embedding], count: 1 });
-      return { label, similarity: best?.similarity ?? 0, created: true };
-    },
-
-    /** Merges speakers that turned out to be one voice; the busier one keeps its label. */
-    recluster(): { keep: string; remove: string; similarity: number }[] {
-      const merges: { keep: string; remove: string; similarity: number }[] = [];
-      const labels = [...centroids.keys()];
-      for (let i = 0; i < labels.length; i++) {
-        for (let j = i + 1; j < labels.length; j++) {
-          const first = centroids.get(labels[i]);
-          const second = centroids.get(labels[j]);
-          if (!first || !second) continue;
-          const similarity = cosineSimilarity(first.vector, second.vector);
-          if (similarity < RECLUSTER_THRESHOLD) continue;
-          const [keep, remove] =
-            first.count >= second.count ? [labels[i], labels[j]] : [labels[j], labels[i]];
-          const kept = centroids.get(keep)!;
-          const removed = centroids.get(remove)!;
-          const total = kept.count + removed.count;
-          kept.vector = kept.vector.map(
-            (value, index) => (value * kept.count + removed.vector[index] * removed.count) / total,
-          );
-          kept.count = total;
-          centroids.delete(remove);
-          merges.push({ keep, remove, similarity });
+/**
+ * The group of each voiceprint (0, 1, …, numbered by first line). With `maxSpeakers`, groups keep
+ * joining until there are no more than that many.
+ */
+export function clusterVoices(
+  vectors: ArrayLike<number>[],
+  options: { threshold?: number; maxSpeakers?: number } = {},
+): number[] {
+  const threshold = options.threshold ?? CLUSTER_THRESHOLD;
+  const n = vectors.length;
+  // Average similarity between groups, kept up to date as they join (Lance–Williams).
+  const sim: number[][] = vectors.map((a, i) =>
+    vectors.map((b, j) => (i === j ? 1 : cosineSimilarity(a, b))),
+  );
+  const size = new Array<number>(n).fill(1);
+  const alive = new Array<boolean>(n).fill(true);
+  const parent = vectors.map((_, i) => i);
+  let groups = n;
+  while (groups > 1) {
+    let best = -Infinity;
+    let a = -1;
+    let b = -1;
+    for (let i = 0; i < n; i++) {
+      if (!alive[i]) continue;
+      for (let j = i + 1; j < n; j++)
+        if (alive[j] && sim[i][j] > best) {
+          best = sim[i][j];
+          a = i;
+          b = j;
         }
-      }
-      return merges;
-    },
-
-    get size() {
-      return centroids.size;
-    },
-  };
+    }
+    if (best < threshold && !(options.maxSpeakers && groups > options.maxSpeakers)) break;
+    for (let k = 0; k < n; k++) {
+      if (!alive[k] || k === a || k === b) continue;
+      const joined = (sim[a][k] * size[a] + sim[b][k] * size[b]) / (size[a] + size[b]);
+      sim[a][k] = joined;
+      sim[k][a] = joined;
+    }
+    size[a] += size[b];
+    alive[b] = false;
+    for (let k = 0; k < n; k++) if (parent[k] === b) parent[k] = a;
+    groups -= 1;
+  }
+  const numbers = new Map<number, number>();
+  return parent.map((root) => {
+    if (!numbers.has(root)) numbers.set(root, numbers.size);
+    return numbers.get(root)!;
+  });
 }

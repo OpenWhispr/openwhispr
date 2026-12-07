@@ -1,11 +1,9 @@
 import { dlog } from '@/android/lib/debugLog';
 import {
-  MEETING_PAUSE_MS,
   MEETING_SETTINGS_EVENT_ID,
-  MEETING_SPEECH_THRESHOLD,
   SETTINGS_WAIT_MS,
   meetingSessionSettings,
-  meetingTurns,
+  serverEndsTurns,
 } from '@/android/transcription/meetingSessionSettings';
 import type { WebSocketLike } from '@/android/transcription/createRealtimeMeetingWs';
 
@@ -81,7 +79,7 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-it('turns noise reduction off and sets the meeting’s turns once the session exists', () => {
+it('turns noise reduction and server turn detection off once the session exists', () => {
   const { sent, received, open, deliver } = leg();
   open();
   deliver(createdWithOldSettings);
@@ -94,15 +92,7 @@ it('turns noise reduction off and sets the meeting’s turns once the session ex
       session: {
         type: 'transcription',
         audio: {
-          input: {
-            noise_reduction: null,
-            turn_detection: {
-              type: 'server_vad',
-              threshold: MEETING_SPEECH_THRESHOLD,
-              prefix_padding_ms: 500,
-              silence_duration_ms: MEETING_PAUSE_MS,
-            },
-          },
+          input: { noise_reduction: null, turn_detection: null },
         },
       },
     },
@@ -121,10 +111,7 @@ it('uses the older protocol’s fields for an older session', () => {
       type: 'transcription_session.update',
       session: {
         input_audio_noise_reduction: null,
-        turn_detection: expect.objectContaining({
-          threshold: MEETING_SPEECH_THRESHOLD,
-          silence_duration_ms: MEETING_PAUSE_MS,
-        }),
+        turn_detection: null,
       },
     }),
   ]);
@@ -146,7 +133,7 @@ it('only turns noise reduction off on a session that ends lines on commit', () =
   ]);
 });
 
-it('only updates turn detection when noise reduction is already off', () => {
+it('only turns server turn detection off when noise reduction is already off', () => {
   const { sent, open, deliver } = leg();
   open();
   deliver({
@@ -162,14 +149,7 @@ it('only updates turn detection when noise reduction is already off', () => {
       session: {
         type: 'transcription',
         audio: {
-          input: {
-            turn_detection: {
-              type: 'server_vad',
-              threshold: MEETING_SPEECH_THRESHOLD,
-              prefix_padding_ms: 500,
-              silence_duration_ms: MEETING_PAUSE_MS,
-            },
-          },
+          input: { turn_detection: null },
         },
       },
     },
@@ -182,24 +162,17 @@ it('sends nothing to a session already set up for a meeting (the phone’s own k
   deliver({
     type: 'session.created',
     session: {
-      audio: {
-        input: {
-          noise_reduction: null,
-          turn_detection: {
-            ...serverVad,
-            threshold: MEETING_SPEECH_THRESHOLD,
-            silence_duration_ms: MEETING_PAUSE_MS,
-          },
-        },
-      },
+      audio: { input: { noise_reduction: null, turn_detection: null } },
     },
   });
   expect(sent()).toEqual([]);
 });
 
-it('leaves turn detection other than server VAD alone', () => {
-  expect(meetingTurns(null)).toBeNull();
-  expect(meetingTurns({ type: 'semantic_vad' })).toBeNull();
+it('turns off any server turn detection, and leaves a session without it alone', () => {
+  expect(serverEndsTurns(null)).toBe(false);
+  expect(serverEndsTurns(undefined)).toBe(false);
+  expect(serverEndsTurns(serverVad)).toBe(true);
+  expect(serverEndsTurns({ type: 'semantic_vad' })).toBe(true);
 });
 
 it('hides OpenAI refusing the update, logs run/leg/code, and forwards other errors', () => {

@@ -209,7 +209,7 @@ it('sets every OpenAI leg up for a meeting before flushing audio (A73, 4 Dec)', 
         audio: {
           input: {
             noise_reduction: null,
-            turn_detection: expect.objectContaining({ threshold: 0.5, silence_duration_ms: 500 }),
+            turn_detection: null,
           },
         },
       },
