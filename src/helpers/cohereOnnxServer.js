@@ -179,7 +179,7 @@ class CohereOnnxServer {
     this.pending.clear();
   }
 
-  _request(method, payload, { timeoutMs, signal, transferList } = {}) {
+  _request(method, payload, { timeoutMs, signal } = {}) {
     if (!this.child || !this.port) {
       return Promise.reject(new Error("Cohere ONNX worker is not running"));
     }
@@ -215,7 +215,8 @@ class CohereOnnxServer {
 
       this.pending.set(id, { resolve, reject, timeout, signal, onAbort });
       try {
-        this.port.postMessage({ id, method, payload }, transferList || []);
+        // MessagePortMain only transfers ports, not ArrayBuffers — payload buffers are cloned.
+        this.port.postMessage({ id, method, payload });
       } catch (err) {
         this.pending.delete(id);
         cleanup();
@@ -325,7 +326,7 @@ class CohereOnnxServer {
       const result = await this._request(
         "transcribe",
         { samplesBuffer: copy, sampleRate, language, transcriptMode },
-        { timeoutMs, signal, transferList: [copy] }
+        { timeoutMs, signal }
       );
       return { text: result?.text || "", elapsed: Date.now() - startTime };
     } finally {
