@@ -405,3 +405,113 @@ test("conversation recovery has one owner and releases on renderer loss or commi
     false
   );
 });
+
+function makeAnnotateOverlayStub() {
+  const calls = [];
+  return {
+    calls,
+    folder: require("node:os").tmpdir(),
+    markReady: (event) => calls.push(["ready", event]),
+    markPainted: (event) => calls.push(["painted", event]),
+    setVoiceState: (event, state, attempt) => {
+      calls.push(["voice", event, state, attempt]);
+      return true;
+    },
+    cancel: (event) => {
+      calls.push(["cancel", event]);
+      return true;
+    },
+    submit: (event, payload) => {
+      calls.push(["submit", event, payload]);
+      return { success: true, outcome: "pasted" };
+    },
+    setStorageSettings(settings) {
+      calls.push(["storage", settings]);
+    },
+    runRetentionCleanup: () => calls.push(["sweep"]),
+    resolvedFolder() {
+      return this.folder;
+    },
+  };
+}
+
+test("the annotate overlay's channels hand the sender to the manager, which checks it", async () => {
+  const { stub } = makeWindowManagerStub();
+  const overlay = makeAnnotateOverlayStub();
+  installWindowManager(stub);
+  const event = frameOf(makeContents());
+  const payload = { sessionId: "s-1" };
+
+  // No overlay manager yet: every channel refuses.
+  assert.equal(await handlers.get("annotate-voice-state")(event, "recording", "t"), false);
+  assert.equal(await handlers.get("annotate-overlay-cancel")(event), false);
+  assert.equal(await handlers.get("annotate-overlay-submit")(event, payload), false);
+
+  stub.annotateOverlay = overlay;
+  onHandlers.get("annotate-overlay-ready")(event);
+  onHandlers.get("annotate-overlay-painted")(event);
+  await handlers.get("annotate-voice-state")(event, "recording", "t");
+  await handlers.get("annotate-overlay-cancel")(event);
+  assert.deepEqual(await handlers.get("annotate-overlay-submit")(event, payload), {
+    success: true,
+    outcome: "pasted",
+  });
+  assert.deepEqual(overlay.calls, [
+    ["ready", event],
+    ["painted", event],
+    ["voice", event, "recording", "t"],
+    ["cancel", event],
+    ["submit", event, payload],
+  ]);
+});
+
+test("annotate storage settings are accepted only from the dictation window, validated", () => {
+  const { stub, mainContents } = makeWindowManagerStub();
+  const overlay = makeAnnotateOverlayStub();
+  stub.annotateOverlay = overlay;
+  installWindowManager(stub);
+  const sync = onHandlers.get("annotate-settings-changed");
+  const absolute = require("node:path").resolve("/annotations");
+
+  sync(frameOf(makeContents()), { saveFolder: absolute, retentionDays: 30 });
+  sync({ sender: mainContents, senderFrame: {} }, { saveFolder: absolute, retentionDays: 30 });
+  assert.deepEqual(overlay.calls, []);
+
+  sync(frameOf(mainContents), { saveFolder: absolute, retentionDays: 30 });
+  sync(frameOf(mainContents), { saveFolder: "relative/dir", retentionDays: 12 });
+  sync(frameOf(mainContents), { saveFolder: `/${"a".repeat(1100)}`, retentionDays: "x" });
+  sync(frameOf(mainContents), { saveFolder: 42, retentionDays: -5 });
+  sync(frameOf(mainContents), null);
+  assert.deepEqual(
+    overlay.calls.filter(([kind]) => kind === "storage").map(([, settings]) => settings),
+    [
+      { saveFolder: absolute, retentionDays: 30 },
+      { saveFolder: "", retentionDays: 7 },
+      { saveFolder: "", retentionDays: 7 },
+      // A value outside the offered choices falls back to the default, never
+      // to "keep forever", matching the renderer's snapAnnotateRetentionDays.
+      { saveFolder: "", retentionDays: 7 },
+      { saveFolder: "", retentionDays: 7 },
+    ]
+  );
+  // Every accepted sync sweeps right away, like the audio retention sync.
+  assert.equal(overlay.calls.filter(([kind]) => kind === "sweep").length, 5);
+});
+
+test("open folder ignores renderer arguments and opens only main's folder", async () => {
+  const { stub } = makeWindowManagerStub();
+  const overlay = makeAnnotateOverlayStub();
+  installWindowManager(stub);
+  const opened = [];
+  electronStub.shell.openPath = async (folder) => {
+    opened.push(folder);
+    return "";
+  };
+  const openFolder = handlers.get("annotate-open-folder");
+
+  assert.deepEqual(await openFolder(frameOf(makeContents()), "/etc"), { success: false });
+  stub.annotateOverlay = overlay;
+  assert.deepEqual(await openFolder(frameOf(makeContents()), "/etc"), { success: true });
+  assert.deepEqual(opened, [overlay.folder]);
+  delete electronStub.shell.openPath;
+});

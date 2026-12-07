@@ -2993,6 +2993,37 @@
       "translationHotkey": {
         "title": "Translation Hotkey",
         "description": "Dictate in any language — the pasted text comes out translated"
+      },
+      "annotateHotkey": {
+        "title": "Annotate Hotkey",
+        "description": "Draw on a screenshot while you talk, then send the image and your words to the app you were in.",
+        "experimental": "Experimental",
+        "unsupported": "Annotate isn't available on Linux Wayland.",
+        "permissionTitle": "Screen Recording",
+        "permissionDescription": "macOS requires Screen Recording permission to capture your screen.",
+        "relaunchHint": "Screen Recording was granted while OpenWhispr was running. Quit and reopen OpenWhispr to start annotating.",
+        "delivery": {
+          "label": "Delivery",
+          "description": "How the image and transcript reach the app you were in.",
+          "auto": "Paste the image and text",
+          "saveFile": "Save a PNG and paste its path",
+          "clipboard": "Copy to the clipboard only",
+          "terminalNote": "Terminals and Linux apps get a saved PNG and its path instead of the image."
+        },
+        "folder": {
+          "label": "Save folder",
+          "change": "Change",
+          "open": "Open",
+          "default": "Default folder"
+        },
+        "retention": {
+          "label": "Keep saved annotations for",
+          "keep": "Forever",
+          "day1": "1 day",
+          "days7": "7 days",
+          "days30": "30 days",
+          "days90": "90 days"
+        }
       }
     },
     "permissions": {
@@ -5861,6 +5892,71 @@
       "steps_other": "{{count}} steps"
     },
     "waitingForAnswer": "Waiting for answer"
+  },
+  "annotate": {
+    "toolbar": {
+      "label": "Annotation tools"
+    },
+    "tools": {
+      "pen": "Pen",
+      "rect": "Rectangle",
+      "arrow": "Arrow"
+    },
+    "colors": {
+      "label": "Colour",
+      "red": "Red",
+      "orange": "Orange",
+      "yellow": "Yellow",
+      "green": "Green",
+      "blue": "Blue",
+      "white": "White"
+    },
+    "width": {
+      "label": "Line width",
+      "thin": "Thin",
+      "medium": "Medium",
+      "thick": "Thick"
+    },
+    "actions": {
+      "undo": "Undo",
+      "redo": "Redo",
+      "clear": "Clear all",
+      "cancel": "Cancel",
+      "done": "Done"
+    },
+    "hints": {
+      "keys": "Enter to send, Esc to cancel",
+      "hotkey": "Press {{key}} again to send"
+    },
+    "status": {
+      "listening": "Listening…",
+      "transcribing": "Transcribing…",
+      "delivering": "Sending…",
+      "micUnavailable": "Couldn't open the mic",
+      "dictationActive": "Dictation is using the mic",
+      "nothingHeard": "Didn't catch that",
+      "streamingOnly": "Voice isn't available: your transcription provider only supports live dictation",
+      "transcriptionFailed": "Couldn't transcribe that",
+      "policyRefused": "Transcription is restricted by your organization"
+    },
+    "result": {
+      "pasted": "Annotation pasted",
+      "saved": "Annotation saved to {{path}}",
+      "savedFallback": "This app can't take images, so the annotation was saved to {{path}} and its path pasted",
+      "copied": "Annotation copied to the clipboard",
+      "openFolder": "Open folder"
+    },
+    "errors": {
+      "title": "Couldn't annotate the screen",
+      "wayland": "Annotate isn't available on Linux Wayland.",
+      "permission": "Allow Screen Recording for OpenWhispr in System Settings, then try again.",
+      "relaunch": "Quit and reopen OpenWhispr to finish turning on Screen Recording.",
+      "policy": "Your organization doesn't allow screen capture on this device.",
+      "captureFailed": "Couldn't capture the screen. Try again.",
+      "accessibility": "Allow Accessibility for OpenWhispr in System Settings so it can paste.",
+      "pasteFailed": "Couldn't paste the annotation. Try again.",
+      "saveFailed": "Couldn't save the annotation. Check the save folder in Settings."
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Your organization has turned off API and MCP access.",

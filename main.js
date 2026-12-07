@@ -322,6 +322,11 @@ const TextEditMonitor = require("./src/helpers/textEditMonitor");
 const SelectionManager = require("./src/helpers/selectionManager");
 const { PermissionGuideManager } = require("./src/helpers/permissionGuideManager");
 const { AgentWindowManager } = require("./src/helpers/agentWindowManager");
+const {
+  AnnotateOverlayManager,
+  createAnnotateCaptureGate,
+} = require("./src/helpers/annotateOverlayManager");
+const { POLICY_TIMEOUT_MS } = require("./src/helpers/connectors/connectorIpc");
 const WhisperCudaManager = require("./src/helpers/whisperCudaManager");
 const WhisperVulkanManager = require("./src/helpers/whisperVulkanManager");
 const {
@@ -745,6 +750,20 @@ function initializeCoreManagers() {
   windowManager.linuxKeyManager = linuxKeyManager;
   windowManager.permissionGuide = new PermissionGuideManager(windowManager);
   windowManager.agentWindow = new AgentWindowManager(windowManager);
+  windowManager.annotateOverlay = new AnnotateOverlayManager(windowManager, {
+    // Same gate as capture-screen-context, at the press and again at submit:
+    // a missing, failed or blocking verdict refuses, and one still loading is
+    // refreshed for up to POLICY_TIMEOUT_MS and refused unless it settles.
+    isCaptureBlocked: createAnnotateCaptureGate({
+      getCurrent: () => ipcHandlers?.effectivePolicyManager?.getCurrent(),
+      refresh: () =>
+        ipcHandlers?.refreshEffectivePolicy?.() ??
+        ipcHandlers?.effectivePolicyManager?.getCurrent(),
+      timeoutMs: POLICY_TIMEOUT_MS,
+    }),
+    clipboardManager,
+    getUserDataDir: () => app.getPath("userData"),
+  });
   if (process.platform === "linux") {
     windowManager.hotkeyManager.nativeListenerProbe = (hotkey) =>
       linuxKeyManager.checkAvailability(hotkey);
@@ -1714,6 +1733,30 @@ async function startApp() {
     hotkeyManager.notifyRestoreFailures(savedTranslationKey, result);
   }
 
+  // Set up the experimental annotate hotkey (opt-in: no default key). A press
+  // opens the overlay; a press while it is open finishes it.
+  const isAnnotatePress = createHotkeyRepeatGate();
+  const annotateHotkeyCallback = () => {
+    if (!isAnnotatePress()) return;
+    void windowManager.annotateOverlay?.handleHotkey();
+  };
+  windowManager._annotateHotkeyCallback = annotateHotkeyCallback;
+
+  const savedAnnotateKey = environmentManager.getAnnotateKey?.() || "";
+  if (savedAnnotateKey) {
+    const result = await hotkeyManager.registerSlot(
+      "annotate",
+      savedAnnotateKey,
+      annotateHotkeyCallback
+    );
+    if (!result.success) {
+      debugLogger.warn("Failed to restore annotate hotkey", { hotkey: savedAnnotateKey }, "hotkey");
+    }
+    hotkeyManager.notifyRestoreFailures(savedAnnotateKey, result);
+  }
+  // The pill stays out of the screenshot (and screen shares) while a key is set.
+  windowManager.setAnnotateProtection(Boolean(savedAnnotateKey));
+
   // Set up meeting mode hotkey
   const isMeetingPress = createHotkeyRepeatGate();
   const meetingHotkeyCallback = () => {
@@ -1934,7 +1977,16 @@ async function startApp() {
       if (translationUsesGlobe) {
         windowManager.sendToggleTranslation();
       }
-      if (!voiceAgentUsesGlobe && !translationUsesGlobe && !dictationUsesGlobe) {
+      const annotateUsesGlobe = hotkeyManager.getSlotHotkeys("annotate").some(isGlobeLikeHotkey);
+      if (annotateUsesGlobe) {
+        windowManager._annotateHotkeyCallback?.();
+      }
+      if (
+        !voiceAgentUsesGlobe &&
+        !translationUsesGlobe &&
+        !annotateUsesGlobe &&
+        !dictationUsesGlobe
+      ) {
         debugLogger?.debug("[Globe] Ignored — hotkey is not GLOBE", { currentHotkey });
       }
     });
@@ -2016,6 +2068,9 @@ async function startApp() {
       if (hotkeyManager.slotHasHotkey("translation", modifier)) {
         windowManager.sendToggleTranslation();
       }
+      if (hotkeyManager.slotHasHotkey("annotate", modifier)) {
+        windowManager._annotateHotkeyCallback?.();
+      }
 
       if (!hotkeyManager.slotHasHotkey("dictation", modifier)) return;
       if (!isLiveWindow(windowManager.mainWindow)) return;
@@ -2082,7 +2137,7 @@ async function startApp() {
       }
     });
 
-    const MAC_NATIVE_HOTKEY_SLOTS = ["dictation", "voiceAgent", "translation"];
+    const MAC_NATIVE_HOTKEY_SLOTS = ["dictation", "voiceAgent", "translation", "annotate"];
     const syncMacNativeHotkeyConfiguration = () => {
       globeKeyManager.setConfiguration(
         hotkeyManager.getMacNativeListenerConfig(MAC_NATIVE_HOTKEY_SLOTS)
@@ -2105,6 +2160,9 @@ async function startApp() {
       }
       if (hotkeyManager.slotHasHotkey("translation", button)) {
         windowManager.sendToggleTranslation();
+      }
+      if (hotkeyManager.slotHasHotkey("annotate", button)) {
+        windowManager._annotateHotkeyCallback?.();
       }
 
       if (!hotkeyManager.slotHasHotkey("dictation", button)) return;
@@ -2259,6 +2317,8 @@ async function startApp() {
         windowManager.sendToggleTranslation();
       } else if (hotkeyManager.slotHasHotkey("meeting", key)) {
         windowManager.startManualMeeting({ activate: false, startSource: "hotkey" });
+      } else if (hotkeyManager.slotHasHotkey("annotate", key)) {
+        windowManager._annotateHotkeyCallback?.();
       }
     };
 

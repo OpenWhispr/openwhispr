@@ -397,3 +397,36 @@ test("a local scope with no model stays unset under a policy that allows local",
   // A scope with a model keeps it.
   assert.equal(effective.chatAgentModel, "qwen3.5-4b-q4_k_m");
 });
+
+test("a managed screen-context denial blanks the effective annotate hotkey only", async (t) => {
+  const browser = installBrowserGlobals(t, {
+    initialStorage: { annotateKey: "Alt+Shift+A" },
+  });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-policy-annotate-test-",
+  });
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { getSettings, useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+
+  usePolicyStore.setState({
+    status: "managed",
+    managed: true,
+    policy: {
+      ...managedPolicy,
+      features: { ...managedPolicy.features, screenContextEnabled: false },
+    },
+    appVersion: "1.8.1",
+  });
+  assert.equal(getSettings().annotateKey, "");
+  // UI only: the stored key survives for when the policy lifts.
+  assert.equal(useSettingsStore.getState().annotateKey, "Alt+Shift+A");
+  assert.equal(browser.storage.getItem("annotateKey"), "Alt+Shift+A");
+
+  usePolicyStore.setState({
+    status: "managed",
+    managed: true,
+    policy: managedPolicy,
+    appVersion: "1.8.1",
+  });
+  assert.equal(getSettings().annotateKey, "Alt+Shift+A");
+});

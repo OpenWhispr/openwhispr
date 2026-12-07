@@ -1437,6 +1437,64 @@ export interface ScreenContextImage {
   activeWindow?: ScreenContextActiveWindow;
 }
 
+/** How a finished annotation reaches the app the user was in (experimental). */
+export type AnnotateDeliveryMode = "auto" | "save-file" | "clipboard";
+
+export type AnnotateOutcome = "pasted" | "saved" | "copied" | "failed" | "unavailable";
+
+export type AnnotateFailureReason =
+  | "wayland"
+  | "permission"
+  | "relaunch"
+  | "policy"
+  | "capture-failed"
+  | "accessibility"
+  | "paste-failed"
+  | "save-failed";
+
+/** Sent to the overlay once per session: the display it covers and its screenshot. */
+export interface AnnotateOverlayOpenPayload {
+  sessionId: string;
+  /** PNG bytes of the display under the cursor, at device pixels. */
+  image: Uint8Array;
+  /** The screenshot's size in device pixels. */
+  imagePx: { width: number; height: number };
+  /** The display's bounds in screen coordinates (DIPs). */
+  bounds: { x: number; y: number; width: number; height: number };
+  scaleFactor: number;
+}
+
+export interface AnnotateOverlaySubmitPayload {
+  sessionId: string;
+  /** The flattened annotation as PNG bytes. */
+  png: Uint8Array;
+  transcript: string;
+  deliveryMode: AnnotateDeliveryMode;
+}
+
+export interface AnnotateOverlaySubmitResult {
+  success: boolean;
+  outcome?: AnnotateOutcome;
+  path?: string;
+  reason?: AnnotateFailureReason;
+  fellBackToFile?: boolean;
+}
+
+/** Main's report to the dictation window, shown as a toast. */
+export interface AnnotateResult {
+  outcome: AnnotateOutcome;
+  reason?: AnnotateFailureReason;
+  path?: string;
+  fellBackToFile?: boolean;
+}
+
+export interface AnnotateStorageSettings {
+  /** Empty or relative means the default folder (userData/annotations). */
+  saveFolder: string;
+  /** 0 keeps files forever. */
+  retentionDays: number;
+}
+
 export interface UpdateCheckResult {
   code?: string;
   updateAvailable: boolean;
@@ -1885,6 +1943,22 @@ declare global {
       onAgentWindowDismiss?: (callback: () => void) => () => void;
       /** The dictation window's view of the agent's microphone: no dictation starts while it records. */
       onAgentRecordingChanged?: (callback: (recording: boolean) => void) => () => void;
+      /** The annotate overlay (`?annotate=true`, experimental); main checks every sender. */
+      annotateOverlayReady?: () => void;
+      /** The screenshot is drawn: main shows and focuses the overlay only after this. */
+      annotateOverlayPainted?: () => void;
+      /** False refuses a recording while dictation or the assistant uses the microphone. */
+      annotateSetVoiceState?: (state: AgentVoiceState, attempt: string) => Promise<boolean>;
+      annotateOverlayCancel?: () => Promise<boolean>;
+      annotateOverlaySubmit?: (
+        payload: AnnotateOverlaySubmitPayload
+      ) => Promise<AnnotateOverlaySubmitResult | false>;
+      onAnnotateOverlayOpen?: (
+        callback: (payload: AnnotateOverlayOpenPayload) => void
+      ) => () => void;
+      /** A second press of the annotate hotkey while the overlay is open: finish. */
+      onAnnotateOverlayHotkey?: (callback: (payload: { sessionId: string }) => void) => () => void;
+      onAnnotateOverlayDismiss?: (callback: () => void) => () => void;
       /** A global Esc for the window that registered it, while it records. */
       registerCancelHotkey?: (key: string) => Promise<unknown>;
       unregisterCancelHotkey?: () => Promise<{ success: boolean }>;
@@ -2112,6 +2186,8 @@ declare global {
         dataRetentionEnabled: boolean;
         localHistoryPolicyResolved: boolean;
       }) => void;
+      /** Accepted only from the dictation window; main validates both fields. */
+      syncAnnotateStorageSettings?: (settings: AnnotateStorageSettings) => void;
       retryTranscription: (
         id: number,
         settings?: {
@@ -2511,6 +2587,10 @@ declare global {
       ) => Promise<{ success: boolean }>;
       noteFilesGetDefaultPath?: () => Promise<string>;
       noteFilesPickFolder?: () => Promise<{ canceled: boolean; path?: string }>;
+      annotatePickFolder?: () => Promise<{ canceled: boolean; path?: string }>;
+      annotateGetDefaultFolder?: () => Promise<string>;
+      /** Opens the folder main saves annotations to; takes no path. */
+      annotateOpenFolder?: () => Promise<{ success: boolean }>;
       granolaImportPickAndPreview?: () => Promise<{
         canceled: boolean;
         success?: boolean;
@@ -3082,6 +3162,7 @@ declare global {
       onHotkeyRegistrationFailed?: (
         callback: (data: { hotkey: string; error: string; suggestions: string[] }) => void
       ) => () => void;
+      onAnnotateResult?: (callback: (result: AnnotateResult) => void) => () => void;
       onSettingUpdated?: (
         callback: (data: { key: string; value: unknown; persist?: boolean }) => void
       ) => () => void;
@@ -3789,6 +3870,8 @@ declare global {
       getVoiceAgentKey?: () => Promise<string>;
       updateTranslationHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
       getTranslationKey?: () => Promise<string>;
+      updateAnnotateHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
+      getAnnotateKey?: () => Promise<string>;
       createAgentConversation?: (
         title: string,
         noteId?: number | null,

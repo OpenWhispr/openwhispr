@@ -8,5 +8,11 @@ export const isControlPanelWindow = (): boolean => hasRouteFlag("panel");
 
 export const isAgentWindow = (): boolean => hasRouteFlag("agent");
 
+// The annotate overlay (?annotate=true): a full-screen screenshot to draw on.
+export const isAnnotateWindow = (): boolean => hasRouteFlag("annotate");
+
 export const isDictationPanelWindow = (): boolean =>
-  typeof window !== "undefined" && !isControlPanelWindow() && !isAgentWindow();
+  typeof window !== "undefined" &&
+  !isControlPanelWindow() &&
+  !isAgentWindow() &&
+  !isAnnotateWindow();

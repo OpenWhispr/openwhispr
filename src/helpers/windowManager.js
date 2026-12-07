@@ -116,6 +116,11 @@ class WindowManager {
     this.tray = null;
     // Set by main.js: the assistant's own window (agentWindowManager.js).
     this.agentWindow = null;
+    // Set by main.js: the experimental annotate overlay (annotateOverlayManager.js).
+    this.annotateOverlay = null;
+    this._annotateProtection = false;
+    // Last value sent on agent-recording-changed, so only edges are sent.
+    this._externalRecordingSent = false;
     this.hotkeyManager = new HotkeyManager();
     this.dragManager = new DragManager();
     this._mainWindowPlacementCoordinator = new MainWindowPlacementCoordinator();
@@ -215,11 +220,20 @@ class WindowManager {
 
   _updateMainContentProtection() {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
-    this.mainWindow.setContentProtection(Boolean(this._screenContextProtection));
+    this.mainWindow.setContentProtection(
+      Boolean(this._screenContextProtection || this._annotateProtection)
+    );
   }
 
   setScreenContextProtection(enabled) {
     this._screenContextProtection = Boolean(enabled);
+    this._updateMainContentProtection();
+  }
+
+  // While an annotate key is set the pill stays out of the screenshot, and so
+  // out of screen shares too, as with screen context.
+  setAnnotateProtection(enabled) {
+    this._annotateProtection = Boolean(enabled);
     this._updateMainContentProtection();
   }
 
@@ -1011,9 +1025,27 @@ class WindowManager {
     }
   }
 
-  // The assistant is listening: the microphone is its until the take ends.
+  // The assistant or the annotate overlay is listening: the microphone is
+  // theirs until the take ends.
+  isExternalVoiceRecording() {
+    return Boolean(this.agentWindow?.isRecording() || this.annotateOverlay?.isRecording());
+  }
+
+  // The annotate overlay owns the screen and the keyboard while it is open.
   _shouldBlockDictationInput() {
-    return Boolean(this.agentWindow?.isRecording());
+    return this.isExternalVoiceRecording() || Boolean(this.annotateOverlay?.isOpen());
+  }
+
+  // The dictation window's own starts (a pill click, its menu) never pass
+  // through main's hotkey guard, so it is told when another window holds the
+  // mic. The channel keeps its name; it now carries either recorder.
+  _notifyExternalRecordingChanged() {
+    const recording = this.isExternalVoiceRecording();
+    if (recording === Boolean(this._externalRecordingSent)) return;
+    const main = this.mainWindow;
+    if (!main || main.isDestroyed()) return;
+    this._externalRecordingSent = recording;
+    main.webContents.send("agent-recording-changed", recording);
   }
 
   _sendDictationToggle(channel, inputKind) {
@@ -1065,7 +1097,8 @@ class WindowManager {
     const nextState = normalizeDictationLifecycle(state);
     if (attempt !== undefined) {
       if (nextState === DICTATION_LIFECYCLE.PREPARING && !this._dictationAttempt) {
-        if (this.agentWindow?.isRecording()) return false;
+        // An open overlay owns the mic and the paste even while its take is idle.
+        if (this._shouldBlockDictationInput()) return false;
         this._dictationAttempt = attempt;
       }
       if (this._dictationAttempt !== attempt) return false;
@@ -1090,11 +1123,11 @@ class WindowManager {
     return this._dictationLifecycleState !== DICTATION_LIFECYCLE.IDLE;
   }
 
-  // Talking to the assistant is the user recording too: it must not read as a
-  // meeting starting.
+  // Talking to the assistant or into the annotate overlay is the user
+  // recording too: it must not read as a meeting starting.
   syncUserRecording() {
     this.meetingDetectionEngine?.setUserRecording(
-      this._isDictatingToggle || Boolean(this.agentWindow?.isRecording())
+      this._isDictatingToggle || this.isExternalVoiceRecording()
     );
   }
 
@@ -1137,6 +1170,8 @@ class WindowManager {
   // The tray's and the pill menu's Ask assistant: the agent window opens to the
   // composer, and its renderer explains a policy refusal itself.
   openAgentWindow() {
+    // The open annotate overlay keeps the keyboard and the screen.
+    if (this.annotateOverlay?.isOpen()) return;
     this.agentWindow?.open({ layout: "typing" });
   }
 
@@ -1766,6 +1801,8 @@ class WindowManager {
     this.hideDictationPanel();
     this.hideTranscriptionPreview();
     this.agentWindow?.dismiss();
+    // Main is showing a window of its own: the press's app does not get focus back.
+    this.annotateOverlay?.cancel(undefined, { restoreFocus: false });
     this.dismissMeetingNotification({ flushQueued: false });
   }
 

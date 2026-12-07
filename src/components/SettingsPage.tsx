@@ -107,6 +107,7 @@ import { FourierPilotOption } from "./settings/FourierPilotOption";
 import DeveloperSection from "./DeveloperSection";
 import ChatAgentSettings from "./settings/ChatAgentSettings";
 import DictationAgentSettings from "./settings/DictationAgentSettings";
+import AnnotateSettings from "./settings/AnnotateSettings";
 import DictationTranslationSettings from "./settings/DictationTranslationSettings";
 import DictationCleanupSettings from "./settings/DictationCleanupSettings";
 import InferenceConfigEditor from "./settings/InferenceConfigEditor";
@@ -161,6 +162,7 @@ import {
   isAgentAllowed,
   isCloudBackupAllowed,
   isEnterpriseTranscriptionOfferable,
+  isScreenContextAllowed,
   lockedLocalHistoryValue,
   maxAudioRetentionDays,
 } from "../stores/policyRules";
@@ -1362,6 +1364,9 @@ export default function SettingsPage({
   const setVoiceAgentKey = useSettingsStore((s) => s.setVoiceAgentKey);
   const translationKey = useSettingsStore((s) => s.translationKey);
   const setTranslationKey = useSettingsStore((s) => s.setTranslationKey);
+  const annotateKey = useSettingsStore((s) => s.annotateKey);
+  const setAnnotateKey = useSettingsStore((s) => s.setAnnotateKey);
+  const screenContextAllowedByPolicy = usePolicyStore(isScreenContextAllowed);
 
   const settingsPolicyState = usePolicySnapshot();
   const agentAllowedByPolicy = isAgentAllowed(settingsPolicyState);
@@ -1648,10 +1653,11 @@ export default function SettingsPage({
           "settingsPage.general.meetingHotkey.title": meetingKey,
           "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
           "settingsPage.general.translationHotkey.title": translationKey,
+          "settingsPage.general.annotateHotkey.title": annotateKey,
         },
         t
       ),
-    [meetingKey, voiceAgentKey, translationKey, t]
+    [meetingKey, voiceAgentKey, translationKey, annotateKey, t]
   );
 
   const validateMeetingHotkey = useCallback(
@@ -1662,10 +1668,11 @@ export default function SettingsPage({
           "settingsPage.general.hotkey.title": dictationKey,
           "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
           "settingsPage.general.translationHotkey.title": translationKey,
+          "settingsPage.general.annotateHotkey.title": annotateKey,
         },
         t
       ),
-    [dictationKey, voiceAgentKey, translationKey, t]
+    [dictationKey, voiceAgentKey, translationKey, annotateKey, t]
   );
 
   const validateVoiceAgentHotkey = useCallback(
@@ -1676,10 +1683,11 @@ export default function SettingsPage({
           "settingsPage.general.hotkey.title": dictationKey,
           "settingsPage.general.meetingHotkey.title": meetingKey,
           "settingsPage.general.translationHotkey.title": translationKey,
+          "settingsPage.general.annotateHotkey.title": annotateKey,
         },
         t
       ),
-    [dictationKey, meetingKey, translationKey, t]
+    [dictationKey, meetingKey, translationKey, annotateKey, t]
   );
 
   const validateTranslationHotkey = useCallback(
@@ -1690,10 +1698,26 @@ export default function SettingsPage({
           "settingsPage.general.hotkey.title": dictationKey,
           "settingsPage.general.meetingHotkey.title": meetingKey,
           "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
+          "settingsPage.general.annotateHotkey.title": annotateKey,
         },
         t
       ),
-    [dictationKey, meetingKey, voiceAgentKey, t]
+    [dictationKey, meetingKey, voiceAgentKey, annotateKey, t]
+  );
+
+  const validateAnnotateHotkey = useCallback(
+    (hotkey: string) =>
+      validateHotkeyForSlot(
+        hotkey,
+        {
+          "settingsPage.general.hotkey.title": dictationKey,
+          "settingsPage.general.meetingHotkey.title": meetingKey,
+          "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
+          "settingsPage.general.translationHotkey.title": translationKey,
+        },
+        t
+      ),
+    [dictationKey, meetingKey, voiceAgentKey, translationKey, t]
   );
 
   const {
@@ -3868,6 +3892,19 @@ EOF`,
                 </SettingsPanelRow>
               </SettingsPanel>
             </div>
+
+            {/* Annotate Hotkey (experimental): captures the screen, so only
+                while policy allows screen context, or while a key it denies is
+                still saved (and still registered in main), so it can be removed */}
+            {(screenContextAllowedByPolicy || Boolean(annotateKey)) && (
+              <AnnotateSettings
+                onCommitHotkey={(key) => commitAgentHotkey(setAnnotateKey, key)}
+                validate={validateAnnotateHotkey}
+                disabled={isAgentHotkeyCommitting}
+                maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
+                policyBlocked={!screenContextAllowedByPolicy}
+              />
+            )}
 
             {/* Meeting Mode Hotkey */}
             <div>

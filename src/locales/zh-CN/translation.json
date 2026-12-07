@@ -2238,6 +2238,37 @@
       "translationHotkey": {
         "title": "翻译快捷键",
         "description": "用任何语言听写——粘贴的文本会自动翻译"
+      },
+      "annotateHotkey": {
+        "title": "标注快捷键",
+        "description": "边说话边在屏幕截图上绘制，然后把图片和你说的话发送到你之前使用的应用。",
+        "experimental": "实验性",
+        "unsupported": "Linux Wayland 不支持标注。",
+        "permissionTitle": "屏幕录制",
+        "permissionDescription": "macOS 需要屏幕录制权限才能截取屏幕。",
+        "relaunchHint": "屏幕录制权限是在 OpenWhispr 运行期间授予的。请退出并重新打开 OpenWhispr 以开始标注。",
+        "delivery": {
+          "label": "发送方式",
+          "description": "图片和转录文本如何送达你之前使用的应用。",
+          "auto": "粘贴图片和文本",
+          "saveFile": "保存 PNG 并粘贴其路径",
+          "clipboard": "仅复制到剪贴板",
+          "terminalNote": "终端和 Linux 应用会收到已保存的 PNG 及其路径，而不是图片。"
+        },
+        "folder": {
+          "label": "保存文件夹",
+          "change": "更改",
+          "open": "打开",
+          "default": "默认文件夹"
+        },
+        "retention": {
+          "label": "已保存标注的保留时间",
+          "keep": "永久",
+          "day1": "1 天",
+          "days7": "7 天",
+          "days30": "30 天",
+          "days90": "90 天"
+        }
       }
     },
     "permissions": {
@@ -5501,6 +5532,71 @@
       "steps_other": "{{count}} 个步骤"
     },
     "waitingForAnswer": "等待回答"
+  },
+  "annotate": {
+    "toolbar": {
+      "label": "标注工具"
+    },
+    "tools": {
+      "pen": "画笔",
+      "rect": "矩形",
+      "arrow": "箭头"
+    },
+    "colors": {
+      "label": "颜色",
+      "red": "红色",
+      "orange": "橙色",
+      "yellow": "黄色",
+      "green": "绿色",
+      "blue": "蓝色",
+      "white": "白色"
+    },
+    "width": {
+      "label": "线条粗细",
+      "thin": "细",
+      "medium": "中",
+      "thick": "粗"
+    },
+    "actions": {
+      "undo": "撤销",
+      "redo": "重做",
+      "clear": "全部清除",
+      "cancel": "取消",
+      "done": "完成"
+    },
+    "hints": {
+      "keys": "按 Enter 发送，按 Esc 取消",
+      "hotkey": "再按一次 {{key}} 即可发送"
+    },
+    "status": {
+      "listening": "正在聆听…",
+      "transcribing": "正在转写…",
+      "delivering": "正在发送…",
+      "micUnavailable": "无法打开麦克风",
+      "dictationActive": "听写正在使用麦克风",
+      "nothingHeard": "没有听清",
+      "streamingOnly": "无法使用语音：当前转录服务商仅支持实时听写",
+      "transcriptionFailed": "无法转写",
+      "policyRefused": "转录已被你的组织限制"
+    },
+    "result": {
+      "pasted": "已粘贴标注",
+      "saved": "标注已保存到 {{path}}",
+      "savedFallback": "此应用不接受图片，因此标注已保存到 {{path}}，并粘贴了其路径",
+      "copied": "已将标注复制到剪贴板",
+      "openFolder": "打开文件夹"
+    },
+    "errors": {
+      "title": "无法标注屏幕",
+      "wayland": "Linux Wayland 不支持标注。",
+      "permission": "请在系统设置中允许 OpenWhispr 进行屏幕录制，然后重试。",
+      "relaunch": "请退出并重新打开 OpenWhispr，以完成开启屏幕录制。",
+      "policy": "你的组织不允许在此设备上截取屏幕。",
+      "captureFailed": "无法截取屏幕。请重试。",
+      "accessibility": "请在系统设置中为 OpenWhispr 开启辅助功能权限，以便粘贴。",
+      "pasteFailed": "无法粘贴标注。请重试。",
+      "saveFailed": "无法保存标注。请在设置中检查保存文件夹。"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "您的组织已关闭 API 和 MCP 访问权限。",

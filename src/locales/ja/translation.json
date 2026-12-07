@@ -2238,6 +2238,37 @@
       "translationHotkey": {
         "title": "翻訳ホットキー",
         "description": "どの言語で話しても、貼り付けられるテキストは翻訳済みになります"
+      },
+      "annotateHotkey": {
+        "title": "注釈ホットキー",
+        "description": "話しながらスクリーンショットに書き込み、画像と話した内容を作業中のアプリに送ります。",
+        "experimental": "試験運用",
+        "unsupported": "Linux Wayland では注釈を利用できません。",
+        "permissionTitle": "画面収録",
+        "permissionDescription": "画面をキャプチャするには macOS の画面収録の許可が必要です。",
+        "relaunchHint": "画面収録の許可は OpenWhispr の実行中に付与されました。注釈を開始するには、OpenWhispr を終了して再度開いてください。",
+        "delivery": {
+          "label": "送信方法",
+          "description": "画像と文字起こしを作業中のアプリに届ける方法です。",
+          "auto": "画像とテキストを貼り付け",
+          "saveFile": "PNG を保存してパスを貼り付け",
+          "clipboard": "クリップボードにコピーのみ",
+          "terminalNote": "ターミナルと Linux のアプリには、画像の代わりに保存した PNG とそのパスを渡します。"
+        },
+        "folder": {
+          "label": "保存先フォルダー",
+          "change": "変更",
+          "open": "開く",
+          "default": "デフォルトのフォルダー"
+        },
+        "retention": {
+          "label": "保存した注釈の保持期間",
+          "keep": "無期限",
+          "day1": "1 日",
+          "days7": "7 日",
+          "days30": "30 日",
+          "days90": "90 日"
+        }
       }
     },
     "permissions": {
@@ -5501,6 +5532,71 @@
       "steps_other": "{{count}}ステップ"
     },
     "waitingForAnswer": "回答を待っています"
+  },
+  "annotate": {
+    "toolbar": {
+      "label": "注釈ツール"
+    },
+    "tools": {
+      "pen": "ペン",
+      "rect": "四角形",
+      "arrow": "矢印"
+    },
+    "colors": {
+      "label": "色",
+      "red": "赤",
+      "orange": "オレンジ",
+      "yellow": "黄",
+      "green": "緑",
+      "blue": "青",
+      "white": "白"
+    },
+    "width": {
+      "label": "線の太さ",
+      "thin": "細い",
+      "medium": "普通",
+      "thick": "太い"
+    },
+    "actions": {
+      "undo": "元に戻す",
+      "redo": "やり直す",
+      "clear": "すべてクリア",
+      "cancel": "キャンセル",
+      "done": "完了"
+    },
+    "hints": {
+      "keys": "Enter で送信、Esc でキャンセル",
+      "hotkey": "もう一度 {{key}} を押すと送信します"
+    },
+    "status": {
+      "listening": "聞き取り中…",
+      "transcribing": "文字起こし中…",
+      "delivering": "送信中…",
+      "micUnavailable": "マイクを開けませんでした",
+      "dictationActive": "音声入力がマイクを使用中です",
+      "nothingHeard": "聞き取れませんでした",
+      "streamingOnly": "音声は利用できません: 現在の文字起こしプロバイダーはライブ音声入力のみに対応しています",
+      "transcriptionFailed": "文字起こしできませんでした",
+      "policyRefused": "文字起こしは組織によって制限されています"
+    },
+    "result": {
+      "pasted": "注釈を貼り付けました",
+      "saved": "注釈を {{path}} に保存しました",
+      "savedFallback": "このアプリは画像を受け付けないため、注釈を {{path}} に保存してパスを貼り付けました",
+      "copied": "注釈をクリップボードにコピーしました",
+      "openFolder": "フォルダーを開く"
+    },
+    "errors": {
+      "title": "画面に注釈を付けられませんでした",
+      "wayland": "Linux Wayland では注釈を利用できません。",
+      "permission": "システム設定で OpenWhispr に画面収録を許可してから、もう一度お試しください。",
+      "relaunch": "画面収録を有効にするには、OpenWhispr を終了して再度開いてください。",
+      "policy": "組織により、このデバイスでは画面キャプチャは許可されていません。",
+      "captureFailed": "画面をキャプチャできませんでした。もう一度お試しください。",
+      "accessibility": "貼り付けできるように、システム設定で OpenWhispr にアクセシビリティを許可してください。",
+      "pasteFailed": "注釈を貼り付けられませんでした。もう一度お試しください。",
+      "saveFailed": "注釈を保存できませんでした。設定で保存先フォルダーを確認してください。"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "組織により API と MCP へのアクセスが無効になっています。",

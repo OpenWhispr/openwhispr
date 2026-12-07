@@ -26,6 +26,11 @@ import type {
 import type { CalendarAccount, MicrosoftCalendarAccount } from "../types/calendar";
 import { normalizeEmailDraftTarget, type EmailDraftTargetSetting } from "../utils/emailDraftTarget";
 import { normalizeToneStyles, type ToneStyles } from "../config/toneStyle";
+import {
+  normalizeAnnotateDeliveryMode,
+  snapAnnotateRetentionDays,
+  type AnnotateDeliveryMode,
+} from "../utils/annotateSettings";
 import { PROMPT_KIND_LIST, type PromptKind } from "../config/prompts/registry";
 import { sweepRetiredPromptOverrides } from "../config/retiredPrompts";
 import {
@@ -636,6 +641,7 @@ const NUMERIC_SETTINGS = new Set([
   "meetingMicChannel",
   "audioRetentionDays",
   "transcriptRetentionDays",
+  "annotateRetentionDays",
   "whisperVadThreshold",
   "whisperVadMinSpeechDurationMs",
   "whisperVadMinSilenceDurationMs",
@@ -1550,6 +1556,16 @@ export interface SettingsState
   setVoiceAgentKey: (key: string) => Promise<HotkeyRegistrationResult>;
   translationKey: string;
   setTranslationKey: (key: string) => Promise<HotkeyRegistrationResult>;
+  // Annotate (experimental): an empty key means off. Main owns the folder and
+  // the sweep; the dictation window syncs both (useSettings).
+  annotateKey: string;
+  setAnnotateKey: (key: string) => Promise<HotkeyRegistrationResult>;
+  annotateDeliveryMode: AnnotateDeliveryMode;
+  setAnnotateDeliveryMode: (mode: AnnotateDeliveryMode) => void;
+  annotateSaveFolder: string;
+  setAnnotateSaveFolder: (folder: string) => void;
+  annotateRetentionDays: number;
+  setAnnotateRetentionDays: (days: number) => void;
   setMeetingHotkeyLayoutMode: (mode: "side-panel" | "full-width") => void;
   setOnboardingUseCases: (useCases: string[]) => void;
   setOnboardingUseCaseNote: (note: string) => void;
@@ -1684,7 +1700,7 @@ function createNumberSetter(key: string) {
 // being persisted. Rolls back to the previous key if registration fails.
 // Resolves to false on failure so optimistic UIs (HotkeyListInput) can revert.
 function createRegisteredHotkeySetter(
-  key: "voiceAgentKey" | "translationKey",
+  key: "voiceAgentKey" | "translationKey" | "annotateKey",
   label: string,
   getRegisterFn: () => ((hotkey: string) => Promise<HotkeyRegistrationResult>) | undefined,
   fallbackSave?: (hotkey: string) => void
@@ -2007,6 +2023,10 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   meetingKey: readString("meetingKey", ""),
   voiceAgentKey: readString("voiceAgentKey", ""),
   translationKey: readString("translationKey", ""),
+  annotateKey: readString("annotateKey", ""),
+  annotateDeliveryMode: normalizeAnnotateDeliveryMode(readString("annotateDeliveryMode", "auto")),
+  annotateSaveFolder: readString("annotateSaveFolder", ""),
+  annotateRetentionDays: snapAnnotateRetentionDays(readNumber("annotateRetentionDays", 7)),
   onboardingUseCases: readStringArray("onboardingUseCases", []),
   onboardingUseCaseNote: readString("onboardingUseCaseNote", ""),
   spokenLanguages: readStringArray("spokenLanguages", []),
@@ -2778,6 +2798,22 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     "translation hotkey",
     () => window.electronAPI?.updateTranslationHotkey
   ),
+  setAnnotateKey: createRegisteredHotkeySetter(
+    "annotateKey",
+    "annotate hotkey",
+    () => window.electronAPI?.updateAnnotateHotkey
+  ),
+  setAnnotateDeliveryMode: (mode: AnnotateDeliveryMode) => {
+    const normalized = normalizeAnnotateDeliveryMode(mode);
+    if (isBrowser) localStorage.setItem("annotateDeliveryMode", normalized);
+    set({ annotateDeliveryMode: normalized });
+  },
+  setAnnotateSaveFolder: createStringSetter("annotateSaveFolder"),
+  setAnnotateRetentionDays: (days: number) => {
+    const snapped = snapAnnotateRetentionDays(days);
+    if (isBrowser) localStorage.setItem("annotateRetentionDays", String(snapped));
+    set({ annotateRetentionDays: snapped });
+  },
 
   setMeetingHotkeyLayoutMode: (mode: "side-panel" | "full-width") => {
     if (isBrowser) localStorage.setItem("meetingHotkeyLayoutMode", mode);
@@ -3641,7 +3677,11 @@ export function selectPolicyEffectiveSettings(
   const writable = effective as unknown as Record<string, unknown>;
   const blockedLocalScopes: PolicyBlockedLocalScope[] = [];
 
-  if (!isScreenContextAllowed(policyState)) writable.voiceAgentScreenContext = false;
+  if (!isScreenContextAllowed(policyState)) {
+    writable.voiceAgentScreenContext = false;
+    // UI only: main checks the policy again at every press.
+    writable.annotateKey = "";
+  }
 
   for (const keys of TRANSCRIPTION_CONTEXT_KEYS) {
     const rawSelection = getTranscriptionSelection(state, keys.context);
@@ -4668,6 +4708,20 @@ export async function initializeSettings(): Promise<void> {
       );
     }
 
+    // Sync annotate hotkey from main process
+    try {
+      const envKey = await window.electronAPI.getAnnotateKey?.();
+      if (envKey && envKey !== state.annotateKey) {
+        createStringSetter("annotateKey")(envKey);
+      }
+    } catch (err) {
+      logger.warn(
+        "Failed to sync annotate hotkey on startup",
+        { error: (err as Error).message },
+        "settings"
+      );
+    }
+
     // Sync UI language from main process
     try {
       const envLanguage = await window.electronAPI.getUiLanguage?.();
@@ -4932,6 +4986,8 @@ export async function initializeSettings(): Promise<void> {
         value = snapMicWarmHold(parsed);
       } else if (key === "meetingMicChannel") {
         value = snapMeetingMicChannel(parsed);
+      } else if (key === "annotateRetentionDays") {
+        value = snapAnnotateRetentionDays(parsed);
       } else {
         value = parsed;
       }
@@ -4939,6 +4995,8 @@ export async function initializeSettings(): Promise<void> {
       value = resolveSarvamMode(newValue);
     } else if (key === "emailDraftTarget") {
       value = normalizeEmailDraftTarget(newValue);
+    } else if (key === "annotateDeliveryMode") {
+      value = normalizeAnnotateDeliveryMode(newValue);
     } else if (key === "toneStyles") {
       value = normalizeToneStyles(newValue);
     } else {

@@ -77,6 +77,8 @@ export interface HotkeySettings {
   activeDictationKey: string | null;
   meetingKey: string;
   voiceAgentKey: string;
+  /** Annotate (experimental); empty means off. */
+  annotateKey: string;
   meetingHotkeyLayoutMode: "side-panel" | "full-width";
   activationMode: "tap" | "push";
 }
@@ -227,6 +229,17 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
     enforcedDataRetentionEnabled,
     localHistoryPolicyResolved,
   ]);
+
+  // Annotate's folder and retention live in main, which accepts them only from
+  // the dictation window and sweeps expired files once it has heard them.
+  const annotateSaveFolder = useSettingsStore((settings) => settings.annotateSaveFolder);
+  const annotateRetentionDays = useSettingsStore((settings) => settings.annotateRetentionDays);
+  useEffect(() => {
+    window.electronAPI?.syncAnnotateStorageSettings?.({
+      saveFolder: annotateSaveFolder,
+      retentionDays: annotateRetentionDays,
+    });
+  }, [annotateSaveFolder, annotateRetentionDays]);
 
   // Sync startup pre-warming preferences to main process. Every window sends
   // policy-effective local models for all scopes before main decides to stop the shared server.

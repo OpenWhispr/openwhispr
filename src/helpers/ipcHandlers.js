@@ -376,6 +376,9 @@ const {
 const { downsample24kTo16k, pcm16ToWav } = require("../utils/audioUtils");
 const postMigrationDetector = require("./postMigrationDetector");
 const screenContextCapture = require("./screenContextCapture");
+// The annotate storage sync arrives from a renderer, so it is checked before
+// main writes or sweeps anything (same rules as the renderer's settings store).
+const { normalizeAnnotateStorageSettings, ensureAnnotateFolder } = require("./annotateStorage");
 const { classifyToneAppCategory } = require("./toneAppCategories");
 const {
   DEFAULT_EXPECTED_SPEAKER_COUNT,
@@ -1030,6 +1033,7 @@ class IPCHandlers {
     this._retentionCleanupInterval = null;
     this._retentionSettings = { ...DEFAULT_RETENTION_SETTINGS }; // Synced from renderer
     this._retentionSettingsSynced = false;
+    this._annotateStorageSynced = false;
     this._granolaImportPending = null;
     this._granolaImportRequest = 0;
     this._analyticsHistoryBackfillPromise = null;
@@ -1998,6 +2002,8 @@ class IPCHandlers {
     // sweep instead.
     this._retentionCleanupInterval = setInterval(() => {
       if (this._retentionSettingsSynced) this._runRetentionCleanup();
+      // Annotation files follow their own setting, also only once it is real.
+      if (this._annotateStorageSynced) this.windowManager?.annotateOverlay?.runRetentionCleanup();
     }, SIX_HOURS_MS);
   }
 
@@ -2824,6 +2830,27 @@ class IPCHandlers {
       (event, state, attempt) =>
         this.windowManager.agentWindow?.setVoiceState(event, state, attempt) ?? false
     );
+
+    // The annotate overlay's own channels; the manager checks each sender.
+    ipcMain.on("annotate-overlay-ready", (event) =>
+      this.windowManager.annotateOverlay?.markReady(event)
+    );
+    ipcMain.on("annotate-overlay-painted", (event) =>
+      this.windowManager.annotateOverlay?.markPainted(event)
+    );
+    ipcMain.handle(
+      "annotate-voice-state",
+      (event, state, attempt) =>
+        this.windowManager.annotateOverlay?.setVoiceState(event, state, attempt) ?? false
+    );
+    ipcMain.handle(
+      "annotate-overlay-cancel",
+      (event) => this.windowManager.annotateOverlay?.cancel(event) ?? false
+    );
+    ipcMain.handle(
+      "annotate-overlay-submit",
+      (event, payload) => this.windowManager.annotateOverlay?.submit(event, payload) ?? false
+    );
     // The dictation window's ways into the assistant: its pill menu's Ask
     // assistant, and a conversational wake-word command it transcribed.
     ipcMain.handle("open-agent-window", (event) => {
@@ -3325,6 +3352,17 @@ class IPCHandlers {
         },
       })
     );
+
+    // Where annotation PNGs go and how long they stay. Only the dictation
+    // window syncs it, so no other renderer can point the writer elsewhere.
+    ipcMain.on("annotate-settings-changed", (event, incoming) => {
+      if (!isFromWindow(event, this.windowManager.mainWindow)) return;
+      const overlay = this.windowManager.annotateOverlay;
+      if (!overlay) return;
+      overlay.setStorageSettings(normalizeAnnotateStorageSettings(incoming));
+      this._annotateStorageSynced = true;
+      overlay.runRetentionCleanup();
+    });
 
     ipcMain.handle("delete-all-audio", async () => {
       // Another account's recordings stay, as with Clear history.
@@ -17988,6 +18026,43 @@ class IPCHandlers {
       return this.environmentManager.getTranslationKey?.() || "";
     });
 
+    // Experimental annotate overlay. While a key is set, the pill is
+    // content-protected so it never lands in the screenshot.
+    ipcMain.handle("update-annotate-hotkey", async (_event, hotkey) => {
+      const hotkeyManager = this.windowManager.hotkeyManager;
+      const annotateCallback = this.windowManager._annotateHotkeyCallback;
+      if (!annotateCallback) {
+        return { success: false };
+      }
+
+      if (!hotkey) {
+        const removed = await hotkeyManager.unregisterSlot("annotate");
+        if (removed === false) return { success: false };
+        this.environmentManager.saveAnnotateKey?.("");
+        this.windowManager.setAnnotateProtection?.(false);
+        this.windowManager.reconcileNativeKeyListeners();
+        this._notifyHotkeyChanged("");
+        return { success: true, message: "Annotate hotkey cleared" };
+      }
+
+      const result = await hotkeyManager.registerSlot("annotate", hotkey, annotateCallback, {
+        atomic: true,
+      });
+      this.windowManager.reconcileNativeKeyListeners();
+      if (result.success) {
+        this.environmentManager.saveAnnotateKey?.(hotkey);
+        this.windowManager.setAnnotateProtection?.(true);
+        this._notifyHotkeyChanged(hotkey);
+        return { success: true, message: `Annotate hotkey updated to: ${hotkey}` };
+      }
+
+      return { success: false, message: result.error };
+    });
+
+    ipcMain.handle("get-annotate-key", async () => {
+      return this.environmentManager.getAnnotateKey?.() || "";
+    });
+
     // Provider-neutral availability over the shared calendar cache.
     ipcMain.handle("calendar-get-availability", async (_event, request) => {
       try {
@@ -18583,6 +18658,52 @@ class IPCHandlers {
       } catch (error) {
         debugLogger.error("Failed to pick folder", { error: error.message }, "note-files");
         return { canceled: true };
+      }
+    });
+
+    ipcMain.handle("annotate-get-default-folder", async () => {
+      return path.join(app.getPath("userData"), "annotations");
+    });
+
+    ipcMain.handle("annotate-pick-folder", async (event) => {
+      try {
+        const { dialog } = require("electron");
+        // Parented, so it opens as a sheet on the settings window.
+        const parentWindow = BrowserWindow.fromWebContents(event.sender);
+        const dialogOptions = { properties: ["openDirectory", "createDirectory"] };
+        const result = parentWindow
+          ? await dialog.showOpenDialog(parentWindow, dialogOptions)
+          : await dialog.showOpenDialog(dialogOptions);
+        if (result.canceled || !result.filePaths.length) {
+          return { canceled: true };
+        }
+        return { canceled: false, path: result.filePaths[0] };
+      } catch (error) {
+        debugLogger.error(
+          "Failed to pick annotate folder",
+          { code: error?.code ?? null },
+          "annotate"
+        );
+        return { canceled: true };
+      }
+    });
+
+    // Takes no arguments: it only ever opens the folder main writes to.
+    ipcMain.handle("annotate-open-folder", async () => {
+      try {
+        const folder = this.windowManager.annotateOverlay?.resolvedFolder();
+        if (!folder) return { success: false };
+        // Private to the user, as a save would make it.
+        ensureAnnotateFolder(folder);
+        const failure = await shell.openPath(folder);
+        return { success: !failure };
+      } catch (error) {
+        debugLogger.error(
+          "Failed to open annotate folder",
+          { code: error?.code ?? null },
+          "annotate"
+        );
+        return { success: false };
       }
     });
 

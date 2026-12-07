@@ -2210,6 +2210,37 @@
       "translationHotkey": {
         "title": "Atalho de Tradução",
         "description": "Dite em qualquer idioma: o texto colado sai traduzido"
+      },
+      "annotateHotkey": {
+        "title": "Atalho de anotação",
+        "description": "Desenhe sobre uma captura de tela enquanto fala e envie a imagem e suas palavras para o aplicativo em que você estava.",
+        "experimental": "Experimental",
+        "unsupported": "A anotação não está disponível no Linux Wayland.",
+        "permissionTitle": "Gravação de tela",
+        "permissionDescription": "O macOS exige permissão de gravação de tela para capturar sua tela.",
+        "relaunchHint": "A permissão de gravação de tela foi concedida enquanto o OpenWhispr estava em execução. Feche e reabra o OpenWhispr para começar a anotar.",
+        "delivery": {
+          "label": "Entrega",
+          "description": "Como a imagem e a transcrição chegam ao aplicativo em que você estava.",
+          "auto": "Colar a imagem e o texto",
+          "saveFile": "Salvar um PNG e colar o caminho",
+          "clipboard": "Apenas copiar para a área de transferência",
+          "terminalNote": "Terminais e aplicativos do Linux recebem um PNG salvo e o caminho dele em vez da imagem."
+        },
+        "folder": {
+          "label": "Pasta de salvamento",
+          "change": "Alterar",
+          "open": "Abrir",
+          "default": "Pasta padrão"
+        },
+        "retention": {
+          "label": "Manter anotações salvas por",
+          "keep": "Sempre",
+          "day1": "1 dia",
+          "days7": "7 dias",
+          "days30": "30 dias",
+          "days90": "90 dias"
+        }
       }
     },
     "permissions": {
@@ -5529,6 +5560,71 @@
       "steps_other": "{{count}} etapas"
     },
     "waitingForAnswer": "Aguardando resposta"
+  },
+  "annotate": {
+    "toolbar": {
+      "label": "Ferramentas de anotação"
+    },
+    "tools": {
+      "pen": "Caneta",
+      "rect": "Retângulo",
+      "arrow": "Seta"
+    },
+    "colors": {
+      "label": "Cor",
+      "red": "Vermelho",
+      "orange": "Laranja",
+      "yellow": "Amarelo",
+      "green": "Verde",
+      "blue": "Azul",
+      "white": "Branco"
+    },
+    "width": {
+      "label": "Espessura da linha",
+      "thin": "Fina",
+      "medium": "Média",
+      "thick": "Grossa"
+    },
+    "actions": {
+      "undo": "Desfazer",
+      "redo": "Refazer",
+      "clear": "Limpar tudo",
+      "cancel": "Cancelar",
+      "done": "Concluído"
+    },
+    "hints": {
+      "keys": "Enter para enviar, Esc para cancelar",
+      "hotkey": "Pressione {{key}} de novo para enviar"
+    },
+    "status": {
+      "listening": "Ouvindo…",
+      "transcribing": "Transcrevendo…",
+      "delivering": "Enviando…",
+      "micUnavailable": "Não foi possível abrir o microfone",
+      "dictationActive": "O ditado está usando o microfone",
+      "nothingHeard": "Não entendi",
+      "streamingOnly": "Voz indisponível: seu provedor de transcrição só suporta ditado ao vivo",
+      "transcriptionFailed": "Não foi possível transcrever",
+      "policyRefused": "A transcrição está restrita pela sua organização"
+    },
+    "result": {
+      "pasted": "Anotação colada",
+      "saved": "Anotação salva em {{path}}",
+      "savedFallback": "Este aplicativo não aceita imagens, então a anotação foi salva em {{path}} e o caminho foi colado",
+      "copied": "Anotação copiada para a área de transferência",
+      "openFolder": "Abrir pasta"
+    },
+    "errors": {
+      "title": "Não foi possível anotar a tela",
+      "wayland": "A anotação não está disponível no Linux Wayland.",
+      "permission": "Permita a gravação de tela para o OpenWhispr nas Configurações do Sistema e tente novamente.",
+      "relaunch": "Feche e reabra o OpenWhispr para concluir a ativação da gravação de tela.",
+      "policy": "Sua organização não permite captura de tela neste dispositivo.",
+      "captureFailed": "Não foi possível capturar a tela. Tente novamente.",
+      "accessibility": "Permita a acessibilidade para o OpenWhispr nas Configurações do Sistema para que ele possa colar.",
+      "pasteFailed": "Não foi possível colar a anotação. Tente novamente.",
+      "saveFailed": "Não foi possível salvar a anotação. Verifique a pasta de salvamento nas Configurações."
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Sua organização desativou o acesso à API e ao MCP.",

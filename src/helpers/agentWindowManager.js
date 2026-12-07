@@ -84,6 +84,8 @@ class AgentWindowManager {
     const windowManager = this.windowManager;
     if (windowManager._onboardingActive || windowManager.hotkeyManager.isInListeningMode()) return;
     if (windowManager.isDictationActive()) return;
+    // The open annotate overlay keeps the keyboard and the screen.
+    if (windowManager.annotateOverlay?.isOpen()) return;
     const win = this._ensureWindow();
     const external = !(win.isVisible() && win.isFocused());
     let targetPidPromise;
@@ -196,7 +198,8 @@ class AgentWindowManager {
     }
   }
 
-  // False refuses a recording while dictation owns the microphone.
+  // False refuses a recording while dictation or the annotate overlay owns the
+  // microphone.
   setVoiceState(event, state, attempt) {
     if (
       !isFromWindow(event, this.window) ||
@@ -206,6 +209,7 @@ class AgentWindowManager {
     )
       return false;
     if (state === "recording" && this.windowManager.isDictationActive()) return false;
+    if (state === "recording" && this.windowManager.annotateOverlay?.isRecording()) return false;
     if (state === "recording" && !this.voiceAttempt) this.voiceAttempt = attempt;
     if (this.voiceAttempt !== attempt) return false;
     this._applyVoiceState(state);
@@ -215,15 +219,11 @@ class AgentWindowManager {
   _applyVoiceState(state) {
     if (state === "idle") this.voiceAttempt = null;
     if (state === this.voiceState) return;
-    const wasRecording = this.isRecording();
     this.voiceState = state;
     this.windowManager.syncUserRecording();
-    // The dictation window's own starts (a pill click, its menu) never pass
-    // through main's hotkey guard, so it is told when the agent holds the mic.
-    const main = this.windowManager.mainWindow;
-    if (wasRecording !== this.isRecording() && main && !main.isDestroyed()) {
-      main.webContents.send("agent-recording-changed", this.isRecording());
-    }
+    // The dictation window is told when another window holds the mic; the
+    // window manager sends only the edges of either recorder.
+    this.windowManager._notifyExternalRecordingChanged();
   }
 
   _ensureWindow() {

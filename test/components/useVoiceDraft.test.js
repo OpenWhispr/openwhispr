@@ -18,7 +18,7 @@ const {
 // useAgentVoice over it instead.
 async function mountVoiceDraft(
   t,
-  { settings, getUserMedia, gate = null, agent = false, admission }
+  { settings, getUserMedia, gate = null, agent = false, admission, reportVoiceState }
 ) {
   const bridge = [];
   const scopes = new Set();
@@ -112,6 +112,7 @@ async function mountVoiceDraft(
           onEmpty: () => transcripts.push("empty"),
           onError: (message) => transcripts.push(`error:${message}`),
           onMicError: (message) => transcripts.push(`mic:${message}`),
+          ...(reportVoiceState ? { reportVoiceState } : {}),
         })
       : useVoiceDraft({
           onTranscript: (text) => transcripts.push(text),
@@ -654,4 +655,65 @@ test("the Agent falls back to the parallel MediaRecorder take when streaming sta
 
   assert.equal(h.transcribed.length, 1, "batch MediaRecorder fallback ran seamlessly");
   assert.deepEqual(h.transcripts, ["submit:hello there"]);
+});
+
+// The annotate overlay reports its take on its own channel; the agent window
+// keeps the default one.
+test("a custom voice-state reporter replaces the agent window's channel", async (t) => {
+  const reported = [];
+  const h = await mountVoiceDraft(t, {
+    settings: SIGNED_IN_CLOUD,
+    getUserMedia: (_constraints, stream) => stream,
+    agent: true,
+    reportVoiceState: async (state, attempt) => {
+      reported.push({ state, attempt });
+      return true;
+    },
+  });
+
+  await React.act(async () => {
+    assert.equal(await h.voice().start(), "started");
+  });
+  await React.act(async () => {
+    h.voice().stop("submit");
+    await settle();
+  });
+
+  assert.deepEqual(h.transcripts, ["submit:hello there"]);
+  const states = reported.map(({ state }) => state);
+  // Admission asks for "recording" first; the take ends idle.
+  assert.equal(states[0], "recording");
+  assert.equal(states.at(-1), "idle");
+  assert.ok(states.every((state) => ["recording", "transcribing", "idle"].includes(state)));
+  assert.equal(new Set(reported.map(({ attempt }) => attempt)).size, 1, "one take, one attempt");
+  assert.ok(
+    !h.bridge.some((entry) => entry.startsWith("voice:")),
+    "the agent window's channel is never used"
+  );
+});
+
+test("a custom reporter's refusal never opens the microphone", async (t) => {
+  const h = await mountVoiceDraft(t, {
+    settings: SIGNED_IN_CLOUD,
+    getUserMedia: (_constraints, stream) => stream,
+    agent: true,
+    reportVoiceState: async () => false,
+  });
+  await React.act(async () => {
+    assert.equal(await h.voice().start(), "refused");
+  });
+  assert.equal(h.opened.length, 0);
+});
+
+test("without a reporter the agent window's channel is still used", async (t) => {
+  const h = await mountVoiceDraft(t, {
+    settings: SIGNED_IN_CLOUD,
+    getUserMedia: (_constraints, stream) => stream,
+    agent: true,
+  });
+  await React.act(async () => {
+    assert.equal(await h.voice().start(), "started");
+  });
+  assert.ok(h.bridge.includes("voice:recording"));
+  assert.equal(typeof h.voice().elapsed, "number");
 });

@@ -2238,6 +2238,37 @@
       "translationHotkey": {
         "title": "Hotkey Traduzione",
         "description": "Detta in qualsiasi lingua: il testo incollato esce tradotto"
+      },
+      "annotateHotkey": {
+        "title": "Scorciatoia annotazione",
+        "description": "Disegna su uno screenshot mentre parli, poi invia l'immagine e le tue parole all'app in cui eri.",
+        "experimental": "Sperimentale",
+        "unsupported": "L'annotazione non è disponibile su Linux Wayland.",
+        "permissionTitle": "Registrazione schermo",
+        "permissionDescription": "macOS richiede l'autorizzazione alla registrazione dello schermo per catturare lo schermo.",
+        "relaunchHint": "La registrazione dello schermo è stata concessa mentre OpenWhispr era in esecuzione. Chiudi e riapri OpenWhispr per iniziare ad annotare.",
+        "delivery": {
+          "label": "Consegna",
+          "description": "Come l'immagine e la trascrizione arrivano all'app in cui eri.",
+          "auto": "Incolla l'immagine e il testo",
+          "saveFile": "Salva un PNG e incolla il percorso",
+          "clipboard": "Copia solo negli appunti",
+          "terminalNote": "I terminali e le app Linux ricevono un PNG salvato e il suo percorso al posto dell'immagine."
+        },
+        "folder": {
+          "label": "Cartella di salvataggio",
+          "change": "Cambia",
+          "open": "Apri",
+          "default": "Cartella predefinita"
+        },
+        "retention": {
+          "label": "Conserva le annotazioni salvate per",
+          "keep": "Sempre",
+          "day1": "1 giorno",
+          "days7": "7 giorni",
+          "days30": "30 giorni",
+          "days90": "90 giorni"
+        }
       }
     },
     "permissions": {
@@ -5523,6 +5554,71 @@
       "steps_other": "{{count}} passaggi"
     },
     "waitingForAnswer": "In attesa di risposta"
+  },
+  "annotate": {
+    "toolbar": {
+      "label": "Strumenti di annotazione"
+    },
+    "tools": {
+      "pen": "Penna",
+      "rect": "Rettangolo",
+      "arrow": "Freccia"
+    },
+    "colors": {
+      "label": "Colore",
+      "red": "Rosso",
+      "orange": "Arancione",
+      "yellow": "Giallo",
+      "green": "Verde",
+      "blue": "Blu",
+      "white": "Bianco"
+    },
+    "width": {
+      "label": "Spessore linea",
+      "thin": "Sottile",
+      "medium": "Medio",
+      "thick": "Spesso"
+    },
+    "actions": {
+      "undo": "Annulla",
+      "redo": "Ripeti",
+      "clear": "Cancella tutto",
+      "cancel": "Chiudi senza inviare",
+      "done": "Fatto"
+    },
+    "hints": {
+      "keys": "Invio per inviare, Esc per annullare",
+      "hotkey": "Premi di nuovo {{key}} per inviare"
+    },
+    "status": {
+      "listening": "In ascolto…",
+      "transcribing": "Trascrizione in corso…",
+      "delivering": "Invio in corso…",
+      "micUnavailable": "Microfono non disponibile",
+      "dictationActive": "La dettatura sta usando il microfono",
+      "nothingHeard": "Non ho sentito nulla",
+      "streamingOnly": "Voce non disponibile: il tuo provider di trascrizione supporta solo la dettatura dal vivo",
+      "transcriptionFailed": "Impossibile trascrivere",
+      "policyRefused": "La trascrizione è limitata dalla tua organizzazione"
+    },
+    "result": {
+      "pasted": "Annotazione incollata",
+      "saved": "Annotazione salvata in {{path}}",
+      "savedFallback": "Questa app non accetta immagini, quindi l'annotazione è stata salvata in {{path}} ed è stato incollato il percorso",
+      "copied": "Annotazione copiata negli appunti",
+      "openFolder": "Apri cartella"
+    },
+    "errors": {
+      "title": "Impossibile annotare lo schermo",
+      "wayland": "L'annotazione non è disponibile su Linux Wayland.",
+      "permission": "Consenti la registrazione dello schermo per OpenWhispr in Impostazioni di sistema, poi riprova.",
+      "relaunch": "Chiudi e riapri OpenWhispr per completare l'attivazione della registrazione dello schermo.",
+      "policy": "La tua organizzazione non consente la cattura dello schermo su questo dispositivo.",
+      "captureFailed": "Impossibile catturare lo schermo. Riprova.",
+      "accessibility": "Consenti l'accessibilità per OpenWhispr in Impostazioni di sistema per poter incollare.",
+      "pasteFailed": "Impossibile incollare l'annotazione. Riprova.",
+      "saveFailed": "Impossibile salvare l'annotazione. Controlla la cartella di salvataggio nelle Impostazioni."
+    }
   },
   "integrations": {
     "apiAccessDisabled": "La tua organizzazione ha disattivato l’accesso all’API e a MCP.",

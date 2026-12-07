@@ -114,6 +114,26 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "agent-recording-changed",
     (callback) => (_event, recording) => callback(recording)
   ),
+  // The annotate overlay (`?annotate=true`, experimental). Main checks that
+  // every call comes from the overlay window, and the submit from its session.
+  annotateOverlayReady: () => ipcRenderer.send("annotate-overlay-ready"),
+  annotateOverlayPainted: () => ipcRenderer.send("annotate-overlay-painted"),
+  annotateSetVoiceState: (state, attempt) =>
+    ipcRenderer.invoke("annotate-voice-state", state, attempt),
+  annotateOverlayCancel: () => ipcRenderer.invoke("annotate-overlay-cancel"),
+  annotateOverlaySubmit: (payload) => ipcRenderer.invoke("annotate-overlay-submit", payload),
+  onAnnotateOverlayOpen: registerListener(
+    "annotate-overlay-open",
+    (callback) => (_event, payload) => callback(payload)
+  ),
+  onAnnotateOverlayHotkey: registerListener(
+    "annotate-overlay-hotkey",
+    (callback) => (_event, payload) => callback(payload)
+  ),
+  onAnnotateOverlayDismiss: registerListener(
+    "annotate-overlay-dismiss",
+    (callback) => () => callback()
+  ),
   markMacAccessibilityFeaturesReady: (expectedAccountScope) =>
     expectedAccountScope
       ? ipcRenderer.send("mac-accessibility-features-ready", expectedAccountScope)
@@ -208,6 +228,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getAudioStorageUsage: () => ipcRenderer.invoke("get-audio-storage-usage"),
   deleteAllAudio: () => ipcRenderer.invoke("delete-all-audio"),
   syncRetentionSettings: (settings) => ipcRenderer.send("retention-settings-changed", settings),
+  syncAnnotateStorageSettings: (settings) =>
+    ipcRenderer.send("annotate-settings-changed", settings),
   retryTranscription: (id, settings) => ipcRenderer.invoke("retry-transcription", id, settings),
   updateTranscriptionText: (id, text, rawText) =>
     ipcRenderer.invoke("update-transcription-text", id, text, rawText),
@@ -397,6 +419,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("note-files-set-workspace-names", workspaces),
   noteFilesGetDefaultPath: () => ipcRenderer.invoke("note-files-get-default-path"),
   noteFilesPickFolder: () => ipcRenderer.invoke("note-files-pick-folder"),
+  annotatePickFolder: () => ipcRenderer.invoke("annotate-pick-folder"),
+  annotateGetDefaultFolder: () => ipcRenderer.invoke("annotate-get-default-folder"),
+  annotateOpenFolder: () => ipcRenderer.invoke("annotate-open-folder"),
   granolaImportPickAndPreview: () => ipcRenderer.invoke("granola-import-pick-and-preview"),
   granolaImportRun: () => ipcRenderer.invoke("granola-import-run"),
   dragonImportPickFile: () => ipcRenderer.invoke("dragon-import-pick-file"),
@@ -1181,6 +1206,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "hotkey-registration-failed",
     (callback) => (_event, data) => callback(data)
   ),
+  onAnnotateResult: registerListener(
+    "annotate-result",
+    (callback) => (_event, result) => callback(result)
+  ),
   onSettingUpdated: registerListener(
     "setting-updated",
     (callback) => (_event, data) => callback(data)
@@ -1249,6 +1278,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getVoiceAgentKey: () => ipcRenderer.invoke("get-voice-agent-key"),
   updateTranslationHotkey: (hotkey) => ipcRenderer.invoke("update-translation-hotkey", hotkey),
   getTranslationKey: () => ipcRenderer.invoke("get-translation-key"),
+  updateAnnotateHotkey: (hotkey) => ipcRenderer.invoke("update-annotate-hotkey", hotkey),
+  getAnnotateKey: () => ipcRenderer.invoke("get-annotate-key"),
   onPreviewText: registerListener("preview-text", (callback) => (_event, text) => callback(text)),
   onPreviewAppend: registerListener(
     "preview-append",

@@ -26,6 +26,7 @@ const SLOT_LABEL_KEYS = {
   voiceAgent: "settingsPage.general.voiceAgentHotkey.title",
   translation: "settingsPage.general.translationHotkey.title",
   meeting: "settingsPage.general.meetingHotkey.title",
+  annotate: "settingsPage.general.annotateHotkey.title",
 };
 
 // KDE registration failure reasons — reuse existing i18n keys

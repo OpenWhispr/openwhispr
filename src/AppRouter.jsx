@@ -23,7 +23,7 @@ import { signOut } from "./lib/auth";
 import { Button } from "./components/ui/button";
 import { resolveSettledControlPanelWindowMode } from "./utils/controlPanelWindowMode.ts";
 import { resolveMacAccessibilityReadiness } from "./utils/macAccessibilityReadiness.ts";
-import { isAgentWindow, isControlPanelWindow } from "./utils/windowContext.ts";
+import { isAgentWindow, isAnnotateWindow, isControlPanelWindow } from "./utils/windowContext.ts";
 
 // Either marker means the flow is mid-way: the legacy step key is kept for
 // back-compat, the v2 session is what the rebuilt flow actually persists.
@@ -34,6 +34,7 @@ const isOnboardingInProgress = () =>
 const ControlPanel = React.lazy(() => import("./components/ControlPanel.tsx"));
 const OnboardingFlow = React.lazy(() => import("./components/OnboardingFlow.tsx"));
 const AgentWindow = React.lazy(() => import("./components/agent/AgentWindow.tsx"));
+const AnnotateOverlay = React.lazy(() => import("./components/annotate/AnnotateOverlay.tsx"));
 
 export default function AppRouter() {
   useTheme();
@@ -87,6 +88,15 @@ export default function AppRouter() {
     return (
       <Suspense fallback={null}>
         <AgentWindow />
+      </Suspense>
+    );
+  }
+
+  // Main shows this window only once it reports the screenshot painted.
+  if (isAnnotateWindow()) {
+    return (
+      <Suspense fallback={null}>
+        <AnnotateOverlay />
       </Suspense>
     );
   }

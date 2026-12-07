@@ -11,7 +11,7 @@ const originalLoad = Module._load;
 // tests can assert which rung of the ladder produced the payload.
 function fakeImage(
   bytesAtQuality,
-  { edge = 2048, width = edge, height = edge, resizes = [], crops = [] } = {}
+  { edge = 2048, width = edge, height = edge, resizes = [], crops = [], jpegCalls = [] } = {}
 ) {
   return {
     isEmpty: () => false,
@@ -24,9 +24,14 @@ function fakeImage(
         height: rect.height,
         resizes,
         crops,
+        jpegCalls,
       });
     },
+    toPNG() {
+      return Buffer.from(`png-${width}x${height}`);
+    },
     toJPEG(quality) {
+      jpegCalls.push(quality);
       return {
         length: bytesAtQuality(quality, edge),
         toString: () => Buffer.from(`jpeg-${quality}`).toString("base64"),
@@ -40,6 +45,7 @@ function fakeImage(
         height: nextHeight || height,
         resizes,
         crops,
+        jpegCalls,
       });
     },
   };
@@ -50,13 +56,22 @@ function fakeImage(
 // branch is skipped on Linux CI and every status looks granted.
 function loadCapture(
   t,
-  { image, platform = "darwin", accessStatus = "granted", matchedDisplay } = {}
+  {
+    image,
+    platform = "darwin",
+    accessStatus = "granted",
+    matchedDisplay,
+    cursorDisplay,
+    sources,
+    allDisplays,
+  } = {}
 ) {
   delete require.cache[modulePath];
   let currentAccessStatus = accessStatus;
   const calls = {
     thumbnailSizes: [],
     matchedRects: [],
+    nearestPoints: [],
     warns: [],
     setAccessStatus: (status) => {
       currentAccessStatus = status;
@@ -78,7 +93,11 @@ function loadCapture(
       return {
         screen: {
           getCursorScreenPoint: () => ({ x: 0, y: 0 }),
-          getDisplayNearestPoint: () => ({ id: 1, size: { width: 2560, height: 1440 } }),
+          getDisplayNearestPoint: (point) => {
+            calls.nearestPoints.push(point);
+            return cursorDisplay ?? { id: 1, size: { width: 2560, height: 1440 } };
+          },
+          getAllDisplays: () => allDisplays ?? [cursorDisplay ?? { id: 1 }],
           // A different size from the cursor's display, so tests can tell which
           // screen a capture was taken from.
           getDisplayMatching: (rect) => {
@@ -95,7 +114,7 @@ function loadCapture(
         desktopCapturer: {
           getSources: async ({ thumbnailSize }) => {
             calls.thumbnailSizes.push(thumbnailSize);
-            return [{ display_id: "1", thumbnail: image }];
+            return sources ?? [{ display_id: "1", thumbnail: image }];
           },
         },
         systemPreferences: { getMediaAccessStatus: () => currentAccessStatus },
@@ -275,4 +294,102 @@ test("32:9 ultrawide displays preserve vertical detail and crop around the activ
   assert.ok(crops[0].x > 0 && crops[0].x < 4096);
   assert.ok(crops[0].width > 1200 && crops[0].width < 2000);
   assert.equal(crops[0].height, 1140);
+});
+
+// Annotate (#3634): the display under the cursor at full device resolution.
+const retinaDisplay = {
+  id: 7,
+  size: { width: 1512, height: 982 },
+  bounds: { x: -1512, y: 0, width: 1512, height: 982 },
+  scaleFactor: 2,
+};
+
+test("annotate captures the cursor's display at device pixels as a PNG", async (t) => {
+  const jpegCalls = [];
+  const image = fakeImage(() => 300_000, { width: 3024, height: 1964, jpegCalls });
+  const { capture, calls } = loadCapture(t, {
+    image,
+    cursorDisplay: retinaDisplay,
+    sources: [
+      { display_id: "3", thumbnail: fakeImage(() => 1) },
+      { display_id: "7", thumbnail: image },
+    ],
+  });
+
+  const result = await capture.captureDisplayForAnnotation({ point: { x: -100, y: 40 } });
+
+  assert.deepEqual(calls.nearestPoints, [{ x: -100, y: 40 }]);
+  assert.deepEqual(calls.thumbnailSizes, [{ width: 3024, height: 1964 }]);
+  assert.deepEqual(jpegCalls, []);
+  assert.deepEqual(result, {
+    png: Buffer.from("png-3024x1964"),
+    size: { width: 3024, height: 1964 },
+    displayId: 7,
+    bounds: { x: -1512, y: 0, width: 1512, height: 982 },
+    scaleFactor: 2,
+  });
+});
+
+test("annotate falls back to the cursor point when none is given", async (t) => {
+  const { capture, calls } = loadCapture(t, {
+    image: fakeImage(() => 1, { width: 3024, height: 1964 }),
+    cursorDisplay: retinaDisplay,
+    sources: [{ display_id: "7", thumbnail: fakeImage(() => 1, { width: 3024, height: 1964 }) }],
+  });
+
+  assert.ok(await capture.captureDisplayForAnnotation());
+  assert.deepEqual(calls.nearestPoints, [{ x: 0, y: 0 }]);
+});
+
+for (const [label, options] of [
+  ["denied macOS access", { accessStatus: "denied" }],
+  ["a Wayland session", { platform: "linux", wayland: true }],
+]) {
+  test(`annotate capture with ${label} returns null without asking for sources`, async (t) => {
+    const previous = process.env.XDG_SESSION_TYPE;
+    if (options.wayland) process.env.XDG_SESSION_TYPE = "wayland";
+    t.after(() => {
+      if (previous === undefined) delete process.env.XDG_SESSION_TYPE;
+      else process.env.XDG_SESSION_TYPE = previous;
+    });
+    const { capture, calls } = loadCapture(t, {
+      image: fakeImage(() => 1),
+      cursorDisplay: retinaDisplay,
+      ...options,
+    });
+
+    assert.equal(await capture.captureDisplayForAnnotation(), null);
+    assert.equal(calls.thumbnailSizes.length, 0);
+  });
+}
+
+test("annotate refuses a source for another display instead of showing it", async (t) => {
+  const { capture, calls } = loadCapture(t, {
+    image: fakeImage(() => 1),
+    cursorDisplay: retinaDisplay,
+    allDisplays: [retinaDisplay, { id: 3 }],
+    sources: [{ display_id: "3", thumbnail: fakeImage(() => 1) }],
+  });
+
+  assert.equal(await capture.captureDisplayForAnnotation(), null);
+  assert.equal(calls.warns.at(-1).category, "annotate");
+  // Never the image, only a count.
+  assert.deepEqual(calls.warns.at(-1).meta, { sources: 1 });
+});
+
+test("annotate takes a lone unnamed source when there is only one display", async (t) => {
+  const image = fakeImage(() => 1, { width: 3024, height: 1964 });
+  const { capture } = loadCapture(t, {
+    image,
+    cursorDisplay: retinaDisplay,
+    allDisplays: [retinaDisplay],
+    sources: [{ display_id: "", thumbnail: image }],
+  });
+
+  assert.equal((await capture.captureDisplayForAnnotation()).displayId, 7);
+});
+
+test("isWaylandSession is exported for the annotate gate", (t) => {
+  const { capture } = loadCapture(t, { image: fakeImage(() => 1), platform: "win32" });
+  assert.equal(capture.isWaylandSession(), false);
 });

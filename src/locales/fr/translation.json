@@ -2999,6 +2999,37 @@
       "translationHotkey": {
         "title": "Raccourci de Traduction",
         "description": "Dictez dans n'importe quelle langue : le texte collé ressort traduit"
+      },
+      "annotateHotkey": {
+        "title": "Raccourci d'annotation",
+        "description": "Dessinez sur une capture d'écran pendant que vous parlez, puis envoyez l'image et vos paroles à l'application où vous étiez.",
+        "experimental": "Expérimental",
+        "unsupported": "L'annotation n'est pas disponible sous Linux Wayland.",
+        "permissionTitle": "Enregistrement de l'écran",
+        "permissionDescription": "macOS exige l'autorisation d'enregistrement de l'écran pour capturer votre écran.",
+        "relaunchHint": "L'enregistrement de l'écran a été autorisé pendant qu'OpenWhispr était en cours d'exécution. Quittez et rouvrez OpenWhispr pour commencer à annoter.",
+        "delivery": {
+          "label": "Envoi",
+          "description": "Comment l'image et la transcription arrivent dans l'application où vous étiez.",
+          "auto": "Coller l'image et le texte",
+          "saveFile": "Enregistrer un PNG et coller son chemin",
+          "clipboard": "Copier dans le presse-papiers uniquement",
+          "terminalNote": "Les terminaux et les applications Linux reçoivent un PNG enregistré et son chemin au lieu de l'image."
+        },
+        "folder": {
+          "label": "Dossier d'enregistrement",
+          "change": "Modifier",
+          "open": "Ouvrir",
+          "default": "Dossier par défaut"
+        },
+        "retention": {
+          "label": "Conserver les annotations enregistrées",
+          "keep": "Toujours",
+          "day1": "1 jour",
+          "days7": "7 jours",
+          "days30": "30 jours",
+          "days90": "90 jours"
+        }
       }
     },
     "permissions": {
@@ -5889,6 +5920,71 @@
       "steps_other": "{{count}} étapes"
     },
     "waitingForAnswer": "En attente de réponse"
+  },
+  "annotate": {
+    "toolbar": {
+      "label": "Outils d'annotation"
+    },
+    "tools": {
+      "pen": "Stylo",
+      "rect": "Rectangle",
+      "arrow": "Flèche"
+    },
+    "colors": {
+      "label": "Couleur",
+      "red": "Rouge",
+      "orange": "Orange",
+      "yellow": "Jaune",
+      "green": "Vert",
+      "blue": "Bleu",
+      "white": "Blanc"
+    },
+    "width": {
+      "label": "Épaisseur du trait",
+      "thin": "Fin",
+      "medium": "Moyen",
+      "thick": "Épais"
+    },
+    "actions": {
+      "undo": "Annuler",
+      "redo": "Rétablir",
+      "clear": "Tout effacer",
+      "cancel": "Fermer sans envoyer",
+      "done": "Terminé"
+    },
+    "hints": {
+      "keys": "Entrée pour envoyer, Échap pour annuler",
+      "hotkey": "Appuyez de nouveau sur {{key}} pour envoyer"
+    },
+    "status": {
+      "listening": "Écoute…",
+      "transcribing": "Transcription…",
+      "delivering": "Envoi…",
+      "micUnavailable": "Micro inaccessible",
+      "dictationActive": "La dictée utilise le micro",
+      "nothingHeard": "Je n'ai rien entendu",
+      "streamingOnly": "Voix indisponible : votre fournisseur de transcription ne prend en charge que la dictée en direct",
+      "transcriptionFailed": "Transcription impossible",
+      "policyRefused": "La transcription est restreinte par votre organisation"
+    },
+    "result": {
+      "pasted": "Annotation collée",
+      "saved": "Annotation enregistrée dans {{path}}",
+      "savedFallback": "Cette application n'accepte pas les images : l'annotation a été enregistrée dans {{path}} et son chemin a été collé",
+      "copied": "Annotation copiée dans le presse-papiers",
+      "openFolder": "Ouvrir le dossier"
+    },
+    "errors": {
+      "title": "Impossible d'annoter l'écran",
+      "wayland": "L'annotation n'est pas disponible sous Linux Wayland.",
+      "permission": "Autorisez l'enregistrement de l'écran pour OpenWhispr dans Paramètres système, puis réessayez.",
+      "relaunch": "Quittez et rouvrez OpenWhispr pour finir d'activer l'enregistrement de l'écran.",
+      "policy": "Votre organisation n'autorise pas la capture d'écran sur cet appareil.",
+      "captureFailed": "Impossible de capturer l'écran. Réessayez.",
+      "accessibility": "Autorisez l'accessibilité pour OpenWhispr dans Paramètres système afin qu'il puisse coller.",
+      "pasteFailed": "Impossible de coller l'annotation. Réessayez.",
+      "saveFailed": "Impossible d'enregistrer l'annotation. Vérifiez le dossier d'enregistrement dans les Paramètres."
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Votre organisation a désactivé l’accès à l’API et à MCP.",

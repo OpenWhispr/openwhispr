@@ -228,3 +228,27 @@ test("a stale SWAYSOCK does not change Hyprland window types", () => {
     }
   );
 });
+
+test("the annotate overlay is an opaque, focusable, never-fullscreen window on every platform", () => {
+  for (const [platform, type] of [
+    ["darwin", "panel"],
+    ["win32", "normal"],
+    ["linux", "normal"],
+  ]) {
+    const { ANNOTATE_OVERLAY_WINDOW_CONFIG: config } = loadWindowConfig({
+      platform,
+      environment: platform === "linux" ? { XDG_SESSION_TYPE: "x11", DISPLAY: ":0" } : {},
+    });
+    assert.equal(config.type, type, platform);
+    assert.equal(config.transparent, false, platform);
+    assert.equal(config.focusable, true, platform);
+    assert.equal(config.show, false, platform);
+    assert.equal(config.frame, false, platform);
+    assert.equal(config.fullscreenable, false, platform);
+    assert.equal(config.kiosk, undefined, platform);
+    assert.equal(config.fullscreen, undefined, platform);
+    assert.equal(config.webPreferences.sandbox, true, platform);
+    assert.equal(config.webPreferences.contextIsolation, true, platform);
+    assert.equal(config.webPreferences.nodeIntegration, false, platform);
+  }
+});

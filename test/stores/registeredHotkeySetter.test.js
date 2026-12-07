@@ -48,3 +48,28 @@ test("an accepted assistant hotkey is saved", async (t) => {
   assert.equal(useSettingsStore.getState().voiceAgentKey, "Alt+Space");
   assert.equal(globalThis.localStorage.getItem("voiceAgentKey"), "Alt+Space");
 });
+
+// Annotate (experimental) has no default: main registers the key before it is kept.
+test("a refused annotate hotkey keeps the old key, an accepted one is saved", async (t) => {
+  let accept = false;
+  const reason = '"F9" is already used by another shortcut.';
+  const { useSettingsStore } = await loadStore(t, {
+    updateAnnotateHotkey: async () =>
+      accept ? { success: true } : { success: false, message: reason },
+  });
+
+  assert.deepEqual(await useSettingsStore.getState().setAnnotateKey("F9"), {
+    success: false,
+    message: reason,
+  });
+  assert.equal(useSettingsStore.getState().annotateKey, "");
+  // The rollback writes the previous (empty) key back.
+  assert.equal(globalThis.localStorage.getItem("annotateKey") ?? "", "");
+
+  accept = true;
+  assert.deepEqual(await useSettingsStore.getState().setAnnotateKey("Alt+Shift+A"), {
+    success: true,
+  });
+  assert.equal(useSettingsStore.getState().annotateKey, "Alt+Shift+A");
+  assert.equal(globalThis.localStorage.getItem("annotateKey"), "Alt+Shift+A");
+});

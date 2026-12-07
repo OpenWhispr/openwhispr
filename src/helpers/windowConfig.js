@@ -229,6 +229,39 @@ const AGENT_WINDOW_CONFIG = {
   type: OVERLAY_WINDOW_TYPES.main,
 };
 
+// The experimental annotate overlay (annotateOverlayManager.js): one window per
+// press, laid over the whole display it photographed. Opaque, since it shows
+// that screenshot; it takes the keyboard (Esc, Enter, undo). Never kiosk or
+// fullscreen, which open a new macOS Space and fight the on-top level.
+const ANNOTATE_OVERLAY_WINDOW_CONFIG = {
+  title: "Annotate",
+  webPreferences: {
+    preload: path.join(__dirname, "..", "..", "preload.js"),
+    nodeIntegration: false,
+    contextIsolation: true,
+    sandbox: true,
+    // The voice take's level meter must not stall.
+    backgroundThrottling: false,
+  },
+  frame: false,
+  show: false,
+  alwaysOnTop: true,
+  skipTaskbar: true,
+  resizable: false,
+  movable: false,
+  minimizable: false,
+  maximizable: false,
+  fullscreenable: false,
+  hasShadow: false,
+  enableLargerThanScreen: true,
+  acceptFirstMouse: true,
+  roundedCorners: false,
+  transparent: false,
+  backgroundColor: "#000000",
+  focusable: true,
+  type: process.platform === "darwin" ? "panel" : "normal",
+};
+
 // The expanded flow deliberately uses a denser frame than the main control
 // panel. Its typography, cards and spacing are sized for this 1000x740 canvas;
 // clampedBounds still handles displays whose work area is smaller.
@@ -414,6 +447,7 @@ class WindowPositionUtil {
 module.exports = {
   fitMeetingNotificationWindow,
   AGENT_WINDOW_CONFIG,
+  ANNOTATE_OVERLAY_WINDOW_CONFIG,
   MAIN_WINDOW_CONFIG,
   CONTROL_PANEL_CONFIG,
   ONBOARDING_WINDOW_SIZES,

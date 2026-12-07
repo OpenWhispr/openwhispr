@@ -161,6 +161,8 @@ function createWindowManager(overrides = {}) {
     selectionManager: { captureTarget: async () => events.push("captureTarget") },
     isDictationActive: () => false,
     syncUserRecording: () => events.push("syncUserRecording"),
+    // The edge-tracked broadcast itself is covered by windowManagerExternalRecording.test.js.
+    _notifyExternalRecordingChanged: () => events.push("notifyExternalRecording"),
     registerExternalLinkHandlers: () => undefined,
     loadWindowContent: async (_win, _isControlPanel, query) => events.push(["load", query]),
     _resolveActiveDisplay: async () => displayNearest(cursor),
@@ -703,14 +705,51 @@ test("the dictation window hears when the agent takes and releases the mic", asy
     },
   });
   const { manager, win } = await openedManager({ windowManager });
+  const notified = () =>
+    windowManager.events.filter((event) => event === "notifyExternalRecording").length;
 
   manager.setVoiceState(fromAgent(win), "recording", "take-1");
+  assert.equal(notified(), 1);
+  // A repeated state is no change, so the window manager is not asked again.
+  manager.setVoiceState(fromAgent(win), "recording", "take-1");
+  assert.equal(notified(), 1);
   manager.setVoiceState(fromAgent(win), "transcribing", "take-1");
   manager.setVoiceState(fromAgent(win), "idle", "take-1");
-  assert.deepEqual(toDictation, [
-    ["agent-recording-changed", true],
-    ["agent-recording-changed", false],
-  ]);
+  assert.equal(notified(), 3);
+  // The window manager owns the broadcast (the OR of both recorders, edges only).
+  assert.deepEqual(toDictation, []);
+});
+
+test("the agent stays off the mic while the annotate overlay records", async () => {
+  let annotateRecording = true;
+  const windowManager = createWindowManager({
+    annotateOverlay: { isRecording: () => annotateRecording, isOpen: () => false },
+  });
+  const { manager, win } = await openedManager({ windowManager });
+
+  assert.equal(manager.setVoiceState(fromAgent(win), "recording", "take-1"), false);
+  assert.equal(manager.isRecording(), false);
+
+  annotateRecording = false;
+  assert.equal(manager.setVoiceState(fromAgent(win), "recording", "take-1"), true);
+  assert.equal(manager.isRecording(), true);
+});
+
+test("the agent hotkey is ignored while the annotate overlay is open", async () => {
+  let overlayOpen = false;
+  const windowManager = createWindowManager({
+    annotateOverlay: { isRecording: () => false, isOpen: () => overlayOpen },
+  });
+  const { manager, win } = await openedManager({ windowManager });
+  win.sent.length = 0;
+
+  overlayOpen = true;
+  manager.handleHotkey();
+  assert.deepEqual(win.sent, []);
+
+  overlayOpen = false;
+  manager.handleHotkey();
+  assert.equal(win.sent.at(-1).channel, "agent-window-hotkey");
 });
 
 test("a crashed renderer releases the mic and the next press recreates the window", async () => {

@@ -3,6 +3,7 @@ import { useVoiceDraft } from "../chat/useVoiceDraft";
 import { playStartCue, playStopCue } from "../../utils/dictationCues";
 import { getSettings } from "../../stores/settingsStore";
 import { expandSnippets, snippetLocale } from "../../utils/snippets";
+import type { AgentVoiceState } from "../../types/electron";
 
 /** What a finished take is for: a request to send, or text for the typed draft. */
 export type AgentVoiceIntent = "submit" | "draft";
@@ -12,7 +13,15 @@ interface UseAgentVoiceOptions {
   onEmpty: () => void;
   onError: (message: string) => void;
   onMicError: (message: string) => void;
+  /**
+   * Tells main the take's state; main may refuse "recording" (false). Defaults
+   * to the agent window's channel; the annotate overlay passes its own.
+   */
+  reportVoiceState?: (state: AgentVoiceState, attempt: string) => Promise<boolean> | undefined;
 }
+
+const reportToAgentWindow = (state: AgentVoiceState, attempt: string) =>
+  window.electronAPI?.agentWindowSetVoiceState?.(state, attempt);
 
 /**
  * The agent window's voice input: a batch take through the user's
@@ -26,7 +35,11 @@ export function useAgentVoice({
   onEmpty,
   onError,
   onMicError,
+  reportVoiceState = reportToAgentWindow,
 }: UseAgentVoiceOptions) {
+  // Read at call time, so an inline reporter never re-creates the callbacks.
+  const reporterRef = useRef(reportVoiceState);
+  reporterRef.current = reportVoiceState;
   const intentRef = useRef<AgentVoiceIntent>("submit");
   // The microphone is opening: the pill already listens, its waveform still flat.
   const [opening, setOpening] = useState(false);
@@ -37,7 +50,7 @@ export function useAgentVoice({
     const attempt = attemptRef.current;
     if (!attempt) return;
     if (state === "idle") attemptRef.current = null;
-    void window.electronAPI?.agentWindowSetVoiceState?.(state, attempt.id).catch(() => {});
+    void reporterRef.current(state, attempt.id)?.catch(() => {});
   }, []);
   const voice = useVoiceDraft({
     allowStreaming: true,
@@ -87,10 +100,7 @@ export function useAgentVoice({
     setOpening(true);
     let started = false;
     try {
-      const admitted = await window.electronAPI?.agentWindowSetVoiceState?.(
-        "recording",
-        attempt.id
-      );
+      const admitted = await reporterRef.current("recording", attempt.id);
       if (admitted !== true) return "refused";
       if (attempt.abandoned) return "failed";
       captureEndedRef.current = false;
@@ -124,6 +134,7 @@ export function useAgentVoice({
   return {
     status,
     opening,
+    elapsed: voice.elapsed,
     readLevel: voice.readLevel,
     streamingOnlyProvider: voice.streamingOnlyProvider,
     start,

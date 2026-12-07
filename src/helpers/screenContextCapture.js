@@ -179,6 +179,55 @@ async function captureActiveDisplay(targetBounds = null) {
   }
 }
 
+// Annotate (#3634): the display under the cursor at its full device resolution,
+// as a PNG, with the geometry the overlay needs to cover it pixel for pixel. No
+// crop and no JPEG budget. A source that is not this display is refused rather
+// than showing the user another monitor; only a lone display whose source has
+// no id (some Linux setups) is taken as itself.
+async function captureDisplayForAnnotation({ point } = {}) {
+  const accessStatus = getAccessStatus();
+  if (accessStatus !== "granted") {
+    debugLogger.warn("Annotate capture skipped", { accessStatus }, "annotate");
+    return null;
+  }
+
+  try {
+    const display = screen.getDisplayNearestPoint(point ?? screen.getCursorScreenPoint());
+    const bounds = display.bounds;
+    const scaleFactor = display.scaleFactor > 0 ? display.scaleFactor : 1;
+    const thumbnailSize = {
+      width: Math.max(1, Math.round(bounds.width * scaleFactor)),
+      height: Math.max(1, Math.round(bounds.height * scaleFactor)),
+    };
+
+    const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize });
+    const loneUnnamedScreen =
+      sources.length === 1 && !sources[0].display_id && screen.getAllDisplays?.().length === 1;
+    const source =
+      sources.find((s) => s.display_id === String(display.id)) ||
+      (loneUnnamedScreen ? sources[0] : null);
+    if (!source || source.thumbnail.isEmpty()) {
+      debugLogger.warn(
+        "Annotate capture found no matching screen source",
+        { sources: sources.length },
+        "annotate"
+      );
+      return null;
+    }
+
+    return {
+      png: source.thumbnail.toPNG(),
+      size: source.thumbnail.getSize(),
+      displayId: display.id,
+      bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+      scaleFactor,
+    };
+  } catch (error) {
+    debugLogger.warn("Annotate capture failed", { error: error.message }, "annotate");
+    return null;
+  }
+}
+
 // There is no askForMediaAccess("screen") on macOS; attempting a capture is
 // what registers the app in the Screen Recording TCC list and triggers the
 // one-time OS prompt.
@@ -193,8 +242,10 @@ async function requestAccess() {
 
 module.exports = {
   MAX_EDGE_PX,
+  isWaylandSession,
   getAccessStatus,
   getAccessResult,
   captureActiveDisplay,
+  captureDisplayForAnnotation,
   requestAccess,
 };

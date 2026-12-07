@@ -1,4 +1,4 @@
-const { clipboard, systemPreferences } = require("electron");
+const { clipboard, nativeImage, systemPreferences } = require("electron");
 const { spawn, spawnSync } = require("child_process");
 const { randomUUID } = require("crypto");
 const { killProcess } = require("../utils/process");
@@ -2667,6 +2667,60 @@ Would you like to open System Settings now?`;
     if (process.platform !== "darwin") return;
     this.checkAccessibilityPermissions(true).catch(() => {});
     this.resolveFastPasteBinary();
+  }
+
+  // Annotate (#3634): pastes a PNG into the app in front (macOS) or the
+  // captured window (Windows), then puts the user's clipboard back. Only the
+  // keystroke senders are reused: the text session and its restore check read
+  // text, which an image on the clipboard does not have. No Linux path in v1;
+  // Annotate saves a file there instead. Returns { pasted, reason? }.
+  async pasteImage(png, { targetWindow = null } = {}) {
+    return this.runClipboardOperation(async () => {
+      const platform = process.platform;
+      if (platform !== "darwin" && platform !== "win32") {
+        return { pasted: false, reason: "unsupported" };
+      }
+      if (platform === "darwin" && !(await this.checkAccessibilityPermissions(true))) {
+        return { pasted: false, reason: "accessibility-missing" };
+      }
+      const image = nativeImage.createFromBuffer(png);
+      if (image.isEmpty()) return { pasted: false, reason: "invalid-image" };
+
+      const original = this._saveClipboard();
+      clipboard.writeImage(image);
+      try {
+        if (platform === "darwin") {
+          await this.pasteMacOS(null, {});
+        } else {
+          await this.pasteWindows(null, { targetWindow });
+        }
+      } catch (error) {
+        debugLogger.warn(
+          "Image paste failed",
+          { platform, hasTargetWindow: targetWindow != null },
+          "clipboard"
+        );
+        this._restoreClipboard(original);
+        return { pasted: false, reason: "paste-failed" };
+      }
+      // The target reads the image some time after the keystroke lands.
+      const restoreDelayMs =
+        platform === "darwin" ? RESTORE_DELAYS.darwin : RESTORE_DELAYS.win32_pwsh;
+      await new Promise((resolve) => setTimeout(resolve, restoreDelayMs));
+      this._restoreClipboard(original);
+      return { pasted: true };
+    });
+  }
+
+  // Annotate's copy-only delivery: the image and the transcript as one
+  // clipboard item, so the target picks the format it takes. No keystroke.
+  async copyImageAndText(png, text = "") {
+    return this.runClipboardOperation(async () => {
+      const image = nativeImage.createFromBuffer(png);
+      if (image.isEmpty()) return { copied: false, reason: "invalid-image" };
+      clipboard.write(text ? { image, text } : { image });
+      return { copied: true };
+    });
   }
 
   async readClipboard() {

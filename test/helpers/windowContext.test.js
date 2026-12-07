@@ -62,3 +62,23 @@ test("the agent window is neither the control panel nor the dictation panel", as
   assert.equal(isAgentWindow(), false);
   assert.equal(isDictationPanelWindow(), true);
 });
+
+test("the annotate overlay is its own window, never the dictation panel", async (t) => {
+  const originalWindow = globalThis.window;
+  t.after(() => {
+    globalThis.window = originalWindow;
+  });
+  globalThis.window = { location: { pathname: "/", search: "?annotate=true" } };
+
+  const { isAnnotateWindow, isAgentWindow, isControlPanelWindow, isDictationPanelWindow } =
+    await load();
+
+  assert.equal(isAnnotateWindow(), true);
+  assert.equal(isAgentWindow(), false);
+  assert.equal(isControlPanelWindow(), false);
+  assert.equal(isDictationPanelWindow(), false);
+
+  globalThis.window.location.search = "?annotate=trueish";
+  assert.equal(isAnnotateWindow(), false);
+  assert.equal(isDictationPanelWindow(), true);
+});

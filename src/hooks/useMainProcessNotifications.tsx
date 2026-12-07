@@ -1,6 +1,19 @@
 import { useEffect } from "react";
 import type { TFunction } from "i18next";
 import type { ToastContextType } from "../components/ui/useToast";
+import type { AnnotateFailureReason } from "../types/electron";
+
+// Main's failure reasons, never its raw English errors.
+const ANNOTATE_ERROR_KEYS: Readonly<Record<string, string>> = {
+  wayland: "annotate.errors.wayland",
+  permission: "annotate.errors.permission",
+  relaunch: "annotate.errors.relaunch",
+  policy: "annotate.errors.policy",
+  "capture-failed": "annotate.errors.captureFailed",
+  accessibility: "annotate.errors.accessibility",
+  "paste-failed": "annotate.errors.pasteFailed",
+  "save-failed": "annotate.errors.saveFailed",
+} satisfies Record<AnnotateFailureReason, string>;
 
 /**
  * Surfaces main-process notifications (hotkey fallback/failure, a blocked
@@ -97,6 +110,47 @@ export function useMainProcessNotifications({
     const unsubscribeGpuFallback =
       window.electronAPI?.onGpuFallbackNotification?.(showGpuFallbackToast);
 
+    // Annotate (experimental): main's report on a finished or refused annotation.
+    const openAnnotateFolder = {
+      label: t("annotate.result.openFolder"),
+      onClick: () => {
+        void window.electronAPI?.annotateOpenFolder?.()?.catch(() => {});
+      },
+    };
+    const unsubscribeAnnotate = window.electronAPI?.onAnnotateResult?.((result) => {
+      if (!result) return;
+      const path = result.path ?? "";
+      if (result.outcome === "pasted" || result.outcome === "copied") {
+        toast({
+          title: t(
+            result.outcome === "pasted" ? "annotate.result.pasted" : "annotate.result.copied"
+          ),
+          variant: "success",
+          duration: 4000,
+        });
+        return;
+      }
+      if (result.outcome === "saved") {
+        toast({
+          title: result.fellBackToFile
+            ? t("annotate.result.savedFallback", { path })
+            : t("annotate.result.saved", { path }),
+          variant: "success",
+          duration: 8000,
+          actions: [openAnnotateFolder],
+        });
+        return;
+      }
+      toast({
+        title: t("annotate.errors.title"),
+        description: t(ANNOTATE_ERROR_KEYS[result.reason ?? ""] ?? "annotate.errors.captureFailed"),
+        variant: "destructive",
+        duration: 10000,
+        // A file saved before a later step failed is still there.
+        ...(path ? { actions: [openAnnotateFolder] } : {}),
+      });
+    });
+
     const unsubscribeCorrections = window.electronAPI?.onCorrectionsLearned?.((words) => {
       if (words && words.length > 0) {
         const wordList = words.map((w) => `“${w}”`).join(", ");
@@ -131,6 +185,7 @@ export function useMainProcessNotifications({
       unsubscribeCudaFallback?.();
       unsubscribeGpuFallback?.();
       unsubscribeCorrections?.();
+      unsubscribeAnnotate?.();
     };
   }, [toast, dismiss, t]);
 }

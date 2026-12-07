@@ -80,7 +80,7 @@ test("membership and lookup helpers work across multi-hotkey slots", () => {
 
 // The macOS Globe listener config drives both mouse-button suppression and
 // whether macOS's own standalone Globe action has to stand down.
-const MAC_SLOTS = ["dictation", "voiceAgent", "translation"];
+const MAC_SLOTS = ["dictation", "voiceAgent", "translation", "annotate"];
 
 test("Globe in any supported slot asks for system Globe suppression", () => {
   for (const slot of MAC_SLOTS) {
@@ -160,4 +160,35 @@ test("translation slot conflicts are detected and it is never push-enabled", () 
   // Modifier-only translation hotkeys go through the native listener in tap mode.
   const mgr2 = makeManager({ translation: "Control+Alt" });
   assert.deepEqual(mgr2.getNativeListenerKeys("tap"), ["Control+Alt"]);
+});
+
+test("annotate slot conflicts name its translated title and it is never push-enabled", () => {
+  const en = require("../../src/locales/en/translation.json");
+  const mgr = makeManager({
+    dictation: "F8",
+    annotate: "Control+Shift+A",
+  });
+  const conflict = mgr._findSlotConflict("translation", "Control+Shift+A");
+  assert.equal(conflict?.reason, "slot_conflict");
+  assert.equal(conflict?.conflictSlot, "annotate");
+  // Named as Settings names it, never by the internal id.
+  assert.equal(
+    conflict?.error,
+    `This hotkey is already used for ${en.settingsPage.general.annotateHotkey.title}.`
+  );
+  assert.equal(mgr._findSlotConflict("annotate", "F8")?.conflictSlot, "dictation");
+  assert.deepEqual(mgr.getNativeListenerKeys("push"), ["F8"]);
+  const mgr2 = makeManager({ annotate: "Control+Alt" });
+  assert.deepEqual(mgr2.getNativeListenerKeys("tap"), ["Control+Alt"]);
+});
+
+test("Globe or a mouse button on the annotate slot reaches the macOS listener", () => {
+  assert.equal(
+    makeManager({ annotate: "GLOBE" }).getMacNativeListenerConfig(MAC_SLOTS).suppressGlobeAction,
+    true
+  );
+  assert.deepEqual(
+    makeManager({ annotate: "MouseButton5" }).getMacNativeListenerConfig(MAC_SLOTS).mouseButtons,
+    ["MouseButton5"]
+  );
 });

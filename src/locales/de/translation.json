@@ -2993,6 +2993,37 @@
       "translationHotkey": {
         "title": "Übersetzungs-Hotkey",
         "description": "Diktiere in beliebiger Sprache — der eingefügte Text kommt übersetzt heraus"
+      },
+      "annotateHotkey": {
+        "title": "Annotations-Hotkey",
+        "description": "Zeichnen Sie beim Sprechen auf einen Screenshot und senden Sie dann Bild und Worte an die App, in der Sie waren.",
+        "experimental": "Experimentell",
+        "unsupported": "Annotieren ist unter Linux Wayland nicht verfügbar.",
+        "permissionTitle": "Bildschirmaufnahme",
+        "permissionDescription": "macOS benötigt die Berechtigung zur Bildschirmaufnahme, um Ihren Bildschirm zu erfassen.",
+        "relaunchHint": "Die Bildschirmaufnahme wurde erteilt, während OpenWhispr lief. Beenden und öffnen Sie OpenWhispr erneut, um mit dem Annotieren zu beginnen.",
+        "delivery": {
+          "label": "Übergabe",
+          "description": "Wie Bild und Transkript in die App gelangen, in der Sie waren.",
+          "auto": "Bild und Text einfügen",
+          "saveFile": "PNG speichern und Pfad einfügen",
+          "clipboard": "Nur in die Zwischenablage kopieren",
+          "terminalNote": "Terminals und Linux-Apps erhalten statt des Bildes ein gespeichertes PNG und seinen Pfad."
+        },
+        "folder": {
+          "label": "Speicherordner",
+          "change": "Ändern",
+          "open": "Öffnen",
+          "default": "Standardordner"
+        },
+        "retention": {
+          "label": "Gespeicherte Annotationen behalten",
+          "keep": "Für immer",
+          "day1": "1 Tag",
+          "days7": "7 Tage",
+          "days30": "30 Tage",
+          "days90": "90 Tage"
+        }
       }
     },
     "permissions": {
@@ -5861,6 +5892,71 @@
       "steps_other": "{{count}} Schritte"
     },
     "waitingForAnswer": "Warte auf Antwort"
+  },
+  "annotate": {
+    "toolbar": {
+      "label": "Annotationswerkzeuge"
+    },
+    "tools": {
+      "pen": "Stift",
+      "rect": "Rechteck",
+      "arrow": "Pfeil"
+    },
+    "colors": {
+      "label": "Farbe",
+      "red": "Rot",
+      "orange": "Orange",
+      "yellow": "Gelb",
+      "green": "Grün",
+      "blue": "Blau",
+      "white": "Weiß"
+    },
+    "width": {
+      "label": "Linienstärke",
+      "thin": "Dünn",
+      "medium": "Mittel",
+      "thick": "Dick"
+    },
+    "actions": {
+      "undo": "Rückgängig",
+      "redo": "Wiederholen",
+      "clear": "Alles löschen",
+      "cancel": "Abbrechen",
+      "done": "Fertig"
+    },
+    "hints": {
+      "keys": "Eingabe zum Senden, Esc zum Abbrechen",
+      "hotkey": "Drücken Sie erneut {{key}}, um zu senden"
+    },
+    "status": {
+      "listening": "Hört zu…",
+      "transcribing": "Wird transkribiert…",
+      "delivering": "Wird gesendet…",
+      "micUnavailable": "Mikrofon nicht verfügbar",
+      "dictationActive": "Das Diktat nutzt das Mikrofon",
+      "nothingHeard": "Nichts verstanden",
+      "streamingOnly": "Sprache nicht verfügbar: Ihr Transkriptionsanbieter unterstützt nur Live-Diktat",
+      "transcriptionFailed": "Transkription fehlgeschlagen",
+      "policyRefused": "Die Transkription ist durch Ihre Organisation eingeschränkt"
+    },
+    "result": {
+      "pasted": "Annotation eingefügt",
+      "saved": "Annotation in {{path}} gespeichert",
+      "savedFallback": "Diese App nimmt keine Bilder an, daher wurde die Annotation in {{path}} gespeichert und ihr Pfad eingefügt",
+      "copied": "Annotation in die Zwischenablage kopiert",
+      "openFolder": "Ordner öffnen"
+    },
+    "errors": {
+      "title": "Bildschirm konnte nicht annotiert werden",
+      "wayland": "Annotieren ist unter Linux Wayland nicht verfügbar.",
+      "permission": "Erlauben Sie OpenWhispr die Bildschirmaufnahme in den Systemeinstellungen und versuchen Sie es erneut.",
+      "relaunch": "Beenden und öffnen Sie OpenWhispr erneut, damit die Bildschirmaufnahme wirksam wird.",
+      "policy": "Ihre Organisation erlaubt auf diesem Gerät keine Bildschirmaufnahmen.",
+      "captureFailed": "Bildschirm konnte nicht erfasst werden. Versuchen Sie es erneut.",
+      "accessibility": "Erlauben Sie OpenWhispr die Bedienungshilfen in den Systemeinstellungen, damit es einfügen kann.",
+      "pasteFailed": "Annotation konnte nicht eingefügt werden. Versuchen Sie es erneut.",
+      "saveFailed": "Annotation konnte nicht gespeichert werden. Prüfen Sie den Speicherordner in den Einstellungen."
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Ihre Organisation hat den Zugriff auf die API und MCP deaktiviert.",
