@@ -115,8 +115,15 @@ Exactly 5 files across two slices:
     The overage is comment-carrying: the `text/html`-is-foreign decision and the
     carry-forward rationale are both non-obvious and would otherwise be "simplified" away.
   - Commit: `fix(clipboard): stop losing the user's clipboard across overlapping dictations`
-  - [ ] work-unit commit recorded: _pending_
-  - [ ] `gentle-ai review assess` recorded: _pending_
+  - [x] work-unit commit recorded: `31dc4c01`
+  - [x] `gentle-ai review assess` recorded (2026-12-07): base `89081ea1`, committed-only. The
+        range also carries `82a84dd0` (`scripts/build-local.js`, outside this feature's scope),
+        so the candidate is 5 paths / 432 lines. Native risk **high** (`process_boundary` /
+        `shell_process` on `scripts/build-local.js`; it does call `execSync`), `review_due: true`
+        / `high_risk`. Review granted by the user, lineage `review-cf45641fc433b4f9`, 3 lenses
+        (risk, resilience, reliability), state **approved**, authority **burned** via
+        `review.acknowledge-approved`. Reviewed boundary advances to `82a84dd0`. 9 non-blocking
+        findings, see "Review findings — T1b".
 
 - [ ] **T2 — Slice B: Windows paste telemetry** (TM-1..TM-6)
   - Route: delegated direct (3 files).
@@ -181,6 +188,14 @@ manually on Windows after both slices land.
   keystroke auto-retry. Findings 3, 4, 5, 7 and 8 remain open and are explicitly out of
   T1b's scope. Uncommitted — the parent orchestrator owns the work-unit commit.
 
+- 2026-12-04: T1b committed as `31dc4c01`; `scripts/build-local.js` committed as `82a84dd0`.
+  Branch pushed; PR OpenWhispr/openwhispr#3585 opened against upstream `main` with all 8
+  branch commits.
+
+- 2026-12-07: T1b review approved (lineage `review-cf45641fc433b4f9`, authority burned).
+  All three lenses independently found that the carry-forward can lose a copy the user made
+  inside the restore window (finding T1b-A) — a regression against T1 on that path.
+
 ## Review findings — T1 (all non-blocking, carried forward as separate work)
 
 The approved receipt stands; none of these opened a correction. Ordered by what actually
@@ -224,10 +239,54 @@ matters:
 8. **R2-002** (SUGGESTION, `clipboard.js:724-732`). The comment says "before trusting it"
    but nothing gates on the result; a maintainer could misread it as gating.
 
+## Review findings — T1b (all non-blocking, carried forward as separate work)
+
+The approved receipt stands; none of these opened a correction. Grouped by root cause, with
+the reviewer IDs that converged on each:
+
+- **T1b-A — carry-forward loses an intervening copy** (WARNING, *regression against T1*;
+  `R1-carry-forward-ignores-foreign-clipboard`, `R3-carry-forward-discards-intervening-copy`,
+  `R4-carry-forward-overrides-intervening-copy`; `clipboard.js:737-744`,
+  `clipboardWriteVerifier.js:236-261`). `planClipboardSnapshot` inherits the pending
+  snapshot without reading the clipboard; `pending.expectedText` is stored but never used.
+  Dictation A pastes T1 and schedules restoring O; the user copies X inside the 500 ms
+  window; dictation B cancels A's timer, inherits O, pastes T2, and its restore sees T2
+  (`ours`) and writes O over X. At T1 the pending restore would have seen T2, skipped as
+  `foreign`, and B would have snapshotted and restored X. The rationale comment ("the
+  pending restore would have put that same older content back anyway") is false under the
+  T1 guard. Fix: carry forward only when the live clipboard text still matches
+  `normalizeForCompare(pending.expectedText)`; otherwise take a fresh snapshot.
+- **T1b-B — carried snapshot dropped when the next paste fails** (WARNING;
+  `R3-carry-forward-lost-on-paste-failure`, `R4-pending-restore-cancelled-before-rearm`;
+  `clipboard.js:738-743`). The pending timer is cleared at snapshot time, before the new
+  write; the inherited restore is re-armed only on the success branches of the three
+  Windows paths. A throwing write or a rejected fallback chain leaves the transcript on the
+  clipboard for good; at T1 the old timer would have fired and restored O. Fix: defer the
+  cancellation until the write succeeds, or re-arm the inherited restore from catch/finally.
+- **T1b-C — pending slot has no ownership** (WARNING; `R3-pending-slot-clobber-inflight`,
+  `R4-timer-clears-newer-pending-slot`; `clipboard.js:1024-1025` and the two equivalent
+  nircmd/PowerShell timer blocks). The slot is published only after the paste helper
+  succeeds, so a second `pasteText` that starts while the first is still in flight finds it
+  empty and snapshots T1 — finding 1 is still reachable on that path. Each timer callback
+  also nulls the slot unconditionally, wiping a newer paste's entry. Fix: null the slot only
+  if it still holds this timer's entry, and reserve it before the async paste starts.
+- **T1b-D — pending-restore wiring untested** (WARNING; `R3-pending-restore-wiring-untested`;
+  `clipboard.js:731-747`). The 15 new tests cover only the pure helpers. Unproved: the timer
+  clear + reuse on win32, registration on all three paths and null-out on fire, NR-1 (no
+  slot use off win32), `availableFormats()` pass-through and its skip for 1-arg callers,
+  fail-open on a throwing `availableFormats()`. Same gap as T1 finding 5, now larger.
+  Cheapest proof: a `ClipboardManager` test with a stubbed clipboard and fake timers.
+- **T1b-E — `build-local.js` argument quoting** (WARNING; `R3-build-local-arg-quoting`;
+  `scripts/build-local.js:25-29`). Pass-through args are joined into one shell string for
+  `execSync`, so an argument with spaces (for example `-c.directories.output` under a
+  profile path with a space) is re-split. Use `execFileSync`/`spawnSync` with an array.
+  Outside this feature's scope.
+
 ## Next step
-T1 is shipped and reviewed. T1b is implemented and awaiting its work-unit commit and
-`gentle-ai review assess`; it closed findings 1, 2 and 6. Finding 7 (skipping the keystroke
-on an unverified write) is still an open product decision. Findings 3 and 4 are Slice B's to
-fix rather than inherit; finding 5 (untested `clipboard.js` wiring) is still unaddressed —
-T1b added no `ClipboardManager` test either, since the decidable logic went into the pure
-module instead. Then T2.
+T1 and T1b are shipped and reviewed. T1b closed findings 1, 2 and 6 but its carry-forward
+introduced T1b-A (a regression on the intervening-copy path) and left T1b-B and T1b-C open;
+these three share the `_pendingRestore` wiring and should be fixed together before T2, with
+T1b-D (a `ClipboardManager` test with a stubbed clipboard and fake timers) as the proof that
+also closes T1 finding 5. Finding 7 (skipping the keystroke on an unverified write) is still
+an open product decision. Findings 3 and 4 are Slice B's to fix rather than inherit. T1b-E
+is a separate small fix to `scripts/build-local.js`. Then T2.
