@@ -25,6 +25,7 @@ export interface CalendarParticipant {
 
 export interface UpsertGoogleCalendarAccountInput {
   googleSubject: string;
+  credentialRef?: string;
   email?: string | null;
   displayName?: string | null;
   grantedScopes?: string | null;
@@ -74,6 +75,7 @@ export interface CalendarRepository {
   getAccounts(): GoogleCalendarAccount[];
   getAccountById(id: number): GoogleCalendarAccount | null;
   getAccountByGoogleSubject(googleSubject: string): GoogleCalendarAccount | null;
+  hasAnotherGoogleConnection(accountId: number): boolean;
   upsertAccount(input: UpsertGoogleCalendarAccountInput): GoogleCalendarAccount;
   updateAccountStatus(
     accountId: number,

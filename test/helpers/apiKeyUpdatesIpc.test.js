@@ -786,16 +786,15 @@ function withManagedApi(t) {
 const rodeWarm = (provider, property, result) =>
   provider === "gemini" ? result.usedWarmConnection : target[property].rodeWarm;
 
-test("every secret saver notifies peers by name only, including removal", () => {
+// Renderers hear about a change from the environment manager's secret-key-changed event.
+test("every secret saver saves its key, including removal, without notifying windows itself", () => {
   for (const { channel, storeKey, get } of bindings) {
     for (const value of ["secret-sentinel", ""]) {
       notifications.length = 0;
       assert.deepEqual(invoke(channel, value), { success: true });
       assert.equal(environmentManager[get](), value);
-      assert.deepEqual(notifications, [[2, "api-key-updated", storeKey]]);
-      notifications.length = 0;
       assert.deepEqual(invoke(channel, value), { success: true });
-      assert.deepEqual(notifications, [], `${storeKey} re-saved unchanged`);
+      assert.deepEqual(notifications, [], storeKey);
     }
   }
   assert.throws(
@@ -2196,12 +2195,14 @@ test("valid inference restrictions retire active provider streams without disabl
   );
   assert.ok(proxyChannels.includes("proxy-elevenlabs-transcription"));
   assert.ok(proxyChannels.includes("proxy-assemblyai-transcription"));
+  assert.ok(proxyChannels.includes("proxy-zoom-scribe-transcription"));
   for (const channel of proxyChannels)
     assert.equal((await invoke(channel, {})).code, "DEVICE_POLICY_BLOCKED", channel);
   for (const path of [
     "/api/reason",
     "/api/transcribe",
     "/api/agent/stream",
+    "/api/agent/screen-context",
     "/api/stt/orukeet/session",
   ])
     assert.equal(
@@ -2711,4 +2712,116 @@ test("a local decode retains its speaker through a later identification and meet
   assert.equal((await invoke("meeting-transcription-stop")).success, true);
   assert.equal(saved[0].text, "Delayed audio");
   assert.equal(saved[0].speaker, "speaker_0");
+});
+
+test("screen context pre-uploads in parallel, sends screenContextId, and falls back inline on 409", async (t) => {
+  const previousApiUrl = process.env.OPENWHISPR_API_URL;
+  process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
+  const screenContextCapture = require("../../src/helpers/screenContextCapture");
+  const targetReady = deferred();
+  const capturedBounds = [];
+  target.windowManager = { controlPanelWindow: null };
+  target.textEditMonitor = {
+    lastTargetPid: null,
+    _captureTargetPromise: targetReady.promise.then(() => {
+      target.textEditMonitor.lastTargetPid = 777;
+      target.textEditMonitor._captureTargetPromise = null;
+    }),
+    getTargetWindowBounds: async (pid) => ({ x: pid, y: 20, width: 1200, height: 800 }),
+    getAppContext: async (pid) => ({
+      appName: `Cursor\n(${pid})`,
+      windowTitle: 'chatTurnEngine.ts — "OpenWhispr"',
+      urlHost: "github.com",
+    }),
+  };
+  t.after(() => {
+    process.env.OPENWHISPR_API_URL = previousApiUrl;
+    delete target.windowManager;
+    delete target.textEditMonitor;
+  });
+
+  t.mock.method(screenContextCapture, "captureActiveDisplay", async (bounds) => {
+    capturedBounds.push(bounds);
+    return { mediaType: "image/jpeg", data: "/9j/4AAQSkZJRgABAQAAAQABAAD/2w==" };
+  });
+
+  const requests = [];
+  let streamCalls = 0;
+  t.mock.method(electron.net, "fetch", async (url, init) => {
+    const parsedBody = init?.body ? JSON.parse(init.body) : null;
+    requests.push({ url: String(url), body: parsedBody });
+    if (String(url).endsWith("/api/agent/screen-context")) {
+      return new Response(
+        JSON.stringify({
+          screenContextId: "11111111-2222-4333-8444-555555555555",
+          expiresInSeconds: 180,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (String(url).endsWith("/api/agent/stream")) {
+      streamCalls += 1;
+      if (streamCalls === 1) {
+        return new Response('{"type":"text","text":"First reply"}\n', { status: 200 });
+      }
+      if (streamCalls === 2) {
+        return new Response(JSON.stringify({ error: "Expired", code: "SCREEN_CONTEXT_EXPIRED" }), {
+          status: 409,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response('{"type":"text","text":"Fallback reply"}\n', { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  });
+
+  const capturing = invoke("capture-screen-context", { preuploadCloud: true });
+  targetReady.resolve();
+  const captured = await capturing;
+
+  assert.deepEqual(capturedBounds, [{ x: 777, y: 20, width: 1200, height: 800 }]);
+  assert.deepEqual(captured.activeWindow, {
+    appName: "Cursor (777)",
+    windowTitle: 'chatTurnEngine.ts — "OpenWhispr"',
+    urlHost: "github.com",
+  });
+
+  // Let the background pre-upload settle.
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+
+  const chunks = [];
+  const sender = {
+    id: 1,
+    isDestroyed: () => false,
+    send: (channel, payload) => chunks.push([channel, payload]),
+    once() {},
+    removeListener() {},
+  };
+
+  await eventHandlers.get("cloud-agent-stream-start")(
+    { sender },
+    "req-fast",
+    [{ role: "user", content: "What is on screen?" }],
+    { screenContext: { mediaType: captured.mediaType, data: captured.data } }
+  );
+  const firstStreamReq = requests.find((r) => r.url.endsWith("/api/agent/stream"));
+  assert.equal(firstStreamReq.body.screenContextId, "11111111-2222-4333-8444-555555555555");
+  assert.equal(firstStreamReq.body.screenContext, undefined);
+
+  // Simulate cache expiry on the server (409) -> transparent inline retry.
+  chunks.length = 0;
+  await eventHandlers.get("cloud-agent-stream-start")(
+    { sender },
+    "req-expired",
+    [{ role: "user", content: "Try again" }],
+    { screenContext: { mediaType: captured.mediaType, data: captured.data } }
+  );
+  const streamReqs = requests.filter((r) => r.url.endsWith("/api/agent/stream"));
+  assert.equal(streamReqs.length, 3);
+  assert.equal(streamReqs[1].body.screenContextId, "11111111-2222-4333-8444-555555555555");
+  assert.equal(streamReqs[2].body.screenContextId, undefined);
+  assert.equal(streamReqs[2].body.screenContext.data, captured.data);
+  assert.equal(chunks[0][0], "cloud-agent-stream-chunk");
+  assert.equal(chunks[0][1].chunk.text, "Fallback reply");
 });

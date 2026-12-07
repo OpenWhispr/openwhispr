@@ -255,7 +255,7 @@ const Toast: React.FC<
   title,
   description,
   descriptionHotkey,
-  dismissible,
+  dismissible = true,
   secondaryDescription,
   copyCommand,
   technicalDetails,
@@ -382,7 +382,7 @@ const Toast: React.FC<
         descriptionHotkey={descriptionHotkey}
         role={isDestructive ? "alert" : "status"}
         tone={isDestructive ? "error" : variant === "success" ? "success" : undefined}
-        onDismiss={onClose}
+        onDismiss={dismissible ? onClose : undefined}
         actions={actions ?? []}
         onAction={handleStructuredAction}
         progressDuration={!isExiting ? duration : 0}

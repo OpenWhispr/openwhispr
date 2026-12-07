@@ -1,6 +1,10 @@
 const { z } = require("zod");
 const { createHash } = require("node:crypto");
-const { selectCatalogForVersion, isRegistryVersion, isModelSupported } = require("./registrySelection.js");
+const {
+  selectCatalogForVersion,
+  isRegistryVersion,
+  isModelSupported,
+} = require("./registrySelection.js");
 
 const SCHEMA_VERSION = 2;
 const text = z.string().min(1).max(4096);
@@ -69,15 +73,20 @@ function isModelUrl(value) {
 const isPinnedUrl = (value) =>
   /^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[a-f0-9]{40}\//.test(value);
 const modelUrl = z.string().max(2048).refine(isModelUrl, "Unsupported model download URL");
+const nativeManifestNames = new Map([
+  ["qwen3-asr", "/SHA256SUMS"],
+  ["cohere-transcribe-v2", "/manifest.json"],
+]);
 function matchesNativeArtifact(model) {
-  if (model.modelType === "qwen3-asr")
+  const manifestName = nativeManifestNames.get(model.modelType);
+  if (manifestName)
     return (
       model.runtime === "offline" &&
       !!model.sha256 &&
       !!model.expectedSizeBytes &&
       !model.sherpaModelType &&
       isPinnedUrl(model.downloadUrl) &&
-      model.downloadUrl.endsWith("/SHA256SUMS")
+      model.downloadUrl.endsWith(manifestName)
     );
   return model.downloadUrl.endsWith(".tar.bz2");
 }
@@ -104,7 +113,7 @@ const thinkingLevelShape = { level: z.enum(["minimal", "low"]) };
 const thinkingBudgetShape = { budget: z.number().int().min(0).max(1000000) };
 // Anthropic's `thinking` value that turns thinking off, for a model that thinks unasked.
 const thinkingOffShape = { type: z.enum(["disabled", "between_tools"]) };
-const organizationShape = { id: z.enum(["oruk", "nvidia", "cohere", "gigaam"]), name: text };
+const organizationShape = { id: z.enum(["openwhispr", "oruk", "nvidia", "cohere", "gigaam"]), name: text };
 const cloudModel = {
   ...lifecycle,
   id,
@@ -162,7 +171,9 @@ const parakeetModel = {
   extractDir: safeName,
   manifestUrl: modelUrl.optional(),
   runtime: z.enum(["offline", "online"]).optional(),
-  modelType: z.enum(["transducer", "cohere-transcribe", "qwen3-asr"]).optional(),
+  modelType: z
+    .enum(["transducer", "cohere-transcribe", "cohere-transcribe-v2", "qwen3-asr"])
+    .optional(),
   sherpaModelType: z.literal("nemo_transducer").optional(),
   recommended: z.boolean().optional(),
   sha256: sha256.optional(),
@@ -173,8 +184,8 @@ const parakeetModel = {
     .refine((value) => value.startsWith("https://huggingface.co/"))
     .optional(),
 };
-// The signed 1.12.3 Fourier reader predates the CTC format.
-const GIGAAM_CTC_SINCE = "1.12.4";
+// The signed 1.12.5 Ribbon reader predates the CTC format.
+const GIGAAM_CTC_SINCE = "1.12.6";
 const gigaamCtcModel = {
   ...parakeetModel,
   modelType: z.literal("gigaam-ctc"),
@@ -218,16 +229,14 @@ function buildSchemas(strict) {
     parakeet: z.union([
       object({ ...parakeetModel, organization: object(organizationShape).optional() }).refine(
         matchesNativeArtifact,
-        "Expected a .tar.bz2 archive or a pinned Qwen3 ASR SHA256SUMS manifest with hash and bundle size"
+        "Expected a .tar.bz2 archive, a pinned Qwen3 ASR SHA256SUMS manifest, or a pinned Cohere ONNX manifest.json with hash and bundle size"
       ),
       object({ ...gigaamCtcModel, organization: object(organizationShape).optional() }),
     ]),
   };
   const providers = {
     cloudProviders: object(providerShape({}, models.cloud)),
-    enterpriseProviders: object(
-      providerShape({ allowCustomModelId: z.boolean() }, models.cloud)
-    ),
+    enterpriseProviders: object(providerShape({ allowCustomModelId: z.boolean() }, models.cloud)),
     transcriptionProviders: object(
       providerShape({ baseUrl: z.string().url(), batchModel: id.optional() }, models.transcription)
     ),
@@ -482,7 +491,10 @@ function assertModelTransition(next, previous, section, label) {
     `${label} changed its published minimum app version`
   );
   if (section === "transcriptionProviders")
-    requireCondition(next.streaming === previous.streaming, `${label} changed transcription transport`);
+    requireCondition(
+      next.streaming === previous.streaming,
+      `${label} changed transcription transport`
+    );
   if (ARTIFACTS[section]) assertArtifactTransition(next, previous, section, label);
 }
 
@@ -498,7 +510,7 @@ const engine = (model) => [
 function isSupportedParakeetEngine(model, previousModels) {
   return (
     model.modelType === "gigaam-ctc" ||
-    same(engine(model), ["offline", "qwen3-asr", "auto"]) ||
+    nativeManifestNames.has(model.modelType) ||
     Object.values(previousModels).some((old) => same(engine(old), engine(model)))
   );
 }
@@ -532,7 +544,10 @@ function assertCompatibleCatalog(input, previousInput, { floor } = {}) {
         );
       for (const oldModel of oldProvider.models) {
         const model = provider.models.find((item) => item.id === oldModel.id);
-        requireCondition(!!model, `Removed model ${provider.id}/${oldModel.id} (retire it instead)`);
+        requireCondition(
+          !!model,
+          `Removed model ${provider.id}/${oldModel.id} (retire it instead)`
+        );
         assertModelTransition(model, oldModel, section, `${provider.id}/${model.id}`);
       }
       const shipped = new Set(
@@ -599,7 +614,9 @@ function capabilityChanges(input, previousInput) {
       const provider = next[section].find((item) => item.id === oldProvider.id);
       for (const oldModel of oldProvider.models) {
         const model = provider?.models.find((item) => item.id === oldModel.id);
-        const fields = CAPABILITY_FIELDS.filter((field) => model && !same(model[field], oldModel[field]));
+        const fields = CAPABILITY_FIELDS.filter(
+          (field) => model && !same(model[field], oldModel[field])
+        );
         if (fields.length) changes.push({ section, provider: provider.id, id: model.id, fields });
       }
     }
@@ -688,7 +705,10 @@ function acceptCatalog(input, bundled, appVersion) {
           ])
         ),
         ...Object.fromEntries(
-          MAP_SECTIONS.map((section) => [section, acceptMap(section, remote[section], bundled[section])])
+          MAP_SECTIONS.map((section) => [
+            section,
+            acceptMap(section, remote[section], bundled[section]),
+          ])
         ),
       };
     } catch {

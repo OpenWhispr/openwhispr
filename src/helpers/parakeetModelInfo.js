@@ -2,6 +2,7 @@ const { getRunnableSpeechModel } = require("../models/registryData.js");
 const { resolveSherpaModelLanguage } = require("./sherpaModelLanguage.js");
 
 const { files: qwenFiles } = require("./qwen3AsrBundle");
+const { files: cohereV2Files } = require("./cohereOnnxBundle");
 
 const TRANSDUCER_MODEL_FILES = [
   "encoder.int8.onnx",
@@ -19,6 +20,7 @@ const COHERE_TRANSCRIBE_MODEL_FILES = [
 
 const MODEL_FILES = {
   "cohere-transcribe": COHERE_TRANSCRIBE_MODEL_FILES,
+  "cohere-transcribe-v2": cohereV2Files,
   "gigaam-ctc": ["model.int8.onnx", "tokens.txt"],
   "qwen3-asr": qwenFiles,
   transducer: TRANSDUCER_MODEL_FILES,
@@ -47,6 +49,10 @@ function getSherpaModelType(modelName) {
     : null;
 }
 
+function isCohereModelType(modelType) {
+  return modelType === "cohere-transcribe" || modelType === "cohere-transcribe-v2";
+}
+
 function getRequiredModelFiles(modelName) {
   return MODEL_FILES[getModelType(modelName)];
 }
@@ -63,6 +69,7 @@ function resolveModelLanguage(modelName, language) {
 module.exports = {
   getModelRuntime,
   getModelType,
+  isCohereModelType,
   getSherpaModelType,
   getRequiredModelFiles,
   isSherpaLocalProvider,

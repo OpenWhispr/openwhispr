@@ -548,9 +548,11 @@ export function useModelDownload({
           recordMeetingLocalModelDeletion(modelType, modelId);
           toast({
             title: t("hooks.modelDownload.modelDeleted.title"),
-            description: t("hooks.modelDownload.modelDeleted.descriptionWithSpace", {
-              sizeMb: result.freed_mb,
-            }),
+            description: result.deleted
+              ? t("hooks.modelDownload.modelDeleted.descriptionWithSpace", {
+                  sizeMb: result.freed_mb,
+                })
+              : t("hooks.modelDownload.modelDeleted.description"),
           });
         } else {
           // model-delete reports failure by resolving, not throwing — leaving the

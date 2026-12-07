@@ -13,6 +13,7 @@ import {
   storeBillingOf,
   subscribeUsage,
   watchForUpgrade,
+  type MeetingUsage,
   type StoreBilling,
   type UsageResponse,
   type UsageState,
@@ -52,6 +53,8 @@ export interface UseUsageResult {
   isOverLimit: boolean;
   isApproachingLimit: boolean;
   resetAt: string | null;
+  /** Cloud meeting transcription this month; `null` while unknown or from an older API. */
+  meeting: MeetingUsage | null;
   /** Any Stripe action — checkout, switch-plan or portal — is in flight; they share one guard. */
   checkoutLoading: boolean;
   openCheckout: (opts?: {
@@ -315,6 +318,7 @@ export function useUsage(): UseUsageResult | null {
     isOverLimit,
     isApproachingLimit,
     resetAt: data?.resetAt ?? null,
+    meeting: data?.meeting ?? null,
     checkoutLoading,
     openCheckout,
     openBillingPortal,

@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Sliders,
   Users,
+  Video,
   Zap,
 } from "../../icons";
 import { Toggle } from "../../ui/toggle";
@@ -26,6 +27,7 @@ import type {
   WorkspacePlanAction,
 } from "../../../lib/workspaceBilling";
 import { PillButton, PlanName } from "./BillingUi";
+import { planPriceLine } from "./billingFormat";
 
 type IconComponent = ComponentType<{ className?: string }>;
 
@@ -85,9 +87,10 @@ interface Feature {
 const PLANS = "settingsPage.billing.plans";
 const PRICING = "settingsPage.account.pricing";
 
-// Only limits the product enforces: no meeting-hour figures, since nothing meters them.
+// Only limits the product enforces: cloud dictation, and the meeting hours the API meters per UTC month.
 const PRO_FEATURES: Feature[] = [
   { icon: AudioLines, key: `${PLANS}.pro.features.unlimitedCloud` },
+  { icon: Video, key: `${PLANS}.pro.features.meetingHours` },
   { icon: MonitorSmartphone, key: `${PLANS}.pro.features.syncDevices` },
   { icon: Link2, key: `${PLANS}.pro.features.publicLinks` },
   { icon: Code2, key: `${PLANS}.pro.features.apiMcp` },
@@ -95,6 +98,7 @@ const PRO_FEATURES: Feature[] = [
 ];
 
 const BUSINESS_FEATURES: Feature[] = [
+  { icon: Video, key: `${PLANS}.business.features.unlimitedMeetings` },
   { icon: Users, key: `${PLANS}.business.features.workspaceRoles` },
   { icon: Brain, key: `${PLANS}.business.features.assistantMode` },
   { icon: MessageSquare, key: `${PLANS}.business.features.chatOverData` },
@@ -186,12 +190,8 @@ export function PlansGrid({
   const shown = new Set<PlanCardId>(cards);
   const showsPro = shown.has("pro") && pro !== undefined;
 
-  const proPrice = yearly
-    ? t(`${PLANS}.pricePerMonthYearly`, { price: t(`${PRICING}.pro.annualEquivalent`) })
-    : t(`${PLANS}.pricePerMonth`, { price: t(`${PRICING}.pro.monthlyPrice`) });
-  const businessPrice = yearly
-    ? t(`${PLANS}.pricePerSeatYearly`, { price: t(`${PRICING}.business.annualEquivalent`) })
-    : t(`${PLANS}.pricePerSeat`, { price: t(`${PRICING}.business.monthlyPrice`) });
+  const proPrice = planPriceLine(t, "pro", yearly);
+  const businessPrice = planPriceLine(t, "business", yearly);
 
   const proActions = !pro ? null : pro.kind === "subscribe" ? (
     <PillButton variant="primary" busy={pro.busy} onClick={pro.onClick} className={CARD_BUTTON}>

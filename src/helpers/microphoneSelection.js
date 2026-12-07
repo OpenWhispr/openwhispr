@@ -33,7 +33,7 @@ export function normalizeMicrophoneLabel(label = "") {
   return String(label)
     .normalize("NFKC")
     .replace(/^\s*(?:default|communications)\s*-\s*/i, "")
-    .replace(/\s*\((?:built[ -]?in|default)\)\s*$/i, "")
+    .replace(/\s*\((?:built[ -]?in|default|bluetooth)\)\s*$/i, "")
     .replace(/\s+/g, " ")
     .trim()
     .toLocaleLowerCase();

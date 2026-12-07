@@ -3,6 +3,9 @@ import type {
   GoogleCalendarAccount,
   GoogleCalendarEvent,
 } from '@/data/calendarTypes';
+import { canUseCalendar } from './calendarAccountStatus';
+import { meetingCalendarContext } from './meetingContext';
+import { isUsersMeeting, meetingIdentity } from './upcomingMeetings';
 
 export const CALENDAR_EVENT_LOOKBACK_MS = 15 * 60 * 1000;
 export const CALENDAR_EVENT_LOOKAHEAD_MS = 7 * 24 * 60 * 60 * 1000;
@@ -18,16 +21,47 @@ const compareEventsByStart = (left: GoogleCalendarEvent, right: GoogleCalendarEv
 
 export function getMeetingCalendarEventSuggestions(
   accounts: GoogleCalendarAccount[],
-  repo: Pick<CalendarRepository, 'getUpcomingEvents'>,
+  repo: Pick<CalendarRepository, 'getUpcomingEvents'> &
+    Partial<Pick<CalendarRepository, 'getSelectedCalendars'>>,
   now = new Date(),
   limit = MAX_CALENDAR_EVENT_SUGGESTIONS,
   lookbackMs = CALENDAR_EVENT_LOOKBACK_MS,
 ): GoogleCalendarEvent[] {
   const fromIso = new Date(now.getTime() - lookbackMs).toISOString();
   const toIso = new Date(now.getTime() + CALENDAR_EVENT_LOOKAHEAD_MS).toISOString();
+  const seen = new Set<string>();
   return accounts
-    .filter((account) => account.status === 'connected')
-    .flatMap((account) => repo.getUpcomingEvents(account.id, fromIso, toIso))
+    .filter(canUseCalendar)
+    .flatMap((account) => {
+      const calendars = repo.getSelectedCalendars?.(account.id) ?? [];
+      const hasCalendarMeta = calendars.length > 0;
+      const primaryIds = new Set(
+        calendars
+          .filter((calendar) => calendar.isPrimary)
+          .map((calendar) => calendar.googleCalendarId),
+      );
+      return repo
+        .getUpcomingEvents(account.id, fromIso, toIso)
+        .filter((event) =>
+          isUsersMeeting(
+            event,
+            hasCalendarMeta
+              ? meetingCalendarContext(
+                  event.googleCalendarId,
+                  primaryIds.has(event.googleCalendarId),
+                  account.email,
+                )
+              : { onPrimaryCalendar: true, userEmail: account.email },
+          ),
+        );
+    })
     .sort(compareEventsByStart)
+    .filter((event) => {
+      if (!event.iCalUID && (!event.googleCalendarId || !event.googleEventId)) return true;
+      const key = meetingIdentity(event);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
     .slice(0, limit);
 }

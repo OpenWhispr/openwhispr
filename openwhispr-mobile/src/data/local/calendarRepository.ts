@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, lt, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, notInArray, sql } from 'drizzle-orm';
 import {
   googleCalendarAccounts,
   googleCalendarEvents,
@@ -68,21 +68,40 @@ export class LocalCalendarRepository implements CalendarRepository {
     );
   }
 
+  // Revoking a Google grant can invalidate other refresh tokens for the same client.
+  hasAnotherGoogleConnection(accountId: number): boolean {
+    const account = this.getAccountById(accountId);
+    if (!account) return false;
+    return !!this.database
+      .select({ id: googleCalendarAccounts.id })
+      .from(googleCalendarAccounts)
+      .where(
+        and(
+          eq(googleCalendarAccounts.googleSubject, account.googleSubject),
+          ne(googleCalendarAccounts.id, account.id),
+        ),
+      )
+      .get();
+  }
+
   upsertAccount(input: UpsertGoogleCalendarAccountInput): GoogleCalendarAccount {
     if (!this.ownerUserId) throw new Error('Sign in to connect Google Calendar.');
-    // Called after Google verifies the subject. Never reassign an owned connection.
-    const existing = this.database
-      .select()
-      .from(googleCalendarAccounts)
-      .where(eq(googleCalendarAccounts.googleSubject, input.googleSubject))
-      .get();
-    if (existing?.ownerUserId && existing.ownerUserId !== this.ownerUserId) {
-      throw new Error(
-        'This Google account is already connected to another OpenWhispr account on this device.',
-      );
-    }
+    // Only an explicit Google sign-in can claim an unowned legacy row.
+    const existing =
+      this.getAccountByGoogleSubject(input.googleSubject) ??
+      this.database
+        .select()
+        .from(googleCalendarAccounts)
+        .where(
+          and(
+            isNull(googleCalendarAccounts.ownerUserId),
+            eq(googleCalendarAccounts.googleSubject, input.googleSubject),
+          ),
+        )
+        .get();
     const values = {
       ownerUserId: this.ownerUserId,
+      credentialRef: input.credentialRef ?? existing?.credentialRef ?? null,
       email: input.email ?? null,
       displayName: input.displayName ?? null,
       grantedScopes: input.grantedScopes ?? null,
@@ -116,7 +135,7 @@ export class LocalCalendarRepository implements CalendarRepository {
     this.database
       .update(googleCalendarAccounts)
       .set({ status, lastError, updatedAt: sql`datetime('now')` })
-      .where(eq(googleCalendarAccounts.id, accountId))
+      .where(and(this.ownerCondition(), eq(googleCalendarAccounts.id, accountId)))
       .run();
   }
 
@@ -129,11 +148,12 @@ export class LocalCalendarRepository implements CalendarRepository {
         lastError: null,
         updatedAt: sql`datetime('now')`,
       })
-      .where(eq(googleCalendarAccounts.id, accountId))
+      .where(and(this.ownerCondition(), eq(googleCalendarAccounts.id, accountId)))
       .run();
   }
 
   deleteAccountData(accountId: number): void {
+    if (!this.getAccountById(accountId)) return;
     this.database.transaction((tx) => {
       tx.delete(googleCalendarEvents).where(eq(googleCalendarEvents.accountId, accountId)).run();
       tx.delete(googleCalendarSyncState)
@@ -145,6 +165,7 @@ export class LocalCalendarRepository implements CalendarRepository {
   }
 
   getCalendars(accountId: number): GoogleCalendar[] {
+    if (!this.getAccountById(accountId)) return [];
     return this.database
       .select()
       .from(googleCalendars)
@@ -154,6 +175,7 @@ export class LocalCalendarRepository implements CalendarRepository {
   }
 
   getSelectedCalendars(accountId: number): GoogleCalendar[] {
+    if (!this.getAccountById(accountId)) return [];
     return this.database
       .select()
       .from(googleCalendars)
@@ -169,6 +191,7 @@ export class LocalCalendarRepository implements CalendarRepository {
   }
 
   getCalendarByGoogleId(accountId: number, googleCalendarId: string): GoogleCalendar | null {
+    if (!this.getAccountById(accountId)) return null;
     return (
       this.database
         .select()
@@ -184,6 +207,7 @@ export class LocalCalendarRepository implements CalendarRepository {
   }
 
   upsertCalendars(accountId: number, calendars: UpsertGoogleCalendarInput[]): GoogleCalendar[] {
+    if (!this.getAccountById(accountId)) return [];
     for (const calendar of calendars) {
       const existing = this.getCalendarByGoogleId(accountId, calendar.googleCalendarId);
       const isPrimary = boolToInt(calendar.isPrimary);
@@ -223,6 +247,7 @@ export class LocalCalendarRepository implements CalendarRepository {
   }
 
   markCalendarsDeletedExcept(accountId: number, activeGoogleCalendarIds: string[]): void {
+    if (!this.getAccountById(accountId)) return;
     const baseCondition =
       activeGoogleCalendarIds.length === 0
         ? eq(googleCalendars.accountId, accountId)
@@ -251,6 +276,7 @@ export class LocalCalendarRepository implements CalendarRepository {
   }
 
   markCalendarsDeleted(accountId: number, googleCalendarIds: string[]): void {
+    if (!this.getAccountById(accountId)) return;
     if (googleCalendarIds.length === 0) return;
     this.database.transaction((tx) => {
       const calendarLocalIds = tx
@@ -282,6 +308,12 @@ export class LocalCalendarRepository implements CalendarRepository {
   }
 
   setCalendarSelected(calendarLocalId: number, selected: boolean): void {
+    const calendar = this.database
+      .select({ accountId: googleCalendars.accountId })
+      .from(googleCalendars)
+      .where(eq(googleCalendars.id, calendarLocalId))
+      .get();
+    if (!calendar || !this.getAccountById(calendar.accountId)) return;
     this.database.transaction((tx) => {
       tx.update(googleCalendars)
         .set({ selected: boolToInt(selected), updatedAt: sql`datetime('now')` })
@@ -296,6 +328,7 @@ export class LocalCalendarRepository implements CalendarRepository {
   }
 
   clearCalendarCacheForAccount(accountId: number): void {
+    if (!this.getAccountById(accountId)) return;
     this.database.transaction((tx) => {
       tx.delete(googleCalendarEvents).where(eq(googleCalendarEvents.accountId, accountId)).run();
       tx.delete(googleCalendars).where(eq(googleCalendars.accountId, accountId)).run();
@@ -311,6 +344,7 @@ export class LocalCalendarRepository implements CalendarRepository {
   }
 
   getCalendarListSyncToken(accountId: number): string | null {
+    if (!this.getAccountById(accountId)) return null;
     return (
       this.database
         .select({ syncToken: googleCalendarSyncState.syncToken })
@@ -326,6 +360,7 @@ export class LocalCalendarRepository implements CalendarRepository {
   }
 
   setCalendarListSyncToken(accountId: number, syncToken: string | null): void {
+    if (!this.getAccountById(accountId)) return;
     const existing = this.database
       .select()
       .from(googleCalendarSyncState)
@@ -358,6 +393,7 @@ export class LocalCalendarRepository implements CalendarRepository {
   }
 
   clearCalendarListSyncToken(accountId: number): void {
+    if (!this.getAccountById(accountId)) return;
     this.database
       .delete(googleCalendarSyncState)
       .where(
@@ -370,6 +406,14 @@ export class LocalCalendarRepository implements CalendarRepository {
   }
 
   replaceEventsForCalendarWindow(input: ReplaceGoogleCalendarEventsWindowInput): void {
+    const calendar = this.getCalendarByGoogleId(input.accountId, input.googleCalendarId);
+    if (
+      !calendar ||
+      calendar.id !== input.calendarLocalId ||
+      !calendar.selected ||
+      calendar.deletedAt
+    )
+      return;
     this.database.transaction((tx) => {
       tx.delete(googleCalendarEvents)
         .where(

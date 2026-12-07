@@ -49,7 +49,8 @@ const {
   getModelType,
   isSherpaLocalProvider,
 } = require("./parakeetModelInfo");
-const { installBundle, discardStaging, stagedBytes } = require("./qwen3AsrBundle");
+const qwen3AsrBundle = require("./qwen3AsrBundle");
+const cohereOnnxBundle = require("./cohereOnnxBundle");
 
 // Room a download reserves: the archive plus its unpacked model while both exist.
 const PARAKEET_DISK_SPACE_FACTOR = 2.5;
@@ -108,10 +109,10 @@ function createParakeetDownload(model, report) {
   return download;
 }
 
-async function prepareDownloadDirectory(modelPath, modelConfig, modelType) {
+async function prepareDownloadDirectory(modelPath, modelConfig, modelType, bundle) {
   const modelsDir = path.dirname(modelPath);
   await fsPromises.mkdir(modelsDir, { recursive: true });
-  const alreadyStaged = modelType === "qwen3-asr" ? await stagedBytes(modelPath) : 0;
+  const alreadyStaged = bundle ? await bundle.stagedBytes(modelPath) : 0;
   // CTC files move into place on the same volume; its model and tokens are separate files.
   const requiredBytes = modelConfig.tokensSha256
     ? Math.ceil(modelConfig.sizeMb * 1_000_000)
@@ -228,7 +229,8 @@ class ParakeetManager {
   // encoder.int8.onnx, GigaAM in model.int8.onnx, and CoreML bundles in coreml/.
   _getModelWeightsSize(modelDir) {
     const modelName = path.basename(modelDir);
-    if (getModelType(modelName) === "qwen3-asr") {
+    const modelType = getModelType(modelName);
+    if (modelType === "qwen3-asr" || modelType === "cohere-transcribe-v2") {
       return getRequiredModelFiles(modelName).reduce(
         (bytes, file) =>
           bytes + (fs.statSync(path.join(modelDir, file), { throwIfNoEntry: false })?.size || 0),
@@ -500,7 +502,9 @@ class ParakeetManager {
 
     if (!serverAvailable) {
       throw new Error(
-        "sherpa-onnx binary not found. Please ensure the app is installed correctly."
+        getModelType(model) === "cohere-transcribe-v2"
+          ? "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture."
+          : "sherpa-onnx binary not found. Please ensure the app is installed correctly."
       );
     }
 
@@ -611,18 +615,30 @@ class ParakeetManager {
       return this._downloadCoreMlParakeetModel(modelName, modelPath, coreMlSpec, progressCallback);
     }
 
+    const modelType = getModelType(modelName);
+    const bundle =
+      modelType === "cohere-transcribe-v2"
+        ? cohereOnnxBundle
+        : modelType === "qwen3-asr"
+          ? qwen3AsrBundle
+          : null;
+    if (bundle === cohereOnnxBundle && !this.serverManager.cohereOnnxServer.isAvailable()) {
+      throw new Error(
+        "Cohere Transcribe 2 Nano requires ONNX Runtime, which is unavailable on this architecture."
+      );
+    }
+
     const download = createParakeetDownload(modelName, progressCallback);
     const unbindPolicy = bindLocalModelDownload(this, download.abort);
     this.currentDownloadProcess = download;
     const archivePath = path.join(modelsDir, `${modelName}.tar.bz2`);
-    const modelType = getModelType(modelName);
     try {
-      await prepareDownloadDirectory(modelPath, modelConfig, modelType);
+      await prepareDownloadDirectory(modelPath, modelConfig, modelType, bundle);
       let fresh = true;
       if (modelConfig.tokensSha256) {
         await this._downloadCtcFiles(modelPath, modelConfig, download);
-      } else if (modelType === "qwen3-asr") {
-        await installBundle(modelConfig, modelPath, {
+      } else if (bundle) {
+        await bundle.installBundle(modelConfig, modelPath, {
           download: downloadFile,
           signal: download.signal,
           onProgress: download.onProgress,
@@ -637,10 +653,9 @@ class ParakeetManager {
       const manifestConfig = fresh && !download.signal.aborted ? modelConfig : null;
       return this._finishModelInstall(modelName, modelPath, progressCallback, manifestConfig);
     } catch (error) {
-      const discard =
-        modelType === "qwen3-asr"
-          ? () => discardStaging(modelPath)
-          : () => fsPromises.unlink(archivePath);
+      const discard = bundle
+        ? () => bundle.discardStaging(modelPath)
+        : () => fsPromises.unlink(archivePath);
       await this._handleDownloadFailure(error, download.signal, discard);
     } finally {
       unbindPolicy();
@@ -823,6 +838,13 @@ class ParakeetManager {
       const installed = this._finishModelInstall(modelName, modelPath, progressCallback);
       return { ...installed, backend: "coreml-ane" };
     } catch (error) {
+      if (!error.isAbort && !signal.aborted && !isLocalModelPolicyRefusal(error)) {
+        debugLogger.error("CoreML Parakeet model download failed", {
+          modelName,
+          error: error.message,
+          code: error.code,
+        });
+      }
       await this._handleDownloadFailure(error, signal);
     } finally {
       unbindPolicy();
@@ -1027,13 +1049,16 @@ class ParakeetManager {
       }
     }
 
-    return { model: modelName, deleted: false, error: "Model not found", success: false };
+    // Already absent counts as deleted, so the renderer refreshes its stale list.
+    forgetInstalledModels("parakeetModels", "", modelName);
+    return { model: modelName, deleted: false, freed_bytes: 0, freed_mb: 0, success: true };
   }
 
   async deleteAllParakeetModels() {
     const modelsDir = this.getModelsDir();
     let totalFreed = 0;
     let deletedCount = 0;
+    let failed = false;
 
     try {
       if (!fs.existsSync(modelsDir)) {
@@ -1045,17 +1070,25 @@ class ParakeetManager {
         if (entry.isDirectory()) {
           const dirPath = path.join(modelsDir, entry.name);
           try {
-            totalFreed += this._getModelWeightsSize(dirPath);
-
+            const size = this._getModelWeightsSize(dirPath);
             fs.rmSync(dirPath, { recursive: true, force: true });
+            totalFreed += size;
             deletedCount++;
-          } catch {}
+          } catch (error) {
+            if (error?.code === "ENOENT") continue;
+            failed = true;
+            debugLogger.error(
+              "Failed to delete Parakeet model",
+              { model: entry.name, error: error?.message },
+              "parakeet"
+            );
+          }
         }
       }
 
       pruneInstalledModels("parakeetModels", (id) => fs.existsSync(path.join(modelsDir, id)));
       return {
-        success: true,
+        success: !failed,
         deleted_count: deletedCount,
         freed_bytes: totalFreed,
         freed_mb: Math.round(totalFreed / (1024 * 1024)),
@@ -1074,6 +1107,7 @@ class ParakeetManager {
       isPackaged: !!process.resourcesPath && !process.resourcesPath.includes("node_modules"),
       sherpaOnnx: { available: false, path: null },
       coreMl: { available: Boolean(coreMlPath), path: coreMlPath },
+      cohereOnnx: { available: Boolean(this.serverManager?.cohereOnnxServer?.isAvailable()) },
       modelsDir: this.getModelsDir(),
       models: [],
     };

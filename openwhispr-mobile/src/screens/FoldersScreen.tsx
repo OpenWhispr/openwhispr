@@ -18,6 +18,7 @@ import { useManualSyncRefresh } from '@/hooks/useManualSyncRefresh';
 import { Fab, FAB_BOTTOM_PADDING, type FabAction } from '@/components/ui/Fab';
 import { readableColumn } from '@/components/ui/readableColumn';
 import { CalendarConnectCard } from '@/components/notes/CalendarConnectCard';
+import { CalendarSyncNotice } from '@/components/notes/CalendarSyncNotice';
 import { GoogleCalendarConnectSheet } from '@/components/notes/GoogleCalendarConnectSheet';
 import { useCalendarConnectCard } from '@/hooks/useCalendarConnectCard';
 import { ComingUpSection } from '@/components/notes/ComingUpSection';
@@ -175,14 +176,12 @@ export default function FoldersScreen(): ReactElement {
 
         {calendarCard.visible ? (
           <View className="mb-2">
-            <CalendarConnectCard
-              onConnect={() => setConnectSheetVisible(true)}
-              onDismiss={calendarCard.dismiss}
-            />
+            <CalendarConnectCard now={today.now} onConnect={() => setConnectSheetVisible(true)} />
           </View>
         ) : null}
 
-        {today.connected ? (
+        <CalendarSyncNotice issue={today.issue} />
+        {today.connected && (today.meetings.length > 0 || !today.issue) ? (
           <ComingUpSection
             meetings={today.meetings}
             now={today.now}

@@ -5,6 +5,7 @@ import { TabScreenHeader } from '@/components/ui/TabScreenHeader';
 import { GlassBackButton } from '@/components/ui/GlassBackButton';
 import { readableColumn } from '@/components/ui/readableColumn';
 import { CARD_SHADOW } from '@/components/ui/cardShadow';
+import { CalendarSyncNotice } from '@/components/notes/CalendarSyncNotice';
 import { useOpenMeetingNote } from '@/hooks/useOpenMeetingNote';
 import { useTodaysMeetings, type TodaysMeeting } from '@/hooks/useTodaysMeetings';
 import { DEFAULT_MEETING_TITLE } from '@/lib/notes/meetingConstants';
@@ -77,7 +78,7 @@ function MeetingRow({
 
 /** The rest of today's meetings, from Coming up's Show more. */
 export default function UpcomingMeetingsScreen(): ReactElement {
-  const { meetings, now } = useTodaysMeetings();
+  const { meetings, now, issue } = useTodaysMeetings();
   const openMeeting = useOpenMeetingNote();
   // Coming up leads with the meeting to show first (one just started, else the next to start);
   // here the day reads in order, with that meeting marked.
@@ -101,6 +102,7 @@ export default function UpcomingMeetingsScreen(): ReactElement {
         <Text className="px-4 pb-1.5 text-[13px] uppercase tracking-wider text-secondaryLabel">
           {todayHeading(now)}
         </Text>
+        <CalendarSyncNotice issue={issue} />
         {meetings.length > 0 ? (
           <View
             style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
@@ -118,7 +120,7 @@ export default function UpcomingMeetingsScreen(): ReactElement {
               </View>
             ))}
           </View>
-        ) : (
+        ) : issue ? null : (
           <Text className="px-4 pt-2 text-[15px] text-secondaryLabel">
             No more meetings today. Time for a break.
           </Text>

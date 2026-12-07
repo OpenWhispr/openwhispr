@@ -1,8 +1,9 @@
 import { registryData as modelData } from "../models/registryData.js";
 
 const catalog = (): typeof modelData.parakeetModels => modelData.parakeetModels;
-// Oruk leads: it is the recommended local route, so it is the first tab everywhere.
-const LOCAL_ASR_ORGANIZATIONS = [
+// OpenWhispr leads: it is the recommended local route, so it is the first tab everywhere.
+export const LOCAL_ASR_ORGANIZATIONS = [
+  { id: "openwhispr", name: "OpenWhispr" },
   { id: "oruk", name: "Oruk" },
   { id: "whisper", name: "OpenAI" },
   { id: "nvidia", name: "NVIDIA" },
@@ -10,7 +11,7 @@ const LOCAL_ASR_ORGANIZATIONS = [
 ];
 
 export function getLocalASROrganizations(registryVersion: number) {
-  // Wait for main's version-filtered snapshot before showing a version-gated family.
+  // Wait for main's version-filtered snapshot before showing GigaAM.
   if (registryVersion < 0) return LOCAL_ASR_ORGANIZATIONS;
   const hasGigaAM = Object.values(catalog()).some((model) => model.organization?.id === "gigaam");
   return hasGigaAM
@@ -19,9 +20,12 @@ export function getLocalASROrganizations(registryVersion: number) {
 }
 
 export function getASRModelOrganization(modelId: string): string {
+  const model = catalog()[modelId];
   return (
-    catalog()[modelId]?.organization?.id ||
-    (catalog()[modelId]?.modelType === "cohere-transcribe" ? "cohere" : "nvidia")
+    model?.organization?.id ||
+    (model?.modelType === "cohere-transcribe" || model?.modelType === "cohere-transcribe-v2"
+      ? "cohere"
+      : "nvidia")
   );
 }
 
@@ -29,13 +33,13 @@ export function getASRModelOrganization(modelId: string): string {
 export function getSelectedASROrganization(
   backend: string,
   modelId: string,
-  registryVersion: number
+  registryVersion = -1
 ): string {
-  if (backend !== "nvidia" || (registryVersion < 0 && catalog()[modelId]?.minAppVersion))
-    return backend;
-  return getASRModelOrganization(modelId);
+  if (backend !== "nvidia") return backend;
+  const organization = getASRModelOrganization(modelId);
+  return organization === "gigaam" && registryVersion < 0 ? backend : organization;
 }
 
 export function usesParakeetManager(organizationId: string): boolean {
-  return ["oruk", "nvidia", "cohere", "gigaam"].includes(organizationId);
+  return ["openwhispr", "oruk", "nvidia", "cohere", "gigaam"].includes(organizationId);
 }

@@ -1,6 +1,7 @@
 import { AppGroupStorage, APP_GROUP_KEYS } from '../../modules/app-group-storage/src';
 import type { LocalEngineChoice } from '@/services/transcription/localEngine';
 import { DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
+import { composerPromptParts, type ComposerPromptParts } from '@/services/agent/composerPrompt';
 import {
   gatherKeyboardDirectInputs,
   subscribeKeyboardDirectInputs,
@@ -41,6 +42,11 @@ export interface KeyboardDirectConfig {
   snippets: { trigger: string; replacement: string }[];
   /** `prompt` carries `{{targetLanguage}}`; the keyboard fills in the label of its target. */
   translation: { enabled: boolean; prompt: string };
+  /**
+   * Set when the keyboard may run the voice assistant itself: it transcribes the spoken
+   * instruction and calls /api/agent/stream with these prompt parts. Null keeps the handoff.
+   */
+  assistant: { prompt: ComposerPromptParts } | null;
 }
 
 export interface KeyboardDirectInputs {
@@ -70,6 +76,16 @@ export interface KeyboardDirectInputs {
   localLanguageHint: string | null;
   /** `isTranslationApplicable` for the dictation route, as the keyboard's Translate menu sees it. */
   translationApplies: boolean;
+  /**
+   * The voice assistant as the keyboard may run it. `onCloud`: it is switched on and runs on
+   * OpenWhispr Cloud for a signed-in account, the only route the keyboard can send. The words
+   * and language are the ones the app's composer puts in its prompt.
+   */
+  assistant: {
+    onCloud: boolean;
+    dictionary: { personal: string[]; shared: string[] };
+    language: string | null;
+  };
 }
 
 // The keyboard sends one fused /api/transcribe request, so it may only take dictations the app
@@ -126,6 +142,9 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
   // to the app.
   const translates =
     enabled && !local && inputs.translationApplies && inputs.route?.cleanupMode === 'openwhispr';
+  // The assistant rides on the Cloud path's session and audio upload: a Local take never reaches
+  // the network, and a provider or on-device assistant route is the app's to run.
+  const assists = enabled && !local && inputs.assistant.onCloud;
   return {
     version: 2,
     enabled,
@@ -149,6 +168,15 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
     dictionary: enabled ? inputs.dictionary : { personal: [], shared: [], prompt: '' },
     snippets: enabled ? inputs.snippets : [],
     translation: { enabled: translates, prompt: translates ? DEFAULT_TRANSLATE_PROMPT : '' },
+    assistant: assists
+      ? {
+          prompt: composerPromptParts({
+            customDictionary: inputs.assistant.dictionary.personal,
+            sharedDictionary: inputs.assistant.dictionary.shared,
+            language: inputs.assistant.language ?? undefined,
+          }),
+        }
+      : null,
   };
 }
 

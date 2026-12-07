@@ -193,10 +193,36 @@ export function PersonalPlanView({
   }
 
   const usageRow = (row: PersonalUsageRow, index: number): ReactElement | null => {
-    const label = t(`${P}.usage.cloudTranscription`);
-    if (row.kind === "unlimited") {
-      return <UsageValueRow key={index} label={label} value={t(`${P}.usage.unlimited`)} />;
+    if (row.kind === "unlimited" || row.kind === "meetingUnlimited") {
+      const unlimitedLabel = t(
+        row.kind === "unlimited" ? `${P}.usage.cloudDictation` : `${P}.usage.cloudMeetings`
+      );
+      return <UsageValueRow key={index} label={unlimitedLabel} value={t(`${P}.usage.unlimited`)} />;
     }
+    if (row.kind === "meetingHours") {
+      const hours = (seconds: number) => formatNumber(Math.round(seconds / 360) / 10);
+      const date = formatDate(row.resetAt);
+      const meetingCaption =
+        row.tone === "destructive"
+          ? t(`${P}.usage.meetingHoursReached`, { date })
+          : row.tone === "warning"
+            ? t(`${P}.usage.meetingHoursAlmost`)
+            : t(`${P}.usage.meetingHoursMonthly`, { date });
+      return (
+        <UsageMeterRow
+          key={index}
+          label={t(`${P}.usage.cloudMeetings`)}
+          value={t(`${P}.usage.meetingHoursValue`, {
+            used: hours(row.usedSeconds),
+            limit: hours(row.limitSeconds),
+          })}
+          percent={(row.usedSeconds / row.limitSeconds) * 100}
+          caption={meetingCaption}
+          tone={row.tone}
+        />
+      );
+    }
+    const label = t(`${P}.usage.cloudDictation`);
     // Older APIs report no limit; a meter against 0 would mean nothing.
     if (row.limit <= 0) return null;
     const caption =

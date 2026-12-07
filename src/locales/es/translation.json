@@ -152,18 +152,25 @@
   },
   "upgradePrompt": {
     "paymentFailed": "No pudimos procesar tu pago",
-    "weeklyLimit": "Has alcanzado tu límite semanal de la nube",
+    "weeklyLimit": "Has usado las palabras gratuitas de esta semana",
     "pastDueDescription": "Estás en el plan gratuito por ahora, pero no te preocupes: aún tienes {{limit}} palabras por semana.\nActualiza tu método de pago para volver a Pro ilimitado.",
-    "limitDescription": "{{used}} de {{limit}} palabras usadas.\nTu transcripción fue guardada y pegada.",
+    "limitDescription": "Tu último dictado se guardó y se pegó. Mejora tu plan para seguir dictando en la nube.",
     "updatePayment": "Actualizar método de pago",
-    "updatePaymentDescription": "Vuelve a las transcripciones Pro ilimitadas.",
     "upgradeToPro": "Mejorar a Pro",
-    "upgradeDescription": "Transcripciones ilimitadas desde solo $8/mes.",
-    "useApiKey": "Usa tu propia clave API",
-    "useApiKeyDescription": "Trae tu propia clave para uso ilimitado.",
-    "switchToLocal": "Cambiar a local",
-    "switchToLocalDescription": "Transcripción sin conexión. Sin límites.",
-    "rollingWeeklyLimit": "Límite semanal móvil"
+    "rollingWeeklyLimit": "Límite semanal móvil",
+    "notNow": "Ahora no",
+    "twoMonthsFree": "2 meses gratis",
+    "plans": {
+      "pro": "Dictado en la nube ilimitado, 20 horas de reuniones en la nube al mes",
+      "business": "Transcripción de reuniones ilimitada, roles del espacio de trabajo y soporte prioritario"
+    },
+    "summary": {
+      "fullYear": "{{plan}}, 12 meses a {{price}}",
+      "dueToday": "A pagar hoy"
+    },
+    "renewsYearly": "Se renueva cada año. Cancela cuando quieras. El pago se abre en tu navegador.",
+    "renewsMonthly": "Se renueva cada mes. Cancela cuando quieras. El pago se abre en tu navegador.",
+    "businessNote": "Business se factura por usuario para tu espacio de trabajo. Lo configurarás en {{section}}."
   },
   "windowControls": {
     "minimize": "Minimizar",
@@ -695,7 +702,7 @@
     },
     "limit": {
       "weeklyTitle": "Límite semanal de la nube alcanzado",
-      "weeklyDescription": "Tu límite se restablece de forma continua. Mejora a Pro o usa tu propia clave API para uso ilimitado."
+      "weeklyDescription": "Tu límite se restablece de forma continua. Mejora a Pro para uso ilimitado."
     },
     "accessibilityMissing": {
       "title": "Se necesitan permisos de accesibilidad",
@@ -1005,6 +1012,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "OpenWhispr envía a ElevenLabs las palabras compatibles de tu diccionario. ElevenLabs cobra un 20 % más cuando se incluyen estas palabras."
+    },
+    "zoom": {
+      "premiumNote": "English Pro requiere acceso a los modelos premium de Zoom Scribe."
     }
   },
   "hooks": {
@@ -1016,7 +1026,6 @@
         "offline": "Sin conexión",
         "agentUnavailable": "Asistente no disponible",
         "screenContextSkipped": "Contexto de pantalla omitido",
-        "cloudLimitReached": "Límite semanal de la nube alcanzado",
         "providerRateLimited": "Límite de tasa del proveedor",
         "outOfCredits": "Sin créditos",
         "micPermissionDenied": "Acceso al micrófono denegado",
@@ -1031,7 +1040,8 @@
       "errorActions": {
         "viewTranscript": "Ver transcripción",
         "openSoundSettings": "Configuración de sonido",
-        "soundSettingsFailed": "No se pudo abrir"
+        "soundSettingsFailed": "No se pudo abrir",
+        "upgrade": "Mejorar plan"
       },
       "noAudio": {
         "title": "No hemos entendido eso",
@@ -1069,6 +1079,7 @@
         "sessionExpired": "Tu sesión de OpenWhispr Cloud no está disponible. Vuelve a iniciar sesión desde Ajustes.",
         "offline": "Estás sin conexión. La transcripción en la nube requiere conexión a Internet.",
         "dailyLimitReached": "Has alcanzado el límite de transcripción de hoy. Inténtalo mañana o mejora tu plan.",
+        "cloudLimitReachedSaved": "Tu grabación se guardó en el historial. Mejora tu plan para transcribirla.",
         "providerRateLimited": "Tu proveedor de transcripción limitó la solicitud. Espera un momento e inténtalo de nuevo.",
         "openRouterOutOfCredits": "Tu cuenta de OpenRouter se ha quedado sin créditos. Recárgala en openrouter.ai e inténtalo de nuevo.",
         "chunkLoss": "Un problema de red hizo que se perdiera demasiada parte de la grabación. Vuelve a transcribirla desde el historial.",
@@ -1644,7 +1655,7 @@
       "reset": "Restablecer",
       "save": "Guardar"
     },
-    "defaultTestInput": "Hola Whispr, ¿cómo está el clima hoy?",
+    "defaultTestInput": "eh reunámonos mañana a las tres y media para revisar el presupuesto",
     "dialogs": {
       "reset": {
         "description": "El prompt ha sido restablecido al valor predeterminado.",
@@ -1656,10 +1667,8 @@
       }
     },
     "edit": {
-      "agentNameLabel": "Nombre del asistente:",
       "cautionLabel": "Precaución",
       "cautionTextPrefix": "Modificar este prompt puede afectar la calidad de transcripción.",
-      "cautionTextSuffix": "Mantén el marcador {{agentName}} para preservar la detección del asistente.",
       "placeholder": "Introduce tu prompt de sistema personalizado..."
     },
     "tabs": {
@@ -1668,7 +1677,6 @@
       "view": "Ver"
     },
     "test": {
-      "addressHint": "Intenta dirigirte a \"{{agentName}}\" para probar el modo de instrucción",
       "aiModels": "Modelos de IA",
       "baseUrlMissing": "Falta la URL base de {{provider}}. Agrégala en la configuración de Modelos de IA.",
       "cleanup": "Corrección",
@@ -1922,27 +1930,6 @@
         }
       }
     },
-    "agentConfig": {
-      "agentName": "Nombre del asistente",
-      "description": "Nombra a tu asistente de IA para que puedas dirigirte a él directamente durante el dictado",
-      "dialogs": {
-        "updatedDescription": "Tu asistente ahora se llama \"{{name}}\". Dirígete a él diciendo \"Hey {{name}}\" seguido de tus instrucciones.",
-        "updatedTitle": "Nombre del asistente actualizado"
-      },
-      "examplesTitle": "Ejemplos",
-      "helper": "Elige algo corto y natural para decir en voz alta",
-      "howItWorksDescription": "Cuando dices \"Hey {{agentName}}\" seguido de una instrucción, el texto resaltado se reemplaza de forma segura por el resultado. Las demás solicitudes se abren en la ventana del asistente.",
-      "howItWorksTitle": "Cómo funciona",
-      "instructionMode": "Instrucción",
-      "placeholder": "p. ej. Jarvis, Nova, Atlas...",
-      "save": "Guardar",
-      "title": "Asistente de voz",
-      "examples": {
-        "formalEmail": "Hey {{agentName}}, escribe un correo formal sobre el presupuesto",
-        "professional": "Selecciona texto y luego di: Hey {{agentName}}, hazlo más profesional",
-        "bulletPoints": "Hey {{agentName}}, convierte esto en viñetas"
-      }
-    },
     "aiModels": {
       "customSetup": "Configuración personalizada",
       "customSetupDescription": "Usa tu propio proveedor y clave API.",
@@ -2063,7 +2050,6 @@
       "clearDictionaryTitle": "¿Borrar diccionario?",
       "clearDictionaryDescription": "Esto eliminará todas las palabras de tu diccionario personalizado. Esta acción no se puede deshacer.",
       "clearAll": "Borrar todo",
-      "agentNameAutoManaged": "Gestionado automáticamente — sincronizado con el nombre del asistente",
       "removeWord": "Eliminar palabra",
       "noWords": "Aún no hay palabras",
       "wordsAppearHere": "Las palabras que añadas aparecerán aquí",
@@ -3284,7 +3270,8 @@
         "pro": {
           "includes": "Todo lo de Free, más",
           "features": {
-            "unlimitedCloud": "Transcripción en la nube ilimitada",
+            "unlimitedCloud": "Dictado en la nube ilimitado",
+            "meetingHours": "20 horas de reuniones en la nube al mes",
             "syncDevices": "Sincronización entre dispositivos",
             "publicLinks": "Enlaces públicos para notas",
             "apiMcp": "Acceso personal a la API y MCP",
@@ -3294,6 +3281,7 @@
         "business": {
           "includes": "Todo lo de Pro, más",
           "features": {
+            "unlimitedMeetings": "Transcripción de reuniones en la nube ilimitada",
             "workspaceRoles": "Roles y miembros del espacio de trabajo",
             "assistantMode": "Modo asistente",
             "chatOverData": "Chatea sobre tus datos",
@@ -3338,8 +3326,14 @@
           "unlimited": "Ilimitada",
           "wordsValue": "{{used}} / {{limit}} palabras",
           "wordsLeft": "Quedan {{remaining}} palabras en los últimos 7 días",
-          "rolling": "Cuenta los últimos 7 días. Los modelos locales y tus propias claves de API son ilimitados.",
-          "limitReached": "Límite alcanzado. Los modelos locales y tus propias claves de API siguen funcionando."
+          "rolling": "Cuenta los últimos 7 días.",
+          "limitReached": "Límite alcanzado.",
+          "cloudDictation": "Transcripción de dictado en la nube",
+          "cloudMeetings": "Transcripción de reuniones en la nube",
+          "meetingHoursValue": "{{used}} / {{limit}} h",
+          "meetingHoursMonthly": "Se restablece el {{date}}.",
+          "meetingHoursAlmost": "Casi en el límite de este mes.",
+          "meetingHoursReached": "Límite alcanzado hasta el {{date}}."
         },
         "stores": {
           "appStore": "App Store",
@@ -3358,7 +3352,6 @@
         "price": {
           "trialStarts": "La facturación comienza el {{date}}",
           "trialYearlyStarts": "Facturación anual a partir del {{date}}",
-          "free": "$0",
           "billedYearly": "Facturación anual"
         },
         "banners": {
@@ -3424,7 +3417,7 @@
           },
           "weeklyLimit": {
             "title": "Límite semanal alcanzado",
-            "body": "La transcripción en la nube vuelve a medida que salen las palabras de hace más de 7 días. Los modelos locales y tus propias claves de API siguen funcionando."
+            "body": "La transcripción en la nube vuelve a medida que salen las palabras de hace más de 7 días."
           }
         },
         "details": {
@@ -3462,7 +3455,6 @@
         "planLine": {
           "seatPrice": "{{price}} por plaza al mes",
           "customPricing": "Precios personalizados",
-          "free": "$0",
           "invoicedByOpenWhispr": "Facturado por OpenWhispr",
           "paidBy": "Pagado por {{workspace}}",
           "personalApplies": "Se aplica tu plan personal"
@@ -3554,6 +3546,7 @@
     "legacyHint": "Ya no se ofrece. Cuando cambies a otro modelo, dejará de aparecer.",
     "descriptions": {
       "cohere": {
+        "cohere_transcribe_2_0_nano": "ASR multilingüe rápido y compacto con detección automática de idioma (14 idiomas, 450M)",
         "cohere_transcribe_03_2026": "ASR local más preciso (5,42% WER promedio, 14 idiomas). Sin detección automática de idioma"
       },
       "parakeet": {
@@ -3563,7 +3556,8 @@
         "nemotron_3_5_asr_streaming_0_6b": "ASR multilingüe por streaming de NVIDIA Nemotron con detección automática de idioma (15 idiomas)",
         "gigaam_v4_ctc": "Reconocimiento de voz en inglés y ruso con puntuación",
         "orukeet": "Parakeet ajustado para reconocimiento de voz multilingüe",
-        "parakeet_tdt_110m_en": "ASR ligero en inglés con puntuación para equipos modestos"
+        "parakeet_tdt_110m_en": "ASR ligero en inglés con puntuación para equipos modestos",
+        "ribbon_1": "El rápido modelo de voz de OpenWhispr en 25 idiomas, entrenado para dictado y código hablado"
       },
       "whisper": {
         "tiny": "El más rápido, menor calidad",
@@ -3589,6 +3583,8 @@
         "elevenlabs_scribe_v3": "La transcripción multilingüe más precisa",
         "elevenlabs_scribe_v2": "Transcripción multilingüe precisa",
         "elevenlabs_scribe_v3_live": "Transcripción en vivo para grabar notas",
+        "cohere_transcribe_2_0": "Transcripción multilingüe de alta precisión (14 idiomas, detección automática)",
+        "cohere_transcribe_2_0_nano": "Transcripción multilingüe rápida y ligera (14 idiomas, detección automática)",
         "gemini_3_5_transcribe_live": "Voz a texto en streaming en tiempo real",
         "corti_transcribe": "Transcripción médica de nivel clínico",
         "xai_grok_stt": "Reconocimiento de voz de alta precisión por xAI",
@@ -3608,7 +3604,10 @@
         "openrouter_elevenlabs_scribe_v2": "Transcripción precisa de ElevenLabs en más de 90 idiomas",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "El modelo de transcripción multilingüe más grande de Mistral",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "Transcripción económica de NVIDIA para idiomas europeos",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "La transcripción multilingüe más económica de NVIDIA"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "La transcripción multilingüe más económica de NVIDIA",
+        "zoom_scribe_multilingual": "Transcripción en tiempo real y de archivos en 10 idiomas, con detección automática",
+        "zoom_scribe_single_language": "Transcripción en tiempo real y de archivos en un idioma seleccionado",
+        "zoom_scribe_en_pro": "Máxima precisión en inglés. Requiere acceso a los modelos premium de Zoom Scribe."
       },
       "cloud": {
         "openai_gpt_5_2": "Modelo fuerte de razonamiento",
@@ -3723,7 +3722,10 @@
         "mistral_ministral_3_14b_instruct_2512_q4_k_m": "Modelo de 14B de Mistral con uso de herramientas, contexto de 256K",
         "mistral_ministral_3_8b_instruct_2512_q4_k_m": "Modelo rápido sin fase de razonamiento para limpieza y herramientas",
         "mistral_ministral_3_3b_instruct_2512_q4_k_m": "Pequeño y rápido para limpiar el dictado",
-        "gemma_gemma_4_12b_it_qat_q4_0": "Build QAT oficial de Google, ideal para equipos de 16 GB"
+        "gemma_gemma_4_12b_it_qat_q4_0": "Build QAT oficial de Google, ideal para equipos de 16 GB",
+        "openwhispr_text_edit_0_8b_v1_q8_0": "El modelo de limpieza más rápido de OpenWhispr, entrenado para dictado",
+        "openwhispr_text_edit_2b_v1_q4_k_m": "El modelo de limpieza equilibrado de OpenWhispr, entrenado para dictado",
+        "openwhispr_text_edit_4b_v1_q4_k_m": "El modelo de limpieza más preciso de OpenWhispr, entrenado para dictado"
       },
       "diarization": {
         "segmentation": "Detección de límites del habla para la identificación de hablantes",
@@ -4355,6 +4357,11 @@
       "recordingSwitched": "Se detuvo la grabación de «{{title}}» para transcribir esta reunión.",
       "recordingSwitchedUntitled": "Se detuvo la grabación anterior para transcribir esta reunión.",
       "noteUnavailable": "Esta nota ya no está disponible, así que la grabación no se inició.",
+      "meetingLimitReached": "Has usado las horas de transcripción de reuniones en la nube de este mes. Mejora tu plan para seguir transcribiendo reuniones en la nube.",
+      "meetingHoursUsedUp": {
+        "title": "Has usado las horas de reuniones en la nube de este mes",
+        "description": "Esta reunión se transcribió completa. Mejora tu plan para seguir transcribiendo reuniones en la nube."
+      },
       "stoppedAccountChanged": "La grabación se detuvo porque cerraste sesión o cambiaste de cuenta.",
       "stoppedPolicyUnresolved": "La grabación se detuvo porque no se pudieron comprobar los ajustes de tu organización.",
       "stoppedWorkspaceChanged": "La grabación se detuvo porque cambiaste de espacio de trabajo.",
@@ -5044,7 +5051,7 @@
     "settings": "Configuración",
     "getHelp": "Ayuda",
     "limitReached": "Límite semanal de la nube alcanzado",
-    "limitReachedDescription": "Mejora a Pro o usa tu propia clave API para uso ilimitado.",
+    "limitReachedDescription": "Mejora a Pro para uso ilimitado.",
     "viewPlans": "Ver planes",
     "upgradeTitle": "Mejorar a Pro",
     "upgradeDescription": "Transcripción ilimitada, más precisa y más rápida.",
@@ -5168,6 +5175,7 @@
         "localOnlyDescription": "Escribe a support@openwhispr.com. La versión de la app y el sistema operativo se añaden al borrador por ti.",
         "unverifiedDescription": "Verifica tu correo para enviarlos desde aquí o escribe a support@openwhispr.com. La versión de la app y el sistema operativo se añaden al borrador por ti.",
         "send": "Escribir a soporte",
+        "copyAddress": "Copiar dirección",
         "signIn": "Iniciar sesión"
       }
     },
@@ -5281,7 +5289,7 @@
   },
   "dictationAgent": {
     "enabled": "Activar asistente de voz",
-    "enabledDescription": "Dicta instrucciones a tu asistente. El texto resaltado se envía al modelo configurado y se edita en su lugar. Actívalo diciendo \"{{agentName}}\".",
+    "enabledDescription": "Usa el atajo del asistente de voz para ejecutar comandos, hacer preguntas o editar el texto seleccionado directamente.",
     "screenContext": {
       "title": "Contexto de pantalla",
       "description": "Adjunta una captura de tu pantalla activa a los comandos del asistente de voz.",
@@ -5296,7 +5304,7 @@
     },
     "prompt": {
       "title": "Prompt del asistente",
-      "description": "El prompt de sistema usado cuando se detecta la palabra de activación. Recurre al valor predeterminado integrado."
+      "description": "El prompt del sistema utilizado para las ediciones directas del asistente de voz. Vuelve al valor predeterminado integrado."
     }
   },
   "agentMode": {
@@ -7152,7 +7160,8 @@
     "details": {
       "provider": "Proveedor",
       "requestId": "ID de solicitud"
-    }
+    },
+    "modelUnavailable": "{{provider}} no puede usar «{{model}}» con esta cuenta. Puede requerir acceso a los modelos premium."
   },
   "toneStyle": {
     "title": "Tono y estilo",

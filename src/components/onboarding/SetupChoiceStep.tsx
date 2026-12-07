@@ -218,11 +218,7 @@ export default function SetupChoiceStep({
           <SetupCard>
             <div className="flex flex-col gap-4">
               <div className="flex items-center justify-between">
-                {/* Frame 2147259034: the local model marks overlap by 8, each on a
-                    1.33px surface ring so the stack reads front-to-back. NVIDIA's
-                    tile is its own green field, so it fills the chip and is clipped
-                    to the circle; the other marks sit inside it, with OpenAI's
-                    inverted onto the dark chip. */}
+                {/* NVIDIA and OpenWhispr fill their chips. The other marks sit inside them. */}
                 <span className="flex -space-x-2" aria-hidden="true">
                   {getLocalASROrganizations(registryVersion).map(({ id }) => {
                     const icon = getProviderIcon(id);
@@ -238,7 +234,9 @@ export default function SetupChoiceStep({
                             decoding="async"
                             draggable={false}
                             className={cn(
-                              id === "nvidia" ? "size-full object-cover" : "size-4",
+                              id === "nvidia" || id === "openwhispr"
+                                ? "size-full object-cover"
+                                : "size-4",
                               isMonochromeProvider(id) && "invert dark:invert-0"
                             )}
                           />
@@ -266,8 +264,6 @@ export default function SetupChoiceStep({
                     })}
                   </p>
                 </div>
-                {/* The four marks are the icon-set equivalents of the glyphs the
-                    Figma assets were exported from. */}
                 <ul className="flex flex-col gap-2">
                   <Feature icon={Laptop}>
                     {t("onboarding.rehaul.setupChoice.local.features.device")}

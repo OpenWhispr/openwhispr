@@ -1,11 +1,16 @@
 const { createHash } = require("node:crypto");
 const trustedPublishers = require("../registry/trusted-publishers.json");
 const { MAX_MANIFEST_BYTES, parseChecksums } = require("./qwen3AsrManifest.cjs");
+const {
+  MAX_MANIFEST_BYTES: MAX_COHERE_MANIFEST_BYTES,
+  parseCohereOnnxManifest,
+} = require("./cohereOnnxManifest.cjs");
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const parakeetArtifactKinds = new Map([
   ["gigaam-ctc", "onnx"],
   ["qwen3-asr", "checksums"],
+  ["cohere-transcribe-v2", "cohere-onnx-manifest"],
 ]);
 
 function listArtifacts(catalog) {
@@ -121,6 +126,34 @@ async function checkBundle(artifact, url, fetch, listing, directory) {
   return total === artifact.size ? [] : [`bundle size is ${total}, catalog says ${artifact.size}`];
 }
 
+async function checkCohereOnnxBundle(artifact, url, fetch, listing, directory) {
+  const chunks = [];
+  const manifest = await hashDownload(fetch, url.href, MAX_COHERE_MANIFEST_BYTES, (chunk) =>
+    chunks.push(chunk)
+  );
+  if (manifest.sha256 !== artifact.sha256)
+    return [`manifest sha256 is ${manifest.sha256}, catalog says ${artifact.sha256}`];
+  const { entries } = parseCohereOnnxManifest(Buffer.concat(chunks).toString("utf8"));
+  let total = 0;
+  for (const { asset, assetSha256, assetBytes } of entries) {
+    const file = directory ? directory + "/" + asset : asset;
+    const entry = listing.find((item) => item.path === file);
+    if (!entry) return [`${file} does not exist at the pinned revision`];
+    const size = entry.lfs?.size ?? entry.size;
+    if (size !== assetBytes) return [`${file} size is ${size}, manifest says ${assetBytes}`];
+    const digest =
+      entry.lfs?.oid ?? (await hashDownload(fetch, new URL(asset, url).href, size)).sha256;
+    if (digest !== assetSha256) return [`${file} sha256 is ${digest}, manifest says ${assetSha256}`];
+    total += size;
+  }
+  return total === artifact.size ? [] : [`bundle size is ${total}, catalog says ${artifact.size}`];
+}
+
+const nativeBundleChecks = new Map([
+  ["checksums", checkBundle],
+  ["cohere-onnx-manifest", checkCohereOnnxBundle],
+]);
+
 async function checkHuggingFace(artifact, url, fetch) {
   const [, org, repo, , revision, ...rest] = url.pathname.split("/");
   const file = rest.join("/");
@@ -131,12 +164,13 @@ async function checkHuggingFace(artifact, url, fetch) {
   const treeUrl = new URL(
     `https://huggingface.co/api/models/${org}/${repo}/tree/${revision}${directory ? `/${directory}` : ""}`
   );
-  if (artifact.kind === "checksums") treeUrl.searchParams.set("recursive", "true");
+  const checkNativeBundle = nativeBundleChecks.get(artifact.kind);
+  if (checkNativeBundle) treeUrl.searchParams.set("recursive", "true");
   const listing = await readJson(fetch, treeUrl.href);
   const entry = listing?.find((item) => item.path === file);
   if (!entry) return [...problems, `${file} does not exist in ${org}/${repo} at ${revision}`];
-  if (artifact.kind === "checksums") {
-    return [...problems, ...(await checkBundle(artifact, url, fetch, listing, directory))];
+  if (checkNativeBundle) {
+    return [...problems, ...(await checkNativeBundle(artifact, url, fetch, listing, directory))];
   }
   const actual = await huggingFaceArtifactMetadata(entry, artifact.kind, url, fetch);
   if (artifact.sha256 && actual.sha256 !== artifact.sha256)

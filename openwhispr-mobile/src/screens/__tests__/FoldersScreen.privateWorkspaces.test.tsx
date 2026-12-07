@@ -7,6 +7,7 @@ import type { LocalNotesRepository } from '@/data/local/notesRepository';
 let mockRepo: LocalNotesRepository;
 let mockSpaces: LocalSpacesRepository;
 let mockDatabase: TestDb;
+let mockCalendarIssue: 'error' | 'needs_reconnect' | null;
 
 jest.mock('expo-file-system/legacy', () => ({ deleteAsync: jest.fn(async () => undefined) }));
 jest.mock('@/data', () => ({
@@ -52,10 +53,15 @@ jest.mock('@react-native-menu/menu', () =>
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('@/components/notes/SyncStatusLabel', () => ({ SyncStatusLabel: () => null }));
 jest.mock('@/hooks/useCalendarConnectCard', () => ({
-  useCalendarConnectCard: () => ({ visible: false, dismiss: jest.fn() }),
+  useCalendarConnectCard: () => ({ visible: false }),
 }));
 jest.mock('@/hooks/useTodaysMeetings', () => ({
-  useTodaysMeetings: () => ({ connected: false, meetings: [], now: new Date() }),
+  useTodaysMeetings: () => ({
+    connected: mockCalendarIssue === 'error',
+    issue: mockCalendarIssue,
+    meetings: [],
+    now: new Date(),
+  }),
 }));
 jest.mock('@/hooks/useOpenMeetingNote', () => ({
   useOpenMeetingNote: () => jest.fn(),
@@ -92,6 +98,7 @@ jest.mock('@/components/ui/GlassIconButton', () => ({ GlassIconButton: () => nul
 jest.mock('@/lib/utils', () => ({ safeHaptics: jest.fn() }));
 
 import { act, fireEvent, render } from '@testing-library/react-native';
+import { router } from 'expo-router';
 import FoldersScreen from '@/screens/FoldersScreen';
 import { PrivateWorkspaceSwitcher } from '@/components/notes/PrivateWorkspaceSwitcher';
 import { useNotesStore } from '@/store/useNotesStore';
@@ -100,6 +107,7 @@ const OWN = 'workspace-own';
 const ACME = 'workspace-acme';
 
 beforeEach(() => {
+  mockCalendarIssue = null;
   const memory = createMemoryRepository();
   mockRepo = memory.repo;
   mockDatabase = memory.db;
@@ -137,6 +145,17 @@ beforeEach(() => {
     ]),
   );
 });
+
+it.each(['error', 'needs_reconnect'] as const)(
+  'offers calendar settings for %s instead of an empty day',
+  (issue) => {
+    mockCalendarIssue = issue;
+    const screen = render(<FoldersScreen />);
+    expect(screen.queryByText('Time for a break')).toBeNull();
+    fireEvent.press(screen.getByHintText('Opens Google Calendar settings'));
+    expect(router.push).toHaveBeenCalledWith('/(account)/google-calendar');
+  },
+);
 
 it('shows the active workspace’s Private and team spaces, and switches between workspaces', () => {
   const screen = render(<FoldersScreen />);

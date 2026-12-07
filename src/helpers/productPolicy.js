@@ -1,7 +1,12 @@
 const rules = require("../stores/policyRules.ts");
 
 // These authenticate with saved credentials whatever the mode says.
-const SAVED_KEY_PROVIDERS = new Set(["corti-realtime", "tinfoil-realtime", "elevenlabs-realtime"]);
+const SAVED_KEY_PROVIDERS = new Set([
+  "corti-realtime",
+  "tinfoil-realtime",
+  "elevenlabs-realtime",
+  "zoom-realtime",
+]);
 
 // A verdict still on its way for an identity nothing says is managed (no
 // device policy, no server calling the policy unresolvable) restricts no
@@ -98,10 +103,13 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
         (path === "/api/leaderboard/domain" ||
           /^\/api\/workspaces\/[^/]+\/leaderboard$/.test(path)));
     if (backupOnly && !rules.isCloudBackupAllowed(state)) return false;
+    if (path === "/api/agent/screen-context" && !rules.isScreenContextAllowed(state)) return false;
     const operation =
       path === "/api/reason"
         ? "cloud-reason"
-        : path === "/api/agent/stream" || /^\/api\/shared\/notes\/[^/]+\/chat$/.test(path)
+        : path === "/api/agent/stream" ||
+            path === "/api/agent/screen-context" ||
+            /^\/api\/shared\/notes\/[^/]+\/chat$/.test(path)
           ? "cloud-agent-stream-start"
           : path === "/api/agent/web-search"
             ? "agent-web-search"
@@ -167,9 +175,12 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
       rules.isAssemblyAiRewriteAllowedByPolicy(state)
     );
   }
-  const proxy = /^proxy-(xai|mistral|corti|tinfoil|gemini|elevenlabs|sarvam)-transcription$/.exec(
-    channel
-  );
+  if (channel === "proxy-zoom-scribe-transcription")
+    return transcription({ mode: "providers", provider: "zoom" });
+  const proxy =
+    /^proxy-(xai|mistral|corti|tinfoil|gemini|elevenlabs|sarvam|cohere)-transcription$/.exec(
+      channel
+    );
   if (proxy) return transcription({ mode: "providers", provider: proxy[1] });
   if (channel === "cloud-agent-stream-start")
     return rules.isAgentAllowed(state) && llm("openwhispr");

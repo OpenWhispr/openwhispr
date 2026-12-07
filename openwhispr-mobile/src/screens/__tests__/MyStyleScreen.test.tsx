@@ -1,4 +1,5 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
 const mockPush = jest.fn();
@@ -96,4 +97,16 @@ it.each([
   render(<MyStyleScreen />);
   fireEvent.press(screen.getByTestId(testID));
   expect(mockPush).toHaveBeenCalledWith(route);
+});
+
+it('skips keyboard-only options on Android', () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    render(<MyStyleScreen />);
+    expect(screen.getByTestId('my-style-dictionary')).toBeTruthy();
+    expect(screen.getByTestId('my-style-snippets')).toBeTruthy();
+    expect(screen.queryByTestId('my-style-style')).toBeNull();
+  } finally {
+    jest.restoreAllMocks();
+  }
 });

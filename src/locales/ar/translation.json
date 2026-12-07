@@ -8,7 +8,6 @@
         "offline": "أنت غير متصل بالإنترنت",
         "agentUnavailable": "المساعد غير متاح",
         "screenContextSkipped": "تم تخطي سياق الشاشة",
-        "cloudLimitReached": "تم بلوغ الحد السحابي الأسبوعي",
         "providerRateLimited": "تم تقييد المعدل من قبل المزود",
         "outOfCredits": "نفد الرصيد",
         "micPermissionDenied": "تم رفض الوصول إلى الميكروفون",
@@ -23,7 +22,8 @@
       "errorActions": {
         "viewTranscript": "عرض النص المفرَّغ",
         "openSoundSettings": "إعدادات الصوت",
-        "soundSettingsFailed": "تعذّر فتح الإعدادات"
+        "soundSettingsFailed": "تعذّر فتح الإعدادات",
+        "upgrade": "ترقية"
       },
       "noAudio": {
         "title": "لم نتمكن من التقاط الصوت",
@@ -61,6 +61,7 @@
         "sessionExpired": "جلسة OpenWhispr Cloud الخاصة بك غير متاحة. يرجى تسجيل الدخول مرة أخرى من الإعدادات.",
         "offline": "أنت غير متصل بالإنترنت. يتطلب التفريغ السحابي اتصالًا بالإنترنت.",
         "dailyLimitReached": "لقد وصلت إلى حد التفريغ اليومي. حاول مرة أخرى غدًا أو قم بترقية خطتك.",
+        "cloudLimitReachedSaved": "تم حفظ تسجيلك في السجل. قم بالترقية لتفريغه.",
         "providerRateLimited": "قام مزود التفريغ بتقييد معدل الطلب. انتظر لحظة وحاول مرة أخرى.",
         "openRouterOutOfCredits": "نفد رصيد حسابك على OpenRouter. اشحن رصيدك على openrouter.ai، ثم حاول مرة أخرى.",
         "chunkLoss": "أدت مشكلة في الشبكة إلى فقدان جزء كبير من التسجيل. أعد تفريغه من السجل.",
@@ -271,6 +272,7 @@
     "legacyHint": "لم يعد متاحًا. بعد التبديل إلى نموذج آخر لن يظهر مرة أخرى.",
     "descriptions": {
       "cohere": {
+        "cohere_transcribe_2_0_nano": "التعرف الصوتي السريع والمدمج متعدد اللغات مع الكشف التلقائي عن اللغة (14 لغة، 450M)",
         "cohere_transcribe_03_2026": "أدق نموذج محلي للتعرف على الكلام (متوسط معدل خطأ الكلمة 5.42%، 14 لغة). بدون اكتشاف تلقائي للغة"
       },
       "parakeet": {
@@ -280,7 +282,8 @@
         "nemotron_3_5_asr_streaming_0_6b": "تعرف على الكلام المتدفق متعدد اللغات من NVIDIA Nemotron مع اكتشاف تلقائي للغة (15 لغة)",
         "gigaam_v4_ctc": "التعرّف على الكلام بالإنجليزية والروسية مع علامات الترقيم",
         "orukeet": "نسخة مضبوطة من Parakeet للتعرف على الكلام متعدد اللغات",
-        "parakeet_tdt_110m_en": "تعرف خفيف على الكلام الإنجليزي مع علامات الترقيم للأجهزة محدودة القدرات"
+        "parakeet_tdt_110m_en": "تعرف خفيف على الكلام الإنجليزي مع علامات الترقيم للأجهزة محدودة القدرات",
+        "ribbon_1": "نموذج التعرف على الكلام السريع من OpenWhispr لـ 25 لغة، مدرّب على الإملاء والأكواد المنطوقة"
       },
       "diarization": {
         "segmentation": "اكتشاف حدود الكلام للتعرف على المتحدثين",
@@ -310,6 +313,8 @@
         "elevenlabs_scribe_v3": "أدق تفريغ متعدد اللغات",
         "elevenlabs_scribe_v2": "تفريغ دقيق متعدد اللغات",
         "elevenlabs_scribe_v3_live": "تفريغ مباشر لتسجيل الملاحظات",
+        "cohere_transcribe_2_0": "نسخ صوتي متعدد اللغات عالي الدقة (14 لغة، اكتشاف تلقائي)",
+        "cohere_transcribe_2_0_nano": "نسخ صوتي متعدد اللغات سريع وخفيف (14 لغة، اكتشاف تلقائي)",
         "gemini_3_5_transcribe_live": "تحويل الكلام إلى نص بالبث في الوقت الفعلي",
         "corti_transcribe": "تفريغ طبي بدرجة سريرية",
         "xai_grok_stt": "تعرف على الكلام بدقة عالية من xAI",
@@ -329,7 +334,10 @@
         "openrouter_elevenlabs_scribe_v2": "تفريغ دقيق من ElevenLabs بأكثر من 90 لغة",
         "openrouter_mistralai_voxtral_small_transcribe_3_0": "نموذج التفريغ الأكبر متعدد اللغات من Mistral",
         "openrouter_nvidia_parakeet_tdt_0_6b_v3": "تفريغ منخفض التكلفة من NVIDIA للغات الأوروبية",
-        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "أقل تفريغ متعدد اللغات تكلفةً من NVIDIA"
+        "openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b": "أقل تفريغ متعدد اللغات تكلفةً من NVIDIA",
+        "zoom_scribe_multilingual": "نسخ فوري وللملفات بـ 10 لغات، مع الكشف التلقائي عن اللغة",
+        "zoom_scribe_single_language": "نسخ فوري ونسخ الملفات بلغة محددة",
+        "zoom_scribe_en_pro": "أعلى دقة للغة الإنجليزية. يتطلب إمكانية الوصول إلى نماذج Zoom Scribe المميزة."
       },
       "cloud": {
         "openai_gpt_5_2": "نموذج استنتاج قوي",
@@ -444,7 +452,10 @@
         "mistral_ministral_3_14b_instruct_2512_q4_k_m": "نموذج Mistral بحجم 14B مع استخدام الأدوات، سياق 256K",
         "mistral_ministral_3_8b_instruct_2512_q4_k_m": "نموذج سريع بلا مرحلة تفكير للتنظيف والأدوات",
         "mistral_ministral_3_3b_instruct_2512_q4_k_m": "صغير وسريع لتنظيف الإملاء",
-        "gemma_gemma_4_12b_it_qat_q4_0": "إصدار QAT الرسمي من Google، الأنسب للأجهزة بذاكرة 16 GB"
+        "gemma_gemma_4_12b_it_qat_q4_0": "إصدار QAT الرسمي من Google، الأنسب للأجهزة بذاكرة 16 GB",
+        "openwhispr_text_edit_0_8b_v1_q8_0": "أسرع نموذج تنظيف من OpenWhispr، مدرّب على الإملاء",
+        "openwhispr_text_edit_2b_v1_q4_k_m": "نموذج التنظيف المتوازن من OpenWhispr، مدرّب على الإملاء",
+        "openwhispr_text_edit_4b_v1_q4_k_m": "أدق نموذج تنظيف من OpenWhispr، مدرّب على الإملاء"
       }
     },
     "errors": {
@@ -647,7 +658,7 @@
     },
     "limit": {
       "weeklyTitle": "تم بلوغ الحد السحابي الأسبوعي",
-      "weeklyDescription": "تتم إعادة تعيين الحد الخاص بك على أساس متجدد. قم بالترقية إلى Pro أو استخدم مفتاح API الخاص بك للاستخدام غير المحدود."
+      "weeklyDescription": "تتم إعادة تعيين الحد الخاص بك على أساس متجدد. قم بالترقية إلى Pro للاستخدام غير المحدود."
     },
     "accessibilityMissing": {
       "title": "أذونات تسهيلات الاستخدام مطلوبة",
@@ -2569,7 +2580,7 @@
       "reset": "إعادة تعيين",
       "save": "حفظ"
     },
-    "defaultTestInput": "مرحبًا Whispr، كيف حال الطقس اليوم؟",
+    "defaultTestInput": "يعني دعنا نلتقي غداً الساعة الثالثة والنصف لمراجعة الميزانية",
     "dialogs": {
       "reset": {
         "description": "تمت إعادة تعيين المطالبة إلى القيمة الافتراضية.",
@@ -2581,10 +2592,8 @@
       }
     },
     "edit": {
-      "agentNameLabel": "اسم المساعد:",
       "cautionLabel": "تحذير",
       "cautionTextPrefix": "قد يؤثر تعديل هذه المطالبة على جودة التفريغ الصوتي.",
-      "cautionTextSuffix": "احتفظ بالعنصر النائب {{agentName}} للحفاظ على اكتشاف المساعد.",
       "placeholder": "أدخل مطالبة النظام المخصصة الخاصة بك..."
     },
     "tabs": {
@@ -2593,7 +2602,6 @@
       "view": "عرض"
     },
     "test": {
-      "addressHint": "حاول مخاطبة \"{{agentName}}\" لاختبار وضع التعليمات",
       "aiModels": "نماذج الذكاء الاصطناعي",
       "baseUrlMissing": "عنوان URL الأساسي لـ {{provider}} مفقود. أضفه في إعدادات «نماذج الذكاء الاصطناعي».",
       "cleanup": "تنقيح",
@@ -2818,7 +2826,7 @@
   },
   "dictationAgent": {
     "enabled": "تمكين المساعد الصوتي",
-    "enabledDescription": "أملِ التعليمات على مساعدك. يُرسل النص المحدد إلى النموذج المهيأ ويُحرَّر في مكانه. فعّله بقول \"{{agentName}}\".",
+    "enabledDescription": "استخدم اختصار المساعد الصوتي لتنفيذ الأوامر أو طرح الأسئلة أو تعديل النص المحدد مباشرةً.",
     "screenContext": {
       "title": "سياق الشاشة",
       "description": "أرفق لقطة شاشة لشاشتك النشطة بأوامر المساعد الصوتي.",
@@ -2833,7 +2841,7 @@
     },
     "prompt": {
       "title": "مطالبة المساعد",
-      "description": "مطالبة النظام المستخدمة عند اكتشاف كلمة التفعيل. إذا تُركت فارغة، تُستخدم المطالبة الافتراضية المدمجة."
+      "description": "موجه النظام المستخدم لتعديلات المساعد الصوتي المضمّنة. يعود تلقائياً إلى الإعداد الافتراضي المدمج."
     }
   },
   "agentMode": {
@@ -3825,6 +3833,11 @@
       "recordingSwitched": "تم إيقاف تسجيل \"{{title}}\" لتفريغ هذا الاجتماع.",
       "recordingSwitchedUntitled": "تم إيقاف التسجيل السابق لتفريغ هذا الاجتماع.",
       "noteUnavailable": "لم تعد هذه الملاحظة متاحة، لذا لم يبدأ التسجيل.",
+      "meetingLimitReached": "لقد استخدمت ساعات تفريغ الاجتماعات السحابي المتاحة لهذا الشهر. قم بالترقية لمواصلة تفريغ الاجتماعات عبر السحابة.",
+      "meetingHoursUsedUp": {
+        "title": "لقد استخدمت ساعات الاجتماعات السحابية لهذا الشهر",
+        "description": "تم تفريغ هذا الاجتماع بالكامل. قم بالترقية لمواصلة تفريغ الاجتماعات عبر السحابة."
+      },
       "stoppedAccountChanged": "توقف التسجيل لأنك سجّلت الخروج أو بدّلت الحساب.",
       "stoppedPolicyUnresolved": "توقف التسجيل لأنه تعذّر التحقق من إعدادات مؤسستك.",
       "stoppedWorkspaceChanged": "توقف التسجيل لأنك بدّلت مساحة العمل.",
@@ -5554,27 +5567,6 @@
         }
       }
     },
-    "agentConfig": {
-      "agentName": "اسم المساعد",
-      "description": "قم بتسمية مساعدك الذكي حتى تتمكن من مخاطبته مباشرة أثناء الإملاء",
-      "dialogs": {
-        "updatedDescription": "أصبح اسم مساعدك الآن \"{{name}}\". خاطبه بقول \"يا {{name}}\" متبوعًا بتعليماتك.",
-        "updatedTitle": "تم تحديث اسم المساعد"
-      },
-      "examplesTitle": "أمثلة",
-      "helper": "اختر شيئًا قصيرًا وطبيعيًا لقوله بصوت عالٍ",
-      "howItWorksDescription": "عندما تقول \"يا {{agentName}}\" متبوعًا بتعليمات، يُستبدل النص المحدد بالنتيجة بأمان. أما الطلبات الأخرى فتُفتح في نافذة المساعد.",
-      "howItWorksTitle": "كيف يعمل",
-      "instructionMode": "التعليمات",
-      "placeholder": "على سبيل المثال Jarvis، Nova، Atlas...",
-      "save": "حفظ",
-      "title": "المساعد الصوتي",
-      "examples": {
-        "formalEmail": "يا {{agentName}}، اكتب بريدًا إلكترونيًا رسميًا حول الميزانية",
-        "professional": "حدد النص، ثم قل: يا {{agentName}}، اجعل هذا أكثر احترافية",
-        "bulletPoints": "يا {{agentName}}، حوّل هذا إلى نقاط تعداد"
-      }
-    },
     "aiModels": {
       "customSetup": "إعداد مخصص",
       "customSetupDescription": "استخدم المزود ومفتاح API الخاص بك.",
@@ -5695,7 +5687,6 @@
       "clearDictionaryTitle": "مسح القاموس؟",
       "clearDictionaryDescription": "سيؤدي هذا إلى إزالة جميع الكلمات من قاموسك المخصص. لا يمكن التراجع عن هذا الإجراء.",
       "clearAll": "مسح الكل",
-      "agentNameAutoManaged": "يُدار تلقائيًا — متزامن من اسم المساعد",
       "removeWord": "إزالة الكلمة",
       "noWords": "لا توجد كلمات بعد",
       "wordsAppearHere": "الكلمات التي تضيفها ستظهر هنا",
@@ -6284,7 +6275,8 @@
         "pro": {
           "includes": "كل ما في Free، بالإضافة إلى",
           "features": {
-            "unlimitedCloud": "تفريغ سحابي غير محدود",
+            "unlimitedCloud": "إملاء سحابي غير محدود",
+            "meetingHours": "20 ساعة من الاجتماعات السحابية شهريًا",
             "syncDevices": "مزامنة عبر الأجهزة",
             "publicLinks": "روابط عامة للملاحظات",
             "apiMcp": "وصول شخصي إلى API وMCP",
@@ -6294,6 +6286,7 @@
         "business": {
           "includes": "كل ما في Pro، بالإضافة إلى",
           "features": {
+            "unlimitedMeetings": "تفريغ سحابي غير محدود للاجتماعات",
             "workspaceRoles": "أدوار مساحة العمل وأعضاؤها",
             "assistantMode": "وضع المساعد",
             "chatOverData": "الدردشة حول بياناتك",
@@ -6338,8 +6331,14 @@
           "unlimited": "غير محدود",
           "wordsValue": "{{used}} / {{limit}} كلمة",
           "wordsLeft": "الكلمات المتبقية في آخر 7 أيام: {{remaining}}",
-          "rolling": "يُحتسب على آخر 7 أيام. النماذج المحلية ومفاتيح API الخاصة بك غير محدودة.",
-          "limitReached": "تم بلوغ الحد. النماذج المحلية ومفاتيح API الخاصة بك ما زالت تعمل."
+          "rolling": "يُحتسب على آخر 7 أيام.",
+          "limitReached": "تم بلوغ الحد.",
+          "cloudDictation": "الإملاء السحابي",
+          "cloudMeetings": "تفريغ الاجتماعات السحابي",
+          "meetingHoursValue": "{{used}} / {{limit}} ساعة",
+          "meetingHoursMonthly": "يُعاد التعيين في {{date}}.",
+          "meetingHoursAlmost": "اقتربت من حد هذا الشهر.",
+          "meetingHoursReached": "تم بلوغ الحد حتى {{date}}."
         },
         "stores": {
           "appStore": "App Store",
@@ -6362,7 +6361,6 @@
         "price": {
           "trialStarts": "تبدأ الفوترة في {{date}}",
           "trialYearlyStarts": "فوترة سنوية اعتبارًا من {{date}}",
-          "free": "$0",
           "billedYearly": "تدفع سنويًا"
         },
         "banners": {
@@ -6428,7 +6426,7 @@
           },
           "weeklyLimit": {
             "title": "تم بلوغ الحد الأسبوعي",
-            "body": "يعود التفريغ السحابي تدريجيًا مع خروج الكلمات الأقدم من 7 أيام من الاحتساب. النماذج المحلية ومفاتيح API الخاصة بك ما زالت تعمل."
+            "body": "يعود التفريغ السحابي تدريجيًا مع خروج الكلمات الأقدم من 7 أيام من الاحتساب."
           }
         },
         "details": {
@@ -6470,7 +6468,6 @@
         "planLine": {
           "seatPrice": "{{price}} لكل مقعد شهريًا",
           "customPricing": "أسعار مخصصة",
-          "free": "$0",
           "invoicedByOpenWhispr": "تصدر OpenWhispr الفواتير",
           "paidBy": "تدفع {{workspace}}",
           "personalApplies": "تنطبق خطتك الشخصية"
@@ -6716,18 +6713,25 @@
   },
   "upgradePrompt": {
     "paymentFailed": "لم نتمكن من معالجة دفعتك",
-    "weeklyLimit": "لقد وصلت إلى حدك السحابي الأسبوعي",
+    "weeklyLimit": "لقد استخدمت الكلمات المجانية لهذا الأسبوع",
     "pastDueDescription": "أنت الآن على الخطة المجانية — لا تقلق، ما زلت تحصل على {{limit}} كلمة في الأسبوع.\nقم بتحديث طريقة الدفع للعودة إلى خطة Pro غير المحدودة.",
-    "limitDescription": "تم استخدام {{used}} من {{limit}} كلمة.\nتم حفظ نصك المفرَّغ ولصقه.",
+    "limitDescription": "تم حفظ آخر إملاء لك ولصقه. قم بالترقية لمواصلة الإملاء السحابي.",
     "updatePayment": "تحديث طريقة الدفع",
-    "updatePaymentDescription": "عد إلى تفريغ صوتي غير محدود مع Pro.",
     "upgradeToPro": "الترقية إلى Pro",
-    "upgradeDescription": "احصل على تفريغ صوتي غير محدود بأسعار تبدأ من $8/شهر.",
-    "useApiKey": "استخدم مفتاح API الخاص بك",
-    "useApiKeyDescription": "أحضر مفتاحك الخاص لاستخدام غير محدود.",
-    "switchToLocal": "التبديل إلى الوضع المحلي",
-    "switchToLocalDescription": "تفريغ صوتي بدون إنترنت. بدون حدود.",
-    "rollingWeeklyLimit": "حد أسبوعي متجدد"
+    "rollingWeeklyLimit": "حد أسبوعي متجدد",
+    "notNow": "ليس الآن",
+    "twoMonthsFree": "شهران مجانًا",
+    "plans": {
+      "pro": "إملاء سحابي غير محدود، و20 ساعة من الاجتماعات السحابية شهريًا",
+      "business": "تفريغ غير محدود للاجتماعات، وأدوار مساحة العمل، ودعم ذو أولوية"
+    },
+    "summary": {
+      "fullYear": "{{plan}}، 12 شهرًا بسعر {{price}}",
+      "dueToday": "المستحق اليوم"
+    },
+    "renewsYearly": "يتجدد سنويًا. يمكنك الإلغاء في أي وقت. ستُفتح صفحة الدفع في متصفحك.",
+    "renewsMonthly": "يتجدد شهريًا. يمكنك الإلغاء في أي وقت. ستُفتح صفحة الدفع في متصفحك.",
+    "businessNote": "تتم محاسبة Business لكل مقعد في مساحة العمل. ستقوم بإعداده في {{section}}."
   },
   "windowControls": {
     "minimize": "تصغير",
@@ -6860,6 +6864,9 @@
     },
     "elevenlabs": {
       "keytermsNote": "يُرسل OpenWhispr الكلمات المؤهلة من قاموسك إلى ElevenLabs. وتزيد رسوم ElevenLabs بنسبة 20٪ عند تضمين هذه الكلمات."
+    },
+    "zoom": {
+      "premiumNote": "يتطلب English Pro إمكانية الوصول إلى نماذج Zoom Scribe المميزة."
     }
   },
   "cleanupPrompt": "التنظيف",
@@ -7106,7 +7113,7 @@
     "settings": "الإعدادات",
     "getHelp": "المساعدة",
     "limitReached": "تم بلوغ الحد السحابي الأسبوعي",
-    "limitReachedDescription": "قم بالترقية إلى Pro أو استخدم مفتاح API الخاص بك للاستخدام غير المحدود.",
+    "limitReachedDescription": "قم بالترقية إلى Pro للاستخدام غير المحدود.",
     "viewPlans": "عرض الخطط",
     "upgradeTitle": "الترقية إلى Pro",
     "upgradeDescription": "تفريغ صوتي غير محدود، أكثر دقة، وأسرع.",
@@ -7403,6 +7410,7 @@
         "localOnlyDescription": "اكتب إلى support@openwhispr.com. يُضاف إصدار التطبيق ونظام التشغيل إلى المسودة تلقائيًا.",
         "unverifiedDescription": "أكّد بريدك الإلكتروني للإرسال من هنا، أو اكتب إلى support@openwhispr.com. يُضاف إصدار التطبيق ونظام التشغيل إلى المسودة تلقائيًا.",
         "send": "مراسلة الدعم",
+        "copyAddress": "نسخ العنوان",
         "signIn": "تسجيل الدخول"
       }
     },
@@ -7660,7 +7668,8 @@
     "details": {
       "provider": "المزوّد",
       "requestId": "معرّف الطلب"
-    }
+    },
+    "modelUnavailable": "لا يمكن لـ {{provider}} استخدام “{{model}}” في هذا الحساب. قد يتطلب ذلك إمكانية الوصول إلى النماذج المميزة."
   },
   "toneStyle": {
     "title": "النبرة والأسلوب",
