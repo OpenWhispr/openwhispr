@@ -5089,6 +5089,7 @@
         "localOnlyDescription": "請寫信到 support@openwhispr.com。應用程式版本與作業系統會自動填入草稿。",
         "unverifiedDescription": "驗證電子郵件後可直接在這裡傳送,也可以寫信到 support@openwhispr.com。應用程式版本與作業系統會自動填入草稿。",
         "send": "寫信給支援團隊",
+        "copyAddress": "複製地址",
         "signIn": "登入"
       }
     },

@@ -5449,6 +5449,7 @@
         "localOnlyDescription": "Write to support@openwhispr.com. Your app version and OS go into the draft for you.",
         "unverifiedDescription": "Verify your email address to send it from here, or write to support@openwhispr.com. Your app version and OS go into the draft for you.",
         "send": "Email support",
+        "copyAddress": "Copy address",
         "signIn": "Sign in"
       }
     },

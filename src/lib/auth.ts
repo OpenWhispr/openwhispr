@@ -51,6 +51,10 @@ export const authClient = createAuthClient({
   },
 });
 
+export function refreshSession(): void {
+  authClient.$store.notify("$sessionSignal");
+}
+
 let authRefetchTimer: ReturnType<typeof setTimeout> | null = null;
 window.electronAPI?.onAuthTokenStateChanged?.((state) => {
   observeAuthTokenStateEvent(state);
@@ -60,7 +64,7 @@ window.electronAPI?.onAuthTokenStateChanged?.((state) => {
   if (authRefetchTimer) clearTimeout(authRefetchTimer);
   authRefetchTimer = setTimeout(() => {
     authRefetchTimer = null;
-    authClient.$store.notify("$sessionSignal");
+    refreshSession();
   }, 0);
 });
 

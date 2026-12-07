@@ -7398,6 +7398,7 @@
         "localOnlyDescription": "اكتب إلى support@openwhispr.com. يُضاف إصدار التطبيق ونظام التشغيل إلى المسودة تلقائيًا.",
         "unverifiedDescription": "أكّد بريدك الإلكتروني للإرسال من هنا، أو اكتب إلى support@openwhispr.com. يُضاف إصدار التطبيق ونظام التشغيل إلى المسودة تلقائيًا.",
         "send": "مراسلة الدعم",
+        "copyAddress": "نسخ العنوان",
         "signIn": "تسجيل الدخول"
       }
     },

@@ -5089,6 +5089,7 @@
         "localOnlyDescription": "请写信到 support@openwhispr.com。应用版本和操作系统会自动填入草稿。",
         "unverifiedDescription": "验证邮箱后可直接在这里发送,也可以写信到 support@openwhispr.com。应用版本和操作系统会自动填入草稿。",
         "send": "给支持团队发邮件",
+        "copyAddress": "复制地址",
         "signIn": "登录"
       }
     },

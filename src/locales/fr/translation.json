@@ -5477,6 +5477,7 @@
         "localOnlyDescription": "Écrivez à support@openwhispr.com. La version de l'app et votre système sont ajoutés au brouillon pour vous.",
         "unverifiedDescription": "Validez votre adresse e-mail pour l'envoyer d'ici, ou écrivez à support@openwhispr.com. La version de l'app et votre système sont ajoutés au brouillon pour vous.",
         "send": "Écrire à l'assistance",
+        "copyAddress": "Copier l'adresse",
         "signIn": "Se connecter"
       }
     },
