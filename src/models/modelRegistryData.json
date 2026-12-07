@@ -1437,6 +1437,7 @@
           "name": "Qwen3.5 0.8B",
           "description": "Tiny Qwen3.5 for the fastest cleanup",
           "descriptionKey": "models.descriptions.local.qwen_qwen3_5_0_8b_q4_k_m",
+          "legacy": true,
           "id": "qwen3.5-0.8b-q4_k_m",
           "size": "0.58GB",
           "sizeBytes": 579615840,
