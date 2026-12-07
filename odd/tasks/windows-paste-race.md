@@ -366,6 +366,12 @@ Exactly 5 files across two slices:
     `restoreState: "superseded"` when an unarmed reservation was taken over. Size ~970
     authored lines against ~360-400 estimated, mostly tests (~590) and per-field
     validation — hence the two-commit split.
+  - [x] work-unit commits recorded: `cd149c57` (builders + tests), `5741d103` (wiring +
+        wiring tests + this record).
+  - [x] `gentle-ai review assess` recorded (2026-12-07): base `7a42a484`, committed-only,
+        5 paths / 1112 lines, risk **medium** (`executable_change` on `clipboard.js`),
+        `review_due: false` / `under_budget`; no verifier (no high-risk item escalated).
+        Reviewed boundary stays `87e2103e`.
   - **Reconciled spec (2026-12-07, normative; supersedes the October bullets below where
     they differ).** Requirements quoted verbatim from spec #938:
     - TM-1: "Windows paste path MUST emit TWO correlated structured records per paste via
@@ -636,7 +642,14 @@ the reviewer IDs that converged on each:
   Outside this feature's scope.
 
 ## Next step
-2026-12-07: T1c (`e1e52f01`, reviewed) and T1d (`f4366811`, assessed medium, not due) are
+2026-12-07 (end of session): Slice A and Slice B are both implemented. T1c `e1e52f01`
+(reviewed), T1d `f4366811`, T1e `87e2103e` (reviewed), T1f `52dcb562`, T2 `cd149c57` +
+`5741d103`. Remaining: the manual Windows checks of spec scenarios 5, 7, 9, 14 (needs a
+real Windows session with debug logging on); T1b-E (`scripts/build-local.js` argument
+quoting, outside this feature, not yet authorized). Nothing from 2026-12-07 is pushed; a
+push lands every commit since `82a84dd0` in PR OpenWhispr/openwhispr#3585.
+
+Earlier note: T1c (`e1e52f01`, reviewed) and T1d (`f4366811`, assessed medium, not due) are
 shipped. Open: T2 (now also carrying T1c-C's ownership reasons into the packaged-build
 records), the T1c-B decision (serialize win32 `pasteText` to remove in-flight races), and
 T1b-E. Not pushed: `cae22ebc`, `e1e52f01`, `f4366811` and this docs commit; a push lands
