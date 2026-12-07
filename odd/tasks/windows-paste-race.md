@@ -344,8 +344,10 @@ Exactly 5 files across two slices:
     (8j)+(8k); no `clearTimeout` → (8g)-(8i)+(8l). `node --test` 212 / 210 / 2 (the
     `extractArchive` pair); typecheck and i18n:check clean; parent re-ran focused 84/84.
   - Commit: `fix(clipboard): count the Windows paste queue cap from the predecessor's start`
-  - [ ] work-unit commit recorded: _pending_
-  - [ ] `gentle-ai review assess` recorded: _pending_
+  - [x] work-unit commit recorded: `52dcb562`
+  - [x] `gentle-ai review assess` recorded (2026-12-07): base `87e2103e`, committed-only,
+        3 paths / 167 lines, risk **medium**, `review_due: false` / `under_budget`; no
+        verifier (no high-risk item). Reviewed boundary stays `87e2103e`.
 
 - [ ] **T2 — Slice B: Windows paste telemetry** (TM-1..TM-6)
   - Route: delegated direct (3 files).
