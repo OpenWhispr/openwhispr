@@ -4896,7 +4896,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case "setup_required":
       surfaceHandoffFailure(title: "Set up in app")
     case "error":
-      surfaceHandoffFailure(title: "Try again")
+      surfaceHandoffFailure(title: Self.handoffErrorTitle(detail: provider.transcriptionError()))
     case "agent_generating":
       // The Darwin notification for agent_generating can arrive before our own
       // exitRecordingMode has entered the state (or after returning from a
@@ -4925,6 +4925,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
+  private static func handoffErrorTitle(detail: String?) -> String {
+    detail == "recording_interrupted" ? "Recording interrupted" : "Try again"
+  }
+
   /// Terminal failure: stop waiting for a transcript, clear the shared status
   /// so it can't resurface as stale state later, and show the issue pill. Also
   /// tears down an in-flight agent wait: a silent agent recording writes
@@ -4935,9 +4939,21 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func surfaceHandoffFailure(title: String) {
     waitForTranscriptTimer?.invalidate()
     waitForTranscriptTimer = nil
-    if isAgentGenerating {
+    isDarwinStartPending = false
+    darwinStartPendingTicks = 0
+    darwinStartActiveTicks = 0
+    if isRemoteRecordingActive {
+      isRemoteRecordingActive = false
+      didRequestStopForCurrentSession = false
+      hideRecordingCanvas()
+      resetVoiceMeterBars()
+    }
+    if isAgentGenerating || isAgentRecordingActive || isAgentActionInFlight {
       stopWaitingForAgentResult()
       isAgentGenerating = false
+      isAgentRecordingActive = false
+      agentRecordingHeaderText = nil
+      agentRecordingHint = nil
       agentActionMinUpdatedAtMs = nil
       processingCancelButton.isHidden = true
       KeyboardHandoffProvider.shared.clearAgentRequest()
@@ -4979,7 +4995,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case "error":
       guard ageMs < 15_000 else { return false }
       logRecordMarker("viewDidAppear.resumedStatus", extra: "status=error ageMs=\(ageMs)")
-      surfaceHandoffFailure(title: "Try again")
+      surfaceHandoffFailure(title: Self.handoffErrorTitle(detail: provider.transcriptionError()))
       return true
     case "setup_required":
       guard ageMs < 15_000 else { return false }
@@ -5265,14 +5281,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     processingCancelButton.isHidden = !(title == "Transcribing" || title == "Cleaning up")
   }
 
-  private func showIssueState(title: String) {
+  private func showIssueState(title: String, opensApp: Bool = false) {
     KeyboardLog.ui.error("Issue state shown: \(title, privacy: .public)")
     KeyboardLog.echo("Issue state shown: \(title)")
-    dictationLinkHosting?.view.isUserInteractionEnabled = false
+    dictationLinkHosting?.view.isUserInteractionEnabled = opensApp
     applyRecordButtonStyle(
       title: title,
       systemImage: "exclamationmark",
-      solidBackground: Palette.issue
+      solidBackground: Palette.issue,
+      opensApp: opensApp
     )
 
     issueResetTimer?.invalidate()
@@ -5968,6 +5985,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     direct.onHeldChange = { [weak self] in self?.directHeldChanged() }
     direct.attach(to: view)
     direct.onLocalModelLog = { [weak self] line in self?.logRecordMarker("direct.local", extra: line) }
+    direct.onCaptureLog = { [weak self] line in
+      KeyboardLog.transcription.error("direct.capture: \(line, privacy: .public)")
+      self?.logRecordMarker("direct.capture", extra: line)
+    }
     direct.onLocalModelReadyChange = { [weak self] in self?.directLocalModelReadyChanged() }
     direct.onStateChange = { [weak self] state in self?.renderDirectState(state) }
     direct.onLevel = { [weak self] level in
@@ -6044,7 +6065,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       if isDirectAssistantTurn {
         endDirectAssistantTurn(failure: failure)
       } else {
-        showIssueState(title: Self.directFailureTitle(failure))
+        let canOpenApp = (failure == .captureUnavailable || failure == .signInAgain)
+          && !KeyboardHandoffProvider.shared.isMeetingRecording()
+        showIssueState(title: Self.directFailureTitle(failure), opensApp: canOpenApp)
       }
     case .idle:
       resetVoiceMeterBars()
@@ -6290,7 +6313,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         switch status {
         case "no_speech": failureTitle = "No speech"
         case "setup_required": failureTitle = "Set up in app"
-        default: failureTitle = "Try again"
+        default: failureTitle = Self.handoffErrorTitle(detail: KeyboardHandoffProvider.shared.transcriptionError())
         }
         self.surfaceHandoffFailure(title: failureTitle)
       } else if status == "idle", attempts > 4 {
@@ -6996,8 +7019,8 @@ private struct KeyboardHandoffProvider {
     sharedDefaults.removeObject(forKey: pendingTranscriptKey)
     sharedDefaults.removeObject(forKey: pendingTranscriptJobIdKey)
     sharedDefaults.removeObject(forKey: recordingJobIdKey)
-    sharedDefaults.set("idle", forKey: transcriptionStatusKey)
-    sharedDefaults.removeObject(forKey: transcriptionErrorKey)
+    resetTranscriptionStatus(in: sharedDefaults)
+    sharedDefaults.synchronize()
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.isEmpty ? nil : trimmed
   }
@@ -7367,8 +7390,7 @@ private struct KeyboardHandoffProvider {
     defaults.removeObject(forKey: pendingTranscriptJobIdKey)
     defaults.removeObject(forKey: orphanedRawTranscriptKey)
     defaults.removeObject(forKey: orphanedRawTranscriptJobIdKey)
-    defaults.set("idle", forKey: transcriptionStatusKey)
-    defaults.removeObject(forKey: transcriptionErrorKey)
+    resetTranscriptionStatus(in: defaults)
     defaults.synchronize()
     KeyboardLog.echo("MARKER provider.cancelProcessingJob")
   }
@@ -7381,8 +7403,8 @@ private struct KeyboardHandoffProvider {
           defaults.string(forKey: pendingTranscriptJobIdKey) == jobId else { return false }
     defaults.removeObject(forKey: pendingTranscriptKey)
     defaults.removeObject(forKey: pendingTranscriptJobIdKey)
-    defaults.set("idle", forKey: transcriptionStatusKey)
-    defaults.removeObject(forKey: transcriptionErrorKey)
+    resetTranscriptionStatus(in: defaults)
+    defaults.synchronize()
     KeyboardLog.echo("MARKER provider.discardPendingTranscriptIfMatches job=\(jobId)")
     return true
   }
@@ -7563,8 +7585,14 @@ private struct KeyboardHandoffProvider {
 
   func clearTranscriptionStatus() {
     guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    resetTranscriptionStatus(in: defaults)
+    defaults.synchronize()
+  }
+
+  private func resetTranscriptionStatus(in defaults: UserDefaults) {
     defaults.set("idle", forKey: transcriptionStatusKey)
     defaults.removeObject(forKey: transcriptionErrorKey)
+    defaults.removeObject(forKey: transcriptionStatusUpdatedAtMsKey)
   }
 
   /// Stamped on every Activate tap so the main app can recover the handoff if

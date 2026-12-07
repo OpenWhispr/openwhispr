@@ -79,8 +79,12 @@ public class AppGroupStorageModule: Module {
   private var recordingFileUrl: URL?
   private var recordingConverter: AVAudioConverter?
   private var recordingTargetFormat: AVAudioFormat?
+  private static let minSpeechDurationMs: Double = 250
   private var isClipRecording: Bool = false
   private var clipStartedAtMs: Int64 = 0
+  private var clipStartedUptime: TimeInterval = 0
+  private var clipWrittenFrames: AVAudioFramePosition = 0
+  private var clipTargetSampleRate: Double = 16_000
   private var currentRecordingJobId: String?
   private var latestAudioLevel: Float = 0
   private var didLogFileWriteError: Bool = false
@@ -582,7 +586,7 @@ public class AppGroupStorageModule: Module {
     let speechActivityMs = analyzedMs * Double(speechFrames) / Double(frameDbValues.count)
     let speechRatio = analyzedMs > 0 ? speechActivityMs / analyzedMs : 0
 
-    let tooShort = durationMs < 250
+    let tooShort = durationMs < Self.minSpeechDurationMs
     let nearlySilent = peakDb < -48
     let littleSpeech =
       speechActivityMs < 160 &&
@@ -995,6 +999,9 @@ public class AppGroupStorageModule: Module {
     recordingFileUrl = recordingTarget.1
     isClipRecording = true
     clipStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+    clipStartedUptime = ProcessInfo.processInfo.systemUptime
+    clipWrittenFrames = 0
+    clipTargetSampleRate = recordingTarget.0.processingFormat.sampleRate
     currentRecordingJobId = jobId
     latestAudioLevel = 0
     didLogFileWriteError = false
@@ -1019,7 +1026,7 @@ public class AppGroupStorageModule: Module {
     return true
   }
 
-  private func stopRecording(reason: String) {
+  private func stopRecording(reason: String, isAudioInterruption: Bool = false) {
     audioPipelineLock.lock()
     defer { audioPipelineLock.unlock() }
     logMarker("stopRecording.begin", extra: "reason=\(reason)")
@@ -1027,7 +1034,9 @@ public class AppGroupStorageModule: Module {
     audioStateLock.lock()
     let wasRecording = isClipRecording
     let fileUrl = recordingFileUrl
-    let startedAtMs = clipStartedAtMs
+    let startedUptime = clipStartedUptime
+    let writtenFrames = clipWrittenFrames
+    let targetSampleRate = clipTargetSampleRate
     let jobId = currentRecordingJobId ?? sharedRecordingJobId()
     if wasRecording {
       isClipRecording = false
@@ -1036,6 +1045,9 @@ public class AppGroupStorageModule: Module {
       recordingConverter = nil
       recordingTargetFormat = nil
       clipStartedAtMs = 0
+      clipStartedUptime = 0
+      clipWrittenFrames = 0
+      clipTargetSampleRate = 16_000
       currentRecordingJobId = nil
       latestAudioLevel = 0
       didLogFileWriteError = false
@@ -1045,10 +1057,6 @@ public class AppGroupStorageModule: Module {
     guard wasRecording else {
       logMarker("stopRecording.noopNoActiveClip", extra: "reason=\(reason)")
       return
-    }
-
-    backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "OpenWhisprTranscription") {
-      self.endBackgroundTask()
     }
 
     stopMeteringTimer()
@@ -1062,26 +1070,45 @@ public class AppGroupStorageModule: Module {
 
     let engineRunning = isAudioEngineRunning() && isInputFlowing()
     setSharedRecordingState(active: false, ready: engineRunning, clearStopRequested: true, clearAudioLevel: true)
-    setKeyboardStatus("transcribing")
 
     if let fileUrl {
-      rewriteAsCanonicalWav(at: fileUrl)
-      let fileSize = fileSizeBytes(for: fileUrl)
-      let durationMs = Int64(Date().timeIntervalSince1970 * 1000) - startedAtMs
-      logMarker(
-        "stopRecording.fileReady",
-        extra: "bytes=\(fileSize ?? -1) durationMs=\(durationMs)"
-      )
-      sendEvent("onRecordingStopped", [
-        "fileUri": fileUrl.absoluteString,
-        "fileName": fileUrl.lastPathComponent,
-        "mimeType": recordingMimeType(for: fileUrl),
-        "recordingFormat": fileUrl.pathExtension.lowercased(),
-        "jobId": jobId ?? "",
-        "fileSizeBytes": fileSize ?? 0,
-        "recordingDurationMs": durationMs
-      ])
+      let durationMs = max(0, Int64((ProcessInfo.processInfo.systemUptime - startedUptime) * 1000))
+      let capturedAudioMs = targetSampleRate > 0 ? Double(writtenFrames) / targetSampleRate * 1000 : 0
+      if isAudioInterruption && (writtenFrames == 0 || capturedAudioMs < Self.minSpeechDurationMs) {
+        try? FileManager.default.removeItem(at: fileUrl)
+        endBackgroundTask()
+        setKeyboardStatus("error", detail: "recording_interrupted")
+        sendEvent("onRecordingError", [
+          "message": "Recording was interrupted before speech could be captured"
+        ])
+        logMarker(
+          "stopRecording.interruptedBeforeSpeech",
+          extra: "reason=\(reason) frames=\(writtenFrames) audioMs=\(Int(capturedAudioMs)) durationMs=\(durationMs)"
+        )
+      } else {
+        endBackgroundTask()
+        backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "OpenWhisprTranscription") {
+          self.endBackgroundTask()
+        }
+        setKeyboardStatus("transcribing")
+        rewriteAsCanonicalWav(at: fileUrl)
+        let fileSize = fileSizeBytes(for: fileUrl)
+        logMarker(
+          "stopRecording.fileReady",
+          extra: "bytes=\(fileSize ?? -1) durationMs=\(durationMs)"
+        )
+        sendEvent("onRecordingStopped", [
+          "fileUri": fileUrl.absoluteString,
+          "fileName": fileUrl.lastPathComponent,
+          "mimeType": recordingMimeType(for: fileUrl),
+          "recordingFormat": fileUrl.pathExtension.lowercased(),
+          "jobId": jobId ?? "",
+          "fileSizeBytes": fileSize ?? 0,
+          "recordingDurationMs": durationMs
+        ])
+      }
     } else {
+      endBackgroundTask()
       setKeyboardStatus("error", detail: "recording_missing_file_url")
       sendEvent("onRecordingError", [
         "message": "Recording stopped but no file URL was available"
@@ -1299,6 +1326,9 @@ public class AppGroupStorageModule: Module {
     recordingConverter = nil
     recordingTargetFormat = nil
     clipStartedAtMs = 0
+    clipStartedUptime = 0
+    clipWrittenFrames = 0
+    clipTargetSampleRate = 16_000
     currentRecordingJobId = nil
     latestAudioLevel = 0
     didLogFileWriteError = false
@@ -1510,6 +1540,7 @@ public class AppGroupStorageModule: Module {
     if isClipRecording, let file = recordingFile {
       do {
         try file.write(from: bufferToWrite)
+        clipWrittenFrames += AVAudioFramePosition(bufferToWrite.frameLength)
       } catch {
         writeError = error
       }
@@ -2037,7 +2068,7 @@ public class AppGroupStorageModule: Module {
       if recording {
         // Finalize the clip so speech captured before the interruption still
         // gets transcribed; stopRecording handles the file and the JS handoff.
-        stopRecording(reason: "audioSession.interruption")
+        stopRecording(reason: "audioSession.interruption", isAudioInterruption: true)
       }
       // The system already took the mic; drop the warm pipeline and shared
       // flags now so the keyboard falls back to Activate immediately instead
@@ -2068,7 +2099,7 @@ public class AppGroupStorageModule: Module {
     audioStateLock.unlock()
     logMarker("audioSession.mediaServicesReset", extra: "recording=\(recording)")
     if recording {
-      stopRecording(reason: "audioSession.mediaServicesReset")
+      stopRecording(reason: "audioSession.mediaServicesReset", isAudioInterruption: true)
     }
     shutdownAudioPipeline(reason: "audioSession.mediaServicesReset")
     armWarmMic(reason: "mediaServicesReset")

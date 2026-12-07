@@ -1271,9 +1271,15 @@ export function useKeyboardHandoff(
     );
 
     const errorSub = addRecordingErrorListener(({ message }) => {
-      begin();
-      console.error('[keyboard-handoff] onRecordingError:', message);
-      setKeyboardStatus('error', message);
+      if (__DEV__) {
+        console.warn('[keyboard-handoff] onRecordingError:', message);
+      }
+      // Native already stamped the structured error status/detail and posted Darwin;
+      // only clean up JS session state and any pending agent job here.
+      const activeJobId = readActiveJobId();
+      if (activeJobId && readKeyboardAgentJob(activeJobId)) {
+        clearKeyboardAgentJob();
+      }
       cleanup({ resetStatus: false });
     });
 
