@@ -2040,7 +2040,9 @@
         "requestFailed": "تعذرت دعوة {{email}}. تحقق من اتصالك وحاول مرة أخرى.",
         "refused": "تعذرت دعوة {{email}}: {{reason}}"
       },
-      "sending": "جارٍ الدعوة…"
+      "sending": "جارٍ الدعوة…",
+      "memberCost": "إذا تم القبول: +{{members}} في الفاتورة · التكلفة التقديرية التناسبية {{amount}}.",
+      "memberCostUnpriced": "إذا تم القبول: +{{members}} في الفاتورة."
     },
     "join": {
       "title": "انضم إلى فريقك",
@@ -5467,7 +5469,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "مخصص",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "اتصل بالمبيعات",
           "upgradeCta": "الترقية إلى Enterprise",
           "askOwner": "اطلب من {{name}} ترقية مساحة العمل الخاصة بك."
@@ -6275,32 +6278,41 @@
           "includes": "كل ما في Free، بالإضافة إلى",
           "features": {
             "unlimitedCloud": "إملاء سحابي غير محدود",
-            "meetingHours": "20 ساعة من الاجتماعات السحابية شهريًا",
-            "syncDevices": "مزامنة عبر الأجهزة",
-            "publicLinks": "روابط عامة للملاحظات",
-            "apiMcp": "وصول شخصي إلى API وMCP",
-            "mobileApp": "تطبيق الجوال"
+            "meetingHours": "20 ساعة من تفريغ الاجتماعات السحابي شهريًا",
+            "connectors": "موصلات لـ Gmail وSlack وLinear وGitHub",
+            "apiMcp": "API شخصية وMCP وواجهة CLI عن بُعد",
+            "emailSupport": "دعم عبر البريد الإلكتروني"
           }
         },
         "business": {
           "includes": "كل ما في Pro، بالإضافة إلى",
           "features": {
             "unlimitedMeetings": "تفريغ سحابي غير محدود للاجتماعات",
-            "workspaceRoles": "أدوار مساحة العمل وأعضاؤها",
-            "assistantMode": "وضع المساعد",
-            "chatOverData": "الدردشة حول بياناتك",
+            "salesforce": "التكامل مع Salesforce",
+            "workspaceApi": "وصول إلى API مساحة العمل",
+            "sharedDictionary": "قاموس ومقتطفات مشتركة",
+            "groupsPolicies": "المجموعات وسياسات مساحة العمل",
+            "hipaaBaa": "HIPAA مع اتفاقية BAA موقّعة لمساحة عملك",
             "prioritySupport": "دعم ذو أولوية"
           }
         },
         "enterprise": {
           "includes": "كل ما في Business، بالإضافة إلى",
           "features": {
-            "managedCredits": "أرصدة API مُدارة",
-            "ssoCompliance": "SSO والامتثال",
-            "adminControls": "عناصر تحكم وسياسات المسؤول",
-            "dedicatedSupport": "دعم مخصص"
+            "ssoScim": "SSO وتوفير المستخدمين عبر SCIM",
+            "auditMdm": "سجلات التدقيق والنشر المُدار (MDM)",
+            "orgHipaa": "HIPAA على مستوى المؤسسة مع اتفاقية BAA موقّعة",
+            "adminControls": "عناصر تحكم المسؤول في المشاركة والوصول إلى API",
+            "modelControls": "التحكم في النماذج، بما في ذلك المحلية فقط",
+            "hostedModels": "نماذج مستضافة على Azure أو Bedrock أو Vertex",
+            "retention": "الاحتفاظ والحذف التلقائي على مستوى المؤسسة",
+            "analyticsSupport": "تحليلات الاستخدام ودعم مخصص",
+            "freeAdminSeats": "مقاعد مجانية لمسؤولي تقنية المعلومات"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / عضو / شهر",
+        "pricePerMemberYearly": "{{price}} / عضو / شهر، تُدفع سنويًا",
+        "forWorkspace": "لـ {{workspace}}: {{amount}} شهريًا"
       },
       "personal": {
         "blocks": {
@@ -6556,6 +6568,69 @@
           "paidSeat": "مقعد مدفوع",
           "noPaidSeat": "لا يوجد مقعد مدفوع"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "إملاء محلي، مجاني دائمًا",
+          "pro": "إملاء سحابي غير محدود",
+          "business": "تفريغ غير محدود للاجتماعات",
+          "enterprise": "SSO وأدوات تحكم للمسؤولين"
+        },
+        "everyone": "كل من في {{workspace}} لديه {{plan}}.",
+        "everyoneJustYou": "كل من في {{workspace}} لديه {{plan}}. حاليًا أنت فقط.",
+        "yourPlan": {
+          "own": "لديك {{plan}} من خلال خطتك الخاصة.",
+          "workspace": "لديك {{plan}} من خلال {{workspace}}."
+        },
+        "billedToYou": "تُحتسب الفاتورة عليك",
+        "billedByAppStore": "تُحتسب الفاتورة عليك عبر App Store",
+        "billedByPlayStore": "تُحتسب الفاتورة عليك عبر Google Play",
+        "billedByStore": "تُحتسب الفاتورة عليك عبر متجر تطبيقات هاتفك",
+        "perMonth": "{{amount}} شهريًا",
+        "perYear": "{{amount}} سنويًا",
+        "memberCount_zero": "{{count}} عضو",
+        "memberCount_one": "عضو واحد ({{count}})",
+        "memberCount_two": "عضوان ({{count}})",
+        "memberCount_few": "{{count}} أعضاء",
+        "memberCount_many": "{{count}} عضوًا",
+        "memberCount_other": "{{count}} عضو",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "يتجدد في {{date}}",
+        "managedBy": "يدير {{owner}} فواتير {{workspace}}.",
+        "actions": {
+          "upgrade": "ترقية",
+          "askOwner": "اطلب من {{owner}}",
+          "changePlan": "تغيير الخطة"
+        },
+        "banners": {
+          "weeklyLimitBody": "تُحتسب كلمات كل يوم لمدة 7 أيام فقط. قم بالترقية الآن للإملاء السحابي غير المحدود.",
+          "weeklyLimitAskBody": "{{workspace}} على خطة {{plan}}. بالترقية يحصل الجميع على إملاء سحابي غير محدود.",
+          "paymentFailedBody": "حدّث الدفع ليحتفظ الجميع في {{workspace}} بخطة {{plan}}.",
+          "memberPaymentFailedTitle": "لم يكتمل الدفع لـ {{workspace}}",
+          "memberPaymentFailedBody": "يحتفظ الجميع بخطة {{plan}} أثناء إعادة محاولة الدفع.",
+          "endingBody": "بعد ذلك ينتقل الجميع في {{workspace}} إلى الخطة المجانية."
+        },
+        "ask": {
+          "subject": "هل يمكن ترقية {{workspace}}؟",
+          "body": "مرحبًا {{owner}}،\n\nهل يمكنك ترقية {{workspace}} في OpenWhispr؟ سيحصل الجميع على إملاء سحابي غير محدود. يمكنك ذلك من الإعدادات، ضمن الخطة والفواتير.",
+          "failed": "تعذر فتح تطبيق البريد. راسل {{email}} لتطلب ذلك."
+        },
+        "errors": {
+          "subscriptionActive": "لدى مساحة العمل هذه خطة بالفعل. غيّرها من الخطة والفواتير."
+        }
+      },
+      "changePlan": {
+        "title": "تغيير خطة {{workspace}}",
+        "description": "ينتقل الجميع في مساحة العمل معًا.",
+        "current": "خطتك الحالية",
+        "newBill": "{{plan}}، {{members}}",
+        "prorated": "تناسبيًا عن بقية هذه الفترة",
+        "credit": "رصيد عن بقية هذه الفترة",
+        "note": "يُضاف إلى الفاتورة التالية في {{date}}.",
+        "noteUndated": "يُضاف إلى الفاتورة التالية.",
+        "confirm": "التبديل إلى {{plan}}",
+        "done": "أصبحت {{workspace}} على خطة {{plan}}.",
+        "previewFailed": "تعذر تحميل السعر الجديد."
       }
     }
   },
@@ -6726,11 +6801,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}، 12 شهرًا بسعر {{price}}",
-      "dueToday": "المستحق اليوم"
+      "dueToday": "المستحق اليوم",
+      "fullYearMembers": "{{plan}}، {{members}}، 12 شهرًا بسعر {{price}}",
+      "monthMembers": "{{plan}}، {{members}} بسعر {{price}} شهريًا"
     },
     "renewsYearly": "يتجدد سنويًا. يمكنك الإلغاء في أي وقت. ستُفتح صفحة الدفع في متصفحك.",
     "renewsMonthly": "يتجدد شهريًا. يمكنك الإلغاء في أي وقت. ستُفتح صفحة الدفع في متصفحك.",
-    "businessNote": "تتم محاسبة Business لكل مقعد في مساحة العمل. ستقوم بإعداده في {{section}}."
+    "businessNote": "تتم محاسبة Business لكل مقعد في مساحة العمل. ستقوم بإعداده في {{section}}.",
+    "workspace": {
+      "title": "ترقية {{workspace}}",
+      "justYou": "يحصل كل من في {{workspace}} على الخطة. حاليًا أنت فقط.",
+      "everyone": "يحصل كل من في {{workspace}} على الخطة: {{members}}.",
+      "askDescription": "لا يمكن ترقية {{workspace}} إلا للمالكين والمسؤولين. بالترقية يحصل الجميع على إملاء سحابي غير محدود."
+    }
   },
   "windowControls": {
     "minimize": "تصغير",

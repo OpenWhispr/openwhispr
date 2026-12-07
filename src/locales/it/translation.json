@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}, 12 mesi a {{price}}",
-      "dueToday": "Da pagare oggi"
+      "dueToday": "Da pagare oggi",
+      "fullYearMembers": "{{plan}}, {{members}}, 12 mesi a {{price}}",
+      "monthMembers": "{{plan}}, {{members}} a {{price}} al mese"
     },
     "renewsYearly": "Si rinnova ogni anno. Puoi annullare in qualsiasi momento. Il pagamento si apre nel browser.",
     "renewsMonthly": "Si rinnova ogni mese. Puoi annullare in qualsiasi momento. Il pagamento si apre nel browser.",
-    "businessNote": "Business si paga per utente nella tua area di lavoro. Lo configurerai in {{section}}."
+    "businessNote": "Business si paga per utente nella tua area di lavoro. Lo configurerai in {{section}}.",
+    "workspace": {
+      "title": "Upgrade di {{workspace}}",
+      "justYou": "Tutti in {{workspace}} ricevono il piano. Per ora ci sei solo tu.",
+      "everyone": "Tutti in {{workspace}} ricevono il piano: {{members}}.",
+      "askDescription": "Solo proprietari e amministratori possono fare l'upgrade di {{workspace}}. Con l'upgrade tutti hanno la dettatura cloud illimitata."
+    }
   },
   "windowControls": {
     "minimize": "Riduci a icona",
@@ -1799,7 +1807,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "Personalizzato",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "Contatta le vendite",
           "upgradeCta": "Passa a Enterprise",
           "askOwner": "Chiedi a {{name}} di eseguire l'upgrade del tuo spazio di lavoro."
@@ -3219,32 +3228,41 @@
           "includes": "Tutto di Free, più",
           "features": {
             "unlimitedCloud": "Dettatura cloud illimitata",
-            "meetingHours": "20 ore di riunioni cloud al mese",
-            "syncDevices": "Sincronizzazione tra dispositivi",
-            "publicLinks": "Link pubblici per le note",
-            "apiMcp": "Accesso personale ad API e MCP",
-            "mobileApp": "App mobile"
+            "meetingHours": "20 ore di trascrizione cloud delle riunioni al mese",
+            "connectors": "Connettori per Gmail, Slack, Linear e GitHub",
+            "apiMcp": "API personale, MCP e CLI remota",
+            "emailSupport": "Supporto via email"
           }
         },
         "business": {
           "includes": "Tutto di Pro, più",
           "features": {
             "unlimitedMeetings": "Trascrizione cloud delle riunioni illimitata",
-            "workspaceRoles": "Ruoli e membri dell'area di lavoro",
-            "assistantMode": "Modalità assistente",
-            "chatOverData": "Chatta con i tuoi dati",
+            "salesforce": "Integrazione con Salesforce",
+            "workspaceApi": "Accesso all'API dell'area di lavoro",
+            "sharedDictionary": "Dizionario e snippet condivisi",
+            "groupsPolicies": "Gruppi e criteri dell'area di lavoro",
+            "hipaaBaa": "HIPAA con BAA firmato per la tua area di lavoro",
             "prioritySupport": "Supporto prioritario"
           }
         },
         "enterprise": {
           "includes": "Tutto di Business, più",
           "features": {
-            "managedCredits": "Crediti API gestiti",
-            "ssoCompliance": "SSO e conformità",
-            "adminControls": "Controlli e criteri di amministrazione",
-            "dedicatedSupport": "Supporto dedicato"
+            "ssoScim": "SSO e provisioning SCIM",
+            "auditMdm": "Log di audit e distribuzione gestita (MDM)",
+            "orgHipaa": "HIPAA per tutta l'organizzazione con BAA firmato",
+            "adminControls": "Controlli di amministrazione per condivisione e accesso API",
+            "modelControls": "Controllo dei modelli, anche solo locali",
+            "hostedModels": "Modelli ospitati su Azure, Bedrock o Vertex",
+            "retention": "Conservazione ed eliminazione automatica per tutta l'organizzazione",
+            "analyticsSupport": "Statistiche di utilizzo e supporto dedicato",
+            "freeAdminSeats": "Postazioni gratuite per gli amministratori IT"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / membro / mese",
+        "pricePerMemberYearly": "{{price}} / membro / mese, fatturazione annuale",
+        "forWorkspace": "Per {{workspace}}: {{amount}} al mese"
       },
       "personal": {
         "blocks": {
@@ -3484,6 +3502,66 @@
           "paidSeat": "Posto a pagamento",
           "noPaidSeat": "Nessun posto a pagamento"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "Dettatura locale, gratis per sempre",
+          "pro": "Dettatura cloud illimitata",
+          "business": "Trascrizione delle riunioni illimitata",
+          "enterprise": "SSO e controlli di amministrazione"
+        },
+        "everyone": "Tutti in {{workspace}} hanno {{plan}}.",
+        "everyoneJustYou": "Tutti in {{workspace}} hanno {{plan}}. Per ora ci sei solo tu.",
+        "yourPlan": {
+          "own": "Hai {{plan}} con il tuo piano personale.",
+          "workspace": "Hai {{plan}} tramite {{workspace}}."
+        },
+        "billedToYou": "Addebitato a te",
+        "billedByAppStore": "Addebitato a te tramite l'App Store",
+        "billedByPlayStore": "Addebitato a te tramite Google Play",
+        "billedByStore": "Addebitato a te tramite lo store di app del telefono",
+        "perMonth": "{{amount}} al mese",
+        "perYear": "{{amount}} all'anno",
+        "memberCount_one": "{{count}} membro",
+        "memberCount_many": "{{count}} di membri",
+        "memberCount_other": "{{count}} membri",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "si rinnova il {{date}}",
+        "managedBy": "{{owner}} gestisce la fatturazione di {{workspace}}.",
+        "actions": {
+          "upgrade": "Upgrade",
+          "askOwner": "Chiedi a {{owner}}",
+          "changePlan": "Cambia piano"
+        },
+        "banners": {
+          "weeklyLimitBody": "Le parole di ogni giorno contano solo per 7 giorni. Passa a un piano a pagamento per la dettatura cloud illimitata.",
+          "weeklyLimitAskBody": "{{workspace}} è sul piano {{plan}}. Con un upgrade, tutti avrebbero la dettatura cloud illimitata.",
+          "paymentFailedBody": "Aggiorna il pagamento per mantenere {{plan}} per tutti in {{workspace}}.",
+          "memberPaymentFailedTitle": "Il pagamento di {{workspace}} non è andato a buon fine",
+          "memberPaymentFailedBody": "Tutti mantengono {{plan}} mentre il pagamento viene ritentato.",
+          "endingBody": "Poi tutti in {{workspace}} passeranno a Free."
+        },
+        "ask": {
+          "subject": "Upgrade di {{workspace}}?",
+          "body": "Ciao {{owner}},\n\npotresti fare l'upgrade di {{workspace}} in OpenWhispr? Tutti avremmo la dettatura cloud illimitata. Si fa in Impostazioni, sotto Piano e fatturazione.",
+          "failed": "Impossibile aprire l'app di posta. Scrivi a {{email}} per chiederlo."
+        },
+        "errors": {
+          "subscriptionActive": "Quest'area di lavoro ha già un piano. Modificalo in Piano e fatturazione."
+        }
+      },
+      "changePlan": {
+        "title": "Cambia il piano di {{workspace}}",
+        "description": "Tutti nell'area di lavoro cambiano insieme.",
+        "current": "Il tuo piano attuale",
+        "newBill": "{{plan}}, {{members}}",
+        "prorated": "Proporzionale per il resto di questo periodo",
+        "credit": "Credito per il resto di questo periodo",
+        "note": "Va sulla prossima fattura, il {{date}}.",
+        "noteUndated": "Va sulla prossima fattura.",
+        "confirm": "Passa a {{plan}}",
+        "done": "{{workspace}} ora ha {{plan}}.",
+        "previewFailed": "Impossibile caricare il nuovo prezzo."
       }
     }
   },
@@ -6875,7 +6953,9 @@
         "requestFailed": "Impossibile invitare {{email}}. Controlla la connessione e riprova.",
         "refused": "Impossibile invitare {{email}}: {{reason}}"
       },
-      "sending": "Invito in corso…"
+      "sending": "Invito in corso…",
+      "memberCost": "Se accettano: +{{members}} in fattura · addebito proporzionale stimato di {{amount}}.",
+      "memberCostUnpriced": "Se accettano: +{{members}} in fattura."
     },
     "join": {
       "title": "Unisciti al tuo team",

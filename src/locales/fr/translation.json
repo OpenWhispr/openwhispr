@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}, 12 mois à {{price}}",
-      "dueToday": "À payer aujourd'hui"
+      "dueToday": "À payer aujourd'hui",
+      "fullYearMembers": "{{plan}}, {{members}}, 12 mois à {{price}}",
+      "monthMembers": "{{plan}}, {{members}} à {{price}} par mois"
     },
     "renewsYearly": "Renouvellement annuel. Résiliable à tout moment. Le paiement s'ouvre dans votre navigateur.",
     "renewsMonthly": "Renouvellement mensuel. Résiliable à tout moment. Le paiement s'ouvre dans votre navigateur.",
-    "businessNote": "Business est facturé par utilisateur pour votre espace de travail. Vous le configurerez dans {{section}}."
+    "businessNote": "Business est facturé par utilisateur pour votre espace de travail. Vous le configurerez dans {{section}}.",
+    "workspace": {
+      "title": "Mettre {{workspace}} à niveau",
+      "justYou": "Tout le monde dans {{workspace}} profite du forfait. Pour l’instant, il n’y a que vous.",
+      "everyone": "Tout le monde dans {{workspace}} profite du forfait : {{members}}.",
+      "askDescription": "Seuls les propriétaires et administrateurs peuvent mettre {{workspace}} à niveau. Une mise à niveau donne à tout le monde la dictée cloud illimitée."
+    }
   },
   "windowControls": {
     "minimize": "Réduire",
@@ -2540,7 +2548,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "Sur devis",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "Contacter les ventes",
           "upgradeCta": "Passer à Enterprise",
           "askOwner": "Demandez à {{name}} de mettre à niveau votre espace de travail."
@@ -3319,32 +3328,41 @@
           "includes": "Tout ce que propose Free, plus",
           "features": {
             "unlimitedCloud": "Dictée cloud illimitée",
-            "meetingHours": "20 heures de réunions cloud par mois",
-            "syncDevices": "Synchronisation entre appareils",
-            "publicLinks": "Liens publics pour les notes",
-            "apiMcp": "Accès personnel à l'API et au MCP",
-            "mobileApp": "Application mobile"
+            "meetingHours": "20 heures de transcription cloud des réunions par mois",
+            "connectors": "Connecteurs pour Gmail, Slack, Linear et GitHub",
+            "apiMcp": "API personnelle, MCP et CLI à distance",
+            "emailSupport": "Support par e-mail"
           }
         },
         "business": {
           "includes": "Tout ce que propose Pro, plus",
           "features": {
             "unlimitedMeetings": "Transcription cloud des réunions illimitée",
-            "workspaceRoles": "Rôles et membres de l'espace de travail",
-            "assistantMode": "Mode assistant",
-            "chatOverData": "Discutez avec vos données",
+            "salesforce": "Intégration Salesforce",
+            "workspaceApi": "Accès à l'API de l'espace de travail",
+            "sharedDictionary": "Dictionnaire et extraits partagés",
+            "groupsPolicies": "Groupes et règles de l'espace de travail",
+            "hipaaBaa": "HIPAA avec un BAA signé pour votre espace de travail",
             "prioritySupport": "Support prioritaire"
           }
         },
         "enterprise": {
           "includes": "Tout ce que propose Business, plus",
           "features": {
-            "managedCredits": "Crédits API gérés",
-            "ssoCompliance": "SSO et conformité",
-            "adminControls": "Contrôles et règles d'administration",
-            "dedicatedSupport": "Support dédié"
+            "ssoScim": "SSO et provisionnement SCIM",
+            "auditMdm": "Journaux d'audit et déploiement géré (MDM)",
+            "orgHipaa": "HIPAA pour toute l'organisation avec un BAA signé",
+            "adminControls": "Contrôles d'administration du partage et de l'accès à l'API",
+            "modelControls": "Contrôle des modèles, y compris en local uniquement",
+            "hostedModels": "Modèles hébergés sur Azure, Bedrock ou Vertex",
+            "retention": "Conservation et suppression automatique pour toute l'organisation",
+            "analyticsSupport": "Statistiques d'utilisation et support dédié",
+            "freeAdminSeats": "Places gratuites pour les administrateurs informatiques"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / membre / mois",
+        "pricePerMemberYearly": "{{price}} / membre / mois, facturation annuelle",
+        "forWorkspace": "Pour {{workspace}} : {{amount}} par mois"
       },
       "personal": {
         "blocks": {
@@ -3584,6 +3602,66 @@
           "paidSeat": "Siège payant",
           "noPaidSeat": "Aucun siège payant"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "Dictée locale, gratuite pour toujours",
+          "pro": "Dictée cloud illimitée",
+          "business": "Transcription de réunions illimitée",
+          "enterprise": "SSO et contrôles d’administration"
+        },
+        "everyone": "Tout le monde dans {{workspace}} a {{plan}}.",
+        "everyoneJustYou": "Tout le monde dans {{workspace}} a {{plan}}. Pour l’instant, il n’y a que vous.",
+        "yourPlan": {
+          "own": "Vous avez {{plan}} avec votre propre forfait.",
+          "workspace": "Vous avez {{plan}} grâce à {{workspace}}."
+        },
+        "billedToYou": "Facturé à votre nom",
+        "billedByAppStore": "Facturé à votre nom via l’App Store",
+        "billedByPlayStore": "Facturé à votre nom via Google Play",
+        "billedByStore": "Facturé à votre nom via la boutique d’applications de votre téléphone",
+        "perMonth": "{{amount}} par mois",
+        "perYear": "{{amount}} par an",
+        "memberCount_one": "{{count}} membre",
+        "memberCount_many": "{{count}} de membres",
+        "memberCount_other": "{{count}} membres",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "renouvellement le {{date}}",
+        "managedBy": "{{owner}} gère la facturation de {{workspace}}.",
+        "actions": {
+          "upgrade": "Mettre à niveau",
+          "askOwner": "Demander à {{owner}}",
+          "changePlan": "Changer de forfait"
+        },
+        "banners": {
+          "weeklyLimitBody": "Les mots de chaque jour ne comptent que 7 jours. Passez à un forfait payant pour une dictée cloud illimitée dès maintenant.",
+          "weeklyLimitAskBody": "{{workspace}} est sur l’offre {{plan}}. Une mise à niveau donnerait à tout le monde la dictée cloud illimitée.",
+          "paymentFailedBody": "Mettez à jour le paiement pour que tout le monde dans {{workspace}} garde {{plan}}.",
+          "memberPaymentFailedTitle": "Le paiement de {{workspace}} n’a pas abouti",
+          "memberPaymentFailedBody": "Tout le monde garde {{plan}} pendant les nouvelles tentatives de paiement.",
+          "endingBody": "Tout le monde dans {{workspace}} passera alors à Gratuit."
+        },
+        "ask": {
+          "subject": "Mettre {{workspace}} à niveau ?",
+          "body": "Bonjour {{owner}},\n\nPourriez-vous mettre {{workspace}} à niveau dans OpenWhispr ? Tout le monde y aurait la dictée cloud illimitée. Cela se fait dans les Réglages, sous Forfait & facturation.",
+          "failed": "Impossible d’ouvrir votre application de messagerie. Écrivez à {{email}} pour le demander."
+        },
+        "errors": {
+          "subscriptionActive": "Cet espace de travail a déjà un forfait. Modifiez-le dans Forfait & facturation."
+        }
+      },
+      "changePlan": {
+        "title": "Changer le forfait de {{workspace}}",
+        "description": "Tout l’espace de travail change en même temps.",
+        "current": "Votre forfait actuel",
+        "newBill": "{{plan}}, {{members}}",
+        "prorated": "Au prorata pour le reste de cette période",
+        "credit": "Crédit pour le reste de cette période",
+        "note": "Imputé sur la prochaine facture, le {{date}}.",
+        "noteUndated": "Imputé sur la prochaine facture.",
+        "confirm": "Passer à {{plan}}",
+        "done": "{{workspace}} est maintenant sur {{plan}}.",
+        "previewFailed": "Impossible de charger le nouveau prix."
       }
     }
   },
@@ -4067,7 +4145,9 @@
         "requestFailed": "Impossible d'inviter {{email}}. Vérifiez votre connexion et réessayez.",
         "refused": "Impossible d'inviter {{email}} : {{reason}}"
       },
-      "sending": "Invitation…"
+      "sending": "Invitation…",
+      "memberCost": "En cas d’acceptation : +{{members}} sur la facture · facturation au prorata estimée à {{amount}}.",
+      "memberCostUnpriced": "En cas d’acceptation : +{{members}} sur la facture."
     },
     "join": {
       "title": "Rejoignez votre équipe",

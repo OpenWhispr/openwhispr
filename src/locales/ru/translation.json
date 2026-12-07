@@ -166,11 +166,19 @@
     },
     "summary": {
       "fullYear": "{{plan}}, 12 месяцев по {{price}}",
-      "dueToday": "К оплате сегодня"
+      "dueToday": "К оплате сегодня",
+      "fullYearMembers": "{{plan}}, {{members}}, 12 месяцев по {{price}}",
+      "monthMembers": "{{plan}}, {{members}} по {{price}} в месяц"
     },
     "renewsYearly": "Продлевается ежегодно. Отменить можно в любой момент. Оплата откроется в браузере.",
     "renewsMonthly": "Продлевается ежемесячно. Отменить можно в любой момент. Оплата откроется в браузере.",
-    "businessNote": "Business оплачивается за каждое место в рабочем пространстве. Настроить его можно в разделе «{{section}}»."
+    "businessNote": "Business оплачивается за каждое место в рабочем пространстве. Настроить его можно в разделе «{{section}}».",
+    "workspace": {
+      "title": "Улучшить тариф {{workspace}}",
+      "justYou": "Тариф получат все в {{workspace}}. Пока это только вы.",
+      "everyone": "Тариф получат все в {{workspace}}: {{members}}.",
+      "askDescription": "Улучшить тариф {{workspace}} могут только владельцы и администраторы. Тогда у всех будет безлимитная облачная диктовка."
+    }
   },
   "windowControls": {
     "minimize": "Свернуть",
@@ -1799,7 +1807,8 @@
         },
         "enterprise": {
           "name": "Enterprise",
-          "price": "Индивидуально",
+          "monthlyPrice": "$24",
+          "annualEquivalent": "$20",
           "cta": "Связаться с отделом продаж",
           "upgradeCta": "Перейти на Enterprise",
           "askOwner": "Попросите {{name}} обновить план вашего рабочего пространства."
@@ -3308,32 +3317,41 @@
           "includes": "Всё из Free, а также",
           "features": {
             "unlimitedCloud": "Безлимитная облачная диктовка",
-            "meetingHours": "20 часов облачных встреч в месяц",
-            "syncDevices": "Синхронизация между устройствами",
-            "publicLinks": "Публичные ссылки на заметки",
-            "apiMcp": "Персональный доступ к API и MCP",
-            "mobileApp": "Мобильное приложение"
+            "meetingHours": "20 часов облачной транскрипции встреч в месяц",
+            "connectors": "Коннекторы для Gmail, Slack, Linear и GitHub",
+            "apiMcp": "Персональный API, MCP и удалённый CLI",
+            "emailSupport": "Поддержка по электронной почте"
           }
         },
         "business": {
           "includes": "Всё из Pro, а также",
           "features": {
             "unlimitedMeetings": "Безлимитная облачная транскрипция встреч",
-            "workspaceRoles": "Роли и участники рабочего пространства",
-            "assistantMode": "Режим помощника",
-            "chatOverData": "Чат с вашими данными",
+            "salesforce": "Интеграция с Salesforce",
+            "workspaceApi": "Доступ к API рабочего пространства",
+            "sharedDictionary": "Общий словарь и сниппеты",
+            "groupsPolicies": "Группы и политики рабочего пространства",
+            "hipaaBaa": "HIPAA с подписанным BAA для вашего рабочего пространства",
             "prioritySupport": "Приоритетная поддержка"
           }
         },
         "enterprise": {
           "includes": "Всё из Business, а также",
           "features": {
-            "managedCredits": "Управляемые кредиты API",
-            "ssoCompliance": "SSO и соответствие требованиям",
-            "adminControls": "Административный контроль и политики",
-            "dedicatedSupport": "Выделенная поддержка"
+            "ssoScim": "SSO и подготовка пользователей через SCIM",
+            "auditMdm": "Журналы аудита и управляемое развёртывание (MDM)",
+            "orgHipaa": "HIPAA для всей организации с подписанным BAA",
+            "adminControls": "Административный контроль общего доступа и доступа к API",
+            "modelControls": "Управление моделями, включая только локальные",
+            "hostedModels": "Размещённые модели в Azure, Bedrock или Vertex",
+            "retention": "Хранение и автоудаление данных для всей организации",
+            "analyticsSupport": "Аналитика использования и выделенная поддержка",
+            "freeAdminSeats": "Бесплатные места для ИТ-администраторов"
           }
-        }
+        },
+        "pricePerMember": "{{price}} / участник / месяц",
+        "pricePerMemberYearly": "{{price}} / участник / месяц при оплате за год",
+        "forWorkspace": "Для {{workspace}}: {{amount}} в месяц"
       },
       "personal": {
         "blocks": {
@@ -3581,6 +3599,67 @@
           "paidSeat": "Оплачиваемое место",
           "noPaidSeat": "Нет оплачиваемого места"
         }
+      },
+      "workspacePlan": {
+        "tags": {
+          "free": "Локальная диктовка, бесплатно навсегда",
+          "pro": "Безлимитная облачная диктовка",
+          "business": "Безлимитная расшифровка встреч",
+          "enterprise": "SSO и управление для администраторов"
+        },
+        "everyone": "У всех в {{workspace}} тариф {{plan}}.",
+        "everyoneJustYou": "У всех в {{workspace}} тариф {{plan}}. Пока это только вы.",
+        "yourPlan": {
+          "own": "У вас {{plan}} по вашему собственному тарифу.",
+          "workspace": "У вас {{plan}} через {{workspace}}."
+        },
+        "billedToYou": "Оплачиваете вы",
+        "billedByAppStore": "Оплачиваете вы через App Store",
+        "billedByPlayStore": "Оплачиваете вы через Google Play",
+        "billedByStore": "Оплачиваете вы через магазин приложений на телефоне",
+        "perMonth": "{{amount}} в месяц",
+        "perYear": "{{amount}} в год",
+        "memberCount_one": "{{count}} участник",
+        "memberCount_few": "{{count}} участника",
+        "memberCount_many": "{{count}} участников",
+        "memberCount_other": "{{count}} участника",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "продление {{date}}",
+        "managedBy": "Оплатой {{workspace}} управляет {{owner}}.",
+        "actions": {
+          "upgrade": "Улучшить тариф",
+          "askOwner": "Попросить {{owner}}",
+          "changePlan": "Сменить тариф"
+        },
+        "banners": {
+          "weeklyLimitBody": "Слова каждого дня учитываются только 7 дней. Перейдите на платный тариф, чтобы диктовать в облаке без ограничений.",
+          "weeklyLimitAskBody": "У {{workspace}} тариф {{plan}}. Если улучшить тариф, у всех будет безлимитная облачная диктовка.",
+          "paymentFailedBody": "Обновите оплату, чтобы у всех в {{workspace}} остался тариф {{plan}}.",
+          "memberPaymentFailedTitle": "Оплата {{workspace}} не прошла",
+          "memberPaymentFailedBody": "Пока платёж повторяется, у всех остаётся тариф {{plan}}.",
+          "endingBody": "После этого все в {{workspace}} перейдут на Бесплатный тариф."
+        },
+        "ask": {
+          "subject": "Улучшить тариф {{workspace}}?",
+          "body": "Здравствуйте, {{owner}}!\n\nНе могли бы вы улучшить тариф {{workspace}} в OpenWhispr? Тогда у всех будет безлимитная облачная диктовка. Это делается в настройках, в разделе «Тариф и оплата».",
+          "failed": "Не удалось открыть почтовое приложение. Напишите на {{email}}, чтобы попросить."
+        },
+        "errors": {
+          "subscriptionActive": "У этого рабочего пространства уже есть тариф. Измените его в разделе «Тариф и оплата»."
+        }
+      },
+      "changePlan": {
+        "title": "Смена тарифа {{workspace}}",
+        "description": "Тариф меняется сразу для всех в рабочем пространстве.",
+        "current": "Ваш текущий тариф",
+        "newBill": "{{plan}}, {{members}}",
+        "prorated": "Пропорционально за остаток периода",
+        "credit": "Возврат за остаток периода",
+        "note": "Сумма войдёт в следующий счёт {{date}}.",
+        "noteUndated": "Сумма войдёт в следующий счёт.",
+        "confirm": "Перейти на {{plan}}",
+        "done": "У {{workspace}} теперь тариф {{plan}}.",
+        "previewFailed": "Не удалось загрузить новую цену."
       }
     }
   },
@@ -7075,7 +7154,9 @@
         "requestFailed": "Не удалось пригласить {{email}}. Проверьте соединение и попробуйте снова.",
         "refused": "Не удалось пригласить {{email}}: {{reason}}"
       },
-      "sending": "Приглашаем…"
+      "sending": "Приглашаем…",
+      "memberCost": "После принятия приглашений: +{{members}} в счёте · ориентировочная пропорциональная сумма {{amount}}.",
+      "memberCostUnpriced": "После принятия приглашений: +{{members}} в счёте."
     },
     "join": {
       "title": "Присоединяйтесь к команде",
