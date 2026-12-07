@@ -85,6 +85,8 @@ test("Cohere Transcribe 2 Nano registry entry is configured for local ONNX with 
   assert.equal(model.modelType, "cohere-transcribe-v2");
   assert.equal(model.runtime, "offline");
   assert.equal(model.minAppVersion, "1.12.4");
+  assert.equal(model.recommended, true);
+  assert.equal(registryData.parakeetModels["cohere-transcribe-03-2026"].recommended, undefined);
   assert.equal(getModelType("cohere-transcribe-2.0-nano"), "cohere-transcribe-v2");
   assert.equal(isCohereModelType("cohere-transcribe-v2"), true);
   assert.equal(isCohereModelType("cohere-transcribe"), true);

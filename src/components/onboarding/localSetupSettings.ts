@@ -70,7 +70,7 @@ function writeDictation(row: LocalSetupRow): void {
     s.setLocalTranscriptionProvider("whisper");
     s.setWhisperModel(row.modelId);
   } else if (row.providerIcon === "cohere") {
-    // Only reachable as an organisation-required model; Cohere has its own engine slot.
+    // Cohere models run on their own engine slot.
     s.setLocalTranscriptionProvider("cohere");
     s.setCohereModel(row.modelId);
   } else {
