@@ -361,6 +361,65 @@ test("a failed import that can't be restored deletes its claimed plaintext", asy
   }
 });
 
+test("the Windows ACL check drops an inherited PSModulePath and logs why it failed", async (t) => {
+  const childProcess = require("node:child_process");
+  const debugLogger = require("../../src/helpers/debugLogger");
+  const bootstrapPath = require.resolve("../../src/helpers/enterpriseAudioBootstrap");
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  const originalExecFile = childProcess.execFile;
+  const originalModulePath = process.env.PSModulePath;
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "ow-audio-bootstrap-"));
+  const source = path.join(directory, "enterprise-audio-bootstrap.json");
+  const calls = [];
+  const warn = t.mock.method(debugLogger, "warn", () => {});
+  try {
+    await fs.writeFile(source, "{}", { mode: 0o600 });
+    // A PowerShell 7 parent puts its own module folders first.
+    process.env.PSModulePath = "C:\\Program Files\\PowerShell\\Modules";
+    Object.defineProperty(process, "platform", { value: "win32" });
+    childProcess.execFile = (command, args, options, callback) => {
+      calls.push({ command, options });
+      callback(
+        Object.assign(new Error("Command failed"), {
+          code: 1,
+          stderr: "Get-Acl : the module could not be loaded\r\n",
+        })
+      );
+    };
+    delete require.cache[bootstrapPath];
+    const { importEnterpriseAudioBootstrap: importWithMockedShell } = require(bootstrapPath);
+    await assert.rejects(
+      importWithMockedShell({
+        directory,
+        accountId: "account-a",
+        workspaceId: "workspace-a",
+        allowedSlots: [],
+        credentials: { saveMany: async () => assert.fail("must not import") },
+      }),
+      { code: "BOOTSTRAP_NOT_PROTECTED" }
+    );
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].command, "powershell.exe");
+    assert.equal(calls[0].options.env.OW_BOOTSTRAP_PATH, source);
+    assert.deepEqual(
+      Object.keys(calls[0].options.env).filter((key) => key.toUpperCase() === "PSMODULEPATH"),
+      []
+    );
+    assert.equal(warn.mock.callCount(), 1);
+    assert.deepEqual(warn.mock.calls[0].arguments.slice(1), [
+      { code: 1, stderr: "Get-Acl : the module could not be loaded" },
+    ]);
+    assert.deepEqual(await fs.readdir(directory), ["enterprise-audio-bootstrap.json"]);
+  } finally {
+    childProcess.execFile = originalExecFile;
+    Object.defineProperty(process, "platform", originalPlatform);
+    if (originalModulePath === undefined) delete process.env.PSModulePath;
+    else process.env.PSModulePath = originalModulePath;
+    delete require.cache[bootstrapPath];
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("enterprise audio deep links carry references only and never credentials or arbitrary endpoints", () => {
   const url =
     "openwhispr://enterprise-audio-test?workspaceId=11111111-2222-4333-8444-555555555555&provider=openai-compatible";

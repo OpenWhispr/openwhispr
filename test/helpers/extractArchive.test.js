@@ -155,12 +155,18 @@ test("extractArchive falls back to JS tar when system tar rejects a tar.gz archi
 test("extractArchive falls back to PowerShell when Windows tar rejects a zip archive", async () => {
   const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
   const originalExecFile = cp.execFile;
+  const originalModulePath = process.env.PSModulePath;
   const execCalls = [];
+  const execEnvs = [];
   const systemTarCalls = [];
 
   Object.defineProperty(process, "platform", { value: "win32" });
-  cp.execFile = (command, args, callback) => {
+  // A PowerShell 7 parent puts its own module folders first.
+  process.env.PSModulePath = "C:\\Program Files\\PowerShell\\Modules";
+  cp.execFile = (command, args, ...rest) => {
+    const callback = rest.pop();
     execCalls.push({ command, args });
+    execEnvs.push(rest[0]?.env);
     callback(null);
   };
 
@@ -186,8 +192,15 @@ test("extractArchive falls back to PowerShell when Windows tar rejects a zip arc
         ],
       },
     ]);
+    assert.ok(execEnvs[0], "Windows PowerShell must get an explicit environment");
+    assert.deepEqual(
+      Object.keys(execEnvs[0]).filter((key) => key.toUpperCase() === "PSMODULEPATH"),
+      []
+    );
   } finally {
     cp.execFile = originalExecFile;
+    if (originalModulePath === undefined) delete process.env.PSModulePath;
+    else process.env.PSModulePath = originalModulePath;
     Object.defineProperty(process, "platform", originalPlatform);
     delete require.cache[downloadUtilsPath];
   }
@@ -199,9 +212,9 @@ test("extractArchive PowerShell fallback quotes apostrophe paths safely", async 
   const execCalls = [];
 
   Object.defineProperty(process, "platform", { value: "win32" });
-  cp.execFile = (command, args, callback) => {
+  cp.execFile = (command, args, ...rest) => {
     execCalls.push({ command, args });
-    callback(null);
+    rest.pop()(null);
   };
 
   const archivePath = "C:\\Users\\O'Brien\\cache\\binary.zip";
