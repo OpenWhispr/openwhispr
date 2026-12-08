@@ -6,6 +6,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { BackgroundUploader } from '../../../../modules/background-uploader/src';
 import { transcribeWithProvider } from '@/services/providers/ProviderExecution';
+import { resolveMobileProviderRoute } from '@/lib/inferenceRouting';
 import { TranscriptionService } from '../TranscriptionService';
 import type { TranscriptionRequest } from '../../../types';
 
@@ -46,9 +47,10 @@ jest.mock('../../../../modules/app-group-storage/src', () => ({
 const PERSONAL = ['Piha', 'Biscuit'];
 const WORKSPACE = Array.from({ length: 300 }, (_, i) => `ws${String(i).padStart(8, '0')}`);
 
+let mockPersonal = PERSONAL;
 jest.mock('@/store/useDictionaryStore', () => ({
   useDictionaryStore: {
-    getState: () => ({ isLoaded: true, entries: [{ word: 'Piha' }, { word: 'Biscuit' }] }),
+    getState: () => ({ isLoaded: true, entries: mockPersonal.map((word) => ({ word })) }),
   },
 }));
 jest.mock('@/store/useSnippetsStore', () => ({
@@ -91,6 +93,7 @@ let logSpy: jest.SpyInstance;
 beforeEach((): void => {
   jest.clearAllMocks();
   mockSharedWorkspace = WORKSPACE;
+  mockPersonal = PERSONAL;
   // The service logs each upload; keep the test output quiet.
   logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
   jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({
@@ -195,4 +198,56 @@ test('a personal-only fused request is what it always was', async (): Promise<vo
   const parameters = uploadedParameters();
   expect(parameters.customDictionary).toBe(JSON.stringify(PERSONAL));
   expect(parameters).not.toHaveProperty('sharedDictionary');
+});
+
+// Groq counts its 896-character prompt limit in UTF-8 bytes. This Ukrainian dictionary is 828
+// characters, under the old 890-character cap, and 1,428 bytes: Groq refused it with 400
+// invalid_prompt.
+const UKRAINIAN = Array.from({ length: 60 }, (_, i) => `Українське${i}`);
+// The first 37 words are 876 bytes; the 38th would take the prompt past 890.
+const UKRAINIAN_WITHIN_GROQ_LIMIT = UKRAINIAN.slice(0, 37).join(', ');
+const utf8Bytes = (text: string | undefined): number => Buffer.byteLength(text ?? '', 'utf8');
+
+async function byokPrompt(route: Record<string, string>): Promise<string | undefined> {
+  jest
+    .mocked(resolveMobileProviderRoute)
+    .mockResolvedValueOnce({ ...mockProviderRoute, ...route } as never);
+  await TranscriptionService.transcribe(recording('byok'));
+  const [input] = jest.mocked(transcribeWithProvider).mock.calls[0];
+  return input.prompt;
+}
+
+test("a BYOK Groq prompt of Cyrillic words stays within Groq's byte limit", async (): Promise<void> => {
+  mockPersonal = UKRAINIAN;
+  mockSharedWorkspace = [];
+  expect(await byokPrompt({})).toBe(UKRAINIAN_WITHIN_GROQ_LIMIT);
+});
+
+test('a custom endpoint on api.groq.com gets the byte limit too', async (): Promise<void> => {
+  mockPersonal = UKRAINIAN;
+  mockSharedWorkspace = [];
+  expect(await byokPrompt({ providerId: 'custom', modelId: 'whisper-large-v3' })).toBe(
+    UKRAINIAN_WITHIN_GROQ_LIMIT,
+  );
+});
+
+test("shared Cyrillic words fill Groq's decoder window in bytes", async (): Promise<void> => {
+  mockSharedWorkspace = UKRAINIAN;
+  const prompt = await byokPrompt({});
+  // 22 shared words and the personal ones are 531 bytes; a 23rd would pass the window.
+  expect(prompt).toBe([...UKRAINIAN.slice(0, 22), ...PERSONAL].join(', '));
+  expect(utf8Bytes(prompt)).toBeLessThanOrEqual(DECODER_WINDOW);
+});
+
+test('a non-Groq BYOK prompt still counts characters', async (): Promise<void> => {
+  mockPersonal = UKRAINIAN;
+  mockSharedWorkspace = [];
+  const prompt = await byokPrompt({
+    providerId: 'openai',
+    modelId: 'whisper-1',
+    endpoint: 'https://api.openai.com/v1',
+  });
+  // 60 words of 11-12 characters fit the 900-character budget whole.
+  expect(prompt).toBe(UKRAINIAN.join(', '));
+  expect(utf8Bytes(prompt)).toBeGreaterThan(890);
 });
