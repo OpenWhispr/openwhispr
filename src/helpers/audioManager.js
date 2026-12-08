@@ -182,6 +182,7 @@ import {
   stripTrailingDictionaryEcho,
 } from "../utils/dictionaryEchoFilter.js";
 import {
+  dictionaryPromptLength,
   dictionaryPromptLimit,
   dictionaryReachesTranscriptionModel,
   formatDictionaryPrompt,
@@ -4791,16 +4792,16 @@ class AudioManager {
         : null;
 
       // Prompt budgets follow each provider's real limit (see dictionaryPromptCap):
-      // Groq's 896-char request cap, the Whisper decoders' window, and a far
+      // Groq's 896-byte request cap, the Whisper decoders' window, and a far
       // larger context guard for the 4o transcribe models, which are LLMs and
       // read the whole thing. The script bias shares the budget, so the
-      // dictionary gets what it leaves, cut between whole terms.
-      const MAX_PROMPT_CHARS = dictionaryPromptLimit({ provider, endpoint, model });
+      // dictionary gets what it leaves, cut between whole terms. Every length
+      // checked against the budget is counted the provider's way (`measure`).
+      const maxPromptLength = dictionaryPromptLimit({ provider, endpoint, model });
+      const measure = dictionaryPromptLength({ provider, endpoint });
       const scriptBias = this.getWhisperPrompt(apiSettings, null);
-      const dictionaryBudget = Math.max(
-        0,
-        MAX_PROMPT_CHARS - (scriptBias ? scriptBias.length + 1 : 0)
-      );
+      const scriptBiasOverhead = scriptBias ? measure(scriptBias) + 1 : 0;
+      const dictionaryBudget = Math.max(0, maxPromptLength - scriptBiasOverhead);
       const uncutDictionary = usesKeywords
         ? dictionaryKeywordOverflow(keywordDictionary)
         : this.getCustomDictionaryPrompt(Infinity);
@@ -4809,13 +4810,14 @@ class AudioManager {
       const promptDictionaryTiers = usesKeywords
         ? null
         : this.getCustomDictionaryPromptTiers(dictionaryBudget, {
-            sharedChars:
-              sharedDictionaryPromptChars(MAX_PROMPT_CHARS) -
-              (scriptBias ? scriptBias.length + 1 : 0),
+            sharedChars: sharedDictionaryPromptChars(maxPromptLength) - scriptBiasOverhead,
             sharedWords: MAX_SHARED_KEYTERMS,
+            measure,
           });
       const promptDictionary = usesKeywords
-        ? formatDictionaryPrompt([uncutDictionary?.split(", ") ?? []], dictionaryBudget) || null
+        ? formatDictionaryPrompt([uncutDictionary?.split(", ") ?? []], dictionaryBudget, {
+            measure,
+          }) || null
         : joinDictionaryPromptTiers(promptDictionaryTiers) || null;
       // An echo of the user's own words is checked on its own too (isDictionaryEcho).
       const personalEchoPrompt = usesKeywords
@@ -4829,9 +4831,9 @@ class AudioManager {
           logger.debug(
             "Custom dictionary prompt truncated",
             {
-              originalLength: uncutDictionary.length,
-              truncatedLength: promptDictionary?.length ?? 0,
-              maxChars: MAX_PROMPT_CHARS,
+              originalLength: measure(uncutDictionary),
+              truncatedLength: measure(promptDictionary ?? ""),
+              maxLength: maxPromptLength,
             },
             "transcription"
           );
