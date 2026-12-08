@@ -2781,7 +2781,24 @@
         "leaveTitle": "Sair do espaço de trabalho",
         "leaveDescription": "Saia deste espaço de trabalho. Você perderá o acesso aos teamspaces dele.",
         "leave": "Sair do espaço de trabalho",
-        "leaving": "Saindo…"
+        "leaving": "Saindo…",
+        "discoveryTitle": "Descoberta por domínio",
+        "discoverySubtitle": "Controle se colegas com o mesmo domínio de e-mail podem encontrar este espaço de trabalho e pedir para entrar.",
+        "discoveryDomainLabel": "Visível para {{domain}}",
+        "discoveryDescription": "Qualquer pessoa que se cadastrar com um e-mail {{domain}} pode encontrar este espaço de trabalho e pedir para entrar. Os administradores analisam os pedidos em Pessoas → Membros.",
+        "discoveryOtherDomain": "Visível para {{domain}}",
+        "discoveryOtherDescription": "Colegas com um e-mail {{domain}} podem encontrar este espaço de trabalho e pedir para entrar.",
+        "discoveryDisable": "Desativar",
+        "discoveryEnabled": "Descoberta por domínio ativada",
+        "discoveryDisabled": "Descoberta por domínio desativada",
+        "discoveryDomainRemoved": "Descoberta desativada para {{domain}}",
+        "discoveryNotAllowed": "A descoberta só pode ser ativada para o domínio do seu próprio e-mail de trabalho verificado.",
+        "discoverySsoEnforced": "Este espaço de trabalho exige SSO, então as pessoas entram pelo seu provedor de identidade. A descoberta por domínio não pode ser ativada.",
+        "discoveryConflict": "As configurações de descoberta mudaram. Tente novamente.",
+        "discoveryTooMany": "Um espaço de trabalho pode ficar visível para no máximo 5 domínios de e-mail.",
+        "discoveryDefaultWorkspace": "Seu espaço de trabalho pessoal não pode ficar visível.",
+        "discoverySsoRequired": "Entre com o login único da sua empresa para alterar a descoberta por domínio.",
+        "discoveryDisableDomain": "Desativar descoberta para {{domain}}"
       },
       "members": {
         "description": "{{count}} de {{seats}} assentos usados.",
@@ -6914,7 +6931,8 @@
       "workspaces": "Espaços de trabalho",
       "add": "Adicionar espaço de trabalho",
       "invitePeople": "Convidar pessoas",
-      "unavailable": "Os espaços de trabalho não estão disponíveis no momento."
+      "unavailable": "Os espaços de trabalho não estão disponíveis no momento.",
+      "join": "Entrar em um espaço de trabalho"
     },
     "create": {
       "title": "Criar espaço de trabalho",
@@ -6923,7 +6941,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "Criar espaço de trabalho",
       "submitting": "Criando…",
-      "errorTitle": "Não foi possível criar o espaço de trabalho"
+      "errorTitle": "Não foi possível criar o espaço de trabalho",
+      "discoverableLabel": "Permitir que qualquer pessoa com e-mail {{domain}} encontre este espaço de trabalho",
+      "discoverableHint": "Colegas podem pedir para entrar. Um administrador precisa aprovar cada pedido.",
+      "discoverableRefused": "Espaço de trabalho criado como privado. A descoberta por domínio está disponível apenas para domínios de e-mail corporativos verificados."
     },
     "created": {
       "title": "Espaço de trabalho criado",
@@ -7011,9 +7032,10 @@
     },
     "join": {
       "title": "Entre na sua equipe",
-      "domainTitle": "Sua equipe já está no OpenWhispr",
-      "description": "Estes workspaces têm alguém do domínio do seu e-mail.",
+      "domainTitle": "Espaços de trabalho para {{domain}}",
+      "description": "Os administradores tornaram estes espaços de trabalho visíveis para {{domain}}. Peça para entrar e um administrador analisará seu pedido.",
       "invitedDescription": "Você foi convidado para um workspace.",
+      "mixedDescription": "Você foi convidado para um espaço de trabalho. Os administradores também tornaram outros visíveis para {{domain}}: peça para entrar e um administrador analisará seu pedido.",
       "invitedBy": "Convidado por {{inviter}} como {{role}}",
       "memberCount_one": "{{count}} membro",
       "memberCount_other": "{{count}} membros",
@@ -7026,7 +7048,8 @@
       "notNow": "Agora não",
       "successTitle": "Você entrou",
       "successDescription": "Agora você é membro de {{workspace}}.",
-      "errorTitle": "Não foi possível entrar"
+      "errorTitle": "Não foi possível entrar",
+      "descriptionFallback": "Os administradores tornaram estes espaços de trabalho visíveis para o seu domínio de e-mail. Peça para entrar e um administrador analisará seu pedido."
     },
     "accept": {
       "title": "Entrar no espaço de trabalho",

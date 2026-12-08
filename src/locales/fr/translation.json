@@ -2168,7 +2168,24 @@
         "leaveTitle": "Quitter l'espace",
         "leaveDescription": "Retirez-vous de cet espace. Vous perdrez l'accès à ses teamspaces.",
         "leave": "Quitter l'espace",
-        "leaving": "Départ…"
+        "leaving": "Départ…",
+        "discoveryTitle": "Visibilité par domaine",
+        "discoverySubtitle": "Choisissez si les membres partageant votre domaine e-mail peuvent trouver cet espace de travail et demander à le rejoindre.",
+        "discoveryDomainLabel": "Visible pour {{domain}}",
+        "discoveryDescription": "Toute personne s'inscrivant avec une adresse {{domain}} peut trouver cet espace de travail et demander à le rejoindre. Les administrateurs examinent les demandes dans Personnes → Membres.",
+        "discoveryOtherDomain": "Visible pour {{domain}}",
+        "discoveryOtherDescription": "Les collègues disposant d'une adresse {{domain}} peuvent trouver cet espace de travail et demander à le rejoindre.",
+        "discoveryDisable": "Désactiver",
+        "discoveryEnabled": "Visibilité par domaine activée",
+        "discoveryDisabled": "Visibilité par domaine désactivée",
+        "discoveryDomainRemoved": "Visibilité désactivée pour {{domain}}",
+        "discoveryNotAllowed": "La visibilité ne peut être activée que pour le domaine de votre propre adresse professionnelle vérifiée.",
+        "discoverySsoEnforced": "Cet espace de travail exige le SSO : les personnes le rejoignent via votre fournisseur d'identité. La visibilité par domaine ne peut pas être activée.",
+        "discoveryConflict": "Les paramètres de visibilité ont changé. Réessayez.",
+        "discoveryTooMany": "Un espace de travail peut être visible pour 5 domaines de messagerie au maximum.",
+        "discoveryDefaultWorkspace": "Votre espace de travail personnel ne peut pas être rendu visible.",
+        "discoverySsoRequired": "Connectez-vous avec l’authentification unique de votre entreprise pour modifier la visibilité par domaine.",
+        "discoveryDisableDomain": "Désactiver la visibilité pour {{domain}}"
       },
       "members": {
         "description": "{{count}} sur {{seats}} sièges utilisés.",
@@ -4053,7 +4070,8 @@
       "workspaces": "Espaces de travail",
       "add": "Ajouter un espace de travail",
       "invitePeople": "Inviter des personnes",
-      "unavailable": "Les espaces de travail ne sont pas disponibles pour le moment."
+      "unavailable": "Les espaces de travail ne sont pas disponibles pour le moment.",
+      "join": "Rejoindre un espace de travail"
     },
     "create": {
       "title": "Créer un espace de travail",
@@ -4062,7 +4080,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "Créer l'espace",
       "submitting": "Création…",
-      "errorTitle": "Impossible de créer l'espace"
+      "errorTitle": "Impossible de créer l'espace",
+      "discoverableLabel": "Permettre à toute personne avec une adresse {{domain}} de trouver cet espace de travail",
+      "discoverableHint": "Vos collègues peuvent demander à le rejoindre. Un administrateur doit approuver chaque demande.",
+      "discoverableRefused": "Espace de travail créé en mode privé. La visibilité par domaine est uniquement disponible pour les domaines professionnels vérifiés."
     },
     "created": {
       "title": "Espace de travail créé",
@@ -4150,9 +4171,10 @@
     },
     "join": {
       "title": "Rejoignez votre équipe",
-      "domainTitle": "Votre équipe est déjà sur OpenWhispr",
-      "description": "Ces espaces de travail comptent quelqu'un de votre domaine e-mail.",
+      "domainTitle": "Espaces de travail pour {{domain}}",
+      "description": "Les administrateurs ont rendu ces espaces de travail visibles pour {{domain}}. Demandez à les rejoindre pour qu'un administrateur examine votre demande.",
       "invitedDescription": "Vous avez été invité à un espace de travail.",
+      "mixedDescription": "Vous avez été invité à un espace de travail. Les administrateurs en ont aussi rendu d'autres visibles pour {{domain}} : demandez à les rejoindre pour qu'un administrateur examine votre demande.",
       "invitedBy": "Invité par {{inviter}} en tant que {{role}}",
       "memberCount_one": "{{count}} membre",
       "memberCount_other": "{{count}} membres",
@@ -4165,7 +4187,8 @@
       "notNow": "Pas maintenant",
       "successTitle": "Vous avez rejoint",
       "successDescription": "Vous êtes désormais membre de {{workspace}}.",
-      "errorTitle": "Impossible de rejoindre"
+      "errorTitle": "Impossible de rejoindre",
+      "descriptionFallback": "Les administrateurs ont rendu ces espaces de travail visibles pour votre domaine e-mail. Demandez à les rejoindre pour qu'un administrateur examine votre demande."
     },
     "accept": {
       "title": "Rejoindre l'espace",

@@ -2817,7 +2817,24 @@
         "leaveTitle": "Abbandona area di lavoro",
         "leaveDescription": "Esci da questa area di lavoro. Perderai l'accesso ai suoi teamspace.",
         "leave": "Abbandona area di lavoro",
-        "leaving": "Uscita…"
+        "leaving": "Uscita…",
+        "discoveryTitle": "Visibilità per dominio",
+        "discoverySubtitle": "Controlla se i colleghi con il tuo dominio email possono trovare questo workspace e chiedere di unirsi.",
+        "discoveryDomainLabel": "Visibile per {{domain}}",
+        "discoveryDescription": "Chiunque si registri con un indirizzo {{domain}} può trovare questo workspace e chiedere di unirsi. Gli amministratori approvano le richieste in Persone → Membri.",
+        "discoveryOtherDomain": "Visibile per {{domain}}",
+        "discoveryOtherDescription": "I colleghi con un indirizzo {{domain}} possono trovare questo workspace e chiedere di unirsi.",
+        "discoveryDisable": "Disattiva",
+        "discoveryEnabled": "Visibilità per dominio attivata",
+        "discoveryDisabled": "Visibilità per dominio disattivata",
+        "discoveryDomainRemoved": "Visibilità disattivata per {{domain}}",
+        "discoveryNotAllowed": "La visibilità può essere attivata solo per il dominio del tuo indirizzo email di lavoro verificato.",
+        "discoverySsoEnforced": "Questo workspace richiede l'SSO, quindi le persone si uniscono tramite il tuo provider di identità. La visibilità per dominio non può essere attivata.",
+        "discoveryConflict": "Le impostazioni di visibilità sono cambiate. Riprova.",
+        "discoveryTooMany": "Un workspace può essere visibile al massimo per 5 domini email.",
+        "discoveryDefaultWorkspace": "Il tuo workspace personale non può essere reso visibile.",
+        "discoverySsoRequired": "Accedi con il Single Sign-On della tua azienda per modificare la visibilità per dominio.",
+        "discoveryDisableDomain": "Disattiva la visibilità per {{domain}}"
       },
       "members": {
         "description": "{{count}} di {{seats}} posti utilizzati.",
@@ -6908,7 +6925,8 @@
       "workspaces": "Aree di lavoro",
       "add": "Aggiungi area di lavoro",
       "invitePeople": "Invita persone",
-      "unavailable": "Le aree di lavoro non sono disponibili al momento."
+      "unavailable": "Le aree di lavoro non sono disponibili al momento.",
+      "join": "Unisciti a un workspace"
     },
     "create": {
       "title": "Crea area di lavoro",
@@ -6917,7 +6935,10 @@
       "namePlaceholder": "Acme Corp",
       "submit": "Crea area di lavoro",
       "submitting": "Creazione…",
-      "errorTitle": "Impossibile creare l'area di lavoro"
+      "errorTitle": "Impossibile creare l'area di lavoro",
+      "discoverableLabel": "Consenti a chiunque abbia un'email {{domain}} di trovare questo workspace",
+      "discoverableHint": "I colleghi possono chiedere di unirsi. Un amministratore deve approvare ogni richiesta.",
+      "discoverableRefused": "Area di lavoro creata in modalità privata. La visibilità per dominio è disponibile solo per domini email aziendali verificati."
     },
     "created": {
       "title": "Area di lavoro creata",
@@ -7005,9 +7026,10 @@
     },
     "join": {
       "title": "Unisciti al tuo team",
-      "domainTitle": "Il tuo team è già su OpenWhispr",
-      "description": "In questi workspace c'è qualcuno del dominio della tua email.",
+      "domainTitle": "Workspace per {{domain}}",
+      "description": "Gli amministratori hanno reso questi workspace visibili per {{domain}}. Chiedi di unirti e un amministratore esaminerà la richiesta.",
       "invitedDescription": "Sei stato invitato a un workspace.",
+      "mixedDescription": "Sei stato invitato a un workspace. Gli amministratori ne hanno resi visibili anche altri per {{domain}}: chiedi di unirti e un amministratore esaminerà la richiesta.",
       "invitedBy": "Invitato da {{inviter}} come {{role}}",
       "memberCount_one": "{{count}} membro",
       "memberCount_other": "{{count}} membri",
@@ -7020,7 +7042,8 @@
       "notNow": "Non ora",
       "successTitle": "Ti sei unito",
       "successDescription": "Ora sei un membro di {{workspace}}.",
-      "errorTitle": "Impossibile unirsi"
+      "errorTitle": "Impossibile unirsi",
+      "descriptionFallback": "Gli amministratori hanno reso questi workspace visibili per il tuo dominio email. Chiedi di unirti e un amministratore esaminerà la richiesta."
     },
     "accept": {
       "title": "Unisciti all'area di lavoro",
