@@ -4776,7 +4776,8 @@
         "quickLinkPrefix": "看看這個："
       },
       "search": "搜尋片段",
-      "searchPlaceholder": "搜尋片段…"
+      "searchPlaceholder": "搜尋片段…",
+      "variablesCount_one": "{{count}} 個變數"
     },
     "emptyTitle": "將詞語加入字典",
     "emptyDescription": "新增希望{{agentName}}始終辨識正確的詞：名字、工具、縮寫。",

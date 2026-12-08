@@ -642,7 +642,7 @@ function SnippetsEditor({
           "shadow-sm",
           snippets.length > 0
             ? "px-4 py-3"
-            : "relative overflow-hidden rounded-3xl dark:bg-surface-window"
+            : "relative overflow-hidden rounded-3xl dark:bg-surface-secondary"
         )}
       >
         {snippets.length > 0 && (
