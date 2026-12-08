@@ -925,8 +925,8 @@ class WhisperServerManager extends EventEmitter {
   }
 
   async waitForReady(getProcessInfo, timeoutMs = STARTUP_TIMEOUT_MS) {
-    // Network time synchronization can move the wall clock during login.
-    // Measure elapsed time monotonically so it cannot cause a false GPU failure.
+    // The wall clock can be stepped mid-startup (network time sync); elapsed
+    // time is monotonic, so a step can neither expire nor extend the timeout.
     const startTime = performance.now();
     let pollCount = 0;
 
@@ -970,7 +970,7 @@ class WhisperServerManager extends EventEmitter {
     const markReady = () => {
       this.ready = true;
       debugLogger.debug("whisper-server ready", {
-        startupTimeMs: performance.now() - startTime,
+        startupTimeMs: Math.round(performance.now() - startTime),
         pollCount,
       });
     };
