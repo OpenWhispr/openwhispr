@@ -139,8 +139,12 @@ export function isNoteRecordingOnlyTranscriptionModel(providerId, modelId) {
   return providerId === "elevenlabs" && /_(realtime|live)$/.test(modelId);
 }
 
+export function isOpenAiLiveTranscribeModel(modelId) {
+  return typeof modelId === "string" && /^gpt-live-transcribe(?:-|$)/.test(modelId);
+}
+
 export function isDictationOnlyTranscriptionModel(providerId, modelId) {
-  return providerId === "openai" && /^gpt-live-transcribe(?:-|$)/.test(modelId);
+  return providerId === "openai" && isOpenAiLiveTranscribeModel(modelId);
 }
 
 /**

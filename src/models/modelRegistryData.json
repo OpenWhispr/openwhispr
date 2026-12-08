@@ -1177,7 +1177,8 @@
         {
           "name": "GPT-Live-Transcribe",
           "description": "Live transcription for dictation",
-          "minAppVersion": "1.12.5",
+          "descriptionKey": "models.descriptions.transcription.openai_gpt_live_transcribe",
+          "minAppVersion": "1.12.6",
           "id": "gpt-live-transcribe",
           "streaming": true
         },

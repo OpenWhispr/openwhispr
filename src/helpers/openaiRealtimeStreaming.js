@@ -10,6 +10,9 @@ const {
   DEFAULT_OPENAI_REALTIME_MODEL,
   getHostedTranscriptionLanguageHint,
 } = require("../utils/languageSupport.ts");
+const {
+  isOpenAiLiveTranscribeModel: isLiveTranscribe,
+} = require("../models/appTranscriptionProviders.js");
 
 const WEBSOCKET_TIMEOUT_MS = 15000;
 const DISCONNECT_TIMEOUT_MS = 3000;
@@ -26,9 +29,6 @@ const SESSION_PREEMPT_MS = 55 * 60 * 1000;
 // Raised from 0.3 to keep mic ambient noise from opening turns (#630); callers
 // on a cleaner channel pass their own vadThreshold.
 const DEFAULT_VAD_THRESHOLD = 0.6;
-
-// Matches the server's check, which may pin a snapshot id.
-const isLiveTranscribe = (model) => /^gpt-live-transcribe(?:-|$)/.test(model);
 
 // gpt-live-transcribe rejects every turn_detection config ("Turn detection is
 // not supported for this transcription model"), so it never emits

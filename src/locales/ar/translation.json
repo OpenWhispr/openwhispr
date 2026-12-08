@@ -300,6 +300,7 @@
       },
       "transcription": {
         "openai_gpt_transcribe": "الأحدث والأكثر دقة في التفريغ",
+        "openai_gpt_live_transcribe": "تفريغ مباشر للإملاء",
         "openai_gpt_4o_mini_transcribe": "تفريغ سريع ودقيق",
         "openai_gpt_4o_transcribe": "التفريغ الأكثر دقة",
         "openai_whisper_1": "نموذج Whisper الأصلي",

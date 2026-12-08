@@ -107,7 +107,6 @@ import {
   isOnlineParakeetModel,
   isSherpaLocalProvider,
 } from "../models/ModelRegistry";
-import { isDictationOnlyTranscriptionModel } from "../models/appTranscriptionProviders.js";
 import { TINFOIL_PROXY_REQUIRED_ERROR } from "../services/transcriptionBaseUrl";
 import {
   batchTranscriptionHttpError,
@@ -135,6 +134,7 @@ import {
   holdsAudioUntilConnected,
   isSarvamAccountFailure,
   isByokAssemblyAiStream,
+  isByokOpenAiLiveStream,
   isTranscriptionPolicyRefusal,
   resolveStreamingFallbackTarget,
   resolveStreamingStartFallback,
@@ -6089,10 +6089,11 @@ class AudioManager {
       const cancellationGeneration = this._streamingCancellationGeneration;
       startWasCancelled = () => cancellationGeneration !== this._streamingCancellationGeneration;
       const captureSettings = getSettings();
-      const isOpenAiLive =
-        providerName === "openai-realtime" &&
-        captureSettings.cloudTranscriptionMode === "byok" &&
-        isDictationOnlyTranscriptionModel("openai", captureSettings.cloudTranscriptionModel);
+      const isOpenAiLive = isByokOpenAiLiveStream({
+        providerName,
+        cloudTranscriptionMode: captureSettings.cloudTranscriptionMode,
+        cloudTranscriptionModel: captureSettings.cloudTranscriptionModel,
+      });
       if (isOpenAiLive) {
         this._activeStreamingConfig.openAiLiveTranscriptionModel =
           captureSettings.cloudTranscriptionModel;
@@ -6220,12 +6221,11 @@ class AudioManager {
       // change how this session's stream errors are handled. Only a
       // session whose fallback recorder started has a capture to fail over
       // to; stop finishes that recorder before a refused commit can arrive.
-      const holdUntilConnected =
-        isOpenAiLive ||
-        holdsAudioUntilConnected({
-          providerName,
-          cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
-        });
+      const holdUntilConnected = holdsAudioUntilConnected({
+        providerName,
+        cloudTranscriptionMode: captureSettings.cloudTranscriptionMode,
+        cloudTranscriptionModel: captureSettings.cloudTranscriptionModel,
+      });
       const failsOver = Boolean(this.streamingFallbackRecorder) && holdUntilConnected;
       // These routes cue the user before their session exists, and main can drop
       // what reaches a connection it replaces (a warmup for another route, a failed
@@ -6815,12 +6815,14 @@ class AudioManager {
       // Esc is live during a per-recording cold connect, which can take seconds.
       // Stopping aborts the mint and socket, so the start settles now and the pill
       // doesn't sit busy until the connect times out.
+      const cancelSettings = getSettings();
       if (
         !liveAbort &&
         this.streamingStartInProgress &&
         holdsAudioUntilConnected({
           providerName,
-          cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
+          cloudTranscriptionMode: cancelSettings.cloudTranscriptionMode,
+          cloudTranscriptionModel: cancelSettings.cloudTranscriptionModel,
         })
       ) {
         void this.getStreamingProvider(providerName)

@@ -302,6 +302,18 @@ test("a stale live stop or abort cannot clear a newer capture", async (t) => {
     { id: first.id, commit: false },
   ]);
   assert.deepEqual(await s.invoke("dictation-realtime-abort", "second"), { success: true });
+  // An older retired ID remains rejected even after a newer capture has also retired.
+  assert.equal(
+    (await s.invoke("dictation-realtime-start", liveTranscribe("first"))).success,
+    false
+  );
+  assert.equal((await s.invoke("dictation-realtime-stop", "first")).finalStatus, "aborted");
+});
+
+test("OpenAI Live language normalization drops Sarvam-only and three-letter codes", () => {
+  assert.equal(realtimeTransport.normalizeLanguage("brx", "gpt-live-transcribe"), null);
+  assert.equal(realtimeTransport.normalizeLanguage("ks", "gpt-live-transcribe"), null);
+  assert.equal(realtimeTransport.normalizeLanguage("zh-TW", "gpt-live-transcribe"), "zh");
 });
 
 test("a cold BYOK start passes the dictation language to the realtime session", async (t) => {

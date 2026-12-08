@@ -2411,7 +2411,18 @@ class IPCHandlers {
     // Closing the socket is a normal step before fallback and doesn't release this owner.
     let sarvamCapture = null;
     let liveDictationCapture = null;
-    const latestLiveCaptureIds = new WeakMap();
+    const retiredLiveCaptureIds = new WeakMap();
+    const rememberRetiredLiveCapture = (sender, id) => {
+      let ids = retiredLiveCaptureIds.get(sender);
+      if (!ids) {
+        ids = new Set();
+        retiredLiveCaptureIds.set(sender, ids);
+      }
+      ids.add(id);
+      if (ids.size > 32) ids.delete(ids.values().next().value);
+    };
+    const isRetiredLiveCapture = (sender, id) =>
+      typeof id === "string" && Boolean(retiredLiveCaptureIds.get(sender)?.has(id));
     let sarvamKeyGeneration = 0;
     let dictationRecordingOwner = null;
     const { runAbortableOperation } = require("./enterpriseProviderErrors");
@@ -2493,7 +2504,7 @@ class IPCHandlers {
       { reason = cancelledDictation(), allowRetry = false } = {}
     ) => {
       if (!releaseLiveDictationCapture(capture)) return;
-      if (!allowRetry) latestLiveCaptureIds.set(capture.sender, capture.id);
+      if (!allowRetry) rememberRetiredLiveCapture(capture.sender, capture.id);
       if (capture.startOperation?.streaming === capture.streaming)
         capture.startOperation.streaming = null;
       capture.controller.abort(reason);
@@ -15174,7 +15185,7 @@ class IPCHandlers {
         if (
           typeof options.liveCaptureId !== "string" ||
           !options.liveCaptureId ||
-          latestLiveCaptureIds.get(event.sender) === options.liveCaptureId ||
+          isRetiredLiveCapture(event.sender, options.liveCaptureId) ||
           (dictationRecordingOwner && dictationRecordingOwner.sender !== event.sender) ||
           (sarvamCapture && sarvamCapture.sender !== event.sender)
         ) {
@@ -15304,14 +15315,14 @@ class IPCHandlers {
           }
           const result = await streaming.disconnect().catch(() => emptyLiveStop("failed"));
           if (!releaseLiveDictationCapture(capture)) return emptyLiveStop("aborted");
-          latestLiveCaptureIds.set(capture.sender, capture.id);
+          rememberRetiredLiveCapture(capture.sender, capture.id);
           const finalStatus = result.finalStatus || "failed";
           return { ...result, success: finalStatus === "completed", finalStatus };
         })();
         return capture.stopPromise;
       }
       if (!ownsDictation(event, captureId)) {
-        return captureId === latestLiveCaptureIds.get(event.sender)
+        return isRetiredLiveCapture(event.sender, captureId)
           ? emptyLiveStop("aborted")
           : { success: true, text: "" };
       }
