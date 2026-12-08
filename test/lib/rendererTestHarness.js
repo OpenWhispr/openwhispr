@@ -4,6 +4,13 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
+// Capture real timers before tests can enable `t.mock.timers`; otherwise
+// teardown's idle-close timer gets registered on a mock clock that is discarded
+// when the test exits, leaving Vite's esbuild child process alive forever.
+const nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
+const nativeClearTimeout = globalThis.clearTimeout.bind(globalThis);
+const nativeSetImmediate = globalThis.setImmediate.bind(globalThis);
+
 // t.after for teardowns that close over a test's modules. node:test keeps every
 // finished test and hook reachable for the life of the file (its testResources
 // map is only pruned when they are garbage-collected, which the map prevents),
@@ -250,7 +257,7 @@ let idleCloseTimer = null;
 
 function cancelIdleClose() {
   if (idleCloseTimer !== null) {
-    clearTimeout(idleCloseTimer);
+    nativeClearTimeout(idleCloseTimer);
     idleCloseTimer = null;
   }
 }
@@ -265,7 +272,7 @@ function hasActiveServers() {
 function scheduleIdleClose() {
   cancelIdleClose();
   if (pooledServers.size === 0 || hasActiveServers()) return;
-  idleCloseTimer = setTimeout(() => {
+  idleCloseTimer = nativeSetTimeout(() => {
     idleCloseTimer = null;
     if (!hasActiveServers()) {
       void closeAllPooledServers();
@@ -392,7 +399,7 @@ async function createRendererServer(
 
   const leased = entry;
   addTeardown(t, async () => {
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => nativeSetImmediate(resolve));
     resetEvaluatedModules(leased.vite);
     leased.inUse = false;
     scheduleIdleClose();
