@@ -596,9 +596,14 @@ class AssemblyAiStreaming {
               previousTurn &&
               (hasTurnOrder
                 ? previousTurn.turnOrder === message.turn_order
-                : previousTurn.normalized === normalizedTranscript);
+                : // With no turn number, equal text is the same turn only as its formatted
+                  // copy; anything else is the speaker saying the same thing again.
+                  previousTurn.normalized === normalizedTranscript &&
+                  !!message.turn_is_formatted &&
+                  !previousTurn.formatted);
 
             if (sameTurn) {
+              if (message.turn_is_formatted) previousTurn.formatted = true;
               // AssemblyAI can emit the same turn twice (raw then formatted). Replace previous
               // turn only when this variant is formatted, otherwise ignore duplicate.
               if (message.turn_is_formatted && previousTurn.text !== trimmedTranscript) {
@@ -636,6 +641,7 @@ class AssemblyAiStreaming {
               text: trimmedTranscript,
               normalized: normalizedTranscript,
               turnOrder: Number.isInteger(message.turn_order) ? message.turn_order : null,
+              formatted: !!message.turn_is_formatted,
               startedAt: speechTimestamp,
               endedAt: speechEndTimestamp,
             });

@@ -19223,29 +19223,22 @@ class IPCHandlers {
         );
         if (confirmedOtherName) return;
 
-        // If the invitee already has an enrolled voiceprint and no prior session on
-        // this note matched them, an unmatched voice may belong to a different caller.
-        const attendeeEmail = (email || "").toLowerCase().trim();
-        const hasPriorAttendeeMapping = [...mappedNames.values()].includes(displayName);
-        if (
-          attendeeEmail &&
-          !hasPriorAttendeeMapping &&
-          typeof this.databaseManager.getSpeakerProfiles === "function" &&
-          this.databaseManager
-            .getSpeakerProfiles(true)
-            .some((profile) => (profile.email || "").toLowerCase().trim() === attendeeEmail)
-        ) {
-          return;
-        }
-
         const unmapped = embeddings.filter((e) => e.speaker_id === speakerId);
         if (unmapped.length !== 1) return;
 
-        const profile = this.databaseManager.upsertSpeakerProfile(
-          displayName,
-          email,
-          unmapped[0].embedding
-        );
+        // An invitee enrolled already, whose voice no session on this note matched, may not
+        // be who called: the speaker takes their name, but the voiceprint stays as it is.
+        const attendeeEmail = (email || "").toLowerCase().trim();
+        const hasPriorAttendeeMapping = [...mappedNames.values()].includes(displayName);
+        const enrolled =
+          attendeeEmail && !hasPriorAttendeeMapping
+            ? this.databaseManager
+                .getSpeakerProfiles(true)
+                .find((p) => (p.email || "").toLowerCase().trim() === attendeeEmail)
+            : null;
+        const profile =
+          enrolled ??
+          this.databaseManager.upsertSpeakerProfile(displayName, email, unmapped[0].embedding);
         this.databaseManager.setSpeakerMapping(noteId, speakerId, profile.id, displayName);
 
         let changed = false;
@@ -19267,7 +19260,7 @@ class IPCHandlers {
           if (updated) broadcastToWindows("note-updated", updated);
         }
 
-        if (profile) this._retroactiveMapping(profile);
+        if (!enrolled) this._retroactiveMapping(profile);
 
         debugLogger.info(
           "Auto-labeled 1-on-1 meeting speakers",

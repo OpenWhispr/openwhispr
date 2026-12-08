@@ -617,9 +617,6 @@ const backfillCloudMeeting = async (
 };
 
 const windowKey = (window: AudioWindow): string => `${window.startMs}:${window.endMs}`;
-// Windows saved by a resume run that was paused (`shouldStop`) before the speaker pass could run,
-// so the next resume labels them instead of treating them as already-settled pass-1 rows.
-const deferredBackfillLabelWindows = new Map<number, Set<string>>();
 
 /** A meeting gets speakers despite utterances the session sent no timing for when at least this many, */
 const MIN_TIMED_UTTERANCES = 2;
@@ -634,9 +631,10 @@ const recordOwedAudio = async (
   noteId: number,
   windows: AudioWindow[],
   retry?: BackfillRetry,
+  unlabelled?: AudioWindow[],
 ): Promise<boolean> => {
   try {
-    await savePendingBackfill(noteId, windows, retry);
+    await savePendingBackfill(noteId, windows, retry, unlabelled);
     return true;
   } catch (error) {
     Sentry.captureMessage('meeting-backfill-sidecar-failed', {
@@ -675,6 +673,7 @@ const settleMeetingRecording = async (
   failedWindows: AudioWindow[],
   discard: (noteId: number) => Promise<void>,
   retry: BackfillRetry,
+  unlabelled?: AudioWindow[],
 ): Promise<void> => {
   if (failedWindows.length === 0 || !isLiveNote(noteId)) {
     await discard(noteId);
@@ -685,7 +684,7 @@ const settleMeetingRecording = async (
     tags: { feature: 'meeting-post-pass' },
     extra: { failedPieces: failedWindows.length, failedMs: windowsMs(failedWindows) },
   });
-  await recordOwedAudio(noteId, failedWindows, retry);
+  await recordOwedAudio(noteId, failedWindows, retry, unlabelled);
 };
 
 // One backfill per note at a time: launch recovery, a return to the foreground and Stop can
@@ -1571,30 +1570,31 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       else if (stopped)
         retry = { attempts: pending.attempts, lastAttemptAt: pending.lastAttemptAt };
       else retry = { attempts: pending.attempts + 1, lastAttemptAt: Date.now() };
+      // Stretches a paused resume transcribed wait for their speakers in the list beside the
+      // recording, so the resume that finishes labels them even after a restart.
+      let unlabelled = pending.unlabelled ?? [];
       if (stopped) {
-        if (addedWindows.length > 0) {
-          const deferred = deferredBackfillLabelWindows.get(noteId) ?? new Set<string>();
-          for (const window of addedWindows) deferred.add(windowKey(window));
-          deferredBackfillLabelWindows.set(noteId, deferred);
-        }
+        unlabelled = [...unlabelled, ...addedWindows];
       } else {
-        const deferred = deferredBackfillLabelWindows.get(noteId);
-        const hasDeferred = (deferred?.size ?? 0) > 0;
-        const keepUnchanged = hasDeferred
-          ? savedBefore.filter((row) => !deferred!.has(windowKey(row)))
-          : savedBefore;
+        const waiting = new Set(unlabelled.map(windowKey));
         // A saved speaker shows the first pass ran on timed utterances. Only stretches added
-        // by this run (or deferred from a paused resume) are labelled.
-        if ((progressed || hasDeferred) && transcriptHasSpeakerLabels(savedBefore)) {
+        // by this run, or by a paused one before it, are labelled.
+        if ((progressed || waiting.size > 0) && transcriptHasSpeakerLabels(savedBefore)) {
           await get().labelMeetingSpeakers(noteId, {
             utteranceTimed: true,
-            keepUnchanged,
+            keepUnchanged: savedBefore.filter((row) => !waiting.has(windowKey(row))),
             fence,
           });
         }
-        deferredBackfillLabelWindows.delete(noteId);
+        unlabelled = [];
       }
-      await settleMeetingRecording(noteId, failedWindows, get().discardMeetingRecording, retry);
+      await settleMeetingRecording(
+        noteId,
+        failedWindows,
+        get().discardMeetingRecording,
+        retry,
+        unlabelled,
+      );
     } catch (error) {
       Sentry.captureMessage('meeting-backfill-resume-failed', {
         level: 'warning',

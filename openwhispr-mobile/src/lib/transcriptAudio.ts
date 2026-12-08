@@ -82,6 +82,8 @@ export interface PendingBackfillState extends BackfillRetry {
    * a signed-out session).
    */
   awaitingConnection?: { accountId: string | null };
+  /** Stretches a resume transcribed but was stopped before giving speakers; the next one does. */
+  unlabelled?: AudioWindow[];
 }
 
 /** The wait after the first resume that got nothing through; it doubles per failed attempt. */
@@ -108,7 +110,7 @@ const writePendingBackfill = async (
   noteId: number,
   windows: AudioWindow[],
   retry: BackfillRetry | undefined,
-  extra: { awaitingConnection?: { accountId: string | null } },
+  extra: { awaitingConnection?: { accountId: string | null }; unlabelled?: AudioWindow[] },
 ): Promise<void> => {
   const uri = meetingBackfillUri(noteId);
   await FileSystem.writeAsStringAsync(
@@ -130,8 +132,16 @@ export async function savePendingBackfill(
   windows: AudioWindow[],
   /** Absent for audio no resume has tried yet. */
   retry?: BackfillRetry,
+  unlabelled: AudioWindow[] = [],
 ): Promise<void> {
-  await writePendingBackfill(noteId, windows, retry, {});
+  await writePendingBackfill(
+    noteId,
+    windows,
+    retry,
+    unlabelled.length > 0
+      ? { unlabelled: unlabelled.map(({ startMs, endMs }) => ({ startMs, endMs })) }
+      : {},
+  );
 }
 
 /**
@@ -176,6 +186,7 @@ export async function readPendingBackfillState(
       attempts?: unknown;
       lastAttemptAt?: unknown;
       awaitingConnection?: unknown;
+      unlabelled?: unknown;
     } | null;
     if (parsed?.version !== PENDING_BACKFILL_VERSION || !Array.isArray(parsed.windows)) return null;
     if (!parsed.windows.every(isWindow)) return null;
@@ -183,6 +194,9 @@ export async function readPendingBackfillState(
       windows: parsed.windows.map(({ startMs, endMs }) => ({ startMs, endMs })),
       attempts: Math.floor(nonNegativeNumber(parsed.attempts)),
       lastAttemptAt: nonNegativeNumber(parsed.lastAttemptAt),
+      ...(Array.isArray(parsed.unlabelled) && parsed.unlabelled.every(isWindow)
+        ? { unlabelled: parsed.unlabelled.map(({ startMs, endMs }) => ({ startMs, endMs })) }
+        : {}),
     };
     if (parsed.awaitingConnection === undefined) return state;
     // An owner that can't be read must never be taken for the account signed in now.

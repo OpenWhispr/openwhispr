@@ -690,3 +690,31 @@ test("distinct turn_order keeps consecutive identical phrases and empty turns dr
     { text: "Okay.", startTs: 10_900, endTs: null, opts: null },
   ]);
 });
+
+test("without turn_order, a repeated phrase is a new turn and only its formatted copy replaces it", () => {
+  const streaming = new AssemblyAiStreaming();
+  const finals = [];
+  streaming.onFinalTranscript = (_full, _startTs, _endTs, opts = null) => {
+    finals.push({
+      text: streaming.completedSegments[streaming.completedSegments.length - 1],
+      opts,
+    });
+  };
+  const turn = (transcript, formatted) =>
+    streaming.handleMessage(
+      JSON.stringify({ type: "Turn", end_of_turn: true, turn_is_formatted: formatted, transcript })
+    );
+
+  turn("okay", false);
+  turn("Okay.", true);
+  turn("okay", false);
+  turn("Okay.", true);
+
+  assert.deepEqual(streaming.completedSegments, ["Okay.", "Okay."]);
+  assert.deepEqual(finals, [
+    { text: "okay", opts: null },
+    { text: "Okay.", opts: { replaceText: "okay" } },
+    { text: "okay", opts: null },
+    { text: "Okay.", opts: { replaceText: "okay" } },
+  ]);
+});

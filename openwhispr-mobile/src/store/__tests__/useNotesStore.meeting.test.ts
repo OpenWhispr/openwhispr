@@ -1553,6 +1553,10 @@ describe('meeting post-pass', () => {
         });
         expect(diarize).not.toHaveBeenCalled();
         expect(lastLabels()).toEqual(['speaker_0', null]);
+        // Kept on disk, so a restart between the two resumes loses nothing.
+        expect(JSON.parse(fileContents.get(SIDECAR) ?? '{}').unlabelled).toEqual([
+          { startMs: 10_000, endMs: 20_000 },
+        ]);
 
         // Second resume finishes W2 and labels BOTH the deferred W1 and W2.
         await useNotesStore.getState().resumeMeetingBackfill(7);

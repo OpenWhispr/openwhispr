@@ -221,6 +221,7 @@ test("auto-labeling a finished one-on-one leaves the live speaker unnamed", asyn
         { speaker_id: "speaker_0", embedding: Buffer.from(new Float32Array(embedding).buffer) },
       ],
       getSpeakerMappings: () => [],
+      getSpeakerProfiles: () => [],
       upsertSpeakerProfile: (name) => ({ id: 7, display_name: name }),
       setSpeakerMapping: (...args) => mappings.push(args),
       updateNote: () => {},
@@ -321,12 +322,15 @@ test("a one-on-one speaker beside one mapped to somebody else is not given to th
   assert.deepEqual(mappings, []);
 });
 
-test("post-stop one-on-one auto-labeling never overwrites an already-enrolled email profile or a different confirmed speaker", async () => {
+test("post-stop one-on-one auto-labeling names an enrolled invitee without touching their voiceprint, and leaves a speaker confirmed as someone else", async () => {
   const { IPCHandlers } = loadHandlers();
   const mappings = [];
   const upserts = [];
 
-  // Case 1: Invitee already has an enrolled voiceprint and this note has no prior mapping to them.
+  // Case 1: Invitee already has an enrolled voiceprint and this note has no prior mapping to
+  // them: the speaker is named after them, and the unmatched voice is not blended in.
+  const enrolledMappings = [];
+  const retroactive = [];
   const enrolledFake = Object.assign(Object.create(IPCHandlers.prototype), {
     databaseManager: {
       getNote: () => ({
@@ -338,11 +342,15 @@ test("post-stop one-on-one auto-labeling never overwrites an already-enrolled em
       getSpeakerMappings: () => [],
       getSpeakerProfiles: () => [{ id: 7, display_name: "Ann", email: "ann@example.com" }],
       upsertSpeakerProfile: (...args) => (upserts.push(args), { id: 7, display_name: "Ann" }),
-      setSpeakerMapping: (...args) => mappings.push(args),
+      setSpeakerMapping: (...args) => enrolledMappings.push(args),
+      updateNote: () => {},
     },
+    _retroactiveMapping: (profile) => retroactive.push(profile),
   });
   enrolledFake._tryAutoLabelOneOnOne(NOTE_ID);
   await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(enrolledMappings, [[NOTE_ID, "speaker_0", 7, "Ann"]]);
+  assert.deepEqual(retroactive, []);
 
   // Case 2: Post-call voice matching already confirmed another person ("Bo") on speaker_0.
   const confirmedOtherFake = Object.assign(Object.create(IPCHandlers.prototype), {
