@@ -264,20 +264,36 @@ test(
     fs.mkdirSync(dest);
 
     // A PowerShell 7 PSModulePath makes Windows PowerShell 5.1 load the wrong
-    // Archive module, which fails for a different reason; clear it so 5.1 uses its inbox module.
+    // Archive module, which fails for a different reason. That failure would make the
+    // old code reject too, so clear it: 5.1 then runs its inbox Expand-Archive, whose
+    // corrupt-zip error only fails the process with -ErrorAction Stop.
     const originalPSModulePath = process.env.PSModulePath;
-    delete process.env.PSModulePath;
-
-    const { extractArchive } = freshRequire({
-      runSystemTar: async () => {
-        throw new Error("tar extraction timed out");
-      },
-    });
 
     try {
-      await assert.rejects(() => extractArchive(zipPath, dest), {
-        message: /Zip extraction failed/,
+      delete process.env.PSModulePath;
+
+      const { extractArchive } = freshRequire({
+        runSystemTar: async () => {
+          throw new Error("tar extraction timed out");
+        },
       });
+
+      await assert.rejects(
+        () => extractArchive(zipPath, dest),
+        (error) => {
+          assert.match(error.message, /^Zip extraction failed: /);
+          // The first line echoes the command; the rest is PowerShell's stderr. Rule out
+          // failures to start PowerShell or load Expand-Archive, which also reject. Error
+          // IDs are checked because the messages around them are localized.
+          const stderr = error.message.split("\n").slice(1).join("\n");
+          assert.ok(stderr.trim(), "expected PowerShell to report the extraction error");
+          assert.doesNotMatch(
+            error.message,
+            /\bENOENT\b|CommandNotFoundException|CouldNotAutoloadMatchingModule|Modules_ModuleNotFound|is not recognized|could not be loaded/
+          );
+          return true;
+        }
+      );
     } finally {
       if (originalPSModulePath !== undefined) process.env.PSModulePath = originalPSModulePath;
       delete require.cache[downloadUtilsPath];
