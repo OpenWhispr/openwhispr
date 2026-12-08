@@ -337,10 +337,18 @@ async function createRendererServer(
   } = {}
 ) {
   const suffixes = Object.keys(mockModules).sort();
+  // Vite snapshots `VITE_*` env vars into `import.meta.env` at server creation
+  // and bakes them into SSR transforms, so distinct `VITE_*` values need their
+  // own pool bucket.
+  const viteEnv = Object.keys(process.env)
+    .filter((key) => key.startsWith("VITE_"))
+    .sort()
+    .map((key) => [key, process.env[key]]);
   const poolKey = JSON.stringify({
     suffixes,
     noExternal,
     resolveAlias,
+    viteEnv,
   });
 
   let pool = pooledServers.get(poolKey);
