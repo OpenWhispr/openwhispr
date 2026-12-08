@@ -368,6 +368,7 @@ class CohereOnnxServer {
   async stop() {
     this.stopController.abort();
     this.stopController = new AbortController();
+    if (this.stoppingPromise) return this.stoppingPromise;
     const startup = this.startupPromise;
     this.activeTranscriptions.clear();
     this._clearIdleTimer();
@@ -397,13 +398,14 @@ class CohereOnnxServer {
             child.kill();
           } catch {}
         }
+        // Keep the stop visible until a cancelled load has finished unwinding.
+        await startup?.catch(() => {});
       } finally {
         this.stoppingPromise = null;
       }
     })();
 
-    await this.stoppingPromise;
-    await startup?.catch(() => {});
+    return this.stoppingPromise;
   }
 
   getStatus() {
